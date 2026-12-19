@@ -349,10 +349,10 @@ def keep_captures(
         UNCHANGED_LINE,
         _stem,
         browser_record_files,
-        pair_stems,
         reference_section,
     )
     from ui_regress import retain_comparison_screen
+    from ui_unchanged import pair_stems
 
     if digests:
         text = pull.body.replace("\r\n", "\n")

@@ -468,7 +468,7 @@ def test_positional_manual_recovery_uses_a_direct_measurement() -> None:
 
 
 def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None:
-    from ui_proof import _unchanged_findings_problem
+    from ui_unchanged import _unchanged_findings_problem
 
     card = {"rule": "nested-card", "at": "Orders", "element_path": "main > div"}
     shared = {
@@ -487,7 +487,7 @@ def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None
 
 
 def test_an_unchanged_pair_without_covers_can_mix_cover_versions() -> None:
-    from ui_proof import _unchanged_findings_problem
+    from ui_unchanged import _unchanged_findings_problem
 
     finding = {"rule": "nested-card", "at": "Orders"}
     before = {"findings": [finding], "measured": {"view": WHOLE}}
@@ -777,7 +777,7 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
     if proof == "short-viewport":
         record["viewport_height"] = 720
     if proof.startswith("unchanged"):
-        from ui_proof import _unchanged_findings_problem
+        from ui_unchanged import _unchanged_findings_problem
 
         before = json.loads(
             (root / ".hard-eng/browser/after-base-390.json").read_text()
@@ -850,7 +850,7 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
     if proof == "look":
         assert not untouched("same image", [base], {"base"}, head)
     else:
-        from ui_proof import _unchanged_width_problem
+        from ui_unchanged import _unchanged_width_problem
 
         records: dict[str, tuple[Path, dict[str, object]]] = {
             str(item["image"]): (tmp_path / str(item["image"]), item)

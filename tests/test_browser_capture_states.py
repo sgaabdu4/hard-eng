@@ -474,7 +474,8 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
 
 
 def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
-    from ui_proof import _unchanged_findings_problem, unrecorded
+    from ui_proof import unrecorded
+    from ui_unchanged import _unchanged_findings_problem
 
     finding = {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
     base, head = (

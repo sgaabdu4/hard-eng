@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-import ui_proof
+import ui_unchanged
 from conftest import git
 from test_capture_freshness import change, ui_repo, write_capture
 from test_look_fail_fast import EXTRA_AXE, NEW_FINDINGS, OLD_AXE, SWAPPED_AXE
@@ -30,7 +30,7 @@ def test_an_unchanged_pair_with_the_old_findings_of_its_base_is_accepted(
     tmp_path: Path,
 ) -> None:
     root, base, head = swapped(tmp_path, TOO_SMALL)
-    assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
+    assert ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base) is None
 
 
 @pytest.mark.parametrize("new", NEW_FINDINGS)
@@ -43,7 +43,7 @@ def test_an_unchanged_pair_whose_after_has_a_finding_that_its_before_did_not_rec
     change(root, {"src/App.tsx": "export const App = () => <p>Same</p>;\n"})
     write_capture(root, "after", [*TOO_SMALL, new], image=same)
     head = git(root, "rev-parse", "HEAD")
-    problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+    problem = ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base)
     assert problem is not None and "did not record" in problem
 
 
@@ -55,7 +55,7 @@ def axe_pair(tmp_path: Path, after: list[dict[str, object]]) -> str | None:
     change(root, {"src/App.tsx": "export const App = () => <p>Same</p>;\n"})
     write_capture(root, "after", after, image=same)
     head = git(root, "rev-parse", "HEAD")
-    return ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+    return ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base)
 
 
 def test_an_unchanged_pair_keeps_an_axe_finding_old_after_a_class_swap(
@@ -81,7 +81,7 @@ def test_an_unchanged_pair_whose_before_is_not_a_clean_capture_is_refused(
     change(root, {"src/App.tsx": "export const App = () => <p>Same</p>;\n"})
     write_capture(root, "after", TOO_SMALL, image=same)
     head = git(root, "rev-parse", "HEAD")
-    problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+    problem = ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base)
     assert problem is not None and "uncommitted changes" in problem
 
 
@@ -96,7 +96,7 @@ def test_an_unchanged_pair_whose_bytes_differ_is_refused_whatever_its_findings(
         root, "after", TOO_SMALL, image=lambda width: f"other-{width}".encode()
     )
     head = git(root, "rev-parse", "HEAD")
-    problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+    problem = ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base)
     assert problem is not None and "differs" in problem
 
 
@@ -157,3 +157,19 @@ def test_old_pages_leave_the_drift_check_to_the_pages_that_the_change_drew(
     verdict, text = look_records.measure_verdict(root, head, every, old, old)
     assert verdict == "Fail"
     assert "b-" in text and "c-" in text and "a-" not in text
+
+
+def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    old_base = git(root, "rev-parse", "HEAD")
+    write_capture(root, "before", image=lambda width: f"same-{width}".encode())
+    topic = change(root, {"tests/test_app.py": "def test_c() -> None: ...\n"})
+    write_capture(root, "after", image=lambda width: f"same-{width}".encode())
+    git(root, "switch", "-q", "-c", "rebased", old_base)
+    base = change(root, {"PLAN.md": "# moved base\n"})
+    git(root, "cherry-pick", topic)
+    head = git(root, "rev-parse", "HEAD")
+    assert head != topic
+    assert ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base) is None
