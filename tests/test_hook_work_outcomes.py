@@ -134,6 +134,58 @@ def test_two_copies_of_the_base_that_disagree_give_no_verdict(
         )
         for line in lines
     ), lines
+    assert any("colorsys" in line and "base 0, control " in line for line in lines)
+
+
+def test_refused_pre_push_still_names_control_opens(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_GATE_FAIL", "security")
+    body = "if '-control-case' in os.getcwd(): open('report', 'a').close()"
+    source, base, head = hooks_repository(tmp_path, body, base_body=body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "pre-push"
+    )
+    assert no_verdict_line(lines, "pre-push", "the hook did not pass")
+    assert "    'report': base 0, control 1" in lines
+
+
+@pytest.mark.parametrize("phase", ["counted", "timed"])
+def test_unlike_endings_still_name_head_opens(
+    phase: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    change = """seen = Path(os.environ['TMPDIR']) / 'seen'
+    if 'HOOK_WORK_OUT' in os.environ and not seen.exists():
+        seen.mkdir()
+        print('first count')"""
+    if phase == "timed":
+        change = "if 'HOOK_WORK_OUT' not in os.environ: print('timed')"
+    source, base, head = hooks_repository(
+        tmp_path, "open('extra', 'a').close()\n    " + change
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    reason = "the counted runs of head" if phase == "counted" else "a timed run of head"
+    assert no_verdict_line(lines, "session", reason)
+    assert "    'extra': base 0, head 1, control 0" in lines
+
+
+def test_head_and_control_opens_both_print_when_base_copies_disagree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    control = "if '-control-case' in os.getcwd(): open('report', 'a').close()"
+    source, base, head = hooks_repository(
+        tmp_path, "open('extra', 'a').close()", base_body=control
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    assert no_verdict_line(
+        lines, "session", "two copies of the base disagree on file opens"
+    )
+    assert "    'report': base 0, control 1" in lines
+    assert "    'extra': base 0, head 1, control 0" in lines
 
 
 def test_base_disagreement_explains_only_the_lowest_runs(
