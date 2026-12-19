@@ -1095,6 +1095,33 @@ fn an_untracked_link_is_never_opened_by_the_program_or_given_to_a_tool()
 }
 
 #[test]
+fn a_focused_or_skipped_each_form_is_refused_by_the_switch_off_rule() -> Result<(), Box<dyn Error>>
+{
+    let forms = [
+        "test.only.each([[1]])(\"a %d\", () => {});",
+        "test.skip.each([[1]])(\"b %d\", () => {});",
+        "describe.only.each([[1]])(\"c %d\", () => {});",
+        "describe.skip.each([[1]])(\"d %d\", () => {});",
+    ];
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("check-each-form-{number}"))?;
+        let before = fs::read_to_string(repo.root.join("packages/shared/src/money.test.ts"))?
+            .lines()
+            .count();
+        repo.append("packages/shared/src/money.test.ts", &format!("\n{form}\n"))?;
+        let out = repo.run("check")?;
+        assert_eq!(out.status.code(), Some(1), "{form}");
+        let expected = format!(
+            "packages/shared/src/money.test.ts:{} switch-off (switch-offs-added)",
+            before + 2
+        );
+        let errors = text(&out.stderr);
+        assert!(errors.contains(&expected), "{form}: {errors}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_bad_example_of_each_guarded_fault_blocks_in_the_lint_job() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-guarded-faults")?;
     let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?
