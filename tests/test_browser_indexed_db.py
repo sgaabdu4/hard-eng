@@ -52,7 +52,7 @@ def test_cookie_signin_survives_a_failed_dump(
 def test_oversized_dump_stops_reading_before_the_last_row(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    from browser_indexed_db import dump_indexed_db
+    from browser_signin import dump_indexed_db
     from ui_load_frames import tool_steps
 
     name = session()
@@ -147,7 +147,7 @@ def test_signin_names_the_http_error_and_role_url(
 def test_dump_reports_only_the_named_databases_size(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    from browser_indexed_db import dump_indexed_db
+    from browser_signin import dump_indexed_db
     from ui_load_frames import tool_steps
 
     step, _, _ = tool_steps(browser.ensure_tool(), tmp_path, session())
