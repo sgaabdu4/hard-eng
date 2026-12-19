@@ -3,7 +3,7 @@
 import fnmatch
 import json
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -157,21 +157,32 @@ def library_problem(
     hit: str | None,
     routes: Sequence[str] | None,
     records: Sequence[Mapping[str, object]],
+    named: Collection[str] = (),
 ) -> str | None:
-    """A visible change to a shared library file `hit` shows on many screens: the Surface of the visual plan names 2 or more routes, and each has a capture. `routes` is None when no visual plan judges the change."""
+    """A visible change to a shared library file `hit` shows on many screens: the Surface of the visual plan names 2 or more routes, and each has a capture. `routes` is None when no visual plan judges the change; a route in `named` is left out, as another line of the same refusal names it."""
     if routes is None or hit is None:
         return None
-    from ui_proof import on_route
+    from ui_proof import on_route, problem_text
 
     if len(routes) < 2:
         return (
             f"{hit} is in the shared UI library, so the change shows on many screens; "
             "the plan's Surface must name 2 or more routes, and each needs a `browser capture`"
         )
-    for route in routes:
-        if not any(on_route(str(record.get("route", "")), route) for record in records):
-            return f"{hit} is in the shared UI library, but no capture shows the route {route}; capture every route that the plan's Surface names"
-    return None
+    return problem_text(
+        "the shared UI library rule",
+        [
+            (
+                route,
+                f"{hit} is in the shared UI library, but no capture shows the route {route}; capture every route that the plan's Surface names",
+            )
+            for route in routes
+            if route not in named
+            and not any(
+                on_route(str(record.get("route", "")), route) for record in records
+            )
+        ],
+    )
 
 
 def current_records(
@@ -198,9 +209,12 @@ def screens_problem(
     routes: Sequence[str] | None,
     *,
     allow_dirty: bool = False,
+    named: Collection[str] = (),
 ) -> str | None:
-    """The drift between the current captures, then the library route rule for the changed library file `library`."""
+    """The drift between the current captures, then the library route rule for the changed library file `library`, without the routes in `named`."""
     records = current_records(root, head, evidence, allow_dirty=allow_dirty)
-    return "\n".join(drift_problem(records)) or library_problem(
-        library, routes, records
-    )
+    problems = [
+        *drift_problem(records),
+        library_problem(library, routes, records, named),
+    ]
+    return "\n".join(filter(None, problems)) or None

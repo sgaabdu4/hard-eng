@@ -10,6 +10,7 @@ from ui_proof import (
     browser_record_files,
     finding_rules,
     off_surface,
+    problem_text,
 )
 
 
@@ -113,17 +114,21 @@ def unchanged_problem(
         str(record["image"]): (path, record)
         for path, record in browser_record_files(source)
     }
-    for width in WIDTHS:
-        if problem := _unchanged_width_problem(
-            root,
-            by_image,
-            stems,
-            width,
-            head,
-            base,
-            routes=routes,
-            allow_dirty_after=allow_dirty_after,
-            min_mtime_ns=min_mtime_ns,
-        ):
-            return problem
-    return None
+    problems = [
+        (f"{width} px", problem)
+        for width in WIDTHS
+        if (
+            problem := _unchanged_width_problem(
+                root,
+                by_image,
+                stems,
+                width,
+                head,
+                base,
+                routes=routes,
+                allow_dirty_after=allow_dirty_after,
+                min_mtime_ns=min_mtime_ns,
+            )
+        )
+    ]
+    return problem_text("the unchanged pair", problems)

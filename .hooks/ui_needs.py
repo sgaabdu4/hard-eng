@@ -31,6 +31,7 @@ from ui_proof import (
     NewFindings,
     guideline_problem,
     is_native,
+    problem_text,
     reference_problem,
     reference_section,
 )
@@ -121,9 +122,12 @@ def prepare_command(groups: list[RouteGroup], saved: tuple[str, ...] = ()) -> st
 
 
 def missing_text(
-    head: str, missing: list[RouteGroup], saved: tuple[str, ...] = ()
+    head: str,
+    missing: list[RouteGroup],
+    saved: tuple[str, ...] = (),
+    other: str | None = None,
 ) -> str:
-    """Every route group with no clean capture and the look record they need, in one refusal with the command that makes them."""
+    """Every route group with no clean capture and the look record they need, in one refusal with the command that makes them; `other` is what the current captures show besides, as one more item."""
     from browser import WIDTHS
 
     widths = f"{', '.join(map(str, WIDTHS[:-1]))} and {WIDTHS[-1]} px"
@@ -132,12 +136,16 @@ def missing_text(
         f"a clean measured capture at {widths} under one name, `{group.name}`. Now: {group.problem}"
         for number, group in enumerate(missing, start=1)
     ]
+    if other:
+        lines.append(
+            f"{len(lines) + 1}. The captures at {head[:12]} also show: {other}"
+        )
     lines.append(
-        f"{len(missing) + 1}. A `look` record at {head[:12]} of the new captures."
+        f"{len(lines) + 1}. A `look` record at {head[:12]} of the new captures."
     )
     return "\n".join(
         [
-            f"{len(lines)} items are missing at {head[:12]}:",
+            f"{len(lines)} items {'need work' if other else 'are missing'} at {head[:12]}:",
             *lines,
             prepare_command(missing, saved),
         ]
@@ -214,8 +222,9 @@ def _unread_surface_problem(
 
 def _plan_routes(
     active: dict[str, str], visible: list[str]
-) -> tuple[dict[str, tuple[str, ...]], str | None]:
+) -> tuple[dict[str, tuple[str, ...]], list[str]]:
     plan_routes: dict[str, tuple[str, ...]] = {}
+    problems: list[str] = []
     for name, text in active.items():
         if (
             reference_section(text)
@@ -224,22 +233,25 @@ def _plan_routes(
         ):
             routes, problem = surface_routes_or_problem(text)
             if problem:
-                return {}, f"{name}: {problem}"
-            plan_routes[name] = tuple(routes)
-    return plan_routes, None
+                problems.append(f"{name}: {problem}")
+            else:
+                plan_routes[name] = tuple(routes)
+    return plan_routes, problems
 
 
 def _unchanged_plans(
     active: dict[str, str],
-) -> tuple[list[tuple[str, list[str]]], str | None]:
+) -> tuple[list[tuple[str, list[str]]], list[str]]:
     unchanged: list[tuple[str, list[str]]] = []
+    problems: list[str] = []
     for name, text in active.items():
         if UNCHANGED_LINE.match(ref := reference_section(text)):
             routes, problem = _unchanged_routes(text, ref)
             if problem:
-                return [], f"{name}: {problem}"
-            unchanged.append((ref, routes))
-    return unchanged, None
+                problems.append(f"{name}: {problem}")
+            else:
+                unchanged.append((ref, routes))
+    return unchanged, problems
 
 
 def _web_evidence(
@@ -270,18 +282,40 @@ def _web_evidence(
         library is not None,
         new_findings,
     )
-    if any(group.problem for group in groups):
-        return UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence)), groups
     routes = sorted({route for group in plan_routes.values() for route in group})
-    screens = [(list(group.clean), group.plans) for group in groups]
-    if drift := screens_problem(
-        root,
-        head,
-        evidence,
-        library,
-        routes if plan_routes else None,
-        allow_dirty=dirty_ui,
-    ) or regress_problem(root, evidence, screens, active, point):
+    screens = [(list(group.clean), group.plans) for group in groups if group.clean]
+    drift = "\n".join(
+        filter(
+            None,
+            (
+                screens_problem(
+                    root,
+                    head,
+                    evidence,
+                    library,
+                    routes if plan_routes else None,
+                    allow_dirty=dirty_ui,
+                    named={
+                        route
+                        for group in groups
+                        if group.problem
+                        for route in group.routes
+                    },
+                ),
+                regress_problem(root, evidence, screens, active, point)
+                if screens
+                else None,
+            ),
+        )
+    )
+    if any(group.problem for group in groups):
+        return UiEvidence(
+            head,
+            groups,
+            drift=drift or None,
+            saved_sign_ins=saved_sign_ins(evidence),
+        ), groups
+    if drift:
         return UiEvidence(head, groups, drift=drift), groups
     return None, groups
 
@@ -302,10 +336,10 @@ def ui_evidence(
         return problem
     evidence = evidence_root(root)
     dirty_ui, min_mtime_ns = _dirty_ui_mtime_ns(root, patterns, visible)
-    unchanged, unread_problem = _unchanged_plans(active)
-    plan_routes, syntax_problem = _plan_routes(active, visible)
-    if unread_problem or syntax_problem:
-        return unread_problem or syntax_problem
+    unchanged, unread_problems = _unchanged_plans(active)
+    plan_routes, syntax_problems = _plan_routes(active, visible)
+    if plan_problems := [*unread_problems, *syntax_problems]:
+        return problem_text("the plans", [("", problem) for problem in plan_problems])
     if unchanged:
         if problem := _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
@@ -370,7 +404,7 @@ def needs_problem(root: Path, base: str | None, context: VisibleContext) -> str 
     if not isinstance(found, UiEvidence):
         return found
     if missing := [group for group in found.groups if group.problem]:
-        return missing_text(found.head, missing, found.saved_sign_ins)
+        return missing_text(found.head, missing, found.saved_sign_ins, found.drift)
     if found.look and found.groups:
         return f"{found.look}\n{prepare_command([])}"
     return found.drift or found.look
