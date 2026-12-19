@@ -303,6 +303,24 @@ fn replacing_a_symbolic_link_with_a_file_is_a_removal_and_an_addition_of_that_na
 }
 
 #[test]
+fn an_untracked_symbolic_link_has_unknown_lines_and_is_never_read_through()
+-> Result<(), Box<dyn Error>> {
+    let root = repo("git-untracked-link")?;
+    let base = resolve(&root, "HEAD")?;
+    std::os::unix::fs::symlink("a.ts", root.join("to-file.ts"))?;
+    std::os::unix::fs::symlink("dir", root.join("to-dir.ts"))?;
+    std::os::unix::fs::symlink("nowhere.ts", root.join("dangling.ts"))?;
+    let found = changes(&root, &base)?;
+    let added = added_lines(&root, &base, &found)?;
+    assert!(added.lines.is_empty(), "{:?}", added.lines);
+    assert_eq!(
+        added.unknown,
+        vec!["dangling.ts", "to-dir.ts", "to-file.ts"]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_changed_file_that_is_not_text_has_unknown_lines_and_line_endings_are_not_changes()
 -> Result<(), Box<dyn Error>> {
     let root = repo("git-not-text")?;

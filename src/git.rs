@@ -452,8 +452,18 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
 }
 
 fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
-    let bytes = fs::read(root.join(path))
-        .map_err(|error| GitError(format!("the changed file {path} cannot be read: {error}")))?;
+    let file = root.join(path);
+    let unreadable = |error: std::io::Error| {
+        GitError(format!("the changed file {path} cannot be read: {error}"))
+    };
+    if fs::symlink_metadata(&file)
+        .map_err(unreadable)?
+        .file_type()
+        .is_symlink()
+    {
+        return Ok(None);
+    }
+    let bytes = fs::read(&file).map_err(unreadable)?;
     Ok(String::from_utf8(bytes).ok())
 }
 
