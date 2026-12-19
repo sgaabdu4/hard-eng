@@ -16,6 +16,7 @@ from test_look import (
     listed,
     look_project,
     make_images,
+    next_head,
     prompt_text,
     run_look,
 )
@@ -301,10 +302,17 @@ def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
 
 
 @pytest.mark.parametrize("rename", [move, rename_keeping_record])
+@pytest.mark.parametrize("last", ["W", "Z"])
+@pytest.mark.parametrize("copy_first", [False, True], ids=["original", "copy"])
 def test_a_copy_of_the_previous_version_does_not_revive_a_closed_fail(
-    tmp_path: Path, project: Path, rename: Callable[[Path, Path, str], Path]
+    tmp_path: Path,
+    project: Path,
+    rename: Callable[[Path, Path, str], Path],
+    last: str,
+    copy_first: bool,
 ) -> None:
     image = closed_read(tmp_path, project)
+    original = image.read_bytes().removesuffix(b"v2")
     design(project, KEPT, OLD, "Cards use borders.")
     image = rename(image, project, "s.png")
     install_agent(tmp_path, "claude", 1, good_answer(1))
@@ -318,46 +326,142 @@ def test_a_copy_of_the_previous_version_does_not_revive_a_closed_fail(
     design(project, KEPT, NEW, "Cards use two borders.")
     copy = image.with_name("t.png")
     copy.write_bytes(image.read_bytes())
-    image.write_bytes(image.read_bytes() + b"v4")
+    image.write_bytes(original if last == "W" else image.read_bytes() + b"v4")
     capture(image, project)
     capture(copy, project)
     log = install_agent(tmp_path, "claude", 2, good_answer(2))
-    record = run_look(project, "codex", [image, copy], ["--all"])
+    images = [copy, image] if copy_first else [image, copy]
+    record = run_look(project, "codex", images, ["--all"])
     assert (record["outcome"], rechecks(log)) == ("clean", [])
 
 
 @pytest.mark.parametrize("rename", [move, rename_keeping_record])
+def test_a_linked_copy_sees_a_capture_of_bytes_the_family_never_read(
+    tmp_path: Path, project: Path, rename: Callable[[Path, Path, str], Path]
+) -> None:
+    original = first_read(tmp_path, project)
+    next_head(project)
+    moved = rename(original, project, "s.png")
+    assert run_look(project, "codex", [moved], ["--all"])["outcome"] == "clean"
+    next_head(project)
+    original.write_bytes(moved.read_bytes() + b"deals")
+    capture(original, project, "/deals")
+    moved.with_suffix(".json").unlink()
+    moved.write_bytes(original.read_bytes())
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [moved], ["--all"])
+    assert record["outcome"] == "findings"
+    assert listed(record, "images")[0]["picture"] == "s.png /deals"
+
+
+@pytest.mark.parametrize("last", ["X", "Y"])
+def test_an_unrelated_name_keeps_its_recheck_when_the_linked_copy_is_moved(
+    tmp_path: Path, project: Path, last: str
+) -> None:
+    original = first_read(tmp_path, project)
+    next_head(project)
+    other = original.with_name("s.png")
+    data = original.read_bytes() + b"other"
+    other.write_bytes(data)
+    capture(other, project)
+    install_agent(tmp_path, "claude", 1, answer(1, CRAMPED))
+    assert run_look(project, "codex", [other], ["--all"])["outcome"] == "findings"
+    next_head(project)
+    moved = rename_keeping_record(original, project, "t.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [moved], ["--all"])["outcome"] == "clean"
+    next_head(project)
+    move(moved, project, other.name)
+    gone = "Recheck R1: gone. image-1.png: the card has room"
+    install_agent(tmp_path, "claude", 1, answer(1, recheck=gone))
+    assert run_look(project, "codex", [other], ["--all"])["outcome"] == "clean"
+    next_head(project)
+    other.write_bytes(data if last == "X" else data + b"changed")
+    capture(other, project)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "codex", [other], ["--all"])
+    assert record["outcome"] == "not done: the reviewer skipped Recheck R1"
+    assert len(rechecks(log)) == 1 and CRAMPED in rechecks(log)[0]
+
+
+@pytest.mark.parametrize("rename", [move, rename_keeping_record])
+@pytest.mark.parametrize(
+    ("before", "after", "final", "route", "expected"),
+    [
+        ("X", "", "X", "deals", "clean"),
+        ("X", "", "X", "leads", "clean"),
+        ("X", "", "Y", "deals", "findings"),
+        ("WX", "", "X", "deals", "clean"),
+        ("WX", "", "X", "leads", "clean"),
+        ("WX", "", "Y", "deals", "findings"),
+        ("XX", "", "X", "deals", "clean"),
+        ("XX", "", "X", "leads", "clean"),
+        ("XX", "", "Y", "deals", "findings"),
+        ("XY", "", "Y", "deals", "clean"),
+        ("XY", "", "Y", "leads", "clean"),
+        ("XY", "", "X", "deals", "findings"),
+        ("XY", "", "Z", "deals", "findings"),
+        ("X", "W", "X", "deals", "findings"),
+        ("X", "W", "X", "leads", "findings"),
+        ("X", "W", "Y", "deals", "findings"),
+        ("X", "W", "Y", "leads", "findings"),
+        ("X", "X", "X", "deals", "clean"),
+        ("X", "X", "X", "leads", "clean"),
+        ("X", "X", "Y", "deals", "findings"),
+        ("X", "Y", "Y", "deals", "clean"),
+        ("X", "Y", "Y", "leads", "clean"),
+        ("X", "Y", "X", "deals", "findings"),
+        ("X", "Y", "Z", "deals", "findings"),
+    ],
+)
 def test_an_unrelated_copy_keeps_the_route_of_a_reused_capture_name(
-    tmp_path: Path, project: Path, rename: Callable[[Path, Path, str, str], Path]
+    tmp_path: Path,
+    project: Path,
+    rename: Callable[[Path, Path, str, str], Path],
+    before: str,
+    after: str,
+    final: str,
+    route: str,
+    expected: str,
 ) -> None:
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
     image = move(make_images(project, 1)[0], project, "capture-390.png", "/leads")
+    data = {key: image.read_bytes() + key.encode() for key in "WXYZ"}
+    image.write_bytes(data["W"])
+    capture(image, project, "/leads")
     copy = image.with_name("after.png")
     copy.write_bytes(image.read_bytes())
     install_agent(tmp_path, "claude", 1, good_answer(1))
     first = run_look(project, "codex", [copy], ["--all"])
     assert listed(first, "images")[0]["picture"] == "after.png /leads"
 
-    design(project, KEPT, NEW)
-    image.write_bytes(image.read_bytes() + b"dashboard")
-    capture(image, project, "/dashboard")
-    assert run_look(project, "codex", [image], ["--all"])["outcome"] == "clean"
-    design(project, KEPT, OLD, "Cards use borders.")
+    for version in before:
+        next_head(project)
+        image.write_bytes(data[version])
+        capture(image, project, "/dashboard")
+        assert run_look(project, "codex", [image], ["--all"])["outcome"] == "clean"
+    next_head(project)
     moved = rename(image, project, "dashboard-390.png", "/dashboard")
     assert run_look(project, "codex", [moved], ["--all"])["outcome"] == "clean"
+    if after:
+        next_head(project)
+        moved.write_bytes(data[after])
+        capture(moved, project, "/dashboard")
+        assert run_look(project, "codex", [moved], ["--all"])["outcome"] == "clean"
 
-    design(project, KEPT, NEW, "Cards use borders.")
-    image.write_bytes(moved.read_bytes() + b"deals")
-    capture(image, project, "/deals")
+    next_head(project)
+    image.write_bytes(data[final])
+    capture(image, project, f"/{route}")
     copy.write_bytes(image.read_bytes())
     install_agent(tmp_path, "claude", 1, new_item())
     record = run_look(project, "codex", [copy], ["--all"])
+    picture = "after.png" if expected == "clean" else f"after.png /{route}"
     assert (record["outcome"], listed(record, "images")[0]["picture"]) == (
-        "findings",
-        "after.png /deals",
+        expected,
+        picture,
     )
-    assert "not_counted" not in record
+    assert bool(record.get("not_counted")) == (expected == "clean")
 
 
 def test_a_kept_name_has_no_alias() -> None:
