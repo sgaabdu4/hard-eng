@@ -1,5 +1,6 @@
 """One refusal for the check families: drift, library and regress texts join the refusal that names the groups without a clean capture, and the smaller places name every problem."""
 
+import importlib
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -12,7 +13,6 @@ import ui_drift
 import ui_needs
 import ui_proof
 import ui_regress
-import ui_unchanged
 from conftest import commit, git
 from test_capture_freshness import ui_repo
 from test_local_ui_proof import (
@@ -134,7 +134,11 @@ def test_the_unchanged_pair_names_every_failing_width(tmp_path: Path) -> None:
     root = ui_repo(tmp_path)
     head = git(root, "rev-parse", "HEAD")
     write_pair(root, head, head, after_bytes=b"another-screen")
-    problem = ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, head)
+    # The red proof runs this file on the tree before the pair moved out of ui_proof.
+    owner = "ui_proof" if hasattr(ui_proof, "unchanged_problem") else "ui_unchanged"
+    problem = importlib.import_module(owner).unchanged_problem(
+        root, UNCHANGED_UX, head, head
+    )
     assert problem is not None and problem.startswith("3 problems")
     for width in (390, 768, 1280):
         assert f"the unchanged pair differs at {width} px" in problem
