@@ -322,6 +322,9 @@ def newest_captures[T: Mapping[str, object]](
         else:
             commits.setdefault(commit, []).append(record)
 
+    changed = CHANGES.get((str(root), head, base))
+    if changed is not None and not any(map(tool_file, changed)):
+        return ordinary
     cutoff = (
         capture_distance(root, str(ordinary[0]["commit"]), head)
         if ordinary and commits
