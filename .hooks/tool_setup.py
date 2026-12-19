@@ -17,7 +17,7 @@ from typing import IO
 
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command, partial_required_scan
-from gate_config import Gate, Group, JsonObject
+from gate_config import Gate, Group
 from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
 from project_setup import package_script_invocation
 
@@ -60,7 +60,7 @@ MANAGED_PYTHON_SCANNERS = {"ruff", "pyrefly", "vulture", "semgrep", "zizmor", "p
 UVX_TOOLS = MANAGED_PYTHON_SCANNERS | {"skylos"}
 TOOL_VERSIONS: dict[str, str] = {
     "actionlint": "1.7.12",
-    "agent-browser": "0.45.0",
+    "agent-browser": "0.45.1",
     "appwrite-cli": "29.0.0",
     "biome": "2.6.11",
     "bun": "1.4.5",
@@ -71,22 +71,22 @@ TOOL_VERSIONS: dict[str, str] = {
     "jscpd": "5.4.3",
     "k6": "2.4.0",
     "lhci": "0.17.0",
-    "mcp-server-appwrite": "3.0.1",
-    "mise": "2026.12.7",
-    "osv-scanner": "2.7.1",
+    "mcp-server-appwrite": "3.2.1",
+    "mise": "2026.12.10",
+    "osv-scanner": "2.8.0",
     "poetry": "2.5.3",
     "pyrefly": "1.5.3",
     "react-doctor": "0.9.23",
     "ruff": "0.17.7",
     "semgrep": "1.187.0",
     "shellcheck": "0.12.0",
-    "skylos": "5.12.0",
+    "skylos": "5.12.2",
     "stryker": "10.1.1",
     "supabase": "3.6.0",
     "trivy": "0.77.0",
     "tsc": "7.0.2",
     "tsgo": "7.0.0-dev.20260707.2",
-    "uv": "0.13.15",
+    "uv": "0.13.17",
     "vulture": "2.16",
     "zizmor": "1.33.1",
 }
@@ -97,14 +97,6 @@ SHELL_SHA256 = {
     "mac-arm64": "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
     "mac-x64": "342b6f94805bc36cfd19118e34991d8416956d79189cf027c6c1fd74d75b91b7",
 }
-TOOL_HOLDS: list[JsonObject] = [
-    {
-        "package": "semgrep",
-        "version": "1.189.0",
-        "reason": "Semgrep 1.188.0 and 1.189.0 miss 22 await-in-loop findings that 1.187.0 reports (semgrep/semgrep#12131); the pin moves when a release passes the hot-path tests",
-        "until": "2026-12-26",
-    }
-]
 ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
     "python": {
         "format": ("ruff", "format"),
