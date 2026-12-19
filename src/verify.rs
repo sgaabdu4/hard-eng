@@ -1,4 +1,4 @@
-use crate::covered::{self, Source};
+use crate::covered::{self, Source, in_folder};
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
@@ -20,13 +20,27 @@ use std::path::{Path, PathBuf};
 
 const JUNIT: &str = "js-test.junit.xml";
 const COVERAGE: &str = "js-test.coverage";
+const BUNFIG: &str = "bunfig.toml";
 const LOST: &str = "this package had test files at the base and has none now";
 const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
 
-struct Ran {
+struct Start {
+    folder: String,
     code: Option<i32>,
     junit: PathBuf,
     lcov: PathBuf,
+}
+
+struct Ran {
+    starts: Vec<Start>,
+}
+
+fn label(folder: &str) -> &str {
+    if folder.is_empty() {
+        "the project root"
+    } else {
+        folder
+    }
 }
 
 pub fn is_test_file(path: &str) -> bool {
@@ -112,7 +126,12 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
-        (Some(ran), _) => Source::Report(ran.lcov.clone()),
+        (Some(ran), _) => Source::Report(
+            ran.starts
+                .iter()
+                .map(|start| (start.folder.clone(), start.lcov.clone()))
+                .collect(),
+        ),
     };
     let covered = covered::job(&loaded, &options.tools.bun, &dir, &source)?;
     if hasher.hash()? != tree {
@@ -173,48 +192,94 @@ fn flag(name: &str, path: &Path) -> String {
     format!("{name}{}", crate::git::shown(path))
 }
 
+fn start_bun(
+    options: &Options,
+    loaded: &work::Loaded,
+    folder: &str,
+    paths: &[String],
+    dir: &Path,
+    number: usize,
+) -> Result<(Start, Vec<u8>), CheckError> {
+    let (junit, coverage) = if number == 0 {
+        (dir.join(JUNIT), dir.join(COVERAGE))
+    } else {
+        (
+            dir.join(format!("js-test.{number}.junit.xml")),
+            dir.join(format!("js-test.{number}.coverage")),
+        )
+    };
+    remove_stale(fs::remove_file(&junit))?;
+    remove_stale(fs::remove_dir_all(&coverage))?;
+    let cwd = if folder.is_empty() {
+        loaded.root.clone()
+    } else {
+        loaded.root.join(folder)
+    };
+    let mut command = work::tool_command(&options.tools.bun.path()?, &cwd);
+    command
+        .env("CI", "true")
+        .args(["test", "--no-install", "--reporter=junit"])
+        .arg(flag("--reporter-outfile=", &junit))
+        .args(["--coverage", "--coverage-reporter=lcov"])
+        .arg(flag("--coverage-dir=", &coverage))
+        .args(work::path_args(paths));
+    let output = command.output().map_err(|error| {
+        CheckError(format!(
+            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
+        ))
+    })?;
+    let mut log = format!("start in {}\n", label(folder)).into_bytes();
+    log.extend(output.stdout);
+    log.extend_from_slice(&output.stderr);
+    Ok((
+        Start {
+            folder: folder.to_owned(),
+            code: output.status.code(),
+            junit,
+            lcov: coverage.join("lcov.info"),
+        },
+        log,
+    ))
+}
+
 fn run_tests(
     options: &Options,
     loaded: &work::Loaded,
     dir: &Path,
     tests: &BTreeSet<String>,
 ) -> Result<Ran, CheckError> {
-    let junit = dir.join(JUNIT);
-    let coverage = dir.join(COVERAGE);
-    remove_stale(fs::remove_file(&junit))?;
-    remove_stale(fs::remove_dir_all(&coverage))?;
-    let mut command = work::tool_command(&options.tools.bun.path()?, &loaded.root);
-    command
-        .env("CI", "true")
-        .args(["test", "--no-install", "--reporter=junit"])
-        .arg(flag("--reporter-outfile=", &junit))
-        .args(["--coverage", "--coverage-reporter=lcov"])
-        .arg(flag("--coverage-dir=", &coverage));
-    let folders: Vec<String> = loaded
-        .pick
-        .packages()
-        .into_iter()
-        .filter(|package| {
-            tests
-                .iter()
-                .any(|file| file.starts_with(&format!("{package}/")))
-        })
-        .map(|package| format!("./{package}/"))
-        .collect();
-    command.args(work::path_args(&folders));
-    let output = command.output().map_err(|error| {
-        CheckError(format!(
-            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
-        ))
-    })?;
-    let mut log = output.stdout;
-    log.extend_from_slice(&output.stderr);
+    let mut shared: Vec<String> = Vec::new();
+    let mut own: Vec<&str> = Vec::new();
+    for package in loaded.pick.packages() {
+        if !tests
+            .iter()
+            .any(|file| file.starts_with(&format!("{package}/")))
+        {
+            continue;
+        }
+        if git::is_project_file(&loaded.root, &format!("{package}/{BUNFIG}")) {
+            own.push(package);
+        } else {
+            shared.push(format!("./{package}/"));
+        }
+    }
+    let mut starts = Vec::new();
+    let mut log = Vec::new();
+    let mut plan: Vec<(String, Vec<String>)> = Vec::new();
+    if !shared.is_empty() {
+        plan.push((String::new(), shared));
+    }
+    plan.extend(
+        own.into_iter()
+            .map(|package| (package.to_owned(), vec!["./".to_owned()])),
+    );
+    for (number, (folder, paths)) in plan.iter().enumerate() {
+        let (start, text) = start_bun(options, loaded, folder, paths, dir, number)?;
+        starts.push(start);
+        log.extend(text);
+    }
     fs::write(dir.join("js-test.output.txt"), log).map_err(io)?;
-    Ok(Ran {
-        code: output.status.code(),
-        junit,
-        lcov: coverage.join("lcov.info"),
-    })
+    Ok(Ran { starts })
 }
 
 fn test_job(
@@ -260,15 +325,71 @@ fn test_job(
             inputs,
         });
     };
-    let mut outcome = report::read(&Format::Junit { needed: Vec::new() }, ran.code, &ran.junit);
-    if !matches!(outcome, Outcome::Invalid(_))
-        && let Ok(skipped) = report::junit_skipped(&ran.junit)
-    {
-        outcome = with_places(outcome, skipped);
+    let mut outcome = Outcome::Pass;
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut invalid: Vec<String> = Vec::new();
+    for start in &ran.starts {
+        let mut part = report::read(
+            &Format::Junit { needed: Vec::new() },
+            start.code,
+            &start.junit,
+        );
+        if let Outcome::Findings { count, locations } = part {
+            part = Outcome::Findings {
+                count,
+                locations: locations
+                    .into_iter()
+                    .map(|place| Location {
+                        file: in_folder(&start.folder, &place.file),
+                        ..place
+                    })
+                    .collect(),
+            };
+        }
+        if let Outcome::Invalid(why) = &part {
+            invalid.push(format!("{why} (start in {})", label(&start.folder)));
+            continue;
+        }
+        if let Ok(skipped) = report::junit_skipped(&start.junit) {
+            part = with_places(
+                part,
+                skipped
+                    .into_iter()
+                    .map(|place| Location {
+                        file: in_folder(&start.folder, &place.file),
+                        ..place
+                    })
+                    .collect(),
+            );
+        }
+        if let Ok(ran_files) = report::junit_ran_files(&start.junit) {
+            seen.extend(ran_files.iter().map(|file| in_folder(&start.folder, file)));
+        }
+        outcome = match (outcome, part) {
+            (Outcome::Pass, other) | (other, Outcome::Pass) => other,
+            (
+                Outcome::Findings {
+                    count,
+                    mut locations,
+                },
+                Outcome::Findings {
+                    count: more,
+                    locations: extra,
+                },
+            ) => {
+                locations.extend(extra);
+                Outcome::Findings {
+                    count: count + more,
+                    locations,
+                }
+            }
+            (first, _) => first,
+        };
     }
-    if !matches!(outcome, Outcome::Findings { .. })
-        && let Ok(seen) = report::junit_ran_files(&ran.junit)
-    {
+    if !invalid.is_empty() {
+        outcome = Outcome::Invalid(invalid.join("; "));
+    }
+    if !matches!(outcome, Outcome::Findings { .. }) {
         let missing: Vec<&str> = tests.difference(&seen).map(String::as_str).collect();
         if !missing.is_empty() {
             outcome = Outcome::Invalid(format!(
@@ -277,13 +398,29 @@ fn test_job(
             ));
         }
     }
+    let evidence = evidence_of(dir, ran)?;
     Ok(Job {
         name: jobs::TEST,
         outcome: with_vanished(outcome, &scope.vanished),
         skipped: false,
-        evidence: ran.junit.clone(),
+        evidence,
         inputs,
     })
+}
+
+fn evidence_of(dir: &Path, ran: &Ran) -> Result<PathBuf, CheckError> {
+    if let [only] = ran.starts.as_slice() {
+        return Ok(only.junit.clone());
+    }
+    let path = dir.join("js-test.evidence.txt");
+    let mut text: Vec<u8> = Vec::new();
+    for start in &ran.starts {
+        text.extend(format!("start in {}\n", label(&start.folder)).into_bytes());
+        text.extend(fs::read(&start.junit).unwrap_or_default());
+        text.push(b'\n');
+    }
+    fs::write(&path, text).map_err(io)?;
+    Ok(path)
 }
 
 fn with_vanished(outcome: Outcome, vanished: &[String]) -> Outcome {

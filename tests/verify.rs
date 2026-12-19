@@ -631,7 +631,7 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
             &loaded,
             &PathBuf::from(bun.trim()).into(),
             &dir,
-            &Source::Report(dir.join("lcov.info")),
+            &Source::Report(vec![(String::new(), dir.join("lcov.info"))]),
         )?;
         match &job.outcome {
             Judged::Findings { locations, .. } => {
@@ -798,6 +798,91 @@ fn a_focused_test_in_any_spelling_is_refused_by_verify_even_with_a_failing_sibli
             text(&out.stderr).contains("js-test"),
             "{form}: {}",
             text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+fn own_settings_package(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    let folder = repo.root.join("packages/app-two");
+    fs::write(
+        folder.join("bunfig.toml"),
+        "[test]\npreload = [\"./setup.ts\"]\n",
+    )?;
+    fs::write(
+        folder.join("setup.ts"),
+        "Reflect.set(globalThis, \"needed\", 7);\nexport {};\n",
+    )?;
+    fs::write(
+        folder.join("src/reach.ts"),
+        "export function reached(): number {\n  return 7;\n}\n",
+    )?;
+    fs::write(
+        folder.join("src/needs.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { reached } from \"./reach\";\n\ntest(\"the package settings loaded\", () => {\n  expect(Reflect.get(globalThis, \"needed\")).toBe(reached());\n});\n",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_package_with_its_own_bunfig_runs_with_its_own_settings_and_the_coverage_names_its_preload()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-own-settings")?;
+    own_settings_package(&repo)?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let found = repo.records(&JOBS)?;
+    assert_eq!(found.len(), 2, "one record for each job");
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    let lcov = fs::read_to_string(tree.join("js-test.1.coverage/lcov.info"))?;
+    assert!(lcov.contains("SF:setup.ts"), "{lcov}");
+    assert!(lcov.contains("SF:src/reach.ts"), "{lcov}");
+    Ok(())
+}
+
+#[test]
+fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("verify-own-settings-focused")?;
+    own_settings_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/app-two/src/focus.test.ts"),
+        "import { test } from \"bun:test\";\ntest.only(\"target\", () => {});\ntest(\"sibling\", () => {\n  throw new Error(\"boom\");\n});\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bunfig_in_a_third_place_is_refused_by_name_with_the_two_supported_places()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-third-bunfig")?;
+    fs::create_dir_all(repo.root.join("docs"))?;
+    fs::write(repo.root.join("docs/bunfig.toml"), "[test]\n")?;
+    for command in ["verify", "check"] {
+        let out = repo.run(command)?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains("docs/bunfig.toml"), "{errors}");
+        assert!(
+            errors.contains("project root and a package folder"),
+            "{errors}"
         );
     }
     Ok(())

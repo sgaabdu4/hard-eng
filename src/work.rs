@@ -104,6 +104,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     refuse_unsure(&pick)?;
     let head_packages = graph::packages(&root);
     refuse_orphans(&root, &head_packages, &base_packages)?;
+    refuse_other_bunfigs(&root, &head_packages)?;
     Ok(Loaded {
         root,
         base,
@@ -126,6 +127,24 @@ fn refuse_orphans(
         if left {
             return Err(CheckError(format!(
                 "the folder {dir} is no longer a package, but files that no package owns remain in it, so their checks and tests would vanish. Next step: restore {dir}/package.json, or delete the files that remain."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn refuse_other_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<(), CheckError> {
+    for file in git::tree_paths(root, ".")? {
+        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
+            continue;
+        }
+        let dir = file
+            .strip_suffix(BUNFIG)
+            .unwrap_or("")
+            .trim_end_matches('/');
+        if !dir.is_empty() && !packages.contains(dir) {
+            return Err(CheckError(format!(
+                "{file} is a bunfig.toml in a place that is not supported. The two supported places are the project root and a package folder. Next step: move its settings into the bunfig.toml of the project root or of the package, or delete the file."
             )));
         }
     }

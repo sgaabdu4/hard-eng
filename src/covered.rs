@@ -15,7 +15,15 @@ const UNKNOWN: &str = "git cannot show the changed lines of this file";
 pub enum Source {
     NoRun,
     NotProven(String),
-    Report(PathBuf),
+    Report(Vec<(String, PathBuf)>),
+}
+
+pub fn in_folder(folder: &str, file: &str) -> String {
+    if folder.is_empty() || file.starts_with('/') {
+        file.to_owned()
+    } else {
+        format!("{folder}/{file}")
+    }
 }
 
 struct Changed {
@@ -71,24 +79,29 @@ pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(!changed_source(loaded)?.is_empty())
 }
 
-fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
-    let records = report::lcov_files(lcov)
-        .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
+fn listed_lines(
+    root: &Path,
+    parts: &[(String, PathBuf)],
+) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
     let mut listed: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
-    for record in records {
-        let name = match Path::new(&record.file).strip_prefix(root) {
-            Ok(relative) => git::path_text(relative)
-                .map_err(|error| error.to_string())?
-                .to_owned(),
-            Err(_) => record.file.trim_start_matches("./").to_owned(),
-        };
-        if record.lines.is_empty() {
-            continue;
-        }
-        let slot = listed.entry(name).or_default();
-        for (number, hits) in record.lines {
-            let known = slot.entry(number).or_insert(0);
-            *known = known.saturating_add(hits);
+    for (folder, lcov) in parts {
+        let records = report::lcov_files(lcov)
+            .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
+        for record in records {
+            let name = match Path::new(&record.file).strip_prefix(root) {
+                Ok(relative) => git::path_text(relative)
+                    .map_err(|error| error.to_string())?
+                    .to_owned(),
+                Err(_) => in_folder(folder, record.file.trim_start_matches("./")),
+            };
+            if record.lines.is_empty() {
+                continue;
+            }
+            let slot = listed.entry(name).or_default();
+            for (number, hits) in record.lines {
+                let known = slot.entry(number).or_insert(0);
+                *known = known.saturating_add(hits);
+            }
         }
     }
     Ok(listed)
@@ -134,7 +147,7 @@ pub fn job(
         Source::NotProven(why) => Err(format!(
             "the test run is not proven, so no line is judged: {why}"
         )),
-        Source::Report(lcov) => listed_lines(&loaded.root, lcov),
+        Source::Report(parts) => listed_lines(&loaded.root, parts),
     };
     let outcome = match listed {
         Err(why) => {
