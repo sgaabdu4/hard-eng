@@ -852,5 +852,8 @@ def test_a_refused_answer_keeps_the_frame_of_an_old_earlier_fail(
         "image-2.png": LEFT,
     }
     names = ["image-1.png", "image-2.png"]
-    kept = look_repair.kept_frames(refusal, answer_text, names, frames, ends, earlier)
+    kept, moved = look_repair.kept_frames(
+        refusal, answer_text, names, frames, ends, earlier
+    )
     assert kept == ["image-1.png"]
+    assert moved == [{"rule": "Alignment", "item": earlier[0][1], "reason": OLD}]

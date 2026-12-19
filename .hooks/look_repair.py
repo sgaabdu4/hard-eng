@@ -52,18 +52,18 @@ def kept_frames(
     frames: dict[str, dict[str, object] | None],
     ends: Ends,
     earlier: list[tuple[str, str]],
-) -> list[str]:
+) -> tuple[list[str], list[dict[str, str]]]:
     """The frames that a refused answer leaves unnamed: none unless the refusal is about one item. Then the answer's rule lines go through the stages that a judged answer goes through, and each frame is kept that neither the refused item nor a Fail line left by them names. A refusal of the whole answer, such as a skipped rule, keeps none."""
     if not refusal.startswith(ITEM_REFUSAL):
-        return []
+        return [], []
     lines = [
         line
         for line in answer_lines(answer.strip().splitlines())
         if split_rule_line(line)[1] in {"Pass", "Fail", "N/A"}
     ]
     _, lines = with_code_decisions("findings", lines, frames)
-    _, lines, _ = without_uncounted("findings", lines, ends)
-    kept, _ = without_old_fails(earlier, ends)
+    _, lines, moved = without_uncounted("findings", lines, ends)
+    kept, old = without_old_fails(earlier, ends)
     _, lines = with_earlier_fails("findings", lines, kept)
     refused = refusal.removeprefix(ITEM_REFUSAL).partition("`")[0]
     named = set(FRAME.findall(refused)) | {
@@ -72,7 +72,11 @@ def kept_frames(
         if split_rule_line(line)[1] == "Fail"
         for frame in FRAME.findall(line)
     }
-    return [name for name in names if name not in named]
+    kept_names = [name for name in names if name not in named]
+    moved += [entry for entry in old if entry not in moved]
+    return kept_names, [
+        entry for entry in moved if entry["item"].partition(":")[0] in kept_names
+    ]
 
 
 def finish(
@@ -111,8 +115,11 @@ def finish(
     )
     if outcome.startswith("not done"):
         record["answer"] = answer
-        if kept := kept_frames(outcome, answer, names, frames, ends, earlier_fails):
+        kept, moved = kept_frames(outcome, answer, names, frames, ends, earlier_fails)
+        if kept:
             record["kept"] = kept
+        if moved:
+            record["not_counted"] = moved
     else:
         outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
         outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends)
