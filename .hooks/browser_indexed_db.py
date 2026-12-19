@@ -221,20 +221,6 @@ def restore_indexed_db(
         raise ValueError(f"{RESTORE_FAILED}{place}. {recovery}")
 
 
-def start_with_state(
-    step: Callable[..., str], state: str | None, *command: str, close: bool = False
-) -> bool:
-    copy = saved_indexed_db(state) if state else None
-    if close or copy is not None:
-        step("close")
-    if state and copy is not None:
-        restore_indexed_db(step, state, copy)
-    elif state:
-        command = ("--state", state, *command)
-    step(*command)
-    return copy is not None
-
-
 def prepare_plain_state(
     step: Callable[..., str], folder: Path, arguments: list[str], reused: bool
 ) -> list[str]:

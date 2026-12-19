@@ -105,6 +105,26 @@ def page_frame(step: Callable[..., str]) -> Frame:
     return json.loads(json.loads(step("eval", "--stdin", text=frame_script())))
 
 
+def set_viewport(
+    step: Callable[..., str], width: int, state: str | None, *, close: bool = False
+) -> bool:
+    command = ("set", "viewport", str(width), "900")
+    if close:
+        step("close")
+    if state:
+        from browser_indexed_db import restore_indexed_db, saved_indexed_db
+
+        copy = saved_indexed_db(state)
+        if copy is None:
+            step("--state", state, *command)
+            return False
+        if not close:
+            step("close")
+        restore_indexed_db(step, state, copy)
+    step(*command)
+    return bool(state)
+
+
 def fresh_open(
     step: Callable[..., str],
     width: int,
@@ -112,9 +132,7 @@ def fresh_open(
     origin_url: str | None = None,
 ) -> None:
     """Start a fresh session at `width` with `--state` reloaded; when `origin_url` is given, land on it with scripts blocked and follow its redirects, then clear what inline code stored in sessionStorage, so the next open runs on the app's origin as a first visit."""
-    from browser_indexed_db import start_with_state
-
-    start_with_state(step, state, "set", "viewport", str(width), "900", close=True)
+    set_viewport(step, width, state, close=True)
     if origin_url is not None:
         step(*BLOCK_SCRIPTS)
         step("open", origin_url)
@@ -132,18 +150,14 @@ def frames_before_code(
 ) -> dict[int, Frame]:
     """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
     from browser import WIDTHS
-    from browser_indexed_db import start_with_state
 
     frames: dict[int, Frame] = {}
     for width in WIDTHS:
         fresh = width == WIDTHS[0] or fresh_widths
-        start_with_state(
+        set_viewport(
             step,
+            width,
             state if fresh else None,
-            "set",
-            "viewport",
-            str(width),
-            "900",
             close=fresh_widths and width != WIDTHS[0],
         )
         if fresh:
