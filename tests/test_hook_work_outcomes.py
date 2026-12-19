@@ -135,6 +135,32 @@ def test_two_copies_of_the_base_that_disagree_give_no_verdict(
     ), lines
 
 
+def test_base_disagreement_explains_only_the_lowest_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = """if '-control-case' in os.getcwd():
+        for index in range(22):
+            open(f'added-{index:02}.log', 'a').close()
+        seen = Path(os.environ['TMPDIR']) / 'seen'
+        if 'HOOK_WORK_OUT' in os.environ and not seen.exists():
+            seen.mkdir()
+            for _ in range(6):
+                open('higher-run-only.log', 'a').close()
+    else:
+        for _ in range(3):
+            open('base-only.log', 'a').close()"""
+    source, base, head = hooks_repository(tmp_path, body, base_body=body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    start = lines.index("  file opens by path:")
+    assert lines[start + 1 : start + 22] == [
+        "    'base-only.log': base 3, control 0",
+        *(f"    'added-{index:02}.log': base 0, control 1" for index in range(19)),
+        "    ... 3 more paths: base 0, control 3",
+    ]
+
+
 @pytest.mark.parametrize(
     ("recorded", "planted_ms"),
     [

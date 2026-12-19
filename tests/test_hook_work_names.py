@@ -1,0 +1,178 @@
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from conftest import init
+from test_hook_work import (
+    case_repository,
+    count_table,
+    hooks_repository,
+    run_command,
+    verdicts,
+    write_hooks,
+)
+
+import hook_work
+
+
+def test_head_only_names_opens_above_both_base_copies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_body = """if '-control-case' in os.getcwd():
+        open('control-only', 'a').close()
+    else:
+        open('base-only', 'a').close()"""
+    head_body = """open('control-only', 'a').close()
+    (Path.cwd() / 'head-only').open('a').close()"""
+    source, base, head = hooks_repository(tmp_path, head_body, base_body=base_body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    paths = [line for line in lines if line.startswith("    ")]
+    assert paths == ["    clone '/head-only': base 0, head 1, control 0"]
+
+
+def test_open_diagnostics_mask_home_and_source_checkout_prefixes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "private-home"
+    home.mkdir()
+    log = home / "example.log"
+    log.write_text("example")
+    monkeypatch.setenv("HOME", str(home))
+    source_hook = tmp_path / "hooks-repository/.hooks/fakework.py"
+    body = f"open({str(log)!r}).close()\n    open({str(source_hook)!r}).close()"
+    source, base, head = hooks_repository(tmp_path, body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    paths = {line for line in lines if line.startswith("    ")}
+    assert paths == {
+        "    '~/example.log': base 0, head 1, control 0",
+        "    source '/.hooks/fakework.py': base 0, head 1, control 0",
+    }
+
+
+def test_count_diagnostics_group_random_folders_and_pid_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = """control = '-control-case' in os.getcwd()
+    part = 'abcdefgh' if control else 'ijklmnop'
+    temporary = Path(os.environ['TMPDIR']) / f'hard-eng-push-{part}'
+    temporary.mkdir(exist_ok=True)
+    for _ in range(2 if control else 1):
+        (temporary / 'result.log').open('a').close()
+        open(f'gate-times.json.{os.getpid()}.tmp', 'a').close()"""
+    source, base, head = hooks_repository(tmp_path, body, base_body=body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    paths = [line for line in lines if line.startswith("    ")]
+    assert paths == [
+        "    'gate-times.json.<pid>.tmp': base 1, control 2",
+        "    temp '/hard-eng-push-<id>/result.log': base 1, control 2",
+    ]
+
+
+def test_groups_temporary_bytecode_settings_and_directory_probes() -> None:
+    records: hook_work.OpenCounts = Counter(
+        {
+            ("temp ", "/cdfk2s9n"): 1,
+            ("temp ", "/f4ypyzx1"): 1,
+            ("temp ", "/module.pyc.123456"): 1,
+            ("temp ", "/module.pyc.678901"): 1,
+            ("", "/example/.semgrep/settings43byy43l.yml"): 1,
+            ("", "/example/.semgrep/settingsdk76hm0r.yml"): 1,
+            ("clone ", "/coverage"): 1,
+        }
+    )
+    assert hook_work.open_groups(records) == {
+        ("temp ", "/<id>"): 2,
+        ("temp ", "/module.pyc.<id>"): 2,
+        ("", "/example/.semgrep/settings<id>.yml"): 2,
+        ("clone ", "/coverage"): 1,
+    }
+
+
+def test_file_open_records_add_up_with_child_pipes_and_exec(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    after_exec = "open('child-after-exec', 'a').close()"
+    child = (
+        "import os, sys\nopen('child-before-exec', 'a').close()\n"
+        f"os.execv(sys.executable, [sys.executable, '-c', {after_exec!r}])"
+    )
+    body = (
+        "open('parent-open', 'a').close()\n"
+        f"    subprocess.run([os.sys.executable, '-c', {child!r}], "
+        "capture_output=True, check=True)"
+    )
+    source, base, head = hooks_repository(tmp_path, body, base_body=body)
+    counted_runs = hook_work.counted_runs
+
+    def verify_counts(
+        clones: dict[str, hook_work.Clone], count_runs: int
+    ) -> tuple[hook_work.Counted, dict[str, str], dict[str, hook_work.OpenCounts]]:
+        counted, last_lines, opened = counted_runs(clones, count_runs)
+        for side, low in hook_work.lows(counted, hook_work.FILE_OPENS).items():
+            paths = opened[side]
+            for path in ("parent-open", "child-before-exec", "child-after-exec"):
+                assert paths["", path] == 1
+            assert paths.total() == low
+        return counted, last_lines, opened
+
+    monkeypatch.setattr(hook_work, "counted_runs", verify_counts)
+    run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+
+
+@pytest.mark.parametrize("module", ["gate_memory", "another_reader"])
+def test_only_stat_reads_under_the_memory_sampler_get_their_own_count(
+    module: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = [tmp_path / name for name in ("123/stat", "worker/stat", "123/status")]
+    for path in paths:
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    source = tmp_path / "hooks-repository"
+    init(source)
+    (source / ".hooks").mkdir()
+    (source / ".hooks" / f"{module}.py").write_text(
+        "def read_one(path):\n    open(path).close()\n\n"
+        "def resident_by_session(paths):\n"
+        "    for path in paths:\n        read_one(path)\n"
+    )
+    body = (
+        f"import {module}\n    {module}.resident_by_session({tuple(map(str, paths))!r})"
+    )
+    base = write_hooks(source, "base", body)
+    head = write_hooks(source, "head", body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    rows = count_table(lines, "session")
+    reads = int(module == "gate_memory")
+    assert rows["sampler reads"] == [reads, reads, reads, 0]
+    assert rows["sampler scans"] == [reads, reads, reads, 0]
+    assert verdicts(lines)["session"][0] == "yes"
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/stat").is_file(), reason="requires Linux /proc"
+)
+def test_a_stat_open_outside_the_sampler_still_fails_the_strict_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, base, head = hooks_repository(
+        tmp_path, "open(f'/proc/{os.getpid()}/stat').close()"
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    rows = count_table(lines, "session")
+    base_opens, head_opens, control_opens, _ = rows["file opens"]
+    assert (head_opens, control_opens) == (base_opens + 1, base_opens)
+    assert rows["sampler reads"] == [0, 0, 0, 0]
+    assert verdicts(lines)["session"][0] == "no"
+    assert "    '/proc/<pid>/stat': base 0, head 1, control 0" in lines
