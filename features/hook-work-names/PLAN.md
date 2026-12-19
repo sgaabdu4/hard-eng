@@ -39,10 +39,9 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 - [x] Regression: The counter reports raw sampler reads and scans separately. The strict file-open row counts a read of the same stat path outside the sampler. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_a_stat_open_outside_the_sampler_still_fails_the_strict_count` on `hook_work.py`.
 - [x] Logic: The repaired pre-push entry gives a verdict with equal file-open counts in five real comparisons of the same hook tree. → N/A — fixtures cannot prove repeatability of real pre-push runs on the machine. controls/equal-1.log through controls/equal-5.log each give a positive count verdict with five counted samples per side and no CPU phase.
 - [x] Logic: A hook with one additional open still gives a negative count verdict in three real comparisons. → N/A — fixtures cannot prove the real hook outcome. controls/positive-1.log through controls/positive-3.log each show one more source-file open on head and a negative count verdict.
-
-- [ ] Logic: Only numeric process stat paths under /proc count as sampler reads. Judge total reads per scan against base plus the gap between base and control. A side with zero scans counts its reads in full, normally zero. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan`.
-- [ ] Logic: The command refuses fewer than one timed pass in one line. → `tests/test_hook_work_outcomes.py::test_zero_timed_passes_give_one_line_of_help`.
-- [ ] Logic: A linked home and its real path both display as home. → `tests/test_hook_work_names.py::test_open_diagnostics_mask_a_linked_home_and_its_target`.
+- [x] Logic: Only numeric process stat paths under /proc count as sampler reads. Judge total reads per scan against base plus the gap between base and control. A side with zero scans counts its reads in full, normally zero. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan`.
+- [x] Logic: The command refuses fewer than one timed pass in one line. → `tests/test_hook_work_outcomes.py::test_zero_timed_passes_give_one_line_of_help`.
+- [x] Logic: A linked home and its real path both display as home. → `tests/test_hook_work_names.py::test_open_diagnostics_mask_a_linked_home_and_its_target`.
 
 ## Baseline + execution
 
@@ -67,12 +66,90 @@ Evidence: The first diagnostic run had three expected failures and one matching-
 - `one-refusal-paths.log` gives totals of 3,742/3,556/3,700 and numeric process-stat reads of 993/807/951. Each side recorded 2,749 other opens, including 225 opens without a path. The sampler opened some individual numeric stat paths 16 or 17 times.
 - `own-grouped-paths.txt` and `one-refusal-grouped-paths.txt` isolate the process-stat group as the only group with different base and control counts. The additional bytecode and temporary-name fixture failed before the grouping change. All eight name tests passed afterward.
 - The gate memory reader is the source of the numeric process-stat variance. The scan fixture went from four stat opens to one. The real Linux comparison in `live-scan.log` went from 62 to 2 with 47,099,904 resident bytes on both readings.
-- Pre-fix replay collected the current tests and reproduced nine hook-work failures and two sampler failures. The original permission-fallback case passed. The branch-order check passed after moving the red test commits before the fixes. The rebuilt tree matched the saved tree.
+- The first replay reproduced nine hook-work failures and two sampler failures. The permission guard passed. The branch-order check passed after moving the red test commits before the fixes. The rebuilt tree matched the saved tree.
 - All eight takes below ran before the rebase through `tmp/counts_only.py`. It replaced `control_band`, `cpu_lines` and `verdict` and passed `--runs 0`.
 - The five identical-tree takes had 2,748, 2,746, 2,746, 2,746 and 2,746 strict opens per side. Take four had 17/16/16 sampler scans. Take five had 33/34/34 sampler reads. Each comparison took the shared lock separately while the machine remained in use.
 - All three extra-open takes measured 2,746/2,747/2,746 strict opens. Each named the clone's `.hooks/hard-eng.py` at 2/3/2 opens. The outside-sampler Linux fixture also caught one additional numeric process-stat open.
 - The rest shard passed against the initially assigned base. After a plain rebase onto the fetched develop tip, all 170 focused tests passed and the pre-fix replays and commit order passed again. The current rest shard and quick check passed every native gate and returned the Complete-stage requirement. The quick check with Ready selected passed. The plan remains Ready for review.
+- The second review led to eight failing assertions. The 19 focused cases then passed. The fake session lookup reads the fixture stat files. Each folder now goes through the same filter.
+- With 16 scans per side, 1,000 sampler reads against 32 on each base now give a negative verdict. The same 1,000 reads over 500 scans pass. The comparison pools reads and scans across counted runs before dividing.
+- On a small session fixture, `--runs 0` exited 1 with an IndexError before the fix. It now exits 1 with only `Hard Eng: --runs must be at least 1`.
+- The second replay overlaid the current tests on each pre-fix tree. All ten cases collected and failed by assertion. The first row uses the file opens case. The two session lookup guards are outside this count.
+- All 249 tests in the nine files that mention the tool, its case helpers or gate memory passed.
 - Not checked: the CPU band on a quiet machine.
+
+The shipped command ran twice with `--base origin/develop --entry pre-push` and default sample counts. Both runs judged the sampler rate and kept strict file opens equal across all three sides. The count table shows the minimum of each row. The sampler verdict uses the totals across all five counted runs per side.
+
+Take 1 from `pre-push-1.log`
+
+```text
+hook-work: base 4c1d78c head 5b51740, case case (b396847 to 3c6914b); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
+pre-push: exit codes base 0 head 0 control 0
+  count                   base        head     control     noise
+  calls               33626487    33578942    33623009      6482
+  imports                 2008        2008        2008         0
+  file opens              2749        2749        2749         0
+  sampler reads            865          26         815       110
+  sampler scans             13          13          13         2
+  process starts            80          80          80         0
+  git starts                63          63          63         0
+  regex compiles          4506        4506        4506         0
+  gate runs                  3           3           3         0
+CPU ms, one line for each run (counts above judge the work; CPU judges the time)
+  pre-push run 1: base 5808.7 head 5569.2 control 5739.1 (head - base -239.5, control - base -69.6)
+  pre-push run 2: base 5766.6 head 5800.8 control 5515.7 (head - base +34.2, control - base -250.8)
+  pre-push CPU band: 437.098 ms
+
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+```
+
+Take 2 from `pre-push-2.log`
+
+```text
+hook-work: base 4c1d78c head 5b51740, case case (957f430 to e2c1de0); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
+pre-push: exit codes base 0 head 0 control 0
+  count                   base        head     control     noise
+  calls               33630047    33578463    33630088      4553
+  imports                 2008        2008        2008         0
+  file opens              2747        2747        2747         0
+  sampler reads            948          25         949        73
+  sampler scans             13          13          13         1
+  process starts            78          78          78         0
+  git starts                61          61          61         0
+  regex compiles          4506        4506        4506         0
+  gate runs                  3           3           3         0
+CPU ms, one line for each run (counts above judge the work; CPU judges the time)
+  pre-push run 1: base 5844.2 head 5771.9 control 5796.8 (head - base -72.3, control - base -47.4)
+  pre-push run 2: base 5915.7 head 5843.9 control 5752.9 (head - base -71.8, control - base -162.8)
+  pre-push CPU band: 194.062 ms
+
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+```
+
+Negative take from `negative.log`. The same command compared the measured tree with a copy that opened its pre-push source once more.
+
+```text
+hook-work: base 5b51740 head 3a8ac9f, case case (299738a to 169f78f); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
+pre-push: exit codes base 0 head 0 control 0
+  count                   base        head     control     noise
+  calls               33578343    33578374    33578407       204
+  imports                 2008        2008        2008         0
+  file opens              2747        2748        2747         0
+  sampler reads             25          25          25         2
+  sampler scans             13          13          13         0
+  process starts            78          78          78         0
+  git starts                61          61          61         0
+  regex compiles          4506        4506        4506         0
+  gate runs                  3           3           3         0
+  file opens by path:
+    clone '/.hooks/hard-eng.py': base 2, head 3, control 2
+CPU ms, one line for each run (counts above judge the work; CPU judges the time)
+  pre-push run 1: base 5788.3 head 5552.5 control 5840.6 (head - base -235.9, control - base +52.3)
+  pre-push run 2: base 5802.0 head 5805.1 control 5792.7 (head - base +3.1, control - base -9.3)
+  pre-push CPU band: 194.302 ms
+
+pre-push: counts head <= base: no; CPU difference inside the control band: yes
+```
 
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
