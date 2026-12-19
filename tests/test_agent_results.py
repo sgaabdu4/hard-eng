@@ -359,6 +359,27 @@ def test_claude_preflight_checks_isolated_sign_in(
 
 
 @pytest.mark.parametrize(
+    ("env", "cause"),
+    [(["excluded"], "env"), ({"ANTHROPIC_BASE_URL": 123}, "ANTHROPIC_BASE_URL")],
+)
+def test_invalid_claude_routing_blocks_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: object, cause: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    user.write_text(json.dumps({"apiKeyHelper": "fixture-only", "env": env}))
+    log = fake_cli(tmp_path / "bin", "claude", '{"loggedIn":true}')
+    monkeypatch.setenv("PATH", str(log.parent))
+    ready = agent_clients.claude_preflight()
+    assert ready.blocker == f"claude is not signed in: invalid {cause}"
+    options = Namespace(model="m", effort="high", timeout=60)
+    run = agent_clients.claude_run(tmp_path, tmp_path, options, "prompt", "grader")
+    assert not run.completed and run.problems == [ready.blocker]
+    assert json.loads(log.read_text())["argv"] == ["--version"]
+
+
+@pytest.mark.parametrize(
     ("kind", "age", "blocked"),
     [("quota", 60.0, True), ("quota", 3600.0, False), ("timeout", 60.0, False)],
 )
