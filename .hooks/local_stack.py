@@ -373,7 +373,7 @@ def _path_problem(path: str, folder: str) -> str | None:
     ):
         return (
             f"uploads `{shown}` when it fails, which does not hold the suite's output folder "
-            f"`{folder}`; change the upload path `{shown}` to `{folder}`"
+            f"`{folder}`; add `{folder}` to that upload's paths"
         )
     for line in dropped:
         plain = _plain(line)
@@ -393,6 +393,11 @@ def _upload_problem(paths: list[str], folder: str) -> str | None:
     """The first path problem with its edit, or None when one upload holds the folder."""
     problems = [_path_problem(path, folder) for path in paths]
     return None if None in problems else problems[0]
+
+
+def _step_path(step: dict[object, object]) -> str:
+    given = step.get("with")
+    return str(given.get("path", "")) if isinstance(given, dict) else ""
 
 
 def _covers_failure(condition: object) -> bool:
@@ -435,19 +440,15 @@ def _github_recording(name: str, text: str, folder: str) -> list[str]:
             if isinstance(step, dict) and "upload-artifact" in str(step.get("uses", ""))
         ]
         kept = [step for step in uploads if _covers_failure(step.get("if"))]
-        if uploads and not kept:
-            shown = str(uploads[0].get("if") or "success()")
+        held = [s for s in uploads if _path_problem(_step_path(s), folder) is None]
+        if held and not kept:
+            shown = str(held[0].get("if") or "success()")
             hits.append(
                 f"{where} keeps no recording when it fails: its upload step runs only under "
                 f"`{shown}`; give that step one of the whole conditions {COVERING}"
             )
             continue
-        paths = [
-            str(step["with"].get("path", ""))
-            if isinstance(step.get("with"), dict)
-            else ""
-            for step in kept
-        ]
+        paths = [_step_path(step) for step in kept]
         if not paths:
             fix = (
                 f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add "

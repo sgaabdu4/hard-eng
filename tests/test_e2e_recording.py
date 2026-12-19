@@ -173,8 +173,8 @@ def test_an_unreadable_ci_file_gets_a_repair_step(
     [
         (
             "test-results",
-            "change the upload path `test-results` to `web/test-results`",
-            "web/test-results",
+            "add `web/test-results` to that upload's paths",
+            "|\n            test-results\n            web/test-results",
         ),
         (
             "${{ env.OUT }}",
