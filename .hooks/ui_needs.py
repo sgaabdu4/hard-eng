@@ -242,8 +242,8 @@ def _plan_routes(
 
 def _unchanged_plans(
     active: dict[str, str],
-) -> tuple[list[tuple[str, list[str]]], list[str]]:
-    unchanged: list[tuple[str, list[str]]] = []
+) -> tuple[list[tuple[str, str, list[str]]], list[str]]:
+    unchanged: list[tuple[str, str, list[str]]] = []
     problems: list[str] = []
     for name, text in active.items():
         if UNCHANGED_LINE.match(ref := reference_section(text)):
@@ -251,7 +251,7 @@ def _unchanged_plans(
             if problem:
                 problems.append(f"{name}: {problem}")
             else:
-                unchanged.append((ref, routes))
+                unchanged.append((name, ref, routes))
     return unchanged, problems
 
 
@@ -321,10 +321,47 @@ def _web_evidence(
     return None, groups
 
 
+def _plans_text(plan_problems: list[str], web: UiEvidence | str | None) -> str:
+    """The plan problems in one text, then what the other valid plans' captures still lack; the look record waits, as it needs captures that these plans may still change."""
+    shown: str | None = web if isinstance(web, str) else None
+    if isinstance(web, UiEvidence):
+        missing = [group for group in web.groups if group.problem]
+        shown = (
+            missing_text(web.head, missing, web.saved_sign_ins, web.drift)
+            if missing
+            else web.drift
+        )
+    text = problem_text(
+        "the plans", [Problem("", problem) for problem in plan_problems]
+    )
+    return "\n".join(part for part in (text, shown) if part)
+
+
+def _plan_state(
+    root: Path,
+    evidence: Path,
+    active: dict[str, str],
+    visible: list[str],
+    when: tuple[str, str, bool, int],
+) -> tuple[list[tuple[str, str, list[str]]], dict[str, tuple[str, ...]], list[str]]:
+    """The unchanged plans, the routes of the other plans and the problems of all of them that no capture fixes: a Surface line that cannot be read, and an unchanged pair that does not hold."""
+    head, base_branch, dirty_ui, min_mtime_ns = when
+    unchanged, unread_problems = _unchanged_plans(active)
+    plan_routes, syntax_problems = _plan_routes(active, visible)
+    problems = [*unread_problems, *syntax_problems]
+    if unchanged and (
+        pairs := _unchanged_plans_problem(
+            root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
+        )
+    ):
+        problems.append(pairs)
+    return unchanged, plan_routes, problems
+
+
 def ui_evidence(
     root: Path, base: str | None, context: VisibleContext | None
 ) -> UiEvidence | str | None:
-    """What the visible UI change still needs: None when nothing, a text for a problem that no capture fixes, else the route groups and the drift and look problems."""
+    """What the visible UI change still needs: None when nothing, a text for a problem that no capture fixes (the plan problems, with what the other plans' captures lack), else the route groups and the drift and look problems."""
     if context is None:
         return None
     head, base_branch, patterns, changed, visible, candidates = context
@@ -337,24 +374,20 @@ def ui_evidence(
         return problem
     evidence = evidence_root(root)
     dirty_ui, min_mtime_ns = _dirty_ui_mtime_ns(root, patterns, visible)
-    unchanged, unread_problems = _unchanged_plans(active)
-    plan_routes, syntax_problems = _plan_routes(active, visible)
-    if plan_problems := [*unread_problems, *syntax_problems]:
-        return problem_text(
-            "the plans", [Problem("", problem) for problem in plan_problems]
-        )
-    if unchanged:
-        if problem := _unchanged_plans_problem(
-            root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
-        ):
-            return problem
-        if not plan_routes:
+    unchanged, plan_routes, plan_problems = _plan_state(
+        root, evidence, active, visible, (head, base_branch, dirty_ui, min_mtime_ns)
+    )
+    if not plan_routes:
+        if plan_problems:
+            return _plans_text(plan_problems, None)
+        if unchanged:
             return None
     from ui_regress import branch_base, old_finder
 
     point = partial(branch_base, root, base_branch, head)
     new_findings = old_finder(root, evidence, point)
     groups: tuple[RouteGroup, ...] = ()
+    early: UiEvidence | str | None = None
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):
         early, groups = _web_evidence(
             root,
@@ -368,9 +401,11 @@ def ui_evidence(
             new_findings,
             point,
         )
-        if early is not None:
-            return early
-    unchanged_scopes = [routes for _, routes in unchanged]
+    if plan_problems:
+        return _plans_text(plan_problems, early)
+    if early is not None:
+        return early
+    unchanged_scopes = [routes for _, _, routes in unchanged]
     listed = (
         [
             route

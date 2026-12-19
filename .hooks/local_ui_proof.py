@@ -4,6 +4,7 @@ import json
 import os
 import re
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Concatenate, cast
 
@@ -19,7 +20,6 @@ PLAN_ROUTE_TOKEN = re.compile(
     re.IGNORECASE,
 )
 from ui_proof import (
-    UNCHANGED_LINE,
     Change,
     Described,
     NewFindings,
@@ -33,6 +33,7 @@ from ui_proof import (
     matches,
     measured_digest_problem,
     merge_base,
+    off_surface_problem,
     problem_text,
     set_problems,
     ui_evidence,
@@ -221,36 +222,35 @@ def _local_browser_proof(
             ),
         )
 
-    def judged(stem: str, own_only: bool) -> tuple[Problems, set[str]]:
-        lines, hashes = capture_set_problem(
-            root,
-            by_image,
-            stem,
-            head,
-            routes,
-            allow_dirty=dirty_tree,
-            min_mtime_ns=min_mtime_ns,
-            new_findings=new_findings,
-            own_only=own_only,
-        )
-        return set_problems(stem, lines), hashes
-
+    judge = partial(
+        capture_set_problem,
+        root,
+        by_image,
+        head=head,
+        routes=routes,
+        allow_dirty=dirty_tree,
+        min_mtime_ns=min_mtime_ns,
+        new_findings=new_findings,
+    )
     clean: dict[str, set[str]] = {}
+    for stem in stems:
+        first, hashes = judge(stem, collect=False)
+        if not first:
+            clean[stem] = hashes
+    if clean:
+        return clean, None
     problems: Problems = []
     foreign: list[str] = []
     for stem in stems:
-        lines, hashes = judged(stem, bool(routes))
-        if hashes:
-            clean[stem] = hashes
-        elif lines:
-            problems += lines
+        lines, _ = judge(stem, own_only=bool(routes))
+        if lines:
+            problems += set_problems(stem, lines)
         else:
             foreign.append(stem)
-    if not clean and not problems:
+    if not problems:
         for stem in foreign:
-            problems += judged(stem, False)[0][:1]
-    if clean:
-        return clean, None
+            if line := off_surface_problem(by_image, stem, routes):
+                problems += set_problems(stem, [line])
     return {}, problem_text("the capture sets of this route group", problems)
 
 
@@ -463,7 +463,7 @@ def local_visible_context(
 def _unchanged_plans_problem(
     root: Path,
     evidence: Path,
-    items: list[tuple[str, list[str]]],
+    items: list[tuple[str, str, list[str]]],
     head: str,
     base_branch: str,
     dirty_ui: bool,
@@ -473,10 +473,8 @@ def _unchanged_plans_problem(
 
     base_sha = merge_base(root, base_branch, head=head)
     problems = [
-        Problem(
-            Path(found[2]).name if (found := UNCHANGED_LINE.match(ref)) else "", problem
-        )
-        for ref, routes in items
+        Problem("", f"{name}: {problem}")
+        for name, ref, routes in items
         if (
             problem := unchanged_problem(
                 root,
