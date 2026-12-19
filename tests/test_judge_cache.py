@@ -76,6 +76,16 @@ def test_a_changed_rubric_or_another_judge_asks_the_controls_again(
             "You've hit your weekly limit",
         ),
         (Agent(False, "", {}, ["Usage limit reached"], []), "Usage limit reached"),
+        (Agent(False, "partial", {}, ["timeout"], []), "timeout"),
+        (Agent(False, "authentication_error", {}, [], []), "authentication_error"),
+        (
+            Agent(False, "partial", {}, ["rate_limit_error", "no credit"], []),
+            "rate_limit_error; no credit",
+        ),
+        (Agent(True, "Not logged in", {}, [], []), "Not logged in"),
+        (Agent(True, "Usage limit reached", {}, [], []), "Usage limit reached"),
+        (Agent(True, "Rate limit", {}, [], []), "Rate limit"),
+        (Agent(True, "Invalid API key", {}, [], []), "Invalid API key"),
         (
             Agent(True, '{"ok":false}', {}, [], []),
             "the judge misgraded the sound calibration report",
