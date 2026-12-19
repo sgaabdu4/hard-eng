@@ -86,6 +86,23 @@ def test_lost_recheck(tmp_path: Path, project: Path, renamed: bool) -> None:
     assert len(rechecks(log)) == 1 and CRAMPED in rechecks(log)[0]
 
 
+@pytest.mark.parametrize("renamed", [False, True], ids=["kept", "renamed"])
+def test_fix_rename_change(tmp_path: Path, project: Path, renamed: bool) -> None:
+    image = first_read(tmp_path, project, answer(1, CRAMPED))
+    design(project, KEPT, NEW)
+    image.write_bytes(image.read_bytes() + b"v2")
+    capture(image, project)
+    gone = "Recheck R1: gone. image-1.png: the card has room"
+    log = install_agent(tmp_path, "claude", 1, answer(1, recheck=gone))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    assert len(rechecks(log)) == 1
+    image = changed_after_rename(tmp_path, project, image, renamed, failing=False)
+    log = install_agent(tmp_path, "claude", 1, answer(1, CRAMPED))
+    record = run_look(project, "codex", [image])
+    assert (record["outcome"], rechecks(log)) == ("clean", [])
+    assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
+
+
 def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
