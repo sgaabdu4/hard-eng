@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from challenge import PLACE_PATH, store
-from ship_record import tree_of
+from ship_record import _is_ancestor, tree_of
 
 EQUAL_TREE = "equal-tree"
 JOIN_COVER = "join:"
@@ -177,8 +177,6 @@ def join_verdict(
 def related_join_review(
     root: Path, head: str, current: str, reviewed: str, previous: str
 ) -> bool:
-    from ship_record import _is_ancestor
-
     if previous == current:
         return True
     old, new = inherited_tips(previous), inherited_tips(current)
@@ -227,16 +225,6 @@ def equal_tree_review(
             )
             return (commit, record) if clean else ("", {})
     return "", {}
-
-
-def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
-    found = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", commit, revision],
-        cwd=root,
-        capture_output=True,
-        check=False,
-    )
-    return bool(commit) and found.returncode == 0
 
 
 def start_moved(root: Path, last: str, cover: str | None) -> bool:
