@@ -291,6 +291,8 @@ def test_no_state_commands_skip_the_restore_modules(
     import sys
 
     modules = {"browser_indexed_db", "browser_signin"}
+    if command == "stepped":
+        modules.add("ui_load_frames")
     for module in modules:
         monkeypatch.delitem(sys.modules, module, raising=False)
     app.account_page(tmp_path, "show(true);")
