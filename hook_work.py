@@ -618,13 +618,9 @@ def verdict(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
-    base, head, control = (
-        Fraction(
-            sum(values(counted, side, "sampler reads")),
-            sum(values(counted, side, "sampler scans")) or 1,
-        )
-        for side in SIDES
-    )
+    reads = lows(counted, "sampler reads")
+    scans = lows(counted, "sampler scans")
+    base, head, control = (Fraction(reads[side], scans[side] or 1) for side in SIDES)
     excess = head > base + abs(base - control)
     reason = "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
