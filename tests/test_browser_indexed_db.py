@@ -254,6 +254,49 @@ def test_plain_restore_recovers_after_removing_the_start_script(
         plain_step(tmp_path, name, "close")
 
 
+@pytest.mark.parametrize("command", ["capture", "stepped", "measure"])
+def test_no_state_commands_skip_the_restore_modules(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    import sys
+
+    modules = {"browser_indexed_db", "browser_signin"}
+    for module in modules:
+        monkeypatch.delitem(sys.modules, module, raising=False)
+    app.account_page(tmp_path, "show(true);")
+    url = site + "/app.html"
+    if command == "measure":
+        name = session()
+        try:
+            plain_step(tmp_path, name, "open", url)
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", name, "--name", command]
+                )
+                == 0
+            )
+        finally:
+            plain_step(tmp_path, name, "close")
+    elif command == "stepped":
+        states = tmp_path / "states.json"
+        states.write_text(
+            json.dumps([{"name": command, "url": url, "steps": [["click", "#status"]]}])
+        )
+        browser.browser_command(
+            tmp_path, ["capture", "--session", session(), "--states", str(states)]
+        )
+    else:
+        app.capture(browser, tmp_path, url, command)
+    app.check_images(
+        app.kept(tmp_path, command), count=1 if command == "measure" else 3
+    )
+    assert modules.isdisjoint(sys.modules)
+
+
 def test_three_captures_do_not_resend_the_outbox(
     tmp_path: Path,
     site: str,
