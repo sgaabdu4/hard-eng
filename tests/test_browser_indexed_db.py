@@ -94,9 +94,10 @@ def test_oversized_dump_stops_reading_before_the_last_row(
         step("close")
 
 
-@pytest.mark.parametrize("stage", ["restore", "check"])
-def test_signin_reports_a_gap_when_its_own_check_fails(
+@pytest.mark.parametrize("stage", ["restore", "count", "moved"])
+def test_cookie_signin_skips_an_unusable_copy(
     tmp_path: Path,
+    site: str,
     browser: ModuleType,
     role: Path,
     capsys: pytest.CaptureFixture[str],
@@ -105,35 +106,91 @@ def test_signin_reports_a_gap_when_its_own_check_fails(
 ) -> None:
     import browser_signin
 
-    app.login_page(tmp_path, app.write_account(app.TOKEN, app.move_to("/app.html")))
+    app.login_page(
+        tmp_path,
+        app.write_account(
+            app.TOKEN,
+            'document.cookie = "fixture=signed; Path=/";' + app.move_to("/app.html"),
+        ),
+    )
     app.account_page(
         tmp_path,
-        app.IDB_READ
-        + 'IDBObjectStore.prototype.count = () => { throw new Error("fixture-one"); };',
+        'if (!document.cookie.includes("fixture=signed")) location.replace("/login");',
     )
-    real = browser_signin.run_tool
+    if stage == "moved":
+        real = browser_signin.run_tool
 
-    def fail(
-        tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        if stage == "restore" and text and "const saved = JSON.parse" in text:
-            result = ["account", "people"]
-            return subprocess.CompletedProcess(
-                arguments, 0, json.dumps(json.dumps(result)), ""
-            )
-        return real(tool, folder, name, *arguments, text=text)
+        def move(
+            tool: str, folder: Path, name: str, *args: str, text: str | None = None
+        ) -> subprocess.CompletedProcess[str]:
+            if text and "const valueKind" in text:
+                browser.require(
+                    real(
+                        tool,
+                        folder,
+                        name,
+                        "open",
+                        site.replace("127.0.0.1", "localhost") + "/cached",
+                    )
+                )
+            return real(tool, folder, name, *args, text=text)
 
-    monkeypatch.setattr(browser_signin, "run_tool", fail)
-    assert app.signin(browser, tmp_path) == 1
+        monkeypatch.setattr(browser_signin, "run_tool", move)
+    else:
+        script = tmp_path / "broken.js"
+        method = "add" if stage == "restore" else "count"
+        script.write_text(
+            f'IDBObjectStore.prototype.{method} = () => {{ throw new Error("fixture-one"); }};'
+        )
+        monkeypatch.setenv(browser.INIT_SCRIPTS, str(script))
+    assert app.signin(browser, tmp_path) == 0
     error = capsys.readouterr().err
-    assert all(
-        word in error
-        for word in ("account", "people", "with the facts in this message")
+    assert error.count("skipped") == 1 and "IndexedDB" in error
+    assert "capture again" not in error and app.TOKEN not in error
+    assert app.COPY not in json.loads(role.read_text())
+    name = session()
+    try:
+        plain_step(tmp_path, name, "--state", str(role), "open", site + "/app.html")
+        assert plain_step(tmp_path, name, "get", "url").strip() == site + "/app.html"
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
+@pytest.mark.parametrize("fragment", ["", "#/home"], ids=["same-url", "hash-route"])
+def test_cookie_signin_at_login_address_with_empty_database(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    fragment: str,
+) -> None:
+    get = app.Site.do_GET
+
+    def signed(handler: app.Site) -> None:
+        if handler.path == "/login" and "fixture=signed" in handler.headers.get(
+            "Cookie", ""
+        ):
+            handler.reply(
+                200,
+                '<p>Home</p><script>indexedDB.open("cache").onupgradeneeded = e => e.target.result.createObjectStore("entries")</script>',
+            )
+        else:
+            get(handler)
+
+    monkeypatch.setattr(app.Site, "do_GET", signed)
+    app.login_page(
+        tmp_path,
+        'document.cookie = "fixture=signed; Path=/";'
+        + app.move_to("/login" + fragment),
     )
-    assert not any(
-        word in error for word in ("capture again", "no image was kept", app.TOKEN)
-    )
-    assert not role.exists()
+    assert app.signin(browser, tmp_path) == 0
+    saved = json.loads(role.read_text())
+    assert saved["cookies"] and app.COPY not in saved
+    error = capsys.readouterr().err
+    assert error.count("skipped") == 1
+    assert "no IndexedDB store held rows after a test load" in error
+    assert "worked without" not in error
 
 
 def test_signin_names_the_http_error_and_role_url(
