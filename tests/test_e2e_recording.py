@@ -669,10 +669,12 @@ def test_the_writer_adds_the_upload_only_to_the_job_it_checked(
     import local_stack_setup
     from shards import UPLOAD
 
-    env = "    env:\n      KEY: ${{ secrets.KEY }}\n" if secret else ""
+    token = "          GITHUB_TOKEN: ${{ github.token }}\n"
+    key = "          KEY: ${{ secrets.KEY }}\n" if secret else ""
 
     def renamed(workflow: str) -> str:
-        return workflow.replace("\n  local-stack:\n", f"\n  browser-e2e:\n{env}", 1)
+        head, job = workflow.split("\n  local-stack:\n", 1)
+        return f"{head}\n  browser-e2e:\n" + job.replace(token, token + key, 1)
 
     _, after = _write_again(tmp_path, renamed)
     assert local_stack_setup.KEEP_NAME not in after

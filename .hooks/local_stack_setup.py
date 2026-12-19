@@ -17,9 +17,9 @@ from local_stack import (
     FLUTTER_REPORT,
     JOB,
     KEEP_TITLE,
-    SECRET_FIX,
     ONE_PLAYWRIGHT_RUN,
     OUTPUT,
+    SECRET_FIX,
     TRACE_FLAGS,
     Suite,
     code_lines,
@@ -260,7 +260,7 @@ def _with_keep(root: Path, content: str) -> str:
     folder = output_folder(suite)
     start = content.find("\n" + JOB_NAME)
     after = (
-        re.compile(NEXT_JOB, re.M).search(content, start + 1 + len(JOB_NAME))
+        re.compile(NEXT_JOB, re.MULTILINE).search(content, start + 1 + len(JOB_NAME))
         if start >= 0
         else None
     )
