@@ -119,6 +119,22 @@ def test_a_new_finding_on_an_unchanged_line_is_not_counted(
     assert text.endswith("VERDICT: clean\n")
 
 
+def test_a_must_fix_that_is_not_counted_does_not_block_beside_a_counted_worth_fixing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = guard(3)\n")
+    output = (
+        "src/a.py:3 worth fixing the name says little\n"
+        "src/other.py:2 must fix an old read that no review named\nVERDICT: findings"
+    )
+    run(branch, tmp_path, "fix", output)
+    outcome, _, text = counted(branch)
+    assert outcome == "clean"
+    assert f"{challenge.NOT_COUNTED}src/other.py:2" in text
+    assert not challenge.unplaced_must_fix(text.replace("clean", "findings"))
+
+
 def test_a_new_finding_on_changed_tool_code_under_tests_counts(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
