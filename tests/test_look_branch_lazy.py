@@ -1,6 +1,7 @@
 """A look run whose records all belong to the head asks git nothing about its branch and does not load the module that asks."""
 
 import collections
+import gc
 import json
 import subprocess
 import sys
@@ -113,9 +114,9 @@ def test_no_clean_capture_is_asked_about_without_asking_git(
 
     project, _, point = project_with_head_record(tmp_path, monkeypatch)
     result, starts, loaded = without_branch_module(
-        monkeypatch, lambda: look_ends.clean_commits(project, point, [])
+        monkeypatch, lambda: look_ends.clean_captures(project, point, [], point)
     )
-    assert result == set()
+    assert result == []
     assert not starts
     assert not loaded
 
@@ -159,3 +160,64 @@ def test_look_ends_does_not_load_look_on_import() -> None:
         check=True,
     )
     assert done.stdout.strip() == "False"
+
+
+def measured(
+    work: Callable[[], object], monkeypatch: pytest.MonkeyPatch
+) -> tuple[int, int]:
+    """The Python calls that `work` makes and the git processes that it starts."""
+    starts = 0
+    real: Callable[..., object] = subprocess.Popen
+    calls = 0
+
+    def counting(*args: object, **keywords: object) -> object:
+        nonlocal starts
+        starts += 1
+        return real(*args, **keywords)
+
+    def profile(frame: object, event: str, arg: object) -> None:
+        nonlocal calls
+        calls += event in ("call", "c_call")
+
+    monkeypatch.setattr(subprocess, "Popen", counting)
+    gc.collect()
+    gc.disable()
+    sys.setprofile(profile)
+    try:
+        work()
+    finally:
+        sys.setprofile(None)
+        gc.enable()
+        monkeypatch.setattr(subprocess, "Popen", real)
+    return calls, starts
+
+
+def base_capture_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool = False
+) -> tuple[int, int]:
+    """The cost of judging the head's findings against a base capture taken at the base commit."""
+    from project_files import keeping
+    from test_base_capture_counts import at, take, update_branch
+    from test_ui_regress_app_commit import OLD, old_finder_of
+
+    tmp_path.mkdir(parents=True)
+    root, base, _, head = update_branch(tmp_path)
+    at(root, base)
+    take(root, "after-base", OLD)
+    at(root, head)
+    take(root, "after", OLD)
+
+    def judge() -> None:
+        assert old_finder_of(root, base, head) == [None, None, None]
+
+    with keeping(*(["records"] if cached else [])):
+        return measured(judge, monkeypatch)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_a_pull_request_whose_base_captures_pass_makes_no_new_git_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
+    base_capture_work(tmp_path / "warm", monkeypatch)
+    _, starts = base_capture_work(tmp_path / "measured", monkeypatch, cached)
+    assert starts == 0

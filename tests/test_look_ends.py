@@ -790,3 +790,67 @@ def test_a_decision_dispute_of_a_carried_finding_reads_the_plans_of_its_commit_o
     monkeypatch.setattr(look_dispute, "_branch_decisions", counted)
     assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
     assert scanned == [head_of(project)]
+
+
+def untouched_head(root: Path, base: str, head: str) -> bool:
+    from look_ends import ends_of
+    from look_pictures import Pictures
+    from test_base_capture_counts import read
+
+    after = read(root, "after")
+    shown = [("frame", str(after["image"]), str(after["sha256"]))]
+    ends = ends_of(root, head, base, shown, [], Pictures.read(root), base)
+    return "frame" in ends.untouched
+
+
+def test_a_head_picture_with_the_bytes_of_a_capture_at_the_update_commit_is_untouched(
+    tmp_path: Path,
+) -> None:
+    from test_base_capture_counts import at, take, update_branch
+
+    root, base, first, head = update_branch(tmp_path)
+    at(root, first)
+    take(root, "after-base", shared="same")
+    at(root, head)
+    take(root, "after", shared="same")
+    assert untouched_head(root, base, head)
+
+
+@pytest.mark.parametrize("edit", ["content/terms.md", ".hooks/browser.py"])
+def test_a_picture_is_never_its_own_base(tmp_path: Path, edit: str) -> None:
+    from test_base_capture_counts import SCREEN, save, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    head = save(root, {edit: "changed\n"})
+    take(root, "after", shared="same")
+    assert not untouched_head(root, base, head)
+    if edit == "content/terms.md":
+        take(root, "after-base", shared="same")
+        tip = save(root, SCREEN)
+        take(root, "after", shared="same")
+        assert not untouched_head(root, base, tip)
+
+
+def test_a_current_engine_record_does_not_qualify_other_records_at_its_commit(
+    tmp_path: Path,
+) -> None:
+    from look_skipped import old_findings
+    from test_base_capture_counts import SETUP, at, read, save, take, update_branch
+    from test_ui_regress_app_commit import SCALE
+
+    root, base, first, _ = update_branch(tmp_path)
+    head = save(root, {SETUP: "x = 3\n"})
+    at(root, first)
+    take(root, "qualified", route="/other")
+    take(root, "no-pins", {390: [SCALE]}, old_tool=True, shared="same")
+    at(root, head)
+    take(root, "after", {390: [SCALE]}, shared="same")
+    digest = str(read(root, "after")["sha256"])
+    old, same, _ = old_findings(root, head, base, [Path("after-390.png")], [digest])
+    assert digest not in old and digest not in same
+    at(root, first)
+    take(root, "no-pins", {390: [SCALE]}, shared="same")
+    at(root, head)
+    old, same, _ = old_findings(root, head, base, [Path("after-390.png")], [digest])
+    assert digest in old and digest in same

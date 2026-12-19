@@ -799,7 +799,7 @@ def test_batch_replay_proves_only_fresh_openings(
     tmp_path: Path, site: str, browser: ModuleType, mode: str
 ) -> None:
     from test_browser import plain_step
-    from ui_regress import _same_position_state
+    from ui_position import same_position_state
 
     page(tmp_path, "orders.html", OPENS_LATE_TEXT)
     tab = session()
@@ -819,17 +819,17 @@ def test_batch_replay_proves_only_fresh_openings(
     record = json.loads((folder / "orders-390.json").read_text())
     wider = json.loads((folder / "orders-768.json").read_text())
     assert record["replay"]["url"] == wider["replay"]["url"] == url
-    assert _same_position_state(record, record) is (mode in ("plain-fresh", "wait"))
-    assert _same_position_state(wider, wider) is (mode != "plain")
+    assert same_position_state(record, record) is (mode in ("plain-fresh", "wait"))
+    assert same_position_state(wider, wider) is (mode != "plain")
     if mode == "plain-fresh":
         replay: dict[str, object] = {"url": url, "steps": []}
         direct = {**record, "replay": replay}
-        assert not _same_position_state(record, direct)
-        assert not _same_position_state(wider, direct)
-        assert not _same_position_state(direct, {"manual_start": "/orders.html"})
+        assert not same_position_state(record, direct)
+        assert not same_position_state(wider, direct)
+        assert not same_position_state(direct, {"manual_start": "/orders.html"})
     if mode == "click":
         old = {**wider, "replay": {"url": url, "steps": STEPS}}
-        assert not _same_position_state(wider, old)
+        assert not same_position_state(wider, old)
 
 
 def test_each_tool_step_runs_in_its_own_process_group(

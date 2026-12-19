@@ -848,7 +848,7 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
         "findings": [{**finding, "at": "Another report"}],
     }
     if proof == "look":
-        assert not untouched("same image", [base], {"base"}, head)
+        assert not untouched("same image", [base], head)
     else:
         from ui_unchanged import _unchanged_width_problem
 
