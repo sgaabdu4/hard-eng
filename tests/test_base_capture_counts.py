@@ -615,8 +615,9 @@ def test_a_head_capture_counts_when_the_diff_only_has_update_paths(
     assert finder(record) is None
 
 
+@pytest.mark.parametrize("old_engine", [False, True])
 def test_exact_base_screen_comparison_skips_release_and_formatter(
-    tmp_path: Path, release_revisions: tuple[str, str]
+    tmp_path: Path, release_revisions: tuple[str, str], old_engine: bool
 ) -> None:
     import local_ui_proof
     import ui_regress
@@ -628,6 +629,9 @@ def test_exact_base_screen_comparison_skips_release_and_formatter(
     base = save(root, {SOURCE_FILE: revision_file(old)})
     take(root, "after-base", OLD, every(WHOLE))
     update(root, {**UPDATE, SOURCE_FILE: revision_file(new)})
+    if old_engine:
+        take(root, "update", OLD, every(WHOLE), old_tool=True)
+        save(root, {SETUP: "x = 3\n"})
     head = save(root, SCREEN)
     take(root, "after", OLD, every(WHOLE))
     with (
