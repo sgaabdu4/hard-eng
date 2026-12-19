@@ -26,7 +26,7 @@ def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
     assert saved_indexed_db(state) is not None
 
 
-@pytest.mark.parametrize("failure", ["timeout", "parse", "eval"])
+@pytest.mark.parametrize("failure", ["timeout", "parse", "eval", "reopen", "close"])
 def test_cookie_signin_survives_a_failed_dump(
     tmp_path: Path,
     browser: ModuleType,
@@ -50,7 +50,12 @@ def test_cookie_signin_survives_a_failed_dump(
     def fail_dump(
         tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        if text and "const valueKind" in text:
+        if (failure == "reopen" and arguments[:1] == ("--state",)) or (
+            failure == "close" and arguments == ("close",)
+        ):
+            real(tool, folder, name, *arguments, text=text)
+            return subprocess.CompletedProcess(arguments, 1, app.TOKEN, app.TOKEN)
+        if failure not in ("reopen", "close") and text and "const valueKind" in text:
             if failure == "timeout":
                 raise subprocess.TimeoutExpired(arguments, 1)
             return subprocess.CompletedProcess(
