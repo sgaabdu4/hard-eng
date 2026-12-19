@@ -112,7 +112,7 @@ def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
     first(branch, tmp_path, monkeypatch, output)
     outcome, open_places, _ = counted(branch)
     assert outcome == "findings"
-    assert open_places == ["src/a.py:3"]
+    assert open_places == [challenge.UNPLACED_MUST_FIX]
 
 
 def test_a_finding_line_with_no_weight_blocks(
