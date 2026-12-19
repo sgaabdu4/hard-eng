@@ -66,6 +66,8 @@ def test_a_fence_that_never_closes_hides_the_lines_after_it() -> None:
         ("on /users/Jane%20Doe only", ["/users/Jane%20Doe"]),
         ("a and/or b, see https://example.com/page, or src/file.py", []),
         ("on /#/orders only", ["/#/orders"]),
+        ("on /app/#/orders only", ["/app/#/orders"]),
+        ("on /orders#/x only", ["/orders#/x"]),
         ("on /app#/orders/[id] and /#/", ["/app#/orders/[id]", "/#/"]),
         ("see /docs#top", ["/docs"]),
     ],

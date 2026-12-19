@@ -569,7 +569,11 @@ def test_a_queued_typed_reply_answers_one_question_in_chat(
 
 
 def pushed_stop(
-    repository: Path, rebased: bool, line: str = "", after: str = ""
+    repository: Path,
+    rebased: bool,
+    line: str = "",
+    after: str = "",
+    push: bool = True,
 ) -> str:
     """A Stop after the session commits and pushes its branch; with `rebased`, another person's plan lands on the default branch first and the session rebases onto it. `line` replaces the Decision line of the plan; `after` is added to the plan after the push."""
     from conftest import git
@@ -599,7 +603,8 @@ def pushed_stop(
         git(repository, "rebase", "-q", "upstream")
         (repository / "notes.txt").write_text("notes\n")
     commit(repository, "work")
-    git(repository, "push", "-q", "origin", "task")
+    if push:
+        git(repository, "push", "-q", "origin", "task")
     if after:
         plan.write_text(plan.read_text() + after)
     return str(agent_hooks.completion(repository, payload).get("reason", ""))
@@ -612,6 +617,16 @@ def test_a_pushed_decision_line_of_the_session_still_needs_the_owner_words(
     repository: Path, rebased: bool, held: bool
 ) -> None:
     assert (MADE_UP in pushed_stop(repository, rebased)) is held
+
+
+@pytest.mark.parametrize("push", [False, True], ids=["not-pushed", "pushed"])
+def test_a_decision_line_that_a_rebase_brought_in_is_not_charged_to_the_session(
+    repository: Path, push: bool
+) -> None:
+    reason = pushed_stop(
+        repository, True, after="More detail for this task.\n", push=push
+    )
+    assert MADE_UP not in reason
 
 
 def test_a_plan_edited_again_after_the_push_is_refused_once(repository: Path) -> None:
