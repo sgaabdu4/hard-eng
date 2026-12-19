@@ -158,15 +158,17 @@ def test_only_stat_reads_under_the_memory_sampler_get_their_own_count(
     assert verdicts(lines)["session"][0] == "yes"
 
 
-@pytest.mark.skipif(
-    not Path("/proc/self/stat").is_file(), reason="requires Linux /proc"
-)
 def test_a_stat_open_outside_the_sampler_still_fails_the_strict_count(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source, base, head = hooks_repository(
-        tmp_path, "open(f'/proc/{os.getpid()}/stat').close()"
-    )
+    if Path("/proc/self/stat").is_file():
+        body = "open(f'/proc/{os.getpid()}/stat').close()"
+        path = "/proc/<pid>/stat"
+    else:
+        body = """Path('fixture/123').mkdir(parents=True, exist_ok=True)
+    open('fixture/123/stat', 'a').close()"""
+        path = "fixture/123/stat"
+    source, base, head = hooks_repository(tmp_path, body)
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
@@ -175,4 +177,4 @@ def test_a_stat_open_outside_the_sampler_still_fails_the_strict_count(
     assert (head_opens, control_opens) == (base_opens + 1, base_opens)
     assert rows["sampler reads"] == [0, 0, 0, 0]
     assert verdicts(lines)["session"][0] == "no"
-    assert "    '/proc/<pid>/stat': base 0, head 1, control 0" in lines
+    assert f"    {path!r}: base 0, head 1, control 0" in lines
