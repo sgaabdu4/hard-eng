@@ -290,11 +290,12 @@ def _ignored_outputs(
         unnamed = _unnamed(root, path, home, (known, shown))
         if unnamed is None or default_localization_output(root, rel):
             continue
-        written = _written(root, home, graphs)
-        if written is None and _dots(path) < 2 and not _uses_builder(root, tree, home):
-            written = set()
-        if unnamed and not _undriven(root, rel, written, copy, sets):
-            continue
+        if unnamed:
+            written = _written(root, home, graphs)
+            if written is None and _dots(path) < 2:
+                written = None if _uses_builder(root, tree, home) else set()
+            if not _undriven(root, rel, written, copy, sets):
+                continue
         make.setdefault(home, []).append(rel)
     return l10n, make, loose, inputs
 
