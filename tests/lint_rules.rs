@@ -97,7 +97,8 @@ fn every_rule_of_the_list_runs_so_none_needs_type_data() -> Result<(), Box<dyn E
     let report: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(
         report["number_of_rules"].as_u64(),
-        Some(u64::try_from(names(&settings["rules"]).len())?)
+        Some(u64::try_from(names(&settings["rules"]).len())?),
+        "a listed rule that needs type data is named but never runs"
     );
     Ok(())
 }
@@ -134,5 +135,153 @@ fn a_rule_whose_plugin_is_not_loaded_is_dropped_in_silence_and_the_comparison_se
         dropped.iter().any(|name| name.starts_with("unicorn/")),
         "{dropped:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn the_settings_file_has_only_the_keys_plugins_categories_and_rules() -> Result<(), Box<dyn Error>>
+{
+    let settings = list()?;
+    let keys: BTreeSet<&str> = settings
+        .as_object()
+        .ok_or("the settings are not an object")?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, BTreeSet::from(["categories", "plugins", "rules"]));
+    Ok(())
+}
+
+fn named_option_forms() -> Value {
+    serde_json::json!({
+        "eqeqeq": ["error", "always", { "null": "ignore" }],
+        "no-unused-vars": ["error", {
+            "ignoreRestSiblings": true,
+            "argsIgnorePattern": "^_",
+            "varsIgnorePattern": "^_",
+            "caughtErrorsIgnorePattern": "^_"
+        }],
+        "no-use-before-define": ["error", {
+            "functions": false,
+            "classes": false,
+            "variables": false,
+            "allowNamedExports": true
+        }],
+        "react/jsx-no-target-blank": ["error", { "allowReferrer": true }],
+        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
+    })
+}
+
+#[test]
+fn a_rule_entry_is_error_or_one_of_the_option_forms_that_this_test_names()
+-> Result<(), Box<dyn Error>> {
+    let settings = list()?;
+    let named = named_option_forms();
+    let rules = settings["rules"].as_object().ok_or("no rules")?;
+    let mut with_options = BTreeSet::new();
+    for (name, entry) in rules {
+        if entry.as_str() == Some("error") {
+            continue;
+        }
+        assert_eq!(
+            Some(entry),
+            named.get(name),
+            "{name} has a form that is not named here"
+        );
+        with_options.insert(name.clone());
+    }
+    assert_eq!(with_options, names(&named));
+    Ok(())
+}
+
+fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box<dyn Error>> {
+    let settings = list()?;
+    let mut only = serde_json::Map::new();
+    only.insert(rule.to_owned(), settings["rules"][rule].clone());
+    let narrowed = serde_json::json!({
+        "plugins": settings["plugins"],
+        "categories": settings["categories"],
+        "rules": only,
+    });
+    fs::write(dir.join(file), source)?;
+    let settings_file = dir.join("one.json");
+    fs::write(&settings_file, narrowed.to_string())?;
+    let out = Command::new(oxlint()?)
+        .current_dir(dir)
+        .args([
+            "--disable-nested-config",
+            "--no-ignore=cli,config",
+            "-f",
+            "json",
+            "-c",
+        ])
+        .arg(&settings_file)
+        .arg(file)
+        .output()?;
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let short = rule.rsplit('/').next().unwrap_or(rule);
+    Ok(report["diagnostics"].as_array().is_some_and(|found| {
+        found.iter().any(|item| {
+            item["code"]
+                .as_str()
+                .is_some_and(|code| code.ends_with(&format!("({short})")))
+        })
+    }))
+}
+
+#[test]
+fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
+-> Result<(), Box<dyn Error>> {
+    let cases: [(&str, &str, &str, &str); 5] = [
+        (
+            "eqeqeq",
+            "a.ts",
+            "export const same = 1 == 2;\n",
+            "export const nul = 1 == null;\nexport const strict = 1 === 2;\n",
+        ),
+        (
+            "no-unused-vars",
+            "a.ts",
+            "export function f(a: number): number {\n  return 2;\n}\n",
+            "export function f(_a: number): number {\n  return 2;\n}\nconst { used, ...rest } = { used: 1, other: 2 };\nexport { rest };\nexport const again = used;\n",
+        ),
+        (
+            "no-use-before-define",
+            "a.ts",
+            "export const early = late + 1;\nconst late = 1;\n",
+            "export const later = (): number => value;\nconst value = 1;\nexport function f(): number {\n  return g();\n}\nfunction g(): number {\n  return 1;\n}\n",
+        ),
+        (
+            "react/jsx-no-target-blank",
+            "a.tsx",
+            "export const a = <a href=\"https://example.com\" target=\"_blank\">x</a>;\n",
+            "export const a = <a href=\"https://example.com\" target=\"_blank\" rel=\"noopener\">x</a>;\n",
+        ),
+        (
+            "typescript/consistent-type-assertions",
+            "a.ts",
+            "export const cast = {} as Record<string, number>;\n",
+            "export const literal = [1] as const;\nexport const angle = <const>[\"x\"];\n",
+        ),
+    ];
+    let named = names(&named_option_forms());
+    assert_eq!(
+        named,
+        cases
+            .iter()
+            .map(|case| case.0.to_owned())
+            .collect::<BTreeSet<_>>()
+    );
+    for (number, (rule, file, bad, good)) in cases.iter().enumerate() {
+        let dir = scratch(&format!("lint-rules-example-{number}"))?;
+        assert!(
+            flagged(&dir, rule, file, bad)?,
+            "{rule}: the bad example is not flagged"
+        );
+        assert!(
+            !flagged(&dir, rule, file, good)?,
+            "{rule}: the good example is flagged"
+        );
+    }
     Ok(())
 }
