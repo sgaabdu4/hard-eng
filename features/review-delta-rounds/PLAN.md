@@ -1,16 +1,16 @@
 # A later review round reads the fix openly and never reopens the whole change
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
-Each `challenge` round after a review that ended with findings that name a `file:line` is a delta round (#1533). It checks each point of the last review again, and it hunts openly in the lines that changed since the head of that review, in any file, also tool code under `tests/`. A new finding counts when one of the `file:line` places on its line lies on a line that the delta added or changed, at the reviewed head; any other new finding is marked as not counted. No changed file makes such a round an open hunt over the whole change. A round after a rebase is a delta round too, when an earlier review of this branch exists and no carry applies: its points are the last review's (none after a clean review), and its hunt set holds only the lines of the branch's own change (branch point to new head) that differ from the lines of the change that the last review read (its branch point to its head), so no line that only the base changed is hunted; a base change in a review input still blocks the carry, and the round that follows is such a delta round. With a conflict-free rebase and no new branch commit the hunt set is empty: the round is still a model run with the delta prompt, which checks the last review's open points only, and a new point there does not count. Only a `must fix` point blocks: in every kind of round, a round whose open points are all `worth fixing` is recorded and printed as clean, and its `worth fixing` points are printed under one line that says they do not block and are follow-ups after the merge. Non-goals: join rounds and closing rounds after a join, which stay as today; open rounds after a clean review with no rebase since the last open round, which stay as today; a branch that merges its base instead of a rebase; a round cap, a hold state or a stop rule (a later part of #1533); the gates at the fix (part A).
+After the first review of a branch, each `challenge` round is a delta round (#1533). It checks each point of the last review again (none after a clean review), and it hunts openly in the lines that changed since the head of that review, in any file, also tool code under `tests/`. A new finding counts when one of the `file:line` places on its line lies on a changed line at the reviewed head; any other new finding is marked as not counted. No changed file makes such a round an open hunt over the whole change. After a rebase or a merge of the base, the hunt set holds only the lines of the branch's own change that the change at the last review did not hold, so no line that only the base changed is hunted; a base change in a review input still blocks the carry, and the round that follows is such a delta round. With no new branch line the round is still a model run that checks the last review's open points only, and no new point with a place can count there. A round is an open round over the whole change only for the first review of a branch (also of a branch that was reset or made again), when the last review ended with findings that name no place, when Git cannot give the diff, or when a changed file has a name that no finding line can cite. A finding line blocks unless it says `worth fixing` and not `must fix`: in every kind of round, a round whose open points are all `worth fixing` is recorded and printed as clean, and those points are printed under one line that says they do not block and are follow-ups after the merge. Non-goals: join rounds and closing rounds after a join, which stay as today; a round cap, a hold state or a stop rule; two reviewers on the first round; the gates at the fix (part A).
 Journeys: N/A — command-line review tool; no user-facing screen or message journey.
 
 ## Sources + coverage
 
-Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1; the coordinator's addition (f) of 19 Dec, by the owner's order of that day, read in full; the coordinator's addition (g) of 19 Dec, read in full.
-Reviewer: Pending — this builder may start no subagent (builder brief of 19 Dec); the coordinator starts the second reader.
+Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1; the coordinator's addition (f) of 19 Dec, by the owner's order of that day, read in full; the coordinator's addition (g) of 19 Dec, read in full; the coordinator's later messages to the builder of 19 Dec (rulings on the builder's open notes and on both readers' lists, and the freeze of scope), read in full.
+Reviewer: A second reader of another model family read the plan and its sources. It listed 10 missing items, 8 rows with a wrong status, 5 acceptance lines with no source and 5 statements that a source did not support. Four became tests with their rows, the items outside part B became Later rows, and the rules that no source stated became coordinator decisions below. A Writing Great Skills reader of that family gave 6 required points on the rule text; each is repaired in the text.
 Deliverables: None
 
 - Outcome (a), a later round checks each point of the last review again: In scope — An old point that is still open counts under its old file:line
@@ -30,7 +30,7 @@ Deliverables: None
 - Outcome (g), a base that gains a review input and a code file that the branch does not touch: the carry stays refused, and the round is a delta round with an empty hunt set (the coordinator's point of 19 Dec replaces the earlier "keep today's open round"): In scope — After a rebase onto a base that gains a review input and a code file, the round is a delta round that hunts no base line
 - Outcome (g), the review-input carry guard stays: In scope — The review-input carry guard test passes unchanged
 - Outcome (g), never an open hunt over the whole change after a rebase: In scope — New code after a clean delta round on a rebased branch gets a delta round
-- Outcome (g), the reflog reset rule stays: In scope — After findings that name no place and a rebase, the round is an open round
+- Findings that name no place: In scope — After findings that name no place and a rebase, the round is an open round
 - Outcome (b), a delta diff too long for the bundle: In scope — A cut delta diff needs the line that says each cut file was read before a clean verdict counts
 - Plan-file and Markdown lines: In scope — A fix in a new file that the last review did not cite gets a delta round with the last points and the diff since that review, and no whole-change hunt text
 - The reference text that states the closing-round rule: In scope — The challenge reference states the delta round rule
@@ -40,7 +40,7 @@ Deliverables: None
 - Outcome (f), a `must fix` written on a line with no place keeps the round at findings: In scope — A must fix on a line with no place keeps the round at findings
 - Outcome (f), a finding line with no weight blocks, also after a `worth fixing` line: In scope — A finding line with no weight blocks
 - Outcome (f), the reviewer's definitions stay; `FIX_RULES` and the texts that say a `worth fixing` point needs a fix or a decline change: In scope — The fix rules and the challenge reference say that only a must fix point blocks
-- Nothing that blocks today in a first round stops blocking; no gate, setting, flag or environment variable changes: In scope — The first open round keeps its whole-change hunt text and counts every finding
+- The first review still reads the whole change; no gate, setting, flag or environment variable changes: In scope — The first open round keeps its whole-change hunt text and counts every finding
 - Outcome (e), a round after a clean review and new code, with no rebase: In scope — A round after a clean review and new code is a delta round that counts only changed lines
 - Outcome (g), a branch that merges its base: In scope — A branch that merges its base hunts no line that only the base brought in
 - A changed file whose name Git quotes or no finding line can cite: In scope — A must fix in a changed file with a non-ASCII name counts, and a changed file whose name no finding line can cite gives an open round
@@ -48,6 +48,12 @@ Deliverables: None
 - The reflog reset rule: In scope — A branch that was reset or created again gets a first open round
 - Markdown and rule-text lines: In scope — A must fix on a changed Markdown or rule-text line counts in a delta round
 - Outcome (f), the record, the printed line and the join verdict: In scope — The worth fixing points stay in the record under the follow-up line word for word, and a real join closing round with only them is clean
+- #1533 acceptance, one scenario with a repeated finding, a real regression and unrelated work together: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), each part has its own test here; the joined case is measured on recorded rounds after the release
+- #1533 acceptance, a count of rounds, time and repeated work before and after, from recorded rounds: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), it needs rounds of real projects on the released code
+- #1533 suggestion, callers, tests and earlier findings with their state in the bundle: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), part B keeps the parts of the bundle and changes only which lines it shows
+- #1533 suggestion, a wider round states its reason: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), part B changes when a round is wide, not what it prints about that
+- #1533 suggestion and trace part C, reuse of screen evidence, a review of each task before it joins a bundle, generated sweeps and the second-reader practice: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), each is its own change after parts A and B
+- No hook entry loads a new module or does more work: In scope — Hook timing shows no added work in any hook entry
 
 ## Repository context
 
@@ -57,9 +63,17 @@ Single source: the counted places come from `closing_scope` only; `closed` is th
 
 ## Decisions + authorization
 
-Blockers: Reviewer: Pending — the second reader of the sources and this plan, which the coordinator starts.
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 part B; the owner wants it released today.
+Coordinator decision of 19 Dec: after a rebase or a merge of the base, a line that only the base changed is never in the hunt set, in every case. This replaces the words "a finding on a base-changed line counts" of the first text of outcome (g). With a clean last review, no conflict and no new branch commit, no finding with a place can count, so the result of that round is fixed and a rebase alone brings no real new review, also when the base changed a review input. Authority: the owner's table of 19 Dec 2026, "Rechecking unchanged work: reuse valid results and review only affected changes".
+Coordinator decision of 19 Dec: a finding on a line beside lines that a fix deleted counts, because a deletion can cause a fault and the reviewer needs a place to cite. Develop's closing round counts no new finding, so this refuses more than develop.
+Coordinator decision of 19 Dec: a cut delta bundle needs the line `CUT FILES: all read` before a clean verdict counts, as every cut bundle does on develop.
+Coordinator decision of 19 Dec: a finding line with no weight word blocks. On develop every finding line blocks, so this keeps develop's refusal for that line.
+Coordinator decision of 19 Dec: after findings that name no place, the next round is an open round, because no place can be checked again.
+Coordinator decision of 19 Dec: the round after a clean review and a new code commit, with no rebase, is a delta round. The builder brief says "Each round after the first open round of a branch is a delta round".
+Outcome (f), authority: the owner's table of 19 Dec 2026, "Optional improvements blocking releases: separate genuine regressions from future improvements". The use of the reviewer's weight word (`must fix`, `worth fixing`) for it is the coordinator's choice.
+`--base` no longer widens a later round: the diff of a delta round starts at the last review.
 
 ## Acceptance + steps
 
@@ -98,19 +112,22 @@ Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 pa
 - [x] Logic: A branch that was reset or created again gets a first open round → `tests/test_challenge_delta_round.py::test_a_branch_made_again_gets_a_first_open_round`
 - [x] Logic: A must fix on a changed Markdown or rule-text line counts in a delta round → `tests/test_challenge_delta_round.py::test_a_must_fix_on_a_changed_markdown_or_rule_line_counts`
 - [x] Logic: The worth fixing points stay in the record under the follow-up line word for word, and a real join closing round with only them is clean → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them` and `tests/test_challenge_worth_fixing.py::test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean`, which now builds a real closing join; before, its round was an open one
+- [ ] Logic: Hook timing shows no added work in any hook entry → N/A — the coordinator measures every entry with `hook_work.py` at the final head.
+- [ ] Independent review → N/A — the coordinator runs `challenge` on the committed change.
+- [ ] Complete → N/A — the coordinator verifies the integrated change and closes the plan.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: develop 4c1d78ca1, the branch point: its [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513111) and [Canary run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513160) passed. A local run of the focused tests was stopped before it started, because it would have read the edited worktree.
-Execution: one builder in its own worktree: this plan first, then each red test as its own commit before its fix; focused tests after each fix; `check --shard rest` after each code commit; `check --quick` before handback. The coordinator joins part A, runs `challenge` for the independent review and the Complete check, and pushes.
+Execution: one builder in its own worktree: this plan first, then each red test as its own commit before its fix; focused tests after each fix; `check --shard rest` after each code commit; `check --quick` before handback. The coordinator joins part A, runs `challenge` for the independent review and the Complete check, and pushes. Before hand-back the builder also ran the regression replay, the commit-order check, each test that names the edited rule file, the static checks and the performance gate of the rest shard.
 
 ## Risks + recovery
 
 A later round no longer counts a fault in code that the delta did not change and does not make reachable. On 19 Dec, later open reads found 13 such faults on record; 11 were in a design that was dropped. The first open round still reads the whole change.
-A real fault that the reviewer marks `worth fixing` no longer blocks a merge. The owner ordered this on 19 Dec 2026.
-After a rebase, the reviewer no longer reads the branch's own unchanged code again. A fault that only the combination of the base change and unchanged branch code causes is found only when the reviewer follows the base change into that code.
-A delta round reads more than a closing round did, so it can find more new faults in a fix; each one is real work that the fix caused. Recovery: revert the commits.
+A real fault that the reviewer marks `worth fixing` no longer blocks a merge. See the authority line for outcome (f) above.
+After a rebase or a merge of the base, the reviewer gets no line that only the base changed. Review does not find a fault that only the base change and unchanged branch code cause together; the gates and CI on the rebased head must find it. The carry guard for a review input still refuses the carry, but the round that follows cannot end with a placed finding when the branch has no new line.
+A delta round reads more than a closing round did, so it can find more new faults in a fix. The place of a finding does not prove that the fix caused the fault. Recovery: revert the commits.
 
 ## ux_reference
 
