@@ -264,24 +264,7 @@ def _with_keep(root: Path, content: str) -> str:
     from ci_cache import step_spans
 
     stop = _step_number(steps, "name", STOP_TITLE)
-    spans = step_spans(content)
-    span = spans.get((JOB, stop)) if run and stop > run else None
-    shared = sorted(
-        {
-            name
-            for (name, _), (start, *_) in spans.items()
-            if span and name != JOB and start == span[0]
-        }
-    )
-    if shared:
-        print(
-            f"Local stack: recording step not added: the `{JOB}` job shares its steps with "
-            f"{', '.join(f'`{name}`' for name in shared)} through a YAML anchor, so an added step "
-            f"runs there too; give `{JOB}` its own steps, then run "
-            "`python3 .hooks/hard-eng.py local-stack write` again.",
-            file=sys.stderr,
-        )
-        return content
+    span = step_spans(content).get((JOB, stop)) if run and stop > run else None
     line = content.rfind("\n", 0, span[0]) + 1 if span else -1
     if line < 0 or not content.startswith(STOP_NAME, line):
         print(
@@ -292,7 +275,25 @@ def _with_keep(root: Path, content: str) -> str:
         return content
     from shards import UPLOAD
 
-    return content[:line] + KEEP % (UPLOAD, folder) + content[line:]
+    added = content[:line] + KEEP % (UPLOAD, folder) + content[line:]
+    shared = [
+        f"`{name}`"
+        for name, other in workflow_parts(added)[1].items()
+        if name != JOB
+        and isinstance(other, dict)
+        and isinstance(other.get("steps"), list)
+        and _step_number(other["steps"], "name", KEEP_TITLE)
+    ]
+    if shared:
+        print(
+            f"Local stack: recording step not added: the `{JOB}` job shares its steps with "
+            f"{', '.join(shared)} through a YAML anchor, so an added step runs there too; "
+            f"give `{JOB}` its own steps, then run "
+            "`python3 .hooks/hard-eng.py local-stack write` again.",
+            file=sys.stderr,
+        )
+        return content
+    return added
 
 
 def _step_number(steps: list[object], field: str, text: str) -> int:
