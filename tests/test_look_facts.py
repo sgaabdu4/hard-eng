@@ -523,7 +523,7 @@ def test_a_findings_run_ends_with_the_line_about_the_rules(
 @pytest.mark.parametrize(
     ("change", "named"),
     [
-        ("design", "DESIGN.md"),
+        ("design", ""),
         ("plan scope", "the plan's Outcome + scope"),
         ("plan wording", ""),
         ("ring boxes", ""),
@@ -562,6 +562,10 @@ def test_a_changed_input_is_named_before_all_images_are_reviewed_again(
         ["--host", "claude", "--plan", "features/kpi-board/PLAN.md", *map(str, images)],
     )
     out = capsys.readouterr().out
+    if change == "design":
+        from look_pictures import DELTA_NOTICE
+
+        assert out.index(DELTA_NOTICE.format(count=1)) < out.index("Look review by")
     if not named:
         assert "does not carry" not in out
         return
