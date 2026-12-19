@@ -466,8 +466,9 @@ def capture_threads(seen: Collection[threading.Thread] = ()) -> set[threading.Th
     }
 
 
+@pytest.mark.parametrize("with_state", [False, True])
 def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, with_state: bool
 ) -> None:
     (tmp_path / "pages/shot.html").write_text(
         "<!doctype html><html lang=en><title>Page</title><style>button{min-width:44px;min-height:44px}button:active{opacity:.8}</style><body><section><div style='display:flex'><h2>Notes</h2><button aria-expanded=true aria-label=Collapse>v</button></div><div><p>Hello</p></div></section></body>"
@@ -481,6 +482,17 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     def capture_with_a_query() -> None:
         with shared_session(browser) as shared:
             arguments = ["capture", f"{site}/shot.html?ref=1", "--session", shared]
+            if with_state:
+                state = tmp_path / "state.json"
+                state.write_text(
+                    json.dumps(
+                        {
+                            "cookies": [],
+                            "origins": [{"origin": site, "localStorage": []}],
+                        }
+                    )
+                )
+                arguments.extend(["--state", str(state)])
             assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
 
     reached = reached_hook_files(capture_with_a_query)
@@ -488,6 +500,8 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     extras = IMAGE_NEUTRAL_HOOK_FILES | ENGINE_PIN_HOOK_FILES
     extras.add(".hooks/project_files.py")
     expected = set(capture_fresh.TAKING_FILES) | extras | {".hooks/capture_fresh.py"}
+    if not with_state:
+        expected.remove(".hooks/browser_indexed_db.py")
     assert reached == expected
     setup_names = {"bun_node", "link_bun_outside_mise", "native_browser_within"}
     setup_names.add("shared_tool_folder")
