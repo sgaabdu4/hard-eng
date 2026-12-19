@@ -140,7 +140,7 @@ def test_changed_family_bytes_or_an_old_name_read_again_prevent_a_later_alias(
     later = image.with_name("t.png")
     later.write_bytes(image.read_bytes())
     current = image.with_name(name)
-    current.write_bytes(PNG + b"changed")
+    current.write_bytes(PNG + b"changed" if name == "s.png" else image.read_bytes())
     capture(current, project)
     reply = answer(1, recheck="Recheck R1: gone. image-1.png: the card has room")
     install_agent(tmp_path, "claude", 1, reply if name == "s.png" else good_answer(1))
