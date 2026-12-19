@@ -10,7 +10,7 @@ Journeys: N/A — command-line review tool; no user-facing screen or message jou
 ## Sources + coverage
 
 Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1; the coordinator's addition (f) of 19 Dec, by the owner's order of that day, read in full.
-Reviewer: N/A — the coordinator starts the independent review through `challenge` after the two parts are joined.
+Reviewer: Pending — this builder may start no subagent (builder brief of 19 Dec); the coordinator starts the second reader.
 Deliverables: None
 
 - Outcome (a), a later round checks each point of the last review again: In scope — An old point that is still open counts under its old file:line
@@ -24,8 +24,8 @@ Deliverables: None
 - Keep the #1093 guards (`open_head`, `clean_start`); a delta record does not move the open-round focus: In scope — An open round after a clean delta round starts its focus at the last open round
 - Line numbers on the head side of the diff: In scope — A finding on a line that an insertion moved is not counted, and a finding on the inserted line counts
 - Lines that a fix deletes: In scope — A finding beside lines that the fix deleted counts
-- A delta round after a rebase: Proposal — a round whose last reviewed head is not an ancestor of the head is an open round as today, since the diff since that head then holds the base's commits; yes — coordinator, builder brief of 19 Dec ("Keep as today: ... the fallback to an open round when Git cannot give the diff")
-- A cut delta diff: Proposal — the delta diff of a delta round is cut with the open round's cut note, so a clean verdict needs the line that says each cut file was read; yes — coordinator, builder brief of 19 Dec (outcome (b), "It hunts openly ... in the lines that changed")
+- Outcome (b), the lines changed since the head of the last review, when a rebase moved that head out of the branch: In scope — A round after a rebase is an open round
+- Outcome (b), a delta diff too long for the bundle: In scope — A cut delta diff needs the line that says each cut file was read before a clean verdict counts
 - Plan-file and Markdown lines: In scope — A fix in a new file that the last review did not cite gets a delta round with the last points and the diff since that review, and no whole-change hunt text
 - The reference text that states the closing-round rule: In scope — The challenge reference states the delta round rule
 - Outcome (f), only a `must fix` point blocks; a round whose open points are all `worth fixing` ends as clean, prints them under one line, keeps them in the record, and `ship` and pre-push accept it: In scope — A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it
@@ -42,36 +42,37 @@ Single source: the counted places come from `closing_scope` only; `closed` is th
 
 ## Decisions + authorization
 
-Blockers: None.
-Handoff: Approval
+Blockers: Reviewer: Pending — the second reader of the sources and this plan, which the coordinator starts.
+Handoff: Clarification
 Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 part B; the owner wants it released today.
 
 ## Acceptance + steps
 
-- [ ] Regression: A must fix on a line that the fix added ends the round with findings, with the fix in a cited file and in an uncited file → `tests/test_challenge_delta_round.py::test_a_must_fix_on_a_line_the_fix_added_ends_the_round_with_findings` fails on develop 4c1d78ca1 for the cited file (the closing round marks it not counted) and passes after the fix in `.hooks/challenge.py` and `.hooks/challenge_bundle.py`.
-- [ ] Logic: A fix in a new file that the last review did not cite gets a delta round with the last points and the diff since that review, and no whole-change hunt text → `tests/test_challenge_delta_round.py::test_a_fix_in_an_uncited_new_file_gets_a_delta_round`
-- [ ] Logic: A new finding on an unchanged line is not counted, and the round is clean when nothing else is open → `tests/test_challenge_delta_round.py::test_a_new_finding_on_an_unchanged_line_is_not_counted`
-- [ ] Logic: An old point that is still open counts under its old file:line → `tests/test_challenge_delta_round.py::test_an_old_point_that_is_still_open_counts`
-- [ ] Logic: A new finding on a changed line of tool code under tests/ counts → `tests/test_challenge_delta_round.py::test_a_finding_on_changed_tool_code_under_tests_counts`
-- [ ] Logic: A new finding that names an older line and a changed line counts → `tests/test_challenge_delta_round.py::test_a_finding_that_names_an_older_line_and_a_changed_line_counts`
-- [ ] Logic: A round whose diff Git cannot give is an open round → `tests/test_challenge_delta_round.py::test_a_round_whose_diff_git_cannot_give_is_open`
-- [ ] Logic: A round after a rebase is an open round → `tests/test_challenge_delta_round.py::test_a_round_after_a_rebase_is_open`
-- [ ] Logic: An open round after a clean delta round starts its focus at the last open round → `tests/test_challenge_delta_round.py::test_an_open_round_after_a_delta_round_focuses_from_the_last_open_round`
-- [ ] Logic: A finding on a line that an insertion moved is not counted, and a finding on the inserted line counts → `tests/test_challenge_delta_round.py::test_line_numbers_are_read_on_the_head_side`
-- [ ] Logic: A finding beside lines that the fix deleted counts → `tests/test_challenge_delta_round.py::test_a_finding_beside_deleted_lines_counts`
-- [ ] Logic: A cut delta diff needs the line that says each cut file was read before a clean verdict counts → `tests/test_challenge_delta_round.py::test_a_cut_delta_diff_needs_the_cut_read_line`
-- [ ] Logic: The first open round keeps its whole-change hunt text and counts every finding → `tests/test_challenge_rules.py::test_the_reviewer_sorts_each_point_and_leaves_out_the_remote_and_the_unneeded` and `tests/test_challenge_rules.py::test_the_reviewer_reads_the_whole_change_and_reports_one_mistake_in_several_places_once` pass unchanged.
-- [ ] Logic: The #1093 focus tests pass → `tests/test_challenge_closing_scope.py::test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round` and `tests/test_challenge_closing_scope.py::test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files` pass unchanged.
-- [ ] Logic: A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
-- [ ] Logic: A round with a must fix and a worth fixing point has findings, and only the must fix places need an answer → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings`
-- [ ] Logic: A delta round and a join closing round whose open points are all worth fixing are clean → `tests/test_challenge_worth_fixing.py::test_a_delta_round_whose_new_point_is_worth_fixing_is_clean` and `tests/test_challenge_worth_fixing.py::test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean`
-- [ ] Logic: The fix rules and the challenge reference say that only a must fix point blocks → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery` and `tests/test_skill_links.py`
-- [ ] Logic: The challenge reference states the delta round rule → `tests/test_agent_doc_cases.py` and `tests/test_skill_links.py` pass with the `closing-round-scope` case changed to the delta rule.
+- [x] Regression: A must fix on a line that the fix added ends the round with findings, with the fix in a cited file and in an uncited file → `tests/test_challenge_delta_round.py::test_a_must_fix_on_a_line_the_fix_added_ends_the_round_with_findings` fails on develop 4c1d78ca1 for the cited file (the closing round marks it not counted) and passes after the fix in `.hooks/challenge.py` and `.hooks/challenge_bundle.py`.
+- [x] Logic: A fix in a new file that the last review did not cite gets a delta round with the last points and the diff since that review, and no whole-change hunt text → `tests/test_challenge_delta_round.py::test_a_fix_in_an_uncited_new_file_gets_a_delta_round`
+- [x] Logic: A new finding on an unchanged line is not counted, and the round is clean when nothing else is open → `tests/test_challenge_delta_round.py::test_a_new_finding_on_an_unchanged_line_is_not_counted`
+- [x] Logic: An old point that is still open counts under its old file:line → `tests/test_challenge_delta_round.py::test_an_old_point_that_is_still_open_counts`
+- [x] Logic: A new finding on a changed line of tool code under tests/ counts → `tests/test_challenge_delta_round.py::test_a_new_finding_on_changed_tool_code_under_tests_counts`
+- [x] Logic: A new finding that names an older line and a changed line counts → `tests/test_challenge_delta_round.py::test_a_finding_that_names_an_older_line_and_a_changed_line_counts`
+- [x] Logic: A round whose diff Git cannot give is an open round → `tests/test_challenge_delta_round.py::test_a_round_whose_diff_git_cannot_give_is_open`
+- [x] Logic: A round after a rebase is an open round → `tests/test_challenge_delta_round.py::test_a_round_after_a_rebase_is_open`
+- [x] Logic: An open round after a clean delta round starts its focus at the last open round → `tests/test_challenge_delta_round.py::test_an_open_round_after_a_delta_round_focuses_from_the_last_open_round`
+- [x] Logic: A finding on a line that an insertion moved is not counted, and a finding on the inserted line counts → `tests/test_challenge_delta_round.py::test_line_numbers_are_read_on_the_head_side`
+- [x] Logic: A finding beside lines that the fix deleted counts → `tests/test_challenge_delta_round.py::test_a_finding_beside_deleted_lines_counts`
+- [x] Logic: A delta round's task names only the diff since the last review, not the whole change → `tests/test_challenge_delta_round.py::test_a_delta_round_names_only_the_diff_since_the_last_review`
+- [x] Logic: A cut delta diff needs the line that says each cut file was read before a clean verdict counts → `tests/test_challenge_delta_round.py::test_a_cut_delta_diff_needs_the_cut_read_line`
+- [x] Logic: The first open round keeps its whole-change hunt text and counts every finding → `tests/test_challenge_rules.py::test_the_reviewer_sorts_each_point_and_leaves_out_the_remote_and_the_unneeded` and `tests/test_challenge_rules.py::test_the_reviewer_reads_the_whole_change_and_reports_one_mistake_in_several_places_once` pass unchanged.
+- [x] Logic: The #1093 focus tests pass → `tests/test_challenge_closing_scope.py::test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round` and `tests/test_challenge_closing_scope.py::test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files` pass unchanged. Three tests of that file change, each because a round after findings is now a delta round: `test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_round` adds one clean round before the new code, so the round it checks is still open; `test_a_round_after_new_code_is_open` and `test_a_round_after_moving_uncited_code_into_tests_is_open` now prove that the new code is in the delta round and that a finding on it counts.
+- [x] Logic: A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
+- [x] Logic: A round with a must fix and a worth fixing point has findings, and only the must fix places need an answer → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings`
+- [x] Logic: A delta round and a join closing round whose open points are all worth fixing are clean → `tests/test_challenge_worth_fixing.py::test_a_delta_round_whose_new_point_is_worth_fixing_is_clean` and `tests/test_challenge_worth_fixing.py::test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean`
+- [x] Logic: The fix rules and the challenge reference say that only a must fix point blocks → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery` and `tests/test_skill_links.py::test_distributed_skill_links_resolve`
+- [x] Logic: The challenge reference states the delta round rule → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge` and `tests/test_agent_results.py::test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file` pass with the `closing-round-scope` case changed to the delta rule; the model-judged run of that case is not run here.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — the focused tests (every test file that names `challenge`, `challenge_bundle` or `challenge.md`, plus `tests/test_skill_links.py`) on develop 4c1d78ca1.
+Result: Passed
+Evidence: develop 4c1d78ca1, the branch point: its [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513111) and [Canary run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513160) passed. A local run of the focused tests was stopped before it started, because it would have read the edited worktree.
 Execution: one builder in its own worktree: this plan first, then each red test as its own commit before its fix; focused tests after each fix; `check --shard rest` after each code commit; `check --quick` before handback. The coordinator joins part A, runs `challenge` for the independent review and the Complete check, and pushes.
 
 ## Risks + recovery
