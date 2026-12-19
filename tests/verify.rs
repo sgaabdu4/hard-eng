@@ -1514,3 +1514,27 @@ fn a_relative_temp_folder_is_made_absolute_for_git_and_for_every_start()
     }
     Ok(())
 }
+
+#[test]
+fn a_folder_named_bunfig_in_a_counted_place_is_refused_by_name() -> Result<(), Box<dyn Error>> {
+    for (number, place) in ["bunfig.toml", "packages/app-two/bunfig.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = ready(&format!("verify-bunfig-folder-{number}"))?;
+        let path = repo.root.join(place);
+        if path.is_file() {
+            fs::remove_file(&path)?;
+        }
+        fs::create_dir_all(&path)?;
+        fs::write(path.join("settings.toml"), "[test]\n")?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{place} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(place), "{errors}");
+            assert!(errors.contains("not a regular file"), "{errors}");
+        }
+    }
+    Ok(())
+}

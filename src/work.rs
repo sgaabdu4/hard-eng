@@ -235,7 +235,6 @@ fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<Strin
         match fs::symlink_metadata(root.join(&path)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(io(error)),
-            Ok(kind) if kind.is_dir() => continue,
             Ok(_) => {}
         }
         if !git::is_project_file(root, &path) {
