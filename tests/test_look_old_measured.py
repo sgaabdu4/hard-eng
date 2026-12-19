@@ -355,6 +355,12 @@ def test_the_rule_text_names_the_old_measured_item_rule() -> None:
             "and, for a `[weight]` or `[line]` item, for each element its note names."
         ),
         "A fact missing on either side makes the item count.",
+        (
+            "If an item counts only because the base capture lacks facts for its key, "
+            "take one new clean capture at the branch point under the same file name "
+            "(see checks.md), run `look` again after your next commit and fix the item "
+            "if it still counts."
+        ),
         "`DESIGN.md` and `UI-LIBRARY.md` have the same content as at the branch point.",
         (
             "This also holds for a measured item whose verdict code wrote "
