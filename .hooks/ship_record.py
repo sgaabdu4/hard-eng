@@ -12,6 +12,19 @@ if TYPE_CHECKING:
 
     from challenge_tree import JoinComparison, MergePatch
 
+# The GitLab run facts that the shipped scope reads; gitlab_ci refuses a project file that sets one.
+GITLAB_RUN_FACTS = frozenset(
+    (
+        "GITLAB_CI",
+        "CI_MERGE_REQUEST_IID",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
+        "CI_MERGE_REQUEST_PROJECT_PATH",
+        "CI_COMMIT_BRANCH",
+        "CI_PROJECT_PATH",
+        "CI_COMMIT_BEFORE_SHA",
+        "CI_SERVER_HOST",
+    )
+)
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
 
