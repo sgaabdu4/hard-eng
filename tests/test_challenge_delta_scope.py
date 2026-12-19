@@ -520,3 +520,14 @@ def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_
     assert "This is a delta round" in delta
     assert f"{PLACELESS_FORM} {ONLY_THAT_FORM}" in hunt
     assert f"{PLACELESS_FORM} {ONLY_THAT_FORM}" in delta
+
+
+def test_a_placed_finding_whose_file_name_holds_no_letter_on_an_unchanged_file_saves_clean(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_review_of_a(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    edit(branch, "src/a.py", 4, "line_4 = 44\n")
+    output = "404:2 must fix The response contains a stale URL.\nVERDICT: findings"
+    prompt = run(branch, tmp_path, "the fix", output)
+    assert "This is a delta round" in prompt
+    assert counted(branch)[0] == "clean"
