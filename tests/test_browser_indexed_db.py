@@ -271,6 +271,12 @@ def test_plain_restore_recovers_after_removing_the_start_script(
         assert "browser signin" not in str(failed.value)
     finally:
         plain_step(tmp_path, name, "close")
+    open_after_removing_script(tmp_path, site, start)
+
+
+def open_after_removing_script(
+    tmp_path: Path, site: str, start: tuple[str, ...]
+) -> None:
     name = session()
     try:
         plain_step(tmp_path, name, *start)
@@ -557,13 +563,7 @@ def test_restore_detects_a_lost_write_before_open(
             plain_step(tmp_path, name, "--init-script", str(script), *start)
     finally:
         plain_step(tmp_path, name, "close")
-    name = session()
-    try:
-        plain_step(tmp_path, name, *start)
-        plain_step(tmp_path, name, "open", site + "/app.html")
-        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
-    finally:
-        plain_step(tmp_path, name, "close")
+    open_after_removing_script(tmp_path, site, start)
 
 
 def test_restore_failure_after_a_new_signin_gives_a_way_to_prove_the_page(

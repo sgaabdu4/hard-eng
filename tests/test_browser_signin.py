@@ -747,15 +747,19 @@ def test_signin_refresh_recovers_from_an_app_database_upgrade(
     signed_account(tmp_path, browser)
     account_page(
         tmp_path,
-        IDB_READ.replace('open("account", 3)', 'open("account", 4)').replace(
+        IDB_READ.replace('open("account", 3)', 'open("account", 4)')
+        .replace(
             "reading.onsuccess",
             """reading.onupgradeneeded = () => {
           if (reading.result.objectStoreNames.contains("people")) {
             reading.transaction.objectStore("people").clear();
-            reading.transaction.oncomplete = () => location.replace("/login");
           }
         };
         reading.onsuccess""",
+        )
+        .replace(
+            "const value = request.result;",
+            'const value = request.result; if (!value) location.replace("/login");',
         ),
     )
     assert (

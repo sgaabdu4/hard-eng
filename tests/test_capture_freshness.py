@@ -37,7 +37,6 @@ from test_ui_quality import (
     write_look,
 )
 from tool_setup import TOOL_OWNER
-from ui_capture import shared_session
 
 project = pytest.fixture(look_project)
 
@@ -480,20 +479,16 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     threads = capture_threads()
 
     def capture_with_a_query() -> None:
-        with shared_session(browser) as shared:
-            arguments = ["capture", f"{site}/shot.html?ref=1", "--session", shared]
-            if with_state:
-                state = tmp_path / "state.json"
-                state.write_text(
-                    json.dumps(
-                        {
-                            "cookies": [],
-                            "origins": [{"origin": site, "localStorage": []}],
-                        }
-                    )
+        arguments = ["capture", f"{site}/shot.html?ref=1", "--session", session()]
+        if with_state:
+            state = tmp_path / "state.json"
+            state.write_text(
+                json.dumps(
+                    {"cookies": [], "origins": [{"origin": site, "localStorage": []}]}
                 )
-                arguments.extend(["--state", str(state)])
-            assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
+            )
+            arguments.extend(["--state", str(state)])
+        assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
 
     reached = reached_hook_files(capture_with_a_query)
     assert not capture_threads(threads)
