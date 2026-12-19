@@ -937,6 +937,8 @@ def main(argv: list[str]) -> int:
     source = args.source.resolve()
     names = args.entry or list(ENTRIES)
     try:
+        if args.runs < 1:
+            raise ValueError("--runs must be at least 1")
         commits = {
             "base": resolve(source, args.base),
             "head": resolve(source, args.head),
