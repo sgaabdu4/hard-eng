@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 from png_reader import decode
-from test_browser import SOURCE, Site, is_red, page, plain_step, session
+from test_browser import Site, is_red, page, plain_step, session
 from test_browser_capture_pages import capture, kept, signed_out_state
 
 TOKEN = "fixture-one"
@@ -18,6 +18,7 @@ SIGNED_IN = (
 )
 SHOW_STATE = """
 function show(signed) {
+  window.fixtureFirstRead ??= signed;
   document.getElementById("status").textContent = signed ? "Signed in" : "Signed out";
   if (signed) {
     document.documentElement.dataset.signed = "yes";
@@ -312,12 +313,35 @@ def state_capture(
     )
 
 
+def watch_first_reads(
+    browser: ModuleType, monkeypatch: pytest.MonkeyPatch, url: str
+) -> list[bool]:
+    opened: list[bool] = []
+    real = browser.run_tool
+
+    def watch(
+        tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        result = real(tool, folder, name, *arguments, text=text)
+        if result.returncode == 0 and arguments == ("open", url):
+            browser.require(
+                real(tool, folder, name, "wait", "--fn", "window.fixtureFirstRead !== undefined")
+            )
+            opened.append(json.loads(browser.require(real(tool, folder, name, "eval", "window.fixtureFirstRead"))))
+        return result
+
+    monkeypatch.setattr(browser, "run_tool", watch)
+    return opened
+
+
 def test_indexeddb_wait_capture_restores_every_start(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     signed_account(tmp_path, browser)
+    url = f"{site}/app.html"
+    opened = watch_first_reads(browser, monkeypatch, url)
     state_capture(
-        tmp_path, browser, role, f"{site}/app.html", "wait", [["wait", '[data-signed="yes"]']]
+        tmp_path, browser, role, url, "wait", [["wait", '[data-signed="yes"]']]
     )
     images = kept(tmp_path, "wait")
     check_images(images)
@@ -325,18 +349,21 @@ def test_indexeddb_wait_capture_restores_every_start(
         "states_not_reached" not in json.loads(image.with_suffix(".json").read_text())
         for image in images
     )
+    assert len(opened) == 21 and all(opened)
 
 
 def test_indexeddb_click_capture_restores_each_width(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     signed_account(tmp_path, browser)
-    code = state_capture(
-        tmp_path, browser, role, f"{site}/app.html", "clicked",
+    url = f"{site}/app.html"
+    opened = watch_first_reads(browser, monkeypatch, url)
+    state_capture(
+        tmp_path, browser, role, url, "clicked",
         [["click", "#status"], ["wait", '[data-signed="yes"]']],
     )
-    assert code in (0, 1)
     check_images(kept(tmp_path, "clicked"))
+    assert opened == [True, True, True]
 
 
 def test_indexeddb_measure_restores_on_the_first_step(
@@ -368,7 +395,7 @@ def test_indexeddb_measure_restores_on_the_first_step(
             records.append(record)
         finally:
             plain_step(tmp_path, name, "close")
-    assert _same_position_state(*records)
+    assert _same_position_state(records[0], records[1])
 
 
 def test_expired_indexeddb_signin_names_login(
@@ -471,4 +498,4 @@ def test_indexeddb_refresh_leaves_position_proof(
         recorded = json.loads(text)
         assert not recorded.get("start_scripts")
         records.append(recorded)
-    assert _same_position_state(*records)
+    assert _same_position_state(records[0], records[1])
