@@ -14,13 +14,9 @@ EQUAL_TREE = "equal-tree"
 JOIN_COVER = "join:"
 JOIN_CONFLICT = JOIN_COVER + "conflict:"
 CHUNK = 2000
-LINE_OPTIONS = (
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-renames",
-    "--diff-algorithm=myers",
-    "--indent-heuristic",
-)
+PRINTED_OPTIONS = ("--no-ext-diff", "--no-renames", "--diff-algorithm=myers")
+SETTING_OPTIONS = ("--no-textconv", "--indent-heuristic")
+LINE_OPTIONS = (*PRINTED_OPTIONS, *SETTING_OPTIONS)
 ZERO_DIFF = (
     "git",
     "-c",
