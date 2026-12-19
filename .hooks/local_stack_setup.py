@@ -74,7 +74,8 @@ KEEP = (
     "          name: e2e-recording-${{ github.run_attempt }}\n"
     "          path: %s\n"
 )
-STOP_NAME = "      - name: Stop the local stack and remove its volumes\n"
+STOP_TITLE = "Stop the local stack and remove its volumes"
+STOP_NAME = f"      - name: {STOP_TITLE}\n"
 STOP = (
     STOP_NAME
     + "        if: always() && steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'\n"
@@ -247,7 +248,10 @@ def _with_keep(root: Path, content: str) -> str:
         )
         return content
     job = jobs.get(JOB)
-    runner = job if isinstance(job, dict) else _e2e_job(jobs)
+    steps = job.get("steps") if isinstance(job, dict) else None
+    steps = steps if isinstance(steps, list) else []
+    run = _step_number(steps, "run", CI_RUN)
+    runner = job if run else _e2e_job(jobs)
     if secrets := github_secret_names(data.get("env"), runner):
         print(
             f"Local stack: recording step not added: the job that runs `{CI_RUN}` reads "
@@ -257,16 +261,12 @@ def _with_keep(root: Path, content: str) -> str:
         return content
     suite, _ = e2e_suite(*project_files(root))
     folder = output_folder(suite)
-    start = content.find("\n" + JOB_NAME)
-    from ci_jobs import NEXT_JOB
+    from ci_cache import step_spans
 
-    after = NEXT_JOB.search(content, start + 1 + len(JOB_NAME)) if start >= 0 else None
-    stop = (
-        content.find(STOP_NAME, start, after.start() if after else len(content))
-        if start >= 0 and isinstance(job, dict)
-        else -1
-    )
-    if stop < 0:
+    stop = _step_number(steps, "name", STOP_TITLE)
+    span = step_spans(content).get((JOB, stop)) if run and stop > run else None
+    line = content.rfind("\n", 0, span[0]) + 1 if span else -1
+    if line < 0 or not content.startswith(STOP_NAME, line):
         print(
             f"Local stack: recording step not added: no `{JOB}` job with the generated stop step; "
             f"add {upload_step(folder)} after the step that runs `{CI_RUN}`.",
@@ -275,7 +275,24 @@ def _with_keep(root: Path, content: str) -> str:
         return content
     from shards import UPLOAD
 
-    return content[:stop] + KEEP % (UPLOAD, folder) + content[stop:]
+    return content[:line] + KEEP % (UPLOAD, folder) + content[line:]
+
+
+def _step_number(steps: list[object], field: str, text: str) -> int:
+    """The 1-based number of the first step whose `run` lines hold `text`, or whose `name` is `text`; 0 when none."""
+    return next(
+        (
+            number
+            for number, step in enumerate(steps, 1)
+            if isinstance(step, dict)
+            and (
+                text in code_lines(str(step.get(field, "")))
+                if field == "run"
+                else step.get(field) == text
+            )
+        ),
+        0,
+    )
 
 
 def _e2e_job(jobs: dict[object, object]) -> object:
@@ -285,11 +302,8 @@ def _e2e_job(jobs: dict[object, object]) -> object:
             job
             for job in jobs.values()
             if isinstance(job, dict)
-            and any(
-                isinstance(step, dict)
-                and CI_RUN in code_lines(str(step.get("run", "")))
-                for step in job.get("steps") or []
-            )
+            and isinstance(steps := job.get("steps"), list)
+            and _step_number(steps, "run", CI_RUN)
         ),
         None,
     )
