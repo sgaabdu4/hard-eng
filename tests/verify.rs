@@ -425,6 +425,33 @@ fn verify_starts_only_bun_so_it_works_with_no_other_tool_installed() -> Result<(
 }
 
 #[test]
+fn an_index_mark_set_during_the_test_run_is_refused_by_the_final_tree_calculation()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-mark-during-run")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/mark.test.ts"),
+        "import { test } from \"bun:test\";\n\
+         import { spawnSync } from \"node:child_process\";\n\
+         import { appendFileSync } from \"node:fs\";\n\
+         test(\"mark\", () => {\n\
+           spawnSync(\"git\", [\"update-index\", \"--assume-unchanged\", \"packages/shared/src/clock.ts\"]);\n\
+           appendFileSync(\"packages/shared/src/clock.ts\", \"\\nexport const late = 1;\\n\");\n\
+         });\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("packages/shared/src/clock.ts"), "{errors}");
+    assert!(errors.contains("assume-unchanged"), "{errors}");
+    assert!(repo.records(&JOBS)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_change_with_no_file_passes_and_runs_nothing() -> Result<(), Box<dyn Error>> {
     let repo = repo("verify-nothing", false)?;
     let out = repo.run("verify")?;

@@ -62,7 +62,7 @@ pub struct Loaded {
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let base = git::resolve(&root, base)?;
-    refuse_hidden(&root)?;
+    git::refuse_hidden(&root)?;
     let changes = git::changes(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let forced = test_setup_causes(&root, &paths)?;
@@ -78,21 +78,6 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         head_packages,
         base_packages,
     })
-}
-
-fn refuse_hidden(root: &Path) -> Result<(), CheckError> {
-    let hidden = git::hidden_files(root)?;
-    let Some((kind, first)) = hidden.first() else {
-        return Ok(());
-    };
-    let (what, clear) = match kind {
-        git::Hidden::AssumeUnchanged => ("marked assume-unchanged", "--no-assume-unchanged"),
-        git::Hidden::SkipWorktree => ("marked skip-worktree", "--no-skip-worktree"),
-    };
-    Err(CheckError(format!(
-        "{} tracked files are hidden from the check by the index. The first is {first}, {what}. Next step: git update-index {clear} {first} (and the same for each other file), then run the command again.",
-        hidden.len()
-    )))
 }
 
 fn refuse_orphans(

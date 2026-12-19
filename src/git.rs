@@ -282,6 +282,21 @@ pub fn hidden_files(root: &Path) -> Result<Vec<(Hidden, String)>, GitError> {
     Ok(found)
 }
 
+pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
+    let hidden = hidden_files(root)?;
+    let Some((kind, first)) = hidden.first() else {
+        return Ok(());
+    };
+    let (what, clear) = match kind {
+        Hidden::AssumeUnchanged => ("marked assume-unchanged", "--no-assume-unchanged"),
+        Hidden::SkipWorktree => ("marked skip-worktree", "--no-skip-worktree"),
+    };
+    Err(GitError(format!(
+        "{} tracked files are hidden from the check by the index. The first is {first}, {what}. Next step: git update-index {clear} {first} (and the same for each other file), then run the command again.",
+        hidden.len()
+    )))
+}
+
 pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     let out = git(
         root,
@@ -447,6 +462,7 @@ impl TreeHasher {
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
+        refuse_hidden(&self.root)?;
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(String::from_utf8_lossy(&named).trim());
         match fs::copy(&real, &self.index) {
