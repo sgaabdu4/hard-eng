@@ -193,7 +193,7 @@ if fakework.os.environ.get("FAKE_GUARD_DENY"):
 ADDED_WORK = {
     "calls": "len('x')",
     "imports": "import colorsys",
-    "file opens": "open(__file__).close()",
+    "file opens": "open('marker.txt').close()",
     "process starts": "subprocess.run(['git', '--version'], capture_output=True)",
     "regex compiles": "re.compile('unique[0-9]+')",
 }
@@ -335,6 +335,7 @@ def test_a_tree_against_its_own_copy_does_no_more_work(
         capsys, source, case_repository(tmp_path), base, base, "--entry", "session"
     )
     assert verdicts(lines)["session"][0] == "yes", lines
+    assert "  file opens by path:" not in lines
 
 
 @pytest.mark.parametrize("counter", sorted(ADDED_WORK))
@@ -349,6 +350,31 @@ def test_one_more_of_a_counted_kind_gives_no_and_raises_its_own_row(
     assert head_count > base_count, lines
     if counter != "calls":
         assert verdicts(lines)["session"][0] == "no", lines
+    if counter == "file opens":
+        assert head_count == base_count + 1, lines
+        assert "    'marker.txt': base 0, head 1, control 0" in lines
+
+
+def test_the_control_names_a_temp_path_without_changing_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = (
+        "path = os.environ['TMPDIR'] + '/opened twice'\n"
+        "    for _ in range(2 if '-control-case' in os.getcwd() else 1):\n"
+        "        open(path, 'a').close()"
+    )
+    source, base, head = hooks_repository(tmp_path, body, base_body=body)
+    case = case_repository(tmp_path)
+    lines = run_command(capsys, source, case, base, head, "--entry", "session")
+    assert "    temp '/opened twice': base 1, control 2" in lines
+    unrecorded = hook_work.COUNTER.replace(
+        "            _opened.append(args[0])", "            pass"
+    )
+    assert unrecorded != hook_work.COUNTER
+    monkeypatch.setattr(hook_work, "COUNTER", unrecorded)
+    bare = run_command(capsys, source, case, base, head, "--entry", "session")
+    assert "  file opens by path:" not in bare
+    assert count_table(lines, "session") == count_table(bare, "session")
 
 
 def counts_answer(head: dict[str, int]) -> str:
