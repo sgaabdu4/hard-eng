@@ -16,7 +16,7 @@ Deliverables: None
 - #1536 suggestion 1, the settings keep a trace on failure (Playwright): In scope — The generated Playwright command keeps a trace of a failed first run with no retry
 - #1536 suggestion 1, a check of the trace setting where Hard Eng runs the suite: In scope — A Playwright suite whose start script runs without the trace flags, or whose script cannot take them, gets a finding
 - #1536 suggestion 1, a check of a project's own Playwright, Cypress or Flutter config file: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the brief rules out a Node run that reads a config file, and the generated command passes the trace flags itself
-- #1536 suggestion 1, Flutter suites: In scope — The generated `flutter test` command writes a JSON report into the uploaded folder, and the generated `flutter drive` command keeps no recording
+- #1536 suggestion 1, Flutter suites: In scope — The generated `flutter test` command writes a JSON report into the uploaded folder, an installed start script without the report flag gets a finding that prints it
 - #1536 suggestion 1, the pipeline uploads it when the job fails (GitHub): In scope — The generated GitHub job uploads the suite's output folder when it fails and passes both checks
 - #1536 suggestion 1, the pipeline uploads it when the job fails (GitLab), and brief point 3: In scope — The generated GitLab job stays as it was, keeps no browser output, and the check names the stored token that blocks its recording
 - #1536 suggestion 1, a check per host: In scope — A local-stack E2E job without an upload on failure gets a finding
