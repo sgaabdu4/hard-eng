@@ -487,3 +487,21 @@ def test_recovery_finds_the_update_on_the_second_parent(
     capture_at(root, first, head, OLD, every(WHOLE))
     assert f"git switch --detach {first[:12]}" in refusal
     assert proof(root) == ""
+
+
+def test_an_unchanged_pair_requires_history_even_without_an_update(
+    tmp_path: Path,
+) -> None:
+    from inspect import signature
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "before", shared="same")
+    head = save(root, SCREEN)
+    take(root, "after", OLD, shared="same")
+    refusal = ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base)
+    assert refusal and "has findings that the Before capture did not record" in refusal
+    compare = signature(ui_unchanged._unchanged_findings_problem)
+    pytest.raises(
+        TypeError, compare.bind, read(root, "before"), read(root, "after"), 390
+    )
