@@ -359,7 +359,7 @@ def carry_uncounted(
     if not base.get("not_counted") and not record.get("not_counted"):
         return
     images = cast(list[dict[str, object]], record["images"])
-    previous = cast(list[dict[str, object]], base["images"])
+    previous = cast(list[dict[str, object]], base.get("images", []))
     held_frames = {
         image["sha256"]: f"image-{n}.png"
         for n, image in enumerate(previous, 1)
