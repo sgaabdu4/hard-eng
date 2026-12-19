@@ -574,3 +574,21 @@ def test_a_must_fix_on_a_changed_markdown_or_rule_line_counts(
     assert DELTA in prompt
     outcome, open_places, _ = counted(branch)
     assert (outcome, open_places) == ("findings", [f"{name}:3"])
+
+
+@pytest.mark.parametrize("new", [False, True], ids=["no-new-line", "new-line"])
+def test_a_delta_round_after_a_rebase_names_the_list_of_new_branch_lines(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new: bool
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    if new:
+        (branch / "later.py").write_text("later = 1\n")
+        commit(branch, "new code")
+    prompt = review_now(branch, tmp_path, "VERDICT: clean")
+    assert DELTA in prompt
+    assert "the diff since that review" not in prompt
+    assert "the list of branch lines that are new since that review" in prompt
+    hunt = "Then hunt openly in the branch lines that the bundle lists as new"
+    none = "No branch line is new since that review: check the earlier points only"
+    assert (hunt in prompt, none in prompt) == (new, not new)
