@@ -712,7 +712,7 @@ OPEN_GROUPS = (
     (re.compile(r"(/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)"), r"\g<1><id>"),
     (
         re.compile(
-            r"((?:^|/)(?:hard-eng-(?:push|gitleaks|gate)-|semgrep-))[a-z0-9_]{8}(?=/|(?:\.yaml)?$)"
+            r"((?:^|/)(?:hard-eng-\w+-|semgrep-))[a-z0-9_]{8}(?=/|(?:\.yaml)?$)"
         ),
         r"\g<1><id>",
     ),
