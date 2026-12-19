@@ -737,7 +737,7 @@ def base_plan(
         try:
             env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
             formatted: set[str] = set()
-            changes = update_plan(
+            changes, links, _, _ = update_plan(
                 tree,
                 *sources,
                 env,
@@ -745,8 +745,8 @@ def base_plan(
                 chained=True,
                 formatted=formatted,
                 timeout=gate_budget(root),
-            )[0]
-            return changes, staged_formatter_files(tree, changes, formatted)
+            )
+            return changes | links, staged_formatter_files(tree, changes, formatted)
         finally:
             subprocess.run(
                 [*git, "remove", "--force", str(tree)],
@@ -754,6 +754,35 @@ def base_plan(
                 check=False,
                 timeout=60,
             )
+
+
+def committed_setup_files(
+    root: Path, commit: str, names: set[str], planned: dict[str, str | None]
+) -> set[str]:
+    from update_drops import REGULAR_MODES
+    from update_runner import tree_entries
+
+    paths = sorted(names.intersection(planned))
+    if not paths:
+        return set()
+    entries = tree_entries(
+        root, ["git", "--literal-pathspecs", "ls-tree", commit], 2, paths
+    )
+    blobs = blob_texts(root, commit, paths)
+    matched = set()
+    for path in paths:
+        expected = planned[path]
+        if expected is None:
+            if path not in entries:
+                matched.add(path)
+            continue
+        modes = {"120000"} if path.startswith(".claude/skills/") else REGULAR_MODES
+        if (
+            entries.get(path, ("", ""))[0] in modes
+            and blobs.get(path) == expected.encode()
+        ):
+            matched.add(path)
+    return matched
 
 
 def staged_formatter_files(

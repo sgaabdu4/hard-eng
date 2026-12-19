@@ -98,12 +98,19 @@ def ordered(source: Path, revision: str, previous: str) -> None:
         )
 
 
-def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
+def recorded_revisions(
+    root: Path, base: str, head: str | None = None
+) -> tuple[str, str] | None:
     """The installed revision and the revision at the base, when both are commit ids."""
 
     def read() -> tuple[str, str] | None:
         try:
-            rev = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+            installed = (
+                (root / SOURCE_FILE).read_text()
+                if head is None
+                else git_file(root, head, SOURCE_FILE)
+            )
+            rev = None if installed is None else json.loads(installed).get("revision")
             raw = git_file(root, base, SOURCE_FILE)
             prev = None if raw is None else json.loads(raw).get("revision")
         except (OSError, ValueError, AttributeError):
@@ -113,7 +120,7 @@ def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
             return rev, prev
         return None
 
-    return keep("references", ("recorded_revisions", str(root), base), read)
+    return keep("references", ("recorded_revisions", str(root), base, head or ""), read)
 
 
 def _branch_update_point(root: Path, base: str) -> str | None:

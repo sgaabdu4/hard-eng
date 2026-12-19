@@ -27,7 +27,8 @@ def _unchanged_width_problem(
     allow_dirty_after: bool,
     min_mtime_ns: int,
 ) -> str | None:
-    from capture_fresh import capture_current
+    from capture_fresh import base_capture_counts, capture_current
+    from ui_regress import base_capture_recovery
 
     before_entry = by_image.get(f"{stems[0]}-{width}.png")
     after_entry = by_image.get(f"{stems[1]}-{width}.png")
@@ -41,12 +42,20 @@ def _unchanged_width_problem(
                 f"the unchanged {side} capture {record['image']} is of the page "
                 f"{record.get('route') or 'unknown'}, but the plan names {', '.join(routes)}; capture the changed screen"
             )
-    if before["sha256"] != after["sha256"]:
+    same_bytes = before["sha256"] == after["sha256"]
+    before_counts = same_bytes and base_capture_counts(
+        root, before, base, head, allow_dirty=True, require_ancestor=False
+    )
+    after_counts = capture_current(root, after, head, allow_dirty=True)
+    if after_counts and not before_counts:
+        taken = None if same_bytes else before.get("commit")
+        if advice := base_capture_recovery(
+            root, base, head, stems[0], after, before=True, taken=taken
+        ):
+            return advice
+    if not same_bytes:
         return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
-    if not (
-        capture_current(root, before, base, allow_dirty=True)
-        and capture_current(root, after, head, allow_dirty=True)
-    ):
+    if not (before_counts and after_counts):
         return (
             f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px, "
             "or taken at an earlier clean commit from which only test files, plans and Hard Eng files changed since"
@@ -55,22 +64,50 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
-    return _unchanged_findings_problem(before, after, width)
+    return _unchanged_findings_problem(before, after, width, (root, base, head))
 
 
 def _unchanged_findings_problem(
-    before: Mapping[str, object], after: Mapping[str, object], width: int
+    before: Mapping[str, object],
+    after: Mapping[str, object],
+    width: int,
+    commits: tuple[Path, str, str] | None = None,
 ) -> str | None:
-    import ui_regress
+    from ui_position import position_replay_recovery
+    from ui_proof import _stem
+    from ui_regress import (
+        COVER_RULE_UPGRADE,
+        base_capture_recovery,
+        compare_findings,
+        cover_rule_recovery,
+    )
 
-    if ui_regress.cover_rule_recovery(before, after):
-        return f"the unchanged pair uses different cover rules at {width} px. {ui_regress.COVER_RULE_UPGRADE}"
-    new, same_screen = ui_regress.compare_findings(after, before)
-    if recovery := ui_regress.position_replay_recovery(after, new, base=before):
-        return recovery
+    if cover_rule_recovery(before, after):
+        advice = (
+            base_capture_recovery(*commits, _stem(before), after, before=True)
+            if commits
+            else ""
+        )
+        return f"the unchanged pair uses different cover rules at {width} px. {advice or COVER_RULE_UPGRADE}"
+    new, same_screen = compare_findings(after, before)
+    if recovery := position_replay_recovery(after, new, base=before):
+        advice = (
+            base_capture_recovery(
+                *commits, _stem(before), after, positional=True, before=True
+            )
+            if commits
+            else ""
+        )
+        return f"{advice}. {recovery}" if advice else recovery
     if not same_screen:
         return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
     if new:
+        if commits and (
+            advice := base_capture_recovery(
+                *commits, _stem(before), after, before=True, taken=before.get("commit")
+            )
+        ):
+            return advice
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 
@@ -107,6 +144,8 @@ def unchanged_problem(
         return None
     source = evidence or root
     stems, wrong = pair_stems(source, found)
+    if not wrong and stems[0] == stems[1]:
+        return "the unchanged pair needs separate Before and After captures"
     if wrong:
         return (
             f"the unchanged pair must name captures in .hard-eng/browser, not {wrong}"
