@@ -57,9 +57,7 @@ WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
 KEEP_TITLE = "Keep the E2E recording of a failed run"
 NO_RECORDING = f"runs `{CI_RUN}` but keeps no recording when it fails"
 GITLAB_FIX = "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)"
-ONE_PLAYWRIGHT_RUN = re.compile(
-    r"(?:(?:bunx|npx|bun x)[ \t]+)?playwright[ \t]+test(?:[ \t]+(?!--(?:[ \t]|$))[^\s;&|<>()`$\\]+)*[ \t]*"
-)
+ONE_PLAYWRIGHT_RUN = r"(?:(?:bunx|npx|bun x)[ \t]+)?playwright[ \t]+test(?:[ \t]+(?!--(?:[ \t]|$))[^\s;&|<>()`$\\]+)*[ \t]*"
 TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
 FLUTTER_REPORT = f"--file-reporter=json:{OUTPUT}/e2e.json"
 FAILURE_CONDITIONS = ("failure()", "always()", "!cancelled()")
@@ -331,7 +329,9 @@ def ci_file(name: str) -> bool:
 def runs_local_e2e(names: list[str], texts: dict[str, str], line: str = CI_RUN) -> bool:
     """A CI file of either forge holds an uncommented line that runs the local stack's E2E mode (or `line`)."""
     return any(
-        ci_file(name) and line in code_lines(texts.get(name, "")) for name in names
+        (name == ".gitlab-ci.yml" or CI_FILE.match(name))
+        and line in code_lines(texts.get(name, ""))
+        for name in names
     )
 
 
@@ -547,7 +547,9 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
     ):
         return []
     name = suite.command.split()[-1]
-    if not ONE_PLAYWRIGHT_RUN.fullmatch(str(manifest.get("scripts", {}).get(name, ""))):
+    if not re.fullmatch(
+        ONE_PLAYWRIGHT_RUN, str(manifest.get("scripts", {}).get(name, ""))
+    ):
         why = (
             f"{where}:1 script `{name}` is not one `playwright test` command, so `{CI_RUN}` "
             f"cannot add `{TRACE_FLAGS.strip()}` and a failed run keeps no trace; make `{name}` "

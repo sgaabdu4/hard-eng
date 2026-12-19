@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tomllib
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
@@ -815,7 +816,7 @@ def whole_kinds(
                 root,
                 names,
                 texts,
-                recording=lambda: _recording_needed(changed, scan_all),
+                recording=partial(_recording_needed, changed, scan_all),
             ),
         ),
     ]
