@@ -408,12 +408,14 @@ def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
         "package.json:3 `must fix` the version skips a release\n"
         f"{challenge.CUT_READ}\nVERDICT: findings"
     )
+    last = git(branch, "rev-parse", "HEAD")
     prompt = run(branch, tmp_path, "bump the package", output)
+    head = git(branch, "rev-parse", "HEAD")
     assert "This is a delta round" in prompt
     assert "package-lock.json" in cut_note(prompt)
-    command = f"`git diff {PRINTED_OPTIONS} "
-    assert command in cut_note(prompt)
-    assert f"the change since the last review: {command}" in prompt
+    command = f"git diff {PRINTED_OPTIONS}"
+    assert f"`{command} {last[:12]} {head[:12]}`: " in cut_note(prompt)
+    assert f"the change since the last review: `{command} {last} {head}`" in prompt
     outcome, open_places, text = counted(branch)
     assert (outcome, open_places) == ("findings", ["package.json:3"])
     assert f"{challenge.NOT_COUNTED}src/other.py:2" in text
