@@ -200,6 +200,31 @@ def test_optional_copy_keeps_the_native_step(
             assert calls[note - 1] == ("close",)
 
 
+def test_signin_preserves_the_encrypted_native_state(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+
+    monkeypatch.setenv("AGENT_BROWSER_ENCRYPTION_KEY", os.urandom(32).hex())
+    app.cookie_with_cache(tmp_path, browser)
+    result = capsys.readouterr()
+    assert "skipped IndexedDB" in result.err
+    assert Path(result.out.strip()) == role
+    assert role.stat().st_size > 0
+    assert list(role.parent.iterdir()) == [role]
+    name = session()
+    try:
+        plain_step(tmp_path, name, "--state", str(role), "open", site + "/app.html")
+        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
 @pytest.mark.parametrize("failure", ["timeout", "parse", "eval", "reopen", "close"])
 def test_cookie_signin_survives_a_failed_dump(
     tmp_path: Path,
