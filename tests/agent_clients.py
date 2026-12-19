@@ -1,7 +1,6 @@
 """Start one agent session per client, kept apart from the user's own agent setup."""
 
 import argparse
-import ipaddress
 import json
 import os
 import re
@@ -330,19 +329,10 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     )
 
 
-def private_host(host: str | None) -> str | None:
-    if not host or host == "localhost":
-        return None
-    try:
-        return None if ipaddress.ip_address(host).is_loopback else host
-    except ValueError:
-        return host
-
-
 def private_values(helper: str, endpoint: str) -> re.Pattern[str] | None:
     parsed = urlsplit(endpoint)
     encoded = quote(endpoint, safe="")
-    secrets = (helper, endpoint, private_host(parsed.hostname), encoded)
+    secrets = (helper, endpoint, encoded)
     values = {
         value
         for secret in secrets
