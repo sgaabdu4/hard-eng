@@ -1,6 +1,6 @@
 # Base capture: a capture at the update commit counts as the base capture, decided by the reader
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
