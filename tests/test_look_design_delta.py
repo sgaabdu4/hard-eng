@@ -590,6 +590,22 @@ def test_measured_items_count_in_a_delta_read(
     assert "needs no fix only when the result lists it as `not counted`" in out
 
 
+def test_a_valid_measured_item_under_a_judgement_rule_counts_with_no_quote(
+    tmp_path: Path, project: Path
+) -> None:
+    images = plan_round(tmp_path, project)
+    add_line(project)
+    captured(project, images[0])
+    small = "image-1.png: Hint [size]"
+    record, prompt = next_round(
+        tmp_path, project, images, {"Design system": small}, ["--plan", PLAN]
+    )
+    assert DELTA_NOTE in prompt
+    assert record["outcome"] == "findings"
+    assert small in fail_line(record, "Design system")
+    assert not_counted(record) == []
+
+
 @pytest.mark.parametrize("read", ["delta", "full"])
 def test_colour_items_end_as_in_a_full_read(
     tmp_path: Path, project: Path, read: str
