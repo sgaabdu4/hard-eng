@@ -78,8 +78,8 @@ def with_turn_problems(
         from turn_rules import own_since
 
         moved = own_since(root, session[0], session[2])
-        found = [n for n in moved if n.lower().endswith("plan.md")]
-        widened = (session[2], list(dict.fromkeys([*plans, *found])))
+        if found := [n for n in moved if n.lower().endswith("plan.md")]:
+            widened = (session[2], list(dict.fromkeys([*plans, *found])))
     asked = judged(lowered)
     read = widened[1] if widened else plans
     if not read and not asked:
