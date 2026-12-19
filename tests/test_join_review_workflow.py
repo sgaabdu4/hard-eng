@@ -491,21 +491,25 @@ def test_open_join_bundle_uses_summaries_for_changed_plans(
         assert "diff --git a/extra.py b/extra.py" in prompt
 
 
-@pytest.mark.parametrize("same_file", [False, True])
-def test_a_closing_join_round_omits_carried_changes(
-    closing_join: tuple[Path, Path], same_file: bool
-) -> None:
-    root, app = closing_join
+def refreshed_join(root: Path, app: Path, target: Path | None) -> tuple[str, str]:
+    """Advance develop by one line in `target` (default: a new file), join it again and fix the finding; the new develop and head."""
     git(root, "switch", "-q", "develop")
-    target = app if same_file else root / "new_develop.py"
-    with target.open("a") as stream:
+    with (target or root / "new_develop.py").open("a") as stream:
         stream.write("newly_carried = True\n")
     develop = commit(root, "advance develop")
     git(root, "update-ref", "refs/remotes/origin/develop", develop)
     git(root, "switch", "-q", "join/main")
     git(root, "merge", "-q", "--no-ff", "--no-commit", develop)
     app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
-    head = commit(root, "refresh the join and fix the finding")
+    return develop, commit(root, "refresh the join and fix the finding")
+
+
+@pytest.mark.parametrize("same_file", [False, True])
+def test_a_closing_join_round_omits_carried_changes(
+    closing_join: tuple[Path, Path], same_file: bool
+) -> None:
+    root, app = closing_join
+    develop, head = refreshed_join(root, app, app if same_file else None)
     prompt = challenge.prompt_for(root, develop, head)
     assert "This is a closing round" in prompt
     assert "+fixed = True" in prompt
