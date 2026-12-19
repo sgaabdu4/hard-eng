@@ -19,6 +19,7 @@ from gate_config import Gate, Group
 FAILING = "raise SystemExit('Cannot find module in styles.css')"
 CONDITION = "If the error names no file that you changed"
 OUTPUT_NAMES = {"build", ".gradle", "target", ".next"}
+NOW = 1_800_000_000.0
 
 
 def package(root: Path, path: str, *folders: str) -> Path:
@@ -80,7 +81,8 @@ def test_a_failed_build_with_an_old_output_folder_names_the_folder(
     prefix: str,
 ) -> None:
     directory = package(tmp_path, path, ".next")
-    three_days_ago = time.time() - 3 * 86400 - 60
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    three_days_ago = NOW - 3 * 86400 - 60
     os.utime(directory / ".next", (three_days_ago, three_days_ago))
     looked = count_stats(monkeypatch, OUTPUT_NAMES)
     assert run_build(runner, path) is True
