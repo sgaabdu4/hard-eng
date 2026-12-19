@@ -3,7 +3,6 @@ import subprocess
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass, field
 from ipaddress import ip_address
 from pathlib import Path
 from typing import TypedDict, cast
@@ -57,40 +56,11 @@ const results = await Promise.all(saved.databases.map(async ({ name, version, st
 }));
 return JSON.stringify(results.find(Boolean) || true);
 })(ORIGIN, MARKER)""".replace("REQUEST_JS", REQUEST_JS)
-CHECK_JS = """(async (origin, wanted) => {
-REQUEST_JS
-if (location.origin !== origin) return JSON.stringify(false);
-const present = new Set((await indexedDB.databases()).map(({ name }) => name));
-const kept = [];
-for (const [name, stores] of wanted) {
-  if (!present.has(name) || !stores.length) continue;
-  const opening = indexedDB.open(name);
-  opening.onupgradeneeded = () => opening.transaction.abort();
-  let db;
-  try {
-    db = await request(opening);
-    const found = stores.filter((store) => db.objectStoreNames.contains(store));
-    if (!found.length) continue;
-    const transaction = db.transaction(found);
-    const counts = await Promise.all(found.map(async (store) => {
-      try { return await request(transaction.objectStore(store).count()); }
-      catch { return null; }
-    }));
-    const failed = counts.indexOf(null);
-    if (failed !== -1) return JSON.stringify({ error: [name, found[failed]] });
-    found.forEach((store, i) => { if (counts[i]) kept.push([name, store]); });
-  } catch {
-    return JSON.stringify({ error: [name] });
-  } finally {
-    db?.close();
-  }
-}
-return JSON.stringify(kept);
-})(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 
 
 class Store(TypedDict):
     name: str
+    rows: list[object]
 
 
 class Database(TypedDict):
@@ -98,14 +68,9 @@ class Database(TypedDict):
     stores: list[Store]
 
 
-@dataclass(frozen=True)
-class IndexedDB:
+class IndexedDB(TypedDict):
     origin: str
     databases: list[Database]
-    kept: list[list[str]] = field(default_factory=list)
-
-    def payload(self) -> dict[str, object]:
-        return {"origin": self.origin, "databases": self.databases}
 
 
 def safe_step(
@@ -160,14 +125,13 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
     try:
         origin = cast(str, copy["origin"])
         databases = cast(list[Database], copy["databases"])
-        kept = cast(list[list[str]], copy["kept"])
-        if not _valid_origin(origin) or not databases or not kept:
+        if not _valid_origin(origin) or not databases:
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ValueError(
             f"{RESTORE_FAILED}: the saved copy is invalid. {_retry(str(state))}"
         ) from None
-    return IndexedDB(origin, databases, kept)
+    return IndexedDB(origin=origin, databases=databases)
 
 
 def _retry(state: str) -> str:
@@ -232,14 +196,14 @@ def restore_indexed_db(
     recovery: str | None = None,
 ) -> None:
     marker = uuid.uuid4().hex
-    origin = copy.origin
+    origin = copy["origin"]
     route = f"{origin}{PLACEHOLDER}{uuid.uuid4().hex}"
     recovery = recovery if recovery is not None else _retry(state)
     problem = f"{RESTORE_FAILED}. {recovery}"
     script = (
         RESTORE_JS.replace("ORIGIN", json.dumps(origin))
         .replace("MARKER", json.dumps(marker))
-        .replace("SAVED", json.dumps(json.dumps(copy.payload(), separators=(",", ":"))))
+        .replace("SAVED", json.dumps(json.dumps(copy, separators=(",", ":"))))
     )
     if len(script.encode()) > TRANSPORT_BYTES:
         raise ValueError(problem)
@@ -330,7 +294,7 @@ def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) ->
         return
     origins = _state_origins(saved)
     if copy is not None:
-        origins.add(copy.origin)
+        origins.add(copy["origin"])
     domains = {
         entry["domain"].lower()
         for entry in _entries(saved, "cookies")
@@ -355,30 +319,6 @@ def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) ->
         f"the page opened on {origin}, but the state was saved for {addresses or 'no origin'}. "
         "Use the same host in the role URL and the capture URL, or capture without --state."
     )
-
-
-def nonempty_stores(
-    step: Callable[..., str],
-    origin: str,
-    wanted: list[list[str]],
-    problem: str,
-    recovery: str,
-) -> list[list[str]]:
-    stores: dict[str, list[str]] = {}
-    for database, store in wanted:
-        stores.setdefault(database, []).append(store)
-    result = _reply(
-        step,
-        CHECK_JS.replace("ORIGIN", json.dumps(origin)).replace(
-            "WANTED", json.dumps(list(stores.items()))
-        ),
-        f"{problem}. {recovery}",
-    )
-    if isinstance(result, list):
-        return result
-    if isinstance(result, dict) and "error" in result:
-        raise ValueError(f"{problem}: IndexedDB {_place(result['error'])}. {recovery}")
-    raise ValueError(f"{problem}. {recovery}")
 
 
 def check_restored(state: str, landed: str) -> bool:
