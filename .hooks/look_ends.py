@@ -361,7 +361,7 @@ def carry_uncounted(
     images = cast(list[dict[str, object]], record["images"])
     previous = cast(list[dict[str, object]], base["images"])
     held_frames = {
-        str(image["sha256"]): f"image-{n}.png"
+        image["sha256"]: f"image-{n}.png"
         for n, image in enumerate(previous, 1)
         if image["sha256"] in covered
     }
