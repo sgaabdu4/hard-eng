@@ -59,6 +59,9 @@ HUNK_BODY = re.compile(
     re.MULTILINE,
 )
 DELTA_ROUND = "<delta round>"
+WRAPPED_PLACE = re.compile(
+    rf"(?:^|(?<=[\s\]]))[(\[]((?=[^\s:]*[A-Za-z]){PLACE_PATH}:\d+)(?!\d)"
+)
 NO_NEW_LINE = (
     "No branch line is new since the last review: check the points of that review only."
 )
@@ -160,16 +163,16 @@ def blocking(text: str) -> tuple[str, str]:
 
 
 def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
-    """The text and the outcome of a later round. A finding line counts when its first file:line, or any file:line on it, is one of `places`: a point of the last review, or in a delta round a line changed since it; any other is marked as not counted. With none that counts and no `must fix` that names no place, the round is clean."""
+    """The text and the outcome of a later round. A finding line counts when its first file:line is one of `places`, or in a delta round when any file:line on it, also in parentheses, brackets or a link, is a point of the last review or a line changed since it; any other is marked as not counted. With none that counts and no `must fix` that names no place, the round is clean."""
     body = text.rstrip().splitlines()
     counted = 0
+    delta = DELTA_ROUND in places
     for index, line in enumerate(body):
         found = FINDING_START.match(line)
+        cited = [*CITED_LINE.findall(line), *WRAPPED_PLACE.findall(line)]
         if found and (
             found[1] in places
-            or any(
-                undotted(root, place) in places for place in CITED_LINE.findall(line)
-            )
+            or (delta and any(undotted(root, place) in places for place in cited))
         ):
             counted += 1
         elif found:
