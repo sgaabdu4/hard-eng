@@ -112,7 +112,7 @@ def cross_client_grader(
     def grade(prompt: str, name: str) -> dict[str, object] | None:
         return grade_fn(judge_client, judge_opts, evidence, prompt, name)
 
-    return grade, calibration_fn(judge_opts, judge_client.model)
+    return grade, calibration_fn(judge_opts, judge_opts.model)
 
 
 def _matches_other_client(
