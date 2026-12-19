@@ -261,8 +261,8 @@ def closing_prompt(
     ):
         parts.append(messages)
         room -= len(messages.encode()) + 2
-    rebased = patches is None and not _is_ancestor(root, commit, span[1])
-    listed = (new_lines(root, commit, span[1], span[0]) or []) if rebased else None
+    moved = patches is None and _start_moved(root, commit, span[0])
+    listed = (new_lines(root, commit, span[1], span[0]) or []) if moved else None
     if bundle := closing_bundle(
         root,
         span[0] if patches is not None else commit,
@@ -281,8 +281,8 @@ def closing_prompt(
             "Delta round",
             f"a new point counts only on a line changed since {commit[:12]}"
             + (
-                ", and after the rebase only on the branch's own new lines"
-                if rebased
+                ", and after the base moved only on the branch's own new lines"
+                if moved
                 else ""
             ),
         )
@@ -295,7 +295,7 @@ def closing_prompt(
         JOIN_TARGET
         if patches is not None
         else f"the branch lines that are new since the last review at {commit}"
-        if rebased
+        if moved
         else f"the change since the last review: `git diff {commit} {span[1]}`"
     )
     task = (TASK + KINDS).format(target=target)
@@ -332,6 +332,11 @@ def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
     return bool(commit) and bundle_start(root, "", commit, revision) == commit
 
 
+def _start_moved(root: Path, last: str, cover: str | None) -> bool:
+    """Whether the branch start now holds commits that the reviewed head `last` lacks, as after a rebase or a merge of the base."""
+    return bool(cover) and not _is_ancestor(root, cover or "", last)
+
+
 def _delta_round(reviews: list[tuple[str, str, str]]) -> bool:
     """Whether a later round is a delta round: after every finished review, except one that ended with findings that name no place."""
     return bool(closing_points(reviews)) or not (
@@ -342,8 +347,8 @@ def _delta_round(reviews: list[tuple[str, str, str]]) -> bool:
 def new_lines(
     root: Path, last: str, revision: str, cover: str | None
 ) -> list[str] | None:
-    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes; after a rebase, only the lines of the branch's own change whose text the change that the review read did not hold, so no line that only the base changed. None when Git cannot give a diff."""
-    if _is_ancestor(root, last, revision):
+    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes; after a rebase or a merge of the base, only the lines of the branch's own change whose text the change that the review read did not hold, so no line that only the base changed. None when Git cannot give a diff."""
+    if not _start_moved(root, last, cover):
         found = _changed_lines(root, last, revision)
         return None if found is None else [place for place, _ in found]
     record = json.loads(store(root, last).with_suffix(".json").read_text())
