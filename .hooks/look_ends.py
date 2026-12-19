@@ -33,12 +33,27 @@ DELTA_NOTE = (
     "branch: {names}. This is a design-delta read of them. These are the only design "
     "lines that were added or changed since that read, each after its file name:\n{lines}\n"
     "Report again an earlier point that is still shown, under the same rule and with its "
-    "element written exactly as before. Report a new item on them only when one of these "
-    "lines makes the image fail, and quote that line in double quotes in the item. Judge "
+    "element written exactly as before. Unlike other later reads, this read may add a new "
+    "item, but only when one of these lines makes the image fail; quote that line in "
+    "double quotes in the item. Judge "
     "the `Design system` rule against these lines: Pass when none of them fails an image, "
     "never N/A. Code does not count a new [judgement] "
     "item on them that quotes none of these lines; an item of a measured kind still counts."
 )
+CLOSING_ADVICE = "or a new one in a closing read, is not counted and needs no fix."
+DELTA_ADVICE = (
+    "a new one in a closing read, or a new one in a design-delta read that quotes no "
+    "added or changed design line, is not counted and needs no fix. A new item in a "
+    "design-delta read that quotes such a line counts: like every counted Fail, it needs "
+    "a fix or a valid dispute."
+)
+
+
+def delta_advice(note: str, deltas: Mapping[str, object]) -> str:
+    """The findings advice of a run: with design-delta reads, it says that a new item that quotes a changed line counts and needs a fix."""
+    return note.replace(CLOSING_ADVICE, DELTA_ADVICE) if deltas else note
+
+
 UNTOUCHED = "picture not touched by this change"
 NONE_COUNTED = "no counted item; each Fail item is listed under not counted"
 CLOSING_NOTE = (
