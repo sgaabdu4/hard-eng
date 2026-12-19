@@ -699,6 +699,8 @@ def measure(
 OPEN_GROUPS = (
     (re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),
     (re.compile(r"(\.json\.)[0-9]+(?=(?:\.tmp)?$)"), r"\g<1><pid>"),
+    (re.compile(r"(\.pyc\.)[0-9]+$"), r"\g<1><id>"),
+    (re.compile(r"(/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)"), r"\g<1><id>"),
     (
         re.compile(
             r"((?:^|/)(?:hard-eng-(?:push|gitleaks|gate)-|semgrep-))[a-z0-9_]{8}(?=/|(?:\.yaml)?$)"
@@ -707,6 +709,7 @@ OPEN_GROUPS = (
     ),
 )
 TEMP_FILE = re.compile(r"^(/tmp)[a-z0-9_]{8}(?=(?:\.[a-z]+)?$)")
+TEMP_PROBE = re.compile(r"^/[a-z0-9_]{8}$")
 MAX_OPEN_LINES = 20
 
 
@@ -717,6 +720,7 @@ def open_groups(counts: OpenCounts) -> OpenCounts:
             name = pattern.sub(replacement, name)
         if scope == "temp ":
             name = TEMP_FILE.sub(r"\g<1><id>", name)
+            name = TEMP_PROBE.sub("/<id>", name)
         grouped[scope, name] += count
     return grouped
 
