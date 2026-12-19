@@ -553,10 +553,15 @@ def test_a_flutter_suite_without_the_json_report_gets_a_finding() -> None:
     tests = {"integration_test/app_test.dart": "void main() {}\n"}
     old = {**base, **tests, "scripts/local-stack.sh": f"#!/bin/sh\n{FLUTTER_RUN}"}
     (hit,) = local_stack.recording_findings(list(old), old)
-    flag = "--file-reporter=json:test-results/e2e.json"
-    assert f"run `flutter test integration_test {flag}`" in hit
+    import re
+
+    edit = re.search(r"add `([^`]+)` right after `([^`]+)`", hit)
+    assert edit, hit
+    assert "run `flutter test" not in hit
     assert "mkdir" not in hit
-    line = FLUTTER_RUN.replace("integration_test ", f"integration_test {flag} ")
+    flag, command = edit.groups()
+    line = FLUTTER_RUN.replace(command, f"{command} {flag}", 1)
+    assert "-d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=" in line
     fixed = {**old, "scripts/local-stack.sh": f"#!/bin/sh\n{line}"}
     assert local_stack.recording_findings(list(fixed), fixed) == []
     drive = {
