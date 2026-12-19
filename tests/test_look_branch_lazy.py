@@ -320,3 +320,27 @@ def test_before_recovery_reuses_the_branch_diff(
         )
 
     assert measured(judge, monkeypatch) == int(where != "base")
+
+
+def test_other_routes_share_the_branch_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from look_ends import untouched
+    from project_files import keeping
+    from test_base_capture_counts import head_of, read, save, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    save(root, {"scripts/local-stack.sh": "echo 1\n"})
+    take(root, "one", route="/other", shared="same")
+    head = save(root, {"content/terms.md": "Terms\n"})
+    take(root, "two", route="/other", shared="same")
+    take(root, "after", shared="same")
+    pictures = [read(root, name) for name in ("one", "two")]
+    after = read(root, "after")
+
+    def judge() -> None:
+        assert not untouched(str(after["sha256"]), pictures, after, (root, base, head))
+
+    with keeping("records", "run", "references"):
+        assert measured(judge, monkeypatch) == 1
