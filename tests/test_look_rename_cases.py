@@ -3,6 +3,7 @@ from typing import cast
 
 import pytest
 from conftest import git
+from look_answer import fail_parts
 from test_look import (
     PNG,
     good_answer,
@@ -246,7 +247,9 @@ def test_a_name_read_at_the_branch_point_keeps_its_earlier_fail(
         tmp_path,
         "claude",
         1,
-        answer(1, f"image-1.png: {CARD}", f"Recheck R1: still shown. image-1.png: {CARD}"),
+        answer(
+            1, f"image-1.png: {CARD}", f"Recheck R1: still shown. image-1.png: {CARD}"
+        ),
     )
     record = run_look(project, "codex", [reused])
     assert record["outcome"] == "findings"
@@ -282,6 +285,11 @@ def test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_on
     record = run_look(project, "codex", moved)
     assert len(sent_files(log)) == 33
     assert record["outcome"] == "findings"
-    line = "\n".join(counted(record))
-    assert line.count("the Email label") == 13
-    assert len(cast(list[object], record["not_counted"])) == 20
+    [line] = counted(record)
+    counted_frames = [item.strip().partition(":")[0] for item in fail_parts(line)[0]]
+    assert counted_frames == [f"image-{number}.png" for number in range(21, 34)]
+    dropped = cast(list[dict[str, str]], record["not_counted"])
+    assert [item["item"].partition(":")[0] for item in dropped] == [
+        f"image-{number}.png" for number in range(1, 21)
+    ]
+    assert {item["reason"] for item in dropped} == {"new in a closing read"}
