@@ -685,6 +685,52 @@ def test_three_captures_do_not_resend_the_outbox(
     assert sent == []
 
 
+def test_viewport_tracks_replacement_after_fallback(tmp_path: Path) -> None:
+    from browser_indexed_db import CaptureState, check_restored
+    from ui_load_frames import set_viewport
+
+    origin = "https://app.example"
+    path = tmp_path / "admin.json"
+    path.write_text(json.dumps({app.COPY: {"origin": origin, "databases": [{}]}}))
+    state = CaptureState(str(path))
+    calls = []
+
+    def step(*args: str, text: str | None = None) -> str:
+        calls.append(args)
+        return ""
+
+    set_viewport(step, 390, state)
+    assert calls[-2:] == [
+        ("close",),
+        ("--state", state, "set", "viewport", "390", "900"),
+    ]
+    assert not check_restored(state, origin)
+    assert getattr(state, "replaced", False)
+
+
+@pytest.mark.parametrize("opening", ["fresh", "plain-batch"])
+def test_capture_records_replacement_after_fallback(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, opening: str
+) -> None:
+    app.cookie_with_cache(tmp_path, browser)
+    saved = json.loads(role.read_text())
+    saved[app.COPY]["databases"][0]["version"] = -1
+    role.write_text(json.dumps(saved))
+    url = site + "/app.html"
+    name = session()
+    plain_step(tmp_path, name, "open", url)
+    try:
+        steps = [["click", "#status"]] if opening == "fresh" else []
+        app.state_capture(tmp_path, browser, role, url, "fallback", steps, name)
+        images = app.kept(tmp_path, "fallback")
+        app.check_images(images)
+        for image in images:
+            record = json.loads(image.with_suffix(".json").read_text())
+            assert record["replay"].get("opening") == opening
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
 def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
