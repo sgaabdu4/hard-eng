@@ -12,17 +12,23 @@ FLUTTER_FAILURE = "Test failed. See exception logs above"
 PRINT_LIMIT = 600
 
 
+def _line_events(line: str) -> list[JsonObject] | None:
+    """The reporter events of one output line: one event object or an array of them; None for any other line."""
+    try:
+        value = json.loads(line)
+    except ValueError:
+        return None
+    items = value if isinstance(value, list) else [value]
+    if not all(isinstance(item, dict) for item in items):
+        return None
+    return [cast(JsonObject, item) for item in items]
+
+
 def dart_event_lines(text: str) -> list[JsonObject]:
     """Return reporter events from `text`, skipping raw test output that shares the stream."""
     events: list[JsonObject] = []
     for line in text.splitlines():
-        try:
-            value = json.loads(line)
-        except ValueError:
-            continue
-        items = value if isinstance(value, list) else [value]
-        if all(isinstance(item, dict) for item in items):
-            events.extend(cast(JsonObject, item) for item in items)
+        events.extend(_line_events(line) or ())
     return events
 
 
@@ -83,20 +89,54 @@ def test_failure(events: list[JsonObject]) -> str | None:
     return f"Dart test failure: {name}{detail}"
 
 
+def plain_lines(text: str) -> list[str]:
+    """The non-blank lines of a tool's output that are not reporter events."""
+    return [
+        line
+        for line in text.splitlines()
+        if line.strip() and _line_events(line) is None
+    ]
+
+
 def unstructured_reason(path: Path) -> str | None:
     """The tool's own words, when the run ended before any test event."""
-    lines = []
-    for line in path.read_text().splitlines():
-        try:
-            if isinstance(json.loads(line), dict):
-                continue
-        except ValueError:
-            pass
-        if line.strip():
-            lines.append(line)
+    lines = plain_lines(path.read_text())
     if not lines:
         return None
     return "Dart test run ended before its first test:\n" + "\n".join(lines[:20])
+
+
+def _says(line: str, words: tuple[str, ...]) -> bool:
+    bare = " ".join(word.partition("/")[0] for word in line.lower().split())
+    return any(word in bare for word in words)
+
+
+def start_error(text: str) -> str | None:
+    """The first line that says why a tool stopped: its first printed line at build_runner's `E ` level, else its first printed line whose words, each cut at its first slash so a file path does not count, name an error, a failure or an exception, with the next line when it ends in a colon; else the first error line, then the first failure line, of its reporter error events; else its last printed line, as a preamble comes first; else its first event line."""
+    plain = [line.strip() for line in plain_lines(text)]
+    events: list[str] = []
+    for event in dart_event_lines(text):
+        if event.get("type") == "error" and isinstance(
+            error := event.get("error"), str
+        ):
+            events += [part.strip() for part in error.splitlines() if part.strip()]
+    words = ("error", "fail")
+    index = next((i for i, line in enumerate(plain) if line.startswith("E ")), None)
+    if index is None:
+        index = next(
+            (i for i, line in enumerate(plain) if _says(line, (*words, "exception"))),
+            None,
+        )
+    if index is not None:
+        line = plain[index]
+        if line.endswith(":") and index + 1 < len(plain):
+            line = f"{line} {plain[index + 1]}"
+        return line[:300]
+    for word in words:
+        if found := next((line for line in events if _says(line, (word,))), None):
+            return found[:300]
+    lines = plain[-1:] or events[:1]
+    return lines[0][:300] if lines else None
 
 
 def failure_detail(error: str | None, printed: str, place: str) -> str:

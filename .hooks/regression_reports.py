@@ -4,10 +4,10 @@ import json
 import os
 import subprocess
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from dart_test_report import dart_event_lines, dart_events
+from dart_test_report import dart_event_lines, dart_events, start_error
 from gate_config import Gate, Group
 from regression_commands import (
     PYTEST_CONFIG_FLAGS,
@@ -606,6 +606,26 @@ def _failed_output(lang: str | None, output: str) -> bool:
     return False
 
 
+def stale_copies(copies: Sequence[str]) -> str:
+    """The sentence that names the generated files a pre-fix tree that could not start got as copies."""
+    if not copies:
+        return ""
+    return (
+        " That tree holds generated files copied from the checkout while its "
+        "Dart sources differ, so they may be stale: "
+        + ", ".join(f"`{copy}`" for copy in copies[:5])
+    )
+
+
+def copied_files(copies: Sequence[str]) -> str:
+    """The sentence that names every generated file that a pre-fix tree whose test command could not launch got as a copy."""
+    if not copies:
+        return ""
+    return " That tree holds generated files copied from the checkout: " + ", ".join(
+        f"`{copy}`" for copy in copies
+    )
+
+
 def judge_outcome(
     lang: str | None,
     returncode: int,
@@ -613,6 +633,7 @@ def judge_outcome(
     path: str,
     name: str,
     pre_fix: str,
+    copies: Sequence[str] = (),
 ) -> str | None:
     """Return None when the test ran and failed; else the refusal explaining pass or incomplete run."""
     short = pre_fix[:12]
@@ -620,12 +641,24 @@ def judge_outcome(
         verdict = dart_json_verdict(output)
         if verdict == "fail":
             return None
+        if verdict == "pass" and copies:
+            return (
+                f"`{path}::{name}` passes on the pre-fix tree at `{short}`, but that "
+                "tree holds generated files copied from the checkout while its Dart "
+                "sources differ, so they may hold fixed code: "
+                + ", ".join(f"`{copy}`" for copy in copies[:5])
+            )
         if verdict == "pass":
             return (
                 f"`{path}::{name}` passes on the code before the fix at "
                 f"`{short}`; it does not reproduce the bug."
             )
-    elif returncode == 0 and _passed_output(lang, output):
+        return (
+            f"`{path}::{name}` could not start on the pre-fix tree at `{short}` "
+            f"(exit {returncode}): {start_error(output) or 'no output'}"
+            f"{stale_copies(copies)}"
+        )
+    if returncode == 0 and _passed_output(lang, output):
         return (
             f"`{path}::{name}` passes on the code before the fix at "
             f"`{short}`; it does not reproduce the bug."

@@ -6,8 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
@@ -30,6 +31,7 @@ from regression_commands import (
 )
 from regression_js_dart import BUN_JUNIT_FILE, _resolve_grouped_title, bun_parts
 from regression_reports import (
+    copied_files,
     judge_junit,
     judge_outcome,
     judge_xcode_summary,
@@ -424,18 +426,8 @@ def _link_node_modules(
             target.symlink_to(entry)
 
 
-def _copy_dart_package_config(root: Path, tree: Path, root_pkg: Path) -> None:
-    root_resolved, tree_resolved = root.resolve(), tree.resolve()
-    current = root_pkg.resolve()
-    while True:
-        cfg = current / ".dart_tool/package_config.json"
-        if cfg.is_file():
-            rel = cfg.relative_to(root_resolved).as_posix()
-            overlay_entry(root, root_resolved, tree_resolved, rel)
-            return
-        if current == root_resolved or current == current.parent:
-            return
-        current = current.parent
+def _tree_copy(root: Path, tree: Path) -> Callable[[str], None]:
+    return partial(overlay_entry, root, root.resolve(), tree.resolve())
 
 
 def _prepare_flutter_ios(
@@ -447,7 +439,11 @@ def _prepare_flutter_ios(
         (root_pkg.parent / "pubspec.yaml").is_file() and (root_pkg / "Flutter").is_dir()
     ):
         return
-    _copy_dart_package_config(root, tree, root_pkg.parent)
+    from regression_dart_tree import copy_package_config
+
+    copy_package_config(
+        root, root_pkg.parent, _tree_copy(root, tree), ("package_config.json",)
+    )
     cmd = [
         *managed_command(["flutter"], root_pkg.parent),
         "build",
@@ -479,8 +475,14 @@ def _prepare_cocoapods(root_pkg: Path, work_pkg: Path) -> None:
 
 
 def prepare_deps(
-    root: Path, tree: Path, group: Group, gate: Gate, timeout: float
-) -> None:
+    root: Path,
+    tree: Path,
+    group: Group,
+    gate: Gate,
+    timeout: float,
+    copies: tuple[list[str], list[str]] | None = None,
+) -> str | None:
+    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made. `copies` gets each copied output, then each one that may hold fixed code."""
     lang = group.get("language")
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
@@ -499,7 +501,13 @@ def prepare_deps(
                 tree_resolved,
             )
     elif lang == "dart":
-        _copy_dart_package_config(root, tree, root_pkg)
+        from regression_dart_tree import copy_package_config, prepare_generated
+
+        copy = _tree_copy(root, tree)
+        copy_package_config(root, root_pkg, copy)
+        return prepare_generated(
+            root, tree, pkg, timeout, copy, ([], []) if copies is None else copies
+        )
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
             _prepare_cocoapods(root_pkg, work_pkg)
@@ -512,6 +520,7 @@ def prepare_deps(
                     gate, shell_segments, root_pkg=root_pkg, repo_root=root
                 ),
             )
+    return None
 
 
 def _apply_diff_entry(
@@ -592,7 +601,13 @@ def _remove_worktree(root: Path, tree: Path) -> None:
         raise RuntimeError(f"git worktree remove failed for {tree}: {detail}")
 
 
-def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str | None:
+def _run_one_target(
+    root: Path,
+    tree: Path,
+    item: Target,
+    timeout: float,
+    copies: tuple[Sequence[str], Sequence[str]] = ((), ()),
+) -> str | None:
     lang = item.group.get("language")
     exact = (
         _resolve_grouped_title(tree / item.path, item.name, JS_GROUPS)
@@ -628,9 +643,12 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             errors="replace",
         )
     except (subprocess.TimeoutExpired, OSError) as error:
+        launch = lang == "dart" and isinstance(error, OSError)
+        verb = "could not start" if launch else "did not run and fail"
         return (
-            f"`{item.path}::{item.name}` did not run and fail on the "
+            f"`{item.path}::{item.name}` {verb} on the "
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
+            f"{copied_files(copies[0]) if launch else ''}"
         )
     if is_xcode:
         if not bundle.exists():
@@ -676,7 +694,13 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             exact=exact,
         )
     return judge_outcome(
-        lang, ran.returncode, ran.stdout or "", item.path, item.name, item.pre_fix
+        lang,
+        ran.returncode,
+        ran.stdout or "",
+        item.path,
+        item.name,
+        item.pre_fix,
+        copies[1],
     )
 
 
@@ -738,13 +762,25 @@ def _run_group(
 
                 reuse_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
-            prepared: set[tuple[str, str | None, str]] = set()
+            prepared: dict[tuple[str, str | None, str], str | None] = {}
+            copies: dict[tuple[str, str | None, str], tuple[list[str], list[str]]] = {}
             for item in items:
                 dep_key = _prep_key(root, item.group, item.gate)
                 if dep_key not in prepared:
-                    prepare_deps(root, tree, item.group, item.gate, timeout)
-                    prepared.add(dep_key)
-                if problem := _run_one_target(root, tree, item, timeout):
+                    copies[dep_key] = ([], [])
+                    prepared[dep_key] = prepare_deps(
+                        root, tree, item.group, item.gate, timeout, copies[dep_key]
+                    )
+                if (cause := prepared[dep_key]) is not None:
+                    problem = (
+                        f"`{item.path}::{item.name}` could not start on the "
+                        f"pre-fix tree at `{pre_fix[:12]}`: {cause}"
+                    )
+                else:
+                    problem = _run_one_target(
+                        root, tree, item, timeout, copies[dep_key]
+                    )
+                if problem:
                     print(f"FAIL {problem}", flush=True)
                     problems.append(problem)
         finally:
