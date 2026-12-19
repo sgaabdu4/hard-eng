@@ -533,4 +533,15 @@ SHELL_FORMS = [
     (f"timeout --signal=KILL 10m {RUN}", True),
     (f"log=`{RUN} {FLAGS}` || exit 1", True),
     (f"sh -eu <<< '{RUN} {FLAGS}'", True),
+    (f"sh -eu << 'RUN'\n{RUN} {FLAGS}\nRUN", False),
+    (
+        f'if [ -n "${{E2E_DEBUG:-}}" ]; then log=$({RUN} {FLAGS}); else {RUN}; fi',
+        True,
+    ),
+    (f"mise exec -- xvfb-run -a {RUN} {FLAGS}", False),
+    (f"mise exec -- bash -c '{RUN} {FLAGS}'", False),
+    (f"timeout --signal TERM 600 {RUN} {FLAGS}", False),
+    (f"timeout --kill-after 5 600 {RUN} {FLAGS}", False),
+    (f"xvfb-run --error-file /tmp/xvfb.log {RUN} {FLAGS}", False),
+    (f"exec bun run test:e2e:ui {FLAGS}", True),
 ]
