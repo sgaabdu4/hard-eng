@@ -284,7 +284,7 @@ def test_a_delta_round_names_only_the_diff_since_the_last_review(
     prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
     head = git(branch, "rev-parse", "HEAD")
     assert (
-        f"the change since the last review: `git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {last} {head}`"
+        f"the change since the last review: `git diff --no-ext-diff --no-renames --diff-algorithm=myers {last} {head}`"
         in prompt
     )
     assert f"`git diff {point} " not in prompt
@@ -447,7 +447,7 @@ def test_a_round_after_a_clean_review_and_new_code_is_a_delta_round(
     head = git(branch, "rev-parse", "HEAD")
     assert DELTA in prompt
     assert (
-        f"`git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {last} {head}`"
+        f"`git diff --no-ext-diff --no-renames --diff-algorithm=myers {last} {head}`"
         in prompt
     )
     assert WHOLE not in prompt

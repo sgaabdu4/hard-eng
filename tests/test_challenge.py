@@ -825,7 +825,7 @@ def test_a_later_run_gets_the_earlier_findings_and_focuses_on_the_new_commits(
     assert "This is a delta round" in prompt
     assert "src/a.py:3 breaks when the list is empty" in prompt
     assert (
-        f"git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {reviewed} {head}`"
+        f"git diff --no-ext-diff --no-renames --diff-algorithm=myers {reviewed} {head}`"
         in prompt
     )
     assert "stays settled" in prompt
