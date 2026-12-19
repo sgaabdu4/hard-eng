@@ -526,31 +526,55 @@ def one_playwright_run(script: str) -> bool:
     )
 
 
-def _suite_arguments(script: str, suite: Suite) -> list[set[str]]:
-    """The whole arguments after the suite command on each start script line that runs it; `--name value` reads as `--name=value`."""
-    from workflow_shell import logical_shell_lines, split_shell_segments
+def _suite_arguments(script: str, words: list[str]) -> list[set[str]]:
+    """The whole arguments of each command whose own command, after env words and launchers or after a wrapper's `--`, is the suite command, also inside `$(...)` and in a heredoc or `-c` script given to a shell; `--name value` reads as `--name=value`."""
+    from workflow_shell import (
+        logical_shell_lines,
+        skip_launcher_prefix,
+        split_shell_segments,
+    )
 
-    words = suite.command.split()
     found: list[set[str]] = []
-    for _, line, _ in logical_shell_lines(script):
+    for _, line, body in logical_shell_lines(script):
+        shell = False
         for segment in split_shell_segments(line):
-            found.extend(_after_words(segment.tokens, words))
+            for inner in segment.substs:
+                found.extend(_suite_arguments(inner, words))
+            parts = skip_launcher_prefix(segment.tokens)
+            if parts[: len(words)] != words and "--" in parts[1:]:
+                parts = parts[parts.index("--") + 1 :]
+            if parts[: len(words)] == words:
+                found.append(_arguments(parts[len(words) :]))
+            elif parts and parts[0].rsplit("/", 1)[-1] in {
+                "sh",
+                "bash",
+                "dash",
+                "zsh",
+                "ksh",
+            }:
+                shell = True
+                found.extend(_suite_arguments(_shell_script(parts), words))
+        if shell and body:
+            found.extend(_suite_arguments("\n".join(body), words))
     return found
 
 
-def _after_words(parts: list[str], words: list[str]) -> list[set[str]]:
-    found: list[set[str]] = []
-    for start in range(len(parts) - len(words) + 1):
-        if parts[start : start + len(words)] != words:
-            continue
-        rest = parts[start + len(words) :]
-        args: set[str] = set()
-        for index, word in enumerate(rest):
-            after = rest[index + 1] if index + 1 < len(rest) else "-"
-            joined = word.startswith("--") and "=" not in word
-            args.add(f"{word}={after}" if joined and after[:1] != "-" else word)
-        found.append(args)
-    return found
+def _shell_script(parts: list[str]) -> str:
+    for index, word in enumerate(parts[1:], 2):
+        if word[:1] != "-":
+            return ""
+        if word[:2] != "--" and "c" in word:
+            return parts[index] if index < len(parts) else ""
+    return ""
+
+
+def _arguments(rest: list[str]) -> set[str]:
+    args: set[str] = set()
+    for index, word in enumerate(rest):
+        after = rest[index + 1] if index + 1 < len(rest) else "-"
+        joined = word.startswith("--") and "=" not in word
+        args.add(f"{word}={after}" if joined and after[:1] != "-" else word)
+    return args
 
 
 def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
@@ -573,7 +597,10 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
         )
         return [why]
     wanted = set(TRACE_FLAGS.split())
-    if any(wanted <= args for args in _suite_arguments(texts.get(SCRIPT, ""), suite)):
+    if any(
+        wanted <= args
+        for args in _suite_arguments(texts.get(SCRIPT, ""), suite.command.split())
+    ):
         return []
     why = (
         f"{SCRIPT}:1 runs `{suite.command}` without `{TRACE_FLAGS.strip()}`, so a failed run "
@@ -583,7 +610,7 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
 
 
 def _report_findings(texts: dict[str, str], suite: Suite) -> list[str]:
-    runs = _suite_arguments(texts.get(SCRIPT, ""), suite)
+    runs = _suite_arguments(texts.get(SCRIPT, ""), suite.command.split())
     if any(FLUTTER_REPORT in args for args in runs):
         return []
     why = (
