@@ -1,4 +1,7 @@
 use crate::check;
+use crate::decide;
+use crate::decision::Decision;
+use crate::host::{self, Host};
 use crate::jobs;
 use crate::project::Project;
 use crate::tools::{self, Https};
@@ -6,8 +9,9 @@ use crate::verify;
 use crate::work;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs|units --base <commit> [--root <dir>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -22,6 +26,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["verify", rest @ ..] => run_job_command(rest, verify_tools, verify::run),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
+        ["decide", rest @ ..] => run_decide(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -216,4 +221,94 @@ fn prepare_job<T>(
             .unwrap_or_else(|| installed.data.join("records")),
         tools: resolve(&installed)?,
     })
+}
+
+fn parse_decide(words: &[&str]) -> Option<decide::Config> {
+    let mut repo = None;
+    let mut pull = None;
+    let mut root = None;
+    let mut wait = None;
+    let mut rest = words.iter();
+    while let Some(flag) = rest.next() {
+        let value = *rest.next()?;
+        let taken = match *flag {
+            "--repo" => repo.replace(value.to_owned()).is_some(),
+            "--pr" => pull.replace(value.to_owned()).is_some(),
+            "--root" => root.replace(value.to_owned()).is_some(),
+            "--wait" => wait.replace(value.to_owned()).is_some(),
+            _ => return None,
+        };
+        if taken {
+            return None;
+        }
+    }
+    let repo = repo.filter(|name| is_repo_name(name))?;
+    Some(decide::Config {
+        repo,
+        pull: pull?.parse().ok().filter(|number| *number > 0)?,
+        root: PathBuf::from(root.unwrap_or_else(|| ".".into())),
+        wait: Duration::from_secs(wait.map_or(Some(0), |text| text.parse().ok())?),
+        step: Duration::from_secs(10),
+    })
+}
+
+fn is_repo_name(name: &str) -> bool {
+    let part = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    name.split_once('/')
+        .is_some_and(|(owner, repo)| part(owner) && part(repo))
+}
+
+fn connect() -> Result<Host, String> {
+    let token = std::env::var("GITHUB_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or("GITHUB_TOKEN is not set. Next step: set it to a token that can read pull requests and actions of the repository (a GitHub Actions job has one: pass secrets.GITHUB_TOKEN).")?;
+    let in_actions = std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true");
+    let given = std::env::var("GITHUB_API_URL").ok();
+    let (api, loopback) =
+        host::api_address(in_actions, given.as_deref()).map_err(|error| error.to_string())?;
+    Ok(Host::new(api, loopback, token))
+}
+
+fn run_decide(words: &[&str]) -> ExitCode {
+    let Some(config) = parse_decide(words) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let outcome =
+        connect().and_then(|host| decide::run(&config, &host).map_err(|error| error.to_string()));
+    match outcome {
+        Ok(outcome) => match outcome.decision {
+            Decision::Allow => {
+                println!(
+                    "hard-eng decide: allow pull request {} of {} at {} ({} jobs: {})",
+                    config.pull,
+                    config.repo,
+                    outcome.head,
+                    outcome.jobs.len(),
+                    outcome.jobs.join(", ")
+                );
+                ExitCode::SUCCESS
+            }
+            Decision::Refuse(refusals) => {
+                for refusal in &refusals {
+                    eprintln!("{refusal}");
+                }
+                eprintln!(
+                    "hard-eng decide: refuse pull request {} of {}",
+                    config.pull, config.repo
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Err(message) => {
+            eprintln!("hard-eng: {message}");
+            ExitCode::FAILURE
+        }
+    }
 }

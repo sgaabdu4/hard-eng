@@ -1,72 +1,193 @@
+use crate::host::{Job, Pull};
 use crate::record::{Kind, Outcome, Record, Writer};
 use std::collections::BTreeMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reason {
-    NoRecord,
-    OtherSubject,
-    NotCi,
-    NotSuccess {
-        workflow: String,
-        run_id: String,
-        attempt: u32,
-        result: Outcome,
-    },
+pub enum Found {
+    Record(Box<Record>),
+    NoArtifact,
+    Expired,
+    Unreadable(String),
+    Ambiguous,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Expected {
-    pub workflow: String,
-    pub job: String,
+pub struct RunFact {
+    pub id: u64,
+    pub path: String,
+    pub head_sha: String,
+    pub attempt: u32,
+    pub status: String,
+    pub head_repo: Option<String>,
+}
+
+pub struct Facts<'a> {
+    pub repo: &'a str,
+    pub workflow: &'a str,
+    pub first: &'a Pull,
+    pub last: &'a Pull,
+    pub changed_workflows: &'a [String],
+    pub expected: &'a [String],
+    pub head_tree: &'a str,
+    pub run: Option<&'a RunFact>,
+    pub jobs: &'a [Job],
+    pub records: &'a BTreeMap<String, Found>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reason {
+    NoExpectedJobs,
+    NotOpen(String),
+    OtherRepository(String),
+    Fork(Option<String>),
+    WorkflowChanged(Vec<String>),
+    HeadMoved { was: String, now: String },
+    BaseMoved { was: String, now: String },
+    NoRun,
+    RunNotFinished(String),
+    JobMissing,
+    JobAmbiguous,
+    JobOtherHead,
+    JobNotFinished(String),
+    JobSkipped,
+    JobCancelled,
+    JobNeutral,
+    JobFailed(String),
+    JobUnknownResult(String),
+    OlderAttempt { record: u32, run: u32 },
+    OtherRun { record: String, run: u64 },
+    ForgedWriter,
+    NoRecord,
+    RecordExpired,
+    RecordUnreadable(String),
+    RecordAmbiguous,
+    OtherTree,
+    OtherBase,
+    RecordNotSuccess,
+}
+
+impl Reason {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Reason::NoExpectedJobs => "no-expected-jobs",
+            Reason::NotOpen(_) => "not-open",
+            Reason::OtherRepository(_) => "other-repository",
+            Reason::Fork(_) => "fork",
+            Reason::WorkflowChanged(_) => "workflow-changed",
+            Reason::HeadMoved { .. } => "head-moved",
+            Reason::BaseMoved { .. } => "base-moved",
+            Reason::NoRun => "no-run",
+            Reason::RunNotFinished(_) => "run-not-finished",
+            Reason::JobMissing => "job-missing",
+            Reason::JobAmbiguous => "job-ambiguous",
+            Reason::JobOtherHead => "job-other-head",
+            Reason::JobNotFinished(_) => "job-not-finished",
+            Reason::JobSkipped => "job-skipped",
+            Reason::JobCancelled => "job-cancelled",
+            Reason::JobNeutral => "job-neutral",
+            Reason::JobFailed(_) => "job-failed",
+            Reason::JobUnknownResult(_) => "job-unknown-result",
+            Reason::OlderAttempt { .. } => "older-attempt",
+            Reason::OtherRun { .. } => "other-run",
+            Reason::ForgedWriter => "forged-writer",
+            Reason::NoRecord => "no-record",
+            Reason::RecordExpired => "record-expired",
+            Reason::RecordUnreadable(_) => "record-unreadable",
+            Reason::RecordAmbiguous => "record-ambiguous",
+            Reason::OtherTree => "other-tree",
+            Reason::OtherBase => "other-base",
+            Reason::RecordNotSuccess => "record-not-success",
+        }
+    }
+
+    fn sentence(&self) -> String {
+        match self {
+            Reason::NoExpectedJobs => "the program's rules expect no job for this change, so there is nothing to decide on".into(),
+            Reason::NotOpen(state) => format!("the pull request is {state}, not open"),
+            Reason::OtherRepository(name) => format!("the pull request belongs to {name}, not to the repository asked for"),
+            Reason::Fork(None) => "the head repository is gone or hidden; only a pull request inside one repository is supported".into(),
+            Reason::Fork(Some(name)) => format!("the head repository is {name}; only a pull request inside one repository is supported"),
+            Reason::WorkflowChanged(files) => format!(
+                "a person decides: this pull request adds, changes or removes {}, and a pull request cannot change its own judge",
+                files.join(", ")
+            ),
+            Reason::HeadMoved { was, now } => format!("the head commit moved from {was} to {now} while the program read the host"),
+            Reason::BaseMoved { was, now } => format!("the base commit moved from {was} to {now} while the program read the host"),
+            Reason::NoRun => "the host has no finished pull request run of the trusted workflow for this head commit".into(),
+            Reason::RunNotFinished(status) => format!("the run is {status}, not completed"),
+            Reason::JobMissing => "the newest attempt of the run has no job of this name".into(),
+            Reason::JobAmbiguous => "the newest attempt of the run has more than one job of this name".into(),
+            Reason::JobOtherHead => "the host's job ran for another commit".into(),
+            Reason::JobNotFinished(status) => format!("the job is {status}, not completed"),
+            Reason::JobSkipped => "the host says the job was skipped, and only success counts".into(),
+            Reason::JobCancelled => "the host says the job was cancelled, and only success counts".into(),
+            Reason::JobNeutral => "the host says the job ended neutral, and only success counts".into(),
+            Reason::JobFailed(result) => format!("the host says the job ended with {result}, and only success counts"),
+            Reason::JobUnknownResult(result) => format!("the host gave the result {result:?}, which the program does not know"),
+            Reason::OlderAttempt { record, run } => format!("the record was written by attempt {record}, and the newest attempt is {run}"),
+            Reason::OtherRun { record, run } => format!("the record names run {record}, and it was downloaded from run {run}"),
+            Reason::ForgedWriter => "the record does not name this run of the trusted workflow as its writer".into(),
+            Reason::NoRecord => "the run has no record artifact for this job".into(),
+            Reason::RecordExpired => "the record artifact of this job has expired".into(),
+            Reason::RecordUnreadable(why) => format!("the record artifact cannot be read: {why}"),
+            Reason::RecordAmbiguous => "the record artifact holds more than one record, or none, for this job".into(),
+            Reason::OtherTree => "the record is for another tree than the head commit's".into(),
+            Reason::OtherBase => "the record is for another base commit than the pull request's".into(),
+            Reason::RecordNotSuccess => "the record's own result is not success".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
-    pub workflow: String,
-    pub job: String,
+    pub job: Option<String>,
     pub reason: Reason,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.job {
+            Some(job) => write!(
+                out,
+                "{}: job {job}: {}",
+                self.reason.word(),
+                self.reason.sentence()
+            ),
+            None => write!(out, "{}: {}", self.reason.word(), self.reason.sentence()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Allow,
     Refuse(Vec<Refusal>),
-    NoExpectedJobs,
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let job = format!("{} (workflow {})", self.job, self.workflow);
-        match &self.reason {
-            Reason::NoRecord => write!(out, "job {job}: no record exists"),
-            Reason::OtherSubject => {
-                write!(out, "job {job}: every record is for another tree or base")
-            }
-            Reason::NotCi => write!(out, "job {job}: no record was written by a CI run"),
-            Reason::NotSuccess {
-                workflow,
-                run_id,
-                attempt,
-                result,
-            } => write!(
-                out,
-                "job {job}: attempt {attempt} of run {run_id} in {workflow} is {result:?}, not success"
-            ),
-        }
-    }
+fn whole(reason: Reason) -> Decision {
+    Decision::Refuse(vec![Refusal { job: None, reason }])
 }
 
-pub fn decide(expected: &[Expected], tree: &str, base: &str, records: &[Record]) -> Decision {
-    if expected.is_empty() {
-        return Decision::NoExpectedJobs;
+pub fn decide(facts: &Facts<'_>) -> Decision {
+    if facts.expected.is_empty() {
+        return whole(Reason::NoExpectedJobs);
     }
-    let refusals: Vec<Refusal> = expected
+    if let Some(reason) = pull_problem(facts) {
+        return whole(reason);
+    }
+    let Some(run) = facts.run else {
+        return whole(Reason::NoRun);
+    };
+    if run.status != "completed" {
+        return whole(Reason::RunNotFinished(run.status.clone()));
+    }
+    let refusals: Vec<Refusal> = facts
+        .expected
         .iter()
-        .filter_map(|wanted| {
-            check(wanted, tree, base, records).map(|reason| Refusal {
-                workflow: wanted.workflow.clone(),
-                job: wanted.job.clone(),
+        .filter_map(|name| {
+            job_problem(facts, run, name).map(|reason| Refusal {
+                job: Some(name.clone()),
                 reason,
             })
         })
@@ -78,72 +199,142 @@ pub fn decide(expected: &[Expected], tree: &str, base: &str, records: &[Record])
     }
 }
 
-fn check(wanted: &Expected, tree: &str, base: &str, records: &[Record]) -> Option<Reason> {
-    let of_job: Vec<&Record> = records
-        .iter()
-        .filter(|record| {
-            matches!(&record.kind, Kind::CheckJob { job } if *job == wanted.job)
-                && !matches!(&record.writer, Writer::CiRun { workflow, .. } if *workflow != wanted.workflow)
-        })
-        .collect();
-    if of_job.is_empty() {
-        return Some(Reason::NoRecord);
+pub fn pull_gate(repo: &str, first: &Pull) -> Option<Reason> {
+    if first.state != "open" {
+        return Some(Reason::NotOpen(first.state.clone()));
     }
-    let right_subject =
-        |record: &Record| record.subject.tree == tree && record.subject.base == base;
-    if !of_job.iter().any(|record| right_subject(record)) {
-        return Some(Reason::OtherSubject);
+    let base_repo = first.base.repo.as_ref().map(|repo| repo.full_name.as_str());
+    if !base_repo.is_some_and(|name| name.eq_ignore_ascii_case(repo)) {
+        return Some(Reason::OtherRepository(
+            base_repo.unwrap_or("an unknown repository").to_owned(),
+        ));
     }
-
-    let mut runs: BTreeMap<(&str, &str), Run> = BTreeMap::new();
-    for record in of_job {
-        if let Writer::CiRun {
-            workflow,
-            run_id,
-            attempt,
-        } = &record.writer
-        {
-            let run = runs.entry((workflow, run_id)).or_insert_with(|| Run {
-                newest: *attempt,
-                at_newest: Vec::new(),
-                touches_subject: false,
-            });
-            run.touches_subject |= right_subject(record);
-            if *attempt > run.newest {
-                run.newest = *attempt;
-                run.at_newest.clear();
-            }
-            if *attempt == run.newest {
-                run.at_newest.push(record);
-            }
-        }
-    }
-    runs.retain(|_, run| run.touches_subject);
-    if runs.is_empty() {
-        return Some(Reason::NotCi);
-    }
-    for ((workflow, run_id), run) in &runs {
-        if let Some(record) = run
-            .at_newest
-            .iter()
-            .find(|record| record.result != Outcome::Success)
-        {
-            return Some(Reason::NotSuccess {
-                workflow: (*workflow).to_owned(),
-                run_id: (*run_id).to_owned(),
-                attempt: run.newest,
-                result: record.result,
-            });
-        }
-        if run.at_newest.iter().any(|record| !right_subject(record)) {
-            return Some(Reason::OtherSubject);
-        }
+    let head_repo = first.head.repo.as_ref().map(|repo| repo.full_name.as_str());
+    if !head_repo.is_some_and(|name| name.eq_ignore_ascii_case(repo)) {
+        return Some(Reason::Fork(head_repo.map(str::to_owned)));
     }
     None
 }
 
-struct Run<'a> {
-    newest: u32,
-    at_newest: Vec<&'a Record>,
-    touches_subject: bool,
+fn pull_problem(facts: &Facts<'_>) -> Option<Reason> {
+    let first = facts.first;
+    if let Some(reason) = pull_gate(facts.repo, first) {
+        return Some(reason);
+    }
+    if !facts.changed_workflows.is_empty() {
+        return Some(Reason::WorkflowChanged(facts.changed_workflows.to_vec()));
+    }
+    if facts.last.head.sha != first.head.sha {
+        return Some(Reason::HeadMoved {
+            was: first.head.sha.clone(),
+            now: facts.last.head.sha.clone(),
+        });
+    }
+    if facts.last.base.sha != first.base.sha {
+        return Some(Reason::BaseMoved {
+            was: first.base.sha.clone(),
+            now: facts.last.base.sha.clone(),
+        });
+    }
+    let run = facts.run?;
+    if run.head_sha != first.head.sha {
+        return Some(Reason::HeadMoved {
+            was: run.head_sha.clone(),
+            now: first.head.sha.clone(),
+        });
+    }
+    if !run
+        .head_repo
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(facts.repo))
+    {
+        return Some(Reason::Fork(run.head_repo.clone()));
+    }
+    None
+}
+
+fn job_problem(facts: &Facts<'_>, run: &RunFact, name: &str) -> Option<Reason> {
+    let mut named = facts.jobs.iter().filter(|job| job.name == name);
+    let job = named.next();
+    let Some(job) = job else {
+        return Some(Reason::JobMissing);
+    };
+    if named.next().is_some() {
+        return Some(Reason::JobAmbiguous);
+    }
+    if job.head_sha != facts.first.head.sha {
+        return Some(Reason::JobOtherHead);
+    }
+    if job
+        .run_attempt
+        .is_some_and(|attempt| attempt != run.attempt)
+    {
+        return Some(Reason::OlderAttempt {
+            record: job.run_attempt.unwrap_or(0),
+            run: run.attempt,
+        });
+    }
+    if job.status != "completed" {
+        return Some(Reason::JobNotFinished(job.status.clone()));
+    }
+    match job.conclusion.as_deref() {
+        Some("success") => {}
+        Some("skipped") => return Some(Reason::JobSkipped),
+        Some("cancelled") => return Some(Reason::JobCancelled),
+        Some("neutral") => return Some(Reason::JobNeutral),
+        Some(result @ ("failure" | "timed_out" | "action_required")) => {
+            return Some(Reason::JobFailed(result.to_owned()));
+        }
+        other => {
+            return Some(Reason::JobUnknownResult(other.unwrap_or("none").to_owned()));
+        }
+    }
+    let record = match facts.records.get(name) {
+        Some(Found::Record(record)) => record,
+        Some(Found::Expired) => return Some(Reason::RecordExpired),
+        Some(Found::Unreadable(why)) => return Some(Reason::RecordUnreadable(why.clone())),
+        Some(Found::Ambiguous) => return Some(Reason::RecordAmbiguous),
+        Some(Found::NoArtifact) | None => return Some(Reason::NoRecord),
+    };
+    record_problem(facts, run, name, record)
+}
+
+fn record_problem(facts: &Facts<'_>, run: &RunFact, name: &str, record: &Record) -> Option<Reason> {
+    if !matches!(&record.kind, Kind::CheckJob { job } if job == name) {
+        return Some(Reason::NoRecord);
+    }
+    match &record.writer {
+        Writer::CiRun {
+            workflow,
+            run_id,
+            attempt,
+        } if *workflow == facts.workflow => {
+            if *run_id != run.id.to_string() {
+                return Some(Reason::OtherRun {
+                    record: run_id.clone(),
+                    run: run.id,
+                });
+            }
+            if *attempt < run.attempt {
+                return Some(Reason::OlderAttempt {
+                    record: *attempt,
+                    run: run.attempt,
+                });
+            }
+            if *attempt != run.attempt {
+                return Some(Reason::ForgedWriter);
+            }
+        }
+        _ => return Some(Reason::ForgedWriter),
+    }
+    if record.subject.tree != facts.head_tree {
+        return Some(Reason::OtherTree);
+    }
+    if record.subject.base != facts.first.base.sha {
+        return Some(Reason::OtherBase);
+    }
+    if record.result != Outcome::Success {
+        return Some(Reason::RecordNotSuccess);
+    }
+    None
 }

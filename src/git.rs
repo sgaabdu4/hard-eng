@@ -527,3 +527,75 @@ impl Drop for TreeHasher {
         let _ = fs::remove_file(&self.index);
     }
 }
+
+pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
+    let spec = format!("{rev}^{{tree}}");
+    let out = git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", &spec],
+        None,
+    )?;
+    Ok(utf8(&out)?.trim().to_owned())
+}
+
+pub fn prefix(root: &Path) -> Result<String, GitError> {
+    let out = git(root, &["rev-parse", "--show-prefix"], None)?;
+    Ok(utf8(&out)?.trim().to_owned())
+}
+
+pub fn changed_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+    under: &str,
+) -> Result<Vec<String>, GitError> {
+    let pathspec = format!(":(top){under}");
+    let out = git(
+        root,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            from,
+            to,
+            "--",
+            &pathspec,
+        ],
+        None,
+    )?;
+    split_nul(&out)
+}
+
+pub struct DetachedCheckout {
+    root: PathBuf,
+    path: PathBuf,
+}
+
+impl DetachedCheckout {
+    pub fn new(root: &Path, path: &Path, rev: &str) -> Result<DetachedCheckout, GitError> {
+        let target = path.to_string_lossy();
+        git(root, &["worktree", "add", "--detach", &target, rev], None)?;
+        Ok(DetachedCheckout {
+            root: root.to_owned(),
+            path: path.to_owned(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for DetachedCheckout {
+    fn drop(&mut self) {
+        let target = self.path.to_string_lossy().into_owned();
+        let _ = git(
+            &self.root,
+            &["worktree", "remove", "--force", &target],
+            None,
+        );
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}

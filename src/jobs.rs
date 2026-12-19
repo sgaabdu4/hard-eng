@@ -1,9 +1,14 @@
 use crate::covered;
-use crate::decision::Expected;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
 
-pub const WORKFLOW: &str = "ci";
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expected {
+    pub workflow: String,
+    pub job: String,
+}
+
+pub const WORKFLOW: &str = ".github/workflows/ci.yml";
 pub const FORMAT: &str = "js-format";
 pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";

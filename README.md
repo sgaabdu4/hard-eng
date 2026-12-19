@@ -37,7 +37,7 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - A report that is empty, cut off or not consistent is invalid, and so is the job when the test run itself is invalid.
 - Limit: Bun lists no function for a line. A function that fits on one line and is bound at load, such as `export const f = () => 1;`, counts as hit when the file loads. A function with a body on its own lines gets 0 hits when no test calls it.
 
-`hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow name is the constant `ci`.
+`hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow is the constant `.github/workflows/ci.yml`, the file path that the host gives for a run.
 
 - `switch-offs-added` and `js-types` are expected for every change that has a file.
 - `js-format` and `js-lint` are expected when a source file is added or edited. A `js-format` finding names the file only, with no line, because the formatter lists files and not places. A `js-lint` finding names the file, the line and the rule.
@@ -46,6 +46,29 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.
 
 `hard-eng units --base <commit>` prints, as JSON, the deploy units of `hard-eng.json` that the change reaches: a unit whose path is a picked package. A widened pick gives every unit. The command chooses only and deploys nothing.
+
+## The merge decision
+
+`hard-eng decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]` says whether a pull request may merge. It prints `allow` and exits 0, or prints one line for each refusal, each starting with a reason word, and exits 1. It changes nothing on the host.
+
+One form is supported: GitHub Actions on github.com, and a pull request whose head branch is in the same repository as its base. A fork, another host, another event or a host address that is not `https://api.github.com` is refused by name.
+
+- The host is the witness. A check job counts only when the host's own records say that the job of the workflow `.github/workflows/ci.yml`, in the newest attempt of the run for the pull request's head commit, ended in `success`. A record file's own claim about its writer is never proof.
+- The job list is the program's own: `hard-eng jobs` rules, applied to the base commit and the changed paths. The program reads the head commit as data (git writes its files to a scratch folder, nothing runs there) and never starts code of the pull request.
+- A record is evidence for the subject and the findings only. Its artifact is `records-<job>` of that run. The record must name this run and attempt as its writer, its tree must be the head commit's tree, its base must be the pull request's base commit, and its result must be success.
+- A change to any file in `.github/workflows` is left to a person: `workflow-changed`, with the files named.
+- The program reads the pull request twice, at the start and the end. A head or base that changed between the reads is refused.
+- Only the newest run of the trusted workflow for the head commit counts. A job that the newest attempt does not list is `job-missing`, so a re-run must run every job.
+- A run that has not ended is refused with `run-not-finished`, unless `--wait` is given. `--wait <seconds>` asks again every 10 seconds until the run ends or the time is over.
+- `--root` may be a folder inside the repository; the project is that folder. The repository must hold the head commit (`git fetch origin refs/pull/<number>/head`).
+
+The host is read through its REST API over https, with `GITHUB_TOKEN` (rights: `actions: read`, `pull-requests: read`). The program uses its own https client and not the `gh` program. A person who is not the owner, a CI job and a developer machine all work the same way, with a token, and the tests use a fake host on a loopback port. `GITHUB_API_URL` is read only when `GITHUB_ACTIONS` is `true`, and only the value `https://api.github.com` or `http://127.0.0.1:<port>` is accepted; every other value is refused. The artifact download is a redirect to another host: the token goes to the first host only, and the program builds the first address itself and does not follow the address that a record or an answer names.
+
+The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/runs?head_sha=<head>&event=pull_request`, `GET /repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs`, `GET /repos/{repo}/actions/runs/{run}/artifacts` and `GET /repos/{repo}/actions/artifacts/{id}/zip`. A list that the host cuts into pages is refused, not read in part.
+
+`check` and `verify` write `CiRun { workflow, run_id, attempt }` as the writer of a record when `GITHUB_ACTIONS` is `true` and `GITHUB_WORKFLOW_REF`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and `GITHUB_SHA` are well formed, and `DeveloperMachine` when `GITHUB_ACTIONS` is not set or is `false`. A half-set environment is refused by variable name. Started tools never see these variables.
+
+What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
 
 ## Trust rule
 

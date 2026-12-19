@@ -1,8 +1,7 @@
 mod scratch;
 mod ws;
 
-use hard_eng::decision::{Decision, Expected, Reason, Refusal, decide};
-use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use hard_eng::record::{Evidence, Outcome};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -100,7 +99,7 @@ fn the_expected_jobs_are_the_fixture_jobs_and_the_names_the_commands_write()
     }
     let pairs = listed(&repo)?;
     assert!(
-        pairs.iter().all(|(workflow, _)| workflow == "ci"),
+        pairs.iter().all(|(workflow, _)| workflow == WORKFLOW),
         "{pairs:?}"
     );
     assert_eq!(names(&pairs), expected.jobs);
@@ -147,30 +146,9 @@ fn the_list_needs_a_base_and_takes_no_records_folder() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-fn ci_record(job: &str, tree: &str, base: &str) -> Record {
-    Record {
-        kind: Kind::CheckJob { job: job.into() },
-        writer: Writer::CiRun {
-            workflow: "ci".into(),
-            run_id: "100".into(),
-            attempt: 1,
-        },
-        subject: Subject {
-            tree: tree.into(),
-            base: base.into(),
-            paths: vec!["packages/shared/src/text.ts".into()],
-        },
-        inputs: "key".into(),
-        result: Outcome::Success,
-        evidence: Evidence::HostRun {
-            url: "https://ci.example/run".into(),
-        },
-    }
-}
-
 #[test]
-fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_merge_is_refused()
--> Result<(), Box<dyn Error>> {
+fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list() -> Result<(), Box<dyn Error>>
+{
     let mut repo = repo("plan-removed", false)?;
     fs::create_dir_all(repo.root.join(".github/workflows"))?;
     fs::write(repo.root.join(WORKFLOW), WORKFLOW_TEXT)?;
@@ -196,34 +174,9 @@ fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_mer
 
     let pairs = listed(&repo)?;
     assert!(
-        pairs.contains(&("ci".to_owned(), "js-test".to_owned())),
+        pairs.contains(&(WORKFLOW.to_owned(), "js-test".to_owned())),
         "{pairs:?}"
     );
-    let wanted: Vec<Expected> = pairs
-        .iter()
-        .map(|(workflow, job)| Expected {
-            workflow: workflow.clone(),
-            job: job.clone(),
-        })
-        .collect();
-    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
-    let others: Vec<Record> = wanted
-        .iter()
-        .filter(|item| item.job != "js-test")
-        .map(|item| ci_record(&item.job, &tree, &repo.base))
-        .collect();
-    assert_eq!(others.len() + 1, wanted.len());
-    assert_eq!(
-        decide(&wanted, &tree, &repo.base, &others),
-        Decision::Refuse(vec![Refusal {
-            workflow: "ci".into(),
-            job: "js-test".into(),
-            reason: Reason::NoRecord,
-        }])
-    );
-    let mut all = others;
-    all.push(ci_record("js-test", &tree, &repo.base));
-    assert_eq!(decide(&wanted, &tree, &repo.base, &all), Decision::Allow);
     Ok(())
 }
 
@@ -349,7 +302,7 @@ fn a_change_that_deletes_every_test_file_still_expects_the_test_job_and_it_has_n
     )?;
     let pairs = listed(&repo)?;
     assert!(
-        pairs.contains(&("ci".to_owned(), "js-test".to_owned())),
+        pairs.contains(&(WORKFLOW.to_owned(), "js-test".to_owned())),
         "{pairs:?}"
     );
     let out = repo.run("verify")?;
@@ -484,7 +437,7 @@ fn a_pattern_that_matches_the_workspace_root_never_makes_the_root_a_package()
     }
     let pairs = listed(&repo)?;
     assert!(
-        pairs.contains(&("ci".to_owned(), "js-types".to_owned())),
+        pairs.contains(&(WORKFLOW.to_owned(), "js-types".to_owned())),
         "{pairs:?}"
     );
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
