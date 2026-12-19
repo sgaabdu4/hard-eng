@@ -242,7 +242,7 @@ def test_capture_checks_related_hosts(
         "copy": {
             app.COPY: {
                 "origin": origin,
-                "databases": [{"name": "db", "stores": []}],
+                "databases": [{"name": "db", "stores": [{"name": "store"}]}],
                 "kept": [["db", "store"]],
             }
         },
@@ -347,6 +347,7 @@ def test_screenshot_without_a_state_note_loads_no_restore_modules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import sys
+
     import browser
     import browser_notes
 
@@ -354,7 +355,11 @@ def test_screenshot_without_a_state_note_loads_no_restore_modules(
     for name in modules:
         monkeypatch.delitem(sys.modules, name, raising=False)
     monkeypatch.setattr(browser, "ensure_tool", lambda: "unused")
-    monkeypatch.setattr(browser, "limit_sessions", lambda *args: False)
+
+    def fresh(*args: object) -> bool:
+        return False
+
+    monkeypatch.setattr(browser, "limit_sessions", fresh)
 
     def checked(*args: object, **kwargs: object) -> None:
         raise RuntimeError("checked")
