@@ -508,9 +508,18 @@ PLACELESS_FORM = "A fault with no file and line starts its line with `must fix`,
 ONLY_THAT_FORM = "Start no other line with those words."
 
 
-def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_place(
+MUST_FIX_MEANS = (
+    "`must fix` (it breaks the intended outcome, a project rule or a security boundary)"
+)
+WORTH_FIXING_MEANS = (
+    "`worth fixing` (any other real fault, and a part that is not needed)"
+)
+
+
+def open_and_delta_prompts(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[str, str]:
+    """The prompts of a first open round and of the delta round after one fix."""
     monkeypatch.setenv("CLAUDECODE", "1")
     (branch / "src").mkdir()
     (branch / "src/a.py").write_text("".join(f"line_{n} = {n}\n" for n in range(1, 7)))
@@ -518,6 +527,13 @@ def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_
     edit(branch, "src/a.py", 4, "line_4 = 44\n")
     delta = run(branch, tmp_path, "the fix", "VERDICT: clean")
     assert "This is a delta round" in delta
+    return hunt, delta
+
+
+def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_place(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hunt, delta = open_and_delta_prompts(branch, tmp_path, monkeypatch)
     assert f"{PLACELESS_FORM} {ONLY_THAT_FORM}" in hunt
     assert f"{PLACELESS_FORM} {ONLY_THAT_FORM}" in delta
 
@@ -531,3 +547,54 @@ def test_a_placed_finding_whose_file_name_holds_no_letter_on_an_unchanged_file_s
     prompt = run(branch, tmp_path, "the fix", output)
     assert "This is a delta round" in prompt
     assert counted(branch)[0] == "clean"
+
+
+FIRST_FN = "def first(value):\n    total = value + 1\n    return total\n\n\n"
+SECOND_FN = "def second(value):\n    total = value * 2\n    return total\n\n\n"
+THIRD_FN = "def third(value):\n    return value\n"
+
+
+def shown_added(prompt: str) -> set[str]:
+    """The head-side places of the added lines in the delta round's shown diff."""
+    shown = prompt.split("Diff since last review (")[1].split("\n\n")[0]
+    places: set[str] = set()
+    number = 0
+    for line in shown.splitlines():
+        if line.startswith("@@"):
+            number = int(line.split("+")[1].split(",")[0].split(" ")[0])
+        elif line.startswith("+") and not line.startswith("+++"):
+            places.add(f"app.py:{number}")
+            number += 1
+        elif line.startswith(" "):
+            number += 1
+    return places
+
+
+def test_the_shown_delta_diff_adds_only_counted_lines_whatever_the_diff_algorithm(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "app.py").write_text(FIRST_FN + SECOND_FN + THIRD_FN)
+    run(branch, tmp_path, "the change", "VERDICT: clean")
+    last = git(branch, "rev-parse", "HEAD")
+    git(branch, "config", "diff.algorithm", "patience")
+    (branch / "app.py").write_text(SECOND_FN + FIRST_FN + THIRD_FN)
+    prompt = run(branch, tmp_path, "swap two functions", "VERDICT: clean")
+    head = git(branch, "rev-parse", "HEAD")
+    counted = challenge_tree.new_lines(branch, last, head, None) or []
+    assert shown_added(prompt)
+    assert shown_added(prompt) <= set(counted)
+    assert "--diff-algorithm=myers" in prompt
+
+
+def test_the_open_delta_and_closing_round_prompts_define_each_weight_once(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hunt, delta = open_and_delta_prompts(branch, tmp_path, monkeypatch)
+    root, app = find_join_error(tmp_path)
+    develop, head = refreshed_join(root, app, None)
+    closing = challenge.prompt_for(root, develop, head)
+    assert "This is a closing round" in closing
+    for prompt in (hunt, delta, closing):
+        counts = (prompt.count(MUST_FIX_MEANS), prompt.count(WORTH_FIXING_MEANS))
+        assert counts == (1, 1)
