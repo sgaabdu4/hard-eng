@@ -139,8 +139,11 @@ def test_only_stat_reads_under_the_memory_sampler_get_their_own_count(
     init(source)
     (source / ".hooks").mkdir()
     (source / ".hooks" / f"{module}.py").write_text(
+        "import os\n\n"
         "def read_one(path):\n    open(path).close()\n\n"
         "def resident_by_session(paths):\n"
+        "    try:\n        read_one(f'/proc/{os.getpid()}/stat')\n"
+        "    except FileNotFoundError:\n        pass\n"
         "    for path in paths:\n        read_one(path)\n"
     )
     body = (
@@ -153,7 +156,7 @@ def test_only_stat_reads_under_the_memory_sampler_get_their_own_count(
     )
     rows = count_table(lines, "session")
     reads = int(module == "gate_memory")
-    assert rows["sampler reads"] == [reads, reads, reads, 0]
+    assert rows.get("sampler reads") == [reads, reads, reads, 0]
     assert rows["sampler scans"] == [reads, reads, reads, 0]
     assert verdicts(lines)["session"][0] == "yes"
 
@@ -175,6 +178,37 @@ def test_a_stat_open_outside_the_sampler_still_fails_the_strict_count(
     rows = count_table(lines, "session")
     base_opens, head_opens, control_opens, _ = rows["file opens"]
     assert (head_opens, control_opens) == (base_opens + 1, base_opens)
-    assert rows["sampler reads"] == [0, 0, 0, 0]
+    assert rows.get("sampler reads") == [0, 0, 0, 0]
     assert verdicts(lines)["session"][0] == "no"
     assert f"    {path!r}: base 0, head 1, control 0" in lines
+
+
+@pytest.mark.parametrize(
+    ("base", "head", "control", "expected"),
+    [
+        ((32, 16), (1000, 16), (32, 16), "no"),
+        ((32, 16), (1000, 500), (32, 16), "yes"),
+        ((32, 16), (34, 16), (30, 16), "yes"),
+        ((32, 16), (35, 16), (30, 16), "no"),
+        ((0, 0), (0, 0), (0, 0), "yes"),
+        ((0, 0), (1, 0), (0, 0), "no"),
+    ],
+)
+def test_verdict_judges_sampler_reads_per_scan(
+    base: tuple[int, int], head: tuple[int, int], control: tuple[int, int], expected: str
+) -> None:
+    counted: hook_work.Counted = {}
+    for side, (reads, scans) in zip(hook_work.SIDES, (base, head, control), strict=True):
+        counted[side] = [
+            {
+                **dict.fromkeys(hook_work.COUNTS, 10),
+                "sampler reads": reads,
+                "sampler scans": scans,
+                "outcome": "0",
+                "failed gates": "",
+            }
+        ]
+    timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 1.0)], 0.0)
+    line = hook_work.verdict("session", counted, timing, None)
+    assert f"counts head <= base: {expected}" in line
+    assert ("sampler reads" in line) == (expected == "no")
