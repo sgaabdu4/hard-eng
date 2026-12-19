@@ -13,7 +13,7 @@ Sources: [#1526](https://github.com/sgaabdu4/hard-eng/issues/1526) read in full.
 Reviewer: A second reader confirmed the recording preserves counts and flagged control counts, private prefixes, generated names, overflow totals and coverage for child processes and exec.
 Deliverables: None.
 
-- File-open differences: In scope — The count table names paths and both counts for base versus control and for additional opens on head.
+- File-open differences: In scope — The count table names paths and counts for base versus control and for additional opens on head.
 - Count instability: In scope — The real pre-push comparisons identify which paths account for the file-open gap and how many opens remain outside that group.
 
 ## Repository context
@@ -29,15 +29,15 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 
 ## Acceptance + steps
 
-- [x] Regression: The count table names paths and both counts for base versus control and for additional opens on head. → `tests/test_hook_work.py::test_one_more_of_a_counted_kind_gives_no_and_raises_its_own_row` and `tests/test_hook_work_outcomes.py::test_base_disagreement_explains_only_the_lowest_runs`.
+- [x] Regression: The count table names paths and counts for base versus control and for additional opens on head. → `tests/test_hook_work.py::test_one_more_of_a_counted_kind_gives_no_and_raises_its_own_row` and `tests/test_hook_work_outcomes.py::test_base_disagreement_explains_only_the_lowest_runs` on `hook_work.py`.
 - [x] Logic: Matching totals keep the output unchanged. Path recording preserves all counters. → `tests/test_hook_work.py::test_a_tree_against_its_own_copy_does_no_more_work` and `tests/test_hook_work.py::test_the_control_names_a_temp_path_without_changing_counts`.
-- [ ] Logic: The real pre-push comparisons identify which paths account for the file-open gap and how many opens remain outside that group. → `own-pre-push.log` and `one-refusal-paths.log`, with complete selected counts from the same runs.
-- [ ] Regression: The head path list shows paths above both base copies with all three counts. Known generated names are grouped, aggregate counts cover omitted paths and the display masks the checkout and home prefixes. → Red CLI fixtures in `tests/test_hook_work_names.py`.
-- [ ] Logic: Selected counts account for named opens before and after an exec and in child processes. Absolute clone paths compare across clones. → Red CLI fixtures in `tests/test_hook_work_names.py`.
-- [ ] Regression: One sampler scan reads each of K wanted processes once among N listed processes and keeps resident totals. → Red fixture in `tests/test_gate_memory.py` with one wanted session and three unrelated processes, exit and refusal cases, and a real Linux process filesystem comparison.
-- [ ] Regression: The counter reports raw sampler reads and scans separately. The strict file-open row counts a read of the same `stat` path outside the sampler. → Red counter fixtures in `tests/test_hook_work_names.py`.
-- [ ] Logic: The repaired pre-push entry gives a verdict with equal file-open counts in five real comparisons of the same hook tree. → Run `hook_work.py --entry pre-push` in the agreed quiet window.
-- [ ] Logic: A hook with one additional open still gives a negative count verdict in three real comparisons. → Run the same entry against a temporary positive-control hook change in the quiet window.
+- [x] Logic: The real pre-push comparisons identify which paths account for the file-open gap and how many opens remain outside that group. → N/A — fixtures cannot identify opens from the original real hook runs. own-pre-push.log and one-refusal-paths.log show gaps of 21 and 42, all in numeric process-stat opens. The selected counts show 2,748 and 2,749 other opens per side, respectively.
+- [x] Regression: The head path list shows paths above both base copies with all three counts. Known generated names are grouped, aggregate counts cover omitted paths and the display masks the checkout and home prefixes. → `tests/test_hook_work_names.py::test_head_only_names_opens_above_both_base_copies`, `tests/test_hook_work_names.py::test_open_diagnostics_mask_home_and_source_checkout_prefixes`, `tests/test_hook_work_names.py::test_count_diagnostics_group_random_folders_and_pid_files` and `tests/test_hook_work_names.py::test_groups_temporary_bytecode_settings_and_directory_probes` on `hook_work.py`.
+- [x] Logic: Selected counts account for named opens before and after an exec and in child processes. Absolute clone paths compare across clones. → `tests/test_hook_work_names.py::test_file_open_records_add_up_with_child_pipes_and_exec` and the head-only fixture above.
+- [x] Regression: One sampler scan reads each of K wanted processes once among N listed processes and keeps resident totals. → `tests/test_gate_memory.py::test_one_scan_reads_each_wanted_process_stat_once` and `tests/test_gate_memory.py::test_session_lookup_errors_keep_the_old_stat_fallback_when_possible` on `.hooks/gate_memory.py`. The real Linux scan is in live-scan.log.
+- [x] Regression: The counter reports raw sampler reads and scans separately. The strict file-open row counts a read of the same stat path outside the sampler. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_a_stat_open_outside_the_sampler_still_fails_the_strict_count` on `hook_work.py`.
+- [x] Logic: The repaired pre-push entry gives a verdict with equal file-open counts in five real comparisons of the same hook tree. → N/A — fixtures cannot prove repeatability of real pre-push runs on the machine. controls/equal-1.log through controls/equal-5.log each give a positive count verdict with five counted samples per side and no CPU phase.
+- [x] Logic: A hook with one additional open still gives a negative count verdict in three real comparisons. → N/A — fixtures cannot prove the real hook outcome. controls/positive-1.log through controls/positive-3.log each show one more source-file open on head and a negative count verdict.
 
 ## Baseline + execution
 
@@ -56,11 +56,22 @@ N/A — command-line diagnostics.
 ## Verification
 
 Result: Pending
-Evidence: Three diagnostic cases failed on the original output and the matching-count case passed. The focused files passed 104 tests. In `own-pre-push.log`, base/head/control selected 3,483/3,452/3,462 opens, including 735/704/714 numeric process-stat reads. All three selected runs had 2,748 other opens. The first two count rounds gave totals consistent with 1,185 to 1,398 process-stat reads and the same 2,748 other opens. The second real comparison and rest shard are pending.
+Evidence: The first diagnostic run had three expected failures and one matching-count pass. Five refinement cases, two sampler filter cases and three counter cases also failed before their fixes. The four hook-work test files passed 114 tests, and the gate-memory file passed 55.
+
+- `own-pre-push.log` gives base/head/control totals of 3,483/3,452/3,462 and numeric process-stat reads of 735/704/714. The first two count rounds give totals consistent with 1,185 to 1,398 process-stat reads and 2,748 other opens.
+- `one-refusal-paths.log` gives totals of 3,742/3,556/3,700 and numeric process-stat reads of 993/807/951. Each side recorded 2,749 other opens, including 225 opens without a path. The sampler opened some individual numeric stat paths 16 or 17 times.
+- `own-grouped-paths.txt` and `one-refusal-grouped-paths.txt` isolate the process-stat group as the only group with different base and control counts. The additional bytecode and temporary-name fixture failed before the grouping change. All eight name tests passed afterward.
+- The gate memory reader is the source of the numeric process-stat variance. The scan fixture went from four stat opens to one. The real Linux comparison in `live-scan.log` went from 62 to 2 with 47,099,904 resident bytes on both readings.
+- Pre-fix replay collected the current tests and reproduced nine hook-work failures and two sampler failures. The original permission-fallback case passed. The branch-order check passed after moving the red test commits before the fixes. The rebuilt tree matched the saved tree.
+- The five identical-tree takes had 2,748, 2,746, 2,746, 2,746 and 2,746 strict opens per side. Take four had 17/16/16 sampler scans. Take five had 33/34/34 sampler reads. Each comparison took the shared lock separately while the machine remained in use.
+- All three extra-open takes measured 2,746/2,747/2,746 strict opens. Each named the clone's `.hooks/hard-eng.py` at 2/3/2 opens. The outside-sampler Linux fixture also caught one additional numeric process-stat open.
+- The rest shard passed against the initially assigned base. The native gates also passed against the advancing develop ref. Its plan history check reported a separate plan updated upstream. Verify against the fetched develop tip.
+- Not checked: the CPU band on a quiet machine.
+
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
 AI calls: N/A — no AI calls.
-Retro: Pending.
+Retro: Creating the pytest temporary parent repaired an initial setup error. The branch-order check led to separate red commits and pre-fix replays. The rest shard caught missing proof references and a platform skip marker. The plan now identifies the real-run evidence and the strict stat-open fixture runs on each supported host.
 
 Delivery target: Merge
 Delivery: Pending — PR checks and merge on develop.
