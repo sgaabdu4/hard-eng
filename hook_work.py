@@ -527,7 +527,6 @@ class Clone(NamedTuple):
 
 SIDES = ("base", "head", "control")
 STRICT = ("imports", FILE_OPENS, "process starts", "regex compiles")
-BASE_DISAGREES = "two copies of the base disagree on "
 SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
@@ -544,8 +543,8 @@ class Measured(NamedTuple):
     counted: Counted
     timing: Timings | None
     last_lines: dict[str, str]
+    opened: dict[str, OpenCounts]
     timed: str | None = None
-    opened: dict[str, OpenCounts] | None = None
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -604,7 +603,7 @@ def blocker(counted: Counted, gates: bool) -> str | None:
     for name in STRICT:
         low = lows(counted, name)
         if low["base"] != low["control"]:
-            return f"{BASE_DISAGREES}{name} ({low['base']} and {low['control']})"
+            return f"two copies of the base disagree on {name} ({low['base']} and {low['control']})"
     return None
 
 
@@ -680,11 +679,11 @@ def measure(
         clones[side].once(count=False)
     counted, last_lines, opened = counted_runs(clones, count_runs)
     if blocker(counted, clones["base"].entry.gates):
-        return Measured(counted, None, last_lines, opened=opened)
+        return Measured(counted, None, last_lines, opened)
     if unlike := unlike_ends(counted):
         side, why = unlike
         last_lines[side] = str(counted[side][-1]["last line"])
-        return Measured(counted, None, last_lines, why)
+        return Measured(counted, None, last_lines, opened, why)
     bests: Bests = []
     control_readings: list[float] = []
     for _ in range(repeats):
@@ -697,13 +696,13 @@ def measure(
                     last_lines[side] = done.last_line
                     why = f'a timed run of {side} ended as "{done.ending}", its counted runs as "{held["ending"]}"'
                     why += f"; failed gates: {done.failed}" if done.failed else ""
-                    return Measured(counted, None, last_lines, why)
+                    return Measured(counted, None, last_lines, opened, why)
                 if side != "head":
                     control_readings.append(done.cpu)
                 best[side] = min(best[side], done.cpu)
         bests.append(best)
     band = control_band(control_readings, samples)
-    return Measured(counted, Timings(bests, band), last_lines, opened=opened)
+    return Measured(counted, Timings(bests, band), last_lines, opened)
 
 
 OPEN_GROUPS = (
@@ -751,15 +750,9 @@ def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
     )
 
 
-def open_lines(opened: dict[str, OpenCounts], side: str, source: Path) -> list[str]:
-    sides = SIDES if side == "head" else ("base", "control")
-    grouped = {label: open_groups(opened[label]) for label in sides}
-    base, control = grouped["base"], grouped["control"]
-    diffs = (
-        grouped["head"] - (base | control)
-        if side == "head"
-        else (control - base) + (base - control)
-    )
+def open_lines(
+    grouped: dict[str, OpenCounts], diffs: OpenCounts, source: Path
+) -> list[str]:
     paths = sorted(diffs, key=lambda path: (-diffs[path], path))
     home = Path.home()
     roots = (("source ", str(source)), ("tool ", str(SOURCE)))
@@ -770,7 +763,7 @@ def open_lines(opened: dict[str, OpenCounts], side: str, source: Path) -> list[s
     ]
     if rest := paths[MAX_OPEN_LINES:]:
         lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
-    return ["  file opens by path:", *lines] if lines else []
+    return lines
 
 
 def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
@@ -792,14 +785,18 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
         lines.append(
             f"  {count:<16}{low['base']:>12}{low['head']:>12}{low['control']:>12}{noise(counted, count):>10}"
         )
-    if measured.opened is not None:
-        opened = lows(counted, FILE_OPENS)
-        if measured.timing is not None and opened["head"] > opened["base"]:
-            lines.extend(open_lines(measured.opened, "head", source))
-        elif opened["base"] != opened["control"] and (
-            blocker(counted, ENTRIES[name].gates) or ""
-        ).startswith(f"{BASE_DISAGREES}{FILE_OPENS} "):
-            lines.extend(open_lines(measured.opened, "control", source))
+    opened = lows(counted, FILE_OPENS)
+    if len(set(opened.values())) == 1:
+        return lines
+    grouped = {side: open_groups(measured.opened[side]) for side in SIDES}
+    base, control = grouped["base"], grouped["control"]
+    paths: list[str] = []
+    if opened["base"] != opened["control"]:
+        gap = (control - base) + (base - control)
+        paths.extend(open_lines({"base": base, "control": control}, gap, source))
+    paths.extend(open_lines(grouped, grouped["head"] - (base | control), source))
+    if paths:
+        lines.extend(["  file opens by path:", *paths])
     return lines
 
 
