@@ -142,8 +142,12 @@ class Pictures:
             for item in run:
                 name, route = _stored_picture(item)
                 digest = str(item.get("sha256") or "")
-                earlier.setdefault(digest, set()).add((name, route))
-                versions.setdefault(name, set()).add(digest)
+                # A same-commit rename can overwrite the only read of the old name.
+                old = item.get("was")
+                names = (name, old) if isinstance(old, str) and old else (name,)
+                for used in names:
+                    earlier.setdefault(digest, set()).add((used, route))
+                    versions.setdefault(used, set()).add(digest)
         unknown = {
             str(item.get("sha256"))
             for item in self.captures
