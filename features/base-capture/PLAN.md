@@ -90,12 +90,15 @@ Execution: focused tests, direct replay of each Regression test on the pre-fix t
 ## Risks + recovery
 
 Limits (stated, not fixed here):
+- A clean capture after a setup-only commit following C can still cause a release fetch, a `base_plan` run and a formatter check, even when the content check rejects it.
 - The update route accepts setup files such as `tsconfig*.json`, `package.json`, `.gitattributes` and `scripts/local-stack.sh` by content when the release itself wrote them. That proof does not establish identical rendering.
 - The plain printed commands run against a local fixture with a real browser capture. The state-file, manual-click and signed-in examples have separate fixture coverage for their advice text.
 - The release fixtures use local Git trees. The setup case runs the real updater locally. The smaller fixtures supply the expected setup plan. The ordinary head-side carry classification keeps its existing test-name and Markdown rules.
 - A formatter can change how a screen that shows a source file as raw text clips or breaks lines; the format-only allowance does not prove equal rendering for such a screen.
 - A dirty checkout or a stale server can label a capture with the wrong commit on develop for every capture; unchanged here, and the clean-tree row proves only what its test does.
 - The route requires one parent per commit from the base through C. A merge after C is allowed when the capture tooling still matches.
+
+Review declined: .hooks/capture_fresh.py:395 skip release checks for setup-only commits after C :: the release can write those files in a later setup step, so rejecting by path alone would discard valid captures.
 
 Risks:
 - A capture at C may still show findings that the head repairs; those are compared like any base capture, so nothing is weakened.
