@@ -769,20 +769,25 @@ def test_the_writer_adds_the_upload_only_to_the_job_it_checked(
     assert ("move the steps that read it" in printed) is secret
 
 
-@pytest.mark.parametrize("anchor_in_secret_job", [False, True])
+@pytest.mark.parametrize(
+    "form", ["alias in secret job", "anchor in secret job", "merge"]
+)
 def test_the_writer_adds_no_upload_to_steps_another_job_shares(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], anchor_in_secret_job: bool
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], form: str
 ) -> None:
     import local_stack_setup
     from shards import UPLOAD
 
-    deploy = "  deploy:\n    runs-on: ubuntu-latest\n    env:\n      KEY: ${{ secrets.KEY }}\n    steps: "
+    secret = "    env:\n      KEY: ${{ secrets.KEY }}\n"
+    deploy = "  deploy:\n    runs-on: ubuntu-latest\n" + secret + "    steps: "
 
     def shared(workflow: str) -> str:
         head, rest = workflow.split("\n  local-stack:\n", 1)
         job, steps = rest.split("    steps:\n", 1)
-        if anchor_in_secret_job:
+        if form == "anchor in secret job":
             return f"{head}\n{deploy}&shared\n{steps}  local-stack:\n{job}    steps: *shared\n"
+        if form == "merge":
+            return f"{head}\n  local-stack: &stack\n{rest}  deploy:\n    <<: *stack\n{secret}"
         return (
             f"{head}\n  local-stack:\n{job}    steps: &shared\n{steps}{deploy}*shared\n"
         )
