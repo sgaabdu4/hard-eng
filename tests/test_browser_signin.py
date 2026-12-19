@@ -668,27 +668,17 @@ def test_expired_indexeddb_signin_names_login(
     assert kept(tmp_path, "expired") == []
 
 
-@pytest.mark.parametrize("fault", ["bad-copy", "deleted-db", "empty-store"])
 def test_indexeddb_restore_failure_keeps_no_image(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     role: Path,
     capsys: pytest.CaptureFixture[str],
-    fault: str,
 ) -> None:
     signed_account(tmp_path, browser)
-    if fault == "bad-copy":
-        content = json.loads(role.read_text())
-        content[COPY]["databases"][0]["version"] = -1
-        role.write_text(json.dumps(content))
-    elif fault == "deleted-db":
-        account_page(
-            tmp_path,
-            'indexedDB.deleteDatabase("account").onsuccess = () => show(false);',
-        )
-    else:
-        account_page(tmp_path, CLEAR_STORE)
+    content = json.loads(role.read_text())
+    content[COPY]["databases"][0]["version"] = -1
+    role.write_text(json.dumps(content))
     assert (
         capture(browser, tmp_path, f"{site}/app.html", "broken", "--state", str(role))
         == 1
@@ -697,46 +687,48 @@ def test_indexeddb_restore_failure_keeps_no_image(
     assert kept(tmp_path, "broken") == []
 
 
-@pytest.mark.parametrize("command", ["measure", "screenshot"])
-def test_measure_refuses_after_the_app_empties_the_saved_store(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    role: Path,
-    capsys: pytest.CaptureFixture[str],
-    command: str,
+@pytest.mark.parametrize("clicked", [True, False], ids=["on-click", "on-load"])
+def test_capture_allows_the_app_to_empty_a_restored_store(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, clicked: bool
 ) -> None:
     signed_account(tmp_path, browser)
-    account_page(tmp_path, CLEAR_STORE)
+    flush = CLEAR_STORE.replace("show(false);", "show(true);")
+    read = (
+        f'document.querySelector("#status").onclick = () => {{ {flush} }};'
+        if clicked
+        else flush
+    )
+    account_page(tmp_path, read)
+    steps = [["click", "#status"], ["wait", '[data-signed="yes"]']] if clicked else []
+    state_capture(tmp_path, browser, role, site + "/app.html", "empty", steps)
+    check_images(kept(tmp_path, "empty"))
+
+
+@pytest.mark.parametrize("command", ["measure", "screenshot"])
+def test_plain_image_allows_the_app_to_empty_a_restored_store(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, command: str
+) -> None:
+    signed_account(tmp_path, browser)
+    account_page(tmp_path, CLEAR_STORE.replace("show(false);", "show(true);"))
     name = session()
     try:
         plain_step(
             tmp_path, name, "--state", str(role), "set", "viewport", "390", "900"
         )
         plain_step(tmp_path, name, "open", f"{site}/app.html")
+        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
         if command == "screenshot":
             shot = tmp_path / "empty.png"
-            with pytest.raises(AssertionError, match="kept at sign-in"):
-                plain_step(tmp_path, name, "screenshot", str(shot))
-            assert not shot.exists()
-            return
-        assert (
-            browser.browser_command(
-                tmp_path, ["measure", "--session", name, "--name", "empty"]
+            plain_step(tmp_path, name, "screenshot", str(shot))
+            check_images([shot], count=1)
+        else:
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", name, "--name", "empty"]
+                )
+                == 0
             )
-            == 1
-        )
-        error = capsys.readouterr().err
-        assert all(
-            word in error
-            for word in (
-                "IndexedDB",
-                "people",
-                "kept at sign-in",
-                "browser signin admin --session",
-            )
-        )
-        assert kept(tmp_path, "empty") == []
+            check_images(kept(tmp_path, "empty"), count=1)
     finally:
         plain_step(tmp_path, name, "close")
 
