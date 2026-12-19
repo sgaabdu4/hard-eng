@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
-from project_files import keep
+from project_files import git_stdout, keep
 
 TAKING_FILES = frozenset(
     (
@@ -338,19 +338,59 @@ def newest_captures[T: Mapping[str, object]](
     return ordinary
 
 
-def update_chain(root: Path, base: str, head: str) -> list[list[str]]:
-    """The first-parent history in order from the base, with each commit's parents."""
-    rows = [
-        line.split()
-        for line in git_lines(
-            root, "rev-list", "--first-parent", "--parents", f"{base}..{head}"
+Chain = dict[str, tuple[list[str], list[str]]]
+
+
+def update_chain(root: Path, base: str, head: str) -> Chain:
+    def read() -> Chain:
+        log = git_stdout(
+            root,
+            "log",
+            "--first-parent",
+            "--format=%x00%H %P",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            f"{base}..{head}",
+            "--",
         )
-        or []
-    ]
-    return rows[::-1] if rows and rows[-1][1:2] == [base] else []
+        rows: Chain = {}
+        for block in (log or "").strip("\0").split("\0\0"):
+            header, _, names = block.partition("\0")
+            if not header:
+                continue
+            commit, *parents = header.split()
+            rows[commit] = (
+                parents,
+                names.removeprefix("\n").split("\0") if names else [],
+            )
+        if not rows or rows[next(reversed(rows))][0][:1] != [base]:
+            return {}
+        return dict(reversed(rows.items()))
+
+    return keep("records", ("update_chain", str(root), base, head), read)
 
 
 FIRST_COMMIT = "Make the Hard Eng update the first commit of the branch, alone, then take the base capture at that commit"
+
+
+def uninstalled(name: str) -> str:
+    return f"{name} is neither installed by the update nor format-only. It is not a file of this release. {FIRST_COMMIT}"
+
+
+def local_block(chain: Chain, through: str) -> str:
+    from gate_config import SOURCE_FILE
+    from local_edits import setup_may_write
+    from update import maybe_installed
+
+    for commit, (_, names) in chain.items():
+        if SOURCE_FILE not in names:
+            for name in names:
+                if not maybe_installed(name) and not setup_may_write(name):
+                    return name
+        if commit == through:
+            break
+    return ""
 
 
 def update_path_problem(root: Path, base: str, commit: str) -> str:
@@ -401,11 +441,7 @@ def update_path_problem(root: Path, base: str, commit: str) -> str:
     pending = [name for name in left if name not in written]
     formatted = format_only_names(root, base, pending, commit) if pending else ()
     return next(
-        (
-            f"{name} is neither installed by the update nor format-only. It is not a file of this release. {FIRST_COMMIT}"
-            for name in pending
-            if name not in formatted
-        ),
+        (uninstalled(name) for name in pending if name not in formatted),
         "",
     )
 
@@ -421,11 +457,12 @@ def _update_route(root: Path, base: str, commit: str, head: str) -> bool:
         chain = (
             update_chain(root, base, commit)
             if any(tool_file(name) for name in names)
-            else []
+            else {}
         )
         ROUTES[key] = bool(
             chain
-            and all(len(row) == 2 for row in chain)
+            and all(len(parents) == 1 for parents, _ in chain.values())
+            and not local_block(chain, commit)
             and (
                 commit == head
                 or (
@@ -500,7 +537,7 @@ def _find_update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
     if not tool:
         return "", ""
     chain = update_chain(root, base, head)
-    for commit, *_ in reversed(chain):
+    for commit in reversed(chain):
         names = tree_changes(root, base, commit) or ()
         if not any(tool_file(name) for name in names):
             continue
@@ -512,10 +549,11 @@ def _find_update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
     return "", _blocked_update(root, base, chain, tool)
 
 
-def _blocked_update(root: Path, base: str, chain: list[list[str]], tool: str) -> str:
-    for commit, parent, *_ in reversed(chain):
-        names = tree_changes(root, parent, commit) or ()
+def _blocked_update(root: Path, base: str, chain: Chain, tool: str) -> str:
+    for commit, (_, names) in reversed(chain.items()):
         if file := next((name for name in names if tool_file(name)), ""):
+            if blocked := local_block(chain, commit):
+                return f"{file} changes in commit {commit[:12]}. {uninstalled(blocked)}"
             if problem := update_path_problem(root, base, commit):
                 return f"{file} changes in commit {commit[:12]}. {problem}"
             return f"The change to {file} in commit {commit[:12]} has no matching capture tool on a straight line from the base. {FIRST_COMMIT}"
