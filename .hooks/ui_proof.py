@@ -324,7 +324,10 @@ def problem_text(heading: str, problems: Sequence[tuple[str, str]]) -> str | Non
     return "\n".join(
         [
             f"{len(unique)} problems with {heading}:",
-            *(f"- {label}: {sentence}" for label, sentence in unique),
+            *(
+                f"- {label}: {sentence}" if label else f"- {sentence}"
+                for label, sentence in unique
+            ),
         ]
     )
 

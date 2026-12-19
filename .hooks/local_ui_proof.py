@@ -470,19 +470,23 @@ def _unchanged_plans_problem(
     from ui_unchanged import unchanged_problem
 
     base_sha = merge_base(root, base_branch, head=head)
-    for ref, routes in items:
-        if problem := unchanged_problem(
-            root,
-            ref,
-            head,
-            base_sha,
-            routes=routes,
-            allow_dirty_after=dirty_ui,
-            min_mtime_ns=min_mtime_ns,
-            evidence=evidence,
-        ):
-            return problem
-    return None
+    problems = [
+        ("", problem)
+        for ref, routes in items
+        if (
+            problem := unchanged_problem(
+                root,
+                ref,
+                head,
+                base_sha,
+                routes=routes,
+                allow_dirty_after=dirty_ui,
+                min_mtime_ns=min_mtime_ns,
+                evidence=evidence,
+            )
+        )
+    ]
+    return problem_text("the unchanged pairs", problems)
 
 
 def local_ui_proof_problem(

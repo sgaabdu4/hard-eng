@@ -22,7 +22,7 @@ from test_local_ui_proof import (
     write_clean_browser,
 )
 from test_ui_drift import library_repo
-from test_ui_quality import UNCHANGED_UX, write_pair
+from test_ui_quality import REAL_UX, UNCHANGED_UX, write_pair
 
 BASE_CALLS = {
     "capture_current": 24,
@@ -63,15 +63,25 @@ def test_a_failing_group_still_names_the_library_and_regress_problems(
     write_clean_browser(root, name="account", route="/account")
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert problem.startswith("3 items")
+    assert problem.startswith("3 items need work")
     assert "\n1. Route group /settings" in problem
-    assert (
-        "src/ui/Button.tsx is in the shared UI library, but no capture shows the route /settings"
-        in problem
-    )
     assert "REGRESS-MARK the head makes a screen worse" in problem
+    assert "no capture shows the route /settings" not in problem
     assert "\n3. A `look` record at" in problem
     assert [[stems for stems, _ in groups] for groups in seen] == [[["account"]]]
+
+
+def test_a_failing_group_still_names_the_library_route_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    commit(root, "library change")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert problem.startswith("3 items need work")
+    assert "\n1. Route group /account" in problem
+    assert "src/ui/Button.tsx is in the shared UI library" in problem
+    assert "2 or more routes" in problem
 
 
 def test_regress_reads_only_the_clean_groups(
@@ -91,8 +101,14 @@ def test_regress_reads_only_the_clean_groups(
 def test_screens_problem_joins_drift_and_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(ui_drift, "current_records", lambda *args, **kwargs: [])
-    monkeypatch.setattr(ui_drift, "drift_problem", lambda records: ["drift one", "two"])
+    def no_records(*args: object, **kwargs: object) -> list[dict[str, object]]:
+        return []
+
+    def drift_lines(records: object) -> list[str]:
+        return ["drift one", "two"]
+
+    monkeypatch.setattr(ui_drift, "current_records", no_records)
+    monkeypatch.setattr(ui_drift, "drift_problem", drift_lines)
     problem = ui_drift.screens_problem(
         tmp_path, "h" * 40, tmp_path, "src/ui/Button.tsx", ["/a", "/b"]
     )
@@ -146,8 +162,9 @@ def test_the_plan_problems_of_every_plan_are_named_together(
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None and problem.startswith("2 problems")
     for folder in ("ui-a", "ui-b"):
-        assert f"features/{folder}/PLAN.md: the plan's Surface line has an unclosed" in (
-            problem
+        assert (
+            f"features/{folder}/PLAN.md: the plan's Surface line has an unclosed"
+            in problem
         )
 
 
