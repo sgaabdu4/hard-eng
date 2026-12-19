@@ -220,6 +220,26 @@ def test_host_reports_files_written_by_passing_gates(
     token_in(run_cli(tmp_path, challenge_host.COMMAND, 1))
 
 
+def test_local_refuses_tracked_edits_before_gates_can_overwrite_them(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = generated_project(runner, tmp_path, shipping_policy, monkeypatch, "current")
+    path.write_text("unfinished edit")
+    command = challenge_host.COMMAND + " --local"
+    refused = run_cli(tmp_path, command, 1)
+    assert (
+        "not done: the working tree has uncommitted changes; commit them first"
+        in refused
+    )
+    assert path.read_text() == "unfinished edit"
+    git(tmp_path, "restore", path.name)
+    (tmp_path / "notes.txt").write_text("private notes")
+    assert "clean" in run_cli(tmp_path, command, 0)
+
+
 def asked(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> str:
