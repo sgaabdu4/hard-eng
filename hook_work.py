@@ -120,6 +120,8 @@ def _audit(event, args):
         _state["opens"] += 1
         if args and isinstance(args[0], (str, bytes)):
             _opened.append(args[0])
+        else:
+            _opened.append(None)
     elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
         _state["starts"] += 1
         if str(_program(event, args)).split(" ")[0].rsplit("/", 1)[-1] == "git":
@@ -164,7 +166,9 @@ def _flush(last=True):
     with open(path, "a") as out:
         out.write(line)
         for opened in _opened:
-            if isinstance(opened, bytes):
+            if opened is None:
+                out.write("unnamed\\n")
+            elif isinstance(opened, bytes):
                 out.write(f"b {bytes.hex(opened)}\\n")
             else:
                 out.write(f"s {str.encode(opened, 'utf-8', 'surrogatepass').hex()}\\n")
@@ -205,7 +209,8 @@ def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...], bool]:
     )
 
 
-OpenCounts = Counter[tuple[str, str]]
+OpenPath = tuple[str, str]
+OpenCounts = Counter[OpenPath]
 
 
 class Once(NamedTuple):
@@ -343,6 +348,9 @@ def read_counts(
         if path.suffix == ".live":
             continue
         for line in path.read_text().splitlines():
+            if line == "unnamed":
+                opened["unnamed", ""] += 1
+                continue
             if line.startswith(("b ", "s ")):
                 raw = bytes.fromhex(line[2:])
                 name = (
@@ -657,22 +665,70 @@ def measure(
     return Measured(counted, Timings(bests, band), last_lines, opened=opened)
 
 
-def open_lines(opened: dict[str, OpenCounts], side: str) -> list[str]:
-    base, other = opened["base"], opened[side]
-    diffs = other - base
-    if side == "control":
-        diffs += base - other
+OPEN_GROUPS = (
+    (re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),
+    (re.compile(r"(\.json\.)[0-9]+(?=(?:\.tmp)?$)"), r"\g<1><pid>"),
+    (
+        re.compile(
+            r"((?:^|/)(?:hard-eng-(?:push|gitleaks|gate)-|semgrep-))[a-z0-9_]{8}(?=/|(?:\.yaml)?$)"
+        ),
+        r"\g<1><id>",
+    ),
+)
+TEMP_FILE = re.compile(r"^(/tmp)[a-z0-9_]{8}(?=(?:\.[a-z]+)?$)")
+MAX_OPEN_LINES = 20
+
+
+def open_groups(counts: OpenCounts) -> OpenCounts:
+    grouped: OpenCounts = Counter()
+    for (scope, name), count in counts.items():
+        for pattern, replacement in OPEN_GROUPS:
+            name = pattern.sub(replacement, name)
+        if scope == "temp ":
+            name = TEMP_FILE.sub(r"\g<1><id>", name)
+        grouped[scope, name] += count
+    return grouped
+
+
+def display_open(path: OpenPath, roots: dict[str, str]) -> str:
+    scope, name = path
+    if scope == "unnamed":
+        return "opens without a path"
+    if not scope:
+        scope, name = open_name(name, roots)
+    if scope == "~":
+        return repr(f"~{name}")
+    return f"{scope}{name!r}"
+
+
+def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
+    return ", ".join(
+        f"{side} {sum(counts[path] for path in paths)}"
+        for side, counts in grouped.items()
+    )
+
+
+def open_lines(opened: dict[str, OpenCounts], side: str, source: Path) -> list[str]:
+    sides = SIDES if side == "head" else ("base", "control")
+    grouped = {label: open_groups(opened[label]) for label in sides}
+    base, control = grouped["base"], grouped["control"]
+    diffs = (
+        grouped["head"] - (base | control)
+        if side == "head"
+        else (control - base) + (base - control)
+    )
     paths = sorted(diffs, key=lambda path: (-diffs[path], path))
+    roots = {"source ": str(source), "tool ": str(SOURCE), "~": str(Path.home())}
     lines = [
-        f"    {scope}{name!r}: base {base[scope, name]}, {side} {other[scope, name]}"
-        for scope, name in paths[:20]
+        f"    {display_open(path, roots)}: {open_columns(grouped, [path])}"
+        for path in paths[:MAX_OPEN_LINES]
     ]
-    if len(paths) > 20:
-        lines.append(f"    ... {len(paths) - 20} more paths")
+    if rest := paths[MAX_OPEN_LINES:]:
+        lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
     return ["  file opens by path:", *lines] if lines else []
 
 
-def count_lines(name: str, measured: Measured) -> list[str]:
+def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
     counted = measured.counted
     codes = {
         side: "/".join(sorted({str(run["exit"]) for run in counted[side]}))
@@ -694,11 +750,11 @@ def count_lines(name: str, measured: Measured) -> list[str]:
     if measured.opened is not None:
         opened = lows(counted, FILE_OPENS)
         if measured.timing is not None and opened["head"] > opened["base"]:
-            lines.extend(open_lines(measured.opened, "head"))
+            lines.extend(open_lines(measured.opened, "head", source))
         elif opened["base"] != opened["control"] and (
             blocker(counted, ENTRIES[name].gates) or ""
         ).startswith(f"{BASE_DISAGREES}{FILE_OPENS} "):
-            lines.extend(open_lines(measured.opened, "control"))
+            lines.extend(open_lines(measured.opened, "control", source))
     return lines
 
 
@@ -878,7 +934,7 @@ def main(argv: list[str]) -> int:
         f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name} ({case_base[:7]} to {case_head[:7]}); counts after one unmeasured run, CPU best of {', '.join(f'{timed_samples(args.samples, name)} for {name}' for name in names)} in {args.runs} runs, sides in turns"
     )
     for name in names:
-        print("\n".join(count_lines(name, measured[name])))
+        print("\n".join(count_lines(name, measured[name], source)))
         if name in unmeasured:
             print(UPDATE_NOT_MEASURED)
     print(
