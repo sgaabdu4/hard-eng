@@ -61,7 +61,7 @@ SHELL_CHARACTERS = frozenset(";&|<>()`$\\")
 TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
 FLUTTER_REPORT = f"--file-reporter=json:{OUTPUT}/e2e.json"
 FAILURE_CONDITIONS = ("failure()", "always()", "!cancelled()")
-COVERING = "`failure()`, `always()` or `!cancelled()`"
+COVERING = "`if: failure()`, `if: always()` or `if: ${{ !cancelled() }}`"
 WORKSPACE_PATHS = frozenset({"", "."})
 SECRET_FIX = (
     "a job that reads a secret may not upload browser output (CI secret upload rule), so move "
