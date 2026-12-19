@@ -491,22 +491,18 @@ UNKNOWN_FRAME = "image-0.png"
 
 
 def earlier_findings(
-    root: Path,
-    head: str,
     pairs: list[tuple[str, str, str]],
     judged: list[str],
     measured: dict[str, dict[str, object] | None],
     known: Pictures,
     *,
-    records: list[dict[str, object]] | None = None,
+    records: list[dict[str, object]],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """The Fail lines of the newest clean or findings record on this branch for each picture (see `Pictures`): the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a picture ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
     current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
-    if records is None:
-        records = [record for _, record in branch_records(root, head)]
     held = [
         [
             (item, known.entry(item))

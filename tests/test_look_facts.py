@@ -655,7 +655,9 @@ def test_an_item_with_leading_frame_names_stays_with_the_reviewer(
 def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_listed(
     tmp_path: Path, project: Path
 ) -> None:
-    import look_records
+    import hashlib
+
+    import look_ends
     import ui_measure
     from test_look import judged_rule_names, next_head
 
@@ -675,18 +677,16 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
     next_head(project)
     held = values(texts=[text_fact("Hint")])
     ui_measure.write_record(project, images[1], 1280, [], "/kpi", measured=held)
-    import hashlib
-
-    import look_pictures
-
     digest = hashlib.sha256(images[1].read_bytes()).hexdigest()
-    listed, fails = look_records.earlier_findings(
+    listed, fails, _ = look_ends.earlier_ends(
         project,
         git_head(project),
+        "",
         [("image-1.png", images[1].name, digest)],
         judged_rule_names(),
         {"image-1.png": held},
-        look_pictures.Pictures.read(project),
+        "",
+        [],
     )
     assert listed == []
     assert fails == []
