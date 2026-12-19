@@ -128,6 +128,31 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     assert "not_counted" not in record
 
 
+def test_a_second_rename_counts_a_new_item_after_a_same_commit_rename(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    image = move(make_images(project, 1)[0], project, "r.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+
+    renamed = rename_keeping_record(image, project, "s.png")
+    record = run_look(project, "codex", [renamed], ["--all"])
+    assert record["outcome"] == "clean"
+    [entry] = listed(record, "images")
+    assert entry["file"] == "s.png" and entry["was"] == "r.png"
+
+    next_head(project)
+    again = rename_keeping_record(renamed, project, "t.png")
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [again], ["--all"])
+    assert record["outcome"] == "findings"
+    assert "the Email label" in "\n".join(cast(list[str], record["rules"]))
+    assert "was" not in listed(record, "images")[0]
+    assert "not_counted" not in record
+
+
 @pytest.mark.parametrize("route", [ROUTE, "/deals"])
 def test_repeated_reads_allow_a_rename_only_on_one_stored_route(
     tmp_path: Path, project: Path, route: str
