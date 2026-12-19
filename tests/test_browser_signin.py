@@ -176,22 +176,6 @@ def test_signin_learns_which_stores_survive_an_outbox_flush(
     check_images(kept(tmp_path, "flush"))
 
 
-@pytest.mark.parametrize("old_list", [True, False])
-def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
-    from browser_indexed_db import saved_indexed_db
-
-    state = tmp_path / "admin.json"
-    db = {"name": "account", "stores": list[str]()}
-    state.write_text(
-        json.dumps({COPY: {"origin": "https://app.test", "databases": [db]}})
-    )
-    if old_list:
-        data = json.loads(state.read_text())
-        data[COPY]["kept"] = [["account", "unused"]]
-        state.write_text(json.dumps(data))
-    assert saved_indexed_db(state) is not None
-
-
 def test_local_storage_signin_uses_only_state(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
@@ -258,6 +242,10 @@ def test_signin_waits_and_distinguishes_the_login_result(
     if result == "wrong":
         assert "the sign-in did not complete" in output
         assert not role.exists()
+        assert "hard-eng.py browser signin admin --session" in output
+        login_page(tmp_path, move_to("/app.html"))
+        account_page(tmp_path, "show(true);")
+        assert signin(browser, tmp_path) == 0
     if result == "same-url":
         assert "the saved sign-in check cannot tell" in output
 
@@ -626,7 +614,10 @@ def test_indexeddb_measure_restores_on_the_first_step(
     url = f"{site}/app.html"
     refused = session()
     try:
-        with pytest.raises(AssertionError, match="set viewport"):
+        with pytest.raises(
+            AssertionError,
+            match="hard-eng.py browser --session .*--state .*set viewport",
+        ):
             plain_step(tmp_path, refused, "--state", str(role), "open", url)
     finally:
         plain_step(tmp_path, refused, "close")

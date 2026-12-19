@@ -10,6 +10,22 @@ from test_browser import plain_step, session
 role = app.role
 
 
+@pytest.mark.parametrize("old_list", [True, False])
+def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
+    from browser_indexed_db import saved_indexed_db
+
+    state = tmp_path / "admin.json"
+    db = {"name": "account", "stores": list[str]()}
+    state.write_text(
+        json.dumps({app.COPY: {"origin": "https://app.test", "databases": [db]}})
+    )
+    if old_list:
+        data = json.loads(state.read_text())
+        data[app.COPY]["kept"] = [["account", "unused"]]
+        state.write_text(json.dumps(data))
+    assert saved_indexed_db(state) is not None
+
+
 @pytest.mark.parametrize("failure", ["timeout", "parse", "eval"])
 def test_cookie_signin_survives_a_failed_dump(
     tmp_path: Path,
@@ -140,7 +156,8 @@ def test_cookie_signin_skips_an_unusable_copy(
         script = tmp_path / "broken.js"
         method = "add" if stage == "restore" else "count"
         script.write_text(
-            f'IDBObjectStore.prototype.{method} = () => {{ throw new Error("fixture-one"); }};'
+            ('if (location.pathname === "/app.html") ' if stage == "count" else "")
+            + f'IDBObjectStore.prototype.{method} = () => {{ throw new Error("fixture-one"); }};'
         )
         monkeypatch.setenv(browser.INIT_SCRIPTS, str(script))
     assert app.signin(browser, tmp_path) == 0
@@ -540,6 +557,47 @@ def test_restore_detects_a_lost_write_before_open(
     try:
         plain_step(tmp_path, name, *start)
         plain_step(tmp_path, name, "open", site + "/app.html")
+        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
+def test_restore_failure_after_a_new_signin_gives_a_way_to_prove_the_page(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app.signed_account(tmp_path, browser)
+    script = tmp_path / "blocked.js"
+    script.write_text("IDBObjectStore.prototype.add = () => { throw new Error(); };")
+    for attempt in range(2):
+        if attempt:
+            assert app.signin(browser, tmp_path) == 0
+        with monkeypatch.context() as patch:
+            patch.setenv(browser.INIT_SCRIPTS, str(script))
+            assert (
+                app.capture(
+                    browser,
+                    tmp_path,
+                    site + "/app.html",
+                    "failed",
+                    "--state",
+                    str(role),
+                )
+                == 1
+            )
+        assert not app.kept(tmp_path, "failed")
+        error = capsys.readouterr().err
+    assert (
+        "project's own browser tests" in error
+        and "with the facts in this message" in error
+    )
+    name = session()
+    try:
+        plain_step(tmp_path, name, "open", site + "/finish.html")
         plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
     finally:
         plain_step(tmp_path, name, "close")
