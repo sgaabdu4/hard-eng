@@ -117,6 +117,7 @@ pub struct Summary {
 }
 
 pub struct Loaded {
+    pub diff_identity: String,
     pub root: PathBuf,
     pub base: String,
     pub changes: Vec<Change>,
@@ -130,7 +131,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let base = git::resolve(&root, base)?;
     git::refuse_hidden(&root)?;
-    let changes = git::changes(&root, &base)?;
+    let (changes, diff_identity) = git::changes_with_identity(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages(&root);
     let bunfigs = counted_bunfigs(&root, &head_packages)?;
@@ -142,6 +143,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     refuse_orphans(&root, &head_packages, &base_packages)?;
     refuse_other_bunfigs(&root, &head_packages)?;
     Ok(Loaded {
+        diff_identity,
         root,
         base,
         changes,

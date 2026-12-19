@@ -32,6 +32,7 @@ pub struct Unnamed(pub String);
 pub struct Named {
     pub key: String,
     pub files: usize,
+    packages: BTreeSet<String>,
 }
 
 pub struct Start<'a> {
@@ -97,7 +98,56 @@ pub fn named(inputs: &Inputs<'_>) -> Result<Named, Unnamed> {
     Ok(Named {
         key: sha256_hex(text.body.as_bytes()),
         files: text.files,
+        packages: closure,
     })
+}
+
+pub fn coverage(
+    loaded: &work::Loaded,
+    test: &Named,
+    reports: &[(String, PathBuf)],
+) -> Result<String, Unnamed> {
+    let mut text = Text {
+        body: String::new(),
+        files: 0,
+    };
+    text.line(&[FORMAT, "job", jobs::COVERED, "rules", "1"]);
+    text.line(&["test", &test.key]);
+    text.line(&["base-to-tree", &loaded.base, &loaded.diff_identity]);
+    text.line(&crate::covered::PROBE);
+    for (folder, report) in reports {
+        let digest = match fs::read(report) {
+            Ok(bytes) => sha256_hex(&bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "absent".to_owned(),
+            Err(error) => return Err(unnamed(error.to_string())),
+        };
+        text.line(&["lcov", folder, &digest]);
+    }
+    let packages = loaded.pick.packages();
+    for package in &packages {
+        text.line(&["picked", package]);
+    }
+    let mut dirs = BTreeSet::new();
+    for change in &loaded.changes {
+        let path = &change.path;
+        if change.deleted || !crate::covered::counted(&packages, path) {
+            continue;
+        }
+        if !git::is_project_file(&loaded.root, path)
+            || graph::owner(test.packages.iter(), path).is_none()
+        {
+            return Err(unnamed(format!("{path} is outside the named source files")));
+        }
+        let (digest, mode) = digest_of(&loaded.root.join(path))?;
+        text.line(&["source", path, &format!("{mode:o}"), &digest]);
+        for parent in Path::new(path).ancestors().skip(1) {
+            dirs.insert(text_of(parent)?.to_owned());
+        }
+    }
+    let mut settings = config_paths(&loaded.root, &dirs, Settings::Probe)?;
+    settings.extend(env_files(&loaded.root, "")?);
+    write_settings(&loaded.root, &settings, &mut text)?;
+    Ok(sha256_hex(text.body.as_bytes()))
 }
 
 fn kept_value(name: &str) -> String {
@@ -250,7 +300,6 @@ fn settings(
     text: &mut Text,
 ) -> Result<(), Unnamed> {
     let root = inputs.root;
-    let mut wanted: BTreeSet<String> = BTreeSet::new();
     let mut dirs: BTreeSet<String> = BTreeSet::from([String::new()]);
     for dir in closure {
         let mut walked = String::new();
@@ -259,21 +308,7 @@ fn settings(
             dirs.insert(walked.clone());
         }
     }
-    for dir in &dirs {
-        for name in SETTINGS {
-            let relative = join(dir, name);
-            if fs::symlink_metadata(root.join(&relative)).is_ok() {
-                wanted.insert(relative);
-            }
-        }
-    }
-    let mut extended = BTreeSet::new();
-    for relative in wanted.clone() {
-        if relative.ends_with("tsconfig.json") {
-            chase(root, &relative, &mut BTreeSet::new(), &mut extended)?;
-        }
-    }
-    wanted.extend(extended);
+    let mut wanted = config_paths(root, &dirs, Settings::Test)?;
     for start in &inputs.starts {
         wanted.extend(env_files(root, start.folder)?);
         wanted.extend(preloads(root, start.folder)?);
@@ -287,7 +322,37 @@ fn settings(
         return Err(unnamed("the project has no bun.lock or bun.lockb"));
     }
     wanted.extend(lock);
-    for relative in &wanted {
+    write_settings(root, &wanted, text)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settings {
+    Test,
+    Probe,
+}
+
+fn config_paths(
+    root: &Path,
+    dirs: &BTreeSet<String>,
+    job: Settings,
+) -> Result<BTreeSet<String>, Unnamed> {
+    let mut wanted = BTreeSet::new();
+    for dir in dirs {
+        for name in SETTINGS {
+            let relative = join(dir, name);
+            if fs::symlink_metadata(root.join(&relative)).is_ok() {
+                if name == "tsconfig.json" || (job == Settings::Probe && name == "jsconfig.json") {
+                    chase(root, &relative, &mut BTreeSet::new(), &mut wanted, job)?;
+                }
+                wanted.insert(relative);
+            }
+        }
+    }
+    Ok(wanted)
+}
+
+fn write_settings(root: &Path, wanted: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
+    for relative in wanted {
         if !git::is_project_file(root, relative) {
             return Err(unnamed(format!(
                 "{relative} is a link, or lies behind a link, or is not a regular file"
@@ -348,6 +413,7 @@ fn chase(
     relative: &str,
     seen: &mut BTreeSet<String>,
     found: &mut BTreeSet<String>,
+    job: Settings,
 ) -> Result<(), Unnamed> {
     if !seen.insert(relative.to_owned()) {
         return Ok(());
@@ -379,13 +445,18 @@ fn chase(
         }
     };
     for item in items {
+        if job == Settings::Probe && !item.ends_with(".json") {
+            return Err(unnamed(format!(
+                "{relative} extends {item} without an explicit .json file"
+            )));
+        }
         let target = extended_file(relative, item).ok_or_else(|| {
             unnamed(format!(
                 "{relative} extends {item}, which is not a relative file inside the project"
             ))
         })?;
         found.insert(target.clone());
-        chase(root, &target, seen, found)?;
+        chase(root, &target, seen, found, job)?;
     }
     Ok(())
 }

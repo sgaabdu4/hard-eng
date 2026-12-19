@@ -135,7 +135,10 @@ fn with_reader(name: &str) -> Result<Repo, Box<dyn Error>> {
 }
 
 fn stored_dir(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
-    let names = entries(repo);
+    let names: Vec<_> = entries(repo)
+        .into_iter()
+        .filter(|key| repo.store().join(key).join("start-0.junit.xml").is_file())
+        .collect();
     let [only] = names.as_slice() else {
         return Err(format!("expected one entry: {names:?}").into());
     };
@@ -208,7 +211,8 @@ fn a_passing_second_worktree_gets_the_same_pass_from_a_hit() -> Fine {
     let second = second_worktree(&first, "store-pass-two")?;
     let said = passed(&second)?;
     assert!(note(&said).starts_with("hit, key "), "{said}");
-    assert_eq!(entries(&first).len(), 1);
+    assert_eq!(entries(&first).len(), 2);
+    assert_eq!(covered_hit(&second)?, record_of(&first, COVER)?.inputs);
     Ok(())
 }
 
@@ -657,11 +661,14 @@ fn a_worktree_with_no_install_is_not_a_pass_and_not_a_hit() -> Fine {
     let first = ready("store-no-install")?;
     change(&first)?;
     passed(&first)?;
+    passed(&first)?;
+    covered_hit(&first)?;
     let second = second_worktree(&first, "store-no-install-two")?;
     fs::remove_dir_all(second.root.join("node_modules"))?;
     let said = failed(&second)?;
     assert!(said.contains("no packages are installed"), "{said}");
     assert!(!said.contains("hit"), "{said}");
+    assert!(!second.records.exists());
     Ok(())
 }
 
@@ -692,7 +699,7 @@ fn a_moved_base_with_the_old_entry_still_there_is_no_hit() -> Fine {
     miss(&said);
     assert_eq!(
         entries(&moved).len(),
-        before.len() + 1,
+        before.len() + 2,
         "the old entry stays"
     );
     Ok(())
@@ -816,6 +823,8 @@ fn ci_bypass(name: &str, ci: &[(&str, &str)], writer: Writer) -> Fine {
     let repo = ready(name)?;
     change(&repo)?;
     passed(&repo)?;
+    passed(&repo)?;
+    covered_hit(&repo)?;
     let before = entries(&repo);
     assert!(!before.is_empty());
     let out = repo.run_with_env("verify", ci)?;
@@ -856,15 +865,15 @@ fn with_the_ci_variables_set_a_warm_store_gives_no_hit_and_gets_no_entry() -> Fi
         ("GITHUB_RUN_ATTEMPT", "1"),
         ("GITHUB_SHA", "0123456789012345678901234567890123456789"),
     ];
-    ci_bypass(
-        "store-ci",
-        &ci,
-        Writer::CiRun {
-            workflow: ".github/workflows/ci.yml".into(),
-            run_id: "5".into(),
-            attempt: 1,
-        },
-    )
+    let writer = Writer::CiRun {
+        workflow: ".github/workflows/ci.yml".into(),
+        run_id: "5".into(),
+        attempt: 1,
+    };
+    ci_bypass("store-ci", &ci, writer.clone())?;
+    let mut both = ci.to_vec();
+    both.push(("CI", "true"));
+    ci_bypass("store-ci-both", &both, writer)
 }
 
 #[test]
@@ -885,6 +894,7 @@ fn a_hit_needs_no_tool_on_the_machine() -> Fine {
 fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
     let repo = ready("store-count")?;
     change(&repo)?;
+    write(&repo.root, TYPES, "export type Id = number;\n")?;
     let real = hard_eng(&repo.root, &["tools", "path", "bun"])?;
     let real = text(&real.stdout);
     let dir = scratch("store-count-stub")?;
@@ -911,9 +921,9 @@ fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
     let starts = || fs::read_to_string(&counter).map_or(0, |text| text.lines().count());
     let cold = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
     assert!(cold.passed, "{cold:?}");
-    assert_eq!(starts(), 1);
+    assert_eq!(starts(), 2);
     let warm = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
-    assert_eq!(starts(), 1, "a warm run must start no tool");
+    assert_eq!(starts(), 2, "a warm run must start no tool");
     assert!(warm.passed);
     let strip = |lines: &[String]| {
         lines
@@ -1041,6 +1051,352 @@ fn the_store_path_has_no_part_that_starts_with_a_dot() -> Fine {
             let file = file?.file_name();
             assert!(!file.as_encoded_bytes().starts_with(b"."), "{file:?}");
         }
+    }
+    Ok(())
+}
+
+const COVER: &str = "changed-lines-covered";
+const EVIDENCE: &str = "changed-lines-covered.evidence.json";
+const TYPES: &str = "packages/shared/src/types.ts";
+
+fn covered_hit(repo: &Repo) -> Result<String, Box<dyn Error>> {
+    let record = record_of(repo, COVER)?;
+    let Evidence::StoreHit { key, .. } = record.evidence else {
+        return Err("expected a coverage hit".into());
+    };
+    assert_eq!(record.inputs, key);
+    assert_eq!(record.result, Outcome::Success);
+    Ok(key)
+}
+
+fn warm_coverage(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let repo = ready(name)?;
+    change(&repo)?;
+    write(&repo.root, TYPES, "export type Id = number;\n")?;
+    passed(&repo)?;
+    let cold = record_of(&repo, COVER)?;
+    assert!(matches!(cold.evidence, Evidence::ToolReport { .. }));
+    let output = fs::read(records_dir(&repo)?.join(EVIDENCE))?;
+    fs::remove_dir_all(&repo.records)?;
+    passed(&repo)?;
+    assert_eq!(covered_hit(&repo)?, cold.inputs);
+    assert_eq!(fs::read(records_dir(&repo)?.join(EVIDENCE))?, output);
+    Ok(repo)
+}
+
+fn coverage_miss(repo: &Repo, before: &str) -> Fine {
+    fs::remove_dir_all(&repo.records)?;
+    passed(repo)?;
+    let after = record_of(repo, COVER)?;
+    assert!(matches!(after.evidence, Evidence::ToolReport { .. }));
+    assert_ne!(after.inputs, before);
+    passed(repo)?;
+    assert_eq!(covered_hit(repo)?, after.inputs);
+    Ok(())
+}
+
+#[test]
+fn coverage_misses_on_a_changed_line_in_a_covered_file() -> Fine {
+    let repo = warm_coverage("cover-edit")?;
+    repo.edit(MONEY, |body| body.replace("touched = 1", "touched = 2"))?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_reruns_after_a_line_becomes_uncovered_and_never_saves_the_failure() -> Fine {
+    let repo = warm_coverage("cover-failure")?;
+    repo.append(LIST, "\nexport function uncalled() {\n  return 7;\n}\n")?;
+    fs::remove_dir_all(&repo.records)?;
+    for _ in 0..2 {
+        let said = failed(&repo)?;
+        assert!(said.contains("no test reaches this line"), "{said}");
+        let record = record_of(&repo, COVER)?;
+        assert_eq!(record.result, Outcome::Failure);
+        assert!(matches!(record.evidence, Evidence::ToolReport { .. }));
+        assert!(!repo.store().join(record.inputs).exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn coverage_misses_on_a_new_source() -> Fine {
+    let repo = warm_coverage("cover-new")?;
+    write(
+        &repo.root,
+        "packages/shared/src/new.ts",
+        "export type T = number;\n",
+    )?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_misses_on_a_deleted_source() -> Fine {
+    let repo = warm_coverage("cover-delete")?;
+    fs::remove_file(repo.root.join(TYPES))?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_misses_on_a_renamed_source() -> Fine {
+    let repo = warm_coverage("cover-rename")?;
+    fs::rename(
+        repo.root.join(TYPES),
+        repo.root.join("packages/shared/src/renamed.ts"),
+    )?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_misses_on_a_moved_base() -> Fine {
+    let repo = warm_coverage("cover-base")?;
+    let old = covered_hit(&repo)?;
+    let moved = commit(repo, &[TYPES], "advance")?;
+    coverage_miss(&moved, &old)?;
+    assert!(moved.store().join(old).is_dir());
+    Ok(())
+}
+
+#[test]
+fn coverage_misses_on_an_executable_bit() -> Fine {
+    let repo = warm_coverage("cover-mode")?;
+    fs::set_permissions(repo.root.join(TYPES), fs::Permissions::from_mode(0o755))?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_misses_on_a_changed_link() -> Fine {
+    let repo = warm_coverage("cover-link")?;
+    let alias = repo.root.join("packages/shared/src/alias.txt");
+    std::os::unix::fs::symlink("money.ts", &alias)?;
+    coverage_miss(&repo, &covered_hit(&repo)?)?;
+    fs::remove_file(&alias)?;
+    std::os::unix::fs::symlink("list.ts", &alias)?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_misses_on_a_changed_setting() -> Fine {
+    let repo = warm_coverage("cover-config")?;
+    repo.append("packages/shared/tsconfig.json", "\n")?;
+    coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn coverage_misses_on_a_changed_report_with_equal_test_results() -> Fine {
+    let repo = warm_coverage("cover-report")?;
+    let key = covered_hit(&repo)?;
+    let entry = repo.store().join(record_of(&repo, "js-test")?.inputs);
+    let lcov = entry.join("start-0.lcov.info");
+    let file = entry.join("manifest.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+    let bytes = fs::read_to_string(&lcov)?
+        .replace(MONEY, "other.ts")
+        .into_bytes();
+    fs::write(lcov, &bytes)?;
+    manifest["starts"][0]["lcov"] = hard_eng::tools::sha256_hex(&bytes).into();
+    fs::write(file, serde_json::to_vec(&manifest)?)?;
+    let said = failed(&repo)?;
+    assert!(note(&said).starts_with("hit"), "{said}");
+    assert!(said.contains("no test loads this file"), "{said}");
+    assert_eq!(record_of(&repo, "js-test")?.result, Outcome::Success);
+    let after = record_of(&repo, COVER)?;
+    assert_ne!(after.inputs, key);
+    assert!(matches!(after.evidence, Evidence::ToolReport { .. }));
+    Ok(())
+}
+
+#[test]
+fn lost_or_damaged_coverage_evidence_forces_another_run() -> Fine {
+    let repo = warm_coverage("cover-output")?;
+    let key = covered_hit(&repo)?;
+    let path = repo.store().join(&key).join(EVIDENCE);
+    let expected = fs::read(&path)?;
+    for damage in [false, true] {
+        if damage {
+            fs::write(&path, br#"{"changed_lines":0,"findings":[]}"#)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+        passed(&repo)?;
+        assert!(matches!(
+            record_of(&repo, COVER)?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+        assert_eq!(fs::read(&path)?, expected);
+        passed(&repo)?;
+        assert_eq!(covered_hit(&repo)?, key);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_probe_editing_an_ignored_input_voids_both_records_even_when_tests_hit() -> Fine {
+    let repo = ready("cover-mid-edit")?;
+    repo.append(".gitignore", &format!("{IGNORED}\n"))?;
+    change(&repo)?;
+    write(&repo.root, TYPES, "export type Id = number;\n")?;
+    let dir = scratch("cover-mid-edit-stub")?;
+    let stub = dir.join("bun");
+    let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = build ] && [ -f '{}/trigger' ]; then echo edit > {IGNORED}; fi\nexec '{}' \"$@\"\n",
+            hard_eng::git::shown(&dir),
+            real.trim()
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let options = hard_eng::verify::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::verify::Tools {
+            bun: stub.into(),
+            store: Some(repo.store()),
+        },
+    };
+    let run = || hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None);
+    assert!(run()?.passed);
+    fs::remove_dir_all(repo.store().join(record_of(&repo, COVER)?.inputs))?;
+    fs::remove_dir_all(&repo.records)?;
+    fs::write(dir.join("trigger"), "")?;
+    let edited = run()?;
+    assert!(
+        !edited.passed && edited.lines.join("\n").contains("changed during the run"),
+        "{edited:?}"
+    );
+    assert!(repo.records(&["js-test", COVER])?.is_empty());
+    assert_eq!(entries(&repo).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_checks() -> Fine {
+    let repo = ready("cover-git-count")?;
+    change(&repo)?;
+    write(&repo.root, TYPES, "export type Id = number;\n")?;
+    let dir = scratch("cover-git-wrapper")?;
+    let stub = dir.join("git");
+    let log = dir.join("calls");
+    let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            hard_eng::git::shown(&log),
+            text(&git.stdout).trim()
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{}", hard_eng::git::shown(&dir), std::env::var("PATH")?);
+    let run = || repo.run_with_env("verify", &[("PATH", &path)]);
+    let cold = run()?;
+    assert!(cold.status.success(), "{}", say(&cold));
+    let commands = fs::read_to_string(&log)?;
+    assert!(commands.contains("cat-file"));
+    fs::write(&log, "")?;
+    fs::remove_dir_all(repo.xdg.join("hard-eng/tools"))?;
+    let warm = run()?;
+    assert!(warm.status.success(), "{}", say(&warm));
+    covered_hit(&repo)?;
+    let calls = fs::read_to_string(log)?;
+    assert_eq!(
+        calls.lines().filter(|l| l.contains(" diff ")).count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.contains(" ls-files -o "))
+            .count(),
+        1,
+        "{calls}"
+    );
+    assert!(!calls.contains("cat-file"), "{calls}");
+    assert_eq!(calls.lines().count() + 3, commands.lines().count());
+    Ok(())
+}
+
+#[test]
+fn a_nested_probe_setting_changes_coverage_even_when_the_test_key_is_unchanged() -> Fine {
+    inherited_probe_setting("tsconfig.json")
+}
+
+#[test]
+fn a_nested_jsconfig_can_also_extend_an_ignored_file() -> Fine {
+    inherited_probe_setting("jsconfig.json")
+}
+
+fn inherited_probe_setting(file: &str) -> Fine {
+    let repo = ready(&format!("cover-nested-{file}"))?;
+    repo.append(".gitignore", "generated/\n")?;
+    write(&repo.root, "generated/probe.json", "{}\n")?;
+    write(
+        &repo.root,
+        &format!("packages/shared/src/{file}"),
+        "{\"extends\":\"../../../generated/probe.json\"}\n",
+    )?;
+    write(&repo.root, TYPES, "export type Id = number;\n")?;
+    change(&repo)?;
+    passed(&repo)?;
+    passed(&repo)?;
+    let before = covered_hit(&repo)?;
+    let tests = record_of(&repo, "js-test")?.inputs;
+    write(
+        &repo.root,
+        "generated/probe.json",
+        "{\"compilerOptions\":{\"target\":\"es2022\"}}\n",
+    )?;
+    coverage_miss(&repo, &before)?;
+    assert_eq!(record_of(&repo, "js-test")?.inputs, tests);
+    Ok(())
+}
+
+#[test]
+fn an_extensionless_probe_setting_is_not_assumed_to_mean_the_json_file() -> Fine {
+    let repo = ready("cover-ambiguous-setting")?;
+    repo.append(".gitignore", "generated/\n")?;
+    write(&repo.root, "generated/config", "{}\n")?;
+    write(&repo.root, "generated/config.json", "{}\n")?;
+    write(
+        &repo.root,
+        "packages/shared/src/tsconfig.json",
+        "{\"extends\":\"../../../generated/config\"}\n",
+    )?;
+    write(&repo.root, TYPES, "export type Id = number;\n")?;
+    change(&repo)?;
+    passed(&repo)?;
+    write(&repo.root, "generated/config", "{\"compilerOptions\":{}}\n")?;
+    passed(&repo)?;
+    assert!(matches!(
+        record_of(&repo, "js-test")?.evidence,
+        Evidence::StoreHit { .. }
+    ));
+    assert!(matches!(
+        record_of(&repo, COVER)?.evidence,
+        Evidence::ToolReport { .. }
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_probe_setting_that_cannot_be_named_keeps_coverage_out_of_the_store() -> Fine {
+    let repo = ready("cover-unknown-setting")?;
+    change(&repo)?;
+    write(
+        &repo.root,
+        "packages/shared/src/tsconfig.json",
+        "{\"extends\":\"@unknown/base\"}\n",
+    )?;
+    for _ in 0..2 {
+        passed(&repo)?;
+        assert!(matches!(
+            record_of(&repo, COVER)?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+        assert_eq!(entries(&repo).len(), 1);
     }
     Ok(())
 }

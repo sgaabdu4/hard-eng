@@ -171,7 +171,20 @@ pub fn run_as(
                 .collect(),
         ),
     };
-    let covered = covered::job(&loaded, &options.tools.bun, &dir, &source)?;
+    let coverage_key = || match (&source, &reuse.named, &tested.outcome) {
+        (Source::Report(parts), Some(Ok(test)), Outcome::Pass) => {
+            key::coverage(&loaded, test, parts).ok()
+        }
+        _ => None,
+    };
+    let before = coverage_key();
+    let (covered, coverage_hit) = reuse.coverage(
+        &loaded,
+        &options.tools.bun,
+        &dir,
+        &source,
+        before.as_deref(),
+    )?;
     if hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
@@ -181,16 +194,25 @@ pub fn run_as(
             ],
         });
     }
-    if reuse.moved(&naming) {
+    if reuse.moved(&naming) || (before.is_some() && coverage_key() != before) {
         return Ok(Summary {
             passed: false,
             lines: vec![
-                "a file that the test job reads changed during the run, so nothing was stored, no record was written and no pass is given".to_owned(),
+                "a file that verify reads changed during the run, so nothing was stored, no record was written and no pass is given".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
             ],
         });
     }
-    let note = reuse.finish(&loaded, ran.as_ref(), &tested.outcome);
+    let save_coverage = before.is_some()
+        && !coverage_hit
+        && !covered.skipped
+        && matches!(covered.outcome, Outcome::Pass);
+    let note = reuse.finish(
+        &loaded,
+        ran.as_ref(),
+        &tested.outcome,
+        save_coverage.then_some(&covered),
+    );
     let stamp = Stamp {
         writer: &writer,
         dir: &dir,
@@ -199,16 +221,15 @@ pub fn run_as(
         changes: &loaded.changes,
     };
     let finished = [tested, covered];
-    for job in &finished {
-        match reuse.hit_key().filter(|_| job.name == jobs::TEST) {
-            Some(key) => {
-                let evidence = Evidence::StoreHit {
-                    path: crate::git::shown(&job.evidence),
-                    key: key.to_owned(),
-                };
-                write_record_with(&stamp, job, evidence)?;
-            }
-            None => write_record(&stamp, job)?,
+    for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
+        if hit {
+            let evidence = Evidence::StoreHit {
+                path: crate::git::shown(&job.evidence),
+                key: job.inputs.clone(),
+            };
+            write_record_with(&stamp, job, evidence)?;
+        } else {
+            write_record(&stamp, job)?;
         }
     }
     let mut lines: Vec<String> = finished
@@ -326,8 +347,39 @@ impl Reuse {
         }
     }
 
-    fn hit_key(&self) -> Option<&str> {
-        self.key().filter(|_| self.hit)
+    fn coverage(
+        &self,
+        loaded: &work::Loaded,
+        bun: &work::Tool,
+        dir: &Path,
+        source: &Source,
+        key: Option<&str>,
+    ) -> Result<(Job, bool), CheckError> {
+        if self.hit
+            && let (Some(store), Some(key)) = (&self.store, key)
+            && let Lookup::Coverage(bytes) = store.lookup(key)
+        {
+            let evidence = dir.join(crate::store::COVERAGE);
+            fs::write(&evidence, bytes).map_err(io)?;
+            let outcome = covered::read_evidence(&evidence);
+            if matches!(outcome, Outcome::Pass) {
+                return Ok((
+                    Job {
+                        name: jobs::COVERED,
+                        outcome,
+                        skipped: false,
+                        evidence,
+                        inputs: key.to_owned(),
+                    },
+                    true,
+                ));
+            }
+        }
+        let mut job = covered::job(loaded, bun, dir, source)?;
+        if let Some(key) = key {
+            job.inputs = key.to_owned();
+        }
+        Ok((job, false))
     }
 
     fn obtain(
@@ -351,10 +403,8 @@ impl Reuse {
     }
 
     fn moved(&self, naming: &Naming<'_>) -> bool {
-        match (&self.named, self.hit) {
-            (Some(Ok(before)), false) => !naming.name().is_ok_and(|after| after.key == before.key),
-            _ => false,
-        }
+        self.key()
+            .is_some_and(|before| !naming.name().is_ok_and(|after| after.key == before))
     }
 
     fn finish(
@@ -362,6 +412,7 @@ impl Reuse {
         loaded: &work::Loaded,
         ran: Option<&Ran>,
         outcome: &Outcome,
+        coverage: Option<&Job>,
     ) -> Option<String> {
         let named = self.named.as_ref()?;
         if self.ci {
@@ -374,8 +425,18 @@ impl Reuse {
             Ok(named) => named,
             Err(Unnamed(why)) => return Some(format!("result store: not used ({why})")),
         };
+        let finish = |message: String| {
+            if let Some(job) = coverage
+                && let Err(error) = fs::read(&job.evidence)
+                    .map_err(io)
+                    .and_then(|bytes| store.save_coverage(&job.inputs, &bytes))
+            {
+                return Some(format!("{message}; coverage not stored ({error})"));
+            }
+            Some(message)
+        };
         if self.hit {
-            return Some(format!("result store: hit, key {}", named.key));
+            return finish(format!("result store: hit, key {}", named.key));
         }
         let miss = self.damaged.as_ref().map_or_else(
             || "miss".to_owned(),
@@ -386,7 +447,7 @@ impl Reuse {
             return refused("the test job did not pass");
         };
         match save(store, &named.key, ran, loaded) {
-            Ok(Saved::Stored) => Some(format!("result store: {miss}, stored, key {}", named.key)),
+            Ok(Saved::Stored) => finish(format!("result store: {miss}, stored, key {}", named.key)),
             Ok(Saved::Refused(why)) => refused(why),
             Err(error) => refused(&error.0),
         }

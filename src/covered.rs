@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 const UNCOVERED: &str = "no test reaches this line";
 const NOT_LOADED: &str = "no test loads this file";
 const UNKNOWN: &str = "git cannot show the changed lines of this file";
+pub const PROBE: [&str; 2] = ["build", "--no-bundle"];
 
 pub enum Source {
     NoRun,
@@ -50,23 +51,22 @@ struct Changed {
     unknown: bool,
 }
 
+pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool {
+    tsc::is_source(path)
+        && !is_test_file(path)
+        && !has_modules_folder(path)
+        && packages.iter().any(|package| {
+            path.strip_prefix(package)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+}
+
 fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
-    let packages: Vec<String> = loaded
-        .pick
-        .packages()
-        .into_iter()
-        .map(|package| format!("{package}/"))
-        .collect();
-    let counted = |path: &str| {
-        tsc::is_source(path)
-            && !is_test_file(path)
-            && !has_modules_folder(path)
-            && packages.iter().any(|package| path.starts_with(package))
-    };
+    let packages = loaded.pick.packages();
     let mut found: BTreeMap<String, Changed> = BTreeMap::new();
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
     for line in added.lines {
-        if counted(&line.path) {
+        if counted(&packages, &line.path) {
             found
                 .entry(line.path.clone())
                 .or_insert_with(|| Changed {
@@ -79,7 +79,7 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
         }
     }
     for path in added.unknown {
-        if counted(&path) {
+        if counted(&packages, &path) {
             found
                 .entry(path.clone())
                 .or_insert_with(|| Changed {
@@ -136,7 +136,7 @@ fn has_no_code(bun: &work::Tool, root: &Path, file: &str) -> Result<bool, CheckE
         return Ok(false);
     }
     Ok(work::tool_command(&bun.fresh_path()?, root)
-        .args(["build", "--no-bundle"])
+        .args(PROBE)
         .args(work::path_args(&[file.to_owned()]))
         .output()
         .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
@@ -155,7 +155,7 @@ pub fn job(
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
-    let evidence = dir.join("changed-lines-covered.evidence.json");
+    let evidence = dir.join(crate::store::COVERAGE);
     if changed.is_empty() {
         fs::write(&evidence, "no changed source line in a picked package\n").map_err(io)?;
         return Ok(Job {
@@ -202,16 +202,7 @@ pub fn job(
             let total: usize = changed.iter().map(|item| item.lines.len()).sum();
             let body = serde_json::json!({ "changed_lines": total, "findings": findings });
             fs::write(&evidence, body.to_string()).map_err(io)?;
-            let spec = Format::Json(JsonSpec {
-                required: vec![("changed_lines".into(), JsonType::Number)],
-                findings: "findings".into(),
-                places: Some(JsonPlaces {
-                    file: "file".into(),
-                    line: "line".into(),
-                    rule: Some("rule".into()),
-                }),
-            });
-            report::read(&spec, Some(0), &evidence)
+            read_evidence(&evidence)
         }
     };
     Ok(Job {
@@ -221,4 +212,17 @@ pub fn job(
         evidence,
         inputs,
     })
+}
+
+pub fn read_evidence(evidence: &Path) -> Outcome {
+    let spec = Format::Json(JsonSpec {
+        required: vec![("changed_lines".into(), JsonType::Number)],
+        findings: "findings".into(),
+        places: Some(JsonPlaces {
+            file: "file".into(),
+            line: "line".into(),
+            rule: Some("rule".into()),
+        }),
+    });
+    report::read(&spec, Some(0), evidence)
 }

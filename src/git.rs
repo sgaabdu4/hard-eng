@@ -316,21 +316,29 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
 }
 
 pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
-    let mut found: BTreeSet<Change> = raw_entries(root, base)?
+    Ok(changes_with_identity(root, base)?.0)
+}
+
+pub fn changes_with_identity(root: &Path, base: &str) -> Result<(Vec<Change>, String), GitError> {
+    let entries = raw_entries(root, base)?;
+    let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
+    let identity = crate::tools::sha256_hex(
+        format!("{entries:?} {}", crate::tools::sha256_hex(&untracked)).as_bytes(),
+    );
+    let mut found: BTreeSet<Change> = entries
         .into_iter()
         .map(|entry| Change {
             deleted: entry.status == 'D',
             path: entry.path,
         })
         .collect();
-    let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     for path in split_nul(&untracked)? {
         found.insert(Change {
             path,
             deleted: false,
         });
     }
-    Ok(found.into_iter().collect())
+    Ok((found.into_iter().collect(), identity))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

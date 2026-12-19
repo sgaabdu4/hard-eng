@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 const FORMAT: u32 = 1;
 const MANIFEST: &str = "manifest.json";
+pub const COVERAGE: &str = "changed-lines-covered.evidence.json";
 
 pub struct Store {
     dir: PathBuf,
@@ -21,6 +22,7 @@ pub struct Output {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Lookup {
     Hit(Vec<Output>),
+    Coverage(Vec<u8>),
     Miss,
     Damaged(String),
 }
@@ -31,6 +33,8 @@ struct Manifest {
     format: u32,
     key: String,
     starts: Vec<Saved>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coverage: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,12 +89,25 @@ impl Store {
             Err(_) => return Lookup::Miss,
         }
         match read_entry(&entry, key) {
-            Ok(outputs) => Lookup::Hit(outputs),
+            Ok(hit) => hit,
             Err(why) => Lookup::Damaged(why),
         }
     }
 
     pub fn save(&self, key: &str, outputs: &[Output]) -> Result<(), CheckError> {
+        self.save_entry(key, outputs, None)
+    }
+
+    pub fn save_coverage(&self, key: &str, evidence: &[u8]) -> Result<(), CheckError> {
+        self.save_entry(key, &[], Some(evidence))
+    }
+
+    fn save_entry(
+        &self,
+        key: &str,
+        outputs: &[Output],
+        evidence: Option<&[u8]>,
+    ) -> Result<(), CheckError> {
         if !is_key(key) {
             return Err(CheckError("the store key is not a digest".into()));
         }
@@ -99,7 +116,7 @@ impl Store {
             .dir
             .join(format!("incoming-{}-{}", std::process::id(), unique()));
         fs::create_dir(&temp).map_err(io)?;
-        let built = build(&temp, key, outputs).and_then(|()| self.publish(&temp, key));
+        let built = build(&temp, key, outputs, evidence).and_then(|()| self.publish(&temp, key));
         if built.is_err() {
             let _ = fs::remove_dir_all(&temp);
         }
@@ -111,7 +128,7 @@ impl Store {
         if fs::rename(temp, &target).is_ok() {
             return Ok(());
         }
-        if matches!(self.lookup(key), Lookup::Hit(_)) {
+        if matches!(self.lookup(key), Lookup::Hit(_) | Lookup::Coverage(_)) {
             return fs::remove_dir_all(temp).map_err(io);
         }
         fs::remove_dir_all(&target).map_err(io)?;
@@ -119,7 +136,12 @@ impl Store {
     }
 }
 
-fn build(temp: &Path, key: &str, outputs: &[Output]) -> Result<(), CheckError> {
+fn build(
+    temp: &Path,
+    key: &str,
+    outputs: &[Output],
+    evidence: Option<&[u8]>,
+) -> Result<(), CheckError> {
     let mut starts = Vec::new();
     for (number, output) in outputs.iter().enumerate() {
         fs::write(temp.join(junit_name(number)), &output.junit).map_err(io)?;
@@ -132,10 +154,14 @@ fn build(temp: &Path, key: &str, outputs: &[Output]) -> Result<(), CheckError> {
             lcov: output.lcov.as_deref().map(sha256_hex),
         });
     }
+    if let Some(bytes) = evidence {
+        fs::write(temp.join(COVERAGE), bytes).map_err(io)?;
+    }
     let manifest = Manifest {
         format: FORMAT,
         key: key.to_owned(),
         starts,
+        coverage: evidence.map(sha256_hex),
     };
     let text = serde_json::to_string(&manifest)
         .map_err(|error| CheckError(format!("a store entry cannot be written: {error}")))?;
@@ -144,12 +170,21 @@ fn build(temp: &Path, key: &str, outputs: &[Output]) -> Result<(), CheckError> {
     fs::rename(&pending, temp.join(MANIFEST)).map_err(io)
 }
 
-fn read_entry(entry: &Path, key: &str) -> Result<Vec<Output>, String> {
+fn read_entry(entry: &Path, key: &str) -> Result<Lookup, String> {
     let text = fs::read_to_string(entry.join(MANIFEST)).map_err(|_| "no manifest".to_owned())?;
     let manifest: Manifest =
         serde_json::from_str(&text).map_err(|_| "the manifest is not valid".to_owned())?;
     if manifest.format != FORMAT || manifest.key != key {
         return Err("the manifest is for another key or format".into());
+    }
+    if let Some(digest) = manifest.coverage {
+        if !manifest.starts.is_empty() {
+            return Err("the entry mixes test reports and coverage evidence".into());
+        }
+        return read_checked(entry, COVERAGE, &digest).map(Lookup::Coverage);
+    }
+    if manifest.starts.is_empty() {
+        return Err("the entry has no reports".into());
     }
     let mut outputs = Vec::new();
     for (number, saved) in manifest.starts.iter().enumerate() {
@@ -163,5 +198,5 @@ fn read_entry(entry: &Path, key: &str) -> Result<Vec<Output>, String> {
             lcov,
         });
     }
-    Ok(outputs)
+    Ok(Lookup::Hit(outputs))
 }
