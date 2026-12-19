@@ -134,7 +134,7 @@ PLACE = rf"{PLACE_PATH}:\d+"
 MARKUP = r"^(?:[\s>*#`\[\-]|\d+[.)])*"
 FINDING_START = re.compile(rf"{MARKUP}({PLACE})")
 MUST_FIX_LABEL = (
-    r"[*`_\s]*(?:[:\d]|(?:count|total|items|findings|issues|points|none|no)\b)"
+    r"[*`_\s]*:?[*`_\s]*(?:$|\d|(?:count|total|items|findings|issues|points|none|no)\b)"
 )
 MUST_FIX_START = re.compile(
     rf"{MARKUP}must fix\b(?![\W_]*(?:none[\W_]*)?$|{MUST_FIX_LABEL})", re.IGNORECASE
@@ -497,7 +497,7 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
 
 
 def unplaced_must_fix(text: str) -> bool:
-    """Whether a review that ended with findings has a point with no file:line: a line whose first word after list or markup characters is `must fix`, and no heading or label: nothing but `none`, or a colon, a digit or a label word after the marker, is no point."""
+    """Whether a review that ended with findings has a point with no file:line: a line whose first word after list or markup characters is `must fix`, and no heading or label: nothing but `none`, or after the marker and an optional colon nothing, a digit or a label word, is no point."""
     return text.rstrip().endswith("VERDICT: findings") and any(
         MUST_FIX_START.match(line) for line in text.splitlines()
     )
