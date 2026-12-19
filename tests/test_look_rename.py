@@ -1,5 +1,6 @@
 """A picture whose bytes equal an earlier read's bytes on the same one known route is the same picture under a new file name, so the closing read of develop applies to it."""
 
+import re
 from pathlib import Path
 from typing import cast
 
@@ -94,13 +95,17 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     assert entry["reason"] == "new in a closing read"
     [entry] = listed(record, "images")
     assert entry["file"] == "s-390.png"
-    assert Pictures.read(project).entry(entry) == ("r-390.png", ROUTE)
+    assert entry["picture"] == f"s-390.png {ROUTE}"
+    assert entry["was"] == "r-390.png"
     design(project, KEPT, OLD, "Cards use borders.")
     again = move(renamed, project, "t-390.png")
     install_agent(tmp_path, "claude", 1, new_item())
     record = run_look(project, "codex", [again])
     assert record["outcome"] == "clean"
-    assert listed(record, "images")[0]["picture"] == entry["picture"]
+    [latest] = listed(record, "images")
+    assert latest["picture"] == f"t-390.png {ROUTE}"
+    assert latest["was"] == "s-390.png"
+    assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
 
 
 CRAMPED = "image-1.png: the card is cramped"
@@ -139,7 +144,9 @@ CASES = {
     ),
     "a judgement item under a measured rule, no measure record": (
         good_answer(1),
-        full_answer("image-1.png: the button is clipped. Fix: widen it.", ("Widths",)),
+        full_answer(
+            "image-2.png: the button is clipped. Fix: widen it.", ("Widths",)
+        ).replace("VERDICT:", "Image image-2.png: a form\nVERDICT:"),
         False,
         "findings",
         False,
@@ -147,20 +154,39 @@ CASES = {
 }
 
 
+def rechecks(log: Path) -> list[str]:
+    return re.findall(r"^R\d+: .+$", prompt_text(log), re.MULTILINE)
+
+
 def result(
-    tmp_path: Path, project: Path, case: str, *, renamed: bool
-) -> tuple[str, set[tuple[str, str, str]], set[tuple[str, str, str]]]:
+    tmp_path: Path, project: Path, case: str, *, renamed: bool, linked: bool
+) -> tuple[
+    str, set[tuple[str, str, str]], set[tuple[str, str, str]], list[str], set[str]
+]:
     first, second, recorded, _, _ = CASES[case]
-    image = first_read(tmp_path, project, first, recorded=recorded)
-    design(project, KEPT, NEW)
-    if recorded and renamed:
+    image = first_read(tmp_path, project, first)
+    if linked:
+        design(project, KEPT, OLD, "Cards use borders.")
         image = move(image, project, "s-390.png")
-    elif recorded:
+        reply = answer(1, CRAMPED, STILL) if first == answer(1, CRAMPED) else first
+        install_agent(tmp_path, "claude", 1, reply)
+        previous = run_look(project, "codex", [image])
+        assert listed(previous, "images")[0]["was"] == "r-390.png"
+    design(project, KEPT, NEW)
+    if renamed:
+        image = move(image, project, "t-390.png")
+    else:
         capture(image, project)
-    elif renamed:
-        image = image.rename(image.with_name("after-9.png"))
-    install_agent(tmp_path, "claude", 1, second)
-    record = run_look(project, "codex", [image])
+    images = [image]
+    if not recorded:
+        manual = image.with_name("manual.png")
+        manual.write_bytes(image.read_bytes() + b"manual")
+        images.append(manual)
+    log = install_agent(tmp_path, "claude", len(images), second)
+    record = run_look(project, "codex", images)
+    assert listed(record, "images")[0].get("was") == (
+        ("s-390.png" if linked else "r-390.png") if renamed else None
+    )
     fails = {
         (split_rule_line(line)[0], item.strip(), "")
         for line in cast(list[str], record["rules"])
@@ -171,20 +197,36 @@ def result(
         (item["rule"], item["item"], item["reason"])
         for item in cast(list[dict[str, str]], record.get("not_counted", []))
     }
-    return str(record["outcome"]), fails, moved
+    closing = prompt_text(log).partition(
+        "already had their open read on this branch: "
+    )[2]
+    return (
+        str(record["outcome"]),
+        fails,
+        moved,
+        rechecks(log),
+        set(re.findall(r"image-\d+\.png", closing.partition(". This is")[0])),
+    )
 
 
 @pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize("linked", [False, True], ids=["first rename", "second rename"])
 def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, linked: bool
 ) -> None:
     kept, renamed = tmp_path / "kept", tmp_path / "renamed"
     kept.mkdir()
     renamed.mkdir()
-    baseline = result(kept, look_project(kept, monkeypatch), case, renamed=False)
-    actual = result(renamed, look_project(renamed, monkeypatch), case, renamed=True)
+    baseline = result(
+        kept, look_project(kept, monkeypatch), case, renamed=False, linked=linked
+    )
+    actual = result(
+        renamed, look_project(renamed, monkeypatch), case, renamed=True, linked=linked
+    )
     _, _, _, expected, dropped = CASES[case]
-    outcome, fails, moved = baseline
+    outcome, fails, moved, earlier, closing = baseline
+    assert closing == {"image-1.png"}
+    assert bool(earlier) == (CASES[case][0] == answer(1, CRAMPED))
     assert outcome == expected
     assert bool(moved) == dropped
     assert bool(fails) == (expected == "findings")
