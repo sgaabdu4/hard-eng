@@ -230,6 +230,8 @@ def test_an_earlier_read_off_the_branch_does_not_close_a_renamed_picture(
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
     git(project, "switch", "-qc", "side")
+    (project / "side.txt").write_text("a commit of the side branch\n")
+    commit(project, "side")
     image = move(make_images(project, 1)[0], project, "r-390.png")
     install_agent(tmp_path, "claude", 1, good_answer(1))
     assert run_look(project, "codex", [image])["outcome"] == "clean"
