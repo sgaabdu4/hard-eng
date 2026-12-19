@@ -700,6 +700,24 @@ def test_the_writer_adds_the_upload_only_to_the_job_it_checked(
     assert ("move the steps that read it" in printed) is secret
 
 
+def test_the_writer_reads_the_checked_job_from_the_parsed_steps(
+    tmp_path: Path,
+) -> None:
+    import local_stack_setup
+
+    token = "          GITHUB_TOKEN: ${{ github.token }}\n"
+    setup = "  local-stack:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo setup\n"
+
+    def commented(workflow: str) -> str:
+        head, job = workflow.split("\n  local-stack:\n", 1)
+        job = job.replace(token, token + "          KEY: ${{ secrets.KEY }}\n", 1)
+        return f"{head}\n{setup}  browser-e2e: # browser suite\n{job}"
+
+    name, after = _write_again(tmp_path, commented)
+    assert local_stack_setup.KEEP_NAME not in after
+    assert secret_upload_hits(name, after) == []
+
+
 @pytest.mark.parametrize("command", ["local-stack write", "env-config"])
 def test_the_commands_that_read_workflows_load_the_yaml_runtime_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
