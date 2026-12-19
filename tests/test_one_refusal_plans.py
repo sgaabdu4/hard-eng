@@ -3,20 +3,19 @@
 from pathlib import Path
 
 import local_ui_proof
-import look
 import pytest
 import ui_proof
-from conftest import commit, git
+from conftest import commit
 from test_local_ui_proof import (
     DESIGN,
     clear_ci,
+    looked_at_clean_capture,
     three_route_plans,
-    web_change_repo,
     write_clean_browser,
 )
 from test_one_refusal_families import spies
 from test_one_refusal_sets import TAP, WIDTHS, edit_record
-from test_ui_quality import UNCHANGED_UX, write_look
+from test_ui_quality import UNCHANGED_UX
 
 SPARE_BASE_CALLS = {
     "capture_current": 17,
@@ -46,13 +45,10 @@ def test_a_passing_check_with_a_spare_incomplete_capture_makes_no_more_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_ci(monkeypatch)
-    root = web_change_repo(tmp_path, design=DESIGN)
-    head = git(root, "rev-parse", "HEAD").strip()
-    listed = write_clean_browser(root, name="after", route="/account")
+    root, _, _ = looked_at_clean_capture(tmp_path, design=DESIGN)
     write_clean_browser(
         root, name="spare", route="/account", findings=TAP, widths=WIDTHS[1:]
     )
-    write_look(root, head, listed, design_doc=look.design_hash(root))
     counts = spies(monkeypatch)
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
     for label, limit in SPARE_BASE_CALLS.items():

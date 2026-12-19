@@ -146,7 +146,7 @@ def test_the_unchanged_plans_name_every_failing_pair(tmp_path: Path) -> None:
     write_pair(root, head, head, after_bytes=b"another-screen")
     gone = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
     problem = local_ui_proof._unchanged_plans_problem(
-        root, root, [(UNCHANGED_UX, []), (gone, [])], head, "main", False, 0
+        root, root, [("a", UNCHANGED_UX, []), ("b", gone, [])], head, "main", False, 0
     )
     assert problem is not None
     assert "the unchanged pair differs at 390 px" in problem
@@ -172,10 +172,16 @@ def test_two_unchanged_pairs_with_the_same_sentences_are_both_named(
     first = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
     second = UNCHANGED_UX.replace("before-", "lost-").replace("after-", "nope-")
     problem = local_ui_proof._unchanged_plans_problem(
-        root, root, [(first, []), (second, [])], head, "main", False, 0
+        root,
+        root,
+        [("a/PLAN.md", first, []), ("b/PLAN.md", second, [])],
+        head,
+        "main",
+        False,
+        0,
     )
     assert problem is not None
-    assert "none-390.png" in problem and "nope-390.png" in problem
+    assert "a/PLAN.md: " in problem and "b/PLAN.md: " in problem
 
 
 def test_a_stale_record_with_findings_names_both_through_the_real_finder(
@@ -235,10 +241,10 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     real_finder = ui_regress.old_finder
 
     def finder(
-        *args: Path | Callable[[], str],
+        root: Path, evidence: Path, point: Callable[[], str]
     ) -> Callable[[Mapping[str, object]], str | None]:
         counts["old_finder"] += 1
-        asked = real_finder(*args)
+        asked = real_finder(root, evidence, point)
 
         def counted_ask(record: Mapping[str, object]) -> str | None:
             counts["new_findings"] += 1

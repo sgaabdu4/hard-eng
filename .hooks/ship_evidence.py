@@ -352,7 +352,6 @@ def keep_captures(
         reference_section,
     )
     from ui_regress import retain_comparison_screen
-    from ui_unchanged import pair_stems
 
     if digests:
         text = pull.body.replace("\r\n", "\n")
@@ -370,8 +369,10 @@ def keep_captures(
         for _, record in items
         if any(retain_comparison_screen(record, judged) for judged in after)
     }
-    pair = UNCHANGED_LINE.match(reference_section(plan_text)) if visible else None
-    stems |= set(pair_stems(root, pair)[0] if pair else [])
+    if visible and (pair := UNCHANGED_LINE.match(reference_section(plan_text))):
+        from ui_unchanged import pair_stems
+
+        stems |= set(pair_stems(root, pair)[0])
     folder = store(root, pull.head_sha, "browser")
     if folder.is_dir():
         shutil.rmtree(folder)
