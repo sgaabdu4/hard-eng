@@ -171,3 +171,45 @@ def test_dump_reports_only_the_named_databases_size(
         assert "1000000-byte" in str(error.value)
     finally:
         step("close")
+
+
+def test_plain_restore_recovers_after_removing_the_start_script(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    app.signed_account(tmp_path, browser)
+    script = tmp_path / "preload.js"
+    script.write_text('indexedDB.open("preload");')
+    name = session()
+    start = ("--state", str(role), "set", "viewport", "390", "900")
+    try:
+        with pytest.raises(AssertionError, match="start script"):
+            plain_step(tmp_path, name, "--init-script", str(script), *start)
+    finally:
+        plain_step(tmp_path, name, "close")
+    name = session()
+    try:
+        plain_step(tmp_path, name, *start)
+        plain_step(tmp_path, name, "open", site + "/app.html")
+        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
+def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    app.signed_account(tmp_path, browser)
+    name = session()
+    url = site + "/app.html"
+    plain_step(tmp_path, name, "open", url)
+    try:
+        app.state_capture(
+            tmp_path, browser, role, url, "steps", [["click", "#status"]], name
+        )
+        images = app.kept(tmp_path, "steps")
+        app.check_images(images)
+        for image in images:
+            record = json.loads(image.with_suffix(".json").read_text())
+            assert record["replay"]["opening"] == "fresh"
+    finally:
+        plain_step(tmp_path, name, "close")

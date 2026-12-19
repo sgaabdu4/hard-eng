@@ -484,6 +484,7 @@ def state_capture(
     url: str,
     name: str,
     steps: list[list[str]],
+    existing_session: str | None = None,
 ) -> int:
     states = root / "states.json"
     states.write_text(json.dumps([{"name": name, "url": url, "steps": steps}]))
@@ -495,7 +496,7 @@ def state_capture(
                 "--states",
                 str(states),
                 "--session",
-                session(),
+                existing_session or session(),
                 "--state",
                 str(state),
             ],
@@ -684,12 +685,14 @@ def test_indexeddb_restore_failure_keeps_no_image(
     assert kept(tmp_path, "broken") == []
 
 
+@pytest.mark.parametrize("command", ["measure", "screenshot"])
 def test_measure_refuses_after_the_app_empties_the_saved_store(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     role: Path,
     capsys: pytest.CaptureFixture[str],
+    command: str,
 ) -> None:
     signed_account(tmp_path, browser)
     account_page(tmp_path, CLEAR_STORE)
@@ -699,6 +702,12 @@ def test_measure_refuses_after_the_app_empties_the_saved_store(
             tmp_path, name, "--state", str(role), "set", "viewport", "390", "900"
         )
         plain_step(tmp_path, name, "open", f"{site}/app.html")
+        if command == "screenshot":
+            shot = tmp_path / "empty.png"
+            with pytest.raises(AssertionError, match="kept at sign-in"):
+                plain_step(tmp_path, name, "screenshot", str(shot))
+            assert not shot.exists()
+            return
         assert (
             browser.browser_command(
                 tmp_path, ["measure", "--session", name, "--name", "empty"]
