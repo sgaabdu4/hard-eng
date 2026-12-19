@@ -208,6 +208,23 @@ def test_an_existing_upload_step_gets_the_exact_path_edit(
 
 
 @pytest.mark.parametrize(
+    ("condition", "path", "advice"),
+    [
+        ("always()", "coverage", "add `test-results` to that upload's paths"),
+        ("success()", "dist", "add `- {name: Keep the E2E recording"),
+    ],
+)
+def test_an_unrelated_upload_keeps_its_own_path_and_condition(
+    tmp_path: Path, condition: str, path: str, advice: str
+) -> None:
+    upload = UPLOAD_STEP.format(path=path).replace("failure()", condition)
+    hit = _one_finding(tmp_path, "github", BARE_WORKFLOW + upload)
+    assert advice in hit
+    assert f"change the upload path `{path}`" not in hit
+    assert "give that step one of the whole conditions" not in hit
+
+
+@pytest.mark.parametrize(
     ("condition", "passes"),
     [
         ("failure()", True),
