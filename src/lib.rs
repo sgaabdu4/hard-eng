@@ -1,7 +1,6 @@
 pub mod bunfig;
 pub mod check;
 pub mod cli;
-pub mod compiler;
 pub mod covered;
 pub mod decision;
 pub mod git;

@@ -17,6 +17,7 @@ fi
 bun=$("$hard_eng" tools path bun)
 oxlint=$("$hard_eng" tools path oxlint)
 oxfmt=$("$hard_eng" tools path oxfmt)
+tsc=$("$hard_eng" tools path typescript)
 if [ ! -d "$fixture/node_modules" ]; then
     echo "net-closed: run hard-eng tools install, then bun install --frozen-lockfile in $fixture" >&2
     exit 2
@@ -81,7 +82,7 @@ each_tool() {
         --no-ignore=cli,config -f sarif -c "$work/oxlintrc.json" packages
     trial "oxfmt" "$run" "$oxfmt" --check --no-ignore=cli,config \
         -c "$work/oxfmtrc.json" packages
-    trial "tsc" "$run" "$bun" --no-install node_modules/typescript/bin/tsc -p packages/shared/tsconfig.json \
+    trial "tsc" "$run" "$tsc" -p packages/shared/tsconfig.json \
         --pretty false --extendedDiagnostics
     trial "hard-eng check" "$run" "$hard_eng" check --base "$base" --root "$ws" --records "$work/records-$run"
     trial "hard-eng verify" "$run" "$hard_eng" verify --base "$base" --root "$ws" --records "$work/verify-$run"

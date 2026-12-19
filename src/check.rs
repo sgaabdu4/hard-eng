@@ -1,4 +1,3 @@
-use crate::compiler::{self, Compiler};
 use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
@@ -62,9 +61,9 @@ const OXFMT_SETTINGS: &str = r#"{
 "#;
 
 pub struct Tools {
-    pub bun: PathBuf,
     pub oxlint: PathBuf,
     pub oxfmt: PathBuf,
+    pub tsc: PathBuf,
 }
 
 pub type Options = work::Options<Tools>;
@@ -74,12 +73,12 @@ struct Context<'a> {
     base: String,
     tree: String,
     dir: PathBuf,
-    bun: &'a Path,
+    tsc: &'a Path,
     oxlint: &'a Path,
     oxfmt: &'a Path,
     oxlint_pin: String,
     oxfmt_pin: String,
-    compiler: Compiler,
+    tsc_version: String,
     changes: Vec<Change>,
     lintable: Vec<String>,
     pick: Pick,
@@ -106,7 +105,6 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             lines: vec!["hard-eng check: pass, no file changed".into()],
         });
     }
-    let compiler = compiler::prove(&root).map_err(CheckError)?;
     let lintable = work::lintable(&changes);
 
     let hasher = TreeHasher::new(&root);
@@ -118,12 +116,12 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         base,
         tree,
         dir,
-        bun: &options.tools.bun,
+        tsc: &options.tools.tsc,
         oxlint: &options.tools.oxlint,
         oxfmt: &options.tools.oxfmt,
         oxlint_pin: pinned("oxlint")?,
         oxfmt_pin: pinned("oxfmt")?,
-        compiler,
+        tsc_version: pinned_version("typescript")?,
         changes,
         lintable,
         pick,
@@ -180,6 +178,15 @@ impl Context<'_> {
     }
 }
 
+fn pinned_version(name: &str) -> Result<String, CheckError> {
+    let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
+    let platform = tools::platform()
+        .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
+    tools::pin(&lock, name, platform)
+        .map(|pin| pin.version)
+        .map_err(|error| CheckError(error.to_string()))
+}
+
 fn pinned(name: &str) -> Result<String, CheckError> {
     let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
     let platform = tools::platform()
@@ -189,12 +196,7 @@ fn pinned(name: &str) -> Result<String, CheckError> {
 }
 
 fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
-    let mut command = work::tool_command(context.bun, &context.root);
-    command
-        .arg("--no-install")
-        .arg(&context.compiler.script)
-        .args(args);
-    run_command(context, "tsc", command, "bun")
+    exec_pinned(context, "tsc", context.tsc, args)
 }
 
 fn exec_pinned(
@@ -419,7 +421,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             evidence,
         });
     }
-    let version = context.compiler.version.clone();
+    let version = context.tsc_version.clone();
     let default_strict = tsc::major(&version).is_some_and(|major| major >= 6);
     let mut identity_files = Vec::new();
     let mut refusals: Vec<Location> = Vec::new();

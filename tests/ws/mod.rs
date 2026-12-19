@@ -41,14 +41,11 @@ pub fn text(bytes: &[u8]) -> String {
 }
 
 fn require_tools() -> Result<(), Box<dyn Error>> {
-    for tool in ["bun", "oxfmt", "oxlint"] {
+    for tool in ["bun", "oxfmt", "oxlint", "typescript"] {
         let found = hard_eng(Path::new(FIXTURE), &["tools", "path", tool])?;
         if !found.status.success() {
             return Err(format!("{tool} is not installed: {SETUP}").into());
         }
-    }
-    if !Path::new(FIXTURE).join("node_modules/.bin/tsc").exists() {
-        return Err(format!("tsc is not installed in the fixture: {SETUP}").into());
     }
     Ok(())
 }

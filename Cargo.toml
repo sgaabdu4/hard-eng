@@ -21,7 +21,6 @@ unwrap_used = "deny"
 
 [dependencies]
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-jsonc-parser = "0.34.2"
 quick-xml = "0.42.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

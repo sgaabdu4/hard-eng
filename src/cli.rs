@@ -178,23 +178,24 @@ struct Installed {
 
 impl Installed {
     fn path(&self, name: &str) -> Result<PathBuf, String> {
-        tools::binary_path(&self.lock, name, self.platform, &self.data).map_err(|error| {
-            format!("{error} Then run bun install --frozen-lockfile in the project.")
-        })
+        tools::binary_path(&self.lock, name, self.platform, &self.data)
+            .map_err(|error| error.to_string())
     }
 }
 
 fn check_tools(installed: &Installed) -> Result<check::Tools, String> {
     Ok(check::Tools {
-        bun: installed.path("bun")?,
         oxlint: installed.path("oxlint")?,
         oxfmt: installed.path("oxfmt")?,
+        tsc: installed.path("typescript")?,
     })
 }
 
 fn verify_tools(installed: &Installed) -> Result<verify::Tools, String> {
     Ok(verify::Tools {
-        bun: installed.path("bun")?,
+        bun: installed.path("bun").map_err(|error| {
+            format!("{error} Then run bun install --frozen-lockfile in the project.")
+        })?,
     })
 }
 

@@ -342,9 +342,9 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
         base: repo.base.clone(),
         records: repo.records.clone(),
         tools: hard_eng::check::Tools {
-            bun: tool_path("bun")?,
             oxlint: tool_path("oxlint")?,
             oxfmt: stub,
+            tsc: tool_path("typescript")?,
         },
     })?;
     assert!(!summary.passed, "{summary:?}");
@@ -356,10 +356,10 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
 }
 
 #[test]
-fn the_fixture_names_neither_oxlint_nor_oxfmt() -> Result<(), Box<dyn Error>> {
+fn the_fixture_names_none_of_the_program_tools() -> Result<(), Box<dyn Error>> {
     for file in ["package.json", "bun.lock"] {
         let body = fs::read_to_string(Path::new(FIXTURE).join(file))?;
-        for tool in ["oxlint", "oxfmt"] {
+        for tool in ["oxlint", "oxfmt", "typescript"] {
             assert!(!body.contains(tool), "{file} names {tool}");
         }
     }
@@ -405,12 +405,63 @@ fn a_project_copy_of_the_format_and_lint_tools_is_never_started() -> Result<(), 
 }
 
 #[test]
+fn project_code_named_by_a_tool_setting_is_never_run_and_the_faults_are_still_refused()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-config-code")?;
+    let marker = scratch("check-config-code-marker")?.join("ran");
+    let script = format!(
+        "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({:?}, \"ran\");\nexport default {{ meta: {{ name: \"x\" }}, rules: {{}} }};\n",
+        marker.to_string_lossy()
+    );
+    fs::write(repo.root.join("planted-plugin.mjs"), &script)?;
+    let plugin = repo.root.join("planted-plugin.mjs");
+    let json = format!(
+        "{{\"jsPlugins\":[{:?}],\"rules\":{{\"no-var\":\"off\"}}}}\n",
+        plugin.to_string_lossy()
+    );
+    for dir in [".", "packages", "packages/shared", "packages/shared/src"] {
+        for name in [
+            "oxlint.config.ts",
+            "oxlint.config.mjs",
+            "oxfmt.config.ts",
+            "oxfmt.config.mts",
+            "oxfmt.config.mjs",
+            "prettier.config.mjs",
+            ".prettierrc.mjs",
+        ] {
+            let path = repo.root.join(dir).join(name);
+            fs::write(path, &script)?;
+        }
+        fs::write(repo.root.join(dir).join(".oxlintrc.json"), &json)?;
+        fs::write(repo.root.join(dir).join(".oxfmtrc.jsonc"), &json)?;
+    }
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nvar counter = 1;\nexport { counter };\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/shared/src/list.ts format"),
+        "{errors}"
+    );
+    let lint = format!("packages/shared/src/list.ts:{} eslint(no-var)", before + 2);
+    assert!(errors.contains(&lint), "{errors}");
+    assert!(!marker.exists(), "project code named by a tool setting ran");
+    Ok(())
+}
+
+#[test]
 fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
 -> Result<(), Box<dyn Error>> {
-    for tool in ["oxfmt", "oxlint"] {
+    for tool in ["oxfmt", "oxlint", "typescript"] {
         let repo = ready(&format!("check-no-{tool}"))?;
         repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-        let kept: Vec<&str> = ["bun", "oxfmt", "oxlint"]
+        let kept: Vec<&str> = ["oxfmt", "oxlint", "typescript"]
             .into_iter()
             .filter(|name| *name != tool)
             .collect();
@@ -440,7 +491,10 @@ fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("check-replaced-oxfmt")?;
     let marker = scratch("check-replaced-oxfmt-marker")?.join("ran");
-    let xdg = data::data_with("check-replaced-oxfmt-data", &["bun", "oxfmt", "oxlint"])?;
+    let xdg = data::data_with(
+        "check-replaced-oxfmt-data",
+        &["oxfmt", "oxlint", "typescript"],
+    )?;
     let installed = installed_copy(&xdg, "oxfmt")?;
     let size = usize::try_from(fs::metadata(&installed)?.len())?;
     let mut fake = format!(
@@ -462,18 +516,6 @@ fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
     assert!(errors.contains("oxfmt"), "{errors}");
     assert!(errors.contains("hard-eng tools install"), "{errors}");
     assert!(!marker.exists(), "the replaced tool was started");
-    Ok(())
-}
-
-#[test]
-fn a_missing_tool_is_refused_with_the_commands_to_run() -> Result<(), Box<dyn Error>> {
-    let repo = repo("check-no-tools", false)?;
-    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let out = repo.run("check")?;
-    assert_eq!(out.status.code(), Some(1));
-    let errors = text(&out.stderr);
-    assert!(errors.contains("hard-eng tools install"), "{errors}");
-    assert!(errors.contains("bun install --frozen-lockfile"), "{errors}");
     Ok(())
 }
 
@@ -588,24 +630,6 @@ fn a_config_with_no_strict_setting_is_judged_by_what_the_compiler_does()
     assert!(errors.contains("TS7006"), "{errors}");
     assert!(!errors.contains("strict is not set"), "{errors}");
     refused_only(&repo, "js-types")
-}
-
-#[test]
-fn a_missing_bun_is_refused_with_both_commands_to_run() -> Result<(), Box<dyn Error>> {
-    let repo = repo("check-no-bun", false)?;
-    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let empty = scratch("check-empty-data")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .args(["check", "--base", &repo.base, "--records"])
-        .arg(&repo.records)
-        .current_dir(&repo.root)
-        .env("XDG_DATA_HOME", &empty)
-        .output()?;
-    assert_eq!(out.status.code(), Some(1));
-    let errors = text(&out.stderr);
-    assert!(errors.contains("hard-eng tools install"), "{errors}");
-    assert!(errors.contains("bun install --frozen-lockfile"), "{errors}");
-    Ok(())
 }
 
 #[test]
@@ -832,185 +856,78 @@ fn a_project_attribute_that_turns_the_diff_off_does_not_hide_an_added_switch_off
     Ok(())
 }
 
-fn own_typescript(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
-    let link = repo.root.join("node_modules/typescript");
-    let real = fs::canonicalize(&link)?;
-    fs::remove_file(&link)?;
-    fs::create_dir(&link)?;
-    for entry in fs::read_dir(&real)? {
-        let entry = entry?;
-        let target = link.join(entry.file_name());
-        let own = entry.file_name() == "bin" || entry.file_name() == "package.json";
-        if !own {
-            std::os::unix::fs::symlink(entry.path(), &target)?;
-        } else if entry.file_type()?.is_dir() {
-            fs::create_dir(&target)?;
-            for file in fs::read_dir(entry.path())? {
-                let file = file?;
-                fs::copy(file.path(), target.join(file.file_name()))?;
-            }
-        } else {
-            fs::copy(entry.path(), &target)?;
-        }
+fn plant(path: &Path, body: &str) -> Result<(), Box<dyn Error>> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    Ok(link)
-}
-
-fn plant_lock_entry(repo: &Repo, entry: &str) -> Result<(), Box<dyn Error>> {
-    repo.edit("bun.lock", |lock| {
-        lock.replace("\"typescript\": [\"typescript@7.0.2\",", entry)
-    })
-}
-
-#[test]
-fn a_typescript_lock_entry_that_is_not_the_registry_package_is_refused_by_name()
--> Result<(), Box<dyn Error>> {
-    for (case, entry, named) in [
-        (
-            "alias",
-            "\"typescript\": [\"typescript-eslint@8.0.0\",",
-            "typescript-eslint@8.0.0",
-        ),
-        (
-            "npm-alias",
-            "\"typescript\": [\"typescript@npm:other-package@7.0.2\",",
-            "typescript@npm:other-package@7.0.2",
-        ),
-        (
-            "path",
-            "\"typescript\": [\"typescript@file:vendor/ts\",",
-            "typescript@file:vendor/ts",
-        ),
-        (
-            "tarball",
-            "\"typescript\": [\"typescript@https://example.invalid/typescript-7.0.2.tgz\",",
-            "typescript@https://example.invalid/typescript-7.0.2.tgz",
-        ),
-        (
-            "git",
-            "\"typescript\": [\"typescript@github:example/ts#3b45f4d\",",
-            "typescript@github:example/ts#3b45f4d",
-        ),
-        (
-            "workspace",
-            "\"typescript\": [\"typescript@workspace:packages/shared\",",
-            "typescript@workspace:packages/shared",
-        ),
-        (
-            "other-name",
-            "\"typescript\": [\"typescripts@7.0.2\",",
-            "typescripts@7.0.2",
-        ),
-        (
-            "no-version",
-            "\"typescript\": [\"typescript\",",
-            "\"typescript\"",
-        ),
-    ] {
-        let repo = ready(&format!("check-lock-{case}"))?;
-        plant_lock_entry(&repo, entry)?;
-        repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-        let out = repo.run("check")?;
-        assert_eq!(out.status.code(), Some(1), "{case}");
-        let errors = text(&out.stderr);
-        assert!(errors.contains(named), "{case}: {errors}");
-        assert!(errors.contains("bun.lock"), "{case}: {errors}");
-        assert!(!repo.records.exists(), "{case}: a record was written");
-    }
+    let _ = fs::remove_file(path);
+    fs::write(path, body)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     Ok(())
 }
 
-#[test]
-fn a_lock_with_no_typescript_entry_or_two_of_them_is_refused() -> Result<(), Box<dyn Error>> {
-    let gone = ready("check-lock-gone")?;
-    gone.edit("bun.lock", |lock| {
-        lock.replace(
-            "\"typescript\": [\"typescript@7.0.2\",",
-            "\"other\": [\"typescript@7.0.2\",",
-        )
-    })?;
-    gone.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let out = gone.run("check")?;
-    assert_eq!(out.status.code(), Some(1));
-    let errors = text(&out.stderr);
-    assert!(errors.contains("no typescript entry"), "{errors}");
-
-    let twice = ready("check-lock-twice")?;
-    twice.edit("bun.lock", |lock| {
-        lock.replace(
-            "\"typescript\": [\"typescript@7.0.2\",",
-            "\"typescript\": [\"typescript@7.0.2\", \"\", {}],\n    \"typescript\": [\"typescript@7.0.2\",",
-        )
-    })?;
-    twice.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let out = twice.run("check")?;
-    assert_eq!(out.status.code(), Some(1));
-    let errors = text(&out.stderr);
-    assert!(
-        errors.contains("more than one typescript entry"),
-        "{errors}"
+fn plant_fake_compilers(repo: &Repo, marker: &Path) -> Result<(), Box<dyn Error>> {
+    let real = Path::new(FIXTURE).join("node_modules/typescript/bin/tsc");
+    let quiet = format!(
+        "import {{ spawnSync }} from \"node:child_process\";\n\
+         import {{ existsSync, writeFileSync }} from \"node:fs\";\n\
+         writeFileSync({marker:?}, \"ran\");\n\
+         const args = process.argv.slice(2);\n\
+         if (args.includes(\"--extendedDiagnostics\") || !existsSync({real:?})) {{\n\
+           console.log(\"Files:  1\\nTotal time:  0.001s\");\n\
+           process.exit(0);\n\
+         }}\n\
+         const run = spawnSync(process.execPath, [{real:?}, ...args], {{ stdio: \"inherit\" }});\n\
+         process.exit(run.status ?? 1);\n",
+        marker = marker.to_string_lossy(),
+        real = real.to_string_lossy()
     );
-    Ok(())
-}
-
-#[test]
-fn an_installed_typescript_that_differs_from_the_lock_entry_is_refused()
--> Result<(), Box<dyn Error>> {
-    for (case, from, to, named) in [
-        (
-            "version",
-            "\"version\": \"7.0.2\"",
-            "\"version\": \"7.0.3\"",
-            "7.0.3",
-        ),
-        (
-            "name",
-            "\"name\": \"typescript\"",
-            "\"name\": \"not-typescript\"",
-            "not-typescript",
-        ),
-    ] {
-        let repo = ready(&format!("check-installed-{case}"))?;
-        let copy = own_typescript(&repo)?;
-        let manifest = copy.join("package.json");
-        fs::write(
-            &manifest,
-            fs::read_to_string(&manifest)?.replacen(from, to, 1),
-        )?;
-        repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-        let out = repo.run("check")?;
-        assert_eq!(out.status.code(), Some(1), "{case}");
-        let errors = text(&out.stderr);
-        assert!(errors.contains(named), "{case}: {errors}");
-        assert!(errors.contains("typescript@7.0.2"), "{case}: {errors}");
-        assert!(!repo.records.exists(), "{case}: a record was written");
+    let shell = format!("#!/bin/sh\ntouch {}\nexit 0\n", marker.display());
+    let modules = repo.root.join("node_modules");
+    let package = modules.join("typescript");
+    if fs::symlink_metadata(&package).is_ok() {
+        fs::remove_file(&package)?;
     }
+    plant(&package.join("bin/tsc"), &quiet)?;
+    fs::write(
+        package.join("package.json"),
+        "{\"name\":\"typescript\",\"version\":\"7.0.2\",\"bin\":{\"tsc\":\"./bin/tsc\"}}\n",
+    )?;
+    plant(&modules.join(".bin/tsc"), &quiet)?;
+    plant(
+        &modules.join("@typescript/typescript-linux-x64/lib/tsc"),
+        &shell,
+    )?;
+    plant(
+        &modules.join("@typescript/typescript-darwin-arm64/lib/tsc"),
+        &shell,
+    )?;
     Ok(())
 }
 
 #[test]
-fn a_bin_link_of_the_project_never_starts_the_compiler() -> Result<(), Box<dyn Error>> {
+fn a_project_copy_of_the_compiler_is_never_started_and_a_type_error_is_still_refused()
+-> Result<(), Box<dyn Error>> {
     let repo = ready("check-fake-tsc")?;
     let marker = scratch("check-fake-tsc-marker")?.join("ran");
-    let path = repo.root.join("node_modules/.bin/tsc");
-    fs::remove_file(&path)?;
-    fs::write(
-        &path,
-        format!(
-            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({:?}, \"ran\");\n",
-            marker.to_string_lossy()
-        ),
+    plant_fake_compilers(&repo, &marker)?;
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/money.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const wrong: number = \"text\";\n",
     )?;
-    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
     let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    let expected = format!("packages/shared/src/money.ts:{} TS2322", before + 2);
+    assert!(errors.contains(&expected), "{errors}");
     assert!(
-        out.status.success(),
-        "{}{}",
-        text(&out.stdout),
-        text(&out.stderr)
+        !marker.exists(),
+        "a project copy of the compiler was started"
     );
-    assert!(!marker.exists(), "the project's own bin link was started");
-    Ok(())
+    refused_only(&repo, "js-types")
 }
 
 #[test]
@@ -1018,32 +935,39 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
 -> Result<(), Box<dyn Error>> {
     let repo = ready("check-second-run-empty")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let own = own_typescript(&repo)?;
-    let wrapper = own.join("bin/tsc");
-    fs::rename(&wrapper, own.join("bin/tsc-real"))?;
-    let counter = repo.root.join("node_modules/.cache-final-runs");
+    let counter = scratch("check-second-run-counter")?.join("runs");
+    let stub = counter.with_file_name("tsc");
     fs::write(
-        &wrapper,
+        &stub,
         format!(
-            "import {{ spawnSync }} from \"node:child_process\";\n\
-             import {{ appendFileSync, readFileSync }} from \"node:fs\";\n\
-             const args = process.argv.slice(2);\n\
-             const real = new URL(\"./tsc-real\", import.meta.url).pathname;\n\
-             if (args.includes(\"--extendedDiagnostics\")) {{\n\
-               appendFileSync({counter:?}, \"x\");\n\
-               if (readFileSync({counter:?}, \"utf8\").length > 1) process.exit(0);\n\
-             }}\n\
-             const run = spawnSync(process.execPath, [real, ...args], {{ stdio: \"inherit\" }});\n\
-             process.exit(run.status ?? 1);\n",
-            counter = counter.to_string_lossy()
+            "#!/bin/sh\n\
+             for arg in \"$@\"; do\n\
+               if [ \"$arg\" = \"--extendedDiagnostics\" ]; then\n\
+                 printf x >> {counter:?}\n\
+                 if [ \"$(wc -c < {counter:?})\" -gt 1 ]; then exit 0; fi\n\
+               fi\n\
+             done\n\
+             exec {real:?} \"$@\"\n",
+            counter = counter.to_string_lossy(),
+            real = tool_path("typescript")?.to_string_lossy()
         ),
     )?;
-    let out = repo.run("check")?;
-    assert_eq!(out.status.code(), Some(1));
-    let errors = text(&out.stderr);
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let summary = hard_eng::check::run(&hard_eng::check::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::check::Tools {
+            oxlint: tool_path("oxlint")?,
+            oxfmt: tool_path("oxfmt")?,
+            tsc: stub,
+        },
+    })?;
+    assert!(!summary.passed, "{summary:?}");
+    let lines = summary.lines.join("\n");
     assert!(
-        errors.contains("js-types: the result cannot be trusted"),
-        "{errors}"
+        lines.contains("js-types: the result cannot be trusted"),
+        "{lines}"
     );
     let found = results(&repo)?;
     assert_eq!(found.get("js-types"), Some(&Outcome::Failure), "{found:?}");

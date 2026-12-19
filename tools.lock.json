@@ -57,6 +57,25 @@
           "content_sha256": "b85ac66864d4a2cbcdec09d50e1ac835496b2bda341e4dc1332634a8d7821b66"
         }
       }
+    },
+    "typescript": {
+      "version": "7.0.2",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
+          "sha256": "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3",
+          "root": "package/lib/",
+          "binary": "tsc",
+          "content_sha256": "f5f86cc634e9f4776fae39d6f91765d0da6d36faa2e6e8b3b27955785ee9ae86"
+        },
+        "darwin-arm64": {
+          "url": "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-7.0.2.tgz",
+          "sha256": "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd",
+          "root": "package/lib/",
+          "binary": "tsc",
+          "content_sha256": "90953a5499532386ed5a5a973fb29df0ccbb2b364908209f90fab217c215bbaa"
+        }
+      }
     }
   }
 }
