@@ -266,9 +266,13 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     login: dict[str, object] = {}
     if isinstance(helper, str) and helper.strip():
         login["apiKeyHelper"] = helper
-    env = settings.get("env")
-    endpoint = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
-    if isinstance(endpoint, str):
+    env = settings.get("env", {})
+    if not isinstance(env, dict):
+        raise ValueError("claude is not signed in: invalid env")
+    if "ANTHROPIC_BASE_URL" in env:
+        endpoint = env["ANTHROPIC_BASE_URL"]
+        if not isinstance(endpoint, str):
+            raise ValueError("claude is not signed in: invalid ANTHROPIC_BASE_URL")
         login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(
         {
@@ -324,7 +328,10 @@ def claude_flags(settings: str) -> Generator[tuple[list[str], re.Pattern[str] | 
 def claude_run(
     root: Path, evidence: Path, options: argparse.Namespace, prompt: str, access: Access
 ) -> Agent:
-    isolation, permission = claude_access(access)
+    try:
+        isolation, permission = claude_access(access)
+    except ValueError as error:
+        return Agent(False, "", {}, [str(error)], [])
     command = [
         "claude",
         "--print",
@@ -392,7 +399,10 @@ def claude_preflight() -> Ready:
     if shutil.which("claude") is None:
         return Ready(None, "claude is not on PATH")
     version = output(["claude", "--version"]).stdout.strip()
-    isolation = claude_isolation(claude_user_settings(), sandboxed=True)
+    try:
+        isolation = claude_isolation(claude_user_settings(), sandboxed=True)
+    except ValueError as error:
+        return Ready(version, str(error))
     try:
         with (
             tempfile.TemporaryDirectory(prefix="hard-eng-status-") as empty,
