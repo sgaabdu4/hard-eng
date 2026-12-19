@@ -406,15 +406,45 @@ def _inherits(job: dict[object, object], key: str) -> bool:
     return key in chosen if isinstance(chosen, list) else chosen is not False
 
 
-def _effective(
+def effective(
     job: dict[object, object], default: dict[object, object], key: str
 ) -> object:
+    """The job's value for a GitLab key, or the `default` one when the job inherits it."""
     if key in job or not _inherits(job, key):
         return job.get(key)
     return default.get(key)
 
 
-def _key_line(text: str, key: str) -> int:
+def gitlab_default(data: dict[object, object]) -> dict[object, object]:
+    """The pipeline's `default` block with the old top-level `before_script` and `after_script`."""
+    block = data.get("default")
+    return {
+        **{key: data[key] for key in ("before_script", "after_script") if key in data},
+        **(block if isinstance(block, dict) else {}),
+    }
+
+
+def gitlab_job_reads(
+    data: dict[object, object], job: dict[object, object], default: dict[object, object]
+) -> list[str]:
+    """The variables that a GitLab job's scripts read and that nothing in the pipeline sets."""
+    from gitlab_ci import gitlab_script
+
+    holders = [
+        holder
+        for holder in (data.get("variables"), job.get("variables"))
+        if isinstance(holder, dict)
+    ]
+    scripts = [
+        gitlab_script(effective(job, default, "before_script"), job.get("script")),
+        gitlab_script(effective(job, default, "after_script")),
+        "\n".join(str(value) for holder in holders for value in holder.values()),
+    ]
+    return variable_reads(scripts, {str(key) for holder in holders for key in holder})
+
+
+def key_line(text: str, key: str) -> int:
+    """The line of a top-level key, or 1."""
     forms = (f"{key}:", f'"{key}":', f"'{key}':")
     return next(
         (
@@ -435,36 +465,20 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
     if pipeline is None:
         return []
     data, jobs = pipeline
-    block = data.get("default")
-    default = {
-        **{key: data[key] for key in ("before_script", "after_script") if key in data},
-        **(block if isinstance(block, dict) else {}),
-    }
+    default = gitlab_default(data)
     hits: list[str] = []
     for job_name, job in jobs.items():
-        artifacts = _effective(job, default, "artifacts")
+        artifacts = effective(job, default, "artifacts")
         if not isinstance(artifacts, dict) or str(artifacts.get("when")) not in {
             "on_failure",
             "always",
         }:
             continue
-        holders = [
-            holder
-            for holder in (data.get("variables"), job.get("variables"))
-            if isinstance(holder, dict)
-        ]
-        scripts = [
-            gitlab_script(_effective(job, default, "before_script"), job.get("script")),
-            gitlab_script(_effective(job, default, "after_script")),
-            "\n".join(str(value) for holder in holders for value in holder.values()),
-        ]
-        reads = variable_reads(
-            scripts, {str(key) for holder in holders for key in holder}
-        )
+        reads = gitlab_job_reads(data, job, default)
         first = browser_output(gitlab_script(artifacts.get("paths")))
         if first and reads:
             hits.append(
-                f"{name}:{_key_line(text, job_name)} job {job_name} keeps {first} "
+                f"{name}:{key_line(text, job_name)} job {job_name} keeps {first} "
                 f"when it fails or always runs, and its scripts read "
                 f"{', '.join('$' + read for read in reads)}"
             )

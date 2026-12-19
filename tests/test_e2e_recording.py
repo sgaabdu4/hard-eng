@@ -15,6 +15,7 @@ from test_local_stack import (
     _hosted_app,
     _write,
 )
+from test_local_stack_setup import _adapt, _git, _gitlab_project, _gitlab_setup, _project
 
 UPLOAD = (
     "      - if: failure()\n"
@@ -131,3 +132,89 @@ def test_a_job_that_reads_a_project_secret_is_still_refused(tmp_path: Path) -> N
     assert len(found) == 1, found
     assert "reads $API_KEY" in found[0]
     assert "move the steps that read it to a job that uploads nothing" in found[0]
+
+
+PLAYWRIGHT = (
+    '{{"scripts": {{"dev": "vite", "test:e2e": "{script}"}}, '
+    '"devDependencies": {{"@playwright/test": "1.57.0"}}}}\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("script", "flags"),
+    [
+        ("playwright test", True),
+        ("bunx playwright test --project=chromium", True),
+        ("playwright test && echo done", False),
+        ("vitest run e2e", False),
+    ],
+)
+def test_the_generated_playwright_command_keeps_a_trace_of_a_failed_first_run(
+    tmp_path: Path, script: str, flags: bool
+) -> None:
+    import local_stack_setup
+
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "package.json", PLAYWRIGHT.format(script=script))
+    _git(tmp_path, "add", "-A")
+    line = local_stack_setup.e2e_line(tmp_path)[0]
+    assert line is not None
+    keep = " --trace=retain-on-failure --output=test-results"
+    assert line.endswith("exec bun run test:e2e" + (keep if flags else "")), line
+
+
+def test_the_generated_github_job_uploads_its_recording_and_passes_both_checks(
+    tmp_path: Path,
+) -> None:
+    import local_stack
+    import workflow_blocking
+    import yaml
+    from shards import UPLOAD as PIN
+
+    config = _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "web/package.json", PLAYWRIGHT.format(script="playwright test"))
+    _git(tmp_path, "add", "-A")
+    name = ".github/workflows/hard-eng.yml"
+    workflow = _adapt(tmp_path, config)[name]
+    steps = yaml.safe_load(workflow)["jobs"]["local-stack"]["steps"]
+    run = next(i for i, s in enumerate(steps) if local_stack.CI_RUN in str(s.get("run")))
+    keep = steps[run + 1]
+    assert keep["name"] == "Keep the E2E recording of a failed run"
+    assert keep["if"] == "failure()"
+    assert keep["uses"] == PIN.split(" #")[0]
+    assert keep["with"]["path"] == "web/test-results"
+    assert steps[run + 2]["run"] == local_stack.CI_STOP
+    texts = {name: workflow}
+    assert local_stack.recording_findings(list(texts), texts) == []
+    assert secret_upload_hits(name, workflow) == []
+    assert workflow_blocking.workflow_hits(name, workflow) == []
+
+
+def test_the_generated_gitlab_job_keeps_its_recording_and_passes_both_checks(
+    tmp_path: Path,
+) -> None:
+    import gitlab_ci
+    import local_stack
+    import yaml
+    from ci_secret_upload import gitlab_default, gitlab_job_reads
+
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PLAYWRIGHT.format(script="playwright test"))
+    _git(tmp_path, "add", "-A")
+    pipeline = _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    data = yaml.safe_load(pipeline)
+    job = data["local-stack"]
+    assert job.get("artifacts") == {"when": "on_failure", "paths": ["test-results"]}
+    assert gitlab_job_reads(data, job, gitlab_default(data)) == []
+    (script,) = job["script"]
+    assert "GH_TOKEN" not in script.replace("unset ", "")
+    lines = script.splitlines()
+    unset = next(i for i, line in enumerate(lines) if line.startswith("unset "))
+    run = next(i for i, line in enumerate(lines) if local_stack.CI_RUN in line)
+    install = next(i for i, line in enumerate(lines) if "mise --no-config install" in line)
+    assert install < unset < run
+    assert set(lines[unset].split()[1:]) >= {"GITHUB_TOKEN", "GH_TOKEN", "MISE_GITHUB_TOKEN", "GITHUB_API_TOKEN"}
+    texts = {".gitlab-ci.yml": pipeline}
+    assert local_stack.recording_findings(list(texts), texts) == []
+    assert secret_upload_hits(".gitlab-ci.yml", pipeline) == []
+    assert gitlab_ci.gitlab_workflow_hits(".gitlab-ci.yml", pipeline) == []
