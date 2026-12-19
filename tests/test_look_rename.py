@@ -335,6 +335,57 @@ def test_a_copy_of_the_previous_version_does_not_revive_a_closed_fail(
     assert (record["outcome"], rechecks(log)) == ("clean", [])
 
 
+@pytest.mark.parametrize(
+    ("rename", "deciding_route"), [(move, "/leads"), (rename_keeping_record, "/deals")]
+)
+@pytest.mark.parametrize("failed", ["/leads", "/deals"])
+def test_a_default_name_reused_across_routes_keeps_the_develop_recheck(
+    tmp_path: Path,
+    project: Path,
+    rename: Callable[[Path, Path, str, str], Path],
+    deciding_route: str,
+    failed: str,
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    image = move(make_images(project, 1)[0], project, "r.png", "/leads")
+    leads = answer(1, CRAMPED, STILL) if failed == "/leads" else good_answer(1)
+    install_agent(tmp_path, "claude", 1, leads)
+    for version in (b"W", b"X", b""):
+        if version:
+            image.write_bytes(image.read_bytes() + version)
+            capture(image, project, "/leads")
+        else:
+            image = rename(image, project, "capture-390.png", "/leads")
+        record = run_look(project, "codex", [image], ["--all"])
+        assert record["outcome"] == ("findings" if failed == "/leads" else "clean")
+        next_head(project)
+
+    image.write_bytes(image.read_bytes() + b"Y")
+    capture(image, project, "/deals")
+    gone = "Recheck R1: gone. image-1.png: the card has room"
+    deals = full_answer(MEASURED) if failed == "/deals" else answer(1, recheck=gone)
+    install_agent(tmp_path, "claude", 1, deals)
+    record = run_look(project, "codex", [image], ["--all"])
+    assert record["outcome"] == ("findings" if failed == "/deals" else "clean")
+
+    next_head(project)
+    copy = image.with_name("deals-390.png")
+    copy.write_bytes(image.read_bytes())
+    capture(copy, project, "/deals")
+    image.write_bytes(image.read_bytes() + b"Z")
+    capture(image, project, "/leads")
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
+    record = run_look(project, "codex", [image, copy], ["--all"])
+    if failed == deciding_route:
+        assert record["outcome"] == "not done: the reviewer skipped Recheck R1"
+        [point] = rechecks(log)
+        assert (CRAMPED if failed == "/leads" else MEASURED) in point
+        assert point.endswith("(frames: image-1.png)")
+    else:
+        assert (record["outcome"], rechecks(log)) == ("clean", [])
+
+
 @pytest.mark.parametrize("rename", [move, rename_keeping_record])
 def test_a_linked_copy_sees_a_capture_of_bytes_the_family_never_read(
     tmp_path: Path, project: Path, rename: Callable[[Path, Path, str], Path]
