@@ -38,9 +38,7 @@ def measurable(proc: Path = PROC) -> bool:
     return (proc / "self" / "stat").is_file()
 
 
-def may_share_session(proc: Path, pid: int, sessions: frozenset[int]) -> bool:
-    if proc != PROC:
-        return True
+def may_share_session(pid: int, sessions: frozenset[int]) -> bool:
     try:
         return os.getsid(pid) in sessions
     except ProcessLookupError:
@@ -57,7 +55,7 @@ def resident_by_session(proc: Path, sessions: frozenset[int]) -> dict[int, int]:
     except OSError:
         return totals
     for name in entries:
-        if not may_share_session(proc, int(name), sessions):
+        if not may_share_session(int(name), sessions):
             continue
         try:
             text = (proc / name / "stat").read_text(errors="replace")
