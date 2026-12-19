@@ -32,6 +32,9 @@ from itertools import repeat
 from pathlib import Path
 from typing import NamedTuple
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".hooks"))
+
 import agent_clients
 from agent_actions import (
     WRITES,
@@ -48,12 +51,7 @@ from agent_actions import (
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
-from agent_compare import (
-    cross_client_grader,
-    parse_options,
-    reused_runs,
-    run_compare,
-)
+from agent_compare import cross_client_grader, parse_options, reused_runs, run_compare
 from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
     AUDIT_CHANGES,
