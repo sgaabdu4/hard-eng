@@ -692,7 +692,7 @@ fn a_preload_change_makes_verify_run_the_tests_of_every_package() -> Result<(), 
         &[
             (
                 "bunfig.toml",
-                &format!("{bunfig}\n[test]\npreload = [\"./packages/shared/setup\"]\n"),
+                &format!("{bunfig}\n[test]\npreload = [\"./packages/shared/setup.ts\"]\n"),
             ),
             ("packages/shared/setup.ts", "export {};\n"),
         ],
@@ -1061,20 +1061,18 @@ fn a_bunfig_in_a_package_that_the_change_adds_widens_the_pick_to_every_package()
 }
 
 #[test]
-fn a_file_that_a_preload_setting_names_widens_the_pick_to_every_package()
+fn a_preload_in_the_supported_form_widens_the_pick_only_when_its_file_changes()
 -> Result<(), Box<dyn Error>> {
     let forms = [
         "[test]\npreload = [\"./packages/shared/setup.ts\", \"./other.ts\"]\n",
-        "[test]\npreload = [\n  \"./other.ts\", # first\n  \"packages/shared/setup.ts\",\n]\n",
+        "[test]\npreload = [\n  \"./other.ts\", # first\n  \"./packages/shared/setup.ts\",\n]\n",
         "preload = \"./packages/shared/setup.ts\"\n",
-        "[test]\npreload = 'packages/shared/setup.ts'\n",
+        "[test]\npreload = './packages/shared/setup.ts'\n",
         "[test]\ntest.preload = [\"./packages/shared/setup.ts\"]\n",
         "test = { preload = [\"./packages/shared/setup.ts\"] }\n",
         "[test]\n\"preload\" = [\"./packages/shared/setup.ts\"]\n",
         "[test]\n\"pre\\u006coad\" = [\"./packages/shared/setup.ts\"]\n",
         "[test]\n'preload' = [\"./packages/shared/setup.ts\"]\n",
-        "[test]\npreload = [\"./packages/shared/setup\"]\n",
-        "[test]\npreload = [\"./packages/shared/setup.js\"]\n",
         "[test]\npreload = [\"./other/../packages/shared/setup.ts\"]\n",
     ];
     for (number, form) in forms.iter().enumerate() {
@@ -1085,8 +1083,19 @@ fn a_file_that_a_preload_setting_names_widens_the_pick_to_every_package()
             &[
                 ("bunfig.toml", &format!("{bunfig}\n{form}")),
                 ("packages/shared/setup.ts", "export {};\n"),
+                ("other.ts", "export {};\n"),
+                ("other/keep.txt", "x\n"),
             ],
         )?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one"]),
+            "form {number} with an unrelated change: {form}"
+        );
         repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
         assert_eq!(
             reached(&repo)?,
@@ -1098,24 +1107,67 @@ fn a_file_that_a_preload_setting_names_widens_the_pick_to_every_package()
 }
 
 #[test]
-fn a_preload_that_goes_through_a_symbolic_link_widens_when_the_target_changes()
+fn a_preload_in_any_other_form_widens_the_pick_for_every_change() -> Result<(), Box<dyn Error>> {
+    let forms = [
+        "[test]\npreload = [\"packages/shared/setup.ts\"]\n",
+        "[test]\npreload = [\"./packages/shared/setup\"]\n",
+        "[test]\npreload = [\"./packages/shared/setup.js\"]\n",
+        "[test]\npreload = [\"./packages/shared\"]\n",
+        "[test]\npreload = [\"./packages/shared/missing.ts\"]\n",
+        "[test]\npreload = [\"some-package\", \"@scope/other\"]\n",
+        "[test]\npreload = [\"@fixture/shared/setup.ts\"]\n",
+        "[test]\npreload = [\"./packages/shared/setup.ts\", \"other.ts\"]\n",
+    ];
+    for (number, form) in forms.iter().enumerate() {
+        let mut repo = repo(&format!("setup-preload-other-form-{number}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(
+            &mut repo,
+            &[
+                ("bunfig.toml", &format!("{bunfig}\n{form}")),
+                ("packages/shared/setup.ts", "export {};\n"),
+            ],
+        )?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "form {number}: {form}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_preload_that_goes_through_a_symbolic_link_widens_the_pick_for_every_change()
 -> Result<(), Box<dyn Error>> {
     for (case, value) in [
         ("tracked", "./setup.ts"),
-        ("installed", "@fixture/shared/setup.ts"),
+        ("folder", "./linked/setup.ts"),
+        ("installed", "./node_modules/@fixture/shared/setup.ts"),
     ] {
         let mut repo = repo(&format!("setup-preload-link-{case}"), false)?;
         fs::write(repo.root.join("packages/shared/setup.ts"), "export {};\n")?;
         git(&repo.root, &["add", "packages/shared/setup.ts"])?;
-        if case == "tracked" {
-            std::os::unix::fs::symlink("packages/shared/setup.ts", repo.root.join("setup.ts"))?;
-            git(&repo.root, &["add", "setup.ts"])?;
-        } else {
-            fs::create_dir_all(repo.root.join("node_modules/@fixture"))?;
-            std::os::unix::fs::symlink(
-                "../../packages/shared",
-                repo.root.join("node_modules/@fixture/shared"),
-            )?;
+        match case {
+            "tracked" => {
+                std::os::unix::fs::symlink("packages/shared/setup.ts", repo.root.join("setup.ts"))?;
+                git(&repo.root, &["add", "setup.ts"])?;
+            }
+            "folder" => {
+                std::os::unix::fs::symlink("packages/shared", repo.root.join("linked"))?;
+                git(&repo.root, &["add", "linked"])?;
+            }
+            _ => {
+                fs::create_dir_all(repo.root.join("node_modules/@fixture"))?;
+                std::os::unix::fs::symlink(
+                    "../../packages/shared",
+                    repo.root.join("node_modules/@fixture/shared"),
+                )?;
+            }
         }
         let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
         commit_base(
@@ -1125,7 +1177,10 @@ fn a_preload_that_goes_through_a_symbolic_link_widens_when_the_target_changes()
                 &format!("{bunfig}\n[test]\npreload = [\"{value}\"]\n"),
             )],
         )?;
-        repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
         assert_eq!(
             reached(&repo)?,
             set(&["app-one", "app-two"]),
@@ -1185,46 +1240,6 @@ fn a_bunfig_that_does_not_parse_or_holds_a_preload_of_an_unknown_form_widens_the
             "form {number}: {form}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn a_preload_folder_widens_when_a_file_inside_it_changes_and_a_package_name_does_not_widen()
--> Result<(), Box<dyn Error>> {
-    let mut repo = repo("setup-preload-folder", false)?;
-    let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
-    commit_base(
-        &mut repo,
-        &[
-            (
-                "bunfig.toml",
-                &format!(
-                    "{bunfig}\n[test]\npreload = [\"./packages/shared/setup\", \"some-package\", \"@scope/other\"]\n"
-                ),
-            ),
-            ("packages/shared/setup/index.ts", "export {};\n"),
-        ],
-    )?;
-    repo.append(
-        "packages/shared/setup/index.ts",
-        "export const mocked = 1;\n",
-    )?;
-    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
-
-    let mut repo = self::repo("setup-preload-package", false)?;
-    let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
-    commit_base(
-        &mut repo,
-        &[(
-            "bunfig.toml",
-            &format!("{bunfig}\n[test]\npreload = [\"some-package\", \"@scope/other\"]\n"),
-        )],
-    )?;
-    repo.append(
-        "packages/shared/src/money.ts",
-        "\nexport const touched = 1;\n",
-    )?;
-    assert_eq!(reached(&repo)?, set(&["app-one"]));
     Ok(())
 }
 

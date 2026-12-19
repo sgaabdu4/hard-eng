@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -200,7 +199,7 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
                     causes.extend(
                         paths
                             .iter()
-                            .filter(|path| names_file(&name, path))
+                            .filter(|path| **path == name)
                             .map(|path| Cause::TestSetup { path: path.clone() }),
                     );
                 }
@@ -211,107 +210,41 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
     Ok(causes)
 }
 
-const SOURCE_ENDINGS: [&str; 9] = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "json"];
-
-enum Resolved {
-    Missing,
-    Broken,
-    Found(PathBuf),
-}
-
-fn resolve(path: &Path) -> Resolved {
-    let mut prefix = PathBuf::new();
-    for part in path.components() {
-        prefix.push(part);
-        match fs::symlink_metadata(&prefix) {
-            Ok(found) => {
-                if found.file_type().is_symlink() && fs::canonicalize(&prefix).is_err() {
-                    return Resolved::Broken;
-                }
-            }
-            Err(error)
-                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-            {
-                return Resolved::Missing;
-            }
-            Err(_) => return Resolved::Broken,
+fn preload_file(root: &Path, dir: &str, value: &str) -> Option<String> {
+    if !(value.starts_with("./") || value.starts_with("../")) {
+        return None;
+    }
+    let joined = normalized(dir, value)?;
+    let name = joined.rsplit('/').next()?;
+    if !name
+        .rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+    {
+        return None;
+    }
+    let mut walked = root.to_owned();
+    let parts: Vec<&str> = joined.split('/').collect();
+    for (index, part) in parts.iter().enumerate() {
+        walked.push(part);
+        let found = fs::symlink_metadata(&walked).ok()?;
+        let last = index + 1 == parts.len();
+        let plain = if last {
+            found.is_file()
+        } else {
+            found.is_dir()
+        };
+        if found.file_type().is_symlink() || !plain {
+            return None;
         }
     }
-    fs::canonicalize(path).map_or(Resolved::Broken, Resolved::Found)
-}
-
-fn preload_candidates(root: &Path, dir: &str, value: &str) -> Vec<PathBuf> {
-    let mut bases = vec![root.join(dir).join(value)];
-    if !value.starts_with('.') {
-        let mut here = PathBuf::from(dir);
-        loop {
-            bases.push(root.join(&here).join("node_modules").join(value));
-            if !here.pop() {
-                break;
-            }
-        }
-    }
-    let mut all = Vec::new();
-    for base in bases {
-        for ending in SOURCE_ENDINGS {
-            let mut named = base.clone().into_os_string();
-            named.push(format!(".{ending}"));
-            all.push(PathBuf::from(named));
-            all.push(base.join(format!("index.{ending}")));
-        }
-        all.push(base);
-    }
-    all
+    Some(joined)
 }
 
 fn preload_files(root: &Path, dir: &str, values: &[String]) -> Option<Vec<String>> {
-    let real_root = root.canonicalize().ok()?;
-    let mut names = BTreeSet::new();
-    for value in values {
-        if !understood(value) {
-            return None;
-        }
-        names.insert(normalized(dir, value)?);
-        for candidate in preload_candidates(root, dir, value) {
-            match resolve(&candidate) {
-                Resolved::Missing => {}
-                Resolved::Broken => return None,
-                Resolved::Found(real) => {
-                    if let Ok(inside) = real.strip_prefix(&real_root) {
-                        let parts: Option<Vec<&str>> =
-                            inside.iter().map(|part| part.to_str()).collect();
-                        let name = parts?.join("/");
-                        if !name.is_empty() {
-                            names.insert(name);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Some(names.into_iter().collect())
-}
-
-fn understood(value: &str) -> bool {
-    !value.is_empty()
-        && !value.starts_with(['/', '~'])
-        && !value.contains(['\\', ':'])
-        && !value.chars().any(char::is_whitespace)
-}
-
-fn without_extension(path: &str) -> &str {
-    let name_at = path.rfind('/').map_or(0, |at| at + 1);
-    match path[name_at..].rfind('.') {
-        Some(dot) if dot > 0 => &path[..name_at + dot],
-        _ => path,
-    }
-}
-
-fn names_file(wanted: &str, changed: &str) -> bool {
-    changed == wanted
-        || without_extension(changed) == wanted
-        || without_extension(changed) == without_extension(wanted)
-        || changed.starts_with(&format!("{wanted}/"))
+    values
+        .iter()
+        .map(|value| preload_file(root, dir, value))
+        .collect()
 }
 
 fn pick_packages(
