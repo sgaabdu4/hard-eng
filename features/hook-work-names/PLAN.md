@@ -1,6 +1,6 @@
 # Name the files behind hook-work count differences
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — local command output.
 ## Sources + coverage
 
 Sources: [#1526](https://github.com/sgaabdu4/hard-eng/issues/1526) read in full.
-Reviewer: A second reader confirmed the recording preserves counts and flagged control counts, private prefixes, generated names, overflow totals and coverage for child processes and exec.
+Reviewer: A second reader confirmed the recording preserves counts and flagged control counts, private prefixes, generated names, overflow totals and coverage for child processes and exec. A second reader of another model then compared the old and new sampler on a live machine (equal totals in 5 rounds over 83 processes) and found that no verdict read the sampler rows; that fix and four smaller points each have a row or a line here.
 Deliverables: None.
 
 - File-open differences: In scope — The count table names paths and counts for base versus control and for additional opens on head.
@@ -46,7 +46,7 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 ## Baseline + execution
 
 Result: Passed
-Evidence: The starting tree matches `origin/develop`, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50477317821) passed.
+Evidence: The starting tree matches `origin/develop`, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133434) passed at 4c1d78ca1.
 Execution: Commit “Plan: name the files behind hook-work count differences” alone. Run the regression red, then “Show file-open differences in hook work”. Move the tree helpers unchanged before refining the path output. Confirm the cause before “Skip unrelated processes in gate memory samples”, then give sampler reads and scans their own rows. Finish with “Plan: record hook-work file-open verification”.
 
 ## Risks + recovery
@@ -59,7 +59,7 @@ N/A — command-line diagnostics.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: The first diagnostic run had three expected failures and one matching-count pass. Five refinement cases, two sampler filter cases and three counter cases also failed before their fixes. The four hook-work test files passed 114 tests, and the gate-memory file passed 55.
 
 - `own-pre-push.log` gives base/head/control totals of 3,483/3,452/3,462 and numeric process-stat reads of 735/704/714. The first two count rounds give totals consistent with 1,185 to 1,398 process-stat reads and 2,748 other opens.
@@ -154,7 +154,7 @@ pre-push: counts head <= base: no; CPU difference inside the control band: yes
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
 AI calls: N/A — no AI calls.
-Retro: Creating the pytest temporary parent repaired an initial setup error. The branch-order check led to separate red commits and pre-fix replays. The rest shard caught missing proof references and a platform skip marker. The plan now identifies the real-run evidence and the strict stat-open fixture runs on each supported host. Rebasing cleared the history check on a separate plan that had changed upstream.
+Retro: (1) The gate memory sampler read the stat file of every process at each scan, so two copies of one commit opened a different number of files and the measure gave no verdict → `tests/test_gate_memory.py::test_one_scan_reads_each_wanted_process_stat_once`. (2) The first build listed the sampler rows, but no verdict read them, so a head that reads every process again passed → `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan`. (3) The first real takes ran through a scratch wrapper that replaced the tool's own verdict and asked for zero timed passes, which the shipped tool answered with a traceback → `tests/test_hook_work_outcomes.py::test_zero_timed_passes_give_one_line_of_help`. (4) A branch in the sampler existed only for fake process folders in tests, so those tests skipped the real filter → `tests/test_gate_memory.py::test_one_scan_reads_each_wanted_process_stat_once`.
 
 Delivery target: Merge
 Delivery: Pending — PR checks and merge on develop.
