@@ -273,6 +273,20 @@ def untouched(
     """Whether an eligible base picture has the same bytes and evidence as this picture."""
     from ui_regress import compare_findings
 
+    if found is None and branch:
+        from capture_fresh import capture_current
+
+        root, _, head = branch
+        copies = [r for r in base if r.get("sha256") == digest]
+        found = next((r for r in copies if r.get("commit") == head), None)
+        if found is None:
+            found = next(
+                (r for r in copies if capture_current(root, r, head, allow_dirty=True)),
+                None,
+            )
+        if found is None:
+            return False
+
     if found is not None:
         from capture_fresh import ancestor, update_chain
         from ui_position import same_location, state_key
