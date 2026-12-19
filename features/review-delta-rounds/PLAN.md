@@ -4,12 +4,12 @@ Status: Draft
 
 ## Outcome + scope
 
-Each `challenge` round after a review that ended with findings that name a `file:line` is a delta round (#1533). It checks each point of the last review again, and it hunts openly in the lines that changed since the head of that review, in any file, also tool code under `tests/`. A new finding counts when one of the `file:line` places on its line lies on a line that the delta added or changed, at the reviewed head; any other new finding is marked as not counted. No changed file makes such a round an open hunt over the whole change. Non-goals: join rounds and closing rounds after a join, which stay as today; open rounds after a clean review, which stay as today; a round cap, a hold state or a stop rule (a later part of #1533); the gates at the fix (part A).
+Each `challenge` round after a review that ended with findings that name a `file:line` is a delta round (#1533). It checks each point of the last review again, and it hunts openly in the lines that changed since the head of that review, in any file, also tool code under `tests/`. A new finding counts when one of the `file:line` places on its line lies on a line that the delta added or changed, at the reviewed head; any other new finding is marked as not counted. No changed file makes such a round an open hunt over the whole change. Only a `must fix` point blocks: in every kind of round, a round whose open points are all `worth fixing` is recorded and printed as clean, and its `worth fixing` points are printed under one line that says they do not block and are follow-ups after the merge. Non-goals: join rounds and closing rounds after a join, which stay as today; open rounds after a clean review, which stay as today; a round cap, a hold state or a stop rule (a later part of #1533); the gates at the fix (part A).
 Journeys: N/A — command-line review tool; no user-facing screen or message journey.
 
 ## Sources + coverage
 
-Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1.
+Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1; the coordinator's addition (f) of 19 Dec, by the owner's order of that day, read in full.
 Reviewer: N/A — the coordinator starts the independent review through `challenge` after the two parts are joined.
 Deliverables: None
 
@@ -28,6 +28,10 @@ Deliverables: None
 - A cut delta diff: Proposal — the delta diff of a delta round is cut with the open round's cut note, so a clean verdict needs the line that says each cut file was read; yes — coordinator, builder brief of 19 Dec (outcome (b), "It hunts openly ... in the lines that changed")
 - Plan-file and Markdown lines: In scope — A fix in a new file that the last review did not cite gets a delta round with the last points and the diff since that review, and no whole-change hunt text
 - The reference text that states the closing-round rule: In scope — The challenge reference states the delta round rule
+- Outcome (f), only a `must fix` point blocks; a round whose open points are all `worth fixing` ends as clean, prints them under one line, keeps them in the record, and `ship` and pre-push accept it: In scope — A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it
+- Outcome (f), a round with a `must fix` and a `worth fixing` point has findings: In scope — A round with a must fix and a worth fixing point has findings, and only the must fix places need an answer
+- Outcome (f), every kind of round (first, delta, join): In scope — A delta round and a join closing round whose open points are all worth fixing are clean
+- Outcome (f), the reviewer's definitions stay; `FIX_RULES` and the texts that say a `worth fixing` point needs a fix or a decline change: In scope — The fix rules and the challenge reference say that only a must fix point blocks
 - Nothing that blocks today in a first round stops blocking; no gate, setting, flag or environment variable changes: In scope — The first open round keeps its whole-change hunt text and counts every finding
 
 ## Repository context
@@ -58,6 +62,10 @@ Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 pa
 - [ ] Logic: A cut delta diff needs the line that says each cut file was read before a clean verdict counts → `tests/test_challenge_delta_round.py::test_a_cut_delta_diff_needs_the_cut_read_line`
 - [ ] Logic: The first open round keeps its whole-change hunt text and counts every finding → `tests/test_challenge_rules.py::test_the_reviewer_sorts_each_point_and_leaves_out_the_remote_and_the_unneeded` and `tests/test_challenge_rules.py::test_the_reviewer_reads_the_whole_change_and_reports_one_mistake_in_several_places_once` pass unchanged.
 - [ ] Logic: The #1093 focus tests pass → `tests/test_challenge_closing_scope.py::test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round` and `tests/test_challenge_closing_scope.py::test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files` pass unchanged.
+- [ ] Logic: A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
+- [ ] Logic: A round with a must fix and a worth fixing point has findings, and only the must fix places need an answer → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings`
+- [ ] Logic: A delta round and a join closing round whose open points are all worth fixing are clean → `tests/test_challenge_worth_fixing.py::test_a_delta_round_whose_new_point_is_worth_fixing_is_clean` and `tests/test_challenge_worth_fixing.py::test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean`
+- [ ] Logic: The fix rules and the challenge reference say that only a must fix point blocks → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery` and `tests/test_skill_links.py`
 - [ ] Logic: The challenge reference states the delta round rule → `tests/test_agent_doc_cases.py` and `tests/test_skill_links.py` pass with the `closing-round-scope` case changed to the delta rule.
 
 ## Baseline + execution
@@ -69,6 +77,7 @@ Execution: one builder in its own worktree: this plan first, then each red test 
 ## Risks + recovery
 
 A later round no longer counts a fault in code that the delta did not change and does not make reachable. On 19 Dec, later open reads found 13 such faults on record; 11 were in a design that was dropped. The first open round still reads the whole change.
+A real fault that the reviewer marks `worth fixing` no longer blocks a merge. The owner ordered this on 19 Dec 2026.
 A delta round reads more than a closing round did, so it can find more new faults in a fix; each one is real work that the fix caused. Recovery: revert the commits.
 
 ## ux_reference
