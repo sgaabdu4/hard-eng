@@ -84,11 +84,16 @@ def test_independent_plan_problems_join_in_one_refusal(
     plan = root / "features/ui-a/PLAN.md"
     plan.write_text(plan.read_text().replace("Existing — /", "Existing — `/"))
     with_ux(root, "ui-b", missing_pair("lost-", "nope-"))
-    commit(root, "a syntax problem, an unchanged plan and a web plan")
+    other = root / "features/ui-d/PLAN.md"
+    other.parent.mkdir()
+    other.write_text((root / "features/ui-c/PLAN.md").read_text())
+    with_ux(root, "ui-d", missing_pair("gone-", "none-"))
+    commit(root, "a syntax problem, two unchanged plans and a web plan")
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
-    assert problem is not None
+    assert problem is not None and problem.startswith("3 problems with the plans:")
     assert "features/ui-a/PLAN.md: the plan's Surface line has an unclosed" in problem
     assert "features/ui-b/PLAN.md" in problem
+    assert "features/ui-d/PLAN.md" in problem
     assert "Route group /c/[id]" in problem
 
 
