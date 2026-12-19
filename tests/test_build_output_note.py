@@ -226,21 +226,16 @@ def test_a_build_stopped_at_its_time_limit_prints_no_note(
     assert CONDITION not in capsys.readouterr().out
 
 
-def test_a_stopped_check_prints_no_note(tmp_path: Path) -> None:
+def test_a_stopped_check_prints_no_note() -> None:
     from build_output_note import build_output_note
 
-    directory = package(tmp_path, "web", ".next")
     build: Gate = {"name": "build", "role": "build", "command": ["bun", "run", "build"]}
     group: Group = {"path": "web", "language": "javascript", "checks": [build]}
-    before = [(".next", NOW)]
-    assert build_output_note(
-        before, directory, (group, build), "web/stop-test", [group]
-    )
+    before = [(".next", NOW, False)]
+    assert build_output_note(before, (group, build), "web/stop-test", [group])
     process_group.STOPPED.set()
     try:
-        note = build_output_note(
-            before, directory, (group, build), "web/stop-test", None
-        )
+        note = build_output_note(before, (group, build), "web/stop-test", None)
     finally:
         process_group.STOPPED.clear()
     assert note == ""
@@ -252,7 +247,7 @@ def test_the_note_changes_no_result_and_no_other_output(
     directory = package(tmp_path, "web")
     plain_result = run_build(runner, "web")
     plain = capsys.readouterr().out
-    (directory / ".next").mkdir()
+    (directory / ".next/server").mkdir(parents=True)
     noted_result = run_build(runner, "web")
     noted = capsys.readouterr().out
     assert plain_result is noted_result is True
