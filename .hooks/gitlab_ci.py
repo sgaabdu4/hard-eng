@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from forge import is_gitlab_ci
+from forge import is_gitlab_ci, require_ci_checkout
 from gate_config import GateConfig
 
 GITLAB_CI_FILE = ".gitlab-ci.yml"
@@ -875,60 +875,6 @@ def gitlab_ci_check_gap(root: Path, sharded: bool = False) -> str | None:
         GITLAB_CI_FILE, path.read_text(), require_sharded=sharded
     )
     return hits[0] if hits else None
-
-
-def ci_job_repository(root: Path, workspace_var: str, repo_var: str) -> bool:
-    """Whether root belongs to the CI job's checked-out project."""
-    workspace = os.environ.get(workspace_var, "")
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if not workspace or not top:
-        return False
-    top_path, base = Path(top).resolve(), Path(workspace).resolve()
-    if top_path == base:
-        return True
-    name = os.environ.get(repo_var, "").lower()
-    origin = (
-        subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        .stdout.strip()
-        .lower()
-    )
-    return bool(
-        name
-        and base in top_path.parents
-        and origin.removesuffix(".git").endswith(("/" + name, ":" + name))
-    )
-
-
-def require_ci_checkout(
-    root: Path, sha_var: str, workspace_var: str, repo_var: str, fix_hint: str
-) -> None:
-    sha = os.environ.get(sha_var, "")
-    if not sha or not ci_job_repository(root, workspace_var, repo_var):
-        return
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if head != sha:
-        raise ValueError(
-            f"The checkout is at {head or 'no commit'}, not at {sha_var} {sha}, "
-            f"so the check would judge another tree; {fix_hint}"
-        )
 
 
 def resolve_push_base(

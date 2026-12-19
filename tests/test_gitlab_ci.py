@@ -402,7 +402,7 @@ def test_gitlab_ci_runtime_base_and_checkout_checks(
     monkeypatch.setenv("CI_PIPELINE_SOURCE", "merge_request_event")
 
     assert (
-        gitlab_ci.ci_job_repository(repo, "CI_PROJECT_DIR", "CI_PROJECT_PATH") is True
+        forge.ci_job_repository(repo, "CI_PROJECT_DIR", "CI_PROJECT_PATH") is True
     )
     ci_setup.require_ci_base(first, repo)
     with pytest.raises(ValueError, match="GitLab push/MR checks require --base"):
