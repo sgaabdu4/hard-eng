@@ -11,6 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, wait
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import gate_memory
 import gate_schedule
@@ -255,6 +256,58 @@ def test_resident_size_sums_every_process_of_a_session_even_with_brackets_in_a_n
         200: 7 * page,
     }
     assert gate_memory.resident_by_session(tmp_path / "gone", frozenset({100})) == {}
+
+
+def test_one_scan_reads_each_wanted_process_stat_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc = fake_proc(
+        tmp_path,
+        [
+            (100, 100, 10, "wanted"),
+            (201, 200, 5, "a"),
+            (202, 200, 20, "b"),
+            (203, 200, 7, "c"),
+        ],
+    )
+    monkeypatch.setattr(gate_memory, "PROC", proc)
+    sessions = {100: 100, 201: 200, 202: 200, 203: 200}
+    monkeypatch.setattr(gate_memory.os, "getsid", sessions.__getitem__)
+    with mock.patch.object(
+        Path, "read_text", autospec=True, side_effect=Path.read_text
+    ) as read:
+        assert gate_memory.resident_by_session(proc, frozenset({100})) == {
+            100: 10 * gate_memory.PAGE_BYTES
+        }
+    read.assert_called_once_with(proc / "100/stat", errors="replace")
+
+
+@pytest.mark.parametrize(
+    ("error", "wanted_alive"), [(ProcessLookupError, False), (PermissionError, True)]
+)
+def test_session_lookup_errors_keep_the_old_stat_fallback_when_possible(
+    error: type[OSError],
+    wanted_alive: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proc = fake_proc(tmp_path, [(100, 100, 10, "wanted")])
+    monkeypatch.setattr(gate_memory, "PROC", proc)
+
+    def getsid(_pid: int) -> int:
+        raise error
+
+    monkeypatch.setattr(gate_memory.os, "getsid", getsid)
+    with mock.patch.object(
+        Path, "read_text", autospec=True, side_effect=Path.read_text
+    ) as read:
+        sizes = gate_memory.resident_by_session(proc, frozenset({100}))
+    if wanted_alive:
+        assert sizes == {100: 10 * gate_memory.PAGE_BYTES}
+        read.assert_called_once_with(proc / "100/stat", errors="replace")
+    else:
+        assert sizes == {}
+        read.assert_not_called()
 
 
 def test_the_sampler_keeps_the_largest_sum_of_a_gate_and_stops_when_nothing_is_watched(
