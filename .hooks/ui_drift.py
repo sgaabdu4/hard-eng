@@ -162,7 +162,7 @@ def library_problem(
     """A visible change to a shared library file `hit` shows on many screens: the Surface of the visual plan names 2 or more routes, and each has a capture. `routes` is None when no visual plan judges the change; a route in `named` is left out, as another line of the same refusal names it."""
     if routes is None or hit is None:
         return None
-    from ui_proof import on_route, problem_text
+    from ui_proof import Problem, on_route, problem_text
 
     if len(routes) < 2:
         return (
@@ -172,7 +172,7 @@ def library_problem(
     return problem_text(
         "the shared UI library rule",
         [
-            (
+            Problem(
                 route,
                 f"{hit} is in the shared UI library, but no capture shows the route {route}; capture every route that the plan's Surface names",
             )

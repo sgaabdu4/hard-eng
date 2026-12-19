@@ -29,6 +29,7 @@ from ui_proof import (
     ROUTE_PARAM,
     UNCHANGED_LINE,
     NewFindings,
+    Problem,
     guideline_problem,
     is_native,
     problem_text,
@@ -52,7 +53,7 @@ class RouteGroup:
 
 @dataclass(frozen=True)
 class UiEvidence:
-    """The route groups of a web change, then the drift and look problems, judged only once every group has a clean capture."""
+    """The route groups of a web change and the drift problems of the current captures, then the look problem, judged only once every group has a clean capture."""
 
     head: str
     groups: tuple[RouteGroup, ...]
@@ -339,7 +340,9 @@ def ui_evidence(
     unchanged, unread_problems = _unchanged_plans(active)
     plan_routes, syntax_problems = _plan_routes(active, visible)
     if plan_problems := [*unread_problems, *syntax_problems]:
-        return problem_text("the plans", [("", problem) for problem in plan_problems])
+        return problem_text(
+            "the plans", [Problem("", problem) for problem in plan_problems]
+        )
     if unchanged:
         if problem := _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns

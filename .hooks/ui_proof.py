@@ -4,12 +4,13 @@ import fnmatch
 import hashlib
 import re
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 from flutter_screens import dart_import_visible, guideline_problem, resolve_dart_pending
 from gate_config import JsonValue
@@ -313,27 +314,36 @@ def _stem(record: Mapping[str, object]) -> str:
     return name[1] if name else str(record["image"])
 
 
-Problems = list[tuple[str, str]]
+class Problem(NamedTuple):
+    label: str
+    sentence: str
+    step: str = ""
 
 
-def problem_text(heading: str, problems: Sequence[tuple[str, str]]) -> str | None:
-    """The one text for problems of (label, sentence): the sentence alone for one problem, else a count line and a line for each, identical lines once."""
+Problems = list[Problem]
+
+
+def _whole(problem: Problem) -> str:
+    return f"{problem.sentence}; {problem.step}" if problem.step else problem.sentence
+
+
+def problem_text(heading: str, problems: Sequence[Problem]) -> str | None:
+    """The one text for problems: the old sentence alone for one problem, else a count line and a line for each, identical lines once; a step that two or more lines share is printed once, after them."""
     unique = list(dict.fromkeys(problems))
     if len(unique) < 2:
-        return unique[0][1] if unique else None
-    return "\n".join(
-        [
-            f"{len(unique)} problems with {heading}:",
-            *(
-                f"- {label}: {sentence}" if label else f"- {sentence}"
-                for label, sentence in unique
-            ),
-        ]
-    )
+        return _whole(unique[0]) if unique else None
+    counts = Counter(problem.step for problem in unique if problem.step)
+    shared = [step for step, count in counts.items() if count > 1]
+    lines = []
+    for problem in unique:
+        text = problem.sentence if problem.step in shared else _whole(problem)
+        lines.append(f"- {problem.label}: {text}" if problem.label else f"- {text}")
+    lines += [f"- step for the lines above that name none: {step}" for step in shared]
+    return "\n".join([f"{len(unique)} problems with {heading}:", *lines])
 
 
 def set_problems(stem: str, problems: Problems) -> Problems:
-    return [(f"`{stem}` {label}", sentence) for label, sentence in problems]
+    return [problem._replace(label=f"`{stem}` {problem.label}") for problem in problems]
 
 
 def capture_set_problem(
@@ -360,7 +370,7 @@ def capture_set_problem(
         entry = by_image.get(f"{stem}-{width}.png")
         if entry is None:
             problems.append(
-                (
+                Problem(
                     label,
                     f"the After capture {stem} has no measured record at {width} px; capture it at every width",
                 )
@@ -373,14 +383,14 @@ def capture_set_problem(
         seen = True
         if off:
             problems.append(
-                (
+                Problem(
                     label,
                     f"the After capture {peer['image']} is of the page {peer.get('route') or 'unknown'}, but the plan's Surface names {', '.join(routes)}; capture the changed screen",
                 )
             )
         if not capture_current(root, peer, head, allow_dirty=allow_dirty):
             problems.append(
-                (
+                Problem(
                     label,
                     f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again"
                     + not_current_reason(root, peer, head),
@@ -388,16 +398,17 @@ def capture_set_problem(
             )
         if allow_dirty and min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
             problems.append(
-                (
+                Problem(
                     label,
                     f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
                 )
             )
         if peer.get("findings") and (step := new_findings(peer)):
             problems.append(
-                (
+                Problem(
                     label,
-                    f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); {step}",
+                    f"the measured capture {peer['image']} has findings ({finding_rules(peer)})",
+                    step,
                 )
             )
         hashes.add(str(peer["sha256"]))
