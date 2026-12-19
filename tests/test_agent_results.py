@@ -26,6 +26,19 @@ LONG = [f"Rule {n}: " + "a reader must see this whole rule line " * 3 for n in r
 SKILL = ".agents/skills/he/SKILL.md"
 
 
+def test_agent_checks_help_without_pythonpath(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "tests/agent_checks.py", "--help"],
+        cwd=SOURCE,
+        env={"HOME": str(tmp_path), "PATH": os.defpath},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--judge" in result.stdout
+
+
 def returned(name: str, text: str) -> list[Action]:
     return [Action("command", f"cat {name}", True, text[-2000:], text)]
 
