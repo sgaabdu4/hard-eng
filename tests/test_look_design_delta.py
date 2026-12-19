@@ -187,6 +187,29 @@ def test_deleting_lines_from_repeated_guidance_adds_no_line() -> None:
     assert design_delta([("DESIGN.md", old)], [("DESIGN.md", new)]).lines == ()
 
 
+def test_a_clean_read_at_the_branch_point_does_not_hide_a_quoted_fail(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_ends import branch_off
+
+    designed(project)
+    branch_off(project)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    git(project, "checkout", "-q", "-b", "feature")
+    (project / "feature.txt").write_text("feature\n")
+    commit(project, "feature")
+    edit(project, "DESIGN.md", LABELS, "")
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    edit(project, "DESIGN.md", f"{OLD}\n", f"{OLD}\n{LABELS}")
+    fail = 'image-1.png: icon [judgement] breaks "All icons have labels."'
+    record, prompt = next_round(tmp_path, project, images, {"Design system": fail})
+    assert DELTA_NOTE in prompt and "DESIGN.md: All icons have labels." in prompt
+    assert record["outcome"] == "findings"
+    assert fail in fail_line(record, "Design system")
+
+
 def test_a_quoted_new_item_is_told_to_count_and_need_a_fix(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
