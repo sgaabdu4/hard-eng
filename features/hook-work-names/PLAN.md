@@ -46,6 +46,8 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 - [x] Logic: File-open paths remain visible when imports disagree, a pre-push fails or counted or timed runs end differently. → `tests/test_hook_work_outcomes.py::test_two_copies_of_the_base_that_disagree_give_no_verdict`, `tests/test_hook_work_outcomes.py::test_refused_pre_push_still_names_control_opens` and `tests/test_hook_work_outcomes.py::test_unlike_endings_still_name_head_opens`.
 - [x] Logic: When the base copies disagree, the report also names extra head opens above both copies. → `tests/test_hook_work_outcomes.py::test_head_and_control_opens_both_print_when_base_copies_disagree`.
 - [x] Logic: Random suffixes on temporary report folders do not create differences. A tracked folder without a random suffix keeps its name. → `tests/test_hook_work_names.py::test_generated_report_folders_leave_only_the_extra_tracked_open`.
+- [ ] Regression: The three files in each temporary Dart parser folder compare equal across sides. Only the extra head open appears. → `tests/test_hook_work_names.py::test_temporary_dart_parser_files_leave_only_the_extra_open` on `hook_work.py`.
+- [ ] Regression: The tracked workflow and coverage plans keep separate paths and counts even when their names end in eight letters. → `tests/test_hook_work_names.py::test_tracked_plan_folders_keep_separate_open_counts` on `hook_work.py`.
 
 ## Baseline + execution
 
