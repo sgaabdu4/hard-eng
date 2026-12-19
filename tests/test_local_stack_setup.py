@@ -234,7 +234,7 @@ def test_setup_writes_a_supabase_start_script_that_the_check_accepts(
     assert f"bun x supabase@{TOOL_VERSIONS['supabase']}" in script
     assert "APP_ENVIRONMENT_FILE=environments/local.json exec bun run dev" in script
     assert 'export SUPABASE_PROJECT_ID="$LOCAL_STACK_NAME"' in script
-    assert changes[".gitignore"].splitlines()[-1] == ".local-stack/"
+    assert changes[".gitignore"].splitlines()[-2:] == [".local-stack/", "test-results/"]
     _write(tmp_path, "scripts/local-stack.sh", script)
     assert _named_by_the_check(tmp_path) == []
     _write(tmp_path, "scripts/local-stack.sh", "#!/bin/sh\nexit 0\n")
@@ -277,9 +277,10 @@ def test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file(
         "exec flutter test integration_test --file-reporter=json:test-results/e2e.json -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json"
         in script
     )
-    assert changes[".gitignore"].splitlines()[-2:] == [
+    assert changes[".gitignore"].splitlines()[-3:] == [
         ".local-stack/",
         ".local-stack.appwrite.json",
+        "test-results/",
     ]
     _write(tmp_path, "scripts/local-stack.sh", script)
     assert _named_by_the_check(tmp_path) == []
@@ -504,8 +505,7 @@ def test_nested_and_flutter_drive_suites_get_their_own_lines(tmp_path: Path) -> 
     _git(tmp_path, "add", "-A")
     assert local_stack_setup.e2e_line(tmp_path) == (
         (
-            "mkdir -p test-results\n  flutter drive --driver=test_driver/smoke_test.dart "
-            "--target=test_driver/smoke.dart --screenshot=test-results "
+            "flutter drive --driver=test_driver/smoke_test.dart --target=test_driver/smoke.dart "
             "-d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json\n  exit 0"
         ),
         "",
@@ -791,7 +791,8 @@ def test_the_write_command_adds_the_job_to_a_managed_gitlab_file(
     said = capsys.readouterr().out
     assert "Local stack: wrote .gitlab-ci.yml." in said
     assert "only the GitHub workflow" not in said
-    assert env_config.env_config_findings(tmp_path) == []
+    (conflict,) = env_config.env_config_findings(tmp_path)
+    assert "is the GitLab job that Hard Eng writes" in conflict
     gates = json.loads((tmp_path / "hard-eng.gates.json").read_text())
     assert gates["shipping"]["checks"] == ["hard-eng", "local-stack"]
     _write(tmp_path, ".gitlab-ci.yml", "build:\n  script: [echo ok]\n")

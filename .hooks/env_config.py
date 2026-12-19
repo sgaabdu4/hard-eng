@@ -623,6 +623,7 @@ class _EnvScanState(NamedTuple):
     dotenv_state: tuple[list[str], list[str]]
     stack_hits: list[str]
     source: SourceScan
+    stack: bool = False
 
 
 def _empty_env_state(
@@ -653,7 +654,6 @@ def _scan_env_state(
     texts: dict[str, str] | None,
     stack: bool,
     tracked: set[str] | None,
-    recording: bool = True,
 ) -> _EnvScanState:
     from env_config_dotenv import dotenv_scan_state, tracked_git_paths
     from env_config_scan import (
@@ -713,7 +713,7 @@ def _scan_env_state(
     if stack:
         from local_stack import local_stack_findings
 
-        stack_hits = local_stack_findings(all_names, all_texts, recording)
+        stack_hits = local_stack_findings(all_names, all_texts)
         findings.extend(stack_hits)
     return _EnvScanState(
         findings,
@@ -725,6 +725,7 @@ def _scan_env_state(
         (dotenv_fixed, dotenv_candidates),
         stack_hits,
         SourceScan(source_facts, live_targets, source_hits, hardcoded),
+        stack,
     )
 
 
@@ -733,14 +734,13 @@ def _cached_env_state(
     names: list[str] | None = None,
     texts: dict[str, str] | None = None,
     tracked: set[str] | None = None,
-    recording: bool = True,
 ) -> _EnvScanState:
     from project_files import keep
 
     return keep(
         "references",
-        ("env_config_state", str(root), str(recording)),
-        lambda: _scan_env_state(root, names, texts, True, tracked, recording),
+        ("env_config_state", str(root)),
+        lambda: _scan_env_state(root, names, texts, True, tracked),
     )
 
 
@@ -809,10 +809,15 @@ def env_config_findings(
     tracked: set[str] | None = None,
     recording: bool = True,
 ) -> list[str]:
-    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files; `recording` False skips the read of the CI jobs' recording on failure."""
+    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files; `recording` False skips the read of the CI jobs' recording on failure, which stays out of the kept scan."""
     if not stack:
         return _scan_env_state(root, names, texts, False, tracked)[0]
-    return _cached_env_state(root, names, texts, tracked, recording)[0]
+    state = _cached_env_state(root, names, texts, tracked)
+    if not (recording and state.stack):
+        return state.live
+    from local_stack import recording_hits
+
+    return [*state.live, *recording_hits(state.all_names, state.all_texts)]
 
 
 def _is_config_path(name: str) -> bool:

@@ -57,16 +57,23 @@ WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
 RECORDING_FIX = {
     "github": (
         f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add a step after the E2E step with "
-        f"`if: failure()`, `uses: actions/upload-artifact` and `with: path: {OUTPUT}` (the suite's output folder)"
+        "`if: failure()`, `uses: actions/upload-artifact` and `with: path: {folder}` (the suite's output folder)"
     ),
-    "gitlab": (
-        f"run `{WRITE_RUN}` for a .gitlab-ci.yml that Hard Eng manages, or give the job "
-        f"`artifacts:` with `when: on_failure` and `paths: [{OUTPUT}]` (the suite's output folder)"
-    ),
+    "gitlab": "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)",
 }
+ONE_PLAYWRIGHT_RUN = re.compile(
+    r"(?:(?:bunx|npx|bun x)\s+)?playwright\s+test(?:\s+[^\s;&|<>()`$\\]+)*\s*"
+)
+TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
+WORKSPACE_PATHS = frozenset({"", ".", "${{ github.workspace }}"})
 SECRET_FIX = (
     "a job that reads a secret may not upload browser output (CI secret upload rule), so move "
     "the steps that read it to a job that uploads nothing, then keep the recording of this job"
+)
+TOKEN_CONFLICT = (
+    "a GitHub token stored as a GitLab variable reaches every job, so this job may not keep "
+    "browser output (CI secret upload rule) and keeps no recording; the owner of the job decides "
+    "how a failed run keeps its recording with no stored token in the job (#1536)"
 )
 
 
@@ -328,22 +335,51 @@ def runs_local_e2e(names: list[str], texts: dict[str, str], line: str = CI_RUN) 
     )
 
 
-def _upload_problem(paths: list[str]) -> str | None:
-    from ci_secret_upload import browser_output
+def output_folder(suite: Suite | None) -> str:
+    """The folder that the generated E2E command writes its recording to, from the repository root."""
+    return f"{suite.package}/{OUTPUT}" if suite and suite.package else OUTPUT
 
+
+def _plain(path: str) -> str:
+    path = path.strip().strip("'\"").removeprefix("./")
+    for end in ("/**", "/*", "/"):
+        path = path.removesuffix(end)
+    return path
+
+
+def _path_problem(path: str, folder: str) -> str | None:
+    lines = [
+        line.strip() for line in path.splitlines() if line.strip() not in {"", "|"}
+    ]
+    kept = [_plain(line) for line in lines if not line.startswith("!")]
+    dropped = [line[1:].strip() for line in lines if line.startswith("!")]
+    shown = " ".join(path.split())
+    if any("$" in line for line in [*kept, *dropped]):
+        return f"uploads `{shown}` when it fails, which the check cannot read as literal folders"
+    if not any(
+        line in WORKSPACE_PATHS or line == folder or folder.startswith(f"{line}/")
+        for line in kept
+    ):
+        return f"uploads `{shown}` when it fails, which does not hold the suite's output folder `{folder}`"
+    for line in dropped:
+        plain = _plain(line)
+        if (
+            plain == folder
+            or folder.startswith(f"{plain}/")
+            or plain.startswith(f"{folder}/")
+        ):
+            return f"excludes `{line}`, which removes the recording in `{folder}`"
+    return None
+
+
+def _upload_problem(paths: list[str], folder: str) -> str | None:
     if not paths:
         return f"runs `{CI_RUN}` but keeps no recording when it fails"
-    for path in paths:
-        first = browser_output(path)
-        if first is not None and "$" not in first:
-            return None
-    shown = " ".join(paths[0].split())
-    if any("$" in path for path in paths):
-        return f"uploads `{shown}` when it fails, which the check cannot read as a literal folder"
-    return f"uploads `{shown}` when it fails, which holds no E2E output folder such as `{OUTPUT}`"
+    problems = [_path_problem(path, folder) for path in paths]
+    return None if None in problems else problems[0]
 
 
-def _github_recording(name: str, text: str) -> list[str]:
+def _github_recording(name: str, text: str, folder: str) -> list[str]:
     from ci_cache import step_line, workflow_parts
     from ci_secret_upload import github_secret_names, uploads_on_failure
 
@@ -379,14 +415,15 @@ def _github_recording(name: str, text: str) -> list[str]:
             and "upload-artifact" in str(step.get("uses", ""))
             and uploads_on_failure(str(step.get("if", "")))
         ]
-        if problem := _upload_problem(paths):
-            hits.append(f"{where} {problem}; {RECORDING_FIX['github']}")
+        if problem := _upload_problem(paths, folder):
+            fix = RECORDING_FIX["github"].format(folder=folder)
+            hits.append(f"{where} {problem}; {fix}")
     return hits
 
 
-def _gitlab_recording(name: str, text: str) -> list[str]:
+def _gitlab_recording(name: str, text: str, folder: str) -> list[str]:
     from ci_secret_upload import effective, gitlab_default, gitlab_job_reads, key_line
-    from gitlab_ci import gitlab_pipeline, gitlab_script
+    from gitlab_ci import GITLAB_MANAGED_MARKER, gitlab_pipeline, gitlab_script
 
     pipeline = gitlab_pipeline(text)
     if pipeline is None:
@@ -405,41 +442,83 @@ def _gitlab_recording(name: str, text: str) -> list[str]:
         where = f"{name}:{key_line(text, job_name)} job {job_name}"
         if reads := gitlab_job_reads(data, job, default):
             shown = ", ".join(f"${read}" for read in reads)
-            hits.append(f"{where} runs `{CI_RUN}` and reads {shown}; {SECRET_FIX}")
+            if text.startswith(GITLAB_MANAGED_MARKER):
+                hits.append(
+                    f"{where} is the GitLab job that Hard Eng writes and reads {shown}; {TOKEN_CONFLICT}"
+                )
+            else:
+                hits.append(f"{where} runs `{CI_RUN}` and reads {shown}; {SECRET_FIX}")
             continue
-        artifacts = effective(job, default, "artifacts")
-        kept = isinstance(artifacts, dict) and str(artifacts.get("when")) in {
-            "on_failure",
-            "always",
-        }
-        paths = (
-            [gitlab_script(artifacts.get("paths"))]
-            if kept and isinstance(artifacts, dict)
-            else []
-        )
-        if problem := _upload_problem(paths):
-            hits.append(f"{where} {problem}; {RECORDING_FIX['gitlab']}")
+        if problem := _upload_problem(
+            _gitlab_paths(effective(job, default, "artifacts")), folder
+        ):
+            fix = RECORDING_FIX["gitlab"].format(folder=folder)
+            hits.append(f"{where} {problem}; {fix}")
     return hits
 
 
+def _gitlab_paths(artifacts: object) -> list[str]:
+    from gitlab_ci import gitlab_script
+
+    if not isinstance(artifacts, dict) or str(artifacts.get("when")) not in {
+        "on_failure",
+        "always",
+    }:
+        return []
+    dropped = gitlab_script(artifacts.get("exclude")).splitlines()
+    return [
+        "\n".join(
+            [gitlab_script(artifacts.get("paths")), *(f"!{line}" for line in dropped)]
+        )
+    ]
+
+
+def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
+    where = f"{suite.package}/package.json" if suite.package else "package.json"
+    try:
+        manifest = json.loads(texts.get(where, ""))
+    except ValueError:
+        return []
+    groups = [manifest.get(group) for group in ("dependencies", "devDependencies")]
+    if not any(
+        isinstance(group, dict) and "@playwright/test" in group for group in groups
+    ):
+        return []
+    name = suite.command.split()[-1]
+    if not ONE_PLAYWRIGHT_RUN.fullmatch(str(manifest.get("scripts", {}).get(name, ""))):
+        why = (
+            f"{where}:1 script `{name}` is not one `playwright test` command, so `{CI_RUN}` "
+            f"cannot add `{TRACE_FLAGS.strip()}` and a failed run keeps no trace; make `{name}` "
+            "run `playwright test` with no other command"
+        )
+        return [why]
+    if f"{suite.command}{TRACE_FLAGS}" in code_lines(texts.get(SCRIPT, "")):
+        return []
+    why = (
+        f"{SCRIPT}:1 runs `{suite.command}` without `{TRACE_FLAGS.strip()}`, so a failed run "
+        f"keeps no trace; run `{suite.command}{TRACE_FLAGS}` in its `e2e` mode"
+    )
+    return [why]
+
+
 def recording_findings(names: list[str], texts: dict[str, str]) -> list[str]:
-    """#1536: each CI job that runs the local stack's E2E mode keeps a readable recording when it fails, and reads no secret."""
-    findings: list[str] = []
+    """#1536: each CI job that runs the local stack's E2E mode keeps a readable recording of the suite's output folder when it fails, reads no secret, and a Playwright suite runs with the trace flags."""
+    suite, _ = e2e_suite(names, texts)
+    folder = output_folder(suite)
+    findings = _trace_findings(texts, suite) if suite and suite.kind == "bun" else []
     for name in names:
         text = texts.get(name, "")
         if not ci_file(name) or CI_RUN not in code_lines(text):
             continue
         gitlab = name == ".gitlab-ci.yml" or name.startswith(".gitlab/")
         findings.extend(
-            (_gitlab_recording if gitlab else _github_recording)(name, text)
+            (_gitlab_recording if gitlab else _github_recording)(name, text, folder)
         )
     return findings
 
 
-def local_stack_findings(
-    names: list[str], texts: dict[str, str], recording: bool = True
-) -> list[str]:
-    """Findings for a project whose environments are active; empty when it tracks no backend config. `recording` reads the CI jobs' recording on failure."""
+def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
+    """Findings for a project whose environments are active; empty when it tracks no backend config."""
     backends = project_backends(names)
     if not backends:
         return []
@@ -466,11 +545,15 @@ def local_stack_findings(
         findings.append(
             f"no CI job runs `{CI_RUN}`; it starts the local stack and runs the E2E suite against {LOCAL_FILE}"
         )
-        return findings
-    if not runs_local_e2e(names, texts, CI_STOP):
+    elif not runs_local_e2e(names, texts, CI_STOP):
         findings.append(
             f"no CI step runs `{CI_STOP}` after the E2E run; run it in an `if: always()` step so the job removes its stack"
         )
-    if recording:
-        findings.extend(recording_findings(names, texts))
     return findings
+
+
+def recording_hits(names: list[str], texts: dict[str, str]) -> list[str]:
+    """The recording findings of a project with a backend whose CI runs the local stack's E2E mode."""
+    if not project_backends(names) or not runs_local_e2e(names, texts):
+        return []
+    return recording_findings(names, texts)

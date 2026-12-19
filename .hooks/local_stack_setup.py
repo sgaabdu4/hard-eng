@@ -15,10 +15,13 @@ from local_stack import (
     E2E_STEP,
     EXACT,
     JOB,
+    ONE_PLAYWRIGHT_RUN,
     OUTPUT,
+    TRACE_FLAGS,
     Suite,
     code_lines,
     e2e_suite,
+    output_folder,
     project_backends,
     runs_local_e2e,
 )
@@ -101,7 +104,6 @@ def local_stack_job(root: Path, template: str) -> str | None:
     from ci_jobs import LINUX_HEADER
     from ci_mise_cache import strip_local_stack_caches
     from ci_setup import BOOTSTRAP_TOOLS
-    from shards import UPLOAD
     from shipping import load_policy
 
     tools = TOOL_STEPS.search(template)
@@ -117,14 +119,8 @@ def local_stack_job(root: Path, template: str) -> str | None:
         + CHANGED
         + cache
         + RUN_E2E % (" ".join([*BOOTSTRAP_TOOLS, *_flutter(suite)]), CI_RUN)
-        + KEEP % (UPLOAD, output_folder(suite))
         + STOP
     )
-
-
-def output_folder(suite: Suite | None) -> str:
-    """The folder that the E2E command writes its recording to, from the repository root."""
-    return f"{suite.package}/{OUTPUT}" if suite and suite.package else OUTPUT
 
 
 def _minutes(ci_seconds: float | None) -> int:
@@ -146,7 +142,7 @@ def gitlab_local_stack_job(
 ) -> str:
     """The job for a managed .gitlab-ci.yml, which setup renders again on each run; empty when the project needs none."""
     from ci_setup import workflow_tools
-    from gitlab_ci import GITLAB_CI_FILE, TOKEN_NAMES, mise_lines
+    from gitlab_ci import GITLAB_CI_FILE, mise_lines
     from tool_setup import TOOL_VERSIONS
 
     wanted, suite = False, None
@@ -159,7 +155,7 @@ def gitlab_local_stack_job(
     if not any(tool.startswith("bun@") for tool in tools):
         tools.append(f"bun@{TOOL_VERSIONS['bun']}")
     tools += _flutter(suite)
-    setup = mise_lines(reads=False)
+    setup = mise_lines()
     run = [
         *setup,
         'proven=$(python3 .hooks/hard-eng.py impact --base "$BASE_SHA" | sed -n "s/^proven=//p")',
@@ -168,8 +164,7 @@ def gitlab_local_stack_job(
         'if [ "$run" != true ]; then echo "No backend, environment or app file changed."; exit 0; fi',
         f"touch {STARTED}",
         'read -r -a tools <<< "$LOCAL_STACK_TOOLS"',
-        'mise --no-config install "${tools[@]}"',
-        f"unset {TOKEN_NAMES}",
+        'mise --no-config install "${tools[@]}" &&',
         f'mise --no-config exec "${{tools[@]}}" -- {CI_RUN}',
     ]
     stop = [
@@ -187,7 +182,6 @@ def gitlab_local_stack_job(
         + "".join(f"      {line}\n" for line in run)
         + "  after_script:\n    - |\n"
         + "".join(f"      {line}\n" for line in stop)
-        + f"  artifacts:\n    when: on_failure\n    paths:\n      - {output_folder(suite)}\n"
     )
 
 
@@ -228,7 +222,7 @@ def add_local_stack_job(
         end = after.start() if after else len(content)
         tail = "\n" + content[end:] if after else ""
         content = content[:end].rstrip("\n") + "\n\n" + job + tail
-    elif KEEP_NAME not in content and STOP_NAME in content:
+    if KEEP_NAME not in content and STOP_NAME in content and _keeps(content):
         from shards import UPLOAD
 
         suite, _ = e2e_suite(*project_files(root))
@@ -236,6 +230,15 @@ def add_local_stack_job(
         content = content.replace(STOP_NAME, keep + STOP_NAME, 1)
     _require_job(config)
     return content
+
+
+def _keeps(content: str) -> bool:
+    """Whether the job may upload its recording: the CI secret upload rule refuses it beside a secret that the job or the workflow reads."""
+    from ci_cache import workflow_parts
+    from ci_secret_upload import github_secret_names
+
+    data, jobs = workflow_parts(content)
+    return not github_secret_names(data.get("env"), jobs.get(JOB))
 
 
 def _job_wanted(
@@ -400,8 +403,8 @@ APPWRITE_SCOPES = [
 HTTP_PORT = re.compile(r"(?m)^_APP_HTTP_PORT=\"?(\d+)\"?\s*$")
 FILE_VARIABLE = "APP_ENVIRONMENT_FILE=environments/local.json"
 IGNORED = {
-    "Supabase": (".local-stack/",),
-    "Appwrite": (".local-stack/", ".local-stack.appwrite.json"),
+    "Supabase": (".local-stack/", f"{OUTPUT}/"),
+    "Appwrite": (".local-stack/", ".local-stack.appwrite.json", f"{OUTPUT}/"),
 }
 
 
@@ -440,12 +443,6 @@ def _drive_pairs(names: list[str], package: str) -> list[tuple[str, str]]:
     )
 
 
-ONE_PLAYWRIGHT_RUN = re.compile(
-    r"(?:(?:bunx|npx|bun x)\s+)?playwright\s+test(?:\s+[^\s;&|<>()`$\\]+)*\s*"
-)
-TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
-
-
 def e2e_line(root: Path) -> tuple[str | None, str]:
     """The lines that run the E2E suite with local.json, or None and the reason none can be written."""
     import json
@@ -467,9 +464,9 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
                 "the flutter drive suite has no test_driver/<name>_test.dart and "
                 "test_driver/<name>.dart pair; move the tests to integration_test/"
             )
-        return enter + f"mkdir -p {OUTPUT}\n  " + "\n  ".join(
-            f"flutter drive --driver={driver} --target={target} --screenshot={OUTPUT} "
-            f"-d flutter-tester --dart-define={defined}"
+        return enter + "\n  ".join(
+            f"flutter drive --driver={driver} --target={target} -d flutter-tester "
+            f"--dart-define={defined}"
             for driver, target in pairs
         ) + "\n  exit 0", ""
     if suite.kind == "flutter":

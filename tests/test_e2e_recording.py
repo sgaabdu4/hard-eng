@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import re
+from collections.abc import Callable
 from pathlib import Path
 
 import env_config
@@ -79,7 +79,8 @@ def test_a_job_without_the_upload_gets_the_finding(
     assert len(found) == 1, found
     assert "job local-stack runs `sh scripts/local-stack.sh e2e`" in found[0]
     assert "keeps no recording when it fails" in found[0]
-    assert "python3 .hooks/hard-eng.py local-stack write" in found[0]
+    if kind == "github":
+        assert "python3 .hooks/hard-eng.py local-stack write" in found[0]
     assert "test-results" in found[0]
 
 
@@ -87,7 +88,7 @@ def test_a_job_without_the_upload_gets_the_finding(
     ("kind", "text"),
     [
         ("github", BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results")),
-        ("github", BARE_WORKFLOW + UPLOAD_STEP.format(path="web/test-results")),
+        ("github", BARE_WORKFLOW + UPLOAD_STEP.format(path="./test-results/")),
         (
             "gitlab",
             GITLAB
@@ -95,7 +96,7 @@ def test_a_job_without_the_upload_gets_the_finding(
         ),
         (
             "gitlab",
-            GITLAB + "  artifacts:\n    when: always\n    paths: [playwright-report]\n",
+            GITLAB + "  artifacts:\n    when: always\n    paths: [.]\n",
         ),
     ],
 )
@@ -122,7 +123,7 @@ def test_a_job_with_the_upload_on_failure_passes(
         (
             "github",
             BARE_WORKFLOW + UPLOAD_STEP.format(path="dist"),
-            "holds no E2E output folder",
+            "does not hold the suite's output folder",
         ),
         (
             "github",
@@ -223,51 +224,42 @@ def test_the_generated_github_job_uploads_its_recording_and_passes_both_checks(
     assert keep["uses"] == PIN.split(" #")[0]
     assert keep["with"]["path"] == "web/test-results"
     assert steps[run + 2]["run"] == local_stack.CI_STOP
-    texts = {name: workflow}
+    import local_stack_setup
+
+    texts = {
+        name: workflow,
+        "web/package.json": PLAYWRIGHT.format(script="playwright test"),
+        "scripts/local-stack.sh": str(local_stack_setup.e2e_line(tmp_path)[0]),
+    }
     assert local_stack.recording_findings(list(texts), texts) == []
     assert secret_upload_hits(name, workflow) == []
     assert workflow_blocking.workflow_hits(name, workflow) == []
 
 
-def test_the_generated_gitlab_job_keeps_its_recording_and_passes_both_checks(
+def test_the_generated_gitlab_job_keeps_no_browser_output_and_names_the_token_conflict(
     tmp_path: Path,
 ) -> None:
     import gitlab_ci
     import local_stack
     import yaml
-    from ci_secret_upload import gitlab_default, gitlab_job_reads
 
     config = _gitlab_project(tmp_path, "supabase/config.toml")
     _write(tmp_path, "package.json", PLAYWRIGHT.format(script="playwright test"))
     _git(tmp_path, "add", "-A")
     pipeline = _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
-    data = yaml.safe_load(pipeline)
-    job = data["local-stack"]
-    assert job.get("artifacts") == {"when": "on_failure", "paths": ["test-results"]}
-    assert gitlab_job_reads(data, job, gitlab_default(data)) == []
-    (script,) = job["script"]
-    assert not re.search(r"\$\{?(?:GH|GITHUB)_TOKEN", script)
-    lines = script.splitlines()
-    unset = next(i for i, line in enumerate(lines) if line.startswith("unset "))
-    run = next(i for i, line in enumerate(lines) if local_stack.CI_RUN in line)
-    install = next(
-        i for i, line in enumerate(lines) if "mise --no-config install" in line
-    )
-    assert install < unset < run
-    assert set(lines[unset].split()[1:]) >= {
-        "GITHUB_TOKEN",
-        "GH_TOKEN",
-        "MISE_GITHUB_TOKEN",
-        "GITHUB_API_TOKEN",
-    }
-    texts = {".gitlab-ci.yml": pipeline}
-    assert local_stack.recording_findings(list(texts), texts) == []
+    job = yaml.safe_load(pipeline)["local-stack"]
+    assert "artifacts" not in job
+    assert 'export GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"' in job["script"][0]
     assert secret_upload_hits(".gitlab-ci.yml", pipeline) == []
     assert gitlab_ci.gitlab_workflow_hits(".gitlab-ci.yml", pipeline) == []
+    texts = {".gitlab-ci.yml": pipeline}
+    (hit,) = local_stack.recording_findings(list(texts), texts)
+    assert "the GitLab job that Hard Eng writes" in hit
+    assert "$GITHUB_TOKEN" in hit
+    assert "reaches every job" in hit
 
 
 def test_the_printed_step_of_each_finding_works(tmp_path: Path) -> None:
-    import gitlab_ci
     import local_stack
     import local_stack_setup
     import workflow_blocking
@@ -293,26 +285,12 @@ def test_the_printed_step_of_each_finding_works(tmp_path: Path) -> None:
     assert local_stack.recording_findings([name], {name: fixed}) == []
     assert secret_upload_hits(name, fixed) == []
     assert workflow_blocking.workflow_hits(name, fixed) == []
-    gitlab = tmp_path / "gitlab"
-    gitlab.mkdir()
-    config = _gitlab_project(gitlab, "supabase/config.toml")
-    _write(gitlab, "package.json", PLAYWRIGHT.format(script="playwright test"))
-    _write(gitlab, "scripts/local-stack.sh", "#!/bin/sh\n")
-    _write(gitlab, "hard-eng.gates.json", json.dumps(config))
-    _git(gitlab, "add", "-A")
-    pipeline = _gitlab_setup(gitlab, config)[".gitlab-ci.yml"]
-    kept = "  artifacts:\n    when: on_failure\n    paths:\n      - test-results\n"
-    _write(gitlab, ".gitlab-ci.yml", pipeline.replace(kept, ""))
-    texts = {".gitlab-ci.yml": (gitlab / ".gitlab-ci.yml").read_text()}
-    (hit,) = local_stack.recording_findings(list(texts), texts)
-    assert f"run `{local_stack.WRITE_RUN}`" in hit
-    local_stack_setup.write_command(gitlab)
-    texts = {".gitlab-ci.yml": (gitlab / ".gitlab-ci.yml").read_text()}
-    assert local_stack.recording_findings(list(texts), texts) == []
-    assert secret_upload_hits(".gitlab-ci.yml", texts[".gitlab-ci.yml"]) == []
-    assert (
-        gitlab_ci.gitlab_workflow_hits(".gitlab-ci.yml", texts[".gitlab-ci.yml"]) == []
-    )
+    own_gitlab = {".gitlab-ci.yml": GITLAB}
+    (hit,) = local_stack.recording_findings(list(own_gitlab), own_gitlab)
+    assert "`artifacts:` with `when: on_failure` and `paths: [test-results]`" in hit
+    kept = {".gitlab-ci.yml": GITLAB + KEPT}
+    assert local_stack.recording_findings(list(kept), kept) == []
+    assert secret_upload_hits(".gitlab-ci.yml", kept[".gitlab-ci.yml"]) == []
     own = BARE_WORKFLOW.replace("name: Hard Eng", "name: E2E")
     (hit,) = local_stack.recording_findings([name], {name: own})
     assert (
@@ -349,3 +327,191 @@ def test_no_ci_file_changed_means_no_recording_work(
     assert len(calls) == 1
     whole_project.whole_kinds(root)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "why"),
+    [
+        (
+            "github",
+            BARE_WORKFLOW + UPLOAD_STEP.format(path="playwright-report"),
+            "does not hold the suite's output folder `test-results`",
+        ),
+        (
+            "github",
+            BARE_WORKFLOW
+            + UPLOAD_STEP.format(
+                path="|\n            test-results\n            !test-results/**/trace.zip"
+            ),
+            "excludes `test-results/**/trace.zip`",
+        ),
+        (
+            "gitlab",
+            GITLAB + KEPT + '    exclude: ["test-results/**"]\n',
+            "excludes `test-results/**`",
+        ),
+        ("gitlab", GITLAB + KEPT + "    exclude: [$SKIP]\n", "cannot read"),
+    ],
+)
+def test_the_upload_must_hold_the_suite_output_folder(
+    tmp_path: Path, kind: str, text: str, why: str
+) -> None:
+    root = (_github if kind == "github" else _gitlab)(tmp_path, text)
+    found = _recording(root)
+    assert len(found) == 1, found
+    assert why in found[0], found
+
+
+PLAYWRIGHT_ROOT = (
+    '{{"scripts": {{"dev": "vite", "test:e2e": "{script}"}}, '
+    '"devDependencies": {{"@playwright/test": "1.65.2"}}}}\n'
+)
+
+
+def test_a_playwright_suite_without_the_trace_flags_gets_a_finding(
+    tmp_path: Path,
+) -> None:
+    flags = "--trace=retain-on-failure --output=test-results"
+    root = _github(tmp_path, BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"))
+    _write(root, "package.json", PLAYWRIGHT_ROOT.format(script="playwright test"))
+    (hit,) = _trace(root)
+    assert hit.startswith("scripts/local-stack.sh:1 runs `bun run test:e2e` without")
+    assert f"run `bun run test:e2e {flags}`" in hit
+    script = SUPABASE_SCRIPT.replace(
+        "exec bun run test:e2e\n", f"exec bun run test:e2e {flags}\n"
+    )
+    _write(root, "scripts/local-stack.sh", script)
+    assert env_config.env_config_findings(root) == []
+    chained = "playwright test && echo done"
+    _write(root, "package.json", PLAYWRIGHT_ROOT.format(script=chained))
+    (hit,) = _trace(root)
+    assert hit.startswith(
+        "package.json:1 script `test:e2e` is not one `playwright test`"
+    )
+    _write(root, "package.json", PLAYWRIGHT_ROOT.format(script="playwright test"))
+    assert env_config.env_config_findings(root) == []
+
+
+def _trace(root: Path) -> list[str]:
+    return [hit for hit in env_config.env_config_findings(root) if "trace" in hit]
+
+
+@pytest.mark.parametrize(
+    ("kind", "bad", "fixed"),
+    [
+        (
+            "github",
+            BARE_WORKFLOW + UPLOAD_STEP.format(path="${{ env.OUT }}"),
+            BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"),
+        ),
+        (
+            "github",
+            BARE_WORKFLOW
+            + UPLOAD_STEP.format(
+                path="|\n            test-results\n            !test-results/**"
+            ),
+            BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"),
+        ),
+        (
+            "github",
+            BARE_WORKFLOW.replace(
+                "      - run: sh scripts/local-stack.sh e2e\n",
+                "      - run: ./deploy\n        env:\n          KEY: ${{ secrets.KEY }}\n"
+                "      - run: sh scripts/local-stack.sh e2e\n",
+            )
+            + UPLOAD_STEP.format(path="test-results"),
+            BARE_WORKFLOW
+            + UPLOAD_STEP.format(path="test-results")
+            + "  deploy:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: ./deploy\n        env:\n          KEY: ${{ secrets.KEY }}\n",
+        ),
+        (
+            "gitlab",
+            GITLAB + "  artifacts:\n    when: on_failure\n    paths: [$OUT]\n",
+            GITLAB + KEPT,
+        ),
+        (
+            "gitlab",
+            GITLAB.replace(
+                "    - sh scripts/local-stack.sh e2e\n",
+                '    - ./deploy --key "$KEY"\n    - sh scripts/local-stack.sh e2e\n',
+            )
+            + KEPT,
+            GITLAB + KEPT + 'deploy:\n  script:\n    - ./deploy --key "$KEY"\n',
+        ),
+    ],
+)
+def test_each_new_finding_prints_a_step_that_clears_it(
+    tmp_path: Path, kind: str, bad: str, fixed: str
+) -> None:
+    make = _github if kind == "github" else _gitlab
+    (hit,) = _recording(make(tmp_path / "bad", bad))
+    assert "; " in hit
+    assert env_config.env_config_findings(make(tmp_path / "fixed", fixed)) == []
+
+
+def test_the_update_adds_no_upload_beside_a_workflow_that_reads_a_secret(
+    tmp_path: Path,
+) -> None:
+    import local_stack
+    import local_stack_setup
+
+    name = ".github/workflows/hard-eng.yml"
+    config = _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PLAYWRIGHT.format(script="playwright test"))
+    _write(tmp_path, "scripts/local-stack.sh", "#!/bin/sh\n")
+    _git(tmp_path, "add", "-A")
+    current = _adapt(tmp_path, config)[name]
+    step = current.index(local_stack_setup.KEEP_NAME)
+    old = current[:step] + current[current.index(local_stack_setup.STOP_NAME) :]
+    old = old.replace("\njobs:\n", "\nenv:\n  KEY: ${{ secrets.KEY }}\njobs:\n", 1)
+    _write(tmp_path, name, old)
+    _write(tmp_path, "hard-eng.gates.json", json.dumps(config))
+    local_stack_setup.write_command(tmp_path)
+    after = (tmp_path / name).read_text()
+    assert local_stack_setup.KEEP_NAME not in after
+    assert secret_upload_hits(name, after) == []
+    (hit,) = local_stack.recording_findings([name], {name: after})
+    assert "reads KEY" in hit
+
+
+def test_the_full_check_scans_the_env_rules_once_whatever_the_recording_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import keeping
+
+    root = _github(tmp_path, BARE_WORKFLOW)
+    calls: list[int] = []
+    scan: Callable[..., object] = env_config._scan_env_state
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(1)
+        return scan(*args, **kwargs)
+
+    monkeypatch.setattr(env_config, "_scan_env_state", counted)
+    with keeping("references"):
+        assert env_config.env_config_findings(root, recording=False) == []
+        (hit,) = env_config.env_config_findings(root)
+    assert "keeps no recording when it fails" in hit
+    assert len(calls) == 1
+
+
+def test_the_rule_for_a_server_only_failure_names_each_step() -> None:
+    from conftest import SOURCE
+
+    skills = SOURCE / ".agents/skills/e2e"
+    assert "](references/server-only.md)" in (skills / "SKILL.md").read_text()
+    rule = skills / "references/server-only.md"
+    assert rule.is_file()
+    text = " ".join(rule.read_text().split())
+    for step in (
+        "Read the failed run's recording first",
+        "a job with no recording gets an upload step before any other change",
+        "Make one fix, with a test that fails first on the cause that the recording shows",
+        "Never guess a second cause without new evidence",
+        "open an issue with the run link and the recording link",
+        "then rerun the job once",
+        "A failure on that rerun blocks",
+        "Add no retry setting, and never rerun without that issue",
+    ):
+        assert step in text, step
