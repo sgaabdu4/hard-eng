@@ -17,7 +17,7 @@ from browser import (
     require,
     run_tool,
 )
-from browser_indexed_db import login_place
+from browser_indexed_db import COPY_KEY, IndexedDB, login_place, safe_step
 from gate_config import parse_config
 
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
@@ -65,9 +65,13 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
 
 
 def check_saved(
-    step: Callable[..., str], state: Path, landing: str, login_url: str
+    step: Callable[..., str],
+    state: Path,
+    landing: str,
+    login_url: str,
+    copy: IndexedDB | None,
 ) -> bool:
-    from browser_indexed_db import check_restored, safe_step, start_with_state
+    from browser_indexed_db import nonempty_stores, restore_indexed_db
     from ui_load_frames import settled_after_moves
 
     problem = "the browser could not reopen the page to check the saved sign-in"
@@ -75,27 +79,42 @@ def check_saved(
     def verify_step(*arguments: str, text: str | None = None) -> str:
         return safe_step(step, problem, *arguments, text=text)
 
-    start_with_state(verify_step, str(state), "open", landing)
+    if copy:
+        restore_indexed_db(verify_step, str(state), copy)
+        verify_step("open", landing)
+    else:
+        verify_step("--state", str(state), "open", landing)
     try:
         step("wait", "--load", "load")
         status, _, where, _ = settled_after_moves(step)
     except (ValueError, TypeError):
         raise ValueError(problem) from None
-    if login_place(where) == login_place(login_url):
-        if login_place(landing) == login_place(login_url):
-            return False
+    at_login = login_place(where) == login_place(login_url)
+    if at_login and login_place(landing) != login_place(login_url):
         raise ValueError(
             "the saved state can hold cookies, localStorage, sessionStorage and supported IndexedDB; "
             f"this app keeps its sign-in in a place that could not be saved. {GAP}"
         )
     if status >= 400:
         raise ValueError(f"{problem}; the page answered HTTP {status}")
-    check_restored(step, str(state), where, check_origin=False)
-    return True
+    if copy:
+        wanted = [
+            [db["name"], store["name"]]
+            for db in copy.databases
+            for store in db["stores"]
+        ]
+        copy.kept.extend(
+            nonempty_stores(
+                step, copy.origin, wanted, "the browser could not check IndexedDB"
+            )
+        )
+    return not at_login
 
 
-def save_page_state(step: Callable[..., str], pending: Path, landing: str) -> str:
-    from browser_indexed_db import COPY_KEY, CopyRefused, dump_indexed_db, safe_step
+def save_page_state(
+    step: Callable[..., str], pending: Path, landing: str
+) -> tuple[IndexedDB | None, str]:
+    from browser_indexed_db import CopyRefused, dump_indexed_db
 
     safe_step(
         step,
@@ -108,26 +127,40 @@ def save_page_state(step: Callable[..., str], pending: Path, landing: str) -> st
     try:
         copy = dump_indexed_db(step)
     except CopyRefused as error:
-        return str(error)
+        return None, str(error)
     parts = urlsplit(landing)
     if copy.origin != f"{parts.scheme}://{parts.netloc}":
         raise ValueError("the page moved before the browser could save its IndexedDB")
-    if copy.databases:
-        saved = json.loads(pending.read_text())
-        saved[COPY_KEY] = copy.payload()
-        pending.write_text(json.dumps(saved) + "\n")
-    return ""
+    return (copy if copy.databases else None), ""
 
 
 def verify_page_state(
-    step: Callable[..., str], state: Path, landing: str, login_url: str, skipped: str
+    step: Callable[..., str],
+    state: Path,
+    landing: str,
+    login_url: str,
+    copy: IndexedDB | None,
+    skipped: str,
 ) -> None:
     try:
-        verified = check_saved(step, state, landing, login_url)
+        verified = check_saved(step, state, landing, login_url, copy)
+        if copy and not copy.kept:
+            skipped = (
+                "IndexedDB: the app emptied every saved IndexedDB store when it loaded, so no copy is kept. "
+                "If this app keeps its sign-in in IndexedDB, its captures will be signed out"
+            )
+            safe_step(
+                step, "the browser could not close the verification session", "close"
+            )
+            verified = check_saved(step, state, landing, login_url, None)
     except ValueError:
         if skipped:
             raise ValueError(f"{skipped}. {GAP}") from None
         raise
+    if copy and copy.kept:
+        saved = json.loads(state.read_text())
+        saved[COPY_KEY] = {**copy.payload(), "kept": copy.kept}
+        state.write_text(json.dumps(saved) + "\n")
     if skipped:
         if not verified:
             raise ValueError(f"{skipped}. {GAP}")
@@ -143,7 +176,6 @@ def verify_page_state(
 
 
 def signin(root: Path, argv: list[str]) -> int:
-    from browser_indexed_db import safe_step
     from process_group import exit_when_stopped
 
     exit_when_stopped()
@@ -201,7 +233,7 @@ def signin(root: Path, argv: list[str]) -> int:
             )
             safe_step(step, incomplete, "auth", "login", login)
             landing = landing_page(step, role["url"], incomplete)
-            skipped = save_page_state(step, pending, landing)
+            copy, skipped = save_page_state(step, pending, landing)
         finally:
             run_tool(tool, folder, args.session, "auth", "delete", login)
             closed = run_tool(tool, folder, args.session, "close")
@@ -210,7 +242,7 @@ def signin(root: Path, argv: list[str]) -> int:
                 "the browser could not close the sign-in session to check its saved state"
             )
         try:
-            verify_page_state(step, pending, landing, role["url"], skipped)
+            verify_page_state(step, pending, landing, role["url"], copy, skipped)
         finally:
             run_tool(tool, folder, args.session, "close")
         pending.replace(state)

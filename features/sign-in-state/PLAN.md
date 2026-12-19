@@ -42,7 +42,8 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] Restore finishes before the app's first IndexedDB read. Its first-read flag is checked after starts in `frames_before_code` and the held, loaded and state-page callers of `fresh_open`. The fixture sends no data request → `tests/test_browser_signin.py::test_indexeddb_wait_capture_restores_every_start`.
 - [ ] The first read sees the restored value at every width in the stepped capture path from `run_capture` → `tests/test_browser_signin.py::test_indexeddb_click_capture_restores_each_width`.
 - [ ] The plain session restores at its initial viewport step. Two measure records compare and have no navigation notes. A plain open that passes the copy refuses with the working order → `tests/test_browser_signin.py::test_indexeddb_measure_restores_on_the_first_step`.
-- [ ] Measure refuses before keeping an image when app code empties a restored store → `tests/test_browser_signin.py::test_measure_refuses_after_the_app_empties_the_saved_store`.
+- [ ] Sign-in learns which stores still hold rows after a load. An outbox that the app drains does not block a cookie or IndexedDB sign-in → `tests/test_browser_signin.py::test_signin_learns_which_stores_survive_an_outbox_flush`.
+- [ ] Measure refuses before keeping an image when app code empties a store that still held rows after sign-in → `tests/test_browser_signin.py::test_measure_refuses_after_the_app_empties_the_saved_store`.
 - [ ] A capture started on a reused session records a fresh opening if the restore replaced the session → `tests/test_browser_signin.py::test_indexeddb_copy_capture_records_a_fresh_open_for_a_reused_session`.
 - [ ] Signing in again keeps the same position proof. Base and head from different fixture tokens keep neither token, copy nor any hash of the copy → `tests/test_browser_signin.py::test_indexeddb_refresh_leaves_position_proof`.
 - [ ] Regression: Expired state names the role's sign-in page and the signin command even on an immediate redirect without a data request. It keeps no image → `tests/test_browser_capture_pages.py::test_state_redirect_without_requests_names_signin`, `.hooks/ui_load_frames.py`.
@@ -50,7 +51,7 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] A localStorage sign-in with no IndexedDB works with only the state file → `tests/test_browser_signin.py::test_local_storage_signin_uses_only_state`.
 - [ ] An unsupported database does not block a working cookie sign-in. The command says what it skipped and saves no partial copy → `tests/test_browser_signin.py::test_cookie_signin_passes_with_an_unsupported_database`.
 - [ ] A sessionStorage sign-in keeps three signed-in images when capture uses a wait step → `tests/test_browser_signin.py::test_session_storage_signin_keeps_signed_in_screenshots_with_wait_steps`.
-- [ ] A failed restore keeps no image. Failure means the copy was not in place before app code ran, a restored database is gone after settle, or a store with saved records holds none → `tests/test_browser_signin.py::test_indexeddb_restore_failure_keeps_no_image`.
+- [ ] A failed restore keeps no image. Failure means the copy was not in place before app code ran, or a store that the app kept at sign-in is now missing or empty → `tests/test_browser_signin.py::test_indexeddb_restore_failure_keeps_no_image`.
 - [ ] A fresh sign-in recovers a capture refused after the app upgraded its database → `tests/test_browser_signin.py::test_signin_refresh_recovers_from_an_app_database_upgrade`.
 - [ ] The pinned tool carries a quote-heavy copy near the encoded eval size limit. Over-limit data names the database and size. Time three captures with and three without the copy → `tests/test_browser_signin.py::test_indexeddb_transport_bound`.
 - [ ] The copy restores the version, key paths, auto-increment setting and indexes. An index read works and an app opening an older version observes the saved version → `tests/test_browser_signin.py::test_indexeddb_preserves_schema`.
@@ -69,7 +70,11 @@ Execution: One builder and the coordinator's independent source reader. Move sig
 
 Limits: The app can keep a sign-in outside the copied stores. A stale token that keeps its database and renders a signed-out view at the signed-in URL is only detected if the app redirects to its configured login URL. Same-route signed-out and signed-in records can still compare. Capturing the login URL itself stays allowed.
 
-Limits: Every database on the signed-in origin is copied, including cached app data. Cache hits can change what a held or empty page shows. The request-hold script and the user's start scripts also run on the blank restore page.
+Limits: A store that the app empties on some loads can cause a capture to fail. A new sign-in learns which stores still hold rows. A store can lose the sign-in row and still pass if other rows remain.
+
+Limits: If the app empties every saved store and shows a signed-out view at the same URL, the check cannot tell. It saves no copy and warns that captures may be signed out.
+
+Limits: A copy includes every database on the signed-in origin, including cached app data. Cache hits can change what a held or empty page shows. The request-hold script and the user's start scripts also run on the blank restore page.
 
 Limits: The existing sessionStorage clear can leave the held and empty test views signed out. The sessionStorage fixture kept all three signed-in screenshots. Hook timing is not measured. The owner waived it for this release on 19 Dec.
 
