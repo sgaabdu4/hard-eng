@@ -180,6 +180,21 @@ def test_only_the_nearest_of_two_update_captures_decides(tmp_path: Path) -> None
     )
 
 
+def test_old_findings_require_an_explicit_clean_record(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "after-base", OLD)
+    head = save(root, SCREEN)
+    take(root, "after", OLD)
+    path = root / ".hard-eng/browser/after-base-390.json"
+    record = read(root, "after-base")
+    del record["dirty"]
+    path.write_text(json.dumps(record))
+    first, *others = old_finder_of(root, base, head)
+    assert first and "fix the screen" in first
+    assert others == [None, None]
+
+
 def test_a_later_markdown_capture_cannot_clear_old_findings(tmp_path: Path) -> None:
     root = ui_repo(tmp_path)
     base = head_of(root)
