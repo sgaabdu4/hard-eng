@@ -20,6 +20,7 @@ PLAN_ROUTE_TOKEN = re.compile(
     re.IGNORECASE,
 )
 from ui_proof import (
+    UNCHANGED_LINE,
     Change,
     Described,
     NewFindings,
@@ -477,7 +478,10 @@ def _unchanged_plans_problem(
 
     base_sha = merge_base(root, base_branch, head=head)
     problems = [
-        Problem("", f"{name}: {problem}")
+        Problem(
+            Path(found[2]).name if (found := UNCHANGED_LINE.match(ref)) else "",
+            f"{name}: {problem}",
+        )
         for name, ref, routes in items
         if (
             problem := unchanged_problem(
