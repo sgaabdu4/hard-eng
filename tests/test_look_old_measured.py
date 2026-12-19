@@ -778,6 +778,51 @@ def test_two_widths_follow_their_own_base_capture(
     assert len(items) == 1 and "image-1" in items[0]
 
 
+@pytest.mark.parametrize("case", ["changed-width", "refused", "earlier-fail"])
+def test_a_partial_read_keeps_the_old_item_of_the_held_width(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    earlier = case == "earlier-fail"
+    images = (
+        prior_size_fail(tmp_path, project) if earlier else pictures(project, LEFT, LEFT)
+    )
+    wide = images[0].with_name("wide.png")
+    wide.write_bytes(PNG + b"wide")
+    images.append(wide)
+    ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    invalid = "image-2.png: Bad key [align] not centred"
+    items = [] if earlier else [NOT_CENTRED]
+    if case != "changed-width":
+        items.append(invalid)
+    install_agent(tmp_path, "claude", 2, answer(2, "; ".join(items)))
+    first = run_look(project, "claude", images)
+    if case == "changed-width":
+        assert first["outcome"] == "clean"
+        assert not_counted(first)[0]["item"] == NOT_CENTRED
+        (project / "README.md").write_text("more notes\n")
+        commit(project, "notes")
+        wide.write_bytes(PNG + b"wider")
+        ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    else:
+        assert str(first["outcome"]).startswith("not done:")
+        assert first["kept"] == ["image-1.png"]
+    capsys.readouterr()
+    fresh = (
+        "image-1.png: card is cramped [judgement]" if case == "changed-width" else ""
+    )
+    install_agent(tmp_path, "claude", 1, answer(1, fresh))
+    result = run_look(project, "claude", images)
+    output = capsys.readouterr().out
+    assert "sent 1 of 2 pictures to the reviewer; held back 1" in output
+    assert result["outcome"] == "clean"
+    assert listed(result, "images")[0]["carried_from"] == first["head"]
+    item = "image-1.png: Hint [size] — code:" if earlier else NOT_CENTRED
+    assert [entry["reason"] for entry in not_counted(result)].count(OLD) == 1
+    assert f"- not counted: Alignment: {item}" in output
+    if fresh:
+        assert "- not counted: Alignment: image-2.png: card is cramped" in output
+
+
 def test_an_earlier_fail_that_the_fresh_answer_repeats_is_listed_once(
     tmp_path: Path, project: Path
 ) -> None:
