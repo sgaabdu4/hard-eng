@@ -468,7 +468,11 @@ fn two_package_paths_that_differ_only_by_a_slash_or_two_underscores_are_both_com
             "zz-b",
             "export const wrong: number = \"text\";\n",
         ),
-        ("packages/zz__b", "zz-b-flat", "export const fine = 1;\n"),
+        (
+            "packages/zz__b",
+            "zz-b-flat",
+            "export const alsowrong: string = 5;\n",
+        ),
     ] {
         let depth = dir.matches('/').count() + 1;
         fs::create_dir_all(repo.root.join(dir).join("src"))?;
@@ -490,6 +494,10 @@ fn two_package_paths_that_differ_only_by_a_slash_or_two_underscores_are_both_com
     let errors = text(&out.stderr);
     assert!(
         errors.contains("packages/zz/b/src/index.ts:1 TS2322"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("packages/zz__b/src/index.ts:1 TS2322"),
         "{errors}"
     );
     Ok(())
