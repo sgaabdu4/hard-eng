@@ -582,7 +582,7 @@ def run_through_node(
     for name in installed:
         (bin_directory / name).write_text(f'#!/bin/sh\necho {name} "$@"\n')
         (bin_directory / name).chmod(0o755)
-    environment = {"PATH": f"{bin_directory}{os.pathsep}/usr/bin{os.pathsep}/bin"}
+    environment = {"PATH": str(bin_directory)}
     monkeypatch.setenv("PATH", environment["PATH"])
     tool_setup.bun_node(tmp_path / "storage", environment)
     shim = Path(str(shutil.which("node", path=environment["PATH"])))
