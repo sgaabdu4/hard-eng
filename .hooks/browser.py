@@ -761,7 +761,7 @@ def refuse_sign_in_page(
     """With a saved sign-in, landing on its role's sign-in page means the sign-in no longer works; `signin` names the state file after its role, and only the origin and path are compared, since a redirect adds a query."""
     from route_privacy import recorded_route
 
-    role = Path(args.state).stem
+    role = Path(str(args.state).removesuffix(".enc")).stem
     try:
         text = (root / "hard-eng.gates.json").read_text()
     except OSError:
@@ -847,6 +847,11 @@ def capture_widths(
     tool: str, root: Path, folder: Path, args: argparse.Namespace
 ) -> list[Path]:
     """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture with no click step only opens, waits and reads a page; a click step can send a form, so a page with a click step is not taken again."""
+    if args.state:
+        from browser_indexed_db import CaptureState
+
+        if not isinstance(args.state, CaptureState):
+            args.state = CaptureState(args.state)
     try:
         return capture_all(tool, root, args)
     except ValueError as error:

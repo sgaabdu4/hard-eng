@@ -7,7 +7,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from browser import (
@@ -28,6 +28,7 @@ from browser_indexed_db import (
     IndexedDB,
     _place,
     _reply,
+    _state_json,
     restore_indexed_db,
     safe_step,
 )
@@ -199,7 +200,7 @@ def reopen(
     from ui_load_frames import settled_after_moves
 
     if copy:
-        restore_indexed_db(step, str(state), copy, recovery="")
+        restore_indexed_db(step, str(state), copy)
     try:
         if copy:
             step("open", landing)
@@ -275,7 +276,7 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
 
 def save_page_state(
     step: Callable[..., str], pending: Path, landing: str
-) -> tuple[IndexedDB | None, str]:
+) -> tuple[Path, IndexedDB | None, str]:
     safe_step(
         step,
         "the browser could not save the sign-in state",
@@ -283,15 +284,21 @@ def save_page_state(
         "save",
         str(pending),
     )
-    pending.chmod(0o600)
+    encrypted = pending.with_suffix(".json.enc")
+    if encrypted.is_file():
+        return encrypted, None, "IndexedDB because the native state is encrypted"
     try:
         copy = dump_indexed_db(step)
     except CopyRefused as error:
-        return None, str(error)
+        return pending, None, str(error)
     parts = urlsplit(landing)
     if copy["origin"] != f"{parts.scheme}://{parts.netloc}":
-        return None, "IndexedDB because the page moved before the browser could save it"
-    return (copy if copy["databases"] else None), ""
+        return (
+            pending,
+            None,
+            "IndexedDB because the page moved before the browser could save it",
+        )
+    return pending, (copy if copy["databases"] else None), ""
 
 
 def check_saved(
@@ -328,6 +335,15 @@ def check_saved(
     return not at_login
 
 
+def add_copy(state: Path, copy: IndexedDB) -> str:
+    saved = _state_json(state)
+    if saved is None:
+        return "IndexedDB because the native state is not JSON"
+    saved[COPY_KEY] = copy
+    state.write_text(json.dumps(saved) + "\n")
+    return ""
+
+
 def verify_page_state(
     step: Callable[..., str],
     state: Path,
@@ -354,9 +370,7 @@ def verify_page_state(
             raise
         else:
             if candidate:
-                saved = json.loads(state.read_text())
-                saved[COPY_KEY] = candidate
-                state.write_text(json.dumps(saved) + "\n")
+                skipped = add_copy(state, candidate)
             if not verified and not skipped:
                 print(
                     "browser: the saved sign-in check cannot tell whether the app signed in at its login URL",
@@ -387,6 +401,7 @@ def signin(root: Path, argv: list[str]) -> int:
     state = folder / "state" / f"{args.role}.json"
     state.parent.mkdir(exist_ok=True)
     state.unlink(missing_ok=True)
+    state.with_suffix(".json.enc").unlink(missing_ok=True)
     env_file = root / role["env_file"] if "env_file" in role else None
     username = environment_value(role["username_env"], env_file)
     password = environment_value(role["password_env"], env_file)
@@ -404,11 +419,7 @@ def signin(root: Path, argv: list[str]) -> int:
             run_tool(tool, folder, args.session, *arguments, text=text), password
         )
 
-    with NamedTemporaryFile(
-        dir=state.parent, prefix=".signin-", delete_on_close=False
-    ) as temporary:
-        pending = Path(temporary.name)
-        temporary.close()
+    with TemporaryDirectory(dir=state.parent, prefix=".signin-") as temporary:
         try:
             safe_step(
                 step,
@@ -425,7 +436,10 @@ def signin(root: Path, argv: list[str]) -> int:
             )
             safe_step(step, incomplete, "auth", "login", login)
             landing = landing_page(step, role["url"], incomplete)
-            copy, skipped = save_page_state(step, pending, landing)
+            pending, copy, skipped = save_page_state(
+                step, Path(temporary) / state.name, landing
+            )
+            pending.chmod(0o600)
         finally:
             run_tool(tool, folder, args.session, "auth", "delete", login)
             closed = run_tool(tool, folder, args.session, "close")
@@ -439,6 +453,6 @@ def signin(root: Path, argv: list[str]) -> int:
                 verify_page_state(step, pending, landing, role["url"], copy, skipped)
             finally:
                 run_tool(tool, folder, args.session, "close")
-        pending.replace(state)
+        state = pending.replace(state.parent / pending.name)
     print(state)
     return 0
