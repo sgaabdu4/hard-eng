@@ -17,8 +17,8 @@ from test_ui_capture_match import HEAD, IMAGE, OLD, WIDTHS, write_set
 TAP: list[dict[str, object]] = [{"rule": "tap-size", "at": "btn"}]
 
 
-def edit_record(root: Path, name: str, width: int, **changes: object) -> None:
-    path = root / f".hard-eng/browser/{name}-{width}.json"
+def edit_record(root: Path, name: str, record_width: int, **changes: object) -> None:
+    path = root / f".hard-eng/browser/{name}-{record_width}.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
 
 
@@ -74,6 +74,19 @@ def test_a_group_with_no_set_on_its_routes_names_each_other_set_once(
     assert problem.startswith("2 problems")
     assert "one-390.png is of the page /one" in problem
     assert "has findings" not in problem and "768" not in problem
+
+
+def test_a_group_refuses_a_set_with_no_records_at_the_required_widths(
+    tmp_path: Path,
+) -> None:
+    write_set(tmp_path, "s", HEAD, route="/a")
+    folder = tmp_path / ".hard-eng/browser"
+    for width in WIDTHS[1:]:
+        (folder / f"s-{width}.json").unlink()
+    edit_record(tmp_path, "s", 390, image="s-500.png", width=500)
+    clean, problem = judged(tmp_path, ["/a"])
+    assert clean == {} and problem is not None
+    assert "the After capture s has no measured record at 390 px" in problem
 
 
 def test_a_group_with_no_routes_judges_every_set(tmp_path: Path) -> None:
