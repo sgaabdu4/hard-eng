@@ -261,6 +261,38 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
         assert "private" not in text and endpoint not in text
 
 
+@pytest.mark.parametrize("end", ["normal", "timeout", "killed"])
+def test_claude_private_settings_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    user.write_text('{"apiKeyHelper":"fixture-only"}')
+    cli = tmp_path / "claude"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, sys\n"
+        "from pathlib import Path\n"
+        "p = Path(sys.argv[sys.argv.index('--settings') + 1])\n"
+        "Path('observed').write_text(f'{p.stat().st_mode & 0o777:o} {p}')\n"
+        "if 'timeout' in sys.argv: signal.pause()\n"
+        "if 'killed' in sys.argv: os.killpg(os.getpid(), signal.SIGKILL)\n"
+        """print('{"type":"result","is_error":false,"result":"ok"}')\n"""
+    )
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    options = Namespace(model="m", effort="high", timeout=1 if end == "timeout" else 60)
+    agent = agent_clients.claude_run(tmp_path, evidence, options, end, "grader")
+    mode, name = (tmp_path / "observed").read_text().split(" ", 1)
+    assert mode == "600"
+    assert not Path(name).exists()
+    assert agent.completed == (end == "normal")
+    assert ("exceeded" in str(agent.problems)) == (end == "timeout")
+
+
 @pytest.mark.parametrize("inherited", [False, True])
 def test_claude_preflight_blocks_a_helper_sent_to_a_different_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: bool
