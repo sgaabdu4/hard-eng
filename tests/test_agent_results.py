@@ -27,6 +27,12 @@ LONG = [f"Rule {n}: " + "a reader must see this whole rule line " * 3 for n in r
 SKILL = ".agents/skills/he/SKILL.md"
 
 
+@pytest.fixture(autouse=True)
+def isolated_claude_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+
+
 def test_agent_checks_help_without_pythonpath(tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "tests/agent_checks.py", "--help"],
@@ -196,6 +202,25 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     else:
         missed = [f"no tool result returned {answer.missing}"]
         assert (found.status, found.reasons) == ("fail", missed)
+
+
+def test_claude_settings_follow_selected_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    default = tmp_path / ".claude"
+    default.mkdir()
+    (default / "settings.json").write_text('{"apiKeyHelper":"other-fixture"}')
+    profile = tmp_path / "selected"
+    profile.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
+    assert agent_clients.claude_user_settings() == {}
+    selected = {
+        "apiKeyHelper": "fixture-only",
+        "env": {"ANTHROPIC_BASE_URL": "https://selected.invalid"},
+    }
+    (profile / "settings.json").write_text(json.dumps(selected))
+    assert agent_clients.claude_user_settings() == selected
 
 
 @pytest.mark.parametrize("helper", [None, "fixture-only"])
@@ -526,7 +551,6 @@ def test_claude_address_forms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str | None, source: str
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
     if source.startswith("shell"):
