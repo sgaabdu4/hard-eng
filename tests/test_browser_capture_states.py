@@ -476,7 +476,10 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
     )
 
 
-def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
+def test_replay_root_url_spellings_keep_the_same_positional_finding(
+    tmp_path: Path,
+) -> None:
+    from test_ui_regress import ordinary_history
     from ui_proof import unrecorded
     from ui_unchanged import _unchanged_findings_problem
 
@@ -492,7 +495,9 @@ def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
     )
     assert unrecorded(head, base) == []
     head.pop("steps")
-    assert _unchanged_findings_problem(base, head, 390) is None
+    assert (
+        _unchanged_findings_problem(base, head, 390, ordinary_history(tmp_path)) is None
+    )
 
 
 def test_withheld_start_route_cannot_prove_a_positional_finding() -> None:
