@@ -66,7 +66,7 @@ def stream(
     evidence: Path,
     timeout: int,
     overrides: dict[str, str] | None = None,
-    redact: str | None = None,
+    redact: tuple[str, ...] = (),
 ) -> list[dict[str, object]] | None:
     """The client's JSON event stream, or None when it exceeded the timeout."""
     try:
@@ -92,11 +92,7 @@ def stream(
             )
             if redact:
                 for target, text in ((out, result.stdout), (err, result.stderr)):
-                    for value in (
-                        json.dumps(redact)[1:-1],
-                        json.dumps(redact, ensure_ascii=False)[1:-1],
-                        redact,
-                    ):
+                    for value in redact:
                         text = text.replace(value, "[redacted]")
                     target.write(text)
     except subprocess.TimeoutExpired:
@@ -267,9 +263,13 @@ def claude_user_settings() -> dict[str, object]:
 def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     plugins = settings.get("enabledPlugins")
     helper = settings.get("apiKeyHelper")
-    login = (
-        {"apiKeyHelper": helper} if isinstance(helper, str) and helper.strip() else {}
-    )
+    login: dict[str, object] = {}
+    if isinstance(helper, str) and helper.strip():
+        login["apiKeyHelper"] = helper
+        env = settings.get("env")
+        endpoint = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
+        if isinstance(endpoint, str):
+            login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(
         {
             "enabledPlugins": dict.fromkeys(plugins, False)
@@ -289,16 +289,27 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
 
 
 @contextmanager
-def claude_flags(settings: str) -> Generator[tuple[list[str], str | None]]:
+def claude_flags(settings: str) -> Generator[tuple[list[str], tuple[str, ...]]]:
     flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
-    helper = json.loads(settings).get("apiKeyHelper")
+    config = json.loads(settings)
+    helper = config.get("apiKeyHelper")
     if not helper:
-        yield [*flags, settings], None
+        yield [*flags, settings], ()
         return
+    redact = tuple(
+        value
+        for secret in (helper, *config.get("env", {}).values())
+        if secret
+        for value in (
+            json.dumps(secret)[1:-1],
+            json.dumps(secret, ensure_ascii=False)[1:-1],
+            secret,
+        )
+    )
     with tempfile.NamedTemporaryFile("w", suffix=".json") as private:
         private.write(settings)
         private.flush()
-        yield [*flags, private.name], helper
+        yield [*flags, private.name], redact
 
 
 def claude_run(
@@ -317,13 +328,13 @@ def claude_run(
         "--effort",
         options.effort,
     ]
-    with claude_flags(isolation) as (flags, helper):
+    with claude_flags(isolation) as (flags, redact):
         command.extend(
             [*flags, "--permission-mode", permission, "--no-session-persistence"]
         )
         if access == "grader":
             command.extend(["--tools", ""])
-        found = stream(command, root, evidence, options.timeout, redact=helper)
+        found = stream(command, root, evidence, options.timeout, redact=redact)
     if found is None:
         return Agent(False, "", {}, [f"claude --print exceeded {options.timeout}s"], [])
     nothing: dict[str, object] = {}
@@ -370,18 +381,9 @@ def claude_preflight() -> Ready:
     if shutil.which("claude") is None:
         return Ready(None, "claude is not on PATH")
     version = output(["claude", "--version"]).stdout.strip()
-    user = claude_user_settings()
-    env = user.get("env")
-    endpoint = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
-    if user.get("apiKeyHelper") and isinstance(endpoint, str) and endpoint:
-        target = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-        if endpoint.rstrip("/") != target.rstrip("/"):
-            return Ready(
-                version,
-                "claude sign-in blocked: isolated settings exclude the helper's ANTHROPIC_BASE_URL",
-            )
+    isolation = claude_isolation(claude_user_settings(), sandboxed=True)
     try:
-        with claude_flags(claude_isolation(user, sandboxed=True)) as (flags, _):
+        with claude_flags(isolation) as (flags, _):
             login = output(["claude", *flags, "auth", "status"])
         status = json.loads(login.stdout)
         logged_in = login.returncode == 0 and status.get("loggedIn") is True

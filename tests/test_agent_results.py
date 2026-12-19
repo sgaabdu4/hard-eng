@@ -197,7 +197,9 @@ def test_claude_isolates_user_settings_except_sign_in(
     route = {"ANTHROPIC_BASE_URL": endpoint} if endpoint else {}
     env = {"OTHER": "excluded", **route}
     user.write_text(
-        json.dumps({"enabledPlugins": {"extra": True}, "hooks": {}, "env": env, **login})
+        json.dumps(
+            {"enabledPlugins": {"extra": True}, "hooks": {}, "env": env, **login}
+        )
     )
     evidence = tmp_path / "evidence"
     evidence.mkdir()
@@ -291,29 +293,6 @@ def test_claude_private_settings_lifetime(
     assert not Path(name).exists()
     assert agent.completed == (end == "normal")
     assert ("exceeded" in str(agent.problems)) == (end == "timeout")
-
-
-@pytest.mark.parametrize("inherited", [False, True])
-def test_claude_preflight_blocks_a_helper_sent_to_a_different_service(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: bool
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
-    endpoint = "https://gateway.invalid"
-    settings = {"apiKeyHelper": "fixture-only", "env": {"ANTHROPIC_BASE_URL": endpoint}}
-    user.write_text(json.dumps(settings))
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    if inherited:
-        monkeypatch.setenv("ANTHROPIC_BASE_URL", endpoint)
-    log = fake_cli(tmp_path / "bin", "claude", '{"loggedIn":true}')
-    monkeypatch.setenv("PATH", str(log.parent))
-    ready = agent_clients.claude_preflight()
-    if inherited:
-        assert ready.blocker is None
-    else:
-        assert ready.blocker and "ANTHROPIC_BASE_URL" in ready.blocker
-        assert endpoint not in ready.blocker
 
 
 @pytest.mark.parametrize(
