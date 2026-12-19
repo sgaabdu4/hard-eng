@@ -205,3 +205,57 @@ def test_the_changed_lines_do_not_depend_on_a_git_setting(
         (branch / ".git/info/attributes").write_text("*.py diff=shout\n")
     git(branch, "config", key, value)
     assert hunt_sets(branch, cover) == expected
+
+
+def rebased_fix(branch: Path, old: str, new: str) -> list[str] | None:
+    """The hunt set of a reviewed `app.py` that a fix turns from `old` into `new` after a rebase onto a base with a changed review input."""
+    (branch / "app.py").write_text(old)
+    reviewed = commit(branch, "the change")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(
+        branch, (reviewed, point), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    git(branch, "rebase", "-q", "main")
+    (branch / "app.py").write_text(new)
+    head = commit(branch, "the fix")
+    cover = git(branch, "merge-base", "HEAD", "main")
+    return challenge_bundle.new_lines(branch, reviewed, head, cover)
+
+
+CHECK = "def check(user):\n    if user.admin:\n        log(user)\n"
+LATER = "    return False\n\n\ndef later():\n    total = 1\n    return True\n"
+
+
+def test_a_new_line_equal_to_a_later_reviewed_line_is_found_at_its_place(
+    branch: Path,
+) -> None:
+    found = rebased_fix(branch, CHECK + LATER, CHECK + "    return True\n" + LATER)
+    assert found == ["app.py:4"]
+
+
+@pytest.mark.parametrize(
+    ("new", "place"),
+    [
+        ("x = 1\na = 0\nx = 1\nb = 0\nc = 0\nx = 1\nd = 0\n", 1),
+        ("a = 0\nx = 1\nb = 0\nx = 1\nc = 0\nx = 1\nd = 0\n", 4),
+        ("a = 0\nx = 1\nb = 0\nc = 0\nx = 1\nd = 0\nx = 1\n", 7),
+    ],
+    ids=["before", "between", "after"],
+)
+def test_a_repeated_line_added_among_equal_reviewed_lines_is_found_at_its_place(
+    branch: Path, new: str, place: int
+) -> None:
+    old = "a = 0\nx = 1\nb = 0\nc = 0\nx = 1\nd = 0\n"
+    assert rebased_fix(branch, old, new) == [f"app.py:{place}"]
+
+
+def test_a_block_moved_with_no_text_change_is_hunted_where_git_shows_it_moved(
+    branch: Path,
+) -> None:
+    found = rebased_fix(
+        branch,
+        "a = 0\nb = 0\nc = 0\nd = 0\ne = 0\n",
+        "a = 0\nd = 0\ne = 0\nb = 0\nc = 0\n",
+    )
+    assert found in (["app.py:2", "app.py:3"], ["app.py:4", "app.py:5"])
