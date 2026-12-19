@@ -526,7 +526,7 @@ def old_finder(
             record, cast(list[dict[str, object]], record.get("findings") or [])
         ):
             advice = base_capture_recovery(
-                root, base, head, stem, record, positional=True
+                root, base, head, stem, record, positional=True, finding=True
             )
             return f"{advice}. {recovery}" if advice else recovery
         items = [
@@ -584,7 +584,9 @@ def _group_problem(
     missing, comparable = compare_findings({**record, "findings": findings}, found)
     if recovery := cover_rule_recovery(found, record, missing):
         recovery = (
-            base_capture_recovery(root, base, tip, stem, record, positional=positional)
+            base_capture_recovery(
+                root, base, tip, stem, record, positional=positional, finding=True
+            )
             or recovery
         )
         return f"The base capture uses a different cover rule. {recovery}", False
@@ -596,6 +598,7 @@ def _group_problem(
             stem,
             record,
             positional=positional,
+            finding=True,
             taken=found.get("commit") if comparable else None,
         )
         if advice:
@@ -619,7 +622,7 @@ def _without_base(
             f"finds no element there, so each of its findings is new; {FIX_SCREEN}"
         )
     if advice := base_capture_recovery(
-        root, base, tip, stem, record, positional=positional
+        root, base, tip, stem, record, positional=positional, finding=True
     ):
         return advice
     if upgrade := _digest_upgrade(root, base, tip, record, items):
@@ -641,6 +644,7 @@ def base_capture_recovery(
     *,
     positional: bool = False,
     before: bool = False,
+    finding: bool = False,
     taken: object = None,
 ) -> str:
     from capture_fresh import NO_BASE_REVISION, update_commit
@@ -657,7 +661,7 @@ def base_capture_recovery(
         stuck=stuck,
         before=before,
     )
-    if update and not before and record.get("findings"):
+    if update and finding:
         return f"{steps}. If this change introduced the finding, {FIX_SCREEN}"
     return steps
 
