@@ -153,6 +153,29 @@ def test_changed_design_lines_sit_inside_a_data_only_boundary(
     assert start < prompt.index(f"DESIGN.md: {order}") < prompt.index(LINES_END, start)
 
 
+LABELS = "All icons have labels.\n"
+
+
+def test_a_restored_design_line_keeps_a_quoted_fail_after_a_clean_read(
+    tmp_path: Path, project: Path
+) -> None:
+    designed(project)
+    images = make_images(project, 1)
+    fail = 'image-1.png: icon [judgement] breaks "All icons have labels."'
+    install_agent(tmp_path, "claude", 1, answer(1, {"Design system": fail}))
+    assert run_look(project, "claude", images)["outcome"] == "findings"
+    edit(project, "DESIGN.md", LABELS, "")
+    gone = "Recheck R1: gone image-1.png: icon"
+    install_agent(tmp_path, "claude", 1, answer(1, {}, gone))
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    edit(project, "DESIGN.md", f"{OLD}\n", f"{OLD}\n{LABELS}")
+    record, prompt = next_round(tmp_path, project, images, {"Design system": fail})
+    assert DELTA_NOTE in prompt and "DESIGN.md: All icons have labels." in prompt
+    assert record["outcome"] == "findings"
+    assert fail in fail_line(record, "Design system")
+    assert not_counted(record) == []
+
+
 def test_a_quoted_new_item_is_told_to_count_and_need_a_fix(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
