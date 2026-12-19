@@ -501,8 +501,9 @@ def measured_digest_problem(
             min_mtime_ns=min_mtime_ns,
             new_findings=new_findings,
         )
-        problems += set_problems(stem, lines)
-    return problem_text("the After images", problems)
+        if lines:
+            problems += set_problems(stem, lines)
+    return problem_text("the After images", problems) if problems else None
 
 
 def measured_problem(

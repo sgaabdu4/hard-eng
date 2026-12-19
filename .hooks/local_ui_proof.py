@@ -249,8 +249,12 @@ def _local_browser_proof(
             foreign.append(stem)
     if not problems:
         for stem in foreign:
-            if line := off_surface_problem(by_image, stem, routes):
-                problems += set_problems(stem, [line])
+            line = off_surface_problem(by_image, stem, routes)
+            if line is None:
+                lines, _ = judge(stem)
+            else:
+                lines = [line]
+            problems += set_problems(stem, lines)
     return {}, problem_text("the capture sets of this route group", problems)
 
 
