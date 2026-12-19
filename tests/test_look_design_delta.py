@@ -758,3 +758,41 @@ def test_removed_lines_after_an_old_measured_item_give_the_full_read(
     assert log.exists()
     assert NOT_CENTRED in fail_line(record, "Alignment")
     assert not_counted(record) == []
+
+
+def test_an_added_line_after_an_old_measured_item_makes_it_count_in_the_delta_read(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from test_look_old_measured import NOT_CENTRED
+
+    images = old_item_round(tmp_path, project)
+    add_line(project)
+    recaptured(project, images[0])
+    capsys.readouterr()
+    record, _ = next_round(tmp_path, project, images, {"Alignment": NOT_CENTRED})
+    assert record["outcome"] == "findings"
+    assert NOT_CENTRED in fail_line(record, "Alignment")
+    assert not_counted(record) == []
+    assert "each gets a design-delta read" in capsys.readouterr().out
+
+
+def test_a_delta_read_back_to_the_branch_point_design_keeps_an_old_measured_item_old(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from test_look_old_measured import LEFT, NOT_CENTRED, pictures
+
+    (project / "DESIGN.md").write_text(DESIGN)
+    images = pictures(project, LEFT, LEFT)
+    edit(project, "DESIGN.md", OLD, REWORDED)
+    recaptured(project, images[0])
+    record, _ = next_round(tmp_path, project, images, {"Alignment": NOT_CENTRED})
+    assert record["outcome"] == "findings"
+    edit(project, "DESIGN.md", REWORDED, OLD)
+    recaptured(project, images[0])
+    still = f"Recheck R1: still shown. {NOT_CENTRED}"
+    install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": NOT_CENTRED}, still))
+    capsys.readouterr()
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD_MEASURED]
+    assert "each gets a design-delta read" in capsys.readouterr().out
