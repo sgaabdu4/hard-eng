@@ -720,6 +720,27 @@ def test_a_project_with_no_backend_never_asks_for_the_recording(
     assert asked == []
 
 
+def test_loading_the_local_stack_rules_compiles_no_recording_pattern() -> None:
+    import subprocess
+    import sys
+
+    from conftest import SOURCE
+
+    program = (
+        "import re, sys\n"
+        "seen = []\n"
+        "plain = re.compile\n"
+        "re.compile = lambda pattern, flags=0: seen.append(str(pattern)) or plain(pattern, flags)\n"
+        f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
+        "import local_stack\n"
+        "print(sum('playwright' in pattern for pattern in seen))\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, check=True
+    )
+    assert run.stdout.strip() == "0"
+
+
 def test_the_full_check_scans_the_env_rules_once_whatever_the_recording_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
