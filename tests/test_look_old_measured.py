@@ -258,27 +258,42 @@ def test_the_untouched_note_names_both_design_files(
 
 def test_the_rule_text_names_the_old_measured_item_rule() -> None:
     assert (
-        "For an untouched picture, `look` lists each [old measured item]"
-        "(look.md#old-measured-items) under `not counted` with its reason."
+        "A `[judgement]` item on an image that the change did not touch "
+        "(a capture from a clean checkout at or before the branch point has the "
+        "same bytes) does not count. Nor does an [old measured item]"
+        "(look.md#old-measured-items) on it. The image's browser findings are old "
+        "when that same-bytes capture has each of them too, as `look` matches them: "
+        "they fail nothing in `look` or an `N/A — unchanged:` line."
     ) in CHECKS.read_text()
     rule = CHECKS.with_name("look.md").read_text()
     for condition in (
+        "An old measured item does not count.",
+        "`look` lists it under `not counted`.",
+        "Leave it: it needs no fix, no dispute and no debt record.",
+        "An item is old when all of these hold:",
+        "Its kind is measured, other than `[colour]`.",
+        "Its image is untouched (checks.md defines this).",
         (
-            "A picture is untouched when its bytes match a clean capture from the branch "
-            "point or earlier."
+            "The capture of its bytes that counts at the head (the head capture) "
+            "and a clean capture of the same bytes at or before the branch point "
+            "(the base capture) show the same route and state at the same viewport size."
         ),
-        "The base capture must show the same route and state.",
-        "A `[colour]` item always counts.",
-        "Both captures must have the same measured facts for the item's key.",
+        "The nearest such base capture decides.",
+        "When several are equally near, all must agree on the required facts.",
         (
-            "For a `[weight]` or `[line]` claim, both captures must also have the same "
-            "measured facts for every element the claim names."
+            "The head and base captures hold the same facts for the item's element "
+            "and, for a `[weight]` or `[line]` item, for each element its note names."
         ),
-        "`DESIGN.md` must be unchanged from the branch point.",
-        "`UI-LIBRARY.md` must be unchanged from the branch point.",
-        "The item counts again if the picture, any required fact, or either design file changes.",
-        "It also counts if either capture lacks a required fact.",
-        "Items stamped by code and earlier measured Fails follow the same rule.",
+        "A fact missing on either side makes the item count.",
+        "`DESIGN.md` and `UI-LIBRARY.md` have the same content as at the branch point.",
+        (
+            "This also holds for a measured item whose verdict code wrote "
+            "(`— code:`), and for a measured Fail of an earlier read."
+        ),
+        "Browser findings follow the rule in checks.md.",
+        "Every other measured item counts in every read.",
+        "You may change the page or either design file.",
+        "Then fix each item that counts again.",
     ):
         assert condition in rule
 
