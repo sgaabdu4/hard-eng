@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, NamedTuple
+from urllib.parse import quote, urlsplit
 
 from agent_actions import (
     Action,
@@ -66,7 +68,7 @@ def stream(
     evidence: Path,
     timeout: int,
     overrides: dict[str, str] | None = None,
-    redact: tuple[str, ...] = (),
+    redact: re.Pattern[str] | None = None,
 ) -> list[dict[str, object]] | None:
     """The client's JSON event stream, or None when it exceeded the timeout."""
     try:
@@ -92,9 +94,7 @@ def stream(
             )
             if redact:
                 for target, text in ((out, result.stdout), (err, result.stderr)):
-                    for value in redact:
-                        text = text.replace(value, "[redacted]")
-                    target.write(text)
+                    target.write(redact.sub("[redacted]", text))
     except subprocess.TimeoutExpired:
         return None
     return events(evidence / "events.jsonl")
@@ -288,24 +288,33 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     )
 
 
-@contextmanager
-def claude_flags(settings: str) -> Generator[tuple[list[str], tuple[str, ...]]]:
-    flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
-    config = json.loads(settings)
-    helper = config.get("apiKeyHelper")
-    if not helper:
-        yield [*flags, settings], ()
-        return
-    redact = tuple(
+def private_values(helper: str, endpoint: str) -> re.Pattern[str] | None:
+    secrets = (helper, endpoint, urlsplit(endpoint).hostname, quote(endpoint, safe=""))
+    values = {
         value
-        for secret in (helper, *config.get("env", {}).values())
+        for secret in secrets
         if secret
         for value in (
             json.dumps(secret)[1:-1],
             json.dumps(secret, ensure_ascii=False)[1:-1],
             secret,
         )
-    )
+    }
+    if not values:
+        return None
+    pattern = "|".join(re.escape(s) for s in sorted(values, key=len, reverse=True))
+    return re.compile(pattern, re.IGNORECASE)
+
+
+@contextmanager
+def claude_flags(settings: str) -> Generator[tuple[list[str], re.Pattern[str] | None]]:
+    flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
+    config = json.loads(settings)
+    helper = config.get("apiKeyHelper")
+    if not helper:
+        yield [*flags, settings], None
+        return
+    redact = private_values(helper, config.get("env", {}).get("ANTHROPIC_BASE_URL", ""))
     with tempfile.NamedTemporaryFile("w", suffix=".json") as private:
         private.write(settings)
         private.flush()
