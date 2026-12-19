@@ -27,6 +27,7 @@ class Pictures:
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self.aliases: dict[str, str] = {}
         self._families: dict[str, str] = {}
+        self._hidden_digests: set[str] = set()
         self._index_captures({})
 
     def _index_captures(self, current: dict[str, str]) -> None:
@@ -186,9 +187,27 @@ class Pictures:
         }
         self._families.update(self.aliases)
         if self._families:
+            raw = self._routes.keys()
             self._index_captures(
                 {self._families[file]: file for file in files if file in self._families}
             )
+            self._hidden_digests = raw - self._routes.keys()
+
+    def best_match(
+        self, picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
+    ) -> int | None:
+        fallback = None
+        for index, entries in enumerate(held):
+            for item, earlier in entries:
+                level = same_picture(earlier, picture)
+                if level == 2:
+                    # Hiding a capture cannot promote an older read over a newer fallback.
+                    digest = str(item.get("sha256") or "")
+                    if fallback is None or digest not in self._hidden_digests:
+                        return index
+                elif level and fallback is None:
+                    fallback = index
+        return fallback
 
 
 def _families(read: list[list[dict[str, object]]], seen: set[str]) -> dict[str, str]:
@@ -234,18 +253,6 @@ def same_picture(stored: Picture, new: Picture) -> int:
     if stored[1] and stored[1] == new[1]:
         return 2
     return int(not stored[1] or not new[1])
-
-
-def best_match(picture: Picture, held: list[list[Picture]]) -> int | None:
-    """The first of `held` (newest first) that holds the same picture; with none, the first that holds a fallback match."""
-    fallback = None
-    for index, pictures in enumerate(held):
-        level = max((same_picture(each, picture) for each in pictures), default=0)
-        if level == 2:
-            return index
-        if level and fallback is None:
-            fallback = index
-    return fallback
 
 
 def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
