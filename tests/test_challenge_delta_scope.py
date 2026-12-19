@@ -458,13 +458,13 @@ PLACED = "src/a.py:3 `must fix` the list is read while it is empty\n"
 
 
 @pytest.mark.parametrize(
-    ("output", "open_places"),
+    ("output", "saved"),
     [
-        ("No `must fix` issues remain.\nVERDICT: clean", []),
-        (f"{PLACED}Two must fix findings above.\nVERDICT: findings", ["src/a.py:3"]),
+        ("No `must fix` issues remain.\nVERDICT: clean", "clean"),
+        (f"{PLACED}Two must fix findings above.\nVERDICT: findings", "findings"),
         (
             f"{PLACED}  so the reader also needs a must fix guard\nVERDICT: findings",
-            ["src/a.py:3"],
+            "findings",
         ),
     ],
     ids=["clean-summary", "findings-summary", "continuation"],
@@ -474,10 +474,28 @@ def test_a_line_that_only_mentions_must_fix_keeps_the_delta_round(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     output: str,
-    open_places: list[str],
+    saved: str,
 ) -> None:
     first_review_of_a(branch, tmp_path, monkeypatch, output)
-    assert counted(branch)[1] == open_places
+    outcome, open_places, _ = counted(branch)
+    assert (outcome, challenge.UNPLACED_MUST_FIX in open_places) == (saved, False)
     edit(branch, "src/a.py", 4, "line_4 = 44\n")
     prompt = run(branch, tmp_path, "the fix", "VERDICT: clean")
     assert "This is a delta round" in prompt
+
+
+@pytest.mark.parametrize(
+    "point",
+    ["must fix The plan lacks a test.", "- **must fix** The plan lacks a test."],
+    ids=["line-start", "bullet-and-bold"],
+)
+def test_a_must_fix_marker_at_the_line_start_with_no_place_gives_an_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    first_review_of_a(
+        branch, tmp_path, monkeypatch, f"{PLACED}{point}\nVERDICT: findings"
+    )
+    assert counted(branch)[1] == [challenge.UNPLACED_MUST_FIX, "src/a.py:3"]
+    edit(branch, "src/a.py", 4, "line_4 = 44\n")
+    prompt = run(branch, tmp_path, "the fix", "VERDICT: clean")
+    assert "This is a delta round" not in prompt

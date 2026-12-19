@@ -130,7 +130,9 @@ DELAY_SECONDS = {
 }
 PLACE_PATH = r"[\w./][\w./\-\[\]()@]*"
 PLACE = rf"{PLACE_PATH}:\d+"
-FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
+MARKUP = r"^(?:[\s>*#`\[\-]|\d+[.)])*"
+FINDING_START = re.compile(rf"{MARKUP}({PLACE})")
+MUST_FIX_START = re.compile(rf"{MARKUP}must fix\b", re.IGNORECASE)
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
 
 
@@ -489,11 +491,9 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
 
 
 def unplaced_must_fix(text: str) -> bool:
-    """Whether a line that names no file:line and is not marked as not counted says `must fix`."""
-    return any(
-        "must fix" in line.lower()
-        for line in text.splitlines()
-        if not FINDING_START.match(line) and not line.startswith(NOT_COUNTED)
+    """Whether a review that ended with findings has a point with no file:line: a line whose first word after list or markup characters is `must fix`."""
+    return text.rstrip().endswith("VERDICT: findings") and any(
+        MUST_FIX_START.match(line) for line in text.splitlines()
     )
 
 
