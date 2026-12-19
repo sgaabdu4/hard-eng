@@ -588,7 +588,8 @@ def _report_findings(texts: dict[str, str], suite: Suite) -> list[str]:
         return []
     why = (
         f"{SCRIPT}:1 runs `{suite.command}` without `{FLUTTER_REPORT}`, so a failed run "
-        f"keeps no JSON report; run `{suite.command} {FLUTTER_REPORT}` in its `e2e` mode"
+        f"keeps no JSON report; add `{FLUTTER_REPORT}` right after `{suite.command}` in its `e2e` "
+        "mode and keep its other arguments"
     )
     return [why]
 
