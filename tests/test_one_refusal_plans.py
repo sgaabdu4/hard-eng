@@ -61,6 +61,12 @@ def test_a_passing_check_with_a_spare_incomplete_capture_makes_no_more_calls(
     set_problems.assert_not_called()
     problem_text.assert_not_called()
 
+    edit_record(root, "after", 390, findings=TAP)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "spare has no measured record at 390 px" in problem
+    set_problems.assert_called()
+    problem_text.assert_called()
+
 
 def test_two_unchanged_plans_with_missing_pairs_are_both_named_by_their_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
