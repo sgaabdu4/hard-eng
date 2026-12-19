@@ -32,11 +32,11 @@ Authority: Autonomous — local plan, test and fix commits only. The coordinator
 
 ## Acceptance + steps
 
-- [ ] Regression: The Codex read counts when the last step exits 2. Issue #1534 reproduction in `tests/agent_actions.py` → `tests/test_agent_doc_cases.py::test_rule_returned_before_ls_fails`
-- [ ] A failed command without the required line gets no credit. Issue #1534 suggestion → `tests/test_agent_doc_cases.py::test_failed_chain_without_rule`
-- [ ] Regression: A Codex subagent must return the installed rule even if its chain fails. Issue #1534 suggestion in `tests/agent_actions.py` and `tests/agent_rule_cases.py` → `tests/test_agent_rule_cases.py::test_subagent_read_before_chain_failure`
-- [ ] Failed edits and shell writes get no credit. Builder brief → `tests/test_agent_rule_cases.py::test_failed_subagent_writes`
-- [ ] Claude Bash and file reports count returned text under the same rule. Issue #1534 suggestion → `tests/test_agent_results.py::test_failed_bash_keeps_returned_rule_text`
+- [x] Regression: The Codex read counts when the last step exits 2. Issue #1534 reproduction in `tests/agent_actions.py` → `tests/test_agent_doc_cases.py::test_rule_returned_before_ls_fails`
+- [x] A failed command without the required line gets no credit. Issue #1534 suggestion → `tests/test_agent_doc_cases.py::test_failed_chain_without_rule`
+- [x] Regression: A Codex subagent must return the installed rule even if its chain fails. Issue #1534 suggestion in `tests/agent_actions.py` and `tests/agent_rule_cases.py` → `tests/test_agent_rule_cases.py::test_subagent_read_before_chain_failure`
+- [x] Failed edits and shell writes get no credit. Builder brief → `tests/test_agent_rule_cases.py::test_failed_subagent_writes`
+- [x] Claude Bash and file reports count returned text under the same rule. Issue #1534 suggestion → `tests/test_agent_results.py::test_failed_bash_keeps_returned_rule_text`
 
 ## Baseline + execution
 
@@ -55,10 +55,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Focused tests, regression replay and local gates pending.
+Evidence: Focused pytest run on the original grader had five failures and three passing controls. All eight passed after the fix. Offline replay of the original event went from missing the sentence to accepting the read. Independent review and completion stay with the coordinator.
 E2E: N/A — only recorded events enter the grader.
 Real service: N/A — no service call changes.
 AI calls: N/A — replay uses saved output.
-Retro: Issue #1534 → `tests/test_agent_doc_cases.py::test_rule_returned_before_ls_fails`
+Retro: Issue #1534 → `tests/test_agent_doc_cases.py::test_rule_returned_before_ls_fails`. The Draft check caught the missing handoff. HE-FILE-LENGTH caught the oversized test file. The subagent cases now live with the rule tests.
 Delivery target: Merge
 Delivery: Pending — required remote proof.
