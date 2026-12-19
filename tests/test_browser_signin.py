@@ -473,6 +473,24 @@ def watch_first_reads(
     return opened
 
 
+def capture_first_reads(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    steps: list[list[str]],
+) -> tuple[list[Path], list[bool]]:
+    signed_account(tmp_path, browser)
+    url = f"{site}/app.html"
+    opened = watch_first_reads(browser, monkeypatch, url)
+    state_capture(tmp_path, browser, role, url, name, steps)
+    images = kept(tmp_path, name)
+    check_images(images)
+    return images, opened
+
+
 def test_indexeddb_wait_capture_restores_every_start(
     tmp_path: Path,
     site: str,
@@ -480,14 +498,15 @@ def test_indexeddb_wait_capture_restores_every_start(
     role: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    signed_account(tmp_path, browser)
-    url = f"{site}/app.html"
-    opened = watch_first_reads(browser, monkeypatch, url)
-    state_capture(
-        tmp_path, browser, role, url, "wait", [["wait", '[data-signed="yes"]']]
+    images, opened = capture_first_reads(
+        tmp_path,
+        site,
+        browser,
+        role,
+        monkeypatch,
+        "wait",
+        [["wait", '[data-signed="yes"]']],
     )
-    images = kept(tmp_path, "wait")
-    check_images(images)
     assert all(
         "states_not_reached" not in json.loads(image.with_suffix(".json").read_text())
         for image in images
@@ -502,18 +521,15 @@ def test_indexeddb_click_capture_restores_each_width(
     role: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    signed_account(tmp_path, browser)
-    url = f"{site}/app.html"
-    opened = watch_first_reads(browser, monkeypatch, url)
-    state_capture(
+    _, opened = capture_first_reads(
         tmp_path,
+        site,
         browser,
         role,
-        url,
+        monkeypatch,
         "clicked",
         [["click", "#status"], ["wait", '[data-signed="yes"]']],
     )
-    check_images(kept(tmp_path, "clicked"))
     assert opened == [True, True, True]
 
 

@@ -586,8 +586,8 @@ def shoot_page(
     opening: str = "",
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
-    from browser_notes import measure_start, noted_steps, pointer_held, session_actions
     from browser_indexed_db import check_session_image
+    from browser_notes import measure_start, noted_steps, pointer_held, session_actions
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -902,11 +902,11 @@ def dispatch(root: Path, argv: list[str]) -> int:
 
 def plain_steps(root: Path, argv: list[str]) -> int:
     from browser_notes import (
+        _session_command,
         keep_route_scripts,
         record_action,
         record_pointer,
         split_route_scripts,
-        _session_command,
     )
 
     folder = output_folder(root)

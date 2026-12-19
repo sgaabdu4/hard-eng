@@ -394,8 +394,8 @@ def capture_stepped_page(
         run_tool,
         shoot_page,
     )
-    from browser_notes import pointer_file
     from browser_indexed_db import check_restored, start_with_state
+    from browser_notes import pointer_file
     from ui_load_frames import tool_steps
     from ui_requests import settle_script
 
