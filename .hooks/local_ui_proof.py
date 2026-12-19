@@ -473,11 +473,11 @@ def _unchanged_plans_problem(
     base_branch: str,
     dirty_ui: bool,
     min_mtime_ns: int,
-) -> str | None:
+) -> Problems:
     from ui_unchanged import unchanged_problem
 
     base_sha = merge_base(root, base_branch, head=head)
-    problems = [
+    return [
         Problem(
             Path(found[2]).name if (found := UNCHANGED_LINE.match(ref)) else "",
             f"{name}: {problem}",
@@ -496,7 +496,6 @@ def _unchanged_plans_problem(
             )
         )
     ]
-    return problem_text("the unchanged pairs", problems)
 
 
 def local_ui_proof_problem(

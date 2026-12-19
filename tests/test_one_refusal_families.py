@@ -145,10 +145,11 @@ def test_the_unchanged_plans_name_every_failing_pair(tmp_path: Path) -> None:
     head = git(root, "rev-parse", "HEAD")
     write_pair(root, head, head, after_bytes=b"another-screen")
     gone = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
-    problem = local_ui_proof._unchanged_plans_problem(
+    pairs = local_ui_proof._unchanged_plans_problem(
         root, root, [("a", UNCHANGED_UX, []), ("b", gone, [])], head, "main", False, 0
     )
-    assert problem is not None
+    problem = ui_needs._plans_text(pairs, None)
+    assert problem.startswith("2 problems with the plans:")
     assert "the unchanged pair differs at 390 px" in problem
     assert "the unchanged pair has no measured record at 390 px" in problem
 
@@ -171,7 +172,7 @@ def test_two_unchanged_pairs_with_the_same_sentences_are_both_named(
     head = git(root, "rev-parse", "HEAD")
     first = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
     second = UNCHANGED_UX.replace("before-", "lost-").replace("after-", "nope-")
-    problem = local_ui_proof._unchanged_plans_problem(
+    pairs = local_ui_proof._unchanged_plans_problem(
         root,
         root,
         [("a/PLAN.md", first, []), ("b/PLAN.md", second, [])],
@@ -180,7 +181,7 @@ def test_two_unchanged_pairs_with_the_same_sentences_are_both_named(
         False,
         0,
     )
-    assert problem is not None
+    problem = ui_needs._plans_text(pairs, None)
     assert "none-390.png: a/PLAN.md: " in problem
     assert "nope-390.png: b/PLAN.md: " in problem
 
