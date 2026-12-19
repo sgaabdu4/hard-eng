@@ -533,6 +533,26 @@ def test_measured_items_count_in_a_delta_read(tmp_path: Path, project: Path) -> 
     assert not_counted(record) == []
 
 
+@pytest.mark.parametrize("read", ["delta", "full"])
+def test_colour_items_end_as_in_a_full_read(
+    tmp_path: Path, project: Path, read: str
+) -> None:
+    images = plan_round(tmp_path, project)
+    add_line(project)
+    captured(project, images[0])
+    extra = ["--plan", PLAN, *(["--all"] if read == "full" else [])]
+    for key in ("Hint", "badge #7a5c5c"):
+        fails = {"Design system": f"image-1.png: {key} [colour] off"}
+        record, prompt = next_round(tmp_path, project, images, fails, extra)
+        assert (DELTA_NOTE in prompt) == (read == "delta")
+        assert str(record["outcome"]).startswith(
+            f"not done: `image-1.png: {key} [colour]` names no key of that image for the kind colour."
+        )
+        assert record.get("rules") == [] and not_counted(record) == []
+        git(project, "commit", "-q", "--allow-empty", "-m", "next head")
+        captured(project, images[0])
+
+
 def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     tmp_path: Path, project: Path
 ) -> None:
