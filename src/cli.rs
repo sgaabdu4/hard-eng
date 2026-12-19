@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -24,8 +24,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command(rest, check_tools, check::run),
-        ["verify", rest @ ..] => run_job_command(rest, verify_tools, verify::run),
+        ["check", rest @ ..] => run_job_command(rest, true, check_tools, check::run),
+        ["verify", rest @ ..] => run_job_command(rest, true, verify_tools, verify::run),
+        ["format", rest @ ..] => run_job_command(rest, false, format_tools, check::format),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["decide", rest @ ..] => run_decide(rest),
@@ -111,10 +112,11 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
 
 fn run_job_command<T>(
     words: &[&str],
+    with_records: bool,
     resolve: fn(&Rc<Installed>) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
-    let Some(args) = parse_job_args(words, true) else {
+    let Some(args) = parse_job_args(words, with_records) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -204,6 +206,12 @@ fn check_tools(installed: &Rc<Installed>) -> check::Tools {
         oxlint: tool(installed, "oxlint"),
         oxfmt: tool(installed, "oxfmt"),
         tsc: tool(installed, "typescript"),
+    }
+}
+
+fn format_tools(installed: &Rc<Installed>) -> check::FormatTools {
+    check::FormatTools {
+        oxfmt: tool(installed, "oxfmt"),
     }
 }
 

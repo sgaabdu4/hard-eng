@@ -1154,3 +1154,119 @@ fn a_bad_example_of_each_guarded_fault_blocks_in_the_lint_job() -> Result<(), Bo
     }
     Ok(())
 }
+
+fn format_run(repo: &Repo, base: &str) -> Result<std::process::Output, Box<dyn Error>> {
+    Ok(ws::program()
+        .args(["format", "--base", base])
+        .current_dir(&repo.root)
+        .output()?)
+}
+
+#[test]
+fn format_writes_what_the_format_job_judges_and_a_second_run_changes_nothing()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("format-fix")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    let hint = format!("hard-eng format --base {}", repo.base);
+    assert!(errors.contains(&hint), "{errors}");
+    assert_eq!(errors.matches(&hint).count(), 1, "{errors}");
+
+    let done = format_run(&repo, &repo.base)?;
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    assert!(
+        text(&done.stdout).contains("1 files changed"),
+        "{}",
+        text(&done.stdout)
+    );
+    let fixed = fs::read_to_string(repo.root.join("packages/shared/src/money.ts"))?;
+    assert!(fixed.contains("export const untidy = { a: 1 };"), "{fixed}");
+
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr);
+    assert!(!errors.contains("(js-format)"), "{errors}");
+    assert_eq!(out.status.code(), Some(0), "{errors}");
+
+    let again = format_run(&repo, &repo.base)?;
+    assert_eq!(again.status.code(), Some(0));
+    assert!(
+        text(&again.stdout).contains("0 files changed"),
+        "{}",
+        text(&again.stdout)
+    );
+    Ok(())
+}
+
+#[test]
+fn format_does_not_touch_a_file_that_the_format_job_does_not_judge() -> Result<(), Box<dyn Error>> {
+    let repo = ready("format-outside")?;
+    fs::write(
+        repo.root.join("packages/shared/src/old.ts"),
+        "export const   old  =  {a:1}\n",
+    )?;
+    git(&repo.root, &["add", "packages/shared/src/old.ts"])?;
+    git(&repo.root, &["commit", "-q", "-m", "an untidy file"])?;
+    let notes = "{\"a\":   1}\n";
+    fs::write(repo.root.join("notes.json"), notes)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let done = format_run(&repo, "HEAD")?;
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    assert!(
+        text(&done.stdout).contains("1 files changed"),
+        "{}",
+        text(&done.stdout)
+    );
+    assert_eq!(
+        fs::read_to_string(repo.root.join("packages/shared/src/old.ts"))?,
+        "export const   old  =  {a:1}\n"
+    );
+    assert_eq!(fs::read_to_string(repo.root.join("notes.json"))?, notes);
+    Ok(())
+}
+
+#[test]
+fn format_never_writes_through_a_link() -> Result<(), Box<dyn Error>> {
+    let repo = ready("format-link")?;
+    let target = scratch("format-link-target")?.join("fault.ts");
+    let untidy = "var   untidy  =  {a:1}\n";
+    fs::write(&target, untidy)?;
+    std::os::unix::fs::symlink(&target, repo.root.join("packages/shared/src/also.ts"))?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const   tidy  =  {a:1}\n",
+    )?;
+    let done = format_run(&repo, &repo.base)?;
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    assert_eq!(fs::read_to_string(&target)?, untidy);
+    assert!(
+        fs::symlink_metadata(repo.root.join("packages/shared/src/also.ts"))?
+            .file_type()
+            .is_symlink()
+    );
+    Ok(())
+}
+
+#[test]
+fn format_names_a_file_that_oxfmt_cannot_parse_and_exits_1() -> Result<(), Box<dyn Error>> {
+    let repo = ready("format-unparsable")?;
+    fs::write(
+        repo.root.join("packages/shared/src/broken.ts"),
+        "const = = ;\n",
+    )?;
+    let done = format_run(&repo, &repo.base)?;
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
+    let errors = text(&done.stderr);
+    assert!(
+        errors.contains("packages/shared/src/broken.ts: oxfmt cannot parse this file"),
+        "{errors}"
+    );
+    Ok(())
+}

@@ -173,7 +173,20 @@ pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
         .collect()
 }
 
-struct TempFolder(PathBuf);
+pub struct TempFolder(PathBuf);
+
+impl TempFolder {
+    pub fn create(prefix: &str) -> Result<TempFolder, CheckError> {
+        let path =
+            std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+        fs::create_dir_all(&path).map_err(io)?;
+        Ok(TempFolder(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
@@ -255,16 +268,11 @@ fn pick_packages(
     paths: &[String],
     forced: Vec<Cause>,
 ) -> Result<(Pick, BTreeSet<String>), CheckError> {
-    let folder = TempFolder(std::env::temp_dir().join(format!(
-        "hard-eng-base-{}-{}",
-        std::process::id(),
-        unique()
-    )));
-    fs::create_dir_all(&folder.0).map_err(io)?;
-    git::write_base_manifests(root, base, &folder.0)?;
+    let folder = TempFolder::create("hard-eng-base")?;
+    git::write_base_manifests(root, base, folder.path())?;
     Ok((
-        graph::pick_with(&folder.0, root, &[], paths, forced),
-        graph::packages(&folder.0),
+        graph::pick_with(folder.path(), root, &[], paths, forced),
+        graph::packages(folder.path()),
     ))
 }
 

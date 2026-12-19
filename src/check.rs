@@ -132,6 +132,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let mut lines = Vec::new();
     let mut passed = true;
     let mut ran = 0;
+    let mut format_findings = false;
     for run_job in [format_job, lint_job, switch_off_job, types_job] {
         let job = run_job(&context)?;
         if hasher.hash()? != context.tree {
@@ -149,6 +150,8 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
             passed = false;
+            format_findings |=
+                job.name == jobs::FORMAT && matches!(job.outcome, Outcome::Findings { .. });
             lines.extend(describe(&job));
         }
     }
@@ -160,8 +163,21 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             crate::git::shown(&context.dir)
         )];
     } else {
+        let hint = if format_findings {
+            let root = if options.root == Path::new(".") {
+                String::new()
+            } else {
+                format!(" --root {}", crate::git::shell_word(&options.root))
+            };
+            format!(
+                " The format findings are fixed by: hard-eng format --base {}{root}.",
+                crate::git::shell_word(Path::new(&options.base))
+            )
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "Next step: fix the findings above, then run hard-eng check again. Evidence is in {}.",
+            "Next step: fix the findings above, then run hard-eng check again. Evidence is in {}.{hint}",
             crate::git::shown(&context.dir)
         ));
     }
@@ -249,6 +265,108 @@ fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, 
     })
 }
 
+fn oxfmt_args(mode: &str, settings: &Path, files: &[String]) -> Vec<OsString> {
+    let mut args = os(&[
+        mode,
+        "--disable-nested-config",
+        "--no-ignore=cli,config",
+        "-c",
+    ]);
+    args.push(settings.as_os_str().to_owned());
+    args.extend(file_args(files));
+    args
+}
+
+pub struct FormatTools {
+    pub oxfmt: work::Tool,
+}
+
+fn escaped_output(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+}
+
+fn unparsed_files(output: &str) -> Vec<String> {
+    let mut files: Vec<String> = output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(",-["))
+        .filter_map(|rest| rest.strip_suffix(']'))
+        .filter_map(|place| place.rsplitn(3, ':').nth(2))
+        .map(str::to_owned)
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+pub fn format(options: &work::Options<FormatTools>) -> Result<Summary, CheckError> {
+    let loaded = work::load(&options.root, &options.base)?;
+    let files = work::lintable(&loaded.root, &loaded.changes);
+    if files.is_empty() {
+        return Ok(Summary {
+            passed: true,
+            lines: vec!["hard-eng format: no changed JavaScript or TypeScript file".into()],
+        });
+    }
+    let folder = work::TempFolder::create("hard-eng-format")?;
+    let settings = folder.path().join("js-format.settings.json");
+    fs::write(&settings, OXFMT_SETTINGS).map_err(io)?;
+    let before: Vec<Option<Vec<u8>>> = files
+        .iter()
+        .map(|file| git::read_project_file(&loaded.root, file))
+        .collect();
+    let mut command = work::tool_command(&options.tools.oxfmt.path()?, &loaded.root);
+    command.args(oxfmt_args("--write", &settings, &files));
+    let output = command.output().map_err(|error| {
+        CheckError(format!(
+            "oxfmt cannot start: {error}. Next step: {INSTALL_STEPS}."
+        ))
+    })?;
+    let changed = files
+        .iter()
+        .zip(&before)
+        .filter(|(file, before)| git::read_project_file(&loaded.root, file) != **before)
+        .count();
+    if output.status.success() {
+        return Ok(Summary {
+            passed: true,
+            lines: vec![format!(
+                "hard-eng format: {changed} files changed ({} files judged)",
+                files.len()
+            )],
+        });
+    }
+    let said = format!(
+        "{}\n{}",
+        escaped_output(&output.stdout),
+        escaped_output(&output.stderr)
+    );
+    let named = unparsed_files(&said);
+    let mut lines: Vec<String> = named
+        .iter()
+        .map(|file| format!("{file}: oxfmt cannot parse this file, so it is not formatted"))
+        .collect();
+    if named.is_empty() {
+        lines.push(format!(
+            "oxfmt failed with {} and named no file: {}",
+            output
+                .status
+                .code()
+                .map_or("no exit code".to_owned(), |code| format!(
+                    "exit code {code}"
+                )),
+            said.trim()
+        ));
+    }
+    lines.push(format!(
+        "hard-eng format: {changed} files changed, {} files not formatted. Next step: fix the syntax of the named files, then run hard-eng format again.",
+        named.len()
+    ));
+    Ok(Summary {
+        passed: false,
+        lines,
+    })
+}
+
 fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::FORMAT;
     if context.lintable.is_empty() {
@@ -256,14 +374,7 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     }
     let settings = context.dir.join("js-format.settings.json");
     fs::write(&settings, OXFMT_SETTINGS).map_err(io)?;
-    let mut args = os(&[
-        "--check",
-        "--disable-nested-config",
-        "--no-ignore=cli,config",
-        "-c",
-    ]);
-    args.push(settings.clone().into_os_string());
-    args.extend(file_args(&context.lintable));
+    let args = oxfmt_args("--check", &settings, &context.lintable);
     let run = exec_pinned(context, "oxfmt", &context.oxfmt.path()?, &args)?;
     let evidence = context.dir.join("js-format.txt");
     fs::write(&evidence, &run.stdout).map_err(io)?;
