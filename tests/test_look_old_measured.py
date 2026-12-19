@@ -433,6 +433,22 @@ def test_an_earlier_branch_file_uses_the_current_capture_with_equal_bytes(
     assert result["outcome"] == "clean"
 
 
+@pytest.mark.parametrize("other_name", ["aaa.png", "zzz.png"])
+@pytest.mark.parametrize(("route", "steps"), [("/orders", None), ("/leads", ["click"])])
+def test_a_renamed_copy_with_two_current_screens_cannot_clear_an_item(
+    tmp_path: Path, project: Path, other_name: str, route: str, steps: list[str] | None
+) -> None:
+    original = pictures(project, LEFT, LEFT)[0]
+    other = original.with_name(other_name)
+    other.write_bytes(original.read_bytes())
+    ui_measure.write_record(project, other, 390, [], route, measured=LEFT, steps=steps)
+    copy = original.with_name("copy.png")
+    copy.write_bytes(other.read_bytes())
+    record = read_item(tmp_path, project, [copy], NOT_CENTRED)
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
 def test_the_nearest_capture_wins_when_both_carry_to_the_head(
     tmp_path: Path, project: Path
 ) -> None:
