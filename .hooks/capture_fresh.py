@@ -419,6 +419,8 @@ def update_path_problem(root: Path, base: str, commit: str) -> str:
     from update import UNPROVEN, recorded_revisions, release_scaffold
 
     if not (revisions := recorded_revisions(root, base, commit)):
+        if git_stdout(root, "ls-tree", base, "--", SOURCE_FILE) == "":
+            return f"The base has no Hard Eng installation, so there is no update route. Take the capture at the base with `git switch --detach {base[:12]}`, then switch back with `git switch -`"
         return f"The installed revisions are missing or invalid. Check the recorded revisions in {SOURCE_FILE} at the base and the update commit, then run the check again"
     try:
         installed, source, old = keep(
