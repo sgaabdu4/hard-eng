@@ -22,7 +22,7 @@ class Pictures:
         self.captures = captures
         self.by_digest: dict[str, Captures] = {}
         self._inputs: dict[tuple[str, str], CaptureInputs] = {}
-        self._current: dict[tuple[Path, str, str, str], Capture | None] = {}
+        self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
@@ -51,13 +51,25 @@ class Pictures:
             lambda: cls([record for _, record in browser_record_files(root)]),
         )
 
-    def current(self, root: Path, head: str, file: str, digest: str) -> Capture | None:
+    def current(
+        self, root: Path, head: str, file: str, digest: str, *, unique: bool = False
+    ) -> Capture | None:
         key = (root, head, file, digest)
         if key not in self._current:
-            self._current[key] = current_capture(
+            self._current[key] = current_captures(
                 root, head, file, self.by_digest.get(digest, [])
             )
-        return self._current[key]
+        closest = self._current[key]
+        if unique and len(closest) > 1:
+            from ui_regress import _same_screen
+
+            first = closest[0]
+            if any(
+                not (_same_screen(record, first) and _same_screen(first, record))
+                for record in closest[1:]
+            ):
+                return None
+        return next(iter(closest), None)
 
     def files(
         self, root: Path | None, head: str, digests: list[str], files: list[str]
@@ -189,9 +201,7 @@ def nearest_captures(root: Path, head: str, records: Captures) -> Captures:
     return [record for record in records if record["commit"] in commits]
 
 
-def current_capture(
-    root: Path, head: str, file: str, records: Captures
-) -> Capture | None:
+def current_captures(root: Path, head: str, file: str, records: Captures) -> Captures:
     from capture_fresh import capture_current
     from ui_regress import _same_screen
 
@@ -211,10 +221,7 @@ def current_capture(
         if capture_current(root, record, head, allow_dirty=True)
     ]
     closest = nearest_captures(root, head, current)
-    return next(
-        (record for record in closest if record.get("image") == file),
-        next(iter(closest), None),
-    )
+    return [record for record in closest if record.get("image") == file] or closest
 
 
 def with_bytes(captures: Captures, digest: str, file: str = "") -> Captures:

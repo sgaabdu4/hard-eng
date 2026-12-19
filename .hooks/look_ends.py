@@ -265,7 +265,7 @@ def ends_of(
         ):
             continue
         untouched_frames.add(name)
-        own = known.current(root, head, file, digest)
+        own = known.current(root, head, file, digest, unique=True)
         if not own or not own.get("measured"):
             continue
         same = [record for record in candidates if _same_screen(record, own)]
