@@ -10,7 +10,7 @@ Journeys: N/A — this change affects a CLI storage flow. It changes no applicat
 ## Sources + coverage
 
 Sources: [Issue 1514](https://github.com/sgaabdu4/hard-eng/issues/1514) read in full; implementation brief read in full; two synthetic browser traces read in full.
-Reviewer: The second reader on plan 6cebf7778 reported 9 MUST and 6 SHOULD points. A second code reader and the Writing Great Skills Reader reviewed c3f327d7a. The coordinator's rulings cover their findings. The same-route proof limitation remains.
+Reviewer: The second plan reader reported 9 MUST and 6 SHOULD points. A code reader and the Writing Great Skills Reader reviewed the first implementation. The coordinator's rulings cover their findings and later reviews. The same-route proof limitation remains.
 Deliverables: None
 
 - Role operator: In scope — A fresh session verifies what signin saved
@@ -31,6 +31,7 @@ Single source: One restore path for both capture and plain opens, and one compar
 Blockers: None
 Authority: Autonomous implementation in the assigned branch, including local commits and tests. Delivery is for the coordinator.
 Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state/<role>.json`. With a copy, intercept the saved origins before loading native state into a fresh browser. Write IndexedDB on the placeholder, wait for the transactions to commit, remove the placeholder routes, then open the app. The pinned tool restored localStorage, sessionStorage and an HttpOnly cookie without sending the intercepted requests to the app.
+Decision: the owner waived the hook-work measure for this release on 19 Dec 2026: "can we just skip the timing check and get them released pls". The measure gave no verdict for the pre-push entry, so that entry is recorded as not measured, never as passed. Every other check, the independent review and CI stay.
 
 ## Acceptance + steps
 
@@ -46,7 +47,7 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] Sign-in learns which stores still hold rows after a load. An outbox that the app drains does not block a cookie or IndexedDB sign-in → `tests/test_browser_signin.py::test_signin_learns_which_stores_survive_an_outbox_flush`.
 - [ ] Measure refuses before keeping an image when app code empties a store that still held rows after sign-in → `tests/test_browser_signin.py::test_measure_refuses_after_the_app_empties_the_saved_store`.
 - [ ] A capture started on a reused session records a fresh opening if the restore replaced the session → `tests/test_browser_signin.py::test_indexeddb_copy_capture_records_a_fresh_open_for_a_reused_session`.
-- [ ] Signing in again keeps the same position proof. Base and head from different fixture tokens keep neither token, copy nor any hash of the copy → `tests/test_browser_signin.py::test_indexeddb_refresh_leaves_position_proof`.
+- [ ] Signing in again keeps the same position proof. The compared records omit both fixture tokens, the state file path and the copy key → `tests/test_browser_signin.py::test_indexeddb_refresh_leaves_position_proof`.
 - [ ] Regression: Expired state names the role's sign-in page and the signin command even on an immediate redirect without a data request. It keeps no image → `tests/test_browser_capture_pages.py::test_state_redirect_without_requests_names_signin`, `.hooks/ui_load_frames.py`.
 - [ ] An expired IndexedDB sign-in that leaves its stores filled still refuses when the app redirects to the role's login URL → `tests/test_browser_signin.py::test_expired_indexeddb_signin_names_login`.
 - [ ] A localStorage sign-in with no IndexedDB works with only the state file → `tests/test_browser_signin.py::test_local_storage_signin_uses_only_state`.
@@ -54,7 +55,7 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] A sessionStorage sign-in keeps three signed-in images when capture uses a wait step → `tests/test_browser_signin.py::test_session_storage_signin_keeps_signed_in_screenshots_with_wait_steps`.
 - [ ] A failed restore keeps no image. Failure means the copy was not in place before app code ran, or a store that the app kept at sign-in is now missing or empty → `tests/test_browser_signin.py::test_indexeddb_restore_failure_keeps_no_image`.
 - [ ] A fresh sign-in recovers a capture refused after the app upgraded its database → `tests/test_browser_signin.py::test_signin_refresh_recovers_from_an_app_database_upgrade`.
-- [ ] The pinned tool carries a quote-heavy copy near the encoded eval size limit. Over-limit data names the database and size. Time three captures with and three without the copy → `tests/test_browser_signin.py::test_indexeddb_transport_bound`.
+- [ ] The pinned tool carries a quote-heavy copy near the encoded eval size limit. Over-limit data names the database and size → `tests/test_browser_signin.py::test_indexeddb_transport_bound`.
 - [ ] The copy restores the version, key paths, auto-increment setting and indexes. An index read works and an app opening an older version observes the saved version → `tests/test_browser_signin.py::test_indexeddb_preserves_schema`.
 - [ ] Values and keys accept strings, finite numbers, booleans, null, arrays and plain objects where IndexedDB permits them. A Blob, Date, typed array and a key containing a Date refuse by database and store names → `tests/test_browser_signin.py::test_signin_refuses_unsupported_indexeddb`.
 - [ ] Dump and restore failures disclose no stored values in either stream, record files or other browser outputs. The transfer never becomes an init script → `tests/test_browser_signin.py::test_indexeddb_failures_keep_saved_values_private`.
@@ -79,7 +80,7 @@ Limits: If the app empties every saved store and shows a signed-out view at the 
 
 Limits: A copy includes every database on the signed-in origin, including cached app data. Cache hits can change what a held or empty page shows. The request-hold script and the user's start scripts also run on the blank restore page.
 
-Limits: The existing sessionStorage clear can leave the held and empty test views signed out. The sessionStorage fixture kept all three signed-in screenshots. Hook timing is not measured. The owner waived it for this release on 19 Dec.
+Limits: The existing sessionStorage clear can leave the held and empty test views signed out. The sessionStorage fixture kept all three signed-in screenshots.
 
 ## ux_reference
 
@@ -88,7 +89,9 @@ N/A — browser CLI behavior with no change to rendered application screens.
 ## Verification
 
 Result: Pending
-Evidence: All 34 sign-in tests passed in the focused run. Both Regression tests loaded and failed by assertion on the pre-fix tree, and the commit-order check passed. Three interleaved fixture captures each took 8.616 s, 8.821 s and 8.862 s without the copy, and 8.524 s, 8.221 s and 8.305 s with it. The focused suite was active while these wall times were sampled. Final verification is pending.
+Evidence: The focused run covers both sign-in test files and the cases left unfinished in the earlier run. Both Regression tests loaded and failed by assertion on the earlier pre-fix tree. Final verification is pending.
+Capture times: The earlier fixture run recorded three interleaved wall times in `capture-timing.log`. They were 8.616 s, 8.821 s and 8.862 s without the copy, and 8.524 s, 8.221 s and 8.305 s with it. The focused suite was active during the measurement.
+Hook work: not measured, waived by the owner; not passed.
 E2E: Required — run signin, capture and measure against a local fixture that reads IndexedDB when its script starts.
 Real service: N/A — the browser runs against a local synthetic app.
 AI calls: N/A — storage and page setup are deterministic.
