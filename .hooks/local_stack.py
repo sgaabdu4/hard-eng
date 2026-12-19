@@ -540,7 +540,7 @@ def _suite_arguments(script: str, words: list[str]) -> list[set[str]]:
         for segment in split_shell_segments(line):
             for inner in segment.substs:
                 found.extend(_suite_arguments(inner, words))
-            parts = skip_launcher_prefix(segment.tokens)
+            parts = skip_launcher_prefix(segment.tokens, wrappers=True)
             head = parts[0].rsplit("/", 1)[-1] if parts else ""
             if head == "mise" and "--" in parts:
                 parts = parts[parts.index("--") + 1 :]

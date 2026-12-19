@@ -574,8 +574,8 @@ def test_only_the_recording_check_reads_behind_xvfb_run_and_timeout(
         "    env:\n      E2E_BASE_URL: https://staging.example.test\n    steps:",
     )
     cleanup = f"      - if: always()\n        run: {wrap}python3 .hooks/hard-eng.py e2e-cleanup\n"
-    gates = {"packages": [], "shared": [], "e2e": {"leftovers": ["python3", "l.py"]}}
-    _write(tmp_path, "hard-eng.gates.json", json.dumps(gates))
+    gates = '{"packages": [], "shared": [], "e2e": {"leftovers": ["python3", "l.py"]}}'
+    _write(tmp_path, "hard-eng.gates.json", gates)
     for text in (hosted.replace("- run: npx", f"- run: {wrap}npx"), hosted + cleanup):
         assert len(e2e_cleanup_hits(tmp_path, {**spec, ci: text})) == 1
     assert _cd_target(f"{wrap}cd web".split()) is None
