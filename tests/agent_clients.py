@@ -85,11 +85,11 @@ def stream(
     redact: re.Pattern[str] | None = None,
 ) -> list[dict[str, object]] | None:
     """The client's JSON event stream, or None when it exceeded the timeout."""
-    try:
-        with (
-            (evidence / "events.jsonl").open("w") as out,
-            (evidence / "stderr.log").open("w") as err,
-        ):
+    with (
+        (evidence / "events.jsonl").open("w") as out,
+        (evidence / "stderr.log").open("w") as err,
+    ):
+        try:
             result = run_in_group(
                 command,
                 cwd=root,
@@ -106,11 +106,15 @@ def stream(
                 stderr=subprocess.PIPE if redact else err,
                 timeout=timeout,
             )
-            if redact:
-                for target, text in ((out, result.stdout), (err, result.stderr)):
-                    target.write(redact.sub("[redacted]", text))
-    except subprocess.TimeoutExpired:
-        return None
+        except subprocess.TimeoutExpired as expired:
+            result = expired
+        if redact:
+            for target, text in ((out, result.stdout), (err, result.stderr)):
+                if isinstance(text, bytes):
+                    text = text.decode(errors="replace")
+                target.write(redact.sub("[redacted]", text or ""))
+        if isinstance(result, subprocess.TimeoutExpired):
+            return None
     return events(evidence / "events.jsonl")
 
 
