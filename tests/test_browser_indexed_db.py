@@ -1,5 +1,6 @@
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -44,6 +45,93 @@ def fallback_login(
             plain_step(root, name, "close")
 
 
+def optional_command(
+    tmp_path: Path,
+    case: str,
+    step: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    with_copy: bool,
+) -> None:
+    import browser_signin
+    from browser_indexed_db import IndexedDB, check_restored, prepare_plain_state
+    from ui_load_frames import set_viewport
+
+    state = tmp_path / "admin.json"
+    origin = "https://app.front.test"
+    url = origin + "/account"
+    source = "https://api.backend.test"
+    copy = IndexedDB(
+        origin=source if case == "6-host" else origin,
+        databases=[{"name": "cache", "stores": []}],
+    )
+    domain = "api.backend.test" if case == "7-cookie" else "app.front.test"
+    data: dict[str, object] = {"cookies": [{"domain": domain}]}
+    if with_copy and case != "7-cookie":
+        data[app.COPY] = {} if case.startswith("5-") else copy
+    state.write_text(json.dumps(data))
+
+    def verified(*args: object, **kwargs: object) -> bool:
+        return True
+
+    if case == "8-encrypted":
+        state.write_bytes(b"\xffencrypted")
+        monkeypatch.setattr(browser_signin, "check_saved", verified)
+        browser_signin.verify_page_state(
+            step, state, url, origin + "/login", copy if with_copy else None, ""
+        )
+        assert state.read_bytes() == b"\xffencrypted"
+    elif case.startswith(("6-", "7-")):
+        if with_copy:
+            check_restored(str(state), url)
+        step("screenshot", "page.png")
+    elif case.startswith("4-") or case == "5-capture":
+        if case == "4-large":
+            monkeypatch.setattr("browser_indexed_db.TRANSPORT_BYTES", 1)
+        assert not set_viewport(step, 390, str(state))
+    else:
+        option = "--" + case.removeprefix("2-")
+        flags = [option] if case.startswith("2-") and case != "2-reused" else []
+        if option in ("--profile", "--cdp"):
+            flags.append("fixture")
+        args = ["--session", "fresh", *flags, "--state", str(state), "open", url]
+        command = prepare_plain_state(step, tmp_path, args, case == "2-reused")
+        step(*command)
+
+
+def command_trace(
+    tmp_path: Path,
+    case: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    with_copy: bool,
+) -> tuple[list[tuple[str, ...]], list[str]]:
+    calls: list[tuple[str, ...]] = []
+    errors: list[str] = []
+
+    def record() -> None:
+        if message := capsys.readouterr().err:
+            errors.append(message)
+            calls.append(("note",))
+
+    def step(*args: str, text: str | None = None) -> str:
+        record()
+        calls.append(args)
+        if args[:3] == ("--json", "state", "load"):
+            if case == "4-load":
+                raise ValueError(app.TOKEN)
+            return json.dumps({"success": True, "data": {}})
+        if args[0] == "eval":
+            result = {"3-plain": False, "4-start": "already-open", "4-result": False}
+            return json.dumps(json.dumps(result.get(case, True)))
+        return ""
+
+    optional_command(tmp_path, case, step, monkeypatch, with_copy=with_copy)
+    record()
+    return calls, errors
+
+
 @pytest.mark.parametrize(
     ("case", "cause"),
     [
@@ -74,10 +162,6 @@ def test_optional_copy_keeps_the_native_step(
     case: str,
     cause: str,
 ) -> None:
-    import browser_signin
-    from browser_indexed_db import IndexedDB, check_restored, prepare_plain_state
-    from ui_load_frames import set_viewport
-
     if case == "9-login":
         fallback_login(
             tmp_path,
@@ -87,111 +171,33 @@ def test_optional_copy_keeps_the_native_step(
             capsys,
         )
         return
-    state = tmp_path / "admin.json"
-    origin = "https://app.front.test"
-    url = origin + "/account"
-    source = "https://api.backend.test"
-    copy = IndexedDB(
-        origin=source if case == "6-host" else origin,
-        databases=[{"name": "cache", "stores": []}],
-    )
-    calls: list[tuple[str, ...]] = []
-    errors: list[str] = []
-
-    def record() -> None:
-        if message := capsys.readouterr().err:
-            errors.append(message)
-            calls.append(("note",))
-
-    def step(*args: str, text: str | None = None) -> str:
-        record()
-        calls.append(args)
-        if args[:3] == ("--json", "state", "load"):
-            if case == "4-load":
-                raise ValueError(app.TOKEN)
-            return json.dumps({"success": True, "data": {}})
-        if args[0] == "eval":
-            result = {"3-plain": False, "4-start": "already-open", "4-result": False}
-            return json.dumps(json.dumps(result.get(case, True)))
-        return ""
-
-    def verified(*args: object, **kwargs: object) -> bool:
-        return True
-
-    def run(with_copy: bool) -> None:
-        calls.clear()
-        errors.clear()
-        domain = "api.backend.test" if case == "7-cookie" else "app.front.test"
-        data: dict[str, object] = {"cookies": [{"domain": domain}]}
-        if with_copy and case != "7-cookie":
-            data[app.COPY] = {} if case.startswith("5-") else copy
-        state.write_text(json.dumps(data))
-        if case == "8-encrypted":
-            state.write_bytes(b"\xffencrypted")
-            monkeypatch.setattr(browser_signin, "check_saved", verified)
-            browser_signin.verify_page_state(
-                step, state, url, origin + "/login", copy if with_copy else None, ""
-            )
-            assert state.read_bytes() == b"\xffencrypted"
-        elif case.startswith(("6-", "7-")):
-            if with_copy:
-                check_restored(str(state), url)
-            step("screenshot", "page.png")
-        elif case.startswith("4-") or case == "5-capture":
-            if case == "4-large":
-                monkeypatch.setattr("browser_indexed_db.TRANSPORT_BYTES", 1)
-            assert not set_viewport(step, 390, str(state))
-        else:
-            option = "--" + case.removeprefix("2-")
-            flags = [option] if case.startswith("2-") and case != "2-reused" else []
-            if option in ("--profile", "--cdp"):
-                flags.append("fixture")
-            args = ["--session", "fresh", *flags, "--state", str(state), "open", url]
-            command = prepare_plain_state(step, tmp_path, args, case == "2-reused")
-            step(*command)
-        record()
-
-    run(False)
+    native, errors = command_trace(tmp_path, case, capsys, monkeypatch, with_copy=False)
     assert not errors
-    native = calls.copy()
     try:
-        run(True)
+        calls, errors = command_trace(
+            tmp_path, case, capsys, monkeypatch, with_copy=True
+        )
     except ValueError as error:
         raise AssertionError(f"{case} refused the native command") from error
     assert app.TOKEN not in "".join(errors)
     if case == "1-open":
         assert ("eval", "--stdin") in calls
-        assert calls[-1] == ("--session", "fresh", "open", url)
+        assert calls[-1] == (
+            "--session",
+            "fresh",
+            "open",
+            "https://app.front.test/account",
+        )
         assert not errors
     elif not cause:
         assert not errors and calls == native
     else:
-        assert (
-            len(errors) == 1
-            and errors[0].count("IndexedDB") >= 1
-            and cause in errors[0]
-        )
+        assert len(errors) == 1 and "IndexedDB" in errors[0] and cause in errors[0]
         assert len(errors[0].splitlines()) == 1
         note = calls.index(("note",))
         assert calls[note + 1 :] == native
         if case.startswith(("3-", "4-")):
             assert calls[note - 1] == ("close",)
-
-
-@pytest.mark.parametrize("old_list", [True, False])
-def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
-    from browser_indexed_db import saved_indexed_db
-
-    state = tmp_path / "admin.json"
-    db = {"name": "account", "stores": list[str]()}
-    state.write_text(
-        json.dumps({app.COPY: {"origin": "https://app.test", "databases": [db]}})
-    )
-    if old_list:
-        data = json.loads(state.read_text())
-        data[app.COPY]["kept"] = [["account", "unused"]]
-        state.write_text(json.dumps(data))
-    assert saved_indexed_db(state) is not None
 
 
 @pytest.mark.parametrize("failure", ["timeout", "parse", "eval", "reopen", "close"])
@@ -424,32 +430,39 @@ def test_dump_reports_only_the_named_databases_size(
         step("close")
 
 
-def test_plain_restore_recovers_after_removing_the_start_script(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path
+@pytest.mark.parametrize(
+    "script_text",
+    ['indexedDB.open("preload");', "IDBObjectStore.prototype.add = () => {};"],
+    ids=["start-script", "lost-write"],
+)
+def test_plain_restore_falls_back_to_a_cookie(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, script_text: str
 ) -> None:
-    app.signed_account(tmp_path, browser)
+    app.cookie_with_cache(tmp_path, browser)
     script = tmp_path / "preload.js"
-    script.write_text('indexedDB.open("preload");')
-    name = session()
-    start = ("--state", str(role), "set", "viewport", "390", "900")
-    try:
-        with pytest.raises(AssertionError, match="start script") as failed:
-            plain_step(tmp_path, name, "--init-script", str(script), *start)
-        assert "remove" in str(failed.value).lower()
-        assert "browser signin" not in str(failed.value)
-    finally:
-        plain_step(tmp_path, name, "close")
-    open_after_removing_script(tmp_path, site, start)
-
-
-def open_after_removing_script(
-    tmp_path: Path, site: str, start: tuple[str, ...]
-) -> None:
+    script.write_text(script_text)
     name = session()
     try:
-        plain_step(tmp_path, name, *start)
-        plain_step(tmp_path, name, "open", site + "/app.html")
+        plain_step(
+            tmp_path,
+            name,
+            "--init-script",
+            str(script),
+            "--state",
+            str(role),
+            "open",
+            site + "/app.html",
+        )
         plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+        assert (
+            plain_step(
+                tmp_path,
+                name,
+                "eval",
+                'indexedDB.databases().then(dbs => dbs.some(db => db.name === "account"))',
+            ).strip()
+            == "false"
+        )
     finally:
         plain_step(tmp_path, name, "close")
 
@@ -577,33 +590,29 @@ def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
         ("127.0.0.1", "127.0.0.1", True),
     ],
 )
-@pytest.mark.parametrize("kind", ["cookies", "origins", "copy"])
 def test_capture_checks_related_hosts(
-    tmp_path: Path, source: str, host: str, related: bool, kind: str
+    tmp_path: Path,
+    source: str,
+    host: str,
+    related: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     from browser_indexed_db import check_restored
 
     state = tmp_path / "admin.json"
     origin = "https://" + source.lstrip(".")
-    data = {
-        "cookies": {"cookies": [{"domain": source}]},
-        "origins": {"origins": [{"origin": origin}]},
-        "copy": {
-            app.COPY: {
-                "origin": origin,
-                "databases": [{"name": "db", "stores": [{"name": "store"}]}],
-                "kept": [["db", "store"]],
+    state.write_text(
+        json.dumps(
+            {
+                app.COPY: {
+                    "origin": origin,
+                    "databases": [{"name": "db", "stores": [{"name": "store"}]}],
+                }
             }
-        },
-    }
-    state.write_text(json.dumps(data[kind]))
-
-    url = f"https://{host}/app"
-    if related:
-        assert check_restored(str(state), url) == (kind == "copy")
-    else:
-        with pytest.raises(ValueError, match="same host"):
-            check_restored(str(state), url)
+        )
+    )
+    assert check_restored(str(state), f"https://{host}/app")
+    assert ("IndexedDB" in capsys.readouterr().err) != related
 
 
 @pytest.mark.parametrize("interrupt", [True, False])
@@ -621,7 +630,6 @@ def test_plain_restore_removes_routes_when_stopped(
                 app.COPY: {
                     "origin": origin,
                     "databases": [{"name": "db", "stores": []}],
-                    "kept": [["db", "store"]],
                 },
             }
         )
@@ -640,22 +648,21 @@ def test_plain_restore_removes_routes_when_stopped(
             raise ValueError("failed")
         return ""
 
-    with pytest.raises(KeyboardInterrupt if interrupt else ValueError):
-        prepare_plain_state(
-            stop,
-            tmp_path,
-            [
-                "--session",
-                session(),
-                "--state",
-                str(state),
-                "set",
-                "viewport",
-                "390",
-                "900",
-            ],
-            False,
-        )
+    args = [
+        "--session",
+        session(),
+        "--state",
+        str(state),
+        "set",
+        "viewport",
+        "390",
+        "900",
+    ]
+    if interrupt:
+        with pytest.raises(KeyboardInterrupt):
+            prepare_plain_state(stop, tmp_path, args, False)
+    else:
+        assert prepare_plain_state(stop, tmp_path, args, False) == args
     assert not active
 
 
@@ -716,60 +723,3 @@ def test_screenshot_without_a_state_note_loads_no_restore_modules(
             tmp_path, ["--session", session(), "screenshot", "shot.png"]
         )
     assert modules.isdisjoint(sys.modules)
-
-
-def test_restore_detects_a_lost_write_before_open(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path
-) -> None:
-    app.signed_account(tmp_path, browser)
-    script = tmp_path / "drop.js"
-    script.write_text("IDBObjectStore.prototype.add = () => {};")
-    start = ("--state", str(role), "set", "viewport", "390", "900")
-    name = session()
-    try:
-        with pytest.raises(AssertionError, match='database "account", store "people"'):
-            plain_step(tmp_path, name, "--init-script", str(script), *start)
-    finally:
-        plain_step(tmp_path, name, "close")
-    open_after_removing_script(tmp_path, site, start)
-
-
-def test_restore_failure_after_a_new_signin_gives_a_way_to_prove_the_page(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    role: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    app.signed_account(tmp_path, browser)
-    script = tmp_path / "blocked.js"
-    script.write_text("IDBObjectStore.prototype.add = () => { throw new Error(); };")
-    for attempt in range(2):
-        if attempt:
-            assert app.signin(browser, tmp_path) == 0
-        with monkeypatch.context() as patch:
-            patch.setenv(browser.INIT_SCRIPTS, str(script))
-            assert (
-                app.capture(
-                    browser,
-                    tmp_path,
-                    site + "/app.html",
-                    "failed",
-                    "--state",
-                    str(role),
-                )
-                == 1
-            )
-        assert not app.kept(tmp_path, "failed")
-        error = capsys.readouterr().err
-    assert (
-        "project's own browser tests" in error
-        and "with the facts in this message" in error
-    )
-    name = session()
-    try:
-        plain_step(tmp_path, name, "open", site + "/finish.html")
-        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
-    finally:
-        plain_step(tmp_path, name, "close")

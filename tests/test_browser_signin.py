@@ -295,15 +295,10 @@ def test_signin_saves_only_landing_origin(
     capture(browser, tmp_path, f"{landing}/app.html", "landing", "--state", str(role))
     check_images(kept(tmp_path, "landing"))
     capsys.readouterr()
-    assert (
-        capture(browser, tmp_path, f"{site}/app.html", "other", "--state", str(role))
-        == 1
-    )
+    capture(browser, tmp_path, f"{site}/app.html", "other", "--state", str(role))
     error = capsys.readouterr().err
-    assert site in error and landing in error and "use the same host" in error.lower()
-    assert kept(tmp_path, "other") == []
-    capture(browser, tmp_path, f"{landing}/app.html", "other", "--state", str(role))
-    check_images(kept(tmp_path, "other"))
+    assert site in error and landing in error and error.count("IndexedDB") == 1
+    assert len(kept(tmp_path, "other")) == 3
     data = json.loads(role.read_text())
     data["cookies"] = [
         {
@@ -612,15 +607,12 @@ def test_indexeddb_measure_restores_on_the_first_step(
 
     signed_account(tmp_path, browser)
     url = f"{site}/app.html"
-    refused = session()
+    first = session()
     try:
-        with pytest.raises(
-            AssertionError,
-            match="hard-eng.py browser --session .*--state .*set viewport",
-        ):
-            plain_step(tmp_path, refused, "--state", str(role), "open", url)
+        plain_step(tmp_path, first, "--state", str(role), "open", url)
+        plain_step(tmp_path, first, "wait", '[data-signed="yes"]')
     finally:
-        plain_step(tmp_path, refused, "close")
+        plain_step(tmp_path, first, "close")
     records: list[dict[str, object]] = []
     for capture_name in ("manual-first", "manual-second"):
         name = session()
@@ -667,27 +659,34 @@ def test_expired_indexeddb_signin_names_login(
     assert kept(tmp_path, "expired") == []
 
 
-def test_indexeddb_restore_failure_keeps_no_image(
+def cookie_with_cache(root: Path, browser: ModuleType) -> None:
+    login_page(
+        root,
+        write_account(
+            TOKEN, 'document.cookie = "fixture=signed; Path=/";' + move_to("/app.html")
+        ),
+    )
+    account_page(root, 'show(document.cookie.includes("fixture=signed"));')
+    assert signin(browser, root) == 0
+
+
+def test_failed_restore_keeps_the_cookie_and_reports_once(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     role: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    signed_account(tmp_path, browser)
+    cookie_with_cache(tmp_path, browser)
     content = json.loads(role.read_text())
     content[COPY]["databases"][0]["version"] = -1
     role.write_text(json.dumps(content))
-    assert (
-        capture(browser, tmp_path, f"{site}/app.html", "broken", "--state", str(role))
-        == 1
+    state_capture(
+        tmp_path, browser, role, f"{site}/app.html", "broken", [["wait", "30"]]
     )
     error = capsys.readouterr().err
-    assert "hard-eng.py browser signin admin --session" in error
-    assert "project's own browser tests" in error and "again" in error
-    assert kept(tmp_path, "broken") == []
-    assert signin(browser, tmp_path) == 0
-    capture(browser, tmp_path, f"{site}/app.html", "broken", "--state", str(role))
+    assert error.count("could not restore") == 1
+    assert "browser signin" not in error
     check_images(kept(tmp_path, "broken"))
 
 
@@ -907,7 +906,7 @@ def test_indexeddb_failures_keep_saved_values_private(
     import browser_signin
 
     if stage in ("count", "capture-restore", "plain-restore", "state-load"):
-        signed_account(tmp_path, browser)
+        cookie_with_cache(tmp_path, browser)
     else:
         login_page(tmp_path, write_account(TOKEN, move_to("/app.html")))
         account_page(
@@ -941,25 +940,15 @@ def test_indexeddb_failures_keep_saved_values_private(
         tool, name = browser.ensure_tool(), session()
         step, _, _ = tool_steps(tool, tmp_path, name)
         options = ["--session", name, "--state", str(role)]
-        with pytest.raises(ValueError, match="IndexedDB") as error:
-            prepare_plain_state(
-                step,
-                role.parent.parent,
-                [*options, "set", "viewport", "390", "900"],
-                False,
-            )
-        assert TOKEN not in str(error.value)
-        code = 1
+        args = [*options, "set", "viewport", "390", "900"]
+        assert prepare_plain_state(step, role.parent.parent, args, False) == args
     elif stage in ("count", "capture-restore", "state-load"):
-        code = capture(
-            browser, tmp_path, f"{site}/app.html", "private", "--state", str(role)
-        )
+        capture(browser, tmp_path, f"{site}/app.html", "private", "--state", str(role))
+        check_images(kept(tmp_path, "private"))
     else:
-        code = signin(browser, tmp_path)
-    assert code == 1
+        assert signin(browser, tmp_path) == 1
     output = capsys.readouterr()
-    if stage != "plain-restore":
-        assert "IndexedDB" in output.err
+    assert "IndexedDB" in output.err
     assert TOKEN not in output.err + output.out
     for path in role.parent.parent.rglob("*"):
         if path != role and path.is_file():
