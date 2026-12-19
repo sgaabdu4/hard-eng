@@ -3,6 +3,7 @@ import subprocess
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import urlsplit
@@ -249,6 +250,18 @@ def _state_json(state: str | Path) -> dict[str, object] | None:
     return saved if isinstance(saved, dict) else None
 
 
+def _valid_origin(address: str) -> bool:
+    parts = urlsplit(address)
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and parts.username is None
+        and not parts.path
+        and not parts.query
+        and not parts.fragment
+    )
+
+
 def saved_indexed_db(state: str | Path) -> IndexedDB | None:
     saved = _state_json(state)
     if saved is None or COPY_KEY not in saved:
@@ -256,19 +269,9 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
     copy = cast(dict[str, object], saved[COPY_KEY])
     try:
         origin = cast(str, copy["origin"])
-        parts = urlsplit(origin)
         databases = cast(list[Database], copy["databases"])
         kept = cast(list[list[str]], copy["kept"])
-        if (
-            parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or parts.username is not None
-            or parts.path
-            or parts.query
-            or parts.fragment
-            or not databases
-            or not kept
-        ):
+        if not _valid_origin(origin) or not databases or not kept:
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ValueError(
@@ -312,15 +315,7 @@ def _load_behind_routes(
         raise ValueError(problem)
     routes: list[str] = []
     for address in sorted(_state_origins(saved) | {origin}):
-        parts = urlsplit(address)
-        if (
-            parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or parts.username is not None
-            or parts.path
-            or parts.query
-            or parts.fragment
-        ):
+        if not _valid_origin(address):
             raise ValueError(problem)
         route = address + "/**"
         safe_step(step, problem, "network", "route", route, "--body", marker)
@@ -429,6 +424,14 @@ def prepare_plain_state(
     return arguments
 
 
+def _host_group(host: str) -> str:
+    host = host.strip(".").lower()
+    try:
+        return str(ip_address(host))
+    except ValueError:
+        return ".".join(host.rsplit(".", 2)[-2:])
+
+
 def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) -> None:
     saved = _state_json(state)
     if saved is None:
@@ -441,10 +444,9 @@ def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) ->
         for entry in _entries(saved, "cookies")
         if isinstance(entry.get("domain"), str)
     }
-    if origin in origins or any(
-        host == domain.lstrip(".") or (domain.startswith(".") and host.endswith(domain))
-        for domain in domains
-    ):
+    hosts = domains | {urlsplit(address).hostname or "" for address in origins}
+    group = _host_group(host)
+    if any(_host_group(domain) == group for domain in hosts):
         return
     addresses = ", ".join(
         sorted(

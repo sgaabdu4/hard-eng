@@ -37,7 +37,8 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] Regression: A fresh session verifies what signin saved and reports the stores saved when the sign-in still cannot reopen → `tests/test_browser_signin.py::test_signin_refuses_unrestorable_login`, `.hooks/browser_indexed_db.py`.
 - [ ] An unsuccessful login gets its own failure, a late redirect gets time to finish, and a landing at the login URL without the sign-in form reports that the check cannot tell → `tests/test_browser_signin.py::test_signin_waits_and_distinguishes_the_login_result`.
 - [ ] A fresh sign-in opens the landing origin and path without its query or fragment. It removes an old file before the attempt and publishes the new file atomically at mode 600 after verification → `tests/test_browser_signin.py::test_signin_uses_only_the_landing_path_and_replaces_state`.
-- [ ] IndexedDB is copied only for the signed-in origin. A capture of the second origin refuses when the state has no storage or cookie for it. A matching cookie still works. The fixture distinguishes localhost from the loopback IP → `tests/test_browser_signin.py::test_signin_saves_only_landing_origin`.
+- [ ] IndexedDB is copied only for the signed-in origin. The fixture distinguishes localhost from the loopback IP and accepts a matching cookie → `tests/test_browser_signin.py::test_signin_saves_only_landing_origin`.
+- [ ] A saved API cookie, web storage or copy on a sibling host permits capture. An unrelated host fails → `tests/test_browser_indexed_db.py::test_capture_checks_related_hosts`.
 - [ ] The first read on the root and app routes sees localStorage, sessionStorage and IndexedDB in 20 fresh sessions. The server receives the HttpOnly cookie on those routes. There is no visit to app code during restore → `tests/test_browser_signin.py::test_first_read_sees_local_storage_and_indexeddb_in_twenty_fresh_sessions`.
 - [ ] Restore finishes before the app's first IndexedDB read. Its first-read flag is checked after starts in `frames_before_code` and the held, loaded and state-page callers of `fresh_open`. The fixture sends no data request → `tests/test_browser_signin.py::test_indexeddb_wait_capture_restores_every_start`.
 - [ ] The first read sees the restored value at every width in the stepped capture path from `run_capture` → `tests/test_browser_signin.py::test_indexeddb_click_capture_restores_each_width`.
@@ -67,6 +68,8 @@ Evidence: `check --quick --plan-stage Draft --base origin/develop` ran the secre
 Execution: One builder and the coordinator's independent source reader. Move sign-in unchanged, then commit the failing fixtures before changing behavior.
 
 ## Risks + recovery
+
+Limits: Two unrelated sites with the same last two host labels count as related. IP addresses and single-label hosts match only themselves.
 
 Limits: The app can keep a sign-in outside the copied stores. A stale token that keeps its database and renders a signed-out view at the signed-in URL is only detected if the app redirects to its configured login URL. Same-route signed-out and signed-in records can still compare. Capturing the login URL itself stays allowed.
 
