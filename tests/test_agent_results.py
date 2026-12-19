@@ -234,17 +234,21 @@ def test_claude_isolates_user_settings_except_sign_in(
 
 
 @pytest.mark.parametrize("ascii_only", [True, False])
+@pytest.mark.parametrize("with_helper", [True, False])
 def test_claude_diagnostics_keep_the_helper_out_of_evidence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ascii_only: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ascii_only: bool,
+    with_helper: bool,
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
-    helper = 'café "private"'
+    helper = 'café "private"' if with_helper else ""
     endpoint = "https://gw.example.invalid"
-    user.write_text(
-        json.dumps({"apiKeyHelper": helper, "env": {"ANTHROPIC_BASE_URL": endpoint}})
-    )
+    login = {"apiKeyHelper": helper} if with_helper else {}
+    user.write_text(json.dumps({**login, "env": {"ANTHROPIC_BASE_URL": endpoint}}))
     error = (
         f"apiKeyHelper failed: {helper} at {endpoint}, connect ENOTFOUND gw.example.invalid "
         "HTTPS://GW.EXAMPLE.INVALID/v1 https%3A%2F%2Fgw.example.invalid"
@@ -257,11 +261,18 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
     evidence = tmp_path / "evidence"
     evidence.mkdir()
     options = Namespace(model="m", effort="high", timeout=60)
-    agent = agent_clients.claude_run(tmp_path, evidence, options, "prompt", "grader")
+    client = agent_checks.CLIENTS["claude"]
+    agent = client.run(tmp_path, evidence, options, "prompt", "grader")
     assert not agent.completed and "apiKeyHelper failed" in agent.message
+    row = Outcome("blocked", agent.problems, agent.settings)._asdict()
+    agent_results.report(
+        evidence, {"isolation": client.isolation}, [("example", 1)], {0: row}, {}
+    )
+    assert "apiKeyHelper failed" in (evidence / "results.json").read_text()
     saved = [
         json.dumps(agent),
         log.read_text(),
+        capsys.readouterr().out,
         *(p.read_text() for p in evidence.iterdir()),
     ]
     for text in saved:
