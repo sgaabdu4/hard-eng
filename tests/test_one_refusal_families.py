@@ -181,7 +181,8 @@ def test_two_unchanged_pairs_with_the_same_sentences_are_both_named(
         0,
     )
     assert problem is not None
-    assert "a/PLAN.md: " in problem and "b/PLAN.md: " in problem
+    assert "none-390.png: a/PLAN.md: " in problem
+    assert "nope-390.png: b/PLAN.md: " in problem
 
 
 def test_a_stale_record_with_findings_names_both_through_the_real_finder(
