@@ -83,14 +83,14 @@ def test_count_diagnostics_group_random_folders_and_pid_files(
     temporary.mkdir(exist_ok=True)
     for _ in range(2 if control else 1):
         (temporary / 'result.log').open('a').close()
-        open(f'gate-times.json.{os.getpid()}.tmp', 'a').close()"""
+        (temporary.parent / f'gate-times.json.{os.getpid()}.tmp').open('a').close()"""
     source, base, head = hooks_repository(tmp_path, body, base_body=body)
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
     paths = [line for line in lines if line.startswith("    ")]
     assert paths == [
-        "    'gate-times.json.<pid>.tmp': base 1, control 2",
+        "    temp '/gate-times.json.<pid>.tmp': base 1, control 2",
         "    temp '/hard-eng-push-<id>/result.log': base 1, control 2",
     ]
 
@@ -159,22 +159,28 @@ def test_tracked_plan_folders_keep_separate_open_counts(
     ]
 
 
-def test_groups_temporary_bytecode_settings_and_directory_probes() -> None:
+def test_groups_temporary_bytecode_settings_and_directory_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     records: hook_work.OpenCounts = Counter(
         {
             ("temp ", "/cdfk2s9n"): 1,
             ("temp ", "/f4ypyzx1"): 1,
             ("temp ", "/module.pyc.123456"): 1,
             ("temp ", "/module.pyc.678901"): 1,
-            ("", "/example/.semgrep/settings43byy43l.yml"): 1,
-            ("", "/example/.semgrep/settingsdk76hm0r.yml"): 1,
+            ("", str(tmp_path / ".semgrep/settings43byy43l.yml")): 1,
+            ("", str(tmp_path / ".semgrep/settingsdk76hm0r.yml")): 1,
+            ("", "/tmp/other-prefix-abcdefgh/report"): 1,
+            ("", "/tmp/other-prefix-ijklmnop/report"): 1,
             ("clone ", "/coverage"): 1,
         }
     )
     assert hook_work.open_groups(records) == {
         ("temp ", "/<id>"): 2,
         ("temp ", "/module.pyc.<id>"): 2,
-        ("", "/example/.semgrep/settings<id>.yml"): 2,
+        ("temp ", "/.semgrep/settings<id>.yml"): 2,
+        ("temp ", "/other-prefix-<id>/report"): 2,
         ("clone ", "/coverage"): 1,
     }
 

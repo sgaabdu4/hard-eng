@@ -701,41 +701,48 @@ def measure(
     return Measured(counted, Timings(bests, band), last_lines, opened)
 
 
-OPEN_GROUPS = (
-    (re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),
+PROC_PID = re.compile(r"^(/proc/)[0-9]+(?=/)")
+TEMP_GROUPS = (
     (re.compile(r"(\.json\.)[0-9]+(?=(?:\.tmp)?$)"), r"\g<1><pid>"),
     (re.compile(r"(\.pyc\.)[0-9]+$"), r"\g<1><id>"),
     (re.compile(r"(/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)"), r"\g<1><id>"),
-    (
-        re.compile(
-            r"((?:^|/)(?:hard-eng-\w+-|semgrep-))[a-z0-9_]{8}(?=/|(?:\.yaml)?$)"
-        ),
-        r"\g<1><id>",
-    ),
+    (re.compile(r"^(/(?:tmp|semgrep-))[a-z0-9_]{8}(?=\.[a-z]+$)"), r"\g<1><id>"),
+    (re.compile(r"[a-z0-9_]{8}(?=/|$)"), "<id>"),
 )
-TEMP_FILE = re.compile(r"^(/tmp)[a-z0-9_]{8}(?=(?:\.[a-z]+)?$)")
-TEMP_PROBE = re.compile(r"^/[a-z0-9_]{8}$")
 MAX_OPEN_LINES = 20
 
 
-def open_groups(counts: OpenCounts) -> OpenCounts:
+def open_roots(source: Path) -> tuple[OpenPath, ...]:
+    home = Path.home()
+    temporary = {Path("/tmp"), Path(tempfile.gettempdir())}
+    if folder := os.environ.get("TMPDIR"):
+        temporary.add(Path(folder).absolute())
+    roots = [("~", str(home)), ("~", str(home.resolve()))]
+    for path in temporary:
+        roots.extend((("temp ", str(path)), ("temp ", str(path.resolve()))))
+    roots.sort(key=lambda item: len(item[1]), reverse=True)
+    return (("source ", str(source)), ("tool ", str(SOURCE)), *roots)
+
+
+def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
+    roots = open_roots(source)
     grouped: OpenCounts = Counter()
     for (scope, name), count in counts.items():
-        for pattern, replacement in OPEN_GROUPS:
-            name = pattern.sub(replacement, name)
+        if not scope:
+            scope, name = open_name(name, roots)
         if scope == "temp ":
-            name = TEMP_FILE.sub(r"\g<1><id>", name)
-            name = TEMP_PROBE.sub("/<id>", name)
+            for pattern, replacement in TEMP_GROUPS:
+                name = pattern.sub(replacement, name)
+        elif not scope:
+            name = PROC_PID.sub(r"\g<1><pid>", name)
         grouped[scope, name] += count
     return grouped
 
 
-def display_open(path: OpenPath, roots: tuple[OpenPath, ...]) -> str:
+def display_open(path: OpenPath) -> str:
     scope, name = path
     if scope == "unnamed":
         return "opens without a path"
-    if not scope:
-        scope, name = open_name(name, roots)
     return repr(f"~{name}") if scope == "~" else f"{scope}{name!r}"
 
 
@@ -746,15 +753,10 @@ def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
     )
 
 
-def open_lines(
-    grouped: dict[str, OpenCounts], diffs: OpenCounts, source: Path
-) -> list[str]:
+def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
     paths = sorted(diffs, key=lambda path: (-diffs[path], path))
-    home = Path.home()
-    roots = (("source ", str(source)), ("tool ", str(SOURCE)))
-    roots += (("~", str(home)), ("~", str(home.resolve())))
     lines = [
-        f"    {display_open(path, roots)}: {open_columns(grouped, [path])}"
+        f"    {display_open(path)}: {open_columns(grouped, [path])}"
         for path in paths[:MAX_OPEN_LINES]
     ]
     if rest := paths[MAX_OPEN_LINES:]:
@@ -784,13 +786,13 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
     opened = lows(counted, FILE_OPENS)
     if len(set(opened.values())) == 1:
         return lines
-    grouped = {side: open_groups(measured.opened[side]) for side in SIDES}
+    grouped = {side: open_groups(measured.opened[side], source) for side in SIDES}
     base, control = grouped["base"], grouped["control"]
     paths: list[str] = []
     if opened["base"] != opened["control"]:
         gap = (control - base) + (base - control)
-        paths.extend(open_lines({"base": base, "control": control}, gap, source))
-    paths.extend(open_lines(grouped, grouped["head"] - (base | control), source))
+        paths.extend(open_lines({"base": base, "control": control}, gap))
+    paths.extend(open_lines(grouped, grouped["head"] - (base | control)))
     if paths:
         lines.extend(["  file opens by path:", *paths])
     return lines
