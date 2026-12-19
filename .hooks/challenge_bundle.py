@@ -278,8 +278,9 @@ def closing_prompt(
     *,
     patches: list[MergePatch] | None = None,
     inherited: tuple[str, ...] | None = None,
+    listed: list[str] | None = None,
 ) -> str:
-    """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
+    """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; `listed` is the hunt set that `closing_scope` gave after the base moved; prints what it passed."""
     commit, reviewer, text = last
     points = closing_points([last])
     declined = newest_decisions(declined)
@@ -305,8 +306,7 @@ def closing_prompt(
     ):
         parts.append(messages)
         room -= len(messages.encode()) + 2
-    moved = patches is None and _start_moved(root, commit, span[0])
-    listed = (new_lines(root, commit, span[1], span[0]) or []) if moved else None
+    moved = listed is not None
     if bundle := closing_bundle(
         root,
         span[0] if patches is not None else commit,
@@ -365,24 +365,26 @@ def closing_prompt(
 
 def closing_scope(
     root: Path, reviews: list[tuple[str, str, str]], revision: str, cover: str | None
-) -> tuple[list[str], list[MergePatch] | None]:
-    """The places that count in a later round, with the join patches; none for an open round. A join's closing round counts only the last review's points, when every code file changed since it is one it cited (#1093). A delta round counts the points and each place that `new_lines` gives; a diff Git cannot give, or a name no finding can cite, needs an open round."""
+) -> tuple[list[str], list[MergePatch] | None, list[str] | None]:
+    """The places that count in a later round, with the join patches and, after the base moved, the hunt set to list; none for an open round. A join's closing round counts only the last review's points, when every code file changed since it is one it cited (#1093). A delta round counts the points and each place that `new_lines` gives; a diff Git cannot give, or a name no finding can cite, needs an open round."""
     if not reviews:
-        return [], None
+        return [], None, None
     points = closing_points(reviews)
     last = reviews[0][0]
     if inherited := inherited_tips(cover):
         if not points:
-            return [], None
+            return [], None, None
         amended = bundle_start(root, "", last, revision) != last
         changed = _amended_paths(root, last, revision) if amended else None
         patches = join_patches(root, revision, (*inherited, last), changed)
         names = changed if changed is not None else {patch.path for patch in patches}
-        return closing_files(root, points, names), patches
+        return closing_files(root, points, names), patches, None
     if not _delta_round(reviews):
-        return [], None
-    changed = new_lines(root, last, revision, cover)
-    return ([], None) if changed is None else ([*points, *changed, DELTA_ROUND], None)
+        return [], None, None
+    moved = _start_moved(root, last, cover)
+    if (changed := new_lines(root, last, revision, cover, moved)) is None:
+        return [], None, None
+    return [*points, *changed, DELTA_ROUND], None, changed if moved else None
 
 
 def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
@@ -402,11 +404,13 @@ def _delta_round(reviews: list[tuple[str, str, str]]) -> bool:
 
 
 def new_lines(
-    root: Path, last: str, revision: str, cover: str | None
+    root: Path, last: str, revision: str, cover: str | None, moved: bool | None = None
 ) -> list[str] | None:
     """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None when Git cannot give a diff."""
     since = _changed_lines(root, last, revision)
-    if since is None or not _start_moved(root, last, cover):
+    if moved is None:
+        moved = _start_moved(root, last, cover)
+    if since is None or not moved:
         return (
             None
             if since is None
