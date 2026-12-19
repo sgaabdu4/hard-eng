@@ -1106,3 +1106,34 @@ fn a_coverage_file_that_exists_and_is_cut_off_or_empty_stays_invalid_and_a_missi
     }
     Ok(())
 }
+
+#[test]
+fn a_counted_bunfig_that_git_ignores_is_refused_by_name() -> Result<(), Box<dyn Error>> {
+    for (number, place) in ["packages/app-two/bunfig.toml", "bunfig.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = ready(&format!("verify-ignored-bunfig-{number}"))?;
+        if place == "bunfig.toml" {
+            git(&repo.root, &["rm", "--cached", "-q", place])?;
+        } else {
+            fs::write(
+                repo.root.join(place),
+                "[test]\npreload = [\"./sub/../setup.ts\"]\n",
+            )?;
+        }
+        repo.append(".gitignore", &format!("\n{place}\n"))?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{place} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(place), "{errors}");
+            assert!(errors.contains("git ignores"), "{errors}");
+        }
+    }
+    Ok(())
+}

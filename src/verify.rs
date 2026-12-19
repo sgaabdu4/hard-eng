@@ -257,7 +257,8 @@ fn run_tests(
         {
             continue;
         }
-        if git::is_project_file(&loaded.root, &format!("{package}/{BUNFIG}")) {
+        let own_file = format!("{package}/{BUNFIG}");
+        if loaded.bunfigs.contains(&own_file) && git::is_project_file(&loaded.root, &own_file) {
             own.push(package);
         } else {
             shared.push(format!("./{package}/"));

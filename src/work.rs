@@ -95,6 +95,7 @@ pub struct Loaded {
     pub pick: Pick,
     pub head_packages: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
+    pub bunfigs: Vec<String>,
 }
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
@@ -103,10 +104,11 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     git::refuse_hidden(&root)?;
     let changes = git::changes(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let forced = test_setup_causes(&root, &paths)?;
+    let head_packages = graph::packages(&root);
+    let bunfigs = counted_bunfigs(&root, &head_packages)?;
+    let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
-    let head_packages = graph::packages(&root);
     refuse_orphans(&root, &head_packages, &base_packages)?;
     refuse_other_bunfigs(&root, &head_packages)?;
     Ok(Loaded {
@@ -116,7 +118,30 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         pick,
         head_packages,
         base_packages,
+        bunfigs,
     })
+}
+
+fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
+    let listed: BTreeSet<String> = git::tree_paths(root, ".")?.into_iter().collect();
+    let mut found = Vec::new();
+    let places = std::iter::once(BUNFIG.to_owned())
+        .chain(packages.iter().map(|package| format!("{package}/{BUNFIG}")));
+    for path in places {
+        match fs::symlink_metadata(root.join(&path)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io(error)),
+            Ok(kind) if kind.is_dir() => continue,
+            Ok(_) => {}
+        }
+        if !listed.contains(&path) {
+            return Err(CheckError(format!(
+                "{path} is a bunfig.toml that git ignores, so no check would see it, but Bun reads it. Next step: stop ignoring the file, or delete it."
+            )));
+        }
+        found.push(path);
+    }
+    Ok(found)
 }
 
 fn refuse_orphans(
@@ -224,16 +249,18 @@ fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckError> {
+fn test_setup_causes(
+    root: &Path,
+    paths: &[String],
+    bunfigs: &[String],
+) -> Result<Vec<Cause>, CheckError> {
     let mut causes: Vec<Cause> = paths
         .iter()
         .filter(|path| base_name(path) == BUNFIG)
         .map(|path| Cause::TestSetup { path: path.clone() })
         .collect();
-    for file in git::tree_paths(root, ".")? {
-        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
-            continue;
-        }
+    for file in bunfigs {
+        let file = file.clone();
         if !git::is_project_file(root, &file) {
             causes.push(Cause::TestSetup { path: file });
             continue;
