@@ -161,6 +161,14 @@ fn refuse_nested_settings(
                 "the package {inner} holds its own bunfig.toml and lies inside the package {outer}. One supported layout: a package with its own bunfig.toml does not lie inside another package, because one start cannot give each of them its own settings. Next step: move the settings of {inner} into the bunfig.toml of the project root, or move {inner} out of {outer}."
             )));
         }
+        let held = packages
+            .iter()
+            .find(|held| held.starts_with(&format!("{inner}/")));
+        if let Some(held) = held {
+            return Err(CheckError(format!(
+                "the package {held} lies inside the package {inner}, which holds its own bunfig.toml. A package with its own bunfig.toml may not hold another package, because one start must own each test file. Next step: move {held} out of {inner}, or move the settings of {inner} into the bunfig.toml of the project root."
+            )));
+        }
     }
     Ok(())
 }

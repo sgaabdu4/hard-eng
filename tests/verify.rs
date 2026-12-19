@@ -1193,15 +1193,13 @@ fn a_package_with_its_own_bunfig_inside_another_package_is_refused_by_name()
             let out = repo.run(command)?;
             assert_eq!(out.status.code(), Some(1), "{number} {command}");
             let errors = text(&out.stderr);
+            assert!(errors.contains(editor), "{errors}");
+            assert!(errors.contains("packages/app-one"), "{errors}");
             assert!(
-                errors.contains(&format!("the package {editor} holds its own bunfig.toml")),
+                errors.contains("One supported layout")
+                    || errors.contains("may not hold another package"),
                 "{errors}"
             );
-            assert!(
-                errors.contains("inside the package packages/app-one"),
-                "{errors}"
-            );
-            assert!(errors.contains("One supported layout"), "{errors}");
         }
     }
     Ok(())
@@ -1223,7 +1221,7 @@ fn a_test_file_counts_as_run_only_when_its_own_start_reported_it() {
 }
 
 #[test]
-fn a_package_without_its_own_bunfig_inside_a_package_with_one_runs_in_both_starts()
+fn a_package_inside_a_package_that_holds_its_own_bunfig_is_refused_by_name()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-nested-plain")?;
     let editor = nested_editor(&repo)?;
@@ -1232,24 +1230,18 @@ fn a_package_without_its_own_bunfig_inside_a_package_with_one_runs_in_both_start
         "packages/app-one/bunfig.toml",
         "[install]\nexact = true\n",
     )?;
-    let out = repo.run("verify")?;
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}{}",
-        text(&out.stdout),
-        text(&out.stderr)
-    );
-    let tree = fs::read_dir(&repo.records)?
-        .next()
-        .ok_or("no records folder")??
-        .path();
-    let log = fs::read_to_string(tree.join("js-test.output.txt"))?;
-    let (root_start, own_start) = log
-        .split_once("start in packages/app-one")
-        .ok_or("no start in the package folder")?;
-    assert!(root_start.contains(&format!("{editor}/src/editor.test.ts")));
-    assert!(own_start.contains("plugins/editor/src/editor.test.ts"));
+    for command in ["verify", "check"] {
+        let out = repo.run(command)?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let errors = text(&out.stderr);
+        assert!(
+            errors.contains(&format!(
+                "the package {editor} lies inside the package packages/app-one, which holds its own bunfig.toml"
+            )),
+            "{errors}"
+        );
+        assert!(errors.contains("may not hold another package"), "{errors}");
+    }
     Ok(())
 }
 
