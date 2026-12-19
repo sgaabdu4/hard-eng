@@ -1131,3 +1131,23 @@ fn a_temp_folder_that_is_not_valid_utf8_is_refused_by_its_bytes_before_a_folder_
     assert_eq!(fs::read_dir(&tmp)?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn a_pull_request_that_is_open_at_the_first_read_and_closed_at_the_second_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-closed-late")?;
+    let mut world = standard(&case)?;
+    let mut closed = pull(&case.head, &case.repo.base);
+    closed["state"] = json!("closed");
+    world.pulls.push(closed);
+    let fake = start(world)?;
+    refused(&ask(&case, &fake, &[])?, "not-open", None);
+
+    let mut forked = standard(&case)?;
+    let mut moved = pull(&case.head, &case.repo.base);
+    moved["head"]["repo"] = json!({"full_name": "someone/name"});
+    forked.pulls.push(moved);
+    let fake = start(forked)?;
+    refused(&ask(&case, &fake, &[])?, "fork", None);
+    Ok(())
+}

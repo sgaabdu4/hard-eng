@@ -223,6 +223,9 @@ fn pull_problem(facts: &Facts<'_>) -> Option<Reason> {
     if let Some(reason) = pull_gate(facts.repo, first) {
         return Some(reason);
     }
+    if let Some(reason) = pull_gate(facts.repo, facts.last) {
+        return Some(reason);
+    }
     if !facts.changed_workflows.is_empty() {
         return Some(Reason::WorkflowChanged(facts.changed_workflows.to_vec()));
     }
