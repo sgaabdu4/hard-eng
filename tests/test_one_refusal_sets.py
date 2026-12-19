@@ -59,6 +59,18 @@ def test_a_group_with_no_set_on_its_routes_names_every_set_that_exists(
     assert "two-390.png is of the page /two" in problem
 
 
+def test_a_group_with_no_set_on_its_routes_names_each_other_set_once(
+    tmp_path: Path,
+) -> None:
+    write_set(tmp_path, "one", HEAD, TAP, "/one")
+    write_set(tmp_path, "two", HEAD, route="/two")
+    clean, problem = judged(tmp_path, ["/a"])
+    assert clean == {} and problem is not None
+    assert problem.startswith("2 problems")
+    assert "one-390.png is of the page /one" in problem
+    assert "has findings" not in problem and "768" not in problem
+
+
 def test_a_group_with_no_routes_judges_every_set(tmp_path: Path) -> None:
     write_set(tmp_path, "a-stale", OLD, route="/a")
     edit_record(tmp_path, "a-stale", 390, commit=HEAD)
