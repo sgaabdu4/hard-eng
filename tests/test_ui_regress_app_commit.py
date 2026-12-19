@@ -428,6 +428,14 @@ def test_unchanged_cover_rule_refusal_names_the_update_and_before_capture(
     assert "rebase" not in found
 
 
+@pytest.mark.parametrize("reader", [ui_regress.old_finder, ui_regress.regress_problem])
+def test_the_reader_requires_the_judged_head(reader: object) -> None:
+    from inspect import Parameter, signature
+
+    assert callable(reader)
+    assert signature(reader).parameters["head"].default is Parameter.empty
+
+
 def test_a_carried_head_is_checked_against_the_actual_rebased_history(
     tmp_path: Path,
 ) -> None:
