@@ -1,7 +1,9 @@
 mod scratch;
 mod support;
 
-use hard_eng::git::{AddedLine, Change, TreeHasher, added_lines, changes, resolve, tree_files};
+use hard_eng::git::{
+    AddedLine, Change, TreeHasher, added_lines, changes, is_project_file, resolve, tree_files,
+};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
@@ -24,7 +26,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
         .env_remove("GIT_INDEX_FILE")
         .output()?;
     if !out.status.success() {
-        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)).into());
+        return Err(format!(
+            "git {args:?}: {}",
+            String::from_utf8(out.stderr.clone())
+                .unwrap_or_else(|_| out.stderr.escape_ascii().to_string())
+        )
+        .into());
     }
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
@@ -116,21 +123,6 @@ fn an_edit_of_the_same_size_in_the_same_second_as_the_index_still_changes_the_ha
 }
 
 #[test]
-fn the_generated_folder_does_not_change_the_hash() -> Result<(), Box<dyn Error>> {
-    let root = repo("git-generated")?;
-    fs::write(root.join(".gitignore"), "")?;
-    git(&root, &["add", ".gitignore"])?;
-    git(&root, &["commit", "-q", "-m", "no ignore"])?;
-    let hasher = TreeHasher::new(&root);
-    let before = hasher.hash()?;
-    write(&root, "node_modules/.cache/hard-eng/x.tsconfig.json", "{}")?;
-    assert_eq!(hasher.hash()?, before);
-    write(&root, "node_modules/other.js", "x")?;
-    assert_ne!(hasher.hash()?, before);
-    Ok(())
-}
-
-#[test]
 fn changes_list_edited_deleted_and_untracked_files() -> Result<(), Box<dyn Error>> {
     let root = repo("git-changes")?;
     let base = resolve(&root, "HEAD")?;
@@ -196,7 +188,7 @@ fn a_repository_setting_cannot_move_the_line_numbers_of_added_lines() -> Result<
         &[
             "config",
             "diff.orderFile",
-            &root.join("first.txt").to_string_lossy(),
+            hard_eng::git::path_text(&root.join("first.txt"))?,
         ],
     )?;
     let base = resolve(&root, "HEAD")?;
@@ -243,7 +235,7 @@ fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
             "submodule",
             "add",
             "-q",
-            &inner.to_string_lossy(),
+            hard_eng::git::path_text(&inner)?,
             "sub",
         ],
     )?;
@@ -349,6 +341,30 @@ fn tree_files_skip_deleted_files_and_ignored_ones() -> Result<(), Box<dyn Error>
     write(&root, "dir/c.ts", "x\n")?;
     write(&root, "dir/node_modules/m.ts", "ignored\n")?;
     assert_eq!(tree_files(&root, "dir")?, vec!["dir/c.ts"]);
+    Ok(())
+}
+
+#[test]
+fn a_link_anywhere_on_the_path_makes_a_file_no_project_file() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-linked-folder")?;
+    let outside = scratch("git-linked-folder-target")?.join("dir");
+    fs::rename(root.join("dir"), &outside)?;
+    std::os::unix::fs::symlink(&outside, root.join("dir"))?;
+    assert!(outside.join("b.ts").is_file());
+    assert!(!is_project_file(&root, "dir/b.ts"));
+    assert!(!is_project_file(&root, "dir"));
+    assert!(tree_files(&root, "dir")?.is_empty());
+    assert!(is_project_file(&root, "a.ts"));
+    Ok(())
+}
+
+#[test]
+fn a_folder_name_that_starts_with_a_dash_is_a_path_for_git() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-dash-folder")?;
+    write(&root, "--all/c.ts", "x\n")?;
+    write(&root, "-c/d.ts", "x\n")?;
+    assert_eq!(tree_files(&root, "--all")?, vec!["--all/c.ts"]);
+    assert_eq!(tree_files(&root, "-c")?, vec!["-c/d.ts"]);
     Ok(())
 }
 

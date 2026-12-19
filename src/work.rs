@@ -15,6 +15,12 @@ use std::process::Command;
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
 const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
+const TOOL_ENV: [(&str, &str); 3] = [
+    ("DO_NOT_TRACK", "1"),
+    ("BUN_ENABLE_CRASH_REPORTING", "0"),
+    ("NO_COLOR", "1"),
+];
+pub const TEST_ENV: [(&str, &str); 1] = [("CI", "true")];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckError(pub String);
@@ -37,6 +43,44 @@ pub fn io(error: std::io::Error) -> CheckError {
     CheckError(format!("a file operation failed: {error}"))
 }
 
+pub fn absolute(path: &Path) -> Result<PathBuf, CheckError> {
+    std::path::absolute(path).map_err(io)
+}
+
+pub struct Tool {
+    resolve: Box<dyn Fn() -> Result<PathBuf, String>>,
+    cached: std::cell::RefCell<Option<PathBuf>>,
+}
+
+impl Tool {
+    pub fn lazy(resolve: impl Fn() -> Result<PathBuf, String> + 'static) -> Tool {
+        Tool {
+            resolve: Box::new(resolve),
+            cached: std::cell::RefCell::new(None),
+        }
+    }
+
+    pub fn path(&self) -> Result<PathBuf, CheckError> {
+        if let Some(path) = self.cached.borrow().as_ref() {
+            return Ok(path.clone());
+        }
+        let path = (self.resolve)().map_err(CheckError)?;
+        *self.cached.borrow_mut() = Some(path.clone());
+        Ok(path)
+    }
+
+    pub fn fresh_path(&self) -> Result<PathBuf, CheckError> {
+        *self.cached.borrow_mut() = None;
+        self.path()
+    }
+}
+
+impl From<PathBuf> for Tool {
+    fn from(path: PathBuf) -> Tool {
+        Tool::lazy(move || Ok(path.clone()))
+    }
+}
+
 pub struct Options<T> {
     pub root: PathBuf,
     pub base: String,
@@ -57,6 +101,7 @@ pub struct Loaded {
     pub pick: Pick,
     pub head_packages: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
+    pub bunfigs: Vec<String>,
 }
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
@@ -65,11 +110,15 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     git::refuse_hidden(&root)?;
     let changes = git::changes(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let forced = test_setup_causes(&root, &paths)?;
+    let head_packages = graph::packages(&root);
+    let bunfigs = counted_bunfigs(&root, &head_packages)?;
+    refuse_nested_settings(&head_packages, &bunfigs)?;
+    refuse_unsupported_settings(&root, &bunfigs)?;
+    let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
-    let head_packages = graph::packages(&root);
     refuse_orphans(&root, &head_packages, &base_packages)?;
+    refuse_other_bunfigs(&root, &head_packages)?;
     Ok(Loaded {
         root,
         base,
@@ -77,7 +126,119 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         pick,
         head_packages,
         base_packages,
+        bunfigs,
     })
+}
+
+fn read_settings(root: &Path, file: &str) -> Result<String, CheckError> {
+    let bytes = fs::read(root.join(file)).map_err(io)?;
+    String::from_utf8(bytes).map_err(|_| {
+        CheckError(format!(
+            "{file} is not UTF-8 text, so its settings cannot be read. Next step: save {file} as UTF-8."
+        ))
+    })
+}
+
+fn refuse_unsupported_settings(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
+    for file in bunfigs {
+        let text = read_settings(root, file)?;
+        let issue = bunfig::test_table_issue(&text).map_err(|why| {
+            CheckError(format!(
+                "{file} cannot be checked: {why}. The keys of its [test] table must be known. Next step: fix the file."
+            ))
+        })?;
+        let key = bunfig::TEST_KEY;
+        match issue {
+            None => {}
+            Some(bunfig::TestIssue::Key(name)) => {
+                return Err(CheckError(format!(
+                    "{file} holds the key {name} in its [test] table. The program owns the test and coverage reports, so the [test] table of a counted bunfig.toml may hold only the key {key}. Next step: remove {name} from {file}."
+                )));
+            }
+            Some(bunfig::TestIssue::IgnoredTimeout) => {
+                return Err(CheckError(format!(
+                    "{file} holds the key timeout in its [test] table. The pinned Bun ignores that key, and the [test] table of a counted bunfig.toml may hold only the key {key}. Next step: remove timeout from {file}."
+                )));
+            }
+            Some(bunfig::TestIssue::PreloadValue(what)) => {
+                return Err(CheckError(format!(
+                    "{file} holds a {key} value in its [test] table that is {what}. The value must be one string or an array of strings. Next step: write {key} as one path string or an array of path strings in {file}."
+                )));
+            }
+        }
+        refuse_fixed_env_defines(file, &text)?;
+    }
+    Ok(())
+}
+
+fn refuse_fixed_env_defines(file: &str, text: &str) -> Result<(), CheckError> {
+    let names = bunfig::define_names(text).map_err(|why| {
+        CheckError(format!(
+            "{file} cannot be checked: {why}. Next step: fix the file."
+        ))
+    })?;
+    for name in names {
+        if name == "process.env" || name.starts_with("process.env.") {
+            return Err(CheckError(format!(
+                "{file} defines {name}. The program fixes the environment of the test run, so a define entry may not be named process.env or process.env.<NAME>. Next step: remove {name} from the define table of {file}."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn refuse_nested_settings(
+    packages: &BTreeSet<String>,
+    bunfigs: &[String],
+) -> Result<(), CheckError> {
+    for file in bunfigs {
+        let Some(inner) = file.strip_suffix(&format!("/{BUNFIG}")) else {
+            continue;
+        };
+        let outer = packages
+            .iter()
+            .find(|outer| inner.starts_with(&format!("{outer}/")));
+        if let Some(outer) = outer {
+            return Err(CheckError(format!(
+                "the package {inner} holds its own bunfig.toml and lies inside the package {outer}. One supported layout: a package with its own bunfig.toml does not lie inside another package, because one start cannot give each of them its own settings. Next step: move the settings of {inner} into the bunfig.toml of the project root, or move {inner} out of {outer}."
+            )));
+        }
+        let held = packages
+            .iter()
+            .find(|held| held.starts_with(&format!("{inner}/")));
+        if let Some(held) = held {
+            return Err(CheckError(format!(
+                "the package {held} lies inside the package {inner}, which holds its own bunfig.toml. A package with its own bunfig.toml may not hold another package, because one start must own each test file. Next step: move {held} out of {inner}, or move the settings of {inner} into the bunfig.toml of the project root."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
+    let listed: BTreeSet<String> = git::tree_paths(root, ".")?.into_iter().collect();
+    let mut found = Vec::new();
+    let places = std::iter::once(BUNFIG.to_owned())
+        .chain(packages.iter().map(|package| format!("{package}/{BUNFIG}")));
+    for path in places {
+        match fs::symlink_metadata(root.join(&path)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io(error)),
+            Ok(_) => {}
+        }
+        if !git::is_project_file(root, &path) {
+            return Err(CheckError(format!(
+                "{path} is a link, or it lies behind a link, or it is not a regular file. Bun would read it, and the program never follows a link. Next step: replace it with a regular file in the folder, or delete it."
+            )));
+        }
+        if !listed.contains(&path) {
+            return Err(CheckError(format!(
+                "{path} is a bunfig.toml that git ignores, so no check would see it, but Bun reads it. Next step: stop ignoring the file, or delete it."
+            )));
+        }
+        found.push(path);
+    }
+    Ok(found)
 }
 
 fn refuse_orphans(
@@ -92,6 +253,24 @@ fn refuse_orphans(
         if left {
             return Err(CheckError(format!(
                 "the folder {dir} is no longer a package, but files that no package owns remain in it, so their checks and tests would vanish. Next step: restore {dir}/package.json, or delete the files that remain."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn refuse_other_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<(), CheckError> {
+    for file in git::tree_paths(root, ".")? {
+        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
+            continue;
+        }
+        let dir = file
+            .strip_suffix(BUNFIG)
+            .unwrap_or("")
+            .trim_end_matches('/');
+        if !dir.is_empty() && !packages.contains(dir) {
+            return Err(CheckError(format!(
+                "{file} is a bunfig.toml in a place that is not supported. The two supported places are the project root and a package folder. Next step: move its settings into the bunfig.toml of the project root or of the package, or delete the file."
             )));
         }
     }
@@ -126,17 +305,32 @@ pub fn has_modules_folder(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
-pub fn lintable(changes: &[Change]) -> Vec<String> {
+pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
     changes
         .iter()
         .filter(|change| {
-            !change.deleted && tsc::is_source(&change.path) && !has_modules_folder(&change.path)
+            !change.deleted
+                && tsc::is_source(&change.path)
+                && !has_modules_folder(&change.path)
+                && git::is_project_file(root, &change.path)
         })
         .map(|change| change.path.clone())
         .collect()
 }
 
-struct TempFolder(PathBuf);
+pub struct TempFolder(PathBuf);
+
+impl TempFolder {
+    pub fn create(prefix: &str) -> Result<TempFolder, CheckError> {
+        let path = git::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+        fs::create_dir_all(&path).map_err(io)?;
+        Ok(TempFolder(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
@@ -148,88 +342,63 @@ fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn normalized(dir: &str, value: &str) -> Option<String> {
-    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
-    for part in value.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckError> {
+fn test_setup_causes(
+    root: &Path,
+    paths: &[String],
+    bunfigs: &[String],
+) -> Result<Vec<Cause>, CheckError> {
     let mut causes: Vec<Cause> = paths
         .iter()
         .filter(|path| base_name(path) == BUNFIG)
         .map(|path| Cause::TestSetup { path: path.clone() })
         .collect();
-    for file in git::tree_files(root, ".")? {
-        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
-            continue;
-        }
+    for file in bunfigs {
+        let file = file.clone();
         let dir = file
             .strip_suffix(BUNFIG)
             .unwrap_or("")
             .trim_end_matches('/');
-        let text = fs::read_to_string(root.join(&file)).map_err(io)?;
-        let wanted = bunfig::preloads(&text).and_then(|named| preload_files(root, dir, &named));
-        match wanted {
-            Some(wanted) => {
-                for name in wanted {
-                    causes.extend(
-                        paths
-                            .iter()
-                            .filter(|path| **path == name)
-                            .map(|path| Cause::TestSetup { path: path.clone() }),
-                    );
-                }
+        let text = read_settings(root, &file)?;
+        let found = bunfig::preloads(&text)
+            .map_err(|why| CheckError(format!("{file} cannot be checked: {why}.")))?;
+        for item in found {
+            match item
+                .path
+                .as_deref()
+                .and_then(|value| preload_target(root, dir, value))
+            {
+                Some(name) => causes.extend(
+                    paths
+                        .iter()
+                        .filter(|path| **path == name)
+                        .map(|path| Cause::TestSetup { path: path.clone() }),
+                ),
+                None => causes.push(Cause::UnsupportedPreload {
+                    file: file.clone(),
+                    place: item.place,
+                    value: item.value,
+                }),
             }
-            None => causes.push(Cause::TestSetup { path: file }),
         }
     }
     Ok(causes)
 }
 
-fn preload_file(root: &Path, dir: &str, value: &str) -> Option<String> {
-    if !(value.starts_with("./") || value.starts_with("../")) {
-        return None;
-    }
-    let joined = normalized(dir, value)?;
-    let name = joined.rsplit('/').next()?;
-    if !name
-        .rsplit_once('.')
-        .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
-    {
-        return None;
-    }
-    let mut walked = root.to_owned();
-    let parts: Vec<&str> = joined.split('/').collect();
-    for (index, part) in parts.iter().enumerate() {
-        walked.push(part);
-        let found = fs::symlink_metadata(&walked).ok()?;
-        let last = index + 1 == parts.len();
-        let plain = if last {
-            found.is_file()
-        } else {
-            found.is_dir()
-        };
-        if found.file_type().is_symlink() || !plain {
-            return None;
-        }
-    }
-    Some(joined)
+fn literal_components(value: &str) -> Option<Vec<&str>> {
+    let rest = value.strip_prefix("./")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    parts
+        .iter()
+        .all(|part| !part.is_empty() && *part != "." && *part != ".." && !part.contains('\\'))
+        .then_some(parts)
 }
 
-fn preload_files(root: &Path, dir: &str, values: &[String]) -> Option<Vec<String>> {
-    values
-        .iter()
-        .map(|value| preload_file(root, dir, value))
-        .collect()
+fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
+    let parts = literal_components(value)?;
+    let mut names: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    names.extend(parts);
+    let target = names.join("/");
+    git::is_project_file(root, &target).then_some(target)
 }
 
 fn pick_packages(
@@ -238,16 +407,11 @@ fn pick_packages(
     paths: &[String],
     forced: Vec<Cause>,
 ) -> Result<(Pick, BTreeSet<String>), CheckError> {
-    let folder = TempFolder(std::env::temp_dir().join(format!(
-        "hard-eng-base-{}-{}",
-        std::process::id(),
-        unique()
-    )));
-    fs::create_dir_all(&folder.0).map_err(io)?;
-    git::write_base_manifests(root, base, &folder.0)?;
+    let folder = TempFolder::create("hard-eng-base")?;
+    git::write_base_manifests(root, base, folder.path())?;
     Ok((
-        graph::pick_with(&folder.0, root, &[], paths, forced),
-        graph::packages(&folder.0),
+        graph::pick_with(folder.path(), root, &[], paths, forced),
+        graph::packages(folder.path()),
     ))
 }
 
@@ -265,11 +429,17 @@ pub fn tool_command(program: &Path, root: &Path) -> Command {
             command.env(name, value);
         }
     }
+    if std::env::var_os("TMPDIR").is_some() {
+        command.env("TMPDIR", git::temp_dir());
+    }
+    command.envs(TOOL_ENV);
     command
-        .env("DO_NOT_TRACK", "1")
-        .env("BUN_ENABLE_CRASH_REPORTING", "0")
-        .env("NO_COLOR", "1");
-    command
+}
+
+pub fn path_args(paths: &[String]) -> Vec<OsString> {
+    let mut args = vec![OsString::from("--")];
+    args.extend(paths.iter().map(OsString::from));
+    args
 }
 
 pub fn os(args: &[&str]) -> Vec<OsString> {
@@ -285,8 +455,8 @@ pub fn identity(root: &Path, job: &str, parts: &[String], files: &[String]) -> S
         text.push_str(&format!("part {}\n", sha256_hex(part.as_bytes())));
     }
     for file in files {
-        let digest = fs::read(root.join(file))
-            .map_or_else(|_| "missing".to_owned(), |bytes| sha256_hex(&bytes));
+        let digest = git::read_project_file(root, file)
+            .map_or_else(|| "missing".to_owned(), |bytes| sha256_hex(&bytes));
         text.push_str(&format!("file {file} {digest}\n"));
     }
     sha256_hex(text.as_bytes())
@@ -301,6 +471,7 @@ pub struct Job {
 }
 
 pub struct Stamp<'a> {
+    pub writer: &'a Writer,
     pub dir: &'a Path,
     pub tree: &'a str,
     pub base: &'a str,
@@ -323,7 +494,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
         kind: Kind::CheckJob {
             job: job.name.to_owned(),
         },
-        writer: Writer::DeveloperMachine {},
+        writer: stamp.writer.clone(),
         subject: Subject {
             tree: stamp.tree.to_owned(),
             base: stamp.base.to_owned(),
@@ -332,7 +503,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
         inputs: job.inputs.clone(),
         result,
         evidence: Evidence::ToolReport {
-            path: job.evidence.display().to_string(),
+            path: crate::git::shown(&job.evidence),
         },
     };
     let text = record
@@ -367,7 +538,7 @@ pub fn describe(job: &Job) -> Vec<String> {
                     "{}: {} more findings with no place, see {}",
                     job.name,
                     count - locations.len(),
-                    job.evidence.display()
+                    crate::git::shown(&job.evidence)
                 ));
             }
             lines

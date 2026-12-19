@@ -1,0 +1,287 @@
+mod scratch;
+
+use hard_eng::check::OXLINT_SETTINGS;
+use scratch::scratch;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn oxlint() -> Result<PathBuf, Box<dyn Error>> {
+    let found = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["tools", "path", "oxlint"])
+        .output()?;
+    if !found.status.success() {
+        return Err("oxlint is not installed: run hard-eng tools install".into());
+    }
+    Ok(PathBuf::from(String::from_utf8(found.stdout)?.trim()))
+}
+
+fn run(dir: &Path, settings: &Value, extra: &[&str]) -> Result<Output, Box<dyn Error>> {
+    let file = dir.join("settings.json");
+    fs::write(&file, settings.to_string())?;
+    fs::write(dir.join("a.ts"), "export const a = 1;\n")?;
+    Ok(Command::new(oxlint()?)
+        .current_dir(dir)
+        .args(["--disable-nested-config", "--no-ignore=cli,config", "-c"])
+        .arg(&file)
+        .args(extra)
+        .arg("a.ts")
+        .output()?)
+}
+
+fn list() -> Result<Value, Box<dyn Error>> {
+    Ok(serde_json::from_str(OXLINT_SETTINGS)?)
+}
+
+fn names(rules: &Value) -> BTreeSet<String> {
+    rules
+        .as_object()
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn printed(dir: &Path, settings: &Value) -> Result<Value, Box<dyn Error>> {
+    let out = run(dir, settings, &["--print-config"])?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        escaped(&out.stdout),
+        escaped(&out.stderr)
+    );
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+fn escaped(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+}
+
+#[test]
+fn every_rule_of_the_list_is_active_and_no_other_rule_is() -> Result<(), Box<dyn Error>> {
+    let settings = list()?;
+    let wanted = names(&settings["rules"]);
+    assert!(wanted.len() > 100, "{}", wanted.len());
+    let dir = scratch("lint-rules-active")?;
+    let config = printed(&dir, &settings)?;
+    let active: BTreeSet<String> = config["rules"]
+        .as_object()
+        .map(|map| {
+            map.iter()
+                .filter(|(_, level)| !matches!(level.as_str(), Some("allow" | "off")))
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let missing: Vec<&String> = wanted.difference(&active).collect();
+    let extra: Vec<&String> = active.difference(&wanted).collect();
+    assert!(missing.is_empty(), "listed but not active: {missing:?}");
+    assert!(extra.is_empty(), "active but not listed: {extra:?}");
+    let categories = config["categories"].as_object().ok_or("no categories")?;
+    assert!(
+        categories
+            .values()
+            .all(|level| matches!(level.as_str(), Some("allow" | "off"))),
+        "{categories:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn every_rule_of_the_list_runs_so_none_needs_type_data() -> Result<(), Box<dyn Error>> {
+    let settings = list()?;
+    let dir = scratch("lint-rules-run")?;
+    let out = run(&dir, &settings, &["-f", "json"])?;
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(
+        report["number_of_rules"].as_u64(),
+        Some(u64::try_from(names(&settings["rules"]).len())?),
+        "a listed rule that needs type data is named but never runs"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_wrong_rule_name_is_refused_by_the_tool_itself() -> Result<(), Box<dyn Error>> {
+    let mut settings = list()?;
+    settings["rules"]["no-such-rule-x"] = Value::String("error".into());
+    let dir = scratch("lint-rules-wrong-name")?;
+    let out = run(&dir, &settings, &[])?;
+    assert_eq!(out.status.code(), Some(1));
+    let said = format!("{}{}", escaped(&out.stdout), escaped(&out.stderr));
+    assert!(
+        said.contains("Rule 'no-such-rule-x' not found in plugin 'eslint'"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rule_whose_plugin_is_not_loaded_is_dropped_in_silence_and_the_comparison_sees_it()
+-> Result<(), Box<dyn Error>> {
+    let mut settings = list()?;
+    let wanted = names(&settings["rules"]);
+    let plugins = settings["plugins"].as_array_mut().ok_or("no plugins")?;
+    plugins.retain(|plugin| plugin.as_str() != Some("unicorn"));
+    let dir = scratch("lint-rules-dropped")?;
+    let out = run(&dir, &settings, &["-f", "json"])?;
+    assert!(out.status.success());
+    let config = printed(&dir, &settings)?;
+    let active = names(&config["rules"]);
+    let dropped: Vec<&String> = wanted.difference(&active).collect();
+    assert!(
+        dropped.iter().any(|name| name.starts_with("unicorn/")),
+        "{dropped:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_settings_file_has_only_the_keys_plugins_categories_and_rules() -> Result<(), Box<dyn Error>>
+{
+    let settings = list()?;
+    let keys: BTreeSet<&str> = settings
+        .as_object()
+        .ok_or("the settings are not an object")?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, BTreeSet::from(["categories", "plugins", "rules"]));
+    Ok(())
+}
+
+fn named_option_forms() -> Value {
+    serde_json::json!({
+        "eqeqeq": ["error", "always", { "null": "ignore" }],
+        "no-unused-vars": ["error", {
+            "ignoreRestSiblings": true,
+            "argsIgnorePattern": "^_",
+            "varsIgnorePattern": "^_",
+            "caughtErrorsIgnorePattern": "^_"
+        }],
+        "no-use-before-define": ["error", {
+            "functions": false,
+            "classes": false,
+            "variables": false,
+            "allowNamedExports": true
+        }],
+        "react/jsx-no-target-blank": ["error", { "allowReferrer": true }],
+        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
+    })
+}
+
+#[test]
+fn a_rule_entry_is_error_or_one_of_the_option_forms_that_this_test_names()
+-> Result<(), Box<dyn Error>> {
+    let settings = list()?;
+    let named = named_option_forms();
+    let rules = settings["rules"].as_object().ok_or("no rules")?;
+    let mut with_options = BTreeSet::new();
+    for (name, entry) in rules {
+        if entry.as_str() == Some("error") {
+            continue;
+        }
+        assert_eq!(
+            Some(entry),
+            named.get(name),
+            "{name} has a form that is not named here"
+        );
+        with_options.insert(name.clone());
+    }
+    assert_eq!(with_options, names(&named));
+    Ok(())
+}
+
+fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box<dyn Error>> {
+    let settings = list()?;
+    let mut only = serde_json::Map::new();
+    only.insert(rule.to_owned(), settings["rules"][rule].clone());
+    let narrowed = serde_json::json!({
+        "plugins": settings["plugins"],
+        "categories": settings["categories"],
+        "rules": only,
+    });
+    fs::write(dir.join(file), source)?;
+    let settings_file = dir.join("one.json");
+    fs::write(&settings_file, narrowed.to_string())?;
+    let out = Command::new(oxlint()?)
+        .current_dir(dir)
+        .args([
+            "--disable-nested-config",
+            "--no-ignore=cli,config",
+            "-f",
+            "json",
+            "-c",
+        ])
+        .arg(&settings_file)
+        .arg(file)
+        .output()?;
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    let short = rule.rsplit('/').next().unwrap_or(rule);
+    Ok(report["diagnostics"].as_array().is_some_and(|found| {
+        found.iter().any(|item| {
+            item["code"]
+                .as_str()
+                .is_some_and(|code| code.ends_with(&format!("({short})")))
+        })
+    }))
+}
+
+#[test]
+fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
+-> Result<(), Box<dyn Error>> {
+    let cases: [(&str, &str, &str, &str); 5] = [
+        (
+            "eqeqeq",
+            "a.ts",
+            "export const same = 1 == 2;\n",
+            "export const nul = 1 == null;\nexport const strict = 1 === 2;\n",
+        ),
+        (
+            "no-unused-vars",
+            "a.ts",
+            "export function f(a: number): number {\n  return 2;\n}\n",
+            "export function f(_a: number): number {\n  return 2;\n}\nconst { used, ...rest } = { used: 1, other: 2 };\nexport { rest };\nexport const again = used;\n",
+        ),
+        (
+            "no-use-before-define",
+            "a.ts",
+            "export const early = late + 1;\nconst late = 1;\n",
+            "export const later = (): number => value;\nconst value = 1;\nexport function f(): number {\n  return g();\n}\nfunction g(): number {\n  return 1;\n}\n",
+        ),
+        (
+            "react/jsx-no-target-blank",
+            "a.tsx",
+            "export const a = <a href=\"https://example.com\" target=\"_blank\">x</a>;\n",
+            "export const a = <a href=\"https://example.com\" target=\"_blank\" rel=\"noopener\">x</a>;\n",
+        ),
+        (
+            "typescript/consistent-type-assertions",
+            "a.ts",
+            "export const cast = {} as Record<string, number>;\n",
+            "export const literal = [1] as const;\nexport const angle = <const>[\"x\"];\n",
+        ),
+    ];
+    let named = names(&named_option_forms());
+    assert_eq!(
+        named,
+        cases
+            .iter()
+            .map(|case| case.0.to_owned())
+            .collect::<BTreeSet<_>>()
+    );
+    for (number, (rule, file, bad, good)) in cases.iter().enumerate() {
+        let dir = scratch(&format!("lint-rules-example-{number}"))?;
+        assert!(
+            flagged(&dir, rule, file, bad)?,
+            "{rule}: the bad example is not flagged"
+        );
+        assert!(
+            !flagged(&dir, rule, file, good)?,
+            "{rule}: the good example is flagged"
+        );
+    }
+    Ok(())
+}

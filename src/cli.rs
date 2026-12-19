@@ -1,15 +1,22 @@
 use crate::check;
+use crate::decide;
+use crate::decision::Decision;
+use crate::host::{self, Host, is_repo_name};
 use crate::jobs;
 use crate::project::Project;
+use crate::record::decimal;
 use crate::tools::{self, Https};
 use crate::verify;
 use crate::work;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs|units --base <commit> [--root <dir>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
 
 pub fn run(args: &[String]) -> ExitCode {
+    crate::git::temp_dir();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["--version"] => {
@@ -18,10 +25,12 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command(rest, check_tools, check::run),
-        ["verify", rest @ ..] => run_job_command(rest, verify_tools, verify::run),
+        ["check", rest @ ..] => run_job_command(rest, true, check_tools, check::run),
+        ["verify", rest @ ..] => run_job_command(rest, true, verify_tools, verify::run),
+        ["format", rest @ ..] => run_job_command(rest, false, format_tools, check::format),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
+        ["decide", rest @ ..] => run_decide(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -55,7 +64,11 @@ fn tools_install() -> Result<(), tools::ToolsError> {
         } else {
             "already installed"
         };
-        println!("{name} {} {state}: {}", done.version, done.path.display());
+        println!(
+            "{name} {} {state}: {}",
+            done.version,
+            crate::git::shown(&done.path)
+        );
     }
     Ok(())
 }
@@ -64,7 +77,7 @@ fn tools_path(name: &str) -> Result<(), tools::ToolsError> {
     let lock = tools::embedded_lock()?;
     let data = tools::data_dir_from_env()?;
     let path = tools::binary_path(&lock, name, current_platform()?, &data)?;
-    println!("{}", path.display());
+    println!("{}", crate::git::shown(&path));
     Ok(())
 }
 
@@ -100,10 +113,11 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
 
 fn run_job_command<T>(
     words: &[&str],
-    resolve: fn(&Installed) -> Result<T, String>,
+    with_records: bool,
+    resolve: fn(&Rc<Installed>) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
-    let Some(args) = parse_job_args(words, true) else {
+    let Some(args) = parse_job_args(words, with_records) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -183,37 +197,146 @@ impl Installed {
     }
 }
 
-fn check_tools(installed: &Installed) -> Result<check::Tools, String> {
-    Ok(check::Tools {
-        oxlint: installed.path("oxlint")?,
-        oxfmt: installed.path("oxfmt")?,
-        tsc: installed.path("typescript")?,
-    })
+fn tool(installed: &Rc<Installed>, name: &'static str) -> work::Tool {
+    let installed = Rc::clone(installed);
+    work::Tool::lazy(move || installed.path(name))
 }
 
-fn verify_tools(installed: &Installed) -> Result<verify::Tools, String> {
-    Ok(verify::Tools {
-        bun: installed.path("bun").map_err(|error| {
-            format!("{error} Then run bun install --frozen-lockfile in the project.")
-        })?,
-    })
+fn check_tools(installed: &Rc<Installed>) -> check::Tools {
+    check::Tools {
+        oxlint: tool(installed, "oxlint"),
+        oxfmt: tool(installed, "oxfmt"),
+        tsc: tool(installed, "typescript"),
+    }
+}
+
+fn format_tools(installed: &Rc<Installed>) -> check::FormatTools {
+    check::FormatTools {
+        oxfmt: tool(installed, "oxfmt"),
+    }
+}
+
+fn verify_tools(installed: &Rc<Installed>) -> verify::Tools {
+    verify::Tools {
+        bun: tool(installed, "bun"),
+    }
 }
 
 fn prepare_job<T>(
     args: JobArgs,
-    resolve: fn(&Installed) -> Result<T, String>,
+    resolve: fn(&Rc<Installed>) -> T,
 ) -> Result<work::Options<T>, String> {
-    let installed = Installed {
+    let installed = Rc::new(Installed {
         lock: tools::embedded_lock().map_err(|error| error.to_string())?,
         data: tools::data_dir_from_env().map_err(|error| error.to_string())?,
         platform: current_platform().map_err(|error| error.to_string())?,
-    };
+    });
     Ok(work::Options {
         root: args.root,
         base: args.base,
         records: args
             .records
             .unwrap_or_else(|| installed.data.join("records")),
-        tools: resolve(&installed)?,
+        tools: resolve(&installed),
     })
+}
+
+fn parse_decide(words: &[&str]) -> Result<decide::Config, String> {
+    let mut repo = None;
+    let mut pull = None;
+    let mut root = None;
+    let mut wait = None;
+    let mut rest = words.iter();
+    while let Some(flag) = rest.next() {
+        let value = *rest.next().ok_or_else(|| format!("{flag} has no value"))?;
+        let slot = match *flag {
+            "--repo" => &mut repo,
+            "--pr" => &mut pull,
+            "--root" => &mut root,
+            "--wait" => &mut wait,
+            other => return Err(format!("{other} is not a flag of decide")),
+        };
+        if slot.replace(value).is_some() {
+            return Err(format!("{flag} is given twice"));
+        }
+    }
+    let number = |flag: &str, text: &str| {
+        decimal(text).ok_or_else(|| {
+            format!("{flag} is {text:?}, and only a whole number in plain decimal spelling is understood (no sign, no leading zero)")
+        })
+    };
+    let repo = repo
+        .filter(|name| is_repo_name(name))
+        .ok_or("--repo must be <owner>/<name>")?;
+    let pull = number("--pr", pull.ok_or("--pr is required")?)?;
+    if pull == 0 {
+        return Err("--pr must be 1 or more".into());
+    }
+    Ok(decide::Config {
+        repo: repo.to_owned(),
+        pull,
+        root: PathBuf::from(root.unwrap_or(".")),
+        wait: Duration::from_secs(wait.map_or(Ok(0), |text| number("--wait", text))?),
+        step: Duration::from_secs(10),
+    })
+}
+
+fn connect() -> Result<Host, String> {
+    let token = std::env::var("GITHUB_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or("GITHUB_TOKEN is not set. Next step: set it to a token that can read pull requests and actions of the repository (a GitHub Actions job has one: pass secrets.GITHUB_TOKEN).")?;
+    let in_actions = std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true");
+    let given = std::env::var("GITHUB_API_URL").ok();
+    let (api, loopback) =
+        host::api_address(in_actions, given.as_deref()).map_err(|error| error.to_string())?;
+    Ok(Host::new(api, loopback, token))
+}
+
+fn run_decide(words: &[&str]) -> ExitCode {
+    let config = match parse_decide(words) {
+        Ok(config) => config,
+        Err(problem) => {
+            eprintln!("hard-eng: {problem}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let outcome =
+        connect().and_then(|host| decide::run(&config, &host).map_err(|error| error.to_string()));
+    match outcome {
+        Ok(outcome) => match outcome.decision {
+            Decision::Allow => {
+                println!(
+                    "hard-eng decide: allow pull request {} of {} at {} ({} jobs: {})",
+                    config.pull,
+                    config.repo,
+                    outcome.head,
+                    outcome.jobs.len(),
+                    outcome.jobs.join(", ")
+                );
+                ExitCode::SUCCESS
+            }
+            Decision::NothingExpected => {
+                println!(
+                    "hard-eng decide: no check job is expected for these paths (pull request {} of {} at {}); this is not a pass of any check",
+                    config.pull, config.repo, outcome.head
+                );
+                ExitCode::SUCCESS
+            }
+            Decision::Refuse(refusals) => {
+                for refusal in &refusals {
+                    eprintln!("{refusal}");
+                }
+                eprintln!(
+                    "hard-eng decide: refuse pull request {} of {}",
+                    config.pull, config.repo
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Err(message) => {
+            eprintln!("hard-eng: {message}");
+            ExitCode::FAILURE
+        }
+    }
 }

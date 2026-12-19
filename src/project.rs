@@ -2,7 +2,6 @@ use crate::graph::Pick;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt;
-use std::fs;
 use std::path::Path;
 
 const FILE: &str = "hard-eng.json";
@@ -34,8 +33,13 @@ impl std::error::Error for ProjectError {}
 
 impl Project {
     pub fn read(root: &Path) -> Result<Project, ProjectError> {
-        let text = fs::read_to_string(root.join(FILE))
-            .map_err(|error| ProjectError(format!("the file cannot be read: {error}")))?;
+        let bytes = crate::git::read_project_file(root, FILE).ok_or_else(|| {
+            ProjectError(format!(
+                "{FILE} is missing, is not a regular file, or cannot be read"
+            ))
+        })?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| ProjectError(format!("{FILE} is not valid UTF-8")))?;
         Project::from_json(&text)
     }
 

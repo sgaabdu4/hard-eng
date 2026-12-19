@@ -1,4 +1,4 @@
-use hard_eng::tsc::{is_source, judge, left_out, major};
+use hard_eng::tsc::{is_source, judge, left_out, lists_files, major, references, split_listing};
 use std::path::Path;
 
 fn options(body: &str) -> String {
@@ -109,4 +109,58 @@ fn source_files_and_versions_are_told_apart() {
     }
     assert_eq!(major("7.0.2"), Some(7));
     assert_eq!(major("unknown"), None);
+}
+
+#[test]
+fn the_references_of_a_settings_report_are_read_in_order_and_other_reports_have_none() {
+    let shown = r#"{"compilerOptions":{},"references":[{"path":"./a.json"},{"path":"./lib","circular":true}]}"#;
+    assert_eq!(references(shown), vec!["./a.json", "./lib"]);
+    assert!(references(r#"{"compilerOptions":{},"files":["./a.ts"]}"#).is_empty());
+    assert!(references("not json").is_empty());
+}
+
+#[test]
+fn a_settings_report_lists_files_only_when_its_files_list_is_not_empty() {
+    assert!(lists_files(r#"{"files":["./a.ts"]}"#));
+    assert!(!lists_files(r#"{"files":[]}"#));
+    assert!(!lists_files(
+        r#"{"compilerOptions":{},"references":[{"path":"./a"}]}"#
+    ));
+    assert!(!lists_files("not json"));
+}
+
+#[test]
+fn a_key_that_writes_a_file_although_no_emit_is_asked_is_named() {
+    let shown = options(r#""strict":true,"checkJs":true,"generateTrace":"./trace""#);
+    let problems = judge(&shown, true);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("generateTrace is set"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_file_list_is_split_from_the_diagnostics_and_the_statistics() {
+    let output = "src/a.ts(1,14): error TS2322: Type 'string' is not assignable.\n  detail line\n/lib/lib.d.ts\n/p/src/a.ts\nFiles: 2\nTotal time: 0.1s\n/abs/outside.ts(1,1): error TS1005: x\n";
+    let (files, rest) = split_listing(output);
+    assert_eq!(files, "/lib/lib.d.ts\n/p/src/a.ts");
+    assert_eq!(
+        rest,
+        "src/a.ts(1,14): error TS2322: Type 'string' is not assignable.\n  detail line\nFiles: 2\nTotal time: 0.1s\n/abs/outside.ts(1,1): error TS1005: x\n"
+    );
+}
+
+#[test]
+fn a_file_name_that_looks_like_a_finding_part_stays_in_the_file_list() {
+    let output = "/p/src/error TS.ts\n/p/src/error TS2322.ts\n/p/src/a (1,2): error TS.ts\nerror TS2688: Cannot find type definition file for 'x'.\n/p/src/b.ts(3,4): error TS2322: Type 'string' is not assignable.\nFiles: 2\n";
+    let (files, rest) = split_listing(output);
+    assert_eq!(
+        files,
+        "/p/src/error TS.ts\n/p/src/error TS2322.ts\n/p/src/a (1,2): error TS.ts"
+    );
+    assert_eq!(
+        rest,
+        "error TS2688: Cannot find type definition file for 'x'.\n/p/src/b.ts(3,4): error TS2322: Type 'string' is not assignable.\nFiles: 2\n"
+    );
 }

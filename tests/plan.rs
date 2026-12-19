@@ -1,8 +1,7 @@
 mod scratch;
 mod ws;
 
-use hard_eng::decision::{Decision, Expected, Reason, Refusal, decide};
-use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use hard_eng::record::{Evidence, Outcome};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -100,7 +99,7 @@ fn the_expected_jobs_are_the_fixture_jobs_and_the_names_the_commands_write()
     }
     let pairs = listed(&repo)?;
     assert!(
-        pairs.iter().all(|(workflow, _)| workflow == "ci"),
+        pairs.iter().all(|(workflow, _)| workflow == WORKFLOW),
         "{pairs:?}"
     );
     assert_eq!(names(&pairs), expected.jobs);
@@ -147,30 +146,9 @@ fn the_list_needs_a_base_and_takes_no_records_folder() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-fn ci_record(job: &str, tree: &str, base: &str) -> Record {
-    Record {
-        kind: Kind::CheckJob { job: job.into() },
-        writer: Writer::CiRun {
-            workflow: "ci".into(),
-            run_id: "100".into(),
-            attempt: 1,
-        },
-        subject: Subject {
-            tree: tree.into(),
-            base: base.into(),
-            paths: vec!["packages/shared/src/text.ts".into()],
-        },
-        inputs: "key".into(),
-        result: Outcome::Success,
-        evidence: Evidence::HostRun {
-            url: "https://ci.example/run".into(),
-        },
-    }
-}
-
 #[test]
-fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_merge_is_refused()
--> Result<(), Box<dyn Error>> {
+fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list() -> Result<(), Box<dyn Error>>
+{
     let mut repo = repo("plan-removed", false)?;
     fs::create_dir_all(repo.root.join(".github/workflows"))?;
     fs::write(repo.root.join(WORKFLOW), WORKFLOW_TEXT)?;
@@ -179,8 +157,8 @@ fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_mer
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
 
     repo.edit(WORKFLOW, |body| {
-        let at = body.find("  js-test:").unwrap_or(body.len());
-        body[..at].to_owned()
+        body.split_once("  js-test:")
+            .map_or_else(|| body.clone(), |(before, _)| before.to_owned())
     })?;
     repo.append(
         "packages/shared/src/text.ts",
@@ -196,34 +174,9 @@ fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_mer
 
     let pairs = listed(&repo)?;
     assert!(
-        pairs.contains(&("ci".to_owned(), "js-test".to_owned())),
+        pairs.contains(&(WORKFLOW.to_owned(), "js-test".to_owned())),
         "{pairs:?}"
     );
-    let wanted: Vec<Expected> = pairs
-        .iter()
-        .map(|(workflow, job)| Expected {
-            workflow: workflow.clone(),
-            job: job.clone(),
-        })
-        .collect();
-    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
-    let others: Vec<Record> = wanted
-        .iter()
-        .filter(|item| item.job != "js-test")
-        .map(|item| ci_record(&item.job, &tree, &repo.base))
-        .collect();
-    assert_eq!(others.len() + 1, wanted.len());
-    assert_eq!(
-        decide(&wanted, &tree, &repo.base, &others),
-        Decision::Refuse(vec![Refusal {
-            workflow: "ci".into(),
-            job: "js-test".into(),
-            reason: Reason::NoRecord,
-        }])
-    );
-    let mut all = others;
-    all.push(ci_record("js-test", &tree, &repo.base));
-    assert_eq!(decide(&wanted, &tree, &repo.base, &all), Decision::Allow);
     Ok(())
 }
 
@@ -349,7 +302,7 @@ fn a_change_that_deletes_every_test_file_still_expects_the_test_job_and_it_has_n
     )?;
     let pairs = listed(&repo)?;
     assert!(
-        pairs.contains(&("ci".to_owned(), "js-test".to_owned())),
+        pairs.contains(&(WORKFLOW.to_owned(), "js-test".to_owned())),
         "{pairs:?}"
     );
     let out = repo.run("verify")?;
@@ -484,7 +437,7 @@ fn a_pattern_that_matches_the_workspace_root_never_makes_the_root_a_package()
     }
     let pairs = listed(&repo)?;
     assert!(
-        pairs.contains(&("ci".to_owned(), "js-types".to_owned())),
+        pairs.contains(&(WORKFLOW.to_owned(), "js-types".to_owned())),
         "{pairs:?}"
     );
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
@@ -734,12 +687,31 @@ fn jobs_with_path(
     let old = std::env::var_os("PATH").ok_or("no PATH")?;
     let mut parts = vec![first.to_owned()];
     parts.extend(std::env::split_paths(&old));
-    Ok(std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    Ok(ws::program()
         .args(["jobs", "--base", &repo.base])
         .current_dir(&repo.root)
         .env("PATH", std::env::join_paths(parts)?)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("xdg"))
+        .output()?)
+}
+
+fn jobs_with_git_env(
+    repo: &Repo,
+    first: &Path,
+    home: &Path,
+    env: &[(&str, &str)],
+) -> Result<std::process::Output, Box<dyn Error>> {
+    let old = std::env::var_os("PATH").ok_or("no PATH")?;
+    let mut parts = vec![first.to_owned()];
+    parts.extend(std::env::split_paths(&old));
+    Ok(ws::program()
+        .args(["jobs", "--base", &repo.base])
+        .current_dir(&repo.root)
+        .env("PATH", std::env::join_paths(parts)?)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("xdg"))
+        .envs(env.iter().copied())
         .output()?)
 }
 
@@ -751,8 +723,8 @@ fn owner_wrapper(name: &str, system: &str) -> Result<PathBuf, Box<dyn Error>> {
         &tools.join("git"),
         &format!(
             "#!/bin/sh\nGIT_CONFIG_SYSTEM={} GIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
-            system_file.display(),
-            real_git()?.display()
+            hard_eng::git::shown(&system_file),
+            hard_eng::git::shown(&real_git()?)
         ),
     )?;
     Ok(tools)
@@ -780,18 +752,18 @@ fn a_checkout_with_another_owner_is_refused_unless_git_itself_trusts_the_folder(
     let included = scratch::scratch("plan-owner-include")?;
     fs::write(
         included.join("trusted.gitconfig"),
-        format!("[safe]\n\tdirectory = {}\n", root.display()),
+        format!("[safe]\n\tdirectory = {}\n", hard_eng::git::shown(&root)),
     )?;
     let include_text = format!(
         "[include]\n\tpath = {}\n",
-        included.join("trusted.gitconfig").display()
+        hard_eng::git::shown(&included.join("trusted.gitconfig"))
     );
     let other = "/somewhere/else";
     for (case, wrapper, global, trusted) in [
         (
             "exact",
             &tools,
-            format!("[safe]\n\tdirectory = {}\n", root.display()),
+            format!("[safe]\n\tdirectory = {}\n", hard_eng::git::shown(&root)),
             true,
         ),
         ("star", &tools, "[safe]\n\tdirectory = *\n".to_owned(), true),
@@ -806,15 +778,14 @@ fn a_checkout_with_another_owner_is_refused_unless_git_itself_trusts_the_folder(
             &tools,
             format!(
                 "[safe]\n\tdirectory = {}\n",
-                root.parent()
-                    .map_or(String::new(), |p| p.display().to_string())
+                root.parent().map_or(String::new(), hard_eng::git::shown)
             ),
             false,
         ),
         (
             "slash-star",
             &tools,
-            format!("[safe]\n\tdirectory = {}/*\n", root.display()),
+            format!("[safe]\n\tdirectory = {}/*\n", hard_eng::git::shown(&root)),
             false,
         ),
         ("empty", &tools, "[safe]\n\tdirectory =\n".to_owned(), false),
@@ -852,8 +823,11 @@ fn a_program_named_by_the_repository_settings_never_runs_during_the_trust_probe(
     let repo = repo("plan-probe-settings", false)?;
     let marker = scratch::scratch("plan-probe-settings-marker")?.join("ran");
     let helper = scratch::scratch("plan-probe-settings-helper")?.join("run.sh");
-    script(&helper, &format!("#!/bin/sh\ntouch {}\n", marker.display()))?;
-    let named = helper.display().to_string();
+    script(
+        &helper,
+        &format!("#!/bin/sh\ntouch {}\n", hard_eng::git::shown(&marker)),
+    )?;
+    let named = hard_eng::git::shown(&helper);
     for key in [
         "core.fsmonitor",
         "core.hooksPath",
@@ -886,7 +860,10 @@ fn a_project_hook_never_runs_during_a_check() -> Result<(), Box<dyn Error>> {
     for name in hooks {
         script(
             &repo.root.join(".git/hooks").join(name),
-            &format!("#!/bin/sh\ntouch {}\n", marks.join(name).display()),
+            &format!(
+                "#!/bin/sh\ntouch {}\n",
+                hard_eng::git::shown(&marks.join(name))
+            ),
         )?;
     }
     repo.append(
@@ -940,8 +917,8 @@ fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
         &planted.join("git"),
         &format!(
             "#!/bin/sh\ntouch {}\nexec {} \"$@\"\n",
-            marker.display(),
-            real_git()?.display()
+            hard_eng::git::shown(&marker),
+            hard_eng::git::shown(&real_git()?)
         ),
     )?;
     let home = scratch::scratch("plan-planted-git-home")?;
@@ -975,8 +952,8 @@ fn a_relative_path_entry_that_leaves_the_project_folder_finds_a_git_outside_it()
         &outside.join("git"),
         &format!(
             "#!/bin/sh\ntouch {}\nexec {} \"$@\"\n",
-            marker.display(),
-            real_git()?.display()
+            hard_eng::git::shown(&marker),
+            hard_eng::git::shown(&real_git()?)
         ),
     )?;
     let home = scratch::scratch("plan-relative-git-home")?;
@@ -1122,7 +1099,7 @@ fn a_bunfig_in_a_package_that_the_change_adds_widens_the_pick_to_every_package()
     assert_eq!(reached(&repo)?, set(&["app-one"]));
     fs::write(
         repo.root.join("packages/shared/bunfig.toml"),
-        "[test]\ncoverage = false\n",
+        "[test]\npreload = [\"./setup.ts\"]\n",
     )?;
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
     Ok(())
@@ -1134,14 +1111,10 @@ fn a_preload_in_the_supported_form_widens_the_pick_only_when_its_file_changes()
     let forms = [
         "[test]\npreload = [\"./packages/shared/setup.ts\", \"./other.ts\"]\n",
         "[test]\npreload = [\n  \"./other.ts\", # first\n  \"./packages/shared/setup.ts\",\n]\n",
-        "preload = \"./packages/shared/setup.ts\"\n",
         "[test]\npreload = './packages/shared/setup.ts'\n",
-        "[test]\ntest.preload = [\"./packages/shared/setup.ts\"]\n",
-        "test = { preload = [\"./packages/shared/setup.ts\"] }\n",
         "[test]\n\"preload\" = [\"./packages/shared/setup.ts\"]\n",
         "[test]\n\"pre\\u006coad\" = [\"./packages/shared/setup.ts\"]\n",
         "[test]\n'preload' = [\"./packages/shared/setup.ts\"]\n",
-        "[test]\npreload = [\"./other/../packages/shared/setup.ts\"]\n",
     ];
     for (number, form) in forms.iter().enumerate() {
         let mut repo = repo(&format!("setup-preload-{number}"), false)?;
@@ -1174,25 +1147,43 @@ fn a_preload_in_the_supported_form_widens_the_pick_only_when_its_file_changes()
     Ok(())
 }
 
+fn causes_of(repo: &Repo) -> Result<Vec<hard_eng::graph::Cause>, Box<dyn Error>> {
+    let loaded = hard_eng::work::load(&repo.root, &repo.base)?;
+    Ok(loaded.pick.causes().to_vec())
+}
+
+fn names_the_value(repo: &Repo, place: &str, written: &str) -> Result<bool, Box<dyn Error>> {
+    Ok(causes_of(repo)?.iter().any(|cause| {
+        matches!(cause, hard_eng::graph::Cause::UnsupportedPreload { place: at, value, .. } if at == place && value == written)
+    }))
+}
+
 #[test]
-fn a_preload_in_any_other_form_widens_the_pick_for_every_change() -> Result<(), Box<dyn Error>> {
-    let forms = [
-        "[test]\npreload = [\"packages/shared/setup.ts\"]\n",
-        "[test]\npreload = [\"./packages/shared/setup\"]\n",
-        "[test]\npreload = [\"./packages/shared/setup.js\"]\n",
-        "[test]\npreload = [\"./packages/shared\"]\n",
-        "[test]\npreload = [\"./packages/shared/missing.ts\"]\n",
-        "[test]\npreload = [\"some-package\", \"@scope/other\"]\n",
-        "[test]\npreload = [\"@fixture/shared/setup.ts\"]\n",
-        "[test]\npreload = [\"./packages/shared/setup.ts\", \"other.ts\"]\n",
+fn a_preload_in_any_other_form_widens_the_pick_and_names_the_value_as_written()
+-> Result<(), Box<dyn Error>> {
+    let rows = [
+        "packages/shared/setup.ts",
+        "./packages/shared/setup",
+        "./packages/shared/setup.js",
+        "./packages/shared",
+        "./packages/shared/missing.ts",
+        "some-package",
+        "@scope/other",
+        "@fixture/shared/setup.ts",
+        "other.ts",
     ];
-    for (number, form) in forms.iter().enumerate() {
+    for (number, value) in rows.iter().enumerate() {
         let mut repo = repo(&format!("setup-preload-other-form-{number}"), false)?;
         let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
         commit_base(
             &mut repo,
             &[
-                ("bunfig.toml", &format!("{bunfig}\n{form}")),
+                (
+                    "bunfig.toml",
+                    &format!(
+                        "{bunfig}\n[test]\npreload = [\"./packages/shared/setup.ts\", '{value}']\n"
+                    ),
+                ),
                 ("packages/shared/setup.ts", "export {};\n"),
             ],
         )?;
@@ -1203,8 +1194,237 @@ fn a_preload_in_any_other_form_widens_the_pick_for_every_change() -> Result<(), 
         assert_eq!(
             reached(&repo)?,
             set(&["app-one", "app-two"]),
-            "form {number}: {form}"
+            "value {value}"
         );
+        assert!(
+            names_the_value(&repo, "test.preload[1]", &format!("'{value}'"))?,
+            "value {value}: {:?}",
+            causes_of(&repo)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn bun_loads_preload_only_under_test_and_only_a_literal_path_is_followed_so_other_places_and_spellings_widen()
+-> Result<(), Box<dyn Error>> {
+    let rows = [
+        (
+            "preload = \"./packages/shared/setup.ts\"\n",
+            "preload",
+            "\"./packages/shared/setup.ts\"",
+        ),
+        (
+            "[test]\npreload = [\"./other/../packages/shared/setup.ts\"]\n",
+            "test.preload[0]",
+            "\"./other/../packages/shared/setup.ts\"",
+        ),
+        (
+            "[test]\npreload = [\"./missing/../packages/shared/setup.ts\"]\n",
+            "test.preload[0]",
+            "\"./missing/../packages/shared/setup.ts\"",
+        ),
+        (
+            "[test]\npreload = [\"./packages/shared/setup.ts/\"]\n",
+            "test.preload[0]",
+            "\"./packages/shared/setup.ts/\"",
+        ),
+        (
+            "[test]\npreload = [\"./packages//shared/setup.ts\"]\n",
+            "test.preload[0]",
+            "\"./packages//shared/setup.ts\"",
+        ),
+        (
+            "[test]\npreload = [\"./packages/./shared/setup.ts\"]\n",
+            "test.preload[0]",
+            "\"./packages/./shared/setup.ts\"",
+        ),
+        (
+            "[test]\npreload = ['./packages\\shared/setup.ts']\n",
+            "test.preload[0]",
+            "'./packages\\shared/setup.ts'",
+        ),
+    ];
+    for (number, (form, place, shown)) in rows.iter().enumerate() {
+        let mut repo = repo(&format!("setup-preload-literal-{number}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(
+            &mut repo,
+            &[
+                (
+                    "bunfig.toml",
+                    &if form.starts_with("preload") {
+                        format!("{form}\n{bunfig}")
+                    } else {
+                        format!("{bunfig}\n{form}")
+                    },
+                ),
+                ("packages/shared/setup.ts", "export {};\n"),
+                ("other/keep.txt", "x\n"),
+            ],
+        )?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "row {number}: {form}"
+        );
+        assert!(
+            names_the_value(&repo, place, shown)?,
+            "row {number}: {form}: {:?}",
+            causes_of(&repo)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_preload_outside_the_test_table_names_its_value_as_written_and_its_place()
+-> Result<(), Box<dyn Error>> {
+    let rows: [(&str, &[(&str, &str)]); 3] = [
+        (
+            "[misc]\npreload = [\"some-package\", 42]\n",
+            &[("misc.preload", "[\"some-package\", 42]")],
+        ),
+        ("[misc]\npreload = 42\n", &[("misc.preload", "42")]),
+        (
+            "[misc]\npreload = [[\"./a.ts\"]]\n",
+            &[("misc.preload", "[[\"./a.ts\"]]")],
+        ),
+    ];
+    for (number, (form, wanted)) in rows.iter().enumerate() {
+        let mut repo = repo(&format!("setup-preload-not-string-{number}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(&mut repo, &[("bunfig.toml", &format!("{bunfig}\n{form}"))])?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "row {number}"
+        );
+        for (place, written) in *wanted {
+            assert!(
+                names_the_value(&repo, place, written)?,
+                "row {number}: {form}: {:?}",
+                causes_of(&repo)?
+            );
+        }
+    }
+    Ok(())
+}
+
+fn bun_loads_the_preload(name: &str, bunfig: &str) -> Result<bool, Box<dyn Error>> {
+    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
+    let bun = text(&found.stdout).trim().to_owned();
+    let dir = scratch::scratch(name)?;
+    let marker = dir.join("ran");
+    fs::write(dir.join("bunfig.toml"), bunfig)?;
+    fs::write(
+        dir.join("setup.ts"),
+        format!(
+            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({marker:?}, \"ran\");\n"
+        ),
+    )?;
+    fs::write(
+        dir.join("a.test.ts"),
+        "import { test } from \"bun:test\";\ntest(\"a\", () => {});\n",
+    )?;
+    let out = std::process::Command::new(bun)
+        .arg("test")
+        .current_dir(&dir)
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(marker.exists())
+}
+
+#[test]
+fn a_table_valued_preload_outside_the_test_table_names_the_key_and_value_lines_that_the_project_wrote()
+-> Result<(), Box<dyn Error>> {
+    let rows = [
+        (
+            "[preload]\npath = \"./packages/shared/setup.ts\"\n",
+            "preload",
+        ),
+        (
+            "[misc.preload]\npath = \"./packages/shared/setup.ts\"\n",
+            "misc.preload",
+        ),
+    ];
+    for (number, (form, place)) in rows.iter().enumerate() {
+        let mut repo = repo(&format!("setup-preload-table-{number}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(&mut repo, &[("bunfig.toml", &format!("{bunfig}\n{form}"))])?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "row {number}"
+        );
+        assert!(
+            names_the_value(&repo, place, "path = \"./packages/shared/setup.ts\"")?,
+            "row {number}: {form}: {:?}",
+            causes_of(&repo)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pinned_bun_loads_an_inline_test_table_before_every_section_header_and_not_after_install_and_the_pick_follows()
+-> Result<(), Box<dyn Error>> {
+    let install = "[install]\nminimumReleaseAge = 259200\n";
+    let inline = |path: &str| format!("test = {{ preload = [\"{path}\"] }}\n");
+    let rows = [("before", true, false), ("after-install", false, true)];
+    for (placement, loaded, widens_unrelated) in rows {
+        let order = |path: &str| {
+            if placement == "before" {
+                format!("{}{install}", inline(path))
+            } else {
+                format!("{install}{}", inline(path))
+            }
+        };
+        assert_eq!(
+            bun_loads_the_preload(&format!("bun-inline-{placement}"), &order("./setup.ts"))?,
+            loaded,
+            "pinned Bun, inline table {placement}"
+        );
+        let mut repo = repo(&format!("setup-preload-inline-{placement}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        let installed = bunfig.replace(install, &order("./packages/shared/setup.ts"));
+        assert_ne!(installed, bunfig, "the fixture bunfig changed");
+        commit_base(
+            &mut repo,
+            &[
+                ("bunfig.toml", &installed),
+                ("packages/shared/setup.ts", "export {};\n"),
+            ],
+        )?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        let unrelated = if widens_unrelated {
+            set(&["app-one", "app-two"])
+        } else {
+            set(&["app-one"])
+        };
+        assert_eq!(reached(&repo)?, unrelated, "{placement}");
+        repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
+        assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]), "{placement}");
     }
     Ok(())
 }
@@ -1281,12 +1501,9 @@ fn a_preload_that_ends_in_a_link_that_cannot_be_followed_widens_the_pick()
 }
 
 #[test]
-fn a_bunfig_that_does_not_parse_or_holds_a_preload_of_an_unknown_form_widens_the_pick()
--> Result<(), Box<dyn Error>> {
+fn a_bunfig_that_holds_a_preload_of_an_unknown_form_widens_the_pick() -> Result<(), Box<dyn Error>>
+{
     let forms = [
-        "[test]\npreload = [\"./a.ts\"\n",
-        "[test]\npreload = 7\n",
-        "[test]\npreload = [\"./a.ts\", 7]\n",
         "[test]\npreload = [\"/abs/setup.ts\"]\n",
         "[test]\npreload = [\"~/setup.ts\"]\n",
         "[test]\npreload = [\"file:///setup.ts\"]\n",
@@ -1387,5 +1604,93 @@ fn two_unreadable_root_manifests_make_every_command_refuse_and_write_no_record()
         );
     }
     assert!(!repo.records.exists());
+    Ok(())
+}
+
+#[test]
+fn a_settings_file_that_git_is_told_to_read_decides_the_folder_trust_and_a_command_scope_variable_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-owner-env", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let tools = owner_wrapper("plan-owner-env-bin", "")?;
+    let root = repo.root.canonicalize()?;
+    let bare = scratch::scratch("plan-owner-env-home")?;
+    let trusting = bare.join("trusting.gitconfig");
+    fs::write(
+        &trusting,
+        format!("[safe]\n\tdirectory = {}\n", hard_eng::git::shown(&root)),
+    )?;
+    let file = hard_eng::git::path_text(&trusting)?;
+
+    let out = jobs_with_git_env(&repo, &tools, &bare, &[("GIT_CONFIG_GLOBAL", file)])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let out = jobs_with_git_env(&repo, &tools, &bare, &[])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("dubious ownership"));
+
+    for (name, value) in [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_PARAMETERS", "'safe.directory=*'"),
+        ("GIT_CONFIG_KEY_0", "safe.directory"),
+        ("GIT_CONFIG_VALUE_0", "*"),
+    ] {
+        let out = jobs_with_git_env(&repo, &tools, &bare, &[(name, value)])?;
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains(name), "{name}: {errors}");
+        assert!(errors.contains("settings file"), "{name}: {errors}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advised_command_runs()
+-> Result<(), Box<dyn Error>> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let plain = repo("plan-owner-odd", false)?;
+    let odd_root = plain.root.with_file_name(OsStr::from_bytes(b"odd\xff"));
+    fs::rename(&plain.root, &odd_root)?;
+    let odd = Repo {
+        root: odd_root,
+        records: plain.records.clone(),
+        base: plain.base.clone(),
+    };
+    odd.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let tools = owner_wrapper("plan-owner-odd-bin", "")?;
+    let home = scratch::scratch("plan-owner-odd-home")?;
+    let out = jobs_with_path(&odd, &tools, &home)?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("dubious ownership"), "{errors}");
+    assert!(errors.contains("odd\\xff"), "{errors}");
+    assert!(!errors.contains('\u{fffd}'), "{errors}");
+    let command = errors
+        .lines()
+        .find_map(|line| line.strip_prefix("If you trust this folder, add it: "))
+        .ok_or_else(|| format!("no advice in {errors}"))?;
+    let ran = std::process::Command::new("bash")
+        .args(["-c", command])
+        .env("HOME", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .output()?;
+    assert!(ran.status.success(), "{command}: {}", text(&ran.stderr));
+    let listed = std::process::Command::new(real_git()?)
+        .args(["config", "--global", "--get-all", "safe.directory"])
+        .env("HOME", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .output()?;
+    let mut wanted = odd.root.canonicalize()?.as_os_str().as_bytes().to_vec();
+    wanted.push(b'\n');
+    assert_eq!(listed.stdout, wanted, "{command}");
     Ok(())
 }

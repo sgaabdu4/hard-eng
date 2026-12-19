@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
 const JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
@@ -160,7 +160,7 @@ fn only_the_changed_lines_count_when_the_file_has_other_uncovered_lines()
             "--base",
             &base,
             "--records",
-            &repo.records.to_string_lossy(),
+            hard_eng::git::path_text(&repo.records)?,
         ],
     )?;
     assert!(
@@ -223,8 +223,8 @@ fn a_project_setting_that_hides_a_source_file_from_the_coverage_report_is_refuse
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
-    assert!(errors.contains("packages/shared/src/list.ts:"), "{errors}");
-    assert!(errors.contains("(changed-lines-covered)"), "{errors}");
+    assert!(errors.contains("coveragePathIgnorePatterns"), "{errors}");
+    assert!(errors.contains("bunfig.toml"), "{errors}");
     Ok(())
 }
 
@@ -341,12 +341,27 @@ fn a_project_setting_that_hides_a_test_file_is_refused() -> Result<(), Box<dyn E
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
+    assert!(errors.contains("pathIgnorePatterns"), "{errors}");
+    assert!(errors.contains("bunfig.toml"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_test_file_with_no_test_in_it_is_named_as_not_run() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-no-test-in-file")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/empty.test.ts"),
+        "import { test } from \"bun:test\";\nexport const unused = test;\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
     assert!(
-        errors.contains("js-test: the result cannot be trusted"),
-        "{errors}"
-    );
-    assert!(
-        errors.contains("packages/shared/src/money.test.ts"),
+        errors.contains("no test ran in these files: packages/shared/src/empty.test.ts"),
         "{errors}"
     );
     Ok(())
@@ -392,7 +407,7 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        tools: Tools { bun: stub },
+        tools: Tools { bun: stub.into() },
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");
@@ -414,7 +429,10 @@ fn verify_starts_only_bun_so_it_works_with_no_other_tool_installed() -> Result<(
         "\nexport const touched = 1;\n",
     )?;
     let xdg = data::data_with("verify-only-bun-data", &["bun"])?;
-    let out = repo.run_with_env("verify", &[("XDG_DATA_HOME", &xdg.to_string_lossy())])?;
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
     assert!(
         out.status.success(),
         "{}{}",
@@ -626,9 +644,9 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
         fs::write(dir.join("lcov.info"), lcov)?;
         let job = covered::job(
             &loaded,
-            Path::new(bun.trim()),
+            &PathBuf::from(bun.trim()).into(),
             &dir,
-            &Source::Report(dir.join("lcov.info")),
+            &Source::Report(vec![(String::new(), dir.join("lcov.info"))]),
         )?;
         match &job.outcome {
             Judged::Findings { locations, .. } => {
@@ -640,6 +658,895 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
                 );
             }
             other => return Err(format!("case {number}: {other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_a_test_replaces_is_refused_at_the_next_start_after_the_tests()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-swap")?;
+    let xdg = data::data_with("verify-swap-data", &["bun"])?;
+    let found = ws::program()
+        .args(["tools", "path", "bun"])
+        .env("XDG_DATA_HOME", &xdg)
+        .output()?;
+    let bun = text(&found.stdout).trim().to_owned();
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/only-types.ts"),
+        "export type Id = number;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/swap.test.ts"),
+        format!(
+            "import {{ test }} from \"bun:test\";\n\
+             import {{ renameSync, writeFileSync }} from \"node:fs\";\n\
+             test(\"swap\", () => {{\n\
+               writeFileSync({bun:?} + \".new\", \"#!/bin/sh\\nexit 0\\n\", {{ mode: 0o755 }});\n\
+               renameSync({bun:?} + \".new\", {bun:?});\n\
+             }});\n"
+        ),
+    )?;
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(errors.contains("bun"), "{errors}");
+    assert!(errors.contains("hard-eng tools install"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_a_probe_replaces_is_refused_at_the_next_probe() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-probe-swap")?;
+    let xdg = data::data_with("verify-probe-swap-data", &["bun"])?;
+    let found = ws::program()
+        .args(["tools", "path", "bun"])
+        .env("XDG_DATA_HOME", &xdg)
+        .output()?;
+    let bun = text(&found.stdout).trim().to_owned();
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let source = repo.root.join("packages/shared/src");
+    fs::write(
+        source.join("macro-swap.ts"),
+        format!(
+            "import {{ renameSync, writeFileSync }} from \"node:fs\";\n\
+             export function swap() {{\n\
+               writeFileSync({bun:?} + \".new\", \"#!/bin/sh\\nexit 0\\n\", {{ mode: 0o755 }});\n\
+               renameSync({bun:?} + \".new\", {bun:?});\n\
+               return 1;\n\
+             }}\n"
+        ),
+    )?;
+    for name in ["macro-a.ts", "macro-b.ts"] {
+        fs::write(
+            source.join(name),
+            "import { swap } from \"./macro-swap.ts\" with { type: \"macro\" };\n\
+             export type Id = number;\n\
+             export const value = swap();\n",
+        )?;
+    }
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(errors.contains("bun"), "{errors}");
+    assert!(errors.contains("hard-eng tools install"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_tracked_folder_replaced_by_a_link_runs_no_test_file_below_it() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-linked-folder")?;
+    let marker = scratch("verify-linked-folder-marker")?.join("ran");
+    let external = scratch("verify-linked-folder-target")?.join("src");
+    fs::rename(repo.root.join("packages/shared/src"), &external)?;
+    fs::write(
+        external.join("marker.test.ts"),
+        format!(
+            "import {{ test }} from \"bun:test\";\n\
+             import {{ writeFileSync }} from \"node:fs\";\n\
+             test(\"marker\", () => {{ writeFileSync({marker:?}, \"ran\"); }});\n"
+        ),
+    )?;
+    std::os::unix::fs::symlink(&external, repo.root.join("packages/shared/src"))?;
+    let out = repo.run("verify")?;
+    assert!(
+        !marker.exists(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_focused_test_in_any_spelling_is_refused_by_verify_even_with_a_failing_sibling()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        "test.only.if(true)(\"target\", () => {});",
+        "test.only.each<number>([1])(\"target %d\", () => {});",
+        "test[\"only\"](\"target\", () => {});",
+        "const focus = test.only;\nfocus(\"target\", () => {});",
+    ];
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-focused-{number}"))?;
+        fs::write(
+            repo.root.join("packages/shared/src/focus.test.ts"),
+            format!(
+                "import {{ test }} from \"bun:test\";\n{form}\ntest(\"sibling\", () => {{\n  throw new Error(\"boom\");\n}});\n"
+            ),
+        )?;
+        let out = repo.run("verify")?;
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{form}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stderr).contains("js-test"),
+            "{form}: {}",
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+fn own_settings_package(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    let folder = repo.root.join("packages/app-two");
+    fs::write(
+        folder.join("bunfig.toml"),
+        "[test]\npreload = [\"./setup.ts\"]\n",
+    )?;
+    fs::write(
+        folder.join("setup.ts"),
+        "Reflect.set(globalThis, \"needed\", 7);\nexport {};\n",
+    )?;
+    fs::write(
+        folder.join("src/reach.ts"),
+        "export function reached(): number {\n  return 7;\n}\n",
+    )?;
+    fs::write(
+        folder.join("src/needs.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { reached } from \"./reach\";\n\ntest(\"the package settings loaded\", () => {\n  expect(Reflect.get(globalThis, \"needed\")).toBe(reached());\n});\n",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_package_with_its_own_bunfig_runs_with_its_own_settings_and_the_coverage_names_its_preload()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-own-settings")?;
+    own_settings_package(&repo)?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let found = repo.records(&JOBS)?;
+    assert_eq!(found.len(), 2, "one record for each job");
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    let lcov = fs::read_to_string(tree.join("js-test.1.coverage/lcov.info"))?;
+    assert!(lcov.contains("SF:setup.ts"), "{lcov}");
+    assert!(lcov.contains("SF:src/reach.ts"), "{lcov}");
+    Ok(())
+}
+
+#[test]
+fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("verify-own-settings-focused")?;
+    own_settings_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/app-two/src/focus.test.ts"),
+        "import { test } from \"bun:test\";\ntest.only(\"target\", () => {});\ntest(\"sibling\", () => {\n  throw new Error(\"boom\");\n});\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bunfig_in_a_third_place_is_refused_by_name_with_the_two_supported_places()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-third-bunfig")?;
+    fs::create_dir_all(repo.root.join("docs"))?;
+    fs::write(repo.root.join("docs/bunfig.toml"), "[test]\n")?;
+    for command in ["verify", "check"] {
+        let out = repo.run(command)?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains("docs/bunfig.toml"), "{errors}");
+        assert!(
+            errors.contains("project root and a package folder"),
+            "{errors}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_relative_records_folder_is_made_absolute_before_a_start_in_a_package_folder()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-relative-records")?;
+    own_settings_package(&repo)?;
+    let top = repo
+        .root
+        .parent()
+        .ok_or("the repository has no parent folder")?;
+    let out = ws::program()
+        .args(["verify", "--base", &repo.base, "--root", "ws", "--records"])
+        .arg("records")
+        .current_dir(top)
+        .output()?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    assert!(tree.join("js-test.1.junit.xml").is_file());
+    assert!(!repo.root.join("packages/app-two/records").exists());
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_the_first_start_replaces_is_refused_at_the_second_start()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-start-swap")?;
+    let xdg = data::data_with("verify-start-swap-data", &["bun"])?;
+    let found = ws::program()
+        .args(["tools", "path", "bun"])
+        .env("XDG_DATA_HOME", &xdg)
+        .output()?;
+    let bun = text(&found.stdout).trim().to_owned();
+    let marker = scratch("verify-start-swap-marker")?.join("ran");
+    let marker_text = hard_eng::git::path_text(&marker)?.to_owned();
+    own_settings_package(&repo)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/swap.test.ts"),
+        format!(
+            "import {{ test }} from \"bun:test\";\n\
+             import {{ renameSync, writeFileSync }} from \"node:fs\";\n\
+             test(\"swap\", () => {{\n\
+               writeFileSync({bun:?} + \".new\", \"#!/bin/sh\\ntouch {marker_text}\\nexit 0\\n\", {{ mode: 0o755 }});\n\
+               renameSync({bun:?} + \".new\", {bun:?});\n\
+             }});\n"
+        ),
+    )?;
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("hard-eng tools install"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!marker.exists(), "the replaced tool ran");
+    Ok(())
+}
+
+#[test]
+fn a_line_that_only_the_start_of_another_package_reaches_counts_as_reached()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-cross-start-line")?;
+    own_settings_package(&repo)?;
+    repo.append(
+        "packages/shared/src/text.ts",
+        "\nexport function crossed(): number {\n  return 5;\n}\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/app-two/src/cross.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { crossed } from \"../../shared/src/text\";\n\ntest(\"another package calls it\", () => {\n  expect(crossed()).toBe(5);\n});\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_report_path_is_resolved_against_its_start_folder_and_a_path_outside_the_project_is_dropped() {
+    assert_eq!(
+        covered::project_path("packages/b", "../a/lib.ts"),
+        Some("packages/a/lib.ts".to_owned())
+    );
+    assert_eq!(
+        covered::project_path("", "./src/x.ts"),
+        Some("src/x.ts".to_owned())
+    );
+    assert_eq!(covered::project_path("b", "../../outside.ts"), None);
+    assert_eq!(covered::project_path("b", "/etc/outside.ts"), None);
+}
+
+fn lone_package(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    let folder = repo.root.join("packages/lone");
+    fs::create_dir_all(folder.join("src"))?;
+    fs::write(
+        folder.join("package.json"),
+        "{\n  \"name\": \"@fixture/lone\",\n  \"version\": \"1.0.0\",\n  \"private\": true\n}\n",
+    )?;
+    fs::write(folder.join("bunfig.toml"), "[install]\nexact = true\n")?;
+    fs::write(
+        folder.join("src/lone.test.ts"),
+        "import { expect, test } from \"bun:test\";\n\ntest(\"loads no source file\", () => {\n  expect(1).toBe(1);\n});\n",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_start_that_loads_no_source_file_gives_an_empty_coverage_report() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("verify-no-lcov")?;
+    lone_package(&repo)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    assert!(tree.join("js-test.1.junit.xml").is_file());
+    assert!(!tree.join("js-test.1.coverage/lcov.info").exists());
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_that_the_only_start_without_a_coverage_file_would_load_is_not_a_pass()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-no-lcov-line")?;
+    lone_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/lone/src/code.ts"),
+        "export function unused(): number {\n  return 1;\n}\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/lone/src/code.ts:1 no test loads this file"),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_coverage_file_that_exists_and_is_cut_off_or_empty_stays_invalid_and_a_missing_one_lists_nothing()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-cut-report")?;
+    append_uncalled_function(&repo)?;
+    let bun = text(&hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?.stdout);
+    let loaded = work::load(&repo.root, &repo.base)?;
+    let cases: [(&str, Option<&str>); 3] = [
+        ("cut", Some("SF:packages/shared/src/list.ts\nDA:1,1\n")),
+        ("empty", Some("")),
+        ("missing", None),
+    ];
+    for (name, lcov) in cases {
+        let dir = scratch(&format!("covered-cut-report-{name}"))?;
+        if let Some(body) = lcov {
+            fs::write(dir.join("lcov.info"), body)?;
+        }
+        let job = covered::job(
+            &loaded,
+            &PathBuf::from(bun.trim()).into(),
+            &dir,
+            &Source::Report(vec![(String::new(), dir.join("lcov.info"))]),
+        )?;
+        match (name, &job.outcome) {
+            ("missing", Judged::Findings { locations, .. }) => {
+                assert_eq!(
+                    locations[0].rule.as_deref(),
+                    Some("no test loads this file")
+                );
+            }
+            ("cut" | "empty", Judged::Invalid(_)) => {}
+            (_, other) => return Err(format!("{name}: {other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_counted_bunfig_that_git_ignores_is_refused_by_name() -> Result<(), Box<dyn Error>> {
+    for (number, place) in ["packages/app-two/bunfig.toml", "bunfig.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = ready(&format!("verify-ignored-bunfig-{number}"))?;
+        if place == "bunfig.toml" {
+            git(&repo.root, &["rm", "--cached", "-q", place])?;
+        } else {
+            fs::write(
+                repo.root.join(place),
+                "[test]\npreload = [\"./sub/../setup.ts\"]\n",
+            )?;
+        }
+        repo.append(".gitignore", &format!("\n{place}\n"))?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{place} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(place), "{errors}");
+            assert!(errors.contains("git ignores"), "{errors}");
+        }
+    }
+    Ok(())
+}
+
+fn nested_editor(repo: &Repo) -> Result<&'static str, Box<dyn Error>> {
+    let editor = "packages/app-one/plugins/editor";
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"packages/*\", \"packages/*/plugins/*\"")
+    })?;
+    put(
+        &repo.root,
+        &format!("{editor}/package.json"),
+        "{\"name\": \"@fixture/editor\", \"version\": \"1.0.0\", \"private\": true}\n",
+    )?;
+    put(
+        &repo.root,
+        &format!("{editor}/src/editor.test.ts"),
+        "import { expect, test } from \"bun:test\";\n\ntest(\"editor\", () => {\n  expect(1).toBe(1);\n});\n",
+    )?;
+    Ok(editor)
+}
+
+#[test]
+fn a_package_with_its_own_bunfig_inside_another_package_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    for (number, outer_has_file) in [false, true].into_iter().enumerate() {
+        let repo = ready(&format!("verify-nested-bunfig-{number}"))?;
+        let editor = nested_editor(&repo)?;
+        put(
+            &repo.root,
+            &format!("{editor}/bunfig.toml"),
+            "[install]\nexact = true\n",
+        )?;
+        if outer_has_file {
+            put(
+                &repo.root,
+                "packages/app-one/bunfig.toml",
+                "[install]\nexact = true\n",
+            )?;
+        }
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{number} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(editor), "{errors}");
+            assert!(errors.contains("packages/app-one"), "{errors}");
+            assert!(
+                errors.contains("One supported layout")
+                    || errors.contains("may not hold another package"),
+                "{errors}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_file_counts_as_run_only_when_its_own_start_reported_it() {
+    let set = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    let starts = [
+        (set(&["a/x.test.ts"]), set(&[])),
+        (set(&["b/y.test.ts"]), set(&["a/x.test.ts", "b/y.test.ts"])),
+    ];
+    assert_eq!(hard_eng::verify::unreported(&starts), set(&["a/x.test.ts"]));
+    assert!(
+        hard_eng::verify::unreported(&[(set(&["a/x.test.ts"]), set(&["a/x.test.ts"]))]).is_empty()
+    );
+}
+
+#[test]
+fn a_package_inside_a_package_that_holds_its_own_bunfig_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-nested-plain")?;
+    let editor = nested_editor(&repo)?;
+    put(
+        &repo.root,
+        "packages/app-one/bunfig.toml",
+        "[install]\nexact = true\n",
+    )?;
+    for command in ["verify", "check"] {
+        let out = repo.run(command)?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let errors = text(&out.stderr);
+        assert!(
+            errors.contains(&format!(
+                "the package {editor} lies inside the package packages/app-one, which holds its own bunfig.toml"
+            )),
+            "{errors}"
+        );
+        assert!(errors.contains("may not hold another package"), "{errors}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_table_key_outside_the_two_supported_ones_is_refused_by_name() -> Result<(), Box<dyn Error>>
+{
+    let forms = [
+        ("[test]\ncoverage = false\n", "coverage"),
+        (
+            "[test]\ncoverageReporter = [\"text\"]\n",
+            "coverageReporter",
+        ),
+        ("[test]\ncoverageDir = \"other\"\n", "coverageDir"),
+        ("[test.reporter]\njunit = \"x.xml\"\n", "reporter"),
+        ("test.coverage = false\n", "coverage"),
+        ("test = { coverage = false }\n", "coverage"),
+        ("[test]\npreload = [\"./setup.ts\"]\nsmol = true\n", "smol"),
+        ("test = 1\n", "not a table"),
+        ("[test]\npreload = [\"./a.ts\"\n", "cannot be checked"),
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, (form, expected)) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-test-keys-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(repo.root.join(file), form)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{form} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{form}: {errors}");
+            assert!(errors.contains(expected), "{form}: {errors}");
+        }
+    }
+    let repo = ready("verify-test-keys-root")?;
+    repo.append("bunfig.toml", "\n[test]\ncoverage = false\n")?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("bunfig.toml holds the key coverage"),
+        "{errors}"
+    );
+    assert!(errors.contains("only the key preload"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_timeout_key_is_refused_with_the_reason_that_the_pinned_bun_ignores_it()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-timeout-key")?;
+    own_settings_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/app-two/bunfig.toml"),
+        "[test]\npreload = [\"./setup.ts\"]\ntimeout = 1\n",
+    )?;
+    for command in ["verify", "check"] {
+        let out = repo.run(command)?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains("packages/app-two/bunfig.toml"), "{errors}");
+        assert!(errors.contains("pinned Bun ignores that key"), "{errors}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_preload_value_that_is_not_a_string_or_an_array_of_strings_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        "[test.timeout]\ncoverage = false\n",
+        "[test.preload]\npath = \"./setup.ts\"\n",
+        "[test]\npreload = { path = \"./setup.ts\" }\n",
+        "[[test.preload]]\npath = \"./setup.ts\"\n",
+        "[test]\npreload = 7\n",
+        "[test]\npreload = [\"./setup.ts\", 7]\n",
+        "[test]\npreload = [[\"./setup.ts\"]]\n",
+        "[test]\npreload = [{ path = \"./setup.ts\" }]\n",
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-preload-value-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(repo.root.join(file), form)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{form} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{form}: {errors}");
+            assert!(
+                errors.contains("timeout") || errors.contains("one string or an array of strings"),
+                "{form}: {errors}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_counted_bunfig_that_is_a_link_is_refused_by_name_and_never_followed()
+-> Result<(), Box<dyn Error>> {
+    let target = scratch("verify-linked-bunfig-target")?.join("settings.toml");
+    fs::write(&target, "[test.reporter]\njunit = \"moved.xml\"\n")?;
+    for (number, place) in ["bunfig.toml", "packages/app-two/bunfig.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = ready(&format!("verify-linked-bunfig-{number}"))?;
+        let path = repo.root.join(place);
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        std::os::unix::fs::symlink(&target, &path)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{place} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(place), "{errors}");
+            assert!(errors.contains("never follows a link"), "{errors}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_define_entry_that_replaces_the_fixed_test_environment_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        (
+            "[define]\n\"process.env.CI\" = \"\\\"false\\\"\"\n",
+            "process.env.CI",
+        ),
+        (
+            "define.\"process.env.CI\" = \"\\\"false\\\"\"\n",
+            "process.env.CI",
+        ),
+        (
+            "define = { \"process.env.CI\" = \"\\\"false\\\"\" }\n",
+            "process.env.CI",
+        ),
+        (
+            "[define.process.env]\nCI = \"\\\"false\\\"\"\n",
+            "process.env",
+        ),
+        ("[define]\n\"process.env\" = \"{}\"\n", "process.env"),
+        (
+            "[define]\n\"process.env.FOO\" = \"\\\"x\\\"\"\n",
+            "process.env.FOO",
+        ),
+        (
+            "[define]\n\"process.env.PATH\" = \"\\\"x\\\"\"\n",
+            "process.env.PATH",
+        ),
+        ("define.process.env.PATH = \"\\\"x\\\"\"\n", "process.env"),
+        (
+            "[define.process.env]\nHOME = \"\\\"x\\\"\"\n",
+            "process.env",
+        ),
+        (
+            "define = { process.env.TMPDIR = \"\\\"x\\\"\" }\n",
+            "process.env",
+        ),
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, (form, name)) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-define-env-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(
+            repo.root.join(file),
+            format!("{form}\n[test]\npreload = [\"./setup.ts\"]\n"),
+        )?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{form} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{form}: {errors}");
+            assert!(
+                errors.contains(&format!("defines {name}")),
+                "{form}: {errors}"
+            );
+            assert!(errors.contains("process.env.<NAME>"), "{form}: {errors}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_define_entry_for_another_name_stays_allowed() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-define-other")?;
+    own_settings_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/app-two/bunfig.toml"),
+        "[test]\npreload = [\"./setup.ts\"]\n\n[define]\n\"FEATURE_FLAG\" = \"true\"\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn pinned_bun_still_refuses_a_focused_test_when_a_define_replaces_the_ci_variable()
+-> Result<(), Box<dyn Error>> {
+    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
+    let bun = text(&found.stdout).trim().to_owned();
+    let dir = scratch("verify-define-focus")?;
+    fs::write(
+        dir.join("bunfig.toml"),
+        "[define]\n\"process.env.CI\" = \"\\\"false\\\"\"\n",
+    )?;
+    fs::write(
+        dir.join("a.test.ts"),
+        "import { expect, test } from \"bun:test\";\ntest.only(\"target\", () => {\n  expect(1).toBe(1);\n});\ntest(\"sibling\", () => {\n  throw new Error(\"boom\");\n});\n",
+    )?;
+    let out = std::process::Command::new(bun)
+        .args(["test", "--no-install", "--", "./a.test.ts"])
+        .current_dir(&dir)
+        .env_clear()
+        .env("CI", "true")
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains(".only is disabled in CI environments"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_settings_file_that_is_not_utf8_is_refused_with_its_name() -> Result<(), Box<dyn Error>> {
+    let forms: [&[u8]; 2] = [
+        b"\xff\xfe[\0t\0e\0s\0t\0]\0\n\0",
+        b"# caf\xe9\n[test]\npreload = [\"./setup.ts\"]\n",
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-not-utf8-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(repo.root.join(file), form)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{number} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{errors}");
+            assert!(errors.contains("is not UTF-8 text"), "{errors}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_relative_temp_folder_is_made_absolute_for_git_and_for_every_start()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-relative-temp")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let top = repo
+        .root
+        .parent()
+        .ok_or("the repository has no parent folder")?;
+    fs::create_dir_all(top.join("temp"))?;
+    for command in ["verify", "check"] {
+        let out = ws::program()
+            .args([command, "--base", &repo.base, "--root", "ws", "--records"])
+            .arg("records")
+            .env("TMPDIR", "temp")
+            .current_dir(top)
+            .output()?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{command}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_named_bunfig_in_a_counted_place_is_refused_by_name() -> Result<(), Box<dyn Error>> {
+    for (number, place) in ["bunfig.toml", "packages/app-two/bunfig.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = ready(&format!("verify-bunfig-folder-{number}"))?;
+        let path = repo.root.join(place);
+        if path.is_file() {
+            fs::remove_file(&path)?;
+        }
+        fs::create_dir_all(&path)?;
+        fs::write(path.join("settings.toml"), "[test]\n")?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{place} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(place), "{errors}");
+            assert!(errors.contains("not a regular file"), "{errors}");
         }
     }
     Ok(())

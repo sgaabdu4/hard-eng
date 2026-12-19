@@ -587,7 +587,7 @@ fn a_tool_name_or_version_that_could_leave_the_data_folder_is_refused_before_any
     let victim = root.join("victim");
     fs::create_dir_all(&victim)?;
     fs::write(victim.join("keep.txt"), "keep")?;
-    let victim_text = victim.to_string_lossy().into_owned();
+    let victim_text = hard_eng::git::path_text(&victim)?.to_owned();
     for version in [
         victim_text.as_str(),
         "/abs",

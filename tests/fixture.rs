@@ -45,8 +45,8 @@ fn test_files(dir: &Path, root: &Path, found: &mut BTreeSet<String>) -> Result<(
         }
         if path.is_dir() {
             test_files(&path, root, found)?;
-        } else if path.to_string_lossy().ends_with(".test.ts") {
-            found.insert(path.strip_prefix(root)?.to_string_lossy().into_owned());
+        } else if hard_eng::git::path_text(&path)?.ends_with(".test.ts") {
+            found.insert(hard_eng::git::path_text(path.strip_prefix(root)?)?.to_owned());
         }
     }
     Ok(())

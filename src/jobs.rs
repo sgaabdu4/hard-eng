@@ -1,9 +1,14 @@
 use crate::covered;
-use crate::decision::Expected;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
 
-pub const WORKFLOW: &str = "ci";
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expected {
+    pub workflow: String,
+    pub job: String,
+}
+
+pub const WORKFLOW: &str = ".github/workflows/ci.yml";
 pub const FORMAT: &str = "js-format";
 pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";
@@ -11,11 +16,22 @@ pub const TYPES: &str = "js-types";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 
+pub const CHECK_HOST: &str = "check";
+pub const VERIFY_HOST: &str = "verify";
+
+pub fn host_job(job: &str) -> Option<&'static str> {
+    match job {
+        FORMAT | LINT | SWITCH_OFFS | TYPES => Some(CHECK_HOST),
+        TEST | COVERED => Some(VERIFY_HOST),
+        _ => None,
+    }
+}
+
 pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     if loaded.changes.is_empty() {
         return Ok(Vec::new());
     }
-    let has_lintable = !work::lintable(&loaded.changes).is_empty();
+    let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
     let has_tests = verify::scope(loaded)?.runs();
     let has_changed_source = covered::has_changed_source(loaded)?;
     let wanted = [

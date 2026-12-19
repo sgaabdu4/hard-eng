@@ -1,10 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
-
-pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
@@ -57,10 +55,36 @@ fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
     if found.starts_with(&folder) || resolved.starts_with(&folder) {
         return Err(GitError(format!(
             "the git found on PATH is {}, which is inside the project folder, so project files could choose what git runs. Next step: put a git outside the project first on PATH, and run hard-eng directly, not through a package script.",
-            found.display()
+            shown(&found)
         )));
     }
     Ok(found)
+}
+
+const PROBE_KEPT: [&str; 6] = [
+    "PATH",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+
+fn refuse_command_scope() -> Result<(), GitError> {
+    for (name, _) in std::env::vars_os() {
+        let bytes = name.as_encoded_bytes();
+        let command_scope = bytes == b"GIT_CONFIG_COUNT"
+            || bytes == b"GIT_CONFIG_PARAMETERS"
+            || bytes.starts_with(b"GIT_CONFIG_KEY_")
+            || bytes.starts_with(b"GIT_CONFIG_VALUE_");
+        if command_scope {
+            return Err(GitError(format!(
+                "{} is set, and it puts settings in git's command scope, which the program does not read for the folder trust verdict. Next step: unset it, and put safe.directory into a settings file (git config --global --add safe.directory <folder>).",
+                bytes.escape_ascii()
+            )));
+        }
+    }
+    Ok(())
 }
 
 static ACCEPTED: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
@@ -84,7 +108,8 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             "core.fsmonitor=false",
         ])
         .args(["rev-parse", "--show-toplevel"]);
-    for name in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
+    refuse_command_scope()?;
+    for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
@@ -97,7 +122,7 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
         let advice = if reason.contains("dubious ownership") {
             format!(
                 "\nIf you trust this folder, add it: git config --global --add safe.directory {}",
-                canonical.display()
+                shell_word(&canonical)
             )
         } else {
             String::new()
@@ -112,6 +137,16 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
         known.insert(canonical, top.clone());
     }
     Ok(top)
+}
+
+pub fn temp_dir() -> PathBuf {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER
+        .get_or_init(|| {
+            let named = std::env::temp_dir();
+            std::path::absolute(&named).unwrap_or(named)
+        })
+        .clone()
 }
 
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
@@ -135,9 +170,9 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
             "core.fsmonitor=false",
         ])
         .args(["-c", "core.hooksPath=/dev/null"]);
-    command
-        .arg("-c")
-        .arg(format!("safe.directory={}", top.display()));
+    let mut setting = std::ffi::OsString::from("safe.directory=");
+    setting.push(&top);
+    command.arg("-c").arg(setting);
     command.args(args);
     for name in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
@@ -164,6 +199,36 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
 
 fn escaped(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+}
+
+pub fn strict_text<'a>(bytes: &'a [u8], what: &str) -> Result<&'a str, GitError> {
+    std::str::from_utf8(bytes).map_err(|_| {
+        GitError(format!(
+            "{what} is not valid UTF-8 (bytes {}), so the program cannot read it exactly.",
+            bytes.escape_ascii()
+        ))
+    })
+}
+
+pub fn shown(path: &Path) -> String {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    std::str::from_utf8(bytes).map_or_else(|_| bytes.escape_ascii().to_string(), str::to_owned)
+}
+
+pub fn shell_word(path: &Path) -> String {
+    let text = shown(path);
+    let plain = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+    if plain && !text.is_empty() {
+        text
+    } else {
+        format!("$'{}'", path.as_os_str().as_encoded_bytes().escape_ascii())
+    }
+}
+
+pub fn path_text(path: &Path) -> Result<&str, GitError> {
+    utf8(path.as_os_str().as_encoded_bytes())
 }
 
 fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
@@ -310,19 +375,55 @@ pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
     )))
 }
 
-pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
+pub fn is_project_file(root: &Path, relative: &str) -> bool {
+    let mut walked = root.to_path_buf();
+    let mut last_is_file = false;
+    for part in Path::new(relative).components() {
+        match part {
+            Component::CurDir => continue,
+            Component::Normal(name) => walked.push(name),
+            _ => return false,
+        }
+        let Ok(found) = fs::symlink_metadata(&walked) else {
+            return false;
+        };
+        let kind = found.file_type();
+        if kind.is_symlink() {
+            return false;
+        }
+        last_is_file = kind.is_file();
+    }
+    last_is_file
+}
+
+pub fn read_project_file(root: &Path, relative: &str) -> Option<Vec<u8>> {
+    if is_project_file(root, relative) {
+        fs::read(root.join(relative)).ok()
+    } else {
+        None
+    }
+}
+
+pub fn tree_paths(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     let out = git(
         root,
         &["ls-files", "-co", "--exclude-standard", "-z", "--", under],
         None,
     )?;
-    let mut files: Vec<String> = split_nul(&out)?
+    let mut paths: Vec<String> = split_nul(&out)?
         .into_iter()
-        .filter(|path| root.join(path).is_file())
+        .filter(|path| fs::symlink_metadata(root.join(path)).is_ok_and(|found| !found.is_dir()))
         .collect();
-    files.sort();
-    files.dedup();
-    Ok(files)
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
+    Ok(tree_paths(root, under)?
+        .into_iter()
+        .filter(|path| is_project_file(root, path))
+        .collect())
 }
 
 pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitError> {
@@ -452,18 +553,11 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
 }
 
 fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
-    let file = root.join(path);
-    let unreadable = |error: std::io::Error| {
-        GitError(format!("the changed file {path} cannot be read: {error}"))
-    };
-    if fs::symlink_metadata(&file)
-        .map_err(unreadable)?
-        .file_type()
-        .is_symlink()
-    {
+    if !is_project_file(root, path) {
         return Ok(None);
     }
-    let bytes = fs::read(&file).map_err(unreadable)?;
+    let bytes = fs::read(root.join(path))
+        .map_err(|error| GitError(format!("the changed file {path} cannot be read: {error}")))?;
     Ok(String::from_utf8(bytes).ok())
 }
 
@@ -479,8 +573,7 @@ impl TreeHasher {
             .map_or(0, |elapsed| elapsed.as_nanos());
         TreeHasher {
             root: root.to_owned(),
-            index: std::env::temp_dir()
-                .join(format!("hard-eng-index-{}-{nanos}", std::process::id())),
+            index: temp_dir().join(format!("hard-eng-index-{}-{nanos}", std::process::id())),
         }
     }
 
@@ -497,19 +590,6 @@ impl TreeHasher {
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
         git(&self.root, &["add", "-A", "--", "."], Some(&self.index))?;
-        git(
-            &self.root,
-            &[
-                "rm",
-                "-r",
-                "-q",
-                "--cached",
-                "--ignore-unmatch",
-                "--",
-                GENERATED_DIR,
-            ],
-            Some(&self.index),
-        )?;
         let out = git(&self.root, &["write-tree"], Some(&self.index))?;
         Ok(utf8(&out)?.trim().to_owned())
     }
@@ -525,5 +605,74 @@ fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
 impl Drop for TreeHasher {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.index);
+    }
+}
+
+pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
+    let spec = format!("{rev}^{{tree}}");
+    let out = git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", &spec],
+        None,
+    )?;
+    Ok(utf8(&out)?.trim().to_owned())
+}
+
+pub fn prefix(root: &Path) -> Result<String, GitError> {
+    let out = git(root, &["rev-parse", "--show-prefix"], None)?;
+    Ok(utf8(&out)?.trim().to_owned())
+}
+
+pub fn changed_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+    under: &str,
+) -> Result<Vec<String>, GitError> {
+    let pathspec = format!(":(top){under}");
+    let out = git(
+        root,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            from,
+            to,
+            "--",
+            &pathspec,
+        ],
+        None,
+    )?;
+    split_nul(&out)
+}
+
+pub struct DetachedCheckout {
+    root: PathBuf,
+    path: PathBuf,
+}
+
+impl DetachedCheckout {
+    pub fn new(root: &Path, path: &Path, rev: &str) -> Result<DetachedCheckout, GitError> {
+        let target = path_text(path)?;
+        git(root, &["worktree", "add", "--detach", target, rev], None)?;
+        Ok(DetachedCheckout {
+            root: root.to_owned(),
+            path: path.to_owned(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for DetachedCheckout {
+    fn drop(&mut self) {
+        if let Ok(target) = path_text(&self.path) {
+            let _ = git(&self.root, &["worktree", "remove", "--force", target], None);
+        }
+        let _ = fs::remove_dir_all(&self.path);
     }
 }

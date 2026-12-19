@@ -263,11 +263,13 @@ fn is_https(url: &str) -> bool {
 
 fn resolve(from: &str, location: &str) -> String {
     if location.starts_with('/') && !location.starts_with("//") {
-        let after_scheme = from.find("://").map_or(0, |at| at + 3);
-        let origin_end = from[after_scheme..]
-            .find('/')
-            .map_or(from.len(), |at| after_scheme + at);
-        return format!("{}{location}", &from[..origin_end]);
+        let (scheme, rest) = from
+            .split_once("://")
+            .map_or((String::new(), from), |(scheme, rest)| {
+                (format!("{scheme}://"), rest)
+            });
+        let host = rest.split('/').next().unwrap_or(rest);
+        return format!("{scheme}{host}{location}");
     }
     location.to_owned()
 }
@@ -407,7 +409,7 @@ fn refuse_links(data: &Path, name: &str, version: &str) -> Result<(), ToolsError
         }
         match fs::symlink_metadata(&path) {
             Ok(found) if found.file_type().is_symlink() => {
-                return Err(ToolsError::Linked(path.display().to_string()));
+                return Err(ToolsError::Linked(crate::git::shown(&path)));
             }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -424,10 +426,12 @@ fn list_files(
 ) -> Result<(), ToolsError> {
     for entry in fs::read_dir(dir).map_err(io_error)? {
         let entry = entry.map_err(io_error)?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| ToolsError::Io(format!("a file name in {} is not text", dir.display())))?;
+        let name = entry.file_name().into_string().map_err(|_| {
+            ToolsError::Io(format!(
+                "a file name in {} is not text",
+                crate::git::shown(dir)
+            ))
+        })?;
         let relative = if prefix.is_empty() {
             name
         } else {
@@ -435,7 +439,7 @@ fn list_files(
         };
         let kind = entry.file_type().map_err(io_error)?;
         if kind.is_symlink() {
-            return Err(ToolsError::Linked(entry.path().display().to_string()));
+            return Err(ToolsError::Linked(crate::git::shown(&entry.path())));
         } else if kind.is_dir() {
             list_files(&entry.path(), &relative, found)?;
         } else if kind.is_file() {
@@ -443,7 +447,7 @@ fn list_files(
         } else {
             return Err(ToolsError::Io(format!(
                 "{} is not a regular file",
-                entry.path().display()
+                crate::git::shown(&entry.path())
             )));
         }
     }
@@ -478,7 +482,7 @@ pub fn content_hash(dir: &Path) -> Result<String, ToolsError> {
         if counted != size {
             return Err(ToolsError::Io(format!(
                 "{} changed while it was read",
-                path.display()
+                crate::git::shown(&path)
             )));
         }
     }

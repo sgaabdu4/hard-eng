@@ -1,0 +1,99 @@
+use crate::host::is_repo_name;
+use crate::jobs::WORKFLOW;
+use crate::record::{Writer, decimal};
+use crate::work::CheckError;
+
+pub fn current() -> Result<Writer, CheckError> {
+    from_lookup(|name| match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(raw)) => Err(refuse(
+            name,
+            &format!(
+                "its value is not valid UTF-8 (bytes {})",
+                raw.as_encoded_bytes().escape_ascii()
+            ),
+        )),
+    })
+}
+
+pub fn from_lookup(
+    get: impl Fn(&str) -> Result<Option<String>, CheckError>,
+) -> Result<Writer, CheckError> {
+    match get("GITHUB_ACTIONS")?.as_deref() {
+        None | Some("false") => Ok(Writer::DeveloperMachine {}),
+        Some("true") => in_actions(&get),
+        Some(other) => Err(refuse(
+            "GITHUB_ACTIONS",
+            &format!("it is {other:?}, and only \"true\" or \"false\" is understood"),
+        )),
+    }
+}
+
+fn in_actions(
+    get: &impl Fn(&str) -> Result<Option<String>, CheckError>,
+) -> Result<Writer, CheckError> {
+    let workflow_ref = required(get, "GITHUB_WORKFLOW_REF")?;
+    let workflow = workflow_path(&workflow_ref).ok_or_else(|| {
+        refuse(
+            "GITHUB_WORKFLOW_REF",
+            &format!(
+                "{workflow_ref:?} is not <owner>/<name>/{WORKFLOW}@<ref> with a ref that is not empty"
+            ),
+        )
+    })?;
+    let run_id = required(get, "GITHUB_RUN_ID")?;
+    if decimal(&run_id).is_none() {
+        return Err(refuse(
+            "GITHUB_RUN_ID",
+            &format!("{run_id:?} is not a whole number in plain decimal spelling"),
+        ));
+    }
+    let attempt_text = required(get, "GITHUB_RUN_ATTEMPT")?;
+    let attempt = decimal(&attempt_text)
+        .and_then(|number| u32::try_from(number).ok())
+        .filter(|number| *number >= 1)
+        .ok_or_else(|| {
+            refuse(
+                "GITHUB_RUN_ATTEMPT",
+                &format!(
+                    "{attempt_text:?} is not a whole number of 1 or more in plain decimal spelling"
+                ),
+            )
+        })?;
+    let sha = required(get, "GITHUB_SHA")?;
+    if !matches!(sha.len(), 40 | 64)
+        || !sha
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(refuse(
+            "GITHUB_SHA",
+            &format!("{sha:?} is not a commit id of 40 or 64 lowercase hex digits"),
+        ));
+    }
+    Ok(Writer::CiRun {
+        workflow,
+        run_id,
+        attempt,
+    })
+}
+
+fn required(
+    get: &impl Fn(&str) -> Result<Option<String>, CheckError>,
+    name: &str,
+) -> Result<String, CheckError> {
+    get(name)?.ok_or_else(|| refuse(name, "it is not set"))
+}
+
+fn refuse(name: &str, why: &str) -> CheckError {
+    CheckError(format!(
+        "the run says it is a GitHub Actions run (GITHUB_ACTIONS), but {name} is wrong: {why}. Next step: run the command from a GitHub Actions job step, with the runner's own variables."
+    ))
+}
+
+pub fn workflow_path(workflow_ref: &str) -> Option<String> {
+    let (location, reference) = workflow_ref.split_once('@')?;
+    let repository = location.strip_suffix(WORKFLOW)?.strip_suffix('/')?;
+    (!reference.is_empty() && is_repo_name(repository)).then(|| WORKFLOW.to_owned())
+}

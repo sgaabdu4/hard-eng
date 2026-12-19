@@ -50,6 +50,11 @@ pub enum Cause {
     UnknownLink {
         name: String,
     },
+    UnsupportedPreload {
+        file: String,
+        place: String,
+        value: String,
+    },
     TestSetup {
         path: String,
     },
@@ -249,8 +254,9 @@ pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&
     .max_by_key(|dir| dir.len())
 }
 
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+fn read_json(root: &Path, relative: &str) -> Option<Value> {
+    let bytes = crate::git::read_project_file(root, relative)?;
+    serde_json::from_str(&String::from_utf8(bytes).ok()?).ok()
 }
 
 fn unreadable(side: Side, path: &str) -> Cause {
@@ -274,7 +280,7 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
         edges: BTreeMap::new(),
         problems: Vec::new(),
     };
-    let Some(manifest) = read_json(&root.join("package.json")) else {
+    let Some(manifest) = read_json(root, "package.json") else {
         state.problems.push(unreadable(side, "package.json"));
         return state;
     };
@@ -302,7 +308,7 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
         let manifest_path = join(&dir, "package.json");
         let mut name = dir.clone();
         let mut deps = Vec::new();
-        match read_json(&root.join(&manifest_path)) {
+        match read_json(root, &manifest_path) {
             None => state.problems.push(unreadable(side, &manifest_path)),
             Some(manifest) => {
                 match manifest.get("name").and_then(Value::as_str) {
@@ -463,7 +469,7 @@ fn expand(root: &Path, pattern: &str) -> Result<Vec<String>, Failure> {
     }
     let mut found = Vec::new();
     for dir in dirs.into_iter().filter(|dir| !dir.is_empty()) {
-        match fs::metadata(root.join(&dir).join("package.json")) {
+        match fs::symlink_metadata(root.join(&dir).join("package.json")) {
             Ok(manifest) if manifest.is_file() => found.push(dir),
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -478,10 +484,12 @@ fn subdirs(root: &Path, dir: &str) -> Result<Vec<String>, Failure> {
     let mut found = Vec::new();
     for entry in fs::read_dir(root.join(dir)).map_err(|_| failed())? {
         let entry = entry.map_err(|_| failed())?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|name| Failure::Folder(join(dir, &name.to_string_lossy())))?;
+        let name = entry.file_name().into_string().map_err(|name| {
+            Failure::Folder(join(
+                dir,
+                &name.as_encoded_bytes().escape_ascii().to_string(),
+            ))
+        })?;
         if entry.file_type().map_err(|_| failed())?.is_dir()
             && name != "node_modules"
             && !name.starts_with('.')

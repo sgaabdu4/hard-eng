@@ -581,7 +581,10 @@ fn an_absolute_path_dependency_widens_the_base_side_and_keeps_its_mapping_at_the
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("path-absolute", &fixture, &fixture)?;
-    let absolute = format!("file:{}", head.canonicalize()?.join(SHARED).display());
+    let absolute = format!(
+        "file:{}",
+        hard_eng::git::shown(&head.canonicalize()?.join(SHARED))
+    );
     rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
     let result = pick(&base, &head, &[], &changed_shared());
     assert!(result.is_all(), "{result:?}");
@@ -625,9 +628,7 @@ fn an_absolute_path_through_a_link_that_was_retargeted_widens_the_pick()
     std::os::unix::fs::symlink("../extra", head.join("packages/redirect/current"))?;
     let absolute = format!(
         "file:{}",
-        head.canonicalize()?
-            .join("packages/redirect/current")
-            .display()
+        hard_eng::git::shown(&head.canonicalize()?.join("packages/redirect/current"))
     );
     rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
     let result = pick(&base, &head, &[], &changed_shared());

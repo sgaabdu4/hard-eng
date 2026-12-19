@@ -6,6 +6,7 @@ use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const UNCOVERED: &str = "no test reaches this line";
@@ -15,7 +16,32 @@ const UNKNOWN: &str = "git cannot show the changed lines of this file";
 pub enum Source {
     NoRun,
     NotProven(String),
-    Report(PathBuf),
+    Report(Vec<(String, PathBuf)>),
+}
+
+pub fn in_folder(folder: &str, file: &str) -> String {
+    if folder.is_empty() || file.starts_with('/') {
+        file.to_owned()
+    } else {
+        format!("{folder}/{file}")
+    }
+}
+
+pub fn project_path(folder: &str, file: &str) -> Option<String> {
+    if file.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in folder.split('/').chain(file.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 struct Changed {
@@ -71,39 +97,61 @@ pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(!changed_source(loaded)?.is_empty())
 }
 
-fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
-    let records = report::lcov_files(lcov)
-        .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
+fn listed_lines(
+    root: &Path,
+    parts: &[(String, PathBuf)],
+) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
     let mut listed: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
-    for record in records {
-        let name = Path::new(&record.file).strip_prefix(root).map_or_else(
-            |_| record.file.trim_start_matches("./").to_owned(),
-            |relative| relative.to_string_lossy().into_owned(),
-        );
-        if record.lines.is_empty() {
+    for (folder, lcov) in parts {
+        if matches!(fs::symlink_metadata(lcov), Err(error) if error.kind() == ErrorKind::NotFound) {
             continue;
         }
-        let slot = listed.entry(name).or_default();
-        for (number, hits) in record.lines {
-            let known = slot.entry(number).or_insert(0);
-            *known = known.saturating_add(hits);
+        let records = report::lcov_files(lcov)
+            .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
+        for record in records {
+            let name = match Path::new(&record.file).strip_prefix(root) {
+                Ok(relative) => git::path_text(relative)
+                    .map_err(|error| error.to_string())?
+                    .to_owned(),
+                Err(_) => match project_path(folder, &record.file) {
+                    Some(name) => name,
+                    None => continue,
+                },
+            };
+            if record.lines.is_empty() {
+                continue;
+            }
+            let slot = listed.entry(name).or_default();
+            for (number, hits) in record.lines {
+                let known = slot.entry(number).or_insert(0);
+                *known = known.saturating_add(hits);
+            }
         }
     }
     Ok(listed)
 }
 
-fn has_no_code(bun: &Path, root: &Path, file: &str) -> bool {
-    work::tool_command(bun, root)
-        .args(["build", "--no-bundle", file])
+fn has_no_code(bun: &work::Tool, root: &Path, file: &str) -> Result<bool, CheckError> {
+    if !git::is_project_file(root, file) {
+        return Ok(false);
+    }
+    Ok(work::tool_command(&bun.fresh_path()?, root)
+        .args(["build", "--no-bundle"])
+        .args(work::path_args(&[file.to_owned()]))
         .output()
-        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty())
+        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
 }
 
 fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {
     serde_json::json!({ "file": file, "line": line, "rule": rule })
 }
 
-pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<Job, CheckError> {
+pub fn job(
+    loaded: &Loaded,
+    bun: &work::Tool,
+    dir: &Path,
+    source: &Source,
+) -> Result<Job, CheckError> {
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
@@ -123,7 +171,7 @@ pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<J
         Source::NotProven(why) => Err(format!(
             "the test run is not proven, so no line is judged: {why}"
         )),
-        Source::Report(lcov) => listed_lines(&loaded.root, lcov),
+        Source::Report(parts) => listed_lines(&loaded.root, parts),
     };
     let outcome = match listed {
         Err(why) => {
@@ -144,7 +192,7 @@ pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<J
                             .filter(|line| hits.get(line) == Some(&0))
                             .map(|line| finding(&item.file, *line, UNCOVERED)),
                     ),
-                    None if has_no_code(bun, &loaded.root, &item.file) => {}
+                    None if has_no_code(bun, &loaded.root, &item.file)? => {}
                     None => {
                         let first = item.lines.first().copied().unwrap_or(1);
                         findings.push(finding(&item.file, first, NOT_LOADED));
