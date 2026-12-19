@@ -67,7 +67,9 @@ def saved_sign_ins(evidence: Path) -> tuple[str, ...]:
     """The sign-in states that `browser signin` saved, as paths in the checkout."""
     folder = evidence / ".hard-eng/browser/state"
     return tuple(
-        f".hard-eng/browser/state/{path.name}" for path in sorted(folder.glob("*.json"))
+        f".hard-eng/browser/state/{path.name}"
+        for path in sorted(folder.glob("*"))
+        if path.name.endswith((".json", ".json.enc")) and path.is_file()
     )
 
 
