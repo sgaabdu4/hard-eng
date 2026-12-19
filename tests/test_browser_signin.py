@@ -124,3 +124,58 @@ def check_images(images: list[Path], count: int = 3) -> None:
     for image in images:
         _, _, rows, step = decode(image)
         assert is_red(rows, step, 20, 120), image.name
+
+
+@pytest.mark.parametrize("result", ["late", "wrong", "same-url"])
+def test_signin_waits_and_distinguishes_the_login_result(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    result: str,
+) -> None:
+    if result == "late":
+        login_page(tmp_path, 'setTimeout(() => location.replace("/app.html"), 200);')
+        account_page(tmp_path, "show(true);")
+    else:
+        original = Site.do_GET
+
+        def outcome(handler: Site) -> None:
+            if handler.path == "/login?submitted":
+                if result == "same-url":
+                    handler.reply(200, "<p>Account</p>")
+                    return
+                handler.path = "/login"
+            original(handler)
+
+        monkeypatch.setattr(Site, "do_GET", outcome)
+        login_page(tmp_path, move_to("/login?submitted"))
+    assert signin(browser, tmp_path) == (1 if result == "wrong" else 0)
+    output = capsys.readouterr().err
+    if result == "wrong":
+        assert "the sign-in did not complete" in output
+        assert not role.exists()
+    if result == "same-url":
+        assert "the saved sign-in check cannot tell" in output
+
+
+def test_signin_uses_only_the_landing_path_and_replaces_state(
+    tmp_path: Path, browser: ModuleType, role: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    original = Site.do_GET
+
+    def observe(handler: Site) -> None:
+        if handler.path.startswith("/app.html"):
+            seen.append(handler.path)
+        original(handler)
+
+    monkeypatch.setattr(Site, "do_GET", observe)
+    account_page(tmp_path, "show(true);")
+    login_page(tmp_path, move_to("/app.html?code=fixture-once#fixture-fragment"))
+    role.write_text("{}")
+    role.chmod(0o644)
+    assert signin(browser, tmp_path) == 0
+    assert seen == ["/app.html?code=fixture-once", "/app.html"]
+    assert stat.S_IMODE(role.stat().st_mode) == 0o600
