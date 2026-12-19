@@ -18,6 +18,7 @@ from challenge import (
     JOIN_TARGET,
     KINDS,
     NOT_BLOCKING,
+    PLACE_PATH,
     NOT_COUNTED,
     REVIEW_BYTES,
     TASK,
@@ -370,7 +371,7 @@ def new_lines(
 def _changed_lines(
     root: Path, start: str, revision: str
 ) -> list[tuple[str, tuple[str, str]]] | None:
-    """Each head-side place that the diff from `start` adds or changes, or that sits beside lines it deletes, with its file and text as the key; None when Git cannot give the diff."""
+    """Each head-side place that the diff from `start` adds or changes, or that sits beside lines it deletes, with its file and text as the key; None when Git cannot give the diff or a changed file has a name that no finding line can cite."""
     listed = subprocess.run(
         [
             "git",
@@ -394,10 +395,13 @@ def _changed_lines(
         errors="replace",
         check=False,
     )
-    if listed.returncode != 0:
+    sections = diff_sections(listed.stdout)[1]
+    if listed.returncode != 0 or not all(
+        re.fullmatch(PLACE_PATH, name) for name, _ in sections
+    ):
         return None
     found: list[tuple[str, tuple[str, str]]] = []
-    for name, body in diff_sections(listed.stdout)[1]:
+    for name, body in sections:
         for hunk in HUNK_BODY.finditer(body):
             start_line, size = int(hunk[1]), int(hunk[2] or "1")
             lines = hunk[3].splitlines()
