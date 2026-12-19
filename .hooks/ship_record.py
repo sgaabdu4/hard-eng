@@ -132,15 +132,6 @@ def _ci_repository() -> str:
     return os.environ.get("CI_PROJECT_PATH", "")
 
 
-def _ci_host(host: str) -> bool:
-    """Whether `host`, a remote's host, is the forge of this run; a self-hosted GitLab host is named by the run."""
-    from forge import is_github_host
-
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        return is_github_host(host)
-    return host.split(":", 1)[0] == os.environ.get("CI_SERVER_HOST", "").lower()
-
-
 def _policy_commit(target: str) -> str:
     """The commit whose policy is in force for this CI event: the target's tip for a PR or merge request, the commit before the push for a push; empty when the run names none."""
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -165,13 +156,17 @@ def shipped_scope(root: Path) -> tuple[str, str] | None:
 
 def _scope(root: Path) -> tuple[str, str] | None:
     from debt_change import committed_base
-    from forge import parse_remote_url, remote_origin_url
+    from forge import is_ci_host, parse_remote_url, remote_origin_url
 
     target, named = ci_target_branch(), _ci_repository()
     if not target or not named:
         return None
     parsed = parse_remote_url(remote_origin_url(root))
-    if parsed is None or not _ci_host(parsed[1]) or parsed[2].lower() != named.lower():
+    if (
+        parsed is None
+        or not is_ci_host(parsed[1])
+        or parsed[2].lower() != named.lower()
+    ):
         return None
     policy = _policy_commit(target)
     base = committed_base(root, policy) if policy else ""

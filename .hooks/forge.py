@@ -105,6 +105,14 @@ def is_gitlab_only() -> bool:
     return is_gitlab_ci() and os.environ.get("GITHUB_ACTIONS") != "true"
 
 
+def is_ci_host(host: str) -> bool:
+    """Whether a remote's host is the forge of this CI run: GitHub on GitHub Actions, else the GitLab host that the run names, a self-hosted one too."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return is_github_host(host)
+    server = os.environ.get("CI_SERVER_HOST", "").lower()
+    return is_gitlab_ci() and host.lower().split(":", 1)[0] == server
+
+
 def remote_origin_url(root: Path) -> str:
     done = subprocess.run(
         ["git", "config", "--get", "remote.origin.url"],
