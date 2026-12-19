@@ -249,6 +249,20 @@ def test_the_upload_condition_must_cover_a_failed_run(
         assert "`failure()`, `always()` or `!cancelled()`" in hit
 
 
+def test_each_printed_upload_condition_works_as_written(tmp_path: Path) -> None:
+    import re
+
+    upload = UPLOAD_STEP.format(path="test-results")
+    bad = upload.replace("failure()", "success()")
+    hit = _one_finding(tmp_path / "bad", "github", BARE_WORKFLOW + bad)
+    forms = re.findall(r"`(if: [^`]+)`", hit)
+    assert len(forms) == 3, hit
+    for number, form in enumerate(forms):
+        fixed = upload.replace("if: failure()", form)
+        root = _github(tmp_path / str(number), BARE_WORKFLOW + fixed)
+        assert _recording(root) == [], form
+
+
 def test_a_job_that_reads_a_project_secret_is_still_refused(tmp_path: Path) -> None:
     workflow = BARE_WORKFLOW.replace(
         "      - run: sh scripts/local-stack.sh e2e\n",
