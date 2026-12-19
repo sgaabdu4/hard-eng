@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from types import ModuleType
 
+import debt
 import failed_gates
 import gate_times
 import process_group
@@ -239,6 +240,39 @@ def test_a_stopped_check_prints_no_note() -> None:
     finally:
         process_group.STOPPED.clear()
     assert note == ""
+
+
+FINDINGS = "import pathlib, sys; text = pathlib.Path('findings.txt').read_text(); print(text, end=''); sys.exit(bool(text))"
+
+
+def test_a_passing_build_that_must_cut_its_debt_record_prints_no_note(
+    runner: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = package(tmp_path, "web")
+    build: Gate = {
+        "name": "build",
+        "role": "build",
+        "command": [sys.executable, "-c", FINDINGS],
+    }
+    group: Group = {"path": "web", "language": "javascript", "checks": [build]}
+    (directory / "findings.txt").write_text("src/a.ts:3:1: error old\n")
+    runner.RECORDING.set()
+    try:
+        assert runner.run_gate(group, build, 60, threading.Lock(), [group]) is True
+    finally:
+        runner.RECORDING.clear()
+    assert debt.record(tmp_path, [group], set(runner.FAILED_GATES), debt.OUTPUTS) == 0
+    (directory / "findings.txt").write_text("")
+    capsys.readouterr()
+    assert runner.run_gate(group, build, 60, threading.Lock(), [group]) is True
+    plain = capsys.readouterr().out
+    assert "recorded lines are fixed" in plain
+    (directory / ".next/server").mkdir(parents=True)
+    assert runner.run_gate(group, build, 60, threading.Lock(), [group]) is True
+    noted = capsys.readouterr().out
+    assert CONDITION not in noted
+    timeless = re.compile(r"elapsed [0-9.]+s")
+    assert timeless.sub("", noted) == timeless.sub("", plain)
 
 
 def test_the_note_changes_no_result_and_no_other_output(
