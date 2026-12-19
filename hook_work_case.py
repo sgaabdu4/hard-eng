@@ -1,17 +1,20 @@
 """The case that a `hook-work` run measures: the standard case it builds when none is named, and each clone of a case with the hooks under test installed."""
 
+import compileall
 import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
 OWNED = (".hooks", ".agents")
+SKILLS = ".agents/skills"
 GITLINK = "160000"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
@@ -56,6 +59,102 @@ def resolve(root: Path, ref: str) -> str:
         return git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     except ValueError as error:
         raise ValueError(f"{root.name} has no commit named {ref}") from error
+
+
+def unpack(repository: Path, commit: str, paths: list[str], target: Path) -> None:
+    archive = subprocess.Popen(
+        ["git", "-C", str(repository), "archive", "--format=tar", commit, *paths],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+            tar.extractall(target, filter="data")
+    except tarfile.ReadError:
+        pass
+    if archive.wait():
+        found = commit.partition(":")[0]
+        step = (
+            f"get the commit with git -C {repository} fetch origin {found}"
+            if (repository / ".git").exists()
+            else "initialize it with git submodule update --init"
+        )
+        raise ValueError(f"git archive of {commit} failed in {repository}; {step}")
+
+
+def fill_skills(source: Path, path: str, sha: str, tree: Path) -> None:
+    """Each skill link into a submodule becomes the files of the folder it names, at the commit the tree pins, as setup installs them; the rest of the submodule stays out."""
+    skills = tree / ".agents/skills"
+    inside = f"{tree / path}/"
+    for link in sorted(skills.iterdir()) if skills.is_dir() else []:
+        if not link.is_symlink():
+            continue
+        target = os.path.normpath(f"{skills}/{os.readlink(link)}")
+        if target.startswith(inside):
+            link.unlink()
+            unpack(source / path, f"{sha}:{target[len(inside) :]}", [], link)
+
+
+def extract_tree(source: Path, commit: str, tree: Path) -> None:
+    """The hook code of one commit, as Git holds it, with each submodule skill filled from the source's own checkout, as setup installs it; compiled once, and each clone gets a copy that keeps the compiled files valid."""
+    paths = [
+        name for name in OWNED if git(source, "ls-tree", "--name-only", commit, name)
+    ]
+    unpack(source, commit, paths, tree)
+    for line in git(source, "ls-tree", "-r", commit, "--", *paths).splitlines():
+        facts, _, path = line.partition("\t")
+        mode, _, sha = facts.split(" ")
+        if mode == GITLINK:
+            fill_skills(source, path, sha, tree)
+    if not compileall.compile_dir(tree / ".hooks", quiet=2, force=True):
+        raise ValueError(f"the hook modules of {commit} do not compile")
+
+
+def installed_paths(tree: Path, folders: tuple[str, ...]) -> set[str]:
+    found = set()
+    for folder in folders:
+        for current, children, files in os.walk(tree / folder):
+            children[:] = [name for name in children if name != "__pycache__"]
+            links = [name for name in children if os.path.islink(f"{current}/{name}")]
+            found.update(
+                os.path.relpath(f"{current}/{name}", tree) for name in files + links
+            )
+    return found
+
+
+def blocked(tree: Path, path: Path) -> bool:
+    """The path is taken, or a folder above it is a link or a file, so an empty file there would change the tree's own paths."""
+    if os.path.lexists(path):
+        return True
+    return any(
+        os.path.islink(folder) or (os.path.lexists(folder) and not folder.is_dir())
+        for folder in path.parents
+        if folder.is_relative_to(tree) and folder != tree
+    )
+
+
+def in_held_skill(tree: Path, name: str) -> bool:
+    """The path is outside the skills folder, or inside a skill folder that the tree already holds."""
+    parts = PurePosixPath(name).parts
+    if PurePosixPath(*parts[:2]).as_posix() != SKILLS:
+        return True
+    return len(parts) > 3 and (tree / SKILLS / parts[2]).is_dir()
+
+
+def equal_installed_paths(
+    base: Path, head: Path, folders: tuple[str, ...], *, new_skills: bool = True
+) -> None:
+    """Each tree gets an empty file at each path in `folders` that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files. Without `new_skills`, a tree gets no new skill folder, only files in the skill folders it holds."""
+    held = {tree: installed_paths(tree, folders) for tree in (base, head)}
+    for tree, other in ((base, head), (head, base)):
+        for name in sorted(held[other] - held[tree]):
+            path = tree / name
+            if blocked(tree, path) or not (new_skills or in_held_skill(tree, name)):
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            if name.startswith(".hooks/") and path.suffix == ".py":
+                compileall.compile_file(path, quiet=2, force=True)
 
 
 def case_branch(case: Path, named: str | None) -> str:
