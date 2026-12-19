@@ -274,14 +274,34 @@ def untouched(
     from ui_regress import compare_findings
 
     if found is not None:
+        from capture_fresh import ancestor
         from ui_position import same_location, state_key
+        from update import COMMIT_ID
+
+        def matches(record: Mapping[str, object]) -> bool:
+            if same_location(record, found) and state_key(record) == state_key(found):
+                return True
+            if (
+                not branch
+                or record.get("sha256") != digest
+                or record.get("dirty") is not False
+            ):
+                return False
+            root, point, _ = branch
+            commit = record.get("commit")
+            return isinstance(commit, str) and (
+                commit == point
+                or (
+                    COMMIT_ID.fullmatch(commit) is not None
+                    and ancestor(root, commit, point)
+                )
+            )
 
         base = [
             record
             for record in base
             if (not found.get("image") or record.get("image") != found.get("image"))
-            and same_location(record, found)
-            and state_key(record) == state_key(found)
+            and matches(record)
         ]
     else:
         base = [record for record in base if record.get("sha256") == digest]
