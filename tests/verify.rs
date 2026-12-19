@@ -160,7 +160,7 @@ fn only_the_changed_lines_count_when_the_file_has_other_uncovered_lines()
             "--base",
             &base,
             "--records",
-            &repo.records.to_string_lossy(),
+            hard_eng::git::path_text(&repo.records)?,
         ],
     )?;
     assert!(
@@ -414,7 +414,10 @@ fn verify_starts_only_bun_so_it_works_with_no_other_tool_installed() -> Result<(
         "\nexport const touched = 1;\n",
     )?;
     let xdg = data::data_with("verify-only-bun-data", &["bun"])?;
-    let out = repo.run_with_env("verify", &[("XDG_DATA_HOME", &xdg.to_string_lossy())])?;
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
     assert!(
         out.status.success(),
         "{}{}",

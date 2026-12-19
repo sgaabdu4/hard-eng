@@ -157,12 +157,65 @@ fn a_value_of_the_actions_flag_that_is_neither_true_nor_false_is_refused_by_name
 }
 
 #[test]
-fn a_started_tool_sees_no_variable_of_the_host() {
-    let command = hard_eng::work::tool_command(Path::new("/bin/true"), Path::new("."));
-    let leaked: Vec<String> = command
-        .get_envs()
-        .map(|(name, _)| name.to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("GITHUB_") || name.starts_with("RUNNER_"))
+fn a_started_tool_sees_no_variable_of_the_host() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os("HARD_ENG_ENV_PROBE").is_some() {
+        for (name, _) in std::env::vars_os() {
+            println!("self:{}", name.as_encoded_bytes().escape_ascii());
+        }
+        let out =
+            hard_eng::work::tool_command(Path::new("/usr/bin/env"), Path::new(".")).output()?;
+        for line in out.stdout.split(|byte| *byte == b'\n') {
+            let name = line.split(|byte| *byte == b'=').next().unwrap_or(&[]);
+            println!("tool:{}", name.escape_ascii());
+        }
+        return Ok(());
+    }
+    let out = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "a_started_tool_sees_no_variable_of_the_host",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("HARD_ENG_ENV_PROBE", "1")
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_TOKEN", "secret")
+        .env("RUNNER_OS", "Linux")
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report = text(&out.stdout);
+    let lines: Vec<&str> = report.lines().collect();
+    assert!(lines.contains(&"self:GITHUB_ACTIONS"), "{report}");
+    assert!(lines.contains(&"self:GITHUB_TOKEN"), "{report}");
+    assert!(lines.contains(&"tool:PATH"), "{report}");
+    let leaked: Vec<&&str> = lines
+        .iter()
+        .filter(|line| line.starts_with("tool:GITHUB_") || line.starts_with("tool:RUNNER_"))
         .collect();
     assert!(leaked.is_empty(), "{leaked:?}");
+    Ok(())
+}
+
+#[test]
+fn a_variable_that_is_not_valid_utf8_is_refused_by_name() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = repo("origin-not-utf8", false)?;
+    let bad = std::ffi::OsStr::from_bytes(b"12\xff");
+    for name in ["GITHUB_RUN_ID", "GITHUB_WORKFLOW_REF", "GITHUB_ACTIONS"] {
+        let mut command = ws::program();
+        for (key, value) in GOOD {
+            command.env(key, value);
+        }
+        let out = command
+            .env(name, bad)
+            .args(["check", "--base", &repo.base])
+            .current_dir(&repo.root)
+            .output()?;
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains(name), "{name}: {errors}");
+        assert!(errors.contains("not valid UTF-8"), "{name}: {errors}");
+        assert!(errors.contains("\\xff"), "{name}: {errors}");
+    }
+    Ok(())
 }

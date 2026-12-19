@@ -455,7 +455,8 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 OsString::from("--showConfig"),
             ],
         )?;
-        let shown = String::from_utf8_lossy(&settings.stdout).into_owned();
+        let shown =
+            git::strict_text(&settings.stdout, "the compiler's settings report")?.to_owned();
         if settings.code != Some(0) {
             refusals.push(refusal(
                 project,
@@ -489,7 +490,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                     && owns(&context.head_packages, package, file)
             })
             .collect();
-        let listed = String::from_utf8_lossy(&listing.stdout).into_owned();
+        let listed = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
         let missing = tsc::left_out(&context.root, &listed, &sources);
         let none_listed = listing.code != Some(0);
         if none_listed {

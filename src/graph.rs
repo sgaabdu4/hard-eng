@@ -478,10 +478,12 @@ fn subdirs(root: &Path, dir: &str) -> Result<Vec<String>, Failure> {
     let mut found = Vec::new();
     for entry in fs::read_dir(root.join(dir)).map_err(|_| failed())? {
         let entry = entry.map_err(|_| failed())?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|name| Failure::Folder(join(dir, &name.to_string_lossy())))?;
+        let name = entry.file_name().into_string().map_err(|name| {
+            Failure::Folder(join(
+                dir,
+                &name.as_encoded_bytes().escape_ascii().to_string(),
+            ))
+        })?;
         if entry.file_type().map_err(|_| failed())?.is_dir()
             && name != "node_modules"
             && !name.starts_with('.')

@@ -13,6 +13,7 @@ unsafe_code = "forbid"
 all = { level = "deny", priority = -1 }
 allow_attributes = "deny"
 dbg_macro = "deny"
+disallowed_methods = "deny"
 expect_used = "deny"
 panic = "deny"
 todo = "deny"

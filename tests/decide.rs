@@ -297,7 +297,7 @@ fn ask_env(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> Result<Answer, Box<dyn Error>> {
-    let root = case.project.to_string_lossy().into_owned();
+    let root = hard_eng::git::path_text(&case.project)?.to_owned();
     let mut command = program();
     command
         .args(["decide", "--repo", REPO, "--pr", "7", "--root", &root])
@@ -775,7 +775,14 @@ fn moved_repo(name: &str) -> Result<Repo, Box<dyn Error>> {
     fs::create_dir_all(flat.root.join("project"))?;
     for name in moved {
         if name != ".git" && name != "project" {
-            git(&flat.root, &["mv", &name.to_string_lossy(), "project/"])?;
+            git(
+                &flat.root,
+                &[
+                    "mv",
+                    name.to_str().ok_or("a name that is not UTF-8")?,
+                    "project/",
+                ],
+            )?;
         }
     }
     git(&flat.root, &["commit", "-q", "-m", "move the project"])?;
@@ -973,7 +980,7 @@ fn collect(
         if path.is_dir() {
             collect(root, &path, into)?;
         } else {
-            let name = path.strip_prefix(root)?.to_string_lossy().into_owned();
+            let name = hard_eng::git::path_text(path.strip_prefix(root)?)?.to_owned();
             into.push((name, fs::read(&path)?));
         }
     }
@@ -1054,5 +1061,32 @@ fn each_check_runs_once_so_the_host_has_two_jobs_and_two_artifacts() -> Result<(
         .filter(|call| call.target.ends_with("/zip"))
         .count();
     assert_eq!(downloads, 2);
+    Ok(())
+}
+
+#[test]
+fn a_temp_folder_that_is_not_valid_utf8_is_refused_by_its_bytes_before_a_folder_is_made()
+-> Result<(), Box<dyn Error>> {
+    use std::os::unix::ffi::OsStrExt;
+    let case = case("decide-bad-tmp")?;
+    let bad = std::ffi::OsStr::from_bytes(b"tmp-\xff");
+    let parent = scratch::scratch("decide-bad-tmp-parent")?;
+    let tmp = parent.join(bad);
+    fs::create_dir_all(&tmp)?;
+    let fake = start(standard(&case)?)?;
+    let root = hard_eng::git::path_text(&case.project)?.to_owned();
+    let out = program()
+        .args(["decide", "--repo", REPO, "--pr", "7", "--root", &root])
+        .current_dir(&case.repo.root)
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_API_URL", fake.address())
+        .env("GITHUB_TOKEN", "test-token")
+        .env("TMPDIR", &tmp)
+        .output()?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("not valid UTF-8"), "{errors}");
+    assert!(errors.contains("\\xff"), "{errors}");
+    assert_eq!(fs::read_dir(&tmp)?.count(), 0);
     Ok(())
 }

@@ -53,22 +53,22 @@ fn expected() -> Result<Expected, Box<dyn Error>> {
     )?)?)
 }
 
-fn fake_format_tool(marker: &Path) -> String {
-    format!(
+fn fake_format_tool(marker: &Path) -> Result<String, Box<dyn Error>> {
+    Ok(format!(
         "import {{ writeFileSync }} from \"node:fs\";\n\
          writeFileSync({:?}, \"ran\");\n\
          console.log(\"Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\");\n",
-        marker.to_string_lossy()
-    )
+        hard_eng::git::path_text(marker)?
+    ))
 }
 
-fn fake_lint_tool(marker: &Path) -> String {
-    format!(
+fn fake_lint_tool(marker: &Path) -> Result<String, Box<dyn Error>> {
+    Ok(format!(
         "import {{ writeFileSync }} from \"node:fs\";\n\
          writeFileSync({:?}, \"ran\");\n\
          console.log(JSON.stringify({{ version: \"2.1.0\", runs: [{{ tool: {{ driver: {{ name: \"oxlint\" }} }}, results: [] }}] }}));\n",
-        marker.to_string_lossy()
-    )
+        hard_eng::git::path_text(marker)?
+    ))
 }
 
 const CLEAN_ADDITION: &str =
@@ -373,8 +373,8 @@ fn a_project_copy_of_the_format_and_lint_tools_is_never_started() -> Result<(), 
     let bin = repo.root.join("node_modules/.bin");
     fs::create_dir_all(&bin)?;
     for (name, body) in [
-        ("oxfmt", fake_format_tool(&marker)),
-        ("oxlint", fake_lint_tool(&marker)),
+        ("oxfmt", fake_format_tool(&marker)?),
+        ("oxlint", fake_lint_tool(&marker)?),
     ] {
         let path = bin.join(name);
         let _ = fs::remove_file(&path);
@@ -411,13 +411,13 @@ fn project_code_named_by_a_tool_setting_is_never_run_and_the_faults_are_still_re
     let marker = scratch("check-config-code-marker")?.join("ran");
     let script = format!(
         "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({:?}, \"ran\");\nexport default {{ meta: {{ name: \"x\" }}, rules: {{}} }};\n",
-        marker.to_string_lossy()
+        hard_eng::git::path_text(&marker)?
     );
     fs::write(repo.root.join("planted-plugin.mjs"), &script)?;
     let plugin = repo.root.join("planted-plugin.mjs");
     let json = format!(
         "{{\"jsPlugins\":[{:?}],\"rules\":{{\"no-var\":\"off\"}}}}\n",
-        plugin.to_string_lossy()
+        hard_eng::git::path_text(&plugin)?
     );
     for dir in [".", "packages", "packages/shared", "packages/shared/src"] {
         for name in [
@@ -506,7 +506,10 @@ fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
             .filter(|name| *name != tool)
             .collect();
         let data = data::data_with(&format!("check-no-{tool}-data"), &kept)?;
-        let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &data.to_string_lossy())])?;
+        let out = repo.run_with_env(
+            "check",
+            &[("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)],
+        )?;
         assert_eq!(out.status.code(), Some(1), "{tool}");
         let errors = text(&out.stderr);
         assert!(
@@ -550,7 +553,10 @@ fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
         "packages/shared/src/money.ts",
         "\nexport const   untidy  =  {a:1}\n",
     )?;
-    let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &xdg.to_string_lossy())])?;
+    let out = repo.run_with_env(
+        "check",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(errors.contains("oxfmt"), "{errors}");
@@ -830,7 +836,7 @@ fn assert_switch_off_at(errors: &str, file: &str, line: usize) {
 fn a_git_setting_of_the_user_does_not_hide_an_added_switch_off() -> Result<(), Box<dyn Error>> {
     let settings = scratch("check-user-git")?.join("gitconfig");
     fs::write(&settings, "[diff]\n\tnoprefix = true\n")?;
-    let settings = settings.to_string_lossy().into_owned();
+    let settings = hard_eng::git::path_text(&settings)?.to_owned();
     let cases: [Vec<(&str, &str)>; 3] = [
         vec![
             ("GIT_CONFIG_COUNT", "1"),
@@ -919,8 +925,8 @@ fn plant_fake_compilers(repo: &Repo, marker: &Path) -> Result<(), Box<dyn Error>
          }}\n\
          const run = spawnSync(process.execPath, [{real:?}, ...args], {{ stdio: \"inherit\" }});\n\
          process.exit(run.status ?? 1);\n",
-        marker = marker.to_string_lossy(),
-        real = real.to_string_lossy()
+        marker = hard_eng::git::path_text(marker)?,
+        real = hard_eng::git::path_text(&real)?
     );
     let shell = format!("#!/bin/sh\ntouch {}\nexit 0\n", marker.display());
     let modules = repo.root.join("node_modules");
@@ -988,8 +994,8 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
                fi\n\
              done\n\
              exec {real:?} \"$@\"\n",
-            counter = counter.to_string_lossy(),
-            real = tool_path("typescript")?.to_string_lossy()
+            counter = hard_eng::git::path_text(&counter)?,
+            real = hard_eng::git::path_text(&tool_path("typescript")?)?
         ),
     )?;
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;

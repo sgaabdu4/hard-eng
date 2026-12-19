@@ -12,8 +12,8 @@ const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lo
 pub fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
     for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("GITHUB_") || text.starts_with("RUNNER_") {
+        let bytes = name.as_encoded_bytes();
+        if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") {
             command.env_remove(&name);
         }
     }
@@ -39,13 +39,13 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
         .env_remove("GIT_INDEX_FILE")
         .output()?;
     if !out.status.success() {
-        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)).into());
+        return Err(format!("git {args:?}: {}", text(&out.stderr)).into());
     }
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 
 pub fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
 fn require_tools() -> Result<(), Box<dyn Error>> {
@@ -140,7 +140,7 @@ impl Repo {
                 "--base",
                 &self.base,
                 "--records",
-                &self.records.to_string_lossy(),
+                hard_eng::git::path_text(&self.records)?,
             ])
             .envs(env.iter().copied())
             .current_dir(&self.root)

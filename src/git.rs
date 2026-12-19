@@ -166,6 +166,19 @@ fn escaped(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
+pub fn strict_text<'a>(bytes: &'a [u8], what: &str) -> Result<&'a str, GitError> {
+    std::str::from_utf8(bytes).map_err(|_| {
+        GitError(format!(
+            "{what} is not valid UTF-8 (bytes {}), so the program cannot read it exactly.",
+            bytes.escape_ascii()
+        ))
+    })
+}
+
+pub fn path_text(path: &Path) -> Result<&str, GitError> {
+    utf8(path.as_os_str().as_encoded_bytes())
+}
+
 fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
     std::str::from_utf8(bytes).map_err(|_| {
         GitError(format!(
@@ -575,8 +588,8 @@ pub struct DetachedCheckout {
 
 impl DetachedCheckout {
     pub fn new(root: &Path, path: &Path, rev: &str) -> Result<DetachedCheckout, GitError> {
-        let target = path.to_string_lossy();
-        git(root, &["worktree", "add", "--detach", &target, rev], None)?;
+        let target = path_text(path)?;
+        git(root, &["worktree", "add", "--detach", target, rev], None)?;
         Ok(DetachedCheckout {
             root: root.to_owned(),
             path: path.to_owned(),
@@ -590,12 +603,9 @@ impl DetachedCheckout {
 
 impl Drop for DetachedCheckout {
     fn drop(&mut self) {
-        let target = self.path.to_string_lossy().into_owned();
-        let _ = git(
-            &self.root,
-            &["worktree", "remove", "--force", &target],
-            None,
-        );
+        if let Ok(target) = path_text(&self.path) {
+            let _ = git(&self.root, &["worktree", "remove", "--force", target], None);
+        }
         let _ = fs::remove_dir_all(&self.path);
     }
 }

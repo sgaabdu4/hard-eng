@@ -24,7 +24,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
         .env_remove("GIT_INDEX_FILE")
         .output()?;
     if !out.status.success() {
-        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)).into());
+        return Err(format!(
+            "git {args:?}: {}",
+            String::from_utf8(out.stderr.clone())
+                .unwrap_or_else(|_| out.stderr.escape_ascii().to_string())
+        )
+        .into());
     }
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
@@ -196,7 +201,7 @@ fn a_repository_setting_cannot_move_the_line_numbers_of_added_lines() -> Result<
         &[
             "config",
             "diff.orderFile",
-            &root.join("first.txt").to_string_lossy(),
+            hard_eng::git::path_text(&root.join("first.txt"))?,
         ],
     )?;
     let base = resolve(&root, "HEAD")?;
@@ -243,7 +248,7 @@ fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
             "submodule",
             "add",
             "-q",
-            &inner.to_string_lossy(),
+            hard_eng::git::path_text(&inner)?,
             "sub",
         ],
     )?;

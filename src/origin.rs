@@ -2,11 +2,23 @@ use crate::record::Writer;
 use crate::work::CheckError;
 
 pub fn current() -> Result<Writer, CheckError> {
-    from_lookup(|name| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned()))
+    from_lookup(|name| match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(raw)) => Err(refuse(
+            name,
+            &format!(
+                "its value is not valid UTF-8 (bytes {})",
+                raw.as_encoded_bytes().escape_ascii()
+            ),
+        )),
+    })
 }
 
-pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Writer, CheckError> {
-    match get("GITHUB_ACTIONS").as_deref() {
+pub fn from_lookup(
+    get: impl Fn(&str) -> Result<Option<String>, CheckError>,
+) -> Result<Writer, CheckError> {
+    match get("GITHUB_ACTIONS")?.as_deref() {
         None | Some("false") => Ok(Writer::DeveloperMachine {}),
         Some("true") => in_actions(&get),
         Some(other) => Err(refuse(
@@ -16,7 +28,9 @@ pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Writer, Check
     }
 }
 
-fn in_actions(get: &impl Fn(&str) -> Option<String>) -> Result<Writer, CheckError> {
+fn in_actions(
+    get: &impl Fn(&str) -> Result<Option<String>, CheckError>,
+) -> Result<Writer, CheckError> {
     let workflow_ref = required(get, "GITHUB_WORKFLOW_REF")?;
     let workflow = workflow_path(&workflow_ref).ok_or_else(|| {
         refuse(
@@ -62,8 +76,11 @@ fn in_actions(get: &impl Fn(&str) -> Option<String>) -> Result<Writer, CheckErro
     })
 }
 
-fn required(get: &impl Fn(&str) -> Option<String>, name: &str) -> Result<String, CheckError> {
-    get(name).ok_or_else(|| refuse(name, "it is not set"))
+fn required(
+    get: &impl Fn(&str) -> Result<Option<String>, CheckError>,
+    name: &str,
+) -> Result<String, CheckError> {
+    get(name)?.ok_or_else(|| refuse(name, "it is not set"))
 }
 
 fn refuse(name: &str, why: &str) -> CheckError {

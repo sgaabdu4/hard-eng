@@ -122,7 +122,8 @@ fn answer(
             Ok(count) => request.extend_from_slice(&chunk[..count]),
         }
     }
-    let text = String::from_utf8_lossy(&request).into_owned();
+    let text = String::from_utf8(request)
+        .unwrap_or_else(|bad| bad.into_bytes().escape_ascii().to_string());
     let mut lines = text.lines();
     let target = lines
         .next()

@@ -76,10 +76,12 @@ fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u3
         .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
     let mut listed: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
     for record in records {
-        let name = Path::new(&record.file).strip_prefix(root).map_or_else(
-            |_| record.file.trim_start_matches("./").to_owned(),
-            |relative| relative.to_string_lossy().into_owned(),
-        );
+        let name = match Path::new(&record.file).strip_prefix(root) {
+            Ok(relative) => git::path_text(relative)
+                .map_err(|error| error.to_string())?
+                .to_owned(),
+            Err(_) => record.file.trim_start_matches("./").to_owned(),
+        };
         if record.lines.is_empty() {
             continue;
         }
