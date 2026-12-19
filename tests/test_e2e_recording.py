@@ -41,6 +41,12 @@ def _recording(root: Path) -> list[str]:
     ]
 
 
+def _one_finding(tmp_path: Path, kind: str, text: str) -> str:
+    found = _recording((_github if kind == "github" else _gitlab)(tmp_path, text))
+    assert len(found) == 1, found
+    return found[0]
+
+
 def _github(tmp_path: Path, workflow: str) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
@@ -140,10 +146,7 @@ def test_a_job_with_the_upload_on_failure_passes(
 def test_a_job_whose_upload_path_cannot_be_read_gets_the_finding(
     tmp_path: Path, kind: str, text: str, why: str
 ) -> None:
-    root = (_github if kind == "github" else _gitlab)(tmp_path, text)
-    found = _recording(root)
-    assert len(found) == 1, found
-    assert why in found[0], found
+    assert why in _one_finding(tmp_path, kind, text)
 
 
 def test_a_job_that_reads_a_project_secret_is_still_refused(tmp_path: Path) -> None:
@@ -356,10 +359,7 @@ def test_no_ci_file_changed_means_no_recording_work(
 def test_the_upload_must_hold_the_suite_output_folder(
     tmp_path: Path, kind: str, text: str, why: str
 ) -> None:
-    root = (_github if kind == "github" else _gitlab)(tmp_path, text)
-    found = _recording(root)
-    assert len(found) == 1, found
-    assert why in found[0], found
+    assert why in _one_finding(tmp_path, kind, text)
 
 
 PLAYWRIGHT_ROOT = (
