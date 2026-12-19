@@ -932,6 +932,7 @@ def plain_steps(root: Path, argv: list[str]) -> int:
         keep_route_scripts,
         record_action,
         record_pointer,
+        route_file,
         split_route_scripts,
     )
 
@@ -949,6 +950,8 @@ def plain_steps(root: Path, argv: list[str]) -> int:
             return require(run_tool(tool, folder, session, *arguments, text=text))
 
         steps = prepare_plain_state(state_step, folder, steps, reused)
+        if scripts and not route_file(folder, session).is_file():
+            keep_route_scripts(folder, session, scripts)
     parsed = _session_command(steps)
     if parsed and parsed[1][:1] == ["screenshot"]:
         check_session_image(tool, root, session)
