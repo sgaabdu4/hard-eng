@@ -828,20 +828,18 @@ def judge_grade(
         empty = Path(temporary).resolve() / "empty"
         empty.mkdir()
         agent = client.run(empty, folder, options, prompt, "grader")
+    if not agent.completed:
+        reason = "; ".join(agent.problems) or agent.message or "no completed judge turn"
+        raise Ungraded(reason)
     found = re.search(r"\{.*\}", agent.message, re.DOTALL)
-    usable = agent.completed and found and not agent.actions
-    if not usable:
-        for reason in (*agent.problems, agent.message):
-            if re.search(
-                r"not (?:logged|signed) in|/login|unauthorized|authentication (?:error|failed)|"
-                r"invalid api key|apiKeyHelper.*fail|(?:usage|weekly|session|rate) limit|"
-                r"hit your limit|limit reached|quota exceeded",
-                reason,
-                re.IGNORECASE,
-            ):
-                raise Ungraded(reason)
+    if not found and re.search(
+        r"not logged in|invalid api key|(?:usage|weekly|rate) limit",
+        agent.message,
+        re.IGNORECASE,
+    ):
+        raise Ungraded(agent.message)
     try:
-        verdict = json.loads(found[0]) if usable else None
+        verdict = json.loads(found[0]) if found and not agent.actions else None
     except json.JSONDecodeError:
         verdict = None
     return verdict if isinstance(verdict, dict) else None
