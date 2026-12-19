@@ -1,6 +1,6 @@
 # A later review round reads the fix openly and never reopens the whole change
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -128,7 +128,7 @@ Outcome (f), authority: the owner's table of 19 Dec 2026, "Optional improvements
 - [x] Logic: A finding line with no weight blocks → `tests/test_challenge_worth_fixing.py::test_a_finding_line_with_no_weight_blocks`. `tests/test_challenge_rules.py::test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship` changes: its `worth fixing` place no longer needs an answer. Rule: only a finding line that says `worth fixing` and not `must fix` does not block, and a round turns clean only when no other line says `must fix`.
 - [x] Logic: The fix rules and the challenge reference say that only a must fix point blocks → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery` and `tests/test_skill_links.py::test_distributed_skill_links_resolve`
 - [x] Logic: The challenge reference states the delta round rule → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge` and `tests/test_agent_results.py::test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file` pass with the `closing-round-scope` case changed to the delta rule; the model-judged run of that case is not run here.
-- [x] Logic: A round after a clean review and new code is a delta round that counts only changed lines → `tests/test_challenge_delta_round.py::test_a_round_after_a_clean_review_and_new_code_is_a_delta_round`. Old tests that expected an open round after a clean review change and keep their names: the #1093 focus tests and `test_challenge_rules.py::test_the_third_round_with_findings_asks_whether_the_part_is_needed` cite a changed line; `test_challenge_rules.py::test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open` keeps only its no-place case; two `test_challenge_delta.py` tests and `test_challenge.py::test_a_narrow_rerun_after_a_full_review_covers_the_branch` expect the delta task and the `closing round` label; `test_challenge.py::test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review` and `test_challenge_host.py::test_an_open_request_is_reported_and_not_an_older_review_of_the_revision` cite a branch line
+- [x] Logic: A round after a clean review and new code is a delta round that counts only changed lines → `tests/test_challenge_delta_round.py::test_a_round_after_a_clean_review_and_new_code_is_a_delta_round`. Old tests that expected an open round after a clean review change and keep their names: the #1093 focus tests and `tests/test_challenge_rules.py::test_the_third_round_with_findings_asks_whether_the_part_is_needed` cite a changed line; `tests/test_challenge_rules.py::test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open` keeps only its no-place case; two `test_challenge_delta.py` tests and `tests/test_challenge.py::test_a_narrow_rerun_after_a_full_review_covers_the_branch` expect the delta task and the `closing round` label; `tests/test_challenge.py::test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review` and `tests/test_challenge_host.py::test_an_open_request_is_reported_and_not_an_older_review_of_the_revision` cite a branch line
 - [x] Logic: A branch that merges its base hunts no line that only the base brought in → `tests/test_challenge_delta_round.py::test_a_branch_that_merges_its_base_hunts_no_base_line`
 - [x] Logic: A must fix in a changed file with a non-ASCII name counts, and a changed file whose name no finding line can cite gives an open round → `tests/test_challenge_delta_round.py::test_a_must_fix_in_a_file_with_a_non_ascii_name_counts` (a guard: it passed before the fix) and `tests/test_challenge_delta_round.py::test_a_changed_file_whose_name_no_finding_can_cite_gives_an_open_round`
 - [x] Logic: A base review input with a new branch commit or a resolved conflict hunts only branch lines, and a finding on a base line does not count → `tests/test_challenge_delta_round.py::test_a_base_review_input_and_a_new_branch_commit_hunt_only_the_branch_line` and `tests/test_challenge_delta_round.py::test_a_base_review_input_and_a_conflict_hunt_only_the_resolved_branch_line`
@@ -158,9 +158,9 @@ Outcome (f), authority: the owner's table of 19 Dec 2026, "Optional improvements
 - [x] Logic: The patch that a delta round shows adds only lines that count, whatever diff algorithm the user's Git names, and the open, delta and closing prompts each define the two weights once → `tests/test_challenge_delta_scope.py::test_the_shown_delta_diff_adds_only_counted_lines_whatever_the_diff_algorithm` and `tests/test_challenge_delta_scope.py::test_the_open_delta_and_closing_round_prompts_define_each_weight_once`; the shown patch and the counted lines take their algorithm options from one tuple in `.hooks/challenge_tree.py`.
 - [x] Logic: A must fix that a delta round marks as not counted does not block beside a counted worth fixing, and the cut notice and the delta task name the diff options of the counted lines → `tests/test_challenge_delta_round.py::test_a_must_fix_that_is_not_counted_does_not_block_beside_a_counted_worth_fixing` and `tests/test_challenge_delta_scope.py::test_a_round_after_a_manifest_and_lock_change_is_a_delta_round`
 - [x] Logic: The command that the cut notice and the delta task print adds each counted line of a moved file; the counted lines, the shown patch and the printed command take the options that decide the added lines (no external diff, no text conversion, no rename detection, the algorithm and the indent rule) from one tuple → `tests/test_challenge_delta_scope.py::test_the_command_of_the_cut_notice_adds_each_counted_line_of_a_moved_file`
-- [ ] Logic: Hook timing shows no added work in any hook entry → N/A — the coordinator measures every entry with `hook_work.py` at the final head.
-- [ ] Independent review → N/A — the coordinator runs `challenge` on the committed change.
-- [ ] Complete → N/A — the coordinator verifies the integrated change and closes the plan.
+- [x] Logic: Hook timing shows no added work in any hook entry → N/A — the coordinator measured every entry with `hook_work.py` at the reviewed head e2e6df926 against develop 8f2864cf8: stop, pre-push, session, guard and guard-sibling each show counts at or under the base and a CPU difference inside the control band.
+- [x] Independent review → N/A — the coordinator ran `challenge` on the committed change; the ninth round, by a Codex reviewer at e2e6df926, is clean.
+- [x] Complete → N/A — the coordinator verified the integrated change and closed the plan.
 
 ## Baseline + execution
 
@@ -181,12 +181,12 @@ N/A — no visible UI; the kind of a review round and its prompt text.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Linux, Python 3.12, at the reviewed head e2e6df926 (19 Dec, logs kept outside the repository). The focused run of the challenge, join review, ship review and skill link test files passed 1,482 tests on this tree. Each red test commit failed on its own new rows before its fix. `check --static`, `check --quick` and `check --shard rest` passed every gate, 22 in the rest shard; each command exited 1 only because the plan was Ready. The commit order check found nothing. The reading case `closing-round-scope` passed for one Claude reader and one Codex reader. `hook_work.py` showed no added work in any of the five hook entries. Over the 2,500 stored review texts of this repository the rule for a `must fix` with no place gives no hit, so no stored review opens a whole-change round. Not checked: macOS; a real project's review round under the new rules.
 E2E: N/A — a command's round choice, proved by tests on real Git repositories with a stand-in reviewer program.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the tests use a stand-in reviewer program; no model runs.
-Retro: Pending
+Retro: (1) The reader for a `must fix` with no place grew by one exception in each review round → `tests/test_challenge_round_table.py::test_only_a_findings_line_that_starts_with_must_fix_and_names_no_place_opens_the_round`, one closed rule with a case table. (2) The printed diff command, the shown patch and the counted lines each had their own option list → `tests/test_challenge_delta_scope.py::test_the_command_of_the_cut_notice_adds_each_counted_line_of_a_moved_file`, one tuple for all three. (3) A part taken in from another branch's review drew new findings and was removed again → None — recorded as #1543; a part outside the round's own points now needs its own plan.
 
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
