@@ -36,15 +36,18 @@ PACKAGE_MANIFESTS = frozenset(
         "Package.swift",
     }
 )
-OUTPUT_FOLDERS = {
-    "node_modules": ("package.json",),
-    ".dart_tool": ("pubspec.yaml",),
+BUILD_OUTPUT_FOLDERS = {
     "build": ("pubspec.yaml", "build.gradle", "build.gradle.kts"),
     ".gradle": ("build.gradle", "build.gradle.kts"),
     "target": ("Cargo.toml",),
+    ".next": ("package.json",),
+}
+OUTPUT_FOLDERS = {
+    "node_modules": ("package.json",),
+    ".dart_tool": ("pubspec.yaml",),
     "Pods": ("Podfile",),
     "vendor": ("composer.json",),
-    ".next": ("package.json",),
+    **BUILD_OUTPUT_FOLDERS,
 }
 MCP_FILES = (
     ".mcp.json",
