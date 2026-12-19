@@ -340,7 +340,7 @@ def test_indexeddb_click_capture_restores_each_width(
 
 
 def test_indexeddb_measure_restores_on_the_first_step(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
     from ui_regress import _same_position_state
 
@@ -348,10 +348,8 @@ def test_indexeddb_measure_restores_on_the_first_step(
     url = f"{site}/app.html"
     refused = session()
     try:
-        assert browser.browser_command(
-            tmp_path, ["--session", refused, "--state", str(role), "open", url]
-        ) == 1
-        assert "set viewport" in capsys.readouterr().err
+        with pytest.raises(AssertionError, match="set viewport"):
+            plain_step(tmp_path, refused, "--state", str(role), "open", url)
     finally:
         plain_step(tmp_path, refused, "close")
     records: list[dict[str, object]] = []
