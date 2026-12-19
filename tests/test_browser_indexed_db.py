@@ -383,6 +383,30 @@ def test_cookie_signin_skips_an_unusable_copy(
         plain_step(tmp_path, name, "close")
 
 
+@pytest.mark.parametrize(
+    ("configured", "landing", "same"),
+    [
+        ("https://app.example:443/login", "https://app.example/login", True),
+        ("http://app.example:80/login", "http://app.example/login", True),
+        ("https://APP.Example/login", "https://app.example/login", True),
+        ("https://app.example:8443/login", "https://app.example/login", False),
+    ],
+)
+def test_login_place_matches_browser_origins(
+    tmp_path: Path, browser: ModuleType, configured: str, landing: str, same: bool
+) -> None:
+    from ui_load_frames import tool_steps
+
+    step, _, _ = tool_steps(browser.ensure_tool(), tmp_path, session())
+    try:
+        step("open", "about:blank")
+        normalized = step("eval", f"new URL({json.dumps(configured)}).href")
+        assert browser.login_place(configured) == json.loads(normalized)
+        assert (browser.login_place(configured) == browser.login_place(landing)) == same
+    finally:
+        step("close")
+
+
 def test_signin_waits_for_a_form_free_redirect(
     tmp_path: Path, browser: ModuleType, role: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
