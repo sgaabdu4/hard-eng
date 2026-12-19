@@ -250,6 +250,9 @@ pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&
 }
 
 fn read_json(path: &Path) -> Option<Value> {
+    if !crate::git::is_regular_file(path) {
+        return None;
+    }
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
@@ -463,7 +466,7 @@ fn expand(root: &Path, pattern: &str) -> Result<Vec<String>, Failure> {
     }
     let mut found = Vec::new();
     for dir in dirs.into_iter().filter(|dir| !dir.is_empty()) {
-        match fs::metadata(root.join(&dir).join("package.json")) {
+        match fs::symlink_metadata(root.join(&dir).join("package.json")) {
             Ok(manifest) if manifest.is_file() => found.push(dir),
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

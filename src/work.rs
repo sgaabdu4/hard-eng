@@ -126,11 +126,14 @@ pub fn has_modules_folder(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
-pub fn lintable(changes: &[Change]) -> Vec<String> {
+pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
     changes
         .iter()
         .filter(|change| {
-            !change.deleted && tsc::is_source(&change.path) && !has_modules_folder(&change.path)
+            !change.deleted
+                && tsc::is_source(&change.path)
+                && !has_modules_folder(&change.path)
+                && git::is_project_file(root, &change.path)
         })
         .map(|change| change.path.clone())
         .collect()
@@ -168,8 +171,12 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
         .filter(|path| base_name(path) == BUNFIG)
         .map(|path| Cause::TestSetup { path: path.clone() })
         .collect();
-    for file in git::tree_files(root, ".")? {
+    for file in git::tree_paths(root, ".")? {
         if base_name(&file) != BUNFIG || has_modules_folder(&file) {
+            continue;
+        }
+        if !git::is_project_file(root, &file) {
+            causes.push(Cause::TestSetup { path: file });
             continue;
         }
         let dir = file
@@ -285,8 +292,8 @@ pub fn identity(root: &Path, job: &str, parts: &[String], files: &[String]) -> S
         text.push_str(&format!("part {}\n", sha256_hex(part.as_bytes())));
     }
     for file in files {
-        let digest = fs::read(root.join(file))
-            .map_or_else(|_| "missing".to_owned(), |bytes| sha256_hex(&bytes));
+        let digest = git::read_project_file(root, file)
+            .map_or_else(|| "missing".to_owned(), |bytes| sha256_hex(&bytes));
         text.push_str(&format!("file {file} {digest}\n"));
     }
     sha256_hex(text.as_bytes())

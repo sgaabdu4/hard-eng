@@ -31,7 +31,7 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     if loaded.changes.is_empty() {
         return Ok(Vec::new());
     }
-    let has_lintable = !work::lintable(&loaded.changes).is_empty();
+    let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
     let has_tests = verify::scope(loaded)?.runs();
     let has_changed_source = covered::has_changed_source(loaded)?;
     let wanted = [

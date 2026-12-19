@@ -323,19 +323,42 @@ pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
     )))
 }
 
-pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
+pub fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_file())
+}
+
+pub fn is_project_file(root: &Path, relative: &str) -> bool {
+    is_regular_file(&root.join(relative))
+}
+
+pub fn read_project_file(root: &Path, relative: &str) -> Option<Vec<u8>> {
+    if is_project_file(root, relative) {
+        fs::read(root.join(relative)).ok()
+    } else {
+        None
+    }
+}
+
+pub fn tree_paths(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     let out = git(
         root,
         &["ls-files", "-co", "--exclude-standard", "-z", "--", under],
         None,
     )?;
-    let mut files: Vec<String> = split_nul(&out)?
+    let mut paths: Vec<String> = split_nul(&out)?
         .into_iter()
-        .filter(|path| root.join(path).is_file())
+        .filter(|path| fs::symlink_metadata(root.join(path)).is_ok_and(|found| !found.is_dir()))
         .collect();
-    files.sort();
-    files.dedup();
-    Ok(files)
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
+    Ok(tree_paths(root, under)?
+        .into_iter()
+        .filter(|path| is_project_file(root, path))
+        .collect())
 }
 
 pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitError> {
@@ -469,10 +492,10 @@ fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
     let unreadable = |error: std::io::Error| {
         GitError(format!("the changed file {path} cannot be read: {error}"))
     };
-    if fs::symlink_metadata(&file)
+    if !fs::symlink_metadata(&file)
         .map_err(unreadable)?
         .file_type()
-        .is_symlink()
+        .is_file()
     {
         return Ok(None);
     }

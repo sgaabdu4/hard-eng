@@ -95,6 +95,9 @@ fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u3
 }
 
 fn has_no_code(bun: &Path, root: &Path, file: &str) -> bool {
+    if !git::is_project_file(root, file) {
+        return false;
+    }
     work::tool_command(bun, root)
         .args(["build", "--no-bundle", file])
         .output()

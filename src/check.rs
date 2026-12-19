@@ -109,7 +109,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             lines: vec!["hard-eng check: pass, no file changed".into()],
         });
     }
-    let lintable = work::lintable(&changes);
+    let lintable = work::lintable(&root, &changes);
 
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
@@ -438,7 +438,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     }
     for package in &packages {
         let project = format!("{package}/tsconfig.json");
-        if !context.root.join(&project).is_file() {
+        if !git::is_project_file(&context.root, &project) {
             refusals.push(refusal(
                 project,
                 "this package has no tsconfig.json, so it cannot be type checked".into(),

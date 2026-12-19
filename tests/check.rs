@@ -1019,3 +1019,31 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
     assert_eq!(found.get("js-types"), Some(&Outcome::Failure), "{found:?}");
     Ok(())
 }
+
+#[test]
+fn an_untracked_link_is_never_opened_by_the_program_or_given_to_a_tool()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-link")?;
+    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+    let target = scratch("check-link-target")?.join("fault.ts");
+    fs::write(&target, "var   untidy  =  {a:1}\n")?;
+    std::os::unix::fs::symlink(&target, repo.root.join("packages/shared/src/also.ts"))?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/shared/src/also.ts:1 unknown-changes"),
+        "{errors}"
+    );
+    assert!(!errors.contains("also.ts format"), "{errors}");
+    assert!(!errors.contains("also.ts no-var"), "{errors}");
+    let found = results(&repo)?;
+    assert_eq!(found.get("js-format"), Some(&Outcome::Success), "{found:?}");
+    assert_eq!(found.get("js-lint"), Some(&Outcome::Success), "{found:?}");
+    assert_eq!(
+        found.get("switch-offs-added"),
+        Some(&Outcome::Failure),
+        "{found:?}"
+    );
+    Ok(())
+}
