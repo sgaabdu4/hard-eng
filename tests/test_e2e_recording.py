@@ -582,8 +582,24 @@ RUN = "bun run test:e2e"
         (f"{RUN} {FLAGS} &\n  wait $!", False),
         (f"true &&\n    {RUN} {FLAGS}", False),
         (f"command {RUN} {FLAGS}", False),
-        (f"xvfb-run {RUN} {FLAGS}", True),
-        (f"timeout 600 {RUN} {FLAGS}", True),
+        (f"xvfb-run {RUN} {FLAGS}", False),
+        (f"xvfb-run -a {RUN} {FLAGS}", False),
+        (f'xvfb-run -s "-screen 0 1280x720x24" {RUN} {FLAGS}', False),
+        (
+            f"xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24' {RUN} {FLAGS}",
+            False,
+        ),
+        (f"timeout 600 {RUN} {FLAGS}", False),
+        (f"timeout -k 5 600 {RUN} {FLAGS}", False),
+        (f"timeout --signal=KILL 10m {RUN} {FLAGS}", False),
+        (f"timeout 600 xvfb-run -a {RUN} {FLAGS}", False),
+        (f"xvfb-run -a {RUN}", True),
+        (
+            f"xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24' {RUN}",
+            True,
+        ),
+        (f"timeout -k 5 600 {RUN}", True),
+        (f"timeout --signal=KILL 10m {RUN}", True),
         (f"log=`{RUN} {FLAGS}` || exit 1", True),
         (f"sh -eu <<< '{RUN} {FLAGS}'", True),
     ],
@@ -598,7 +614,9 @@ def test_the_trace_check_reads_each_shell_form_of_the_suite_run(
         f"  {run}\n",
     )
     _write(root, "scripts/local-stack.sh", script)
-    assert bool(_trace(root)) is found
+    hits = _trace(root)
+    assert bool(hits) is found
+    assert all("as a direct command or inside `$( )`" in hit for hit in hits)
 
 
 FLUTTER_RUN = "exec flutter test integration_test -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json\n"
