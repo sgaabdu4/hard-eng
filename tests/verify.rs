@@ -768,3 +768,37 @@ fn a_tracked_folder_replaced_by_a_link_runs_no_test_file_below_it() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn a_focused_test_in_any_spelling_is_refused_by_verify_even_with_a_failing_sibling()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        "test.only.if(true)(\"target\", () => {});",
+        "test.only.each<number>([1])(\"target %d\", () => {});",
+        "test[\"only\"](\"target\", () => {});",
+        "const focus = test.only;\nfocus(\"target\", () => {});",
+    ];
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-focused-{number}"))?;
+        fs::write(
+            repo.root.join("packages/shared/src/focus.test.ts"),
+            format!(
+                "import {{ test }} from \"bun:test\";\n{form}\ntest(\"sibling\", () => {{\n  throw new Error(\"boom\");\n}});\n"
+            ),
+        )?;
+        let out = repo.run("verify")?;
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{form}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stderr).contains("js-test"),
+            "{form}: {}",
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}

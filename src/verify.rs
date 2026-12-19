@@ -185,6 +185,7 @@ fn run_tests(
     remove_stale(fs::remove_dir_all(&coverage))?;
     let mut command = work::tool_command(&options.tools.bun.path()?, &loaded.root);
     command
+        .env("CI", "true")
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(flag("--reporter-outfile=", &junit))
         .args(["--coverage", "--coverage-reporter=lcov"])
