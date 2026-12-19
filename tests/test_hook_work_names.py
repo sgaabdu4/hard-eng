@@ -2,7 +2,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from conftest import init
+from conftest import commit, init
 from test_hook_work import (
     case_repository,
     count_table,
@@ -92,6 +92,29 @@ def test_count_diagnostics_group_random_folders_and_pid_files(
     assert paths == [
         "    'gate-times.json.<pid>.tmp': base 1, control 2",
         "    temp '/hard-eng-push-<id>/result.log': base 1, control 2",
+    ]
+
+
+@pytest.mark.parametrize("word", ["entries", "jscpd", "fallow", "mutation", "sample"])
+def test_generated_report_folders_leave_only_the_extra_tracked_open(
+    word: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = case_repository(tmp_path)
+    tracked = case / "hard-eng-reports" / "extra"
+    tracked.parent.mkdir()
+    tracked.write_text("tracked")
+    commit(case, "add a tracked report")
+    body = f"""import tempfile
+    with tempfile.TemporaryDirectory(prefix='hard-eng-{word}-') as folder:
+        report = Path(folder) / 'current.json'
+        report.write_text('{{}}')
+        report.read_text()"""
+    source, base, head = hooks_repository(
+        tmp_path, body + "\n    open('hard-eng-reports/extra').close()", base_body=body
+    )
+    lines = run_command(capsys, source, case, base, head, "--entry", "session")
+    assert [line for line in lines if line.startswith("    ")] == [
+        "    'hard-eng-reports/extra': base 0, head 1, control 0"
     ]
 
 
