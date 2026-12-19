@@ -46,9 +46,6 @@ ASSIGNED = re.compile(
     r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=(\S*)", re.MULTILINE
 )
 LOOP_VARIABLE = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\b")
-READ_TARGETS = re.compile(
-    r"(?<![\w$-])read((?:[ \t]+-[A-Za-z]+)*)((?:[ \t]+[A-Za-z_]\w*)+)"
-)
 VARIABLE_READ = re.compile(r"\$(?:\{[#!]?([A-Za-z_]\w*)|([A-Za-z_]\w*))")
 PREDEFINED_VARIABLES = frozenset(
     {
@@ -345,7 +342,7 @@ def github_secret_names(*parts: object) -> list[str]:
 
 
 def variable_reads(scripts: Iterable[str], set_here: Iterable[str] = ()) -> list[str]:
-    """The variables that these GitLab scripts read and that nothing local sets. Each script runs in its own shell, and a read counts unless an earlier line of the same script set the name (an assignment, a `for` loop or a `read` target) or the name is in `set_here`, a shell name or a predefined GitLab name."""
+    """The variables that these GitLab scripts read and that nothing local sets. Each script runs in its own shell, and a read counts unless an earlier line of the same script set the name or the name is in `set_here`, a shell name or a predefined GitLab name."""
     reads: set[str] = set()
     for script in scripts:
         text = script.replace("$$", "")
@@ -356,11 +353,6 @@ def variable_reads(scripts: Iterable[str], set_here: Iterable[str] = ()) -> list
         ]
         events += [
             (match.start(1), False, match[1]) for match in LOOP_VARIABLE.finditer(text)
-        ]
-        events += [
-            (match.start(2), False, name)
-            for match in READ_TARGETS.finditer(text)
-            for name in match[2].split()
         ]
         events += [
             (match.start(), True, match[1] or match[2])

@@ -536,16 +536,3 @@ def test_a_failure_upload_that_reads_a_secret_is_blocked_by_the_full_check(
     (tmp_path / "repo/.github/workflows/e2e.yml").unlink()
     with pytest.raises(ValueError, match=r"(?s)CI secret upload:.*job e2e"):
         validate_whole_project(root)
-
-
-def test_a_name_that_read_sets_is_not_a_stored_variable() -> None:
-    job = (
-        "e2e:\n  variables:\n    TOOLS: bun@1.3.0\n  script:\n"
-        '    - read -r -a tools <<< "$TOOLS"\n'
-        '    - mise exec "${tools[@]}" -- bun run test:e2e\n'
-        "  artifacts:\n    when: on_failure\n    paths: [test-results]\n"
-    )
-    assert secret_upload_hits(".gitlab-ci.yml", job) == []
-    stored = job.replace('<<< "$TOOLS"', '<<< "$API_KEY"')
-    (hit,) = secret_upload_hits(".gitlab-ci.yml", stored)
-    assert hit.endswith("its scripts read $API_KEY")
