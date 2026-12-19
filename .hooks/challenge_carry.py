@@ -41,6 +41,7 @@ REVIEW_INPUTS = frozenset(
         ".hooks/challenge_host.py",
         ".hooks/challenge_label.py",
         ".hooks/challenge_quiet.py",
+        ".hooks/challenge_tree.py",
         ".hooks/models.py",
         ".gitlab-ci.yml",
         ".husky/pre-push",
