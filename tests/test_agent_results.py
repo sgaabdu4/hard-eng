@@ -196,7 +196,9 @@ def test_claude_isolates_user_settings_except_sign_in(
     evidence = tmp_path / "evidence"
     evidence.mkdir()
 
-    def stream(command: list[str], *_: object) -> list[dict[str, object]]:
+    def stream(
+        command: list[str], *_: object, **kwargs: object
+    ) -> list[dict[str, object]]:
         assert command[command.index("--setting-sources") + 1] == "project,local"
         assert "--strict-mcp-config" in command
         settings = command[command.index("--settings") + 1]
@@ -216,6 +218,28 @@ def test_claude_isolates_user_settings_except_sign_in(
     assert agent.completed
     assert "fixture-only" not in json.dumps((agent.settings, client.isolation))
     assert all("fixture-only" not in path.read_text() for path in evidence.iterdir())
+
+
+def test_claude_diagnostics_keep_the_helper_out_of_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    helper = 'fixture "private"'
+    user.write_text(json.dumps({"apiKeyHelper": helper}))
+    error = f"apiKeyHelper failed: {helper}"
+    event = json.dumps({"type": "result", "is_error": True, "result": error})
+    log = fake_cli(tmp_path / "bin", "claude", event, 1, error)
+    monkeypatch.setenv("PATH", str(log.parent))
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    options = Namespace(model="m", effort="high", timeout=60)
+    agent = agent_clients.claude_run(tmp_path, evidence, options, "prompt", "grader")
+    assert not agent.completed and "apiKeyHelper failed" in agent.message
+    assert "private" not in json.dumps(agent)
+    assert "private" not in log.read_text()
+    assert all("private" not in path.read_text() for path in evidence.iterdir())
 
 
 @pytest.mark.parametrize("contents", [None, "{", '{"apiKeyHelper":"fixture-only"}'])
