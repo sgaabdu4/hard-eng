@@ -169,6 +169,45 @@ def test_an_unreadable_ci_file_gets_a_repair_step(
 
 
 @pytest.mark.parametrize(
+    ("path", "edit", "fixed"),
+    [
+        (
+            "test-results",
+            "change the upload path `test-results` to `web/test-results`",
+            "web/test-results",
+        ),
+        (
+            "${{ env.OUT }}",
+            "write the folder `web/test-results` in place of `${{ env.OUT }}`",
+            "web/test-results",
+        ),
+        (
+            "|\n            web/test-results\n            !web/test-results/**",
+            "remove the exclude `web/test-results/**` from the upload path",
+            "web/test-results",
+        ),
+    ],
+)
+def test_an_existing_upload_step_gets_the_exact_path_edit(
+    path: str, edit: str, fixed: str
+) -> None:
+    import local_stack
+
+    name = ".github/workflows/hard-eng.yml"
+    suite = {"web/package.json": PLAYWRIGHT.format(script="vitest run e2e")}
+
+    def hits(upload: str) -> list[str]:
+        texts = {**suite, name: BARE_WORKFLOW + UPLOAD_STEP.format(path=upload)}
+        found = local_stack.recording_findings(list(texts), texts)
+        return [hit for hit in found if " job local-stack " in hit]
+
+    (hit,) = hits(path)
+    assert f"; {edit}" in hit
+    assert local_stack.WRITE_RUN not in hit
+    assert hits(fixed) == []
+
+
+@pytest.mark.parametrize(
     ("condition", "passes"),
     [
         ("failure()", True),
