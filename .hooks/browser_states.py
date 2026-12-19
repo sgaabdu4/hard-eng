@@ -443,7 +443,7 @@ def capture_stepped_page(
             )
         if args.state:
             refuse_sign_in_page(root, args, str(landed), width)
-            check_restored(step_tool, args.state, str(landed))
+            check_restored(args.state, str(landed))
         if busy:
             from ui_shell import wait_for_app
 

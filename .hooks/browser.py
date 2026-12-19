@@ -573,25 +573,15 @@ def measure_page(
 
 
 def check_session_image(tool: str, root: Path, session: str) -> None:
-    from browser_notes import saved_state_note
+    from browser_notes import PLACEHOLDER, restore_marker
 
-    note = saved_state_note(output_folder(root), session)
-    if not note.is_file():
-        return
-    from browser_indexed_db import PLACEHOLDER, _retry, check_restored
-    from ui_load_frames import settled_after_moves, tool_steps
-
-    state = note.read_text()
-    step, _, _ = tool_steps(tool, root, session)
-    _, _, landed, _ = settled_after_moves(step)
-    if urlsplit(landed).path.startswith(PLACEHOLDER):
-        raise ValueError(
-            "The session is on the restore page. Please open the real page first."
-        )
-    if not check_restored(step, state, landed):
-        raise ValueError(
-            f"the session's saved IndexedDB is unavailable. {_retry(state)}"
-        )
+    folder = output_folder(root)
+    if restore_marker(folder, session).is_file():
+        landed = require(run_tool(tool, folder, session, "get", "url"))
+        if urlsplit(landed.strip()).path.startswith(PLACEHOLDER):
+            raise ValueError(
+                "The session is on the restore page. Please open the real page first."
+            )
 
 
 def shoot_page(
@@ -737,7 +727,7 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    restored = check_restored(step, args.state, landed)
+    restored = args.state and check_restored(args.state, landed)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     opening = "" if args.reused and not restored else "plain-batch"

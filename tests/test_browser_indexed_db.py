@@ -417,15 +417,12 @@ def test_capture_checks_related_hosts(
     }
     state.write_text(json.dumps(data[kind]))
 
-    def counts(*arguments: str, text: str | None = None) -> str:
-        return json.dumps(json.dumps([["db", "store"]]))
-
     url = f"https://{host}/app"
     if related:
-        assert check_restored(counts, str(state), url) == (kind == "copy")
+        assert check_restored(str(state), url) == (kind == "copy")
     else:
         with pytest.raises(ValueError, match="same host"):
-            check_restored(counts, str(state), url)
+            check_restored(str(state), url)
 
 
 @pytest.mark.parametrize("interrupt", [True, False])
