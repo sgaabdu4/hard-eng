@@ -25,6 +25,11 @@ def run_after(branch: Path, tmp_path: Path, name: str, output: str = CLEAN) -> s
     """One more commit on the branch, then a plain review of it; the prompt that the reviewer got."""
     (branch / f"{name}.py").write_text(f"{name} = 1\n")
     commit(branch, name)
+    return review_now(branch, tmp_path, output)
+
+
+def review_now(branch: Path, tmp_path: Path, output: str = CLEAN) -> str:
+    """Review HEAD with a stand-in reviewer that prints `output`; the prompt it got."""
     log = fake_cli(tmp_path / "bin", "codex", output)
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, None, None) == 0
