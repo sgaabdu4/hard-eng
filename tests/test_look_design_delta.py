@@ -453,3 +453,19 @@ def test_measured_items_count_in_a_delta_read(tmp_path: Path, project: Path) -> 
     assert record["outcome"] == "findings"
     assert clipped in fail_line(record, "Widths")
     assert not_counted(record) == []
+
+
+def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    counted = item(1, "status chip", ADDED)
+    record, _ = next_round(tmp_path, project, images, {"Alignment": counted})
+    assert record["outcome"] == "findings"
+    edit(project, "DESIGN.md", f"{ADDED}\n", "")
+    log = tmp_path / "claude.log"
+    log.unlink()
+    record = run_look(project, "claude", images)
+    assert not log.exists()
+    assert record["outcome"] == "clean"
