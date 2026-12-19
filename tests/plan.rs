@@ -734,7 +734,7 @@ fn jobs_with_path(
     let old = std::env::var_os("PATH").ok_or("no PATH")?;
     let mut parts = vec![first.to_owned()];
     parts.extend(std::env::split_paths(&old));
-    Ok(std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    Ok(ws::program()
         .args(["jobs", "--base", &repo.base])
         .current_dir(&repo.root)
         .env("PATH", std::env::join_paths(parts)?)

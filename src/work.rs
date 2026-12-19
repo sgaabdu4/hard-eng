@@ -301,6 +301,7 @@ pub struct Job {
 }
 
 pub struct Stamp<'a> {
+    pub writer: &'a Writer,
     pub dir: &'a Path,
     pub tree: &'a str,
     pub base: &'a str,
@@ -323,7 +324,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
         kind: Kind::CheckJob {
             job: job.name.to_owned(),
         },
-        writer: Writer::DeveloperMachine {},
+        writer: stamp.writer.clone(),
         subject: Subject {
             tree: stamp.tree.to_owned(),
             base: stamp.base.to_owned(),

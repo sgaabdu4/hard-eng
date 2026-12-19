@@ -174,7 +174,7 @@ fn a_color_setting_of_the_caller_does_not_reach_a_tool_report() -> Result<(), Bo
         "packages/shared/src/money.ts",
         "\nexport const   untidy  =  {a:1}\n",
     )?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let out = ws::program()
         .args(["check", "--base", &repo.base, "--records"])
         .arg(&repo.records)
         .current_dir(&repo.root)

@@ -9,11 +9,19 @@ use std::process::{Command, Output};
 pub const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
 const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lockfile` in tests/fixtures/ts-workspace";
 
+pub fn program() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if text.starts_with("GITHUB_") || text.starts_with("RUNNER_") {
+            command.env_remove(&name);
+        }
+    }
+    command
+}
+
 pub fn hard_eng(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .args(args)
-        .current_dir(dir)
-        .output()?)
+    Ok(program().args(args).current_dir(dir).output()?)
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
@@ -126,7 +134,7 @@ impl Repo {
         command: &str,
         env: &[(&str, &str)],
     ) -> Result<Output, Box<dyn Error>> {
-        Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        Ok(program()
             .args([
                 command,
                 "--base",

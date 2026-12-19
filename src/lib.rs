@@ -6,6 +6,7 @@ pub mod decision;
 pub mod git;
 pub mod graph;
 pub mod jobs;
+pub mod origin;
 pub mod project;
 pub mod record;
 pub mod report;

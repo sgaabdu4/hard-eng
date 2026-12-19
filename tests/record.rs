@@ -203,3 +203,22 @@ fn an_attempt_that_is_not_a_whole_number_is_refused() -> Result<(), Box<dyn Erro
     }
     Ok(())
 }
+
+#[test]
+fn a_ci_writer_with_an_empty_workflow_an_empty_run_id_or_attempt_zero_is_refused()
+-> Result<(), Box<dyn Error>> {
+    for (field, bad) in [
+        ("workflow", json!("")),
+        ("run_id", json!("")),
+        ("attempt", json!(0)),
+    ] {
+        let mut value = sample_json()?;
+        value["writer"][field] = bad;
+        let error = read(&value).err().map(|error| error.to_string());
+        assert!(
+            error.is_some_and(|text| text.contains(field)),
+            "{field} accepted or not named"
+        );
+    }
+    Ok(())
+}

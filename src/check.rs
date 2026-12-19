@@ -1,6 +1,8 @@
 use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
+use crate::origin;
+use crate::record::Writer;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::tools;
 use crate::tsc;
@@ -69,6 +71,7 @@ pub struct Tools {
 pub type Options = work::Options<Tools>;
 
 struct Context<'a> {
+    writer: Writer,
     root: PathBuf,
     base: String,
     tree: String,
@@ -91,6 +94,7 @@ struct Exec {
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
+    let writer = origin::current()?;
     let work::Loaded {
         root,
         base,
@@ -112,6 +116,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let dir = options.records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let context = Context {
+        writer,
         root,
         base,
         tree,
@@ -170,6 +175,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
 impl Context<'_> {
     fn stamp(&self) -> Stamp<'_> {
         Stamp {
+            writer: &self.writer,
             dir: &self.dir,
             tree: &self.tree,
             base: &self.base,

@@ -2,6 +2,7 @@ use crate::covered::{self, Source};
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
+use crate::origin;
 use crate::report::{self, Format, Location, Outcome};
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
@@ -80,6 +81,7 @@ pub fn owns(packages: &BTreeSet<String>, package: &str, file: &str) -> bool {
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
+    let writer = origin::current()?;
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
         return Ok(Summary {
@@ -123,6 +125,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         });
     }
     let stamp = Stamp {
+        writer: &writer,
         dir: &dir,
         tree: &tree,
         base: &loaded.base,
