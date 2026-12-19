@@ -339,7 +339,10 @@ def test_unreadable_release_gives_a_retry_step(
     )
     head = save(root, SCREEN)
     take(root, "after", {390: [{"rule": "type-scale", "count": 9}]})
-    with patch("update.shared_sources", side_effect=OSError("offline")):
+    failed = subprocess.CalledProcessError(
+        128, ["git", "checkout", "--quiet", "--detach", new]
+    )
+    with patch("update.shared_sources", side_effect=failed):
         why = old_finder(root, root, lambda: base, head)(read(root, "after")) or ""
     assert first[:12] in why and missing in why
     assert "first commit" not in why and "run the check again" in why
