@@ -383,7 +383,60 @@ def test_cookie_signin_skips_an_unusable_copy(
         plain_step(tmp_path, name, "close")
 
 
-@pytest.mark.parametrize("fragment", ["", "#/home"], ids=["same-url", "hash-route"])
+def test_signin_waits_for_a_form_free_redirect(
+    tmp_path: Path, browser: ModuleType, role: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    get = app.Site.do_GET
+
+    def progress(handler: app.Site) -> None:
+        if handler.path == "/login?working":
+            handler.reply(
+                200,
+                "<p>Signing in</p><script>setTimeout(() => {"
+                'localStorage.setItem("fixture", "signed");'
+                'location.replace("/app.html");}, 1500)</script>',
+            )
+        else:
+            get(handler)
+
+    monkeypatch.setattr(app.Site, "do_GET", progress)
+    app.login_page(tmp_path, app.move_to("/login?working"))
+    app.account_page(tmp_path, "show(true);")
+    assert app.signin(browser, tmp_path) == 0
+    assert "signed" in role.read_text()
+
+
+def test_signin_rejects_the_form_on_the_submit_path(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    get = app.Site.do_GET
+
+    def rejected(handler: app.Site) -> None:
+        if handler.path == "/session":
+            handler.reply(200, "<p>Sign-in failed</p>" + app.LOGIN)
+        else:
+            get(handler)
+
+    def submit(handler: app.Site) -> None:
+        handler.rfile.read(int(handler.headers["Content-Length"]))
+        rejected(handler)
+
+    monkeypatch.setattr(app.Site, "do_POST", submit)
+    monkeypatch.setattr(app.Site, "do_GET", rejected)
+    assert app.signin(browser, tmp_path) == 1
+    assert "the sign-in did not complete" in capsys.readouterr().err
+    assert not role.exists()
+
+
+@pytest.mark.parametrize(
+    ("fragment", "encrypted"),
+    [("", False), ("#/home", False), ("", True)],
+    ids=["same-url", "hash-route", "encrypted"],
+)
 def test_cookie_signin_at_login_address_with_empty_database(
     tmp_path: Path,
     browser: ModuleType,
@@ -391,7 +444,12 @@ def test_cookie_signin_at_login_address_with_empty_database(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     fragment: str,
+    encrypted: bool,
 ) -> None:
+    import os
+
+    if encrypted:
+        monkeypatch.setenv("AGENT_BROWSER_ENCRYPTION_KEY", os.urandom(32).hex())
     get = app.Site.do_GET
 
     def signed(handler: app.Site) -> None:
@@ -412,11 +470,15 @@ def test_cookie_signin_at_login_address_with_empty_database(
         + app.move_to("/login" + fragment),
     )
     assert app.signin(browser, tmp_path) == 0
-    saved = json.loads(role.read_text())
-    assert saved["cookies"] and app.COPY not in saved
     error = capsys.readouterr().err
     assert error.count("skipped") == 1
-    assert "no IndexedDB store held rows after a test load" in error
+    assert "the saved sign-in check cannot tell" in error
+    if encrypted:
+        assert "encrypted" in error and role.with_suffix(".json.enc").is_file()
+    else:
+        saved = json.loads(role.read_text())
+        assert saved["cookies"] and app.COPY not in saved
+        assert "no IndexedDB store held rows after a test load" in error
     assert "worked without" not in error
 
 
