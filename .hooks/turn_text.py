@@ -65,25 +65,24 @@ def with_turn_problems(
     root: Path | None = None,
     session: tuple[str, list[str], str] | None = None,
 ) -> JsonObject:
-    """The Stop response with the problems of the turn added: a block keeps its reason and gets these after it; a pass becomes a block. A reviewer that Hard Eng starts reports to Hard Eng, not to the person. `session` is the session base, the files the session changed and the commit where the session started; when a push moved the base past that commit, the plans of the branch's own commits since then count too."""
+    """The Stop response with the problems of the turn added: a block keeps its reason and gets these after it; a pass becomes a block. A reviewer that Hard Eng starts reports to Hard Eng, not to the person. `session` is the session base, the files the session changed and the commit where the session started; when a push moved the base past that commit, the plans of the branch's own commits since then count too, for the Decision lines only; the skip lines keep the session scope."""
     if os.environ.get(REVIEWER):
         return output
     if root is not None and (step := hand_in_step(root, payload)):
         output = with_problem(output, step)
     message = last_message(payload)
     lowered = message.lower()
+    plans = [n for n in session[1] if n.lower().endswith("plan.md")] if session else []
+    widened: tuple[str, list[str]] | None = None
     if session and session[2] != session[0] and root is not None:
         from turn_rules import own_since
 
         moved = own_since(root, session[0], session[2])
-        session = (session[2], [*session[1], *moved], "")
-    plans = (
-        [name for name in session[1] if name.lower().endswith("plan.md")]
-        if session
-        else []
-    )
+        found = [n for n in moved if n.lower().endswith("plan.md")]
+        widened = (session[2], list(dict.fromkeys([*plans, *found])))
     asked = judged(lowered)
-    if not plans and not asked:
+    read = widened[1] if widened else plans
+    if not read and not asked:
         return output
     from person_words import cited_log, person_in, read_once, refused_in
     from turn_rules import FIX, plan_problems, turn_problems
@@ -94,13 +93,14 @@ def with_turn_problems(
         if asked
         else []
     )
-    if root is not None and session is not None and plans:
+    if root is not None and session is not None and read:
         problems += plan_problems(
             root,
             session[0],
             plans,
             partial(cited_log, payload),
             log,
+            widened,
         )
     if not problems:
         return output

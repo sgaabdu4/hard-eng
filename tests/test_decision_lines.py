@@ -107,11 +107,11 @@ ANY_GREY = f"7 Decision: keep Cancel grey — {GIVEN}"
 def test_a_look_of_a_hash_screen_gets_only_the_decisions_for_that_screen(
     route: str, kept: list[str]
 ) -> None:
+    from decision_lines import for_route
     from look_ends import decision_text
-    from look_records import _for_route
 
     texts = [decision_text(entry) for entry in (HASH_BAR, PATH_BAR, ANY_GREY)]
-    assert _for_route(texts, route, True) == [decision_text(line) for line in kept]
+    assert for_route(texts, route, True) == [decision_text(line) for line in kept]
 
 
 def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
@@ -281,10 +281,25 @@ ASKED_FOOTER = 'Decision: the `/reset` page has no `footer` — asked "may the r
         ("don't", frozenset()),
         ("pending", frozenset()),
         ("TBD", frozenset()),
-        ("now is fine", frozenset({"reset", "footer"})),
-        ("noted, go ahead", frozenset({"reset", "footer"})),
-        ("nevertheless, yes", frozenset({"reset", "footer"})),
-        ("done, drop it", frozenset({"reset", "footer"})),
+        ("Please keep it", frozenset()),
+        ("now is fine", frozenset()),
+        ("noted, go ahead", frozenset()),
+        ("good", frozenset()),
+        ("yesterday was fine", frozenset()),
+        ("yes", frozenset({"reset", "footer"})),
+        ("Yes (Recommended)", frozenset({"reset", "footer"})),
+        ("OK", frozenset({"reset", "footer"})),
+        ("okay, drop it", frozenset()),
+        ("Yes, but keep the footer", frozenset()),
+        ("Yes.", frozenset({"reset", "footer"})),
+        ("ok, go ahead", frozenset({"reset", "footer"})),
+        ("yes please", frozenset({"reset", "footer"})),
+        ("Yes, thanks!", frozenset({"reset", "footer"})),
+        ("go ahead", frozenset({"reset", "footer"})),
+        ("sure", frozenset({"reset", "footer"})),
+        ("approved", frozenset({"reset", "footer"})),
+        ("please do", frozenset({"reset", "footer"})),
+        ("confirmed", frozenset({"reset", "footer"})),
     ],
     ids=[
         "no",
@@ -294,16 +309,36 @@ ASKED_FOOTER = 'Decision: the `/reset` page has no `footer` — asked "may the r
         "dont",
         "pending",
         "tbd",
-        "near-no",
-        "near-not",
-        "near-never",
-        "near-dont",
+        "keep-it",
+        "now-is-fine",
+        "noted",
+        "good",
+        "yesterday",
+        "yes",
+        "yes-recommended",
+        "ok",
+        "okay-with-more-words",
+        "yes-but",
+        "yes-dot",
+        "ok-go-ahead",
+        "yes-please",
+        "yes-thanks",
+        "go-ahead",
+        "sure",
+        "approved",
+        "please-do",
+        "confirmed",
     ],
 )
-def test_a_reply_that_declines_the_asked_question_answers_nothing(
+def test_an_asked_reply_answers_only_when_it_is_a_whole_phrase_of_agreement(
     said: str, names: frozenset[str]
 ) -> None:
     assert owned(f'{ASKED_FOOTER} "{said}" 2026-12-17') == names
+
+
+def test_a_yes_that_keeps_what_the_line_removes_answers_nothing() -> None:
+    line = 'Decision: the page has no `footer` — asked "Can we simplify the page and drop the footer?", the owner said "Yes, but keep the footer" 2026-12-17'
+    assert owned(line) == frozenset()
 
 
 def test_a_pending_word_in_the_quoted_question_does_not_refuse_the_line() -> None:
@@ -321,3 +356,22 @@ def test_a_pending_word_outside_the_quotes_still_refuses_the_line() -> None:
 def test_words_in_backticks_after_the_dash_are_a_reference_not_owner_words() -> None:
     line = "Decision: keep the `footer` — the owner said `keep the footer` 2026-12-17"
     assert owned(line) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("approval", "answers"),
+    [
+        ('set by `"headerStyle": "compact"` in `app.json`, 2026-12-17', []),
+        (
+            'the owner said "keep the `footer` here" 2026-12-17',
+            ["keep the footer here"],
+        ),
+    ],
+    ids=["quotes-inside-backticks", "backticks-inside-quotes"],
+)
+def test_a_backtick_span_is_a_reference_before_any_spoken_quote(
+    approval: str, answers: list[str]
+) -> None:
+    from decision_lines import owner_quotes
+
+    assert owner_quotes(approval) == (answers, [])

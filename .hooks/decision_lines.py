@@ -19,7 +19,8 @@ DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])({ROUTE_PATH}(?:#{ROUTE_PATH})?)"
 
 QUOTED = re.compile(r"`([^`]+)`|\"([^\"]+)\"|“([^”]+)”")
 SPOKEN = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
-DECLINED = re.compile(r"(?:no|not|never|don t)\b")
+AGREEMENT = r"(?:yes|yep|yup|yeah|okay|ok|sure|approved?|agreed|go ahead|go|do it|please do|correct|confirmed)"
+AGREED = re.compile(rf"{AGREEMENT}(?: {AGREEMENT})*(?: (?:please|thanks|thank you))?")
 DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 
@@ -41,11 +42,13 @@ def normal(text: str) -> str:
 
 
 def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
-    """The owner answers and the questions (a quote right after the word `asked`) in double quotes of an approval part, in normal form; text in backticks is a reference, not speech."""
+    """The owner answers and the questions (a quote right after the word `asked`) in double quotes of an approval part, in normal form; text in backticks is a reference, not speech, also when it holds double quotes, and is read first, from left to right."""
     answers: list[str] = []
     questions: list[str] = []
-    for found in SPOKEN.finditer(approval):
-        text = normal(next(part for part in found.groups() if part))
+    for found in QUOTED.finditer(approval):
+        if not (spoken := found[2] or found[3]):
+            continue
+        text = normal(spoken)
         asked = approval[: found.start()].rstrip().lower().endswith("asked")
         (questions if asked else answers).append(text)
     return answers, questions
@@ -58,11 +61,11 @@ def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
 
 
 def answered_names(decision: "Decision") -> frozenset[str]:
-    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, no answer to an asked question starts by declining it, and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
+    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, each answer to an asked question is a whole phrase of agreement (see `AGREED`), with at most `please` or `thanks` after it, and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
     answers, questions = owner_quotes(decision.approval)
     names = quoted_names(decision.choice)
     declined = any(
-        NOT_GIVEN.match(answer) or (questions and DECLINED.match(answer))
+        NOT_GIVEN.match(answer) or (questions and not AGREED.fullmatch(answer))
         for answer in answers
     )
     if declined or not (
@@ -90,9 +93,14 @@ def reused(decisions: list[tuple[str, "Decision"]]) -> set[str]:
 
 
 def exact_route(captured: str, route: str) -> bool:
-    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment."""
+    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment. A hash that starts with `/` is part of the route, as `ui_proof.on_route` reads it, so its view must match too."""
     from ui_proof import ROUTE_PARAM
 
+    if "#/" in captured or "#/" in route:
+        page, _, view = captured.partition("#")
+        route, _, view_route = route.partition("#")
+        view = view if view[:1] == "/" else "/"
+        return exact_route(page, route) and exact_route(view, view_route or "/")
     path = captured.split("?", 1)[0].split("#", 1)[0].rstrip("/") or "/"
     wanted = route.rstrip("/") or "/"
     if wanted == "/":
@@ -102,6 +110,29 @@ def exact_route(captured: str, route: str) -> bool:
         for part in ROUTE_PARAM.split(wanted)
     )
     return re.fullmatch(pattern, path) is not None
+
+
+def for_route(lines: list[str], route: str, unnamed: bool) -> list[str]:
+    """The plan lines for an image taken on `route`: each line that names a route the page is on or below, and, when `unnamed` is true, each line that names no route. An image with no known route keeps every line that names a route, and, when `unnamed` is true, every line that names no route too."""
+    from ui_proof import on_route
+
+    kept = []
+    for line in lines:
+        named = DECISION_ROUTE.findall(line)
+        if (
+            (unnamed and not named)
+            or (named and not route)
+            or any(on_route(route, found) for found in named)
+        ):
+            kept.append(line)
+    return kept
+
+
+def covers(line: str, route: str) -> bool:
+    """Whether a Decision line applies to an image taken on `route`, read as the image key reads it (see `for_route`): a line that names no route applies to every image; a line that names a route applies on that route or a page below it, and not to an image whose route is not known."""
+    if not route:
+        return not for_route([line], "", False)
+    return bool(for_route([line], route, True))
 
 
 def has_real_day(words: str) -> bool:
@@ -166,9 +197,11 @@ def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
                 "session that the line cites as `(session <id>)`. Words from an "
                 "issue, an email, a card or a document do not count on their own.\n"
                 "- The asked form counts after a question dialog, or after one "
-                "question in chat that the person answered with a short word such as yes. "
-                "Give the whole question and the answer: `Decision: keep the grey "
-                'button — asked "keep the grey button?", the owner said "yes" '
+                "question in chat that the person answered with a short word of agreement "
+                "such as yes, ok or approved and no other words; any other reply leaves "
+                "the choice open. "
+                'Give the whole question and the answer: `Decision: keep the "grey '
+                'button" — asked "keep the grey button?", the owner said "yes" '
                 "2026-12-01`.\n"
                 "- The date is the day of the approval.\n"
                 "- Words that say the approval is still to come do not count.\n"

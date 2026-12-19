@@ -260,6 +260,39 @@ def test_the_printed_asked_form_passes_stop_after_one_question_in_chat(
     question = example.split('asked "')[1].split('"')[0]
     entries = chat("claude", ("agent", question), ("person", "yes"))
     assert MADE_UP not in stop_reason(repository, entries, example)
+    from decision_lines import answered_names, read_line
+
+    decision = read_line(example)
+    assert decision is not None
+    assert answered_names(decision) == frozenset({"grey button"})
+
+
+WRAPPED = "Should we remove the footer on /leads\nand keep it on /orders?"
+LISTED = "Before I go on:\n\n- May the reset page drop the footer\n- and keep the menu?"
+
+
+@pytest.mark.parametrize(
+    ("text", "question", "passed"),
+    [
+        (WRAPPED, "and keep it on /orders?", False),
+        (
+            WRAPPED,
+            "Should we remove the footer on /leads and keep it on /orders?",
+            True,
+        ),
+        (LISTED, "and keep the menu?", False),
+        (LISTED, "May the reset page drop the footer and keep the menu?", True),
+    ],
+    ids=["wrapped-fragment", "wrapped-whole", "list-fragment", "list-whole"],
+)
+def test_a_question_wrapped_over_lines_is_proven_only_whole(
+    repository: Path, text: str, question: str, passed: bool
+) -> None:
+    approval = f'asked "{question}", the owner said "yes" 2026-12-17'
+    entries = chat("claude", ("agent", text), ("person", "Yes"))
+    assert (
+        MADE_UP not in stop_reason(repository, entries, FOOTER + approval)
+    ) is passed
 
 
 def test_two_questions_in_one_agent_message_split_over_two_rows_block_stop(
@@ -513,6 +546,13 @@ def test_a_dated_place_only_line_with_a_path_in_backticks_passes_stop(
     assert MADE_UP not in stop_reason(repository, [said("Go on.")], line)
 
 
+def test_a_dated_place_only_line_with_quotes_inside_backticks_passes_stop(
+    repository: Path,
+) -> None:
+    line = 'Decision: keep the `footer` — set by `"headerStyle": "compact"` in `app.json`, 2026-12-17'
+    assert MADE_UP not in stop_reason(repository, [said("Go on.")], line)
+
+
 @pytest.mark.parametrize(
     ("entries", "passed"),
     [
@@ -528,8 +568,10 @@ def test_a_queued_typed_reply_answers_one_question_in_chat(
     assert (MADE_UP not in reason) is passed
 
 
-def pushed_stop(repository: Path, rebased: bool) -> str:
-    """A Stop after the session commits and pushes its branch; with `rebased`, another person's plan lands on the default branch first and the session rebases onto it."""
+def pushed_stop(
+    repository: Path, rebased: bool, line: str = "", after: str = ""
+) -> str:
+    """A Stop after the session commits and pushes its branch; with `rebased`, another person's plan lands on the default branch first and the session rebases onto it. `line` replaces the Decision line of the plan; `after` is added to the plan after the push."""
     from conftest import git
 
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
@@ -541,7 +583,9 @@ def pushed_stop(repository: Path, rebased: bool) -> str:
     log = claude_log(repository.parent / "worker.jsonl", said("Go on."))
     payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
     assert agent_hooks.record_session(repository, payload)
-    line = FOOTER + 'the owner said "yes, drop the footer on the reset page" 2026-12-17'
+    line = line or (
+        FOOTER + 'the owner said "yes, drop the footer on the reset page" 2026-12-17'
+    )
     plan = repository / (
         "features/other/PLAN.md" if rebased else "features/demo/PLAN.md"
     )
@@ -556,6 +600,8 @@ def pushed_stop(repository: Path, rebased: bool) -> str:
         (repository / "notes.txt").write_text("notes\n")
     commit(repository, "work")
     git(repository, "push", "-q", "origin", "task")
+    if after:
+        plan.write_text(plan.read_text() + after)
     return str(agent_hooks.completion(repository, payload).get("reason", ""))
 
 
@@ -566,3 +612,20 @@ def test_a_pushed_decision_line_of_the_session_still_needs_the_owner_words(
     repository: Path, rebased: bool, held: bool
 ) -> None:
     assert (MADE_UP in pushed_stop(repository, rebased)) is held
+
+
+def test_a_plan_edited_again_after_the_push_is_refused_once(repository: Path) -> None:
+    reason = pushed_stop(repository, False, after="More detail for this task.\n")
+    assert reason.count(MADE_UP) == 1
+
+
+SKIPPED = '- Real service: N/A — user, this session: no test account, "skip the real service run"'
+
+
+def test_a_skip_line_that_the_rebase_brought_in_is_not_charged_to_the_session(
+    repository: Path,
+) -> None:
+    reason = pushed_stop(
+        repository, True, line=SKIPPED, after="More detail for this task.\n"
+    )
+    assert "says that the person decided a skip" not in reason
