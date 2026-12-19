@@ -298,6 +298,32 @@ def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
     assert actual == baseline
 
 
+@pytest.mark.parametrize("rename", [move, rename_keeping_record])
+def test_a_copy_of_the_previous_version_does_not_revive_a_closed_fail(
+    tmp_path: Path, project: Path, rename: Callable[[Path, Path, str], Path]
+) -> None:
+    image = closed_read(tmp_path, project)
+    design(project, KEPT, OLD, "Cards use borders.")
+    image = rename(image, project, "s.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [image], ["--all"])["outcome"] == "clean"
+
+    design(project, KEPT, NEW, "Cards use borders.")
+    image.write_bytes(image.read_bytes() + b"v3")
+    capture(image, project)
+    assert run_look(project, "codex", [image], ["--all"])["outcome"] == "clean"
+
+    design(project, KEPT, NEW, "Cards use two borders.")
+    copy = image.with_name("t.png")
+    copy.write_bytes(image.read_bytes())
+    image.write_bytes(image.read_bytes() + b"v4")
+    capture(image, project)
+    capture(copy, project)
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
+    record = run_look(project, "codex", [image, copy], ["--all"])
+    assert (record["outcome"], rechecks(log)) == ("clean", [])
+
+
 def test_a_kept_name_has_no_alias() -> None:
     captures: list[dict[str, object]] = [
         {"image": name, "sha256": "digest", "route": ROUTE}
