@@ -104,40 +104,44 @@ TEMPLATE_SETTINGS = [
     'template-arb-file: "source/app_en.arb"',
     '"template-arb-file": "source/app_en.arb"',
 ]
+TEMPLATE = "app/lib/l10n/source/app_en.arb"
+
+
+def _template_tools(
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    fix: dict[str, str | None],
+) -> tuple[Path, str]:
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/l10n.yaml": f"{L10N_YAML}{setting}\n", TEMPLATE: '{"hi": "Hi"}\n'},
+        fix=fix,
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    return tree, _log_text(log)
 
 
 @pytest.mark.parametrize("setting", TEMPLATE_SETTINGS)
 def test_a_changed_template_arb_file_in_a_subfolder_makes_gen_l10n_run(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
-    template = "app/lib/l10n/source/app_en.arb"
-    tree, _, log = _project(
-        repository,
-        tmp_path,
-        monkeypatch,
-        differ=False,
-        files={"app/l10n.yaml": f"{L10N_YAML}{setting}\n", template: '{"hi": "Hi"}\n'},
-        fix={template: '{"hi": "Hello"}\n'},
-    )
-    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert "flutter gen-l10n" in _log_text(log)
+    fix: dict[str, str | None] = {TEMPLATE: '{"hi": "Hello"}\n'}
+    _, tools = _template_tools(repository, tmp_path, monkeypatch, setting, fix)
+    assert "flutter gen-l10n" in tools
 
 
 @pytest.mark.parametrize("setting", TEMPLATE_SETTINGS)
 def test_an_asset_only_fix_with_a_template_in_a_subfolder_starts_no_gen_l10n(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
-    template = "app/lib/l10n/source/app_en.arb"
-    tree, _, log = _project(
-        repository,
-        tmp_path,
-        monkeypatch,
-        differ=False,
-        files={"app/l10n.yaml": f"{L10N_YAML}{setting}\n", template: '{"hi": "Hi"}\n'},
-        fix={"app/assets/logo.txt": "2\n"},
-    )
-    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert "flutter gen-l10n" not in _log_text(log)
+    fix: dict[str, str | None] = {"app/assets/logo.txt": "2\n"}
+    tree, tools = _template_tools(repository, tmp_path, monkeypatch, setting, fix)
+    assert "flutter gen-l10n" not in tools
     assert all((tree / rel).is_file() for rel in L10N)
 
 
