@@ -148,3 +148,93 @@ def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
     assert outcome == expected
     assert bool(moved) == dropped
     assert bool(fails) == (not dropped)
+
+
+def test_a_new_name_with_changed_bytes_is_an_open_read(
+    tmp_path: Path, project: Path
+) -> None:
+    image = first_read(tmp_path, project)
+    design(project, KEPT, NEW)
+    image.write_bytes(image.read_bytes() + b"changed")
+    renamed = move(image, project, "s-390.png")
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [renamed])
+    assert record["outcome"] == "findings"
+    assert "not_counted" not in record
+
+
+def test_equal_bytes_on_two_known_routes_are_not_the_same_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    image = first_read(tmp_path, project)
+    design(project, KEPT, NEW)
+    renamed = move(image, project, "s-390.png", "/other")
+    install_agent(tmp_path, "claude", 1, new_item())
+    assert run_look(project, "codex", [renamed])["outcome"] == "findings"
+
+
+def test_equal_bytes_with_no_known_route_are_not_the_same_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    image = make_images(project, 1)[0]
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    design(project, KEPT, NEW)
+    renamed = image.rename(image.with_name("after-9.png"))
+    install_agent(tmp_path, "claude", 1, new_item())
+    assert run_look(project, "codex", [renamed])["outcome"] == "findings"
+
+
+def test_two_earlier_pictures_with_equal_bytes_move_no_fail_text(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    first, second = make_images(project, 2)
+    second.write_bytes(first.read_bytes())
+    first, second = (
+        move(first, project, "r-390.png"),
+        move(second, project, "q-390.png"),
+    )
+    install_agent(
+        tmp_path, "claude", 2, answer(2, "image-2.png: the sidebar is cramped")
+    )
+    run_look(project, "codex", [first, second])
+    design(project, KEPT, NEW)
+    renamed = move(first, project, "s-390.png")
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "codex", [renamed])
+    assert "sidebar" not in prompt_text(log)
+
+
+def test_a_name_that_other_bytes_took_again_keeps_the_develop_result(
+    tmp_path: Path, project: Path
+) -> None:
+    image = first_read(tmp_path, project)
+    design(project, KEPT, NEW)
+    kept = image.read_bytes()
+    image.write_bytes(kept + b"other bytes")
+    capture(image, project)
+    moved = image.with_name("s-390.png")
+    moved.write_bytes(kept)
+    capture(moved, project)
+    install_agent(tmp_path, "claude", 1, new_item())
+    assert run_look(project, "codex", [moved])["outcome"] == "findings"
+
+
+def test_an_earlier_read_off_the_branch_does_not_close_a_renamed_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    git(project, "switch", "-qc", "side")
+    image = move(make_images(project, 1)[0], project, "r-390.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    git(project, "switch", "-q", "-")
+    design(project, KEPT, NEW)
+    renamed = move(image, project, "s-390.png")
+    install_agent(tmp_path, "claude", 1, new_item())
+    assert run_look(project, "codex", [renamed])["outcome"] == "findings"
