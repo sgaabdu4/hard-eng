@@ -4,6 +4,7 @@ import re
 import shlex
 import subprocess
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
@@ -48,6 +49,30 @@ def token_in(shown: str) -> str:
     return found[1]
 
 
+def reviewers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    log = fake_cli(tmp_path / ".git/bin", "codex", "VERDICT: clean")
+    for name in ("agy", "claude"):
+        fake_cli(log.parent, name, "VERDICT: clean")
+    monkeypatch.setenv("PATH", str(log.parent), prepend=":")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".git/xdg"))
+    session(monkeypatch, ASKER)
+    return log
+
+
+def run_cli(tmp_path: Path, line: str, expected: int, answer: str = "") -> str:
+    result = subprocess.run(
+        shlex.split(line),
+        cwd=tmp_path,
+        text=True,
+        input=answer,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    assert result.returncode == expected, result.stdout
+    return result.stdout
+
+
 @pytest.mark.parametrize("local", [False, True])
 def test_code_gates_before_review(
     runner: ModuleType,
@@ -89,27 +114,10 @@ def test_code_gates_before_review(
     source = tmp_path / "src.py"
     source.write_text(TWISTY)
     head = commit(tmp_path, "too complex")
-    log = fake_cli(tmp_path / ".git/bin", "codex", "VERDICT: clean")
-    for name in ("agy", "claude"):
-        fake_cli(log.parent, name, "VERDICT: clean")
-    monkeypatch.setenv("PATH", str(log.parent), prepend=":")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".git/xdg"))
-    session(monkeypatch, ASKER)
+    log = reviewers(tmp_path, monkeypatch)
     command = challenge_host.COMMAND + (" --local" if local else "")
 
-    def run(line: str, expected: int, answer: str = "") -> str:
-        result = subprocess.run(
-            shlex.split(line),
-            cwd=tmp_path,
-            text=True,
-            input=answer,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
-        assert result.returncode == expected, result.stdout
-        return result.stdout
-
+    run = partial(run_cli, tmp_path)
     refused = run(command, 1)
     assert "too many branches" in refused and "short name" in refused, refused
     assert "challenge --task" not in refused and not list(log.parent.glob("*.json"))
@@ -136,6 +144,38 @@ def test_code_gates_before_review(
         session(monkeypatch, ASKER)
     assert "clean" in run(command, 0)
     assert calls.read_text() == "xxx"
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_code_gates_use_the_explicit_base_without_a_default_branch(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+    local: bool,
+) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    files = {".agents/models.json": (SOURCE / ".agents/models.json").read_text()}
+    project = Pushed(
+        runner, tmp_path, shipping_policy, [gate("lint", "pass", role="lint")], files
+    )
+    (tmp_path / "src.py").write_text(
+        "# Explain the value.\n# Repeat the explanation.\nvalue = 1\n"
+    )
+    head = commit(tmp_path, "add commentary")
+    root = tmp_path / ".git/clone"
+    git(tmp_path, "clone", "-q", "--single-branch", str(tmp_path), str(root))
+    assert challenge_host.default_branch_point(root) is None
+    log = reviewers(root, monkeypatch)
+    command = challenge_host.COMMAND + " --base HEAD~1" + (" --local" if local else "")
+    refused = run_cli(root, command, 1)
+    finding = "src.py:1 holds a 2-line comment block"
+    assert finding in refused, refused
+    assert "challenge --task" not in refused and not list(log.parent.glob("*.json"))
+    assert not list(challenge.store(root, head).parent.glob(f"{head}.*"))
+    [rerun] = re.findall(r"^Rerun: (.+)$", refused, re.MULTILINE)
+    assert f"--base {project.base}" in rerun
+    assert finding in run_cli(root, rerun, 1)
 
 
 def asked(
