@@ -372,3 +372,25 @@ def test_screenshot_without_a_state_note_loads_no_restore_modules(
             tmp_path, ["--session", session(), "screenshot", "shot.png"]
         )
     assert modules.isdisjoint(sys.modules)
+
+
+def test_restore_detects_a_lost_write_before_open(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    app.signed_account(tmp_path, browser)
+    script = tmp_path / "drop.js"
+    script.write_text("IDBObjectStore.prototype.add = () => {};")
+    start = ("--state", str(role), "set", "viewport", "390", "900")
+    name = session()
+    try:
+        with pytest.raises(AssertionError, match='database "account", store "people"'):
+            plain_step(tmp_path, name, "--init-script", str(script), *start)
+    finally:
+        plain_step(tmp_path, name, "close")
+    name = session()
+    try:
+        plain_step(tmp_path, name, *start)
+        plain_step(tmp_path, name, "open", site + "/app.html")
+        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+    finally:
+        plain_step(tmp_path, name, "close")
