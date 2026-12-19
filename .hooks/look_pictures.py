@@ -237,7 +237,7 @@ def design_deltas(
     design: str,
     every: bool = False,
 ) -> tuple[dict[str, "Delta"], dict[str, str]]:
-    """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change; every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. With `every` (`look --all`) each picture gets a full read."""
+    """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. With `every` (`look --all`) each picture gets a full read."""
     from look_records import unambiguous_keys
 
     wanted = unambiguous_keys(digests, keys)
@@ -253,6 +253,7 @@ def design_deltas(
         return {}, wanted
     known = Pictures.read(root)
     since: dict[tuple[str, str], list[tuple[int, str, dict[str, object]]]] = {}
+    record_of = {digest: record for digest, (record, _) in reads.items()}
     for index, (image, digest) in enumerate(zip(images, digests, strict=True)):
         record, item = reads.get(digest, ({}, {}))
         old = str(record.get("design_doc") or "")
@@ -268,11 +269,24 @@ def design_deltas(
                 continue
             if delta.lines:
                 deltas[digest] = delta
-            else:
+            elif not _old_items(record_of[digest], item):
                 wanted[digest] = str(item["inputs"])
     if deltas:
         print(DELTA_NOTICE.format(count=len(deltas)))
     return deltas, wanted
+
+
+def _old_items(record: dict[str, object], item: dict[str, object]) -> bool:
+    """Whether the record lists an old measured item on the frame of this entry (see `look_ends.OLD_MEASURED`); any design change makes such an item count again, so its picture needs a read."""
+    from look_answer import part_item
+    from look_ends import OLD_MEASURED
+
+    return any(
+        entry.get("reason") == OLD_MEASURED
+        and (found := part_item(str(entry.get("item")))[1]) is not None
+        and str(item.get("name")) in found.frame.replace(",", " ").split()
+        for entry in cast(list[dict[str, object]], record.get("not_counted", []))
+    )
 
 
 def keys_under(
