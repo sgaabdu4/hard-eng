@@ -267,6 +267,8 @@ def test_a_dart_test_command_that_cannot_launch_could_not_start(
         tree, pre_fix = _only_l10n_copied(
             repository, tmp_path, monkeypatch, l10n=case == "l10n-copies"
         )
+    for rel in L10N if case == "no-copies" else ():
+        (repository / rel).unlink()
     git(repository, "worktree", "remove", "--force", str(tree))
     missing = tmp_path / "sdk/bin/flutter"
 
