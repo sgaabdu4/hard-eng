@@ -10,6 +10,40 @@ from test_browser import plain_step, session
 role = app.role
 
 
+def fallback_login(
+    root: Path,
+    browser: ModuleType,
+    site: str,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app.signed_account(root, browser)
+    app.account_page(root, 'location.replace("/login");')
+    saved = json.loads(role.read_text())
+    copy = saved.pop(app.COPY)
+    copy["databases"][0]["version"] = -1
+    url = site + "/app.html"
+    for broken in (False, True):
+        if broken:
+            saved[app.COPY] = copy
+        role.write_text(json.dumps(saved))
+        assert app.capture(browser, root, url, "redirect", "--state", str(role)) == 1
+        assert not app.kept(root, "redirect")
+        error = capsys.readouterr().err
+        assert ("could not restore" in error) == broken
+        assert (
+            f"the page went to the admin sign-in page {site}/login at width 390"
+            in error
+        )
+        assert "hard-eng.py browser signin admin --session" in error
+        name = session()
+        try:
+            plain_step(root, name, "--state", str(role), "open", url)
+            assert plain_step(root, name, "get", "url").strip() == site + "/login"
+        finally:
+            plain_step(root, name, "close")
+
+
 @pytest.mark.parametrize(
     ("case", "cause"),
     [
@@ -29,10 +63,12 @@ role = app.role
         ("6-host", "app.front.test"),
         ("7-cookie", ""),
         ("8-encrypted", "JSON"),
+        ("9-login", "sign-in page"),
     ],
 )
 def test_optional_copy_keeps_the_native_step(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     case: str,
@@ -42,6 +78,15 @@ def test_optional_copy_keeps_the_native_step(
     from browser_indexed_db import IndexedDB, check_restored, prepare_plain_state
     from ui_load_frames import set_viewport
 
+    if case == "9-login":
+        fallback_login(
+            tmp_path,
+            request.getfixturevalue("browser"),
+            request.getfixturevalue("site"),
+            request.getfixturevalue("role"),
+            capsys,
+        )
+        return
     state = tmp_path / "admin.json"
     origin = "https://app.front.test"
     url = origin + "/account"
