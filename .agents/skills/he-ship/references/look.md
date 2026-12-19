@@ -12,4 +12,4 @@ An item is old when all of these hold:
 
 This also holds for a measured item whose verdict code wrote (`— code:`), and for a measured Fail of an earlier read. Browser findings follow the rule in checks.md.
 
-Every other measured item counts in every read. You may change the page or either design file. Then fix each item that counts again.
+Every other measured item counts in every read. You may change the page or either design file. Then fix each item that now counts.
