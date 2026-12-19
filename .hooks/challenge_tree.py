@@ -316,8 +316,9 @@ def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] |
     if listed.returncode != 0:
         return None
     beside: dict[str, list[int]] = {}
-    added, removed = changed_lines(listed.stdout, beside)
-    names = {*added, *removed, *beside}
+    names: set[str] = set()
+    added, removed = changed_lines(listed.stdout, beside, names)
+    names |= {*added, *removed, *beside}
     return {
         name: (
             [number for number, _ in added.get(name, [])],
