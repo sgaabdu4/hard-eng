@@ -107,6 +107,10 @@ fn a_workflow_ref_that_is_not_a_workflow_file_is_refused_by_name() -> Result<(),
         "owner/name/.github/workflows/@refs/heads/main",
         "owner/name/.github/workflows/../x.yml@refs/heads/main",
         "owner/.github/workflows/ci.yml@refs/heads/main",
+        "owner/name/.github/workflows/ci.yml@",
+        "owner/name/.github/workflows/ci.yaml@refs/heads/main",
+        "owner/name/.github/workflows/other.yml@refs/heads/main",
+        "owner/name/x/.github/workflows/ci.yml@refs/heads/main",
     ] {
         refused_naming("GITHUB_WORKFLOW_REF", Some(value))?;
     }
@@ -115,7 +119,15 @@ fn a_workflow_ref_that_is_not_a_workflow_file_is_refused_by_name() -> Result<(),
 
 #[test]
 fn a_run_id_that_is_missing_empty_or_not_digits_is_refused_by_name() -> Result<(), Box<dyn Error>> {
-    for value in [None, Some(""), Some("12a"), Some("-1"), Some(" 7")] {
+    for value in [
+        None,
+        Some(""),
+        Some("12a"),
+        Some("-1"),
+        Some(" 7"),
+        Some("007"),
+        Some("+7"),
+    ] {
         refused_naming("GITHUB_RUN_ID", value)?;
     }
     Ok(())

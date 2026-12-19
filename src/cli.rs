@@ -1,9 +1,10 @@
 use crate::check;
 use crate::decide;
 use crate::decision::Decision;
-use crate::host::{self, Host};
+use crate::host::{self, Host, is_repo_name};
 use crate::jobs;
 use crate::project::Project;
+use crate::record::decimal;
 use crate::tools::{self, Https};
 use crate::verify;
 use crate::work;
@@ -223,44 +224,44 @@ fn prepare_job<T>(
     })
 }
 
-fn parse_decide(words: &[&str]) -> Option<decide::Config> {
+fn parse_decide(words: &[&str]) -> Result<decide::Config, String> {
     let mut repo = None;
     let mut pull = None;
     let mut root = None;
     let mut wait = None;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
-        let value = *rest.next()?;
-        let taken = match *flag {
-            "--repo" => repo.replace(value.to_owned()).is_some(),
-            "--pr" => pull.replace(value.to_owned()).is_some(),
-            "--root" => root.replace(value.to_owned()).is_some(),
-            "--wait" => wait.replace(value.to_owned()).is_some(),
-            _ => return None,
+        let value = *rest.next().ok_or_else(|| format!("{flag} has no value"))?;
+        let slot = match *flag {
+            "--repo" => &mut repo,
+            "--pr" => &mut pull,
+            "--root" => &mut root,
+            "--wait" => &mut wait,
+            other => return Err(format!("{other} is not a flag of decide")),
         };
-        if taken {
-            return None;
+        if slot.replace(value).is_some() {
+            return Err(format!("{flag} is given twice"));
         }
     }
-    let repo = repo.filter(|name| is_repo_name(name))?;
-    Some(decide::Config {
-        repo,
-        pull: pull?.parse().ok().filter(|number| *number > 0)?,
-        root: PathBuf::from(root.unwrap_or_else(|| ".".into())),
-        wait: Duration::from_secs(wait.map_or(Some(0), |text| text.parse().ok())?),
+    let number = |flag: &str, text: &str| {
+        decimal(text).ok_or_else(|| {
+            format!("{flag} is {text:?}, and only a whole number in plain decimal spelling is understood (no sign, no leading zero)")
+        })
+    };
+    let repo = repo
+        .filter(|name| is_repo_name(name))
+        .ok_or("--repo must be <owner>/<name>")?;
+    let pull = number("--pr", pull.ok_or("--pr is required")?)?;
+    if pull == 0 {
+        return Err("--pr must be 1 or more".into());
+    }
+    Ok(decide::Config {
+        repo: repo.to_owned(),
+        pull,
+        root: PathBuf::from(root.unwrap_or(".")),
+        wait: Duration::from_secs(wait.map_or(Ok(0), |text| number("--wait", text))?),
         step: Duration::from_secs(10),
     })
-}
-
-fn is_repo_name(name: &str) -> bool {
-    let part = |text: &str| {
-        !text.is_empty()
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-    };
-    name.split_once('/')
-        .is_some_and(|(owner, repo)| part(owner) && part(repo))
 }
 
 fn connect() -> Result<Host, String> {
@@ -276,9 +277,12 @@ fn connect() -> Result<Host, String> {
 }
 
 fn run_decide(words: &[&str]) -> ExitCode {
-    let Some(config) = parse_decide(words) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    let config = match parse_decide(words) {
+        Ok(config) => config,
+        Err(problem) => {
+            eprintln!("hard-eng: {problem}\n{USAGE}");
+            return ExitCode::from(2);
+        }
     };
     let outcome =
         connect().and_then(|host| decide::run(&config, &host).map_err(|error| error.to_string()));

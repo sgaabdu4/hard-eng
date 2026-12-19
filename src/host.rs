@@ -19,6 +19,17 @@ impl fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
+pub fn is_repo_name(name: &str) -> bool {
+    let part = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    name.split_once('/')
+        .is_some_and(|(owner, repo)| part(owner) && part(repo))
+}
+
 pub fn api_address(in_actions: bool, from_env: Option<&str>) -> Result<(String, bool), HostError> {
     let Some(given) = from_env.filter(|_| in_actions) else {
         return Ok((REAL_API.to_owned(), false));

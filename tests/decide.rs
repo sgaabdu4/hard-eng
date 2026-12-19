@@ -688,7 +688,48 @@ fn the_old_form_with_a_record_file_path_is_not_a_command_any_more() -> Result<()
         &["decide", "--records", "x", "--base", "y"],
     )?;
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).starts_with("usage: "));
+    assert!(text(&out.stderr).contains("usage: "));
+    Ok(())
+}
+
+#[test]
+fn a_number_that_is_not_in_plain_decimal_spelling_is_refused_by_the_name_of_its_flag()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-numbers")?;
+    for (flag, value) in [
+        ("--pr", "+7"),
+        ("--pr", "007"),
+        ("--pr", "0"),
+        ("--pr", "7x"),
+        ("--pr", "-7"),
+        ("--wait", "+00"),
+        ("--wait", "00"),
+        ("--wait", "1.5"),
+    ] {
+        let mut args = vec!["decide", "--repo", REPO, "--pr", "7"];
+        if flag == "--pr" {
+            args[4] = value;
+        } else {
+            args.extend(["--wait", value]);
+        }
+        let out = hard_eng(&case.repo.root, &args)?;
+        assert_eq!(out.status.code(), Some(2), "{flag} {value}");
+        assert!(
+            text(&out.stderr).contains(flag),
+            "{flag} {value}: {}",
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_run_path_with_a_ref_suffix_is_not_the_supported_workflow_path() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-path-suffix")?;
+    let mut world = standard(&case)?;
+    world.runs[0]["path"] = json!(".github/workflows/ci.yml@refs/pull/7/merge");
+    let fake = start(world)?;
+    refused(&ask(&case, &fake, &[])?, "no-run", None);
     Ok(())
 }
 

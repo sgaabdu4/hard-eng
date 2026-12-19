@@ -58,6 +58,15 @@ pub enum Evidence {
     HostRun { url: String },
 }
 
+pub fn decimal(text: &str) -> Option<u64> {
+    let plain =
+        text == "0" || (text.bytes().all(|byte| byte.is_ascii_digit()) && !text.starts_with('0'));
+    if text.is_empty() || !plain {
+        return None;
+    }
+    text.parse().ok()
+}
+
 impl Record {
     pub fn from_json(text: &str) -> Result<Record, serde_json::Error> {
         let record: Record = serde_json::from_str(text)?;

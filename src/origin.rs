@@ -1,4 +1,6 @@
-use crate::record::Writer;
+use crate::host::is_repo_name;
+use crate::jobs::WORKFLOW;
+use crate::record::{Writer, decimal};
 use crate::work::CheckError;
 
 pub fn current() -> Result<Writer, CheckError> {
@@ -36,26 +38,27 @@ fn in_actions(
         refuse(
             "GITHUB_WORKFLOW_REF",
             &format!(
-                "{workflow_ref:?} is not <owner>/<repo>/.github/workflows/<file>@<ref> with a .yml or .yaml file"
+                "{workflow_ref:?} is not <owner>/<name>/{WORKFLOW}@<ref> with a ref that is not empty"
             ),
         )
     })?;
     let run_id = required(get, "GITHUB_RUN_ID")?;
-    if !is_number(&run_id) {
+    if decimal(&run_id).is_none() {
         return Err(refuse(
             "GITHUB_RUN_ID",
-            &format!("{run_id:?} is not a number made of digits"),
+            &format!("{run_id:?} is not a whole number in plain decimal spelling"),
         ));
     }
     let attempt_text = required(get, "GITHUB_RUN_ATTEMPT")?;
-    let attempt = attempt_text
-        .parse::<u32>()
-        .ok()
-        .filter(|number| *number >= 1 && is_number(&attempt_text) && !attempt_text.starts_with('0'))
+    let attempt = decimal(&attempt_text)
+        .and_then(|number| u32::try_from(number).ok())
+        .filter(|number| *number >= 1)
         .ok_or_else(|| {
             refuse(
                 "GITHUB_RUN_ATTEMPT",
-                &format!("{attempt_text:?} is not a number of 1 or more"),
+                &format!(
+                    "{attempt_text:?} is not a whole number of 1 or more in plain decimal spelling"
+                ),
             )
         })?;
     let sha = required(get, "GITHUB_SHA")?;
@@ -89,24 +92,10 @@ fn refuse(name: &str, why: &str) -> CheckError {
     ))
 }
 
-fn is_number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 pub fn workflow_path(workflow_ref: &str) -> Option<String> {
-    let (location, _) = workflow_ref.split_once('@')?;
-    let mut parts = location.splitn(3, '/');
-    let owner = parts.next().filter(|part| !part.is_empty())?;
-    let repo = parts.next().filter(|part| !part.is_empty())?;
-    let path = parts.next()?;
-    let file = path.strip_prefix(".github/workflows/")?;
-    let named = file
-        .strip_suffix(".yml")
-        .or_else(|| file.strip_suffix(".yaml"))
-        .filter(|stem| !stem.is_empty())?;
-    let plain = named
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        && !named.contains("..");
-    (plain && !owner.contains('@') && !repo.contains('@')).then(|| path.to_owned())
+    let (location, reference) = workflow_ref.split_once('@')?;
+    let (repository, path) = location.split_at(location.len().checked_sub(WORKFLOW.len() + 1)?);
+    let path = path.strip_prefix('/')?;
+    (path == WORKFLOW && !reference.is_empty() && is_repo_name(repository))
+        .then(|| WORKFLOW.to_owned())
 }

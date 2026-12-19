@@ -133,19 +133,15 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
         .collect())
 }
 
-fn trusted_path(path: &str) -> &str {
-    path.split_once('@').map_or(path, |(file, _)| file)
-}
-
 fn latest_run(config: &Config, host: &Host, head: &str) -> Result<Option<RunFact>, CheckError> {
     let runs = host.runs(&config.repo, head)?;
     Ok(runs
         .into_iter()
-        .filter(|run| trusted_path(&run.path) == jobs::WORKFLOW && run.event == "pull_request")
+        .filter(|run| run.path == jobs::WORKFLOW && run.event == "pull_request")
         .max_by_key(|run| run.id)
         .map(|run| RunFact {
             id: run.id,
-            path: trusted_path(&run.path).to_owned(),
+            path: run.path,
             head_sha: run.head_sha,
             attempt: run.run_attempt,
             status: run.status,
