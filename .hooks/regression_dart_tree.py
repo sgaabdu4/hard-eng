@@ -422,7 +422,7 @@ def _record(
 
 
 def _uses_builder(root: Path, tree: Path, home: PurePosixPath) -> bool:
-    """The package's own pubspec in the checkout or the tree names build_runner; a python3 without PyYAML or a pubspec it cannot read counts as yes, so no file is copied at once."""
+    """The package's own pubspec in the checkout or the tree names build_runner or puts the package in a pub workspace, whose build another pubspec can drive; a python3 without PyYAML or a pubspec it cannot read counts as yes, so no file is copied at once."""
     try:
         import yaml
     except ImportError:
@@ -431,6 +431,10 @@ def _uses_builder(root: Path, tree: Path, home: PurePosixPath) -> bool:
         try:
             spec = yaml.safe_load(_read(checkout / home / "pubspec.yaml"))
         except yaml.YAMLError:
+            return True
+        if isinstance(spec, dict) and (
+            spec.get("resolution") == "workspace" or "workspace" in spec
+        ):
             return True
         lists = (
             (spec.get(k) for k in ("dependencies", "dev_dependencies"))
