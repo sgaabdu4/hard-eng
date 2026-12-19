@@ -6,7 +6,6 @@ import json
 import os
 import re
 import subprocess
-from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from challenge import (
@@ -54,10 +53,29 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
-HUNK_BODY = re.compile(
-    r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@[^\n]*\n((?:[-+ \\][^\n]*\n?)*)",
-    re.MULTILINE,
+ZERO_DIFF = (
+    "git",
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "diff",
+    "-U0",
+    "--inter-hunk-context=0",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--no-color",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--no-relative",
+    "--submodule=short",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    SUBMODULES,
 )
+type Change = tuple[list[int], list[int], list[int]]
+NO_CHANGE: Change = ([], [], [])
 DELTA_ROUND = "<delta round>"
 WRAPPED_PLACE = re.compile(
     rf"(?:^|(?<=[\s\]]))[(\[]((?=[^\s:]*[A-Za-z]){PLACE_PATH}:\d+)(?!\d)"
@@ -386,77 +404,79 @@ def _delta_round(reviews: list[tuple[str, str, str]]) -> bool:
 def new_lines(
     root: Path, last: str, revision: str, cover: str | None
 ) -> list[str] | None:
-    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes; after a rebase or a merge of the base, only the lines of the branch's own change whose text the change that the review read did not hold, so no line that only the base changed. None when Git cannot give a diff."""
-    if not _start_moved(root, last, cover):
-        found = _changed_lines(root, last, revision)
-        return None if found is None else [place for place, _ in found]
+    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None when Git cannot give a diff."""
+    since = _changed_lines(root, last, revision)
+    if since is None or not _start_moved(root, last, cover):
+        return (
+            None
+            if since is None
+            else [
+                f"{name}:{number}"
+                for name, change in since.items()
+                for number in _places(change)
+            ]
+        )
     record = json.loads(store(root, last).with_suffix(".json").read_text())
     old = record.get("covers")
     before = _changed_lines(root, old, last) if isinstance(old, str) else None
-    after = _changed_lines(root, cover, revision) if cover else None
+    after = _changed_lines(root, cover or "", revision)
     if before is None or after is None:
         return None
-    seen = Counter(key for _, key in before)
     places = []
-    for place, key in after:
-        if seen[key]:
-            seen[key] -= 1
-        else:
-            places.append(place)
+    for name, change in after.items():
+        moved = since.get(name, NO_CHANGE)
+        fresh = set(_places(moved))
+        reviewed = set(_places(before.get(name, NO_CHANGE)))
+        places += (
+            f"{name}:{number}"
+            for number in _places(change)
+            if number in fresh or _reviewed_line(number, moved) not in reviewed
+        )
     return places
 
 
-def _changed_lines(
-    root: Path, start: str, revision: str
-) -> list[tuple[str, tuple[str, str]]] | None:
-    """Each head-side place that the diff from `start` adds or changes, or that sits beside lines it deletes, with its file and text as the key; None when Git cannot give the diff or a changed file has a name that no finding line can cite."""
+def _places(change: Change) -> list[int]:
+    added, _, beside = change
+    return sorted({*added, *beside})
+
+
+def _reviewed_line(number: int, since: Change) -> int:
+    """The line of the reviewed head that the unchanged line `number` of the new head was."""
+    added, removed, _ = since
+    line = number - sum(1 for new in added if new < number)
+    for gone in removed:
+        if gone <= line:
+            line += 1
+    return line
+
+
+def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] | None:
+    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff or a changed file has a name that no finding line can cite."""
+    from comments import changed_lines
+
     listed = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "-U0",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--no-color",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            SUBMODULES,
-            start,
-            revision,
-        ],
+        [*ZERO_DIFF, start, revision],
         cwd=root,
         capture_output=True,
         text=True,
         errors="replace",
         check=False,
     )
-    sections = diff_sections(listed.stdout)[1]
-    if listed.returncode != 0 or not all(
-        re.fullmatch(PLACE_PATH, name) for name, _ in sections
-    ):
+    if listed.returncode != 0:
         return None
-    found: list[tuple[str, tuple[str, str]]] = []
-    for name, body in sections:
-        for hunk in HUNK_BODY.finditer(body):
-            start_line, size = int(hunk[1]), int(hunk[2] or "1")
-            lines = hunk[3].splitlines()
-            if not size:
-                gone = "\n".join(line for line in lines if line.startswith("-"))
-                found += (
-                    (f"{name}:{number}", (name, gone))
-                    for number in (start_line, start_line + 1)
-                    if number > 0
-                )
-                continue
-            added = [line[1:] for line in lines if line.startswith("+")]
-            found += (
-                (f"{name}:{start_line + index}", (name, text))
-                for index, text in enumerate(added)
-            )
-    return found
+    beside: dict[str, list[int]] = {}
+    added, removed = changed_lines(listed.stdout, beside)
+    names = {*added, *removed, *beside}
+    if not all(re.fullmatch(PLACE_PATH, name) for name in names):
+        return None
+    return {
+        name: (
+            [number for number, _ in added.get(name, [])],
+            sorted(number for number, _ in removed.get(name, [])),
+            beside.get(name, []),
+        )
+        for name in names
+    }
 
 
 def closing_files(root: Path, points: list[str], names: set[str]) -> list[str]:

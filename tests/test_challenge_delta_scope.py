@@ -250,7 +250,7 @@ def test_a_repeated_line_added_among_equal_reviewed_lines_is_found_at_its_place(
     assert rebased_fix(branch, old, new) == [f"app.py:{place}"]
 
 
-def test_a_block_moved_with_no_text_change_is_hunted_where_git_shows_it_moved(
+def test_a_block_moved_with_no_text_change_is_hunted_where_it_went_and_beside_where_it_left(
     branch: Path,
 ) -> None:
     found = rebased_fix(
@@ -258,4 +258,4 @@ def test_a_block_moved_with_no_text_change_is_hunted_where_git_shows_it_moved(
         "a = 0\nb = 0\nc = 0\nd = 0\ne = 0\n",
         "a = 0\nd = 0\ne = 0\nb = 0\nc = 0\n",
     )
-    assert found in (["app.py:2", "app.py:3"], ["app.py:4", "app.py:5"])
+    assert found == ["app.py:1", "app.py:2", "app.py:4", "app.py:5"]
