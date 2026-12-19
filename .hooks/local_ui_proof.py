@@ -22,6 +22,7 @@ from ui_proof import (
     Change,
     Described,
     NewFindings,
+    Problems,
     _stem,
     browser_record_files,
     capture_set_problem,
@@ -30,6 +31,8 @@ from ui_proof import (
     matches,
     measured_digest_problem,
     merge_base,
+    problem_text,
+    set_problems,
     ui_evidence,
     visible_files,
 )
@@ -215,10 +218,9 @@ def _local_browser_proof(
                 "(or `browser measure`), never a scratch screenshot script"
             ),
         )
-    clean: dict[str, set[str]] = {}
-    first_problem: str | None = None
-    for stem in stems:
-        problem, hashes = capture_set_problem(
+
+    def judged(stem: str, own_only: bool) -> tuple[Problems, set[str]]:
+        lines, hashes = capture_set_problem(
             root,
             by_image,
             stem,
@@ -227,12 +229,27 @@ def _local_browser_proof(
             allow_dirty=dirty_tree,
             min_mtime_ns=min_mtime_ns,
             new_findings=new_findings,
+            own_only=own_only,
         )
-        if problem is None:
+        return set_problems(stem, lines), hashes
+
+    clean: dict[str, set[str]] = {}
+    problems: Problems = []
+    foreign: list[str] = []
+    for stem in stems:
+        lines, hashes = judged(stem, bool(routes))
+        if hashes:
             clean[stem] = hashes
-        elif first_problem is None:
-            first_problem = problem
-    return (clean, None) if clean else ({}, first_problem)
+        elif lines:
+            problems += lines
+        else:
+            foreign.append(stem)
+    if not clean and not problems:
+        for stem in foreign:
+            problems += judged(stem, False)[0]
+    if clean:
+        return clean, None
+    return {}, problem_text("the capture sets of this route group", problems)
 
 
 def _opened_sets_problem(
