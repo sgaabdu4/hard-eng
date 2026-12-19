@@ -88,6 +88,32 @@ struct Context<'a> {
 struct Exec {
     code: Option<i32>,
     stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+struct Said {
+    first: Option<String>,
+    full: String,
+}
+
+fn said(run: &Exec) -> Said {
+    let own = |bytes: &[u8]| {
+        String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+    };
+    let full = format!("{}{}", own(&run.stdout), own(&run.stderr));
+    let first = full
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains("error TS"))
+        .map(str::to_owned);
+    Said { first, full }
+}
+
+fn with_said(words: &str, said: &Said) -> String {
+    match &said.first {
+        Some(line) => format!("{words}: {line}"),
+        None => words.to_owned(),
+    }
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
@@ -247,6 +273,7 @@ fn run_command(
     Ok(Exec {
         code: output.status.code(),
         stdout: output.stdout,
+        stderr: output.stderr,
     })
 }
 
@@ -460,7 +487,7 @@ fn project_args(context: &Context<'_>, file: &str) -> Vec<OsString> {
     args
 }
 
-fn settings_of(context: &Context<'_>, file: &str) -> Result<Option<String>, CheckError> {
+fn settings_of(context: &Context<'_>, file: &str) -> Result<Result<String, Said>, CheckError> {
     let run = exec(
         context,
         &[
@@ -470,7 +497,11 @@ fn settings_of(context: &Context<'_>, file: &str) -> Result<Option<String>, Chec
         ],
     )?;
     let shown = git::strict_text(&run.stdout, "the compiler's settings report")?.to_owned();
-    Ok((run.code == Some(0)).then_some(shown))
+    Ok(if run.code == Some(0) {
+        Ok(shown)
+    } else {
+        Err(said(&run))
+    })
 }
 
 struct Projects {
@@ -483,19 +514,24 @@ fn package_projects(
     package: &str,
     identity_files: &mut Vec<String>,
     refusals: &mut Vec<Location>,
+    outputs: &mut Vec<String>,
 ) -> Result<Projects, CheckError> {
     let root_file = format!("{package}/tsconfig.json");
     let mut found = Vec::new();
     let before = refusals.len();
-    let Some(shown) = settings_of(context, &root_file)? else {
-        refusals.push(refusal(
-            root_file,
-            "the compiler cannot read the effective settings".into(),
-        ));
-        return Ok(Projects {
-            found,
-            refused: true,
-        });
+    let shown = match settings_of(context, &root_file)? {
+        Ok(shown) => shown,
+        Err(heard) => {
+            refusals.push(refusal(
+                root_file,
+                with_said("the compiler cannot read the effective settings", &heard),
+            ));
+            outputs.push(heard.full);
+            return Ok(Projects {
+                found,
+                refused: true,
+            });
+        }
     };
     let references = tsc::references(&shown);
     if tsc::lists_files(&shown) {
@@ -535,12 +571,16 @@ fn package_projects(
             continue;
         }
         identity_files.push(target.clone());
-        let Some(shown) = settings_of(context, &target)? else {
-            refusals.push(refusal(
-                target,
-                "the compiler cannot read the effective settings".into(),
-            ));
-            continue;
+        let shown = match settings_of(context, &target)? {
+            Ok(shown) => shown,
+            Err(heard) => {
+                refusals.push(refusal(
+                    target,
+                    with_said("the compiler cannot read the effective settings", &heard),
+                ));
+                outputs.push(heard.full);
+                continue;
+            }
         };
         if !tsc::references(&shown).is_empty() {
             refusals.push(refusal(
@@ -597,6 +637,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     let default_strict = tsc::major(&version).is_some_and(|major| major >= 6);
     let mut identity_files = Vec::new();
     let mut refusals: Vec<Location> = Vec::new();
+    let mut outputs: Vec<String> = Vec::new();
     let mut configs = Vec::new();
 
     if packages.is_empty() {
@@ -615,7 +656,13 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             continue;
         }
         identity_files.push(project);
-        let mut projects = package_projects(context, package, &mut identity_files, &mut refusals)?;
+        let mut projects = package_projects(
+            context,
+            package,
+            &mut identity_files,
+            &mut refusals,
+            &mut outputs,
+        )?;
         for (file, shown) in &projects.found {
             let problems = tsc::judge(shown, default_strict);
             projects.refused |= !problems.is_empty();
@@ -625,15 +672,19 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             continue;
         }
         let mut listed = String::new();
+        let mut cannot_list = false;
         for (file, _) in &projects.found {
             let mut args = project_args(context, file);
             args.push(OsString::from("--listFilesOnly"));
             let listing = exec(context, &args)?;
             if listing.code != Some(0) {
+                let heard = said(&listing);
                 refusals.push(refusal(
                     file.clone(),
-                    "the compiler cannot list the compiled files".into(),
+                    with_said("the compiler cannot list the compiled files", &heard),
                 ));
+                outputs.push(heard.full);
+                cannot_list = true;
             }
             listed.push_str(git::strict_text(
                 &listing.stdout,
@@ -641,6 +692,9 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             )?);
             listed.push('\n');
             configs.push(file.clone());
+        }
+        if cannot_list {
+            continue;
         }
         let sources: Vec<String> = git::tree_files(&context.root, package)?
             .into_iter()
@@ -661,6 +715,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         let text: String = refusals
             .iter()
             .map(|place| format!("{} {}\n", place.file, place.rule.as_deref().unwrap_or("")))
+            .chain(outputs.iter().map(|full| format!("\n{full}")))
             .collect();
         fs::write(&evidence, text).map_err(io)?;
         return Ok(Job {

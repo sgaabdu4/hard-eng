@@ -1947,3 +1947,38 @@ fn a_build_info_file_name_without_incremental_or_composite_is_ignored_by_the_com
     );
     refused_only(&repo, "js-types")
 }
+#[test]
+fn a_missing_type_package_is_one_row_for_the_project_with_the_compilers_own_error_line()
+-> Result<(), Box<dyn Error>> {
+    for (form, file, repo) in [
+        (
+            "plain",
+            "packages/app-two/tsconfig.json",
+            plain_types_repo("check-types-missing", PROBED_CLEAN, false)?,
+        ),
+        (
+            "referenced",
+            "packages/app-two/tsconfig.src.json",
+            referenced_types_repo("check-types-ref-missing", PROBED_CLEAN, false)?,
+        ),
+    ] {
+        let errors = types_text(&repo)?;
+        let row = format!("{file} the compiler cannot list the compiled files: error TS2688");
+        assert_eq!(errors.matches(&row).count(), 1, "{form}: {errors}");
+        assert!(
+            errors.contains("Cannot find type definition file for '@fixture-types/probe'"),
+            "{form}: {errors}"
+        );
+        assert!(
+            !errors.contains("not in the compiled set"),
+            "{form}: {errors}"
+        );
+        refused_only(&repo, "js-types")?;
+        let records = repo.records(&["js-types"])?;
+        let Evidence::ToolReport { path } = &records["js-types"].evidence else {
+            return Err("the evidence is not a tool report".into());
+        };
+        assert!(fs::read_to_string(path)?.contains("TS2688"), "{form}");
+    }
+    Ok(())
+}
