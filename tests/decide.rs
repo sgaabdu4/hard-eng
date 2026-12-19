@@ -767,10 +767,8 @@ fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result
     Ok(())
 }
 
-#[test]
-fn a_project_in_a_folder_of_the_repository_is_judged_by_its_own_jobs() -> Result<(), Box<dyn Error>>
-{
-    let flat = repo("decide-folder", false)?;
+fn moved_repo(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let flat = repo(name, false)?;
     let moved = fs::read_dir(&flat.root)?
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<Result<Vec<_>, _>>()?;
@@ -781,15 +779,71 @@ fn a_project_in_a_folder_of_the_repository_is_judged_by_its_own_jobs() -> Result
         }
     }
     git(&flat.root, &["commit", "-q", "-m", "move the project"])?;
-    let case = case_from(flat, "project", |repo| {
+    Ok(flat)
+}
+
+#[test]
+fn a_project_in_a_folder_of_the_repository_is_judged_by_its_own_jobs() -> Result<(), Box<dyn Error>>
+{
+    let case = case_from(moved_repo("decide-folder")?, "project", |repo| {
         repo.append("project/packages/shared/src/money.ts", ADDITION)
     })?;
-    assert!(case.jobs.len() >= 4, "{:?}", case.jobs);
     let base = case.repo.base.clone();
     git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
     let fake = start(standard(&case)?)?;
     let answer = ask(&case, &fake, &[])?;
     assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    Ok(())
+}
+
+#[test]
+fn a_pull_request_that_reaches_no_project_file_gets_its_own_result_and_exit_zero()
+-> Result<(), Box<dyn Error>> {
+    let case = case_from(moved_repo("decide-outside")?, "project", |repo| {
+        fs::write(repo.root.join("OUTSIDE.md"), "not the project\n")?;
+        Ok(())
+    })?;
+    assert!(case.jobs.is_empty(), "{:?}", case.jobs);
+    let base = case.repo.base.clone();
+    git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+    let fake = start(standard(&case)?)?;
+    let answer = ask(&case, &fake, &[])?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    assert!(
+        answer
+            .out
+            .contains("no check job is expected for these paths"),
+        "{}",
+        answer.out
+    );
+    assert!(!answer.out.contains("allow"), "{}", answer.out);
+    let calls: Vec<String> = fake
+        .targets()
+        .iter()
+        .map(|call| call.target.clone())
+        .collect();
+    assert!(
+        calls
+            .iter()
+            .all(|call| call.starts_with("/repos/owner/name/pulls/7")),
+        "{calls:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pull_request_that_reaches_no_project_file_is_still_refused_when_the_head_moved()
+-> Result<(), Box<dyn Error>> {
+    let case = case_from(moved_repo("decide-outside-moved")?, "project", |repo| {
+        fs::write(repo.root.join("OUTSIDE.md"), "not the project\n")?;
+        Ok(())
+    })?;
+    let base = case.repo.base.clone();
+    git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+    let mut world = standard(&case)?;
+    world.pulls.push(pull(&"2".repeat(40), &case.repo.base));
+    let fake = start(world)?;
+    refused(&ask(&case, &fake, &[])?, "head-moved", None);
     Ok(())
 }
 

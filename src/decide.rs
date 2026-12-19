@@ -59,6 +59,27 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     }
     let expected = expected_jobs(config, &head, &base)?;
 
+    if expected.is_empty() {
+        let last = host.pull(&config.repo, config.pull)?;
+        let facts = Facts {
+            repo: &config.repo,
+            workflow: jobs::WORKFLOW,
+            first: &first,
+            last: &last,
+            changed_workflows: &changed_workflows,
+            expected: &expected,
+            head_tree: &head_tree,
+            run: None,
+            jobs: &[],
+            records: &BTreeMap::new(),
+        };
+        return Ok(Outcome {
+            decision: decision::decide(&facts),
+            head,
+            jobs: expected,
+        });
+    }
+
     let started = Instant::now();
     let (run, jobs_found) = loop {
         let found = latest_run(config, host, &head)?;

@@ -295,6 +295,13 @@ fn run_decide(words: &[&str]) -> ExitCode {
                 );
                 ExitCode::SUCCESS
             }
+            Decision::NothingExpected => {
+                println!(
+                    "hard-eng decide: no check job is expected for these paths (pull request {} of {} at {}); this is not a pass of any check",
+                    config.pull, config.repo, outcome.head
+                );
+                ExitCode::SUCCESS
+            }
             Decision::Refuse(refusals) => {
                 for refusal in &refusals {
                     eprintln!("{refusal}");

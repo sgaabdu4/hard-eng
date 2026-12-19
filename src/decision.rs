@@ -38,7 +38,6 @@ pub struct Facts<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reason {
-    NoExpectedJobs,
     NotOpen(String),
     OtherRepository(String),
     Fork(Option<String>),
@@ -72,7 +71,6 @@ pub enum Reason {
 impl Reason {
     pub fn word(&self) -> &'static str {
         match self {
-            Reason::NoExpectedJobs => "no-expected-jobs",
             Reason::NotOpen(_) => "not-open",
             Reason::OtherRepository(_) => "other-repository",
             Reason::Fork(_) => "fork",
@@ -106,7 +104,6 @@ impl Reason {
 
     fn sentence(&self) -> String {
         match self {
-            Reason::NoExpectedJobs => "the program's rules expect no job for this change, so there is nothing to decide on".into(),
             Reason::NotOpen(state) => format!("the pull request is {state}, not open"),
             Reason::OtherRepository(name) => format!("the pull request belongs to {name}, not to the repository asked for"),
             Reason::Fork(None) => "the head repository is gone or hidden; only a pull request inside one repository is supported".into(),
@@ -166,6 +163,7 @@ impl fmt::Display for Refusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Allow,
+    NothingExpected,
     Refuse(Vec<Refusal>),
 }
 
@@ -174,11 +172,11 @@ fn whole(reason: Reason) -> Decision {
 }
 
 pub fn decide(facts: &Facts<'_>) -> Decision {
-    if facts.expected.is_empty() {
-        return whole(Reason::NoExpectedJobs);
-    }
     if let Some(reason) = pull_problem(facts) {
         return whole(reason);
+    }
+    if facts.expected.is_empty() {
+        return Decision::NothingExpected;
     }
     let Some(run) = facts.run else {
         return whole(Reason::NoRun);
