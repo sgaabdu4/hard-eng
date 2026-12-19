@@ -518,25 +518,3 @@ def check_restored(
                 f"The saved sign-in may have ended. {_retry(state)}"
             )
     return True
-
-
-def check_session_image(tool: str, root: Path, session: str) -> None:
-    from browser import output_folder
-    from browser_notes import saved_state_note
-    from ui_load_frames import settled_after_moves, tool_steps
-
-    note = saved_state_note(output_folder(root), session)
-    if not note.is_file():
-        return
-    state = note.read_text()
-    if saved_indexed_db(state) is None:
-        raise ValueError(
-            f"the session's saved IndexedDB is unavailable. {_retry(state)}"
-        )
-    step, _, _ = tool_steps(tool, root, session)
-    _, _, landed, _ = settled_after_moves(step)
-    if urlsplit(landed).path.startswith(PLACEHOLDER):
-        raise ValueError(
-            "The session is on the restore page. Please open the real page first."
-        )
-    check_restored(step, state, landed)

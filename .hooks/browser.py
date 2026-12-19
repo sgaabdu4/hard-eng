@@ -571,6 +571,30 @@ def measure_page(
     return [*others, *axe, *own_clean], measured, bool(page.get("folds"))
 
 
+def check_session_image(tool: str, root: Path, session: str) -> None:
+    from browser_notes import saved_state_note
+
+    note = saved_state_note(output_folder(root), session)
+    if not note.is_file():
+        return
+    from urllib.parse import urlsplit
+
+    from browser_indexed_db import PLACEHOLDER, _retry, check_restored
+    from ui_load_frames import settled_after_moves, tool_steps
+
+    state = note.read_text()
+    step, _, _ = tool_steps(tool, root, session)
+    _, _, landed, _ = settled_after_moves(step)
+    if urlsplit(landed).path.startswith(PLACEHOLDER):
+        raise ValueError(
+            "The session is on the restore page. Please open the real page first."
+        )
+    if not check_restored(step, state, landed):
+        raise ValueError(
+            f"the session's saved IndexedDB is unavailable. {_retry(state)}"
+        )
+
+
 def shoot_page(
     tool: str,
     root: Path,
@@ -586,7 +610,6 @@ def shoot_page(
     opening: str = "",
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
-    from browser_indexed_db import check_session_image
     from browser_notes import measure_start, noted_steps, pointer_held, session_actions
     from ui_measure import write_record
 
@@ -925,8 +948,6 @@ def plain_steps(root: Path, argv: list[str]) -> int:
         steps = prepare_plain_state(state_step, folder, steps, reused)
     parsed = _session_command(steps)
     if parsed and parsed[1][:1] == ["screenshot"]:
-        from browser_indexed_db import check_session_image
-
         check_session_image(tool, root, session)
     record_action(folder, steps, reused=reused)
     record_pointer(folder, steps)
