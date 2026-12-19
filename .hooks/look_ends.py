@@ -35,7 +35,8 @@ DELTA_NOTE = (
     "Report again an earlier point that is still shown, under the same rule and with its "
     "element written exactly as before. Report a new item on them only when one of these "
     "lines makes the image fail, and quote that line in double quotes in the item. Judge "
-    "the `Design system` rule against these lines. Code does not count a new [judgement] "
+    "the `Design system` rule against these lines: Pass when none of them fails an image, "
+    "never N/A. Code does not count a new [judgement] "
     "item on them that quotes none of these lines; an item of a measured kind still counts."
 )
 UNTOUCHED = "picture not touched by this change"

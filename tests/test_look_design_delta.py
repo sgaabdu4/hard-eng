@@ -127,6 +127,7 @@ def test_an_added_design_line_counts_only_an_item_that_quotes_it(
     )
     assert DELTA_NOTE in prompt and ADDED in prompt
     assert FULL not in prompt
+    assert "Pass when none of them fails an image, never N/A" in prompt
     assert record["outcome"] == "findings"
     assert counted in fail_line(record, "Alignment")
     assert dropped not in fail_line(record, "Alignment")
