@@ -466,24 +466,32 @@ def test_dart_generator_output_is_marked_generated_once(
     assert repeated == {}
 
 
-def test_a_template_in_a_subfolder_beside_an_arb_of_its_language_adds_no_output(
-    installer: ModuleType, tmp_path: Path
+@pytest.mark.parametrize(
+    ("direct", "suffixes"),
+    [
+        (("app_en.arb", "app_fr.arb"), ("", "_en", "_fr")),
+        (("app_fr.arb",), ("", "_fr")),
+    ],
+    ids=["beside-its-language", "alone-in-its-language"],
+)
+def test_a_template_in_a_subfolder_adds_no_output_of_its_own(
+    installer: ModuleType,
+    tmp_path: Path,
+    direct: tuple[str, ...],
+    suffixes: tuple[str, ...],
 ) -> None:
     app = tmp_path / "app"
     arbs = app / "lib/l10n"
     (arbs / "source").mkdir(parents=True)
-    for name in ("app_en.arb", "app_fr.arb"):
+    for name in direct:
         (arbs / name).write_text("{}")
-    (app / "l10n.yaml").write_text('"template-arb-file": source/app_en.arb\n')
+    (app / "l10n.yaml").write_text('"template-arb-file": "source/app_en.arb"\n')
     before = installer.localization_outputs(tmp_path, app)
     (arbs / "source/app_en.arb").write_text("{}")
     assert (
         installer.localization_outputs(tmp_path, app)
         == before
-        == [
-            f"app/lib/l10n/app_localizations{suffix}.dart"
-            for suffix in ("", "_en", "_fr")
-        ]
+        == [f"app/lib/l10n/app_localizations{suffix}.dart" for suffix in suffixes]
     )
 
 

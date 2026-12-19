@@ -98,22 +98,47 @@ def test_an_untracked_arb_file_in_the_arb_folder_makes_gen_l10n_run(
     assert "flutter gen-l10n" in _log_text(log)
 
 
-@pytest.mark.parametrize("key", ["template-arb-file", '"template-arb-file"'])
+TEMPLATE_SETTINGS = [
+    "template-arb-file: source/app_en.arb",
+    '"template-arb-file": source/app_en.arb',
+    'template-arb-file: "source/app_en.arb"',
+    '"template-arb-file": "source/app_en.arb"',
+]
+
+
+@pytest.mark.parametrize("setting", TEMPLATE_SETTINGS)
 def test_a_changed_template_arb_file_in_a_subfolder_makes_gen_l10n_run(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
     template = "app/lib/l10n/source/app_en.arb"
-    settings = L10N_YAML + f"{key}: source/app_en.arb\n"
     tree, _, log = _project(
         repository,
         tmp_path,
         monkeypatch,
         differ=False,
-        files={"app/l10n.yaml": settings, template: '{"hi": "Hi"}\n'},
+        files={"app/l10n.yaml": f"{L10N_YAML}{setting}\n", template: '{"hi": "Hi"}\n'},
         fix={template: '{"hi": "Hello"}\n'},
     )
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert "flutter gen-l10n" in _log_text(log)
+
+
+@pytest.mark.parametrize("setting", TEMPLATE_SETTINGS)
+def test_an_asset_only_fix_with_a_template_in_a_subfolder_starts_no_gen_l10n(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    template = "app/lib/l10n/source/app_en.arb"
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/l10n.yaml": f"{L10N_YAML}{setting}\n", template: '{"hi": "Hi"}\n'},
+        fix={"app/assets/logo.txt": "2\n"},
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert "flutter gen-l10n" not in _log_text(log)
+    assert all((tree / rel).is_file() for rel in L10N)
 
 
 def test_a_fix_that_first_enables_gen_l10n_starts_no_gen_l10n_in_the_tree(
