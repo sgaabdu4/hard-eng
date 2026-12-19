@@ -21,6 +21,7 @@ from browser import (
 )
 from browser_indexed_db import (
     COPY_KEY,
+    GAP,
     REQUEST_JS,
     RESTORE_JS,
     TRANSPORT_BYTES,
@@ -153,11 +154,6 @@ return JSON.stringify(kept);
 })(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
   .some((input) => input.checkVisibility())"""
-GAP = (
-    "Hard Eng cannot keep this sign-in. Prove the signed-in pages with the project's own browser "
-    "tests, report the signed-in captures as not checked, and report this as a Hard Eng gap "
-    "with the facts in this message."
-)
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -382,7 +378,7 @@ def signin(root: Path, argv: list[str]) -> int:
     incomplete = (
         "the sign-in did not complete within the wait limit. Check the role URL and credential "
         f"names {role['username_env']} and {role['password_env']}, then run "
-        f"`browser signin {args.role}` again."
+        f"`hard-eng.py browser signin {args.role} --session <new-name>` again."
     )
 
     def step(*arguments: str, text: str | None = None) -> str:

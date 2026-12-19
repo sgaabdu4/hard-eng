@@ -776,7 +776,7 @@ def refuse_sign_in_page(
         address = recorded_route(login_place(login))
         raise ValueError(
             f"the page went to the {role} sign-in page {address} at width {width}; "
-            f"run `hard-eng.py browser signin {role}` to check and save a fresh sign-in. "
+            f"run `hard-eng.py browser signin {role} --session <new-name>` to check and save a fresh sign-in. "
             "No image was kept."
         )
 
