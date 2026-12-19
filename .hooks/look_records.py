@@ -511,9 +511,7 @@ def earlier_findings(
         ]
         for record in records
     ]
-    decider = {
-        name: known.best_match(picture, held) for name, picture in current.items()
-    }
+    decider = {name: known.best_match(pic, held) for name, pic in current.items()}
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue
