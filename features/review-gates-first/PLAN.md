@@ -49,7 +49,7 @@ Execution: One builder. First reproduce the refusal gap with stand-in reviewers,
 
 ## Risks + recovery
 
-Local review can start with uncommitted changes. Check the committed revision so an unstaged repair cannot hide a failure. Commit the fix and rerun the printed command.
+Keep the existing refusal of tracked edits. If HEAD moves during a check, run the command again on the new commit.
 
 ## ux_reference
 
