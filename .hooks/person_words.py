@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from gate_config import JsonObject
@@ -115,18 +116,19 @@ def _queued_text(entry: JsonObject) -> str:
     return _claude_text({"origin": queued.get("origin"), "message": typed})
 
 
-def _codex_text(entry: JsonObject) -> str:
+def _codex_text(entry: JsonObject, kind: str = "UserMessage") -> str:
     payload = entry.get("payload")
     item = payload.get("item") if isinstance(payload, dict) else None
-    if not isinstance(item, dict) or item.get("type") != "UserMessage":
+    if not isinstance(item, dict) or item.get("type") != kind:
         return ""
     blocks = item.get("content")
     text = " ".join(
         str(b.get("text", ""))
         for b in (blocks if isinstance(blocks, list) else [])
-        if isinstance(b, dict) and b.get("type") == "text"
+        if isinstance(b, dict) and b.get("type") in ("text", "Text")
     )
-    return "" if text[:HEAD] in HEADS and _relayed(text) else text
+    relayed = text[:HEAD] in HEADS and kind == "UserMessage"
+    return "" if relayed and _relayed(text) else text
 
 
 def transcript(payload: JsonObject) -> bytes | None:
@@ -156,14 +158,14 @@ def merge_refused(data: bytes) -> bool:
     return False
 
 
-def person_in(payload: JsonObject) -> str | None:
-    """The folded words of the person in the transcript that the hook names, or None when it names none that can be read."""
-    data = transcript(payload)
+def person_in(log: Callable[[], bytes | None]) -> str | None:
+    """The folded words of the person in the transcript, or None when there is none that can be read."""
+    data = log()
     return None if data is None else person_words(data)
 
 
-def cited_words(payload: JsonObject, session: str) -> str | None:
-    """The folded words of the person in the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
+def cited_log(payload: JsonObject, session: str) -> bytes | None:
+    """The bytes of the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
     if len(session) != 36 or not session.replace("-", "").isalnum():
         return None
     own = payload.get("transcript_path")
@@ -177,20 +179,37 @@ def cited_words(payload: JsonObject, session: str) -> str | None:
     ):
         for found in place:
             try:
-                return person_words(found.read_bytes())
+                return found.read_bytes()
             except OSError:
                 continue
     return None
 
 
-def refused_in(payload: JsonObject) -> bool:
-    """True when the transcript that the hook names shows that Hard Eng refused a merge of the agent."""
-    data = transcript(payload)
+def read_once(payload: JsonObject) -> Callable[[], bytes | None]:
+    """The transcript reader of one hook call: the first call reads the transcript that the hook names, and each later call gives the same bytes."""
+    read: list[bytes | None] = []
+
+    def log() -> bytes | None:
+        if not read:
+            read.append(transcript(payload))
+        return read[0]
+
+    return log
+
+
+def refused_in(log: Callable[[], bytes | None]) -> bool:
+    """True when the transcript shows that Hard Eng refused a merge of the agent."""
+    data = log()
     return data is not None and merge_refused(data)
 
 
 def person_words(data: bytes) -> str:
     """The folded text of the person's messages."""
+    return folded(" ".join(person_messages(data)))
+
+
+def person_messages(data: bytes) -> list[str]:
+    """The text of each message that the person typed, in order."""
     found: list[str] = []
     end = 0
     while match := PERSON_LINE.search(data, end):
@@ -208,10 +227,15 @@ def person_words(data: bytes) -> str:
             continue
         if not isinstance(entry, dict):
             continue
-        if entry.get("type") == "user":
-            found.append(_claude_text(entry))
-        elif entry.get("type") == "event_msg":
-            found.append(_codex_text(entry))
-        elif entry.get("type") == "attachment":
-            found.append(_queued_text(entry))
-    return folded(" ".join(found))
+        found.append(typed_text(entry))
+    return found
+
+
+def typed_text(entry: JsonObject) -> str:
+    """The text that the person typed in one log row: a Claude Code user row, a Codex user message or a queued prompt; empty for any other row."""
+    kind = entry.get("type")
+    if kind == "user":
+        return _claude_text(entry)
+    if kind == "event_msg":
+        return _codex_text(entry)
+    return _queued_text(entry) if kind == "attachment" else ""

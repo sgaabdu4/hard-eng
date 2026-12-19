@@ -1,6 +1,7 @@
 """The `Decision:` lines of a plan's ux_reference section: one parser for look and challenge."""
 
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import NamedTuple
 
@@ -13,10 +14,13 @@ NOT_GIVEN = re.compile(
 )
 SEGMENT = r"[\w\-\[\]%]+(?:\.[\w\-\[\]%]+)*"
 ROUTE_PATH = rf"/(?:{SEGMENT}(?:/{SEGMENT})*)?"
-DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])({ROUTE_PATH}(?:#{ROUTE_PATH})?)")
+DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])({ROUTE_PATH}(?:/?#{ROUTE_PATH})?)")
 
 
 QUOTED = re.compile(r"`([^`]+)`|\"([^\"]+)\"|“([^”]+)”")
+SPOKEN = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
+AGREEMENT = r"(?:yes|yep|yup|yeah|okay|ok|sure|approved?|agreed|go ahead|go|do it|please do|correct|confirmed)"
+AGREED = re.compile(rf"{AGREEMENT}(?: {AGREEMENT})*(?: (?:please|thanks|thank you))?")
 DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 
@@ -29,6 +33,106 @@ def quoted_names(choice: str) -> frozenset[str]:
     return frozenset(
         folded(next(part for part in found if part)) for found in QUOTED.findall(choice)
     )
+
+
+def normal(text: str) -> str:
+    """The text folded, with no punctuation and no `(Recommended)`, so one answer reads the same wherever it is quoted."""
+    text = text.lower().replace("(recommended)", " ")
+    return " ".join("".join(c if c.isalnum() else " " for c in text).split())
+
+
+def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
+    """The owner answers and the questions (a quote right after the word `asked`) in double quotes of an approval part, in normal form; text in backticks is a reference, not speech, also when it holds double quotes, and is read first, from left to right."""
+    answers: list[str] = []
+    questions: list[str] = []
+    for found in QUOTED.finditer(approval):
+        if not (spoken := found[2] or found[3]):
+            continue
+        text = normal(spoken)
+        asked = approval[: found.start()].rstrip().lower().endswith("asked")
+        (questions if asked else answers).append(text)
+    return answers, questions
+
+
+def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
+    """True when one of the said texts holds each name as a whole phrase."""
+    texts = [f" {text} " for text in said]
+    return all(any(f" {normal(name)} " in text for text in texts) for name in names)
+
+
+def answered_names(decision: "Decision") -> frozenset[str]:
+    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, each answer to an asked question is a whole phrase of agreement (see `AGREED`), with at most `please` or `thanks` after it, and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
+    answers, questions = owner_quotes(decision.approval)
+    names = quoted_names(decision.choice)
+    declined = any(
+        NOT_GIVEN.match(answer) or (questions and not AGREED.fullmatch(answer))
+        for answer in answers
+    )
+    if declined or not (
+        decision.dated and answers and names_said(names, answers + questions)
+    ):
+        return frozenset()
+    return frozenset(normal(name) for name in names)
+
+
+def reused(decisions: list[tuple[str, "Decision"]]) -> set[str]:
+    """The places of lines whose owner answer another line of the same plans also quotes, unless the line quotes its own question that names each name of its choice."""
+    seen: dict[str, set[str]] = {}
+    for place, decision in decisions:
+        for answer in owner_quotes(decision.approval)[0]:
+            seen.setdefault(answer, set()).add(place)
+    shared = {place for places in seen.values() if len(places) > 1 for place in places}
+    return {
+        place
+        for place, decision in decisions
+        if place in shared
+        and not names_said(
+            quoted_names(decision.choice), owner_quotes(decision.approval)[1]
+        )
+    }
+
+
+def exact_route(captured: str, route: str) -> bool:
+    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment. A hash that starts with `/` is part of the route, as `ui_proof.on_route` reads it, so its view must match too."""
+    from ui_proof import ROUTE_PARAM
+
+    if "#/" in captured or "#/" in route:
+        page, _, view = captured.partition("#")
+        route, _, view_route = route.partition("#")
+        view = view if view[:1] == "/" else "/"
+        return exact_route(page, route) and exact_route(view, view_route or "/")
+    path = captured.split("?", 1)[0].split("#", 1)[0].rstrip("/") or "/"
+    wanted = route.rstrip("/") or "/"
+    if wanted == "/":
+        return path == "/"
+    pattern = "".join(
+        "[^/]+" if part.startswith("[") else re.escape(part)
+        for part in ROUTE_PARAM.split(wanted)
+    )
+    return re.fullmatch(pattern, path) is not None
+
+
+def for_route(lines: list[str], route: str, unnamed: bool) -> list[str]:
+    """The plan lines for an image taken on `route`: each line that names a route the page is on or below, and, when `unnamed` is true, each line that names no route. An image with no known route keeps every line that names a route, and, when `unnamed` is true, every line that names no route too."""
+    from ui_proof import on_route
+
+    kept = []
+    for line in lines:
+        named = DECISION_ROUTE.findall(line)
+        if (
+            (unnamed and not named)
+            or (named and not route)
+            or any(on_route(route, found) for found in named)
+        ):
+            kept.append(line)
+    return kept
+
+
+def covers(line: str, route: str) -> bool:
+    """Whether a Decision line applies to an image taken on `route`, read as the image key reads it (see `for_route`): a line that names no route applies to every image; a line that names a route applies on that route or a page below it, and not to an image whose route is not known."""
+    if not route:
+        return not for_route([line], "", False)
+    return bool(for_route([line], route, True))
 
 
 def has_real_day(words: str) -> bool:
@@ -49,9 +153,9 @@ class Decision(NamedTuple):
 
 
 def read_line(line: str) -> Decision | None:
-    """The parts of one `Decision:` line, the one reading that look and challenge share; None when the line lacks the choice, the dash or the owner's words, or its words say that the approval is still to come. Only a dated line answers a finding or a look item."""
+    """The parts of one `Decision:` line, the one reading that look and challenge share; None when the line lacks the choice, the dash or the owner's words, or its words outside the quoted question and reply say that the approval is still to come. Only a dated line answers a finding or a look item."""
     match = DECISION.fullmatch(line)
-    if match is None or NOT_GIVEN.search(match[2]):
+    if match is None or NOT_GIVEN.search(SPOKEN.sub(" ", match[2])):
         return None
     return Decision(match[1], match[2], has_real_day(match[2]))
 
@@ -89,26 +193,32 @@ def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
                 "YYYY-MM-DD`.\n"
                 "- The owner is the person who decides product choices for this "
                 "project.\n"
-                "- Copy the owner's words exactly, from a place where you can read "
-                "them, such as a chat, an issue, an email or a document. Quote "
-                "marks are optional.\n"
-                "- When the owner answered a question with a short word, give the "
-                "question as it was asked and the answer: `Decision: keep the grey "
-                'button — asked "keep the grey button?", the owner said "yes" '
+                "- Quote words that the person typed in this session or in a "
+                "session that the line cites as `(session <id>)`. Words from an "
+                "issue, an email, a card or a document do not count on their own.\n"
+                "- The asked form counts after a question dialog, or after one "
+                "question in chat that the person answered with a short word of agreement "
+                "such as yes, ok or approved and no other words; any other reply leaves "
+                "the choice open. "
+                'Give the whole question and the answer: `Decision: keep the "grey '
+                'button" — asked "keep the grey button?", the owner said "yes" '
                 "2026-12-01`.\n"
                 "- The date is the day of the approval.\n"
                 "- Words that say the approval is still to come do not count.\n"
                 "Then:\n"
-                "- The owner approved the choice in writing: rewrite the line in this "
-                "form. The findings that cite it then count as answered.\n"
-                "- You find no words that the owner wrote: remove the line now, and "
-                "leave the findings that cited it open. When the person in this "
-                "session is the owner, ask them to approve the choice; their written "
-                "yes counts. When not, ask them for a message that the owner wrote; "
-                "their report that the owner agreed does not count. If you do not "
-                "know whether the person is the owner, ask that in the same question. "
-                "When you have the owner's words, write the line again in the form "
-                "above.\n"
+                "- The person typed the approval in this session or in a session "
+                "that the line can cite: rewrite the line in this form. The findings "
+                "that cite it then count as answered.\n"
+                "- You find no such words: remove the line now, and leave the "
+                "findings that cited it open. When the person in this session is the "
+                "owner, ask them to approve the choice; their typed yes counts. If "
+                "you do not know whether the person is the owner, ask that in the "
+                "same question; their report that the owner agreed does not count. "
+                "When this session has no typed words, ask the session that gave you "
+                "the task for the id of the session where the person typed them, and "
+                "cite that id; when no session holds them, the item stays open for "
+                "your coordinator. When you have the words, write the line again "
+                "in the form above.\n"
                 "- You know that the owner did not approve it: remove the line, and fix in the code "
                 "each finding that cited it."
             )

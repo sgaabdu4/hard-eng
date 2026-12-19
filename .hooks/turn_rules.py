@@ -63,6 +63,7 @@ SKIPS = (
     ),
 )
 PARAGRAPH = re.compile(r"\n\s*\n")
+DECISION_START = re.compile(r"(?m)^[ \t]*Decision:")
 QUOTED = re.compile(
     r"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|\"[^\"\n]*\"|“[^”\n]*”"
     r"|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
@@ -431,52 +432,66 @@ def skip_problem(
     )
 
 
+def own_since(root: Path, base: str, start: str) -> list[str]:
+    """The files that the branch's own commits changed after the session start and up to `base`; a commit that the default branch holds is another person's work that a rebase brought in."""
+    from plans import default_branch_point
+
+    point = default_branch_point(root)
+    listing = ["log", "--format=", "--name-only", base, "--not", start]
+    return subprocess.check_output(
+        ["git", *listing, *([point] if point else [])], cwd=root, text=True
+    ).splitlines()
+
+
 def plan_problems(
     root: Path,
     base: str,
     names: list[str],
-    person: Callable[[], str | None],
-    cited: Callable[[str], str | None],
+    cited: Callable[[str], bytes | None],
+    log: Callable[[], bytes | None],
+    widened: tuple[str, list[str]] | None = None,
 ) -> list[str]:
-    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words."""
+    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words, and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`). Skip lines are read against `base` in `names`; Decision lines against the base and in the plans of `widened` when a push widened the scope, else as the skip lines. Each plan text at a base is read once."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
     from plans import is_plan_path
 
     skips = PATTERNS["user_skip"]
+    since, decides_in = widened or (base, names)
     added: list[tuple[str, str]] = []
-    for name in names:
+    decided: list[tuple[str, str, str]] = []
+    texts: dict[str, str] = {}
+    for name in dict.fromkeys([*names, *decides_in]):
         path = root / name
         if not is_plan_path(Path(name)) or not path.is_file():
             continue
         text = path.read_text(errors="replace")
-        if not skips.search(text):
+        if name in decides_in and DECISION_START.search(text):
+            decided.append((name, text, text_at(root, texts, f"{since}:{name}")))
+        if name not in names or not skips.search(text):
             continue
-        blob = f"{base}:{name}"
-        shown = subprocess.run(
-            ["git", "show", blob],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-        before = set(shown.stdout.splitlines()) if shown.returncode == 0 else set()
+        before = set(text_at(root, texts, f"{base}:{name}").splitlines())
         added += [
             (name, line.strip())
             for line in text.splitlines()
             if skips.search(line) and line not in before
         ]
-    if not added or (words := person()) is None:
+    if not (added or decided) or (data := log()) is None:
         return []
-    problems: list[str] = []
+    from person_words import folded, person_messages, person_words
+
+    messages = person_messages(data)
+    words = folded(" ".join(messages))
+    problems = decision_problems(decided, messages, data, cited) if decided else []
+
     for name, line in added:
         quotes = [
             " ".join((a or b).split()).lower() for a, b in PERSON_QUOTE.findall(line)
         ]
         if any(quote in words for quote in quotes):
             continue
-        session = line.partition("(session ")[2].partition(")")[0].strip()
-        other = cited(session) if session else None
+        session = cited_session(line)
+        data = cited(session) if session else None
+        other = None if data is None else person_words(data)
         if other is not None and any(quote in other for quote in quotes):
             continue
         problems.append(
@@ -492,3 +507,119 @@ def plan_problems(
             + skip_cases(skip_kind(line))
         )
     return problems
+
+
+def text_at(root: Path, texts: dict[str, str], blob: str) -> str:
+    """The text of `<revision>:<path>`, empty when Git has none, read once for each blob into `texts`."""
+    if blob not in texts:
+        shown = subprocess.run(
+            ["git", "show", blob],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        texts[blob] = shown.stdout if shown.returncode == 0 else ""
+    return texts[blob]
+
+
+def cited_session(line: str) -> str:
+    """The session id that a plan line cites as `(session <id>)`, or an empty text."""
+    return line.partition("(session ")[2].partition(")")[0].strip()
+
+
+def given(
+    answers: list[str],
+    questions: list[str],
+    spoken: list[str],
+    pairs: list[tuple[str, str]],
+) -> bool:
+    """True when each quoted answer stands inside one spoken message, or, with quoted questions, when one question and answer pair matches them whole."""
+    from decision_lines import normal
+
+    if not questions:
+        return all(any(f" {a} " in text for text in spoken) for a in answers)
+    return any(
+        all(q == normal(question) for q in questions)
+        and all(a == normal(answer) for a in answers)
+        for question, answer in pairs
+    )
+
+
+def decision_problems(
+    plans: list[tuple[str, str, str]],
+    messages: list[str],
+    data: bytes,
+    cited: Callable[[str], bytes | None],
+) -> list[str]:
+    """Each Decision line of these plans (each as its name, its text and its text at the session base), not among the Decision lines of the base text, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
+    from decision_lines import normal, owner_quotes, scan_decisions
+
+    spoken = [f" {normal(text)} " for text in messages]
+    pairs: list[tuple[str, str]] | None = None
+    logs: dict[str, bytes | None] = {}
+    problems: list[str] = []
+    for name, text, old in plans:
+        before = {line for _, line, _ in scan_decisions(old)}
+        for number, line, decision in scan_decisions(text):
+            if decision is None or line in before:
+                continue
+            answers, questions = owner_quotes(decision.approval)
+            if not answers:
+                continue
+            if session := cited_session(line):
+                if session not in logs:
+                    logs[session] = cited(session)
+                other = logs[session]
+                if other is None:
+                    problems.append(
+                        f"{name}:{number}: the Decision line `{line[:80]}` cites "
+                        f"session {session}, but no transcript of that session was "
+                        "found on this machine. Cite a session whose log is on this "
+                        "machine, or remove the quote; the item stays open for your "
+                        "coordinator."
+                    )
+                    continue
+                found = given(answers, questions, *cited_words(other, questions))
+            elif questions:
+                pairs = cited_words(data, questions)[1] if pairs is None else pairs
+                found = given(answers, questions, spoken, pairs)
+            else:
+                found = given(answers, questions, spoken, [])
+            if not found:
+                problems.append(
+                    f"{name}:{number}: the Decision line `{line[:80]}` quotes words "
+                    "that the person did not give in this session or in a session "
+                    "that it cites, so the owner's words are not found. Quote words "
+                    "that the person typed in this session or in a session that the "
+                    "line cites as `(session <id>)`; the asked form "
+                    '(`asked "<question>"`) needs the whole question and answer of a '
+                    "question dialog, or of one question in chat and the person's "
+                    "next typed message. "
+                    + (
+                        "Ask the owner and quote the answer. When the session log "
+                        "holds no dialog answer (Codex), ask the person to type the "
+                        "choice and quote it."
+                        if any(text.strip() for text in messages)
+                        else "If the person typed these words in another session, get "
+                        "its id from the session that gave you the task and cite it. "
+                        "When no session holds the words, remove the quote; the item "
+                        "stays open for your coordinator."
+                    )
+                )
+    return problems
+
+
+def cited_words(
+    data: bytes, questions: list[str]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """The spoken messages and the question and answer pairs of a cited session's log, each read only when the line needs it."""
+    if questions:
+        from question_answers import answer_pairs
+
+        return [], answer_pairs(data)
+    from decision_lines import normal
+    from person_words import person_messages
+
+    return [f" {normal(text)} " for text in person_messages(data)], []

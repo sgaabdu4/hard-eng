@@ -14,9 +14,12 @@ from test_look_full_read import write_policy
 
 
 def project_with_records(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, records: int
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    records: int,
+    decisions: tuple[str, ...] = (),
 ) -> tuple[Path, list[Path]]:
-    """A feature branch with one clean look record, then `records` copies of it, one for each earlier commit of the base branch."""
+    """A feature branch with one clean look record, then `records` copies of it, one for each earlier commit of the base branch, each holding these Decision entries."""
     import look
 
     tmp_path.mkdir()
@@ -38,7 +41,7 @@ def project_with_records(
     template = json.loads(source.read_text())
     owners = git(project, "rev-list", f"--max-count={records}", "main").split()
     for owner in owners:
-        copy = {**template, "head": owner}
+        copy = {**template, "head": owner, "decisions": list(decisions)}
         copy["images"] = [{**item, "passes": [owner]} for item in template["images"]]
         look.record_path(project, owner, hashes).write_text(json.dumps(copy))
     source.unlink()
@@ -75,4 +78,22 @@ def test_a_look_run_starts_git_a_fixed_number_of_times_however_many_records_ther
         *project_with_records(tmp_path / "many", monkeypatch, 40), monkeypatch
     )
     assert many["merge-base --is-ancestor"] == few["merge-base --is-ancestor"]
+    assert sum(many.values()) == sum(few.values())
+
+
+DECIDED = (
+    'features/leads/PLAN.md:12 Decision: `the card` stays — the owner said "keep the card" 2026-12-01',
+)
+
+
+def test_records_of_the_base_that_hold_decision_lines_start_git_no_more_often(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    few = git_starts(
+        *project_with_records(tmp_path / "few", monkeypatch, 6, DECIDED), monkeypatch
+    )
+    many = git_starts(
+        *project_with_records(tmp_path / "many", monkeypatch, 40, DECIDED),
+        monkeypatch,
+    )
     assert sum(many.values()) == sum(few.values())

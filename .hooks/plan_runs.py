@@ -346,6 +346,8 @@ def _ux_verdict_errors(
             )
         elif verdict == "Pass" and (absent := uncounted(text, rules[label])):
             example = ", ".join(f"3 {unit}" for unit in rules[label])
+            if "removed" in rules[label]:
+                example += " (a badge, a hint, a helper line)"
             rule_errors.append(
                 f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
             )
@@ -399,8 +401,34 @@ def ux_rules(content: str, age: Callable[[], bool] | None) -> None:
                 else ""
             )
         )
-    if rule_errors := _ux_verdict_errors(given, rules, age):
+    rule_errors = _ux_verdict_errors(given, rules, age)
+    rule_errors += unnamed_removals(given.get("No clutter", []), content, age)
+    if rule_errors:
         raise ValueError("; ".join(rule_errors))
+
+
+BARE_REMOVED = (
+    "UX Rules: No clutter names no removed element; name each one right after "
+    "the removed count, such as `2 removed (a badge, a helper line)`"
+)
+
+
+def unnamed_removals(
+    lines: list[tuple[str, str]], content: str, age: Callable[[], bool] | None
+) -> list[str]:
+    """On a plan whose Surface names a route, a No clutter Pass line with removed above 0 that names no removed element; bound only where `age` judges the plan."""
+    text = " ".join(said for verdict, said in lines if verdict == "Pass")
+    if "removed" not in text.lower():
+        return []
+    from no_clutter import names_no_removal
+
+    if not names_no_removal(text):
+        return []
+    from ui_plan_owner import section_routes
+
+    if section_routes(content)[0] and (age is None or age()):
+        return [BARE_REMOVED]
+    return []
 
 
 def uncounted(text: str, units: list[str]) -> list[str]:

@@ -9,7 +9,7 @@ import look_records
 import pytest
 from test_look import install_agent, look_project, make_images, run_look
 from test_look_dispute import dispute, stored
-from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
+from test_look_ends import CHOICE, NEW, PLAN, decision_plan, ui_measure_sha
 from test_look_facts import values
 from test_look_findings_cover import answer
 from test_look_full_read import head_of
@@ -19,7 +19,7 @@ project = pytest.fixture(look_project)
 
 ALIGN = "image-1.png: Close button [align] is not centred in its row"
 TAP = "image-1.png: Close button [tap] is too small"
-OWNER = "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
+OWNER = 'Decision: `Close button` stays at the row end on `/leads` — the owner said "keep the Close button at the row end on /leads" 2026-12-01'
 
 
 def capture_record(
@@ -120,8 +120,15 @@ def test_a_far_item_that_code_stamped_is_answered_by_a_decision_that_names_its_r
     assert look.block_problem(block, 1) is None
 
 
-def test_an_align_item_is_answered_the_same_way(tmp_path: Path, project: Path) -> None:
-    images, line = decided(tmp_path, project, OWNER, ALIGN)
+@pytest.mark.parametrize(
+    ("decision", "route"),
+    [(OWNER, "/leads"), (OWNER.replace("/leads", "/app#/leads"), "/app#/leads")],
+    ids=["route", "hash-route"],
+)
+def test_an_align_item_is_answered_the_same_way(
+    tmp_path: Path, project: Path, decision: str, route: str
+) -> None:
+    images, line = decided(tmp_path, project, decision, ALIGN, route)
     assert dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"]) == 0
     assert stored(project, images)["outcome"] == "clean"
 
@@ -129,7 +136,7 @@ def test_an_align_item_is_answered_the_same_way(tmp_path: Path, project: Path) -
 def test_a_gap_item_on_a_measured_pair_that_look_kept_is_answered_by_a_decision_naming_both_controls(
     tmp_path: Path, project: Path
 ) -> None:
-    decision = "Decision: `Save` and `Cancel` may touch on `/leads` — maintainer, in session, 2026-12-01"
+    decision = 'Decision: `Save` and `Cancel` may touch on `/leads` — the owner said "Save and Cancel may touch on /leads" 2026-12-01'
     images, cite = real_gap(tmp_path, project, decision)
     assert dispute(project, images, GAP, [cite]) == 0
     assert stored(project, images)["outcome"] == "clean"
@@ -169,19 +176,24 @@ def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
     ("decision", "route"),
     [
         (
-            "Decision: `Close button` stays at the row end on `/orders` — maintainer, in session, 2026-12-01",
+            'Decision: `Close button` stays at the row end on `/orders` — the owner said "keep the Close button at the row end on /orders" 2026-12-01',
             "/leads",
         ),
         (
-            "Decision: `Save link` stays at the row end on `/leads` — maintainer, in session, 2026-12-01",
+            'Decision: `Save link` stays at the row end on `/leads` — the owner said "keep the Save link at the row end on /leads" 2026-12-01',
             "/leads",
         ),
         (
-            "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session",
+            'Decision: `Close button` stays at the row end on `/leads` — the owner said "keep the Close button at the row end on /leads"',
             "/leads",
         ),
         (OWNER, "/orders"),
         (OWNER, ""),
+        (OWNER.replace("/leads", "/app"), "/app#/leads"),
+        (
+            'Decision: `Close button` stays at the row end on /orders — the owner said "keep the Close button at the row end on /leads" 2026-12-01',
+            "/orders",
+        ),
     ],
     ids=[
         "other route",
@@ -189,12 +201,101 @@ def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
         "no date",
         "image on another route",
         "no route",
+        "page of a hash route",
+        "bare route",
     ],
 )
 def test_a_decision_that_misses_the_route_the_element_or_the_date_answers_nothing(
     tmp_path: Path, project: Path, decision: str, route: str
 ) -> None:
     images, line = decided(tmp_path, project, decision, ALIGN, route)
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
     assert stored(project, images)["outcome"] == "findings"
+
+
+ROUTED = 'Decision: `the close dialog asks for a note` stays on `/leads` — the owner said "keep it on /leads: the close dialog asks for a note" 2026-12-01'
+BARE = ROUTED.replace("`/leads`", "/leads")
+OWNER_ONLY = CHOICE.replace("keep it:", "keep it on /leads:")
+HASH = ROUTED.replace("/leads", "/app#/orders")
+APP = ROUTED.replace("/leads", "/app")
+ROOT = 'Decision: `the close dialog asks for a note` stays on `/` — the owner said "keep it on the home page: the close dialog asks for a note" 2026-12-01'
+
+
+@pytest.mark.parametrize(
+    ("decision", "route", "cleared"),
+    [
+        (ROUTED, "/orders", False),
+        (ROUTED, "", False),
+        (ROUTED, "/leads", True),
+        (CHOICE, "/orders", True),
+        (BARE, "/orders", False),
+        (BARE, "", False),
+        (BARE, "/leads", True),
+        (ROOT, "/orders", False),
+        (OWNER_ONLY, "/orders", False),
+        (OWNER_ONLY, "/leads", True),
+        (HASH, "/app#/orders", True),
+        (APP, "/app#/orders", False),
+    ],
+    ids=[
+        "other-route",
+        "unknown-route",
+        "same-route",
+        "no-route-in-the-line",
+        "bare-other-route",
+        "bare-unknown-route",
+        "bare-same-route",
+        "root-route-other-page",
+        "owner-words-page-other-page",
+        "owner-words-page-same-page",
+        "hash-route",
+        "page-of-a-hash-route",
+    ],
+)
+def test_a_decision_that_names_a_route_answers_a_judgement_item_only_on_that_route(
+    tmp_path: Path, project: Path, decision: str, route: str, cleared: bool
+) -> None:
+    images, line = decided(tmp_path, project, decision, NEW, route)
+    cite = [f"{PLAN}:{line}-{line}"]
+    if cleared:
+        assert dispute(project, images, NEW, cite) == 0
+    else:
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
+            dispute(project, images, NEW, cite)
+    assert stored(project, images)["outcome"] == ("clean" if cleared else "findings")
+
+
+def labelled_prompt(tmp_path: Path, project: Path, decision: str, first: str) -> str:
+    """The reviewer prompt of a look run on two captures, the first on `first` and the second on /orders, with a plan that holds this Decision line."""
+    from test_look import good_answer, prompt_text
+
+    decision_plan(project, decision)
+    images = make_images(project, 2)
+    capture_record(images[0], first, values(), head_of(project))
+    capture_record(images[1], "/orders", values(), head_of(project))
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images, extra=["--plan", PLAN])
+    return prompt_text(log)
+
+
+def test_the_prompt_names_the_page_of_each_frame_beside_a_route_limited_decision(
+    tmp_path: Path, project: Path
+) -> None:
+    prompt = labelled_prompt(tmp_path, project, ROUTED, "/leads")
+    assert "image-1.png (page /leads), image-2.png (page /orders)" in prompt
+    assert "keep it on /leads: the close dialog asks for a note" in prompt
+
+
+def test_a_page_in_the_owner_words_gives_each_frame_its_page(
+    tmp_path: Path, project: Path
+) -> None:
+    prompt = labelled_prompt(tmp_path, project, OWNER_ONLY, "/leads")
+    assert "image-1.png (page /leads), image-2.png (page /orders)" in prompt
+
+
+def test_a_root_route_in_backticks_in_the_choice_gives_each_frame_its_page(
+    tmp_path: Path, project: Path
+) -> None:
+    prompt = labelled_prompt(tmp_path, project, ROOT, "/")
+    assert "image-1.png (page /), image-2.png (page /orders)" in prompt

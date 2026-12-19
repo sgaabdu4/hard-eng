@@ -7,7 +7,7 @@ from typing import cast
 import look
 import pytest
 import ui_measure
-from conftest import commit, git
+from conftest import SOURCE, commit, git
 from test_look import (
     PNG,
     full_plan,
@@ -27,21 +27,48 @@ from test_look_full_read import head_of, look_problem_at, write_policy
 project = pytest.fixture(look_project)
 
 PLAN = "features/leads/PLAN.md"
-CHOICE = "Decision: a note is required for every closed lead — maintainer, in session, 2026-12-01"
+CHOICE = 'Decision: `the close dialog asks for a note` stays — the owner said "keep it: the close dialog asks for a note" 2026-12-01'
 CRAMPED = "image-1.png: the card is cramped"
 NEW = "image-1.png: the close dialog asks for a note"
 GONE = "Recheck R1: gone. image-1.png: the card has room now"
 
 
-def decision_plan(project: Path, decision: str = CHOICE) -> int:
-    """Commit a plan whose ux_reference holds one Decision line; returns its line number."""
-    ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{decision}"
+def decision_plan(project: Path, decision: str = CHOICE, *others: str) -> int:
+    """Commit a plan whose ux_reference holds these Decision lines; returns the line number of the first."""
+    lines = "\n".join((decision, *others))
+    ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{lines}"
     text = full_plan("Close a lead with a note.", ux)
     (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
     (project / PLAN).write_text(text)
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "plan")
     return text.splitlines().index(decision) + 1
+
+
+REVIEWED = "Decision: `the card is cramped` stays — approved in code review 2026-12-01"
+
+
+def reviewed(
+    tmp_path: Path, project: Path, *lines: str
+) -> tuple[int, dict[str, object], str]:
+    """A clean look run on a plan with these Decision lines: the first line's number, the record and the reviewer's prompt."""
+    first = decision_plan(project, *lines)
+    images = make_images(project, 1)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    return first, record, prompt_text(log)
+
+
+def test_the_reviewer_reads_as_approved_only_the_decision_lines_that_can_answer(
+    tmp_path: Path, project: Path
+) -> None:
+    first, record, prompt = reviewed(tmp_path, project, CHOICE, REVIEWED)
+    assert "keep it: the close dialog asks for a note" in prompt
+    assert "approved in code review" not in prompt
+    assert record["decisions"] == [
+        f"{PLAN}:{first} {CHOICE}",
+        f"{PLAN}:{first + 1} {REVIEWED}",
+    ]
 
 
 def not_counted(record: dict[str, object]) -> list[dict[str, object]]:
@@ -51,12 +78,8 @@ def not_counted(record: dict[str, object]) -> list[dict[str, object]]:
 def test_the_reviewer_gets_the_decisions_and_the_block_lists_them(
     tmp_path: Path, project: Path
 ) -> None:
-    line = decision_plan(project)
-    images = make_images(project, 1)
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
-    record = run_look(project, "claude", images, extra=["--plan", PLAN])
-    prompt = prompt_text(log)
-    assert "a note is required for every closed lead" in prompt
+    line, record, prompt = reviewed(tmp_path, project, CHOICE)
+    assert "keep it: the close dialog asks for a note" in prompt
     assert "goes against a recorded decision is not a fault" in prompt
     assert record["decisions"] == [f"{PLAN}:{line} {CHOICE}"]
     block = look.block_text(record)
@@ -119,6 +142,223 @@ def test_a_dispute_that_cites_a_decision_line_clears_the_judgement_item(
     assert f"- decision: {PLAN}:{line} {CHOICE}" in out
 
 
+def refused_cite(tmp_path: Path, project: Path, lines: list[str]) -> None:
+    line = decision_plan(project, *lines)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    assert (
+        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
+        == "findings"
+    )
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
+        dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"])
+
+
+YES = 'the owner said "yes, keep it: the close dialog asks for a note" 2026-12-01'
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        YES,
+        'the owner said "Yes! Keep it - the close dialog asks for a note." 2026-12-01',
+    ],
+    ids=["same-words", "changed-punctuation"],
+)
+def test_three_decision_lines_that_quote_one_yes_answer_nothing(
+    tmp_path: Path, project: Path, again: str
+) -> None:
+    refused_cite(
+        tmp_path,
+        project,
+        [
+            f"Decision: `the close dialog asks for a note` stays — {YES}",
+            f"Decision: `site menu` goes — {again}",
+            f"Decision: `footer` goes — {again}",
+        ],
+    )
+
+
+def menu_plan(project: Path, approval: str) -> None:
+    branch_off(project)
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(
+        full_plan("Drop the menu.", f"Decision: `site menu` goes — {approval}")
+    )
+
+
+def test_one_yes_on_two_plans_of_the_branch_answers_nothing(
+    tmp_path: Path, project: Path
+) -> None:
+    menu_plan(project, YES)
+    refused_cite(
+        tmp_path,
+        project,
+        [f"Decision: `the close dialog asks for a note` stays — {YES}"],
+    )
+
+
+def test_a_yes_of_its_own_answers_beside_another_plan_of_the_branch(
+    tmp_path: Path, project: Path
+) -> None:
+    menu_plan(project, 'the owner said "yes, drop the site menu" 2026-12-01')
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+
+
+def test_a_decision_dispute_does_not_carry_after_another_plan_quotes_its_answer(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    (project / "notes.txt").write_text("unrelated\n")
+    assert len(look_records.record_files(project, commit(project, "notes"))) == 1
+    again = CHOICE.replace(
+        "`the close dialog asks for a note` stays", "`site menu` goes"
+    )
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(full_plan("Drop the menu.", again))
+    head = commit(project, "menu plan")
+    assert look_records.record_files(project, head) == []
+
+
+def test_a_decision_dispute_relies_only_on_the_cited_line_that_cleared_the_item(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_dispute
+
+    branch_off(project)
+    unused = 'Decision: `site menu` goes — the owner said "yes, drop the site menu" 2026-12-01'
+    line = decision_plan(project, CHOICE, unused)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    assert (
+        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
+        == "findings"
+    )
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line + 1}"]) == 0
+    record = stored(project, images)
+    held = cast(list[dict[str, object]], record["disputes"])
+    assert held[-1]["relied"] == f"{PLAN}:{line}"
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(
+        full_plan("Drop the footer.", unused.replace("`site menu`", "`footer`"))
+    )
+    head = commit(project, "menu plan")
+    assert look_dispute.cites_hold(project, head, record)
+
+
+def reuse_in_menu_plan(project: Path) -> None:
+    again = CHOICE.replace(
+        "`the close dialog asks for a note` stays", "`site menu` goes"
+    )
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(full_plan("Drop the menu.", again))
+    commit(project, "menu plan")
+
+
+def test_a_rerun_after_another_plan_quotes_the_disputed_answer_reads_the_image_again(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    reuse_in_menu_plan(project)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert log.exists()
+    assert record["outcome"] == "findings"
+
+
+def approved_clean_review(tmp_path: Path, project: Path) -> list[Path]:
+    """A clean look run on a branch whose plan holds the owner Decision line, which the reviewer reads as approved; returns the images."""
+    branch_off(project)
+    decision_plan(project)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert (
+        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
+        == "clean"
+    )
+    return images
+
+
+def test_a_clean_review_that_read_a_decision_as_approved_is_read_again_after_reuse(
+    tmp_path: Path, project: Path
+) -> None:
+    images = approved_clean_review(tmp_path, project)
+    reuse_in_menu_plan(project)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    log.unlink()
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert log.exists()
+    assert "keep it: the close dialog asks for a note" not in prompt_text(log)
+    assert record["outcome"] == "findings"
+
+
+def test_a_clean_review_that_read_a_decision_as_approved_backs_no_head_after_reuse(
+    tmp_path: Path, project: Path
+) -> None:
+    import local_ui_proof
+    import look_records
+    import ui_proof
+
+    images = approved_clean_review(tmp_path, project)
+    (project / "notes.txt").write_text("unrelated\n")
+    assert len(look_records.records_for(project, commit(project, "notes"))) == 1
+    reuse_in_menu_plan(project)
+    head = head_of(project)
+    assert look_records.records_for(project, head) == []
+    after = [image.read_bytes() for image in images]
+    problem = ui_proof.look_problem(project, head, "", after)
+    assert problem is not None and "no record" in problem
+    opened = [{ui_measure_sha(image) for image in images}]
+    problem = local_ui_proof._local_look_problem(
+        project, project, head, opened, False, 0, lambda _: None
+    )
+    assert problem is not None and "no record" in problem
+
+
+def test_a_rerun_that_holds_back_a_disputed_image_keeps_the_dispute(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    next_head(project)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert not log.exists()
+    assert record["outcome"] == "clean"
+    held = cast(list[dict[str, object]], record.get("disputes", []))
+    assert [entry.get("relied") for entry in held] == [f"{PLAN}:{line}"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'Decision: `the card` stays — the owner said "keep the card" 2026-12-01',
+        'Decision: `the close dialog asks for a note` stays — the owner said "keep it: the close dialog asks for a note"',
+        'Decision: `the close dialog asks for a note` stays — the user approved the page with "Yes, ship it (Recommended)" 2026-12-01',
+        "Decision: `the close dialog asks for a note` stays — the owner, in session, 2026-12-01",
+    ],
+    ids=["other-element", "undated", "unrelated-yes", "no-quote"],
+)
+def test_a_decision_that_does_not_answer_the_item_leaves_it_open(
+    tmp_path: Path, project: Path, line: str
+) -> None:
+    refused_cite(tmp_path, project, [line])
+
+
 def test_a_decision_cite_does_not_clear_a_measured_item(
     tmp_path: Path, project: Path
 ) -> None:
@@ -152,7 +392,7 @@ def test_a_decision_line_that_the_reviewer_did_not_get_clears_nothing(
     look.record_path(project, head_of(project), [ui_measure_sha(images[0])]).write_text(
         record
     )
-    with pytest.raises(ValueError, match="not passed to the reviewer"):
+    with pytest.raises(ValueError, match="is not among the Decision lines of this"):
         dispute(project, images, NEW, [f"{other}:{line}-{line}"])
 
 
@@ -491,7 +731,62 @@ def test_a_decision_heading_with_two_spaces_is_read_and_an_en_dash_is_refused() 
     spaced = text.replace("## ux_reference", "##  ux_reference")
     line = spaced.splitlines().index(CHOICE) + 1
     assert look_ends.decisions_of(PLAN, spaced.encode()) == [f"{PLAN}:{line} {CHOICE}"]
+    en_dash = text.replace(" — the owner", " – the owner")
+    assert en_dash != text
     with pytest.raises(ValueError, match="Decision line needs"):
-        look_ends.decisions_of(
-            PLAN, text.replace(" — maintainer", " – maintainer").encode()
-        )
+        look_ends.decisions_of(PLAN, en_dash.encode())
+
+
+def test_the_dispute_help_names_each_condition_of_a_decision_cite() -> None:
+    checks = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
+    for text in (" ".join(look.FINDINGS_NOTE.split()), " ".join(checks.split())):
+        assert "When another Decision line of the branch quotes the same owner" in text
+        assert "asked question" in text
+        assert "as one phrase" in text
+        assert "route of its image in backticks or quotes" in text
+    ux = (SOURCE / ".agents/skills/he-plan/references/ux.md").read_text()
+    assert "hold each of those names as one phrase" in " ".join(ux.split())
+
+
+@pytest.mark.parametrize("above", [True, False], ids=["above", "below"])
+def test_a_new_line_that_quotes_the_answer_of_a_page_review_stops_its_carry(
+    tmp_path: Path, project: Path, above: bool
+) -> None:
+    import look_records
+    from test_look_decision_placement import capture_record
+    from test_look_facts import values
+
+    branch_off(project)
+    line = decision_plan(project, CHOICE.replace("stays —", "stays on /leads —"))
+    images = make_images(project, 1)
+    capture_record(images[0], "/leads", values(), head_of(project))
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    found = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert found["outcome"] == "clean"
+    orders = CHOICE.replace(
+        "`the close dialog asks for a note` stays", "`site menu` goes on /orders"
+    )
+    text = (project / PLAN).read_text().splitlines()
+    text.insert(line - 1 if above else line, orders)
+    (project / PLAN).write_text("\n".join(text) + "\n")
+    assert look_records.records_for(project, commit(project, "orders line")) == []
+
+
+def test_a_decision_dispute_of_a_carried_finding_reads_the_plans_of_its_commit_once(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_dispute
+
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    next_head(project)
+    scanned: list[str] = []
+    real = look_dispute._branch_decisions
+
+    def counted(root: Path, head: str) -> list[object]:
+        scanned.append(head)
+        return list(real(root, head))
+
+    monkeypatch.setattr(look_dispute, "_branch_decisions", counted)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    assert scanned == [head_of(project)]

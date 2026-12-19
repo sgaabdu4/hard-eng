@@ -569,12 +569,13 @@ def question_refusal(payload: dict[object, object]) -> dict[str, object] | None:
     from functools import partial
 
     from gate_config import JsonObject
-    from person_words import person_in
+    from person_words import person_in, transcript
     from turn_rules import skip_problem
 
     path = payload.get("transcript_path")
     named: JsonObject = {"transcript_path": path if isinstance(path, str) else ""}
-    found = skip_problem(lowered, partial(person_in, named), "The question card")
+    person = partial(person_in, partial(transcript, named))
+    found = skip_problem(lowered, person, "The question card")
     return deny(f"Question refused: {found}") if found else None
 
 

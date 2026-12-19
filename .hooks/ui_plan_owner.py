@@ -117,7 +117,12 @@ def _surface_items(tail: str, parts: bool = False) -> list[str] | None:
 
 def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
     """The routes named on the plan's `Surface:` line, or a syntax refusal when a backtick is unclosed or a route item follows a `rendered by` part."""
-    found = SURFACE_LINE.search(reference_section(plan_text))
+    return section_routes(reference_section(plan_text))
+
+
+def section_routes(section: str) -> tuple[list[str], str | None]:
+    """The routes of the `Surface:` line of a ux_reference section, as `surface_routes_or_problem` reads them."""
+    found = SURFACE_LINE.search(section)
     if not found:
         return [], None
     if (parts := _surface_items(found[1], parts=True)) is None:

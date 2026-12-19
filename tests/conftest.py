@@ -456,6 +456,7 @@ def ux_rules_block(**verdicts: str) -> str:
     for label, units in usability_rules():
         key = label.replace(" ", "_").replace("-", "_")
         default = "Pass — " + (", ".join(f"4 {unit}" for unit in units) or "checked")
+        default += " (helper lines)" if "removed" in units else ""
         lines.append(f"- {label}: {verdicts.get(key, default)}")
     return "\n".join(lines)
 

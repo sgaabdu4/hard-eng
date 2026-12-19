@@ -66,6 +66,8 @@ def test_a_fence_that_never_closes_hides_the_lines_after_it() -> None:
         ("on /users/Jane%20Doe only", ["/users/Jane%20Doe"]),
         ("a and/or b, see https://example.com/page, or src/file.py", []),
         ("on /#/orders only", ["/#/orders"]),
+        ("on /app/#/orders only", ["/app/#/orders"]),
+        ("on /orders#/x only", ["/orders#/x"]),
         ("on /app#/orders/[id] and /#/", ["/app#/orders/[id]", "/#/"]),
         ("see /docs#top", ["/docs"]),
     ],
@@ -107,11 +109,11 @@ ANY_GREY = f"7 Decision: keep Cancel grey — {GIVEN}"
 def test_a_look_of_a_hash_screen_gets_only_the_decisions_for_that_screen(
     route: str, kept: list[str]
 ) -> None:
+    from decision_lines import for_route
     from look_ends import decision_text
-    from look_records import _for_route
 
     texts = [decision_text(entry) for entry in (HASH_BAR, PATH_BAR, ANY_GREY)]
-    assert _for_route(texts, route, True) == [decision_text(line) for line in kept]
+    assert for_route(texts, route, True) == [decision_text(line) for line in kept]
 
 
 def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
@@ -124,7 +126,7 @@ def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
 
 ANSWERING = (
     "# Plan\n\n## ux_reference\n\n"
-    f'Decision: keep "Save" grey on /orders — {GIVEN}\n'
+    'Decision: keep "Save" grey on /orders — the owner said "keep Save grey on orders" 2026-12-01\n'
     'Decision: keep "Cancel" grey — maintainer said so in the call\n'
     "```\n"
     f"Decision: sample — {GIVEN}\n"
@@ -139,7 +141,7 @@ def look_answers(text: str) -> list[str]:
 
     entries = decisions_of("features/a/PLAN.md", text.encode())
     found = [(e.partition(" ")[0], e.partition(" ")[2]) for e in entries]
-    return [owner.place for owner in owners(found) if owner.dated]
+    return [owner.place for owner in owners(found, set()) if owner.proven]
 
 
 def challenge_answers(text: str) -> list[str]:
@@ -151,6 +153,12 @@ def challenge_answers(text: str) -> list[str]:
 def test_look_and_challenge_answer_with_the_same_decision_lines() -> None:
     assert look_answers(ANSWERING) == ["features/a/PLAN.md:5"]
     assert challenge_answers(ANSWERING) == look_answers(ANSWERING)
+
+
+def test_an_unquoted_dated_line_answers_challenge_but_not_look() -> None:
+    text = f'# Plan\n\n## ux_reference\n\nDecision: keep "Save" grey — {GIVEN}\n'
+    assert challenge_answers(text) == ["features/a/PLAN.md:5"]
+    assert look_answers(text) == []
 
 
 @pytest.mark.parametrize(
@@ -177,5 +185,195 @@ def test_look_and_challenge_refuse_the_same_line_when_it_is_cited_alone() -> Non
     from look_dispute import owners
 
     line = "Decision: keep it — pending owner approval 2026-12-01"
-    assert owners([("features/a/PLAN.md:5", line)]) == []
+    assert owners([("features/a/PLAN.md:5", line)], set()) == []
     assert challenge_answers(f"# Plan\n\n## ux_reference\n\n{line}\n") == []
+
+
+def owned(line: str) -> frozenset[str]:
+    from decision_lines import answered_names, read_line
+
+    decision = read_line(line)
+    assert decision is not None
+    return answered_names(decision)
+
+
+def test_quoted_yes_that_does_not_name_the_choice_answers_nothing() -> None:
+    line = 'Decision: the `/reset` page has no `menu` or `footer` — the user approved the page with "Yes, ship it (Recommended)" 2026-12-17'
+    assert owned(line) == frozenset()
+
+
+def test_a_shared_word_in_the_choice_is_not_enough() -> None:
+    line = 'Decision: ship the page with no `site menu` or `footer` — the owner said "Yes, ship it (Recommended)" 2026-12-17'
+    assert owned(line) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("said", "names"),
+    [
+        ("Keep the Help menu in the site header", frozenset()),
+        ("Drop the site menu on this page", frozenset({"site menu"})),
+    ],
+    ids=["words-apart", "phrase"],
+)
+def test_a_choice_name_counts_only_as_a_whole_phrase_of_the_owner_words(
+    said: str, names: frozenset[str]
+) -> None:
+    line = f'Decision: the page has no `site menu` — the owner said "{said}" 2026-12-17'
+    assert owned(line) == names
+
+
+def test_yes_to_an_asked_question_that_names_the_choice_answers() -> None:
+    line = 'Decision: the `/reset` page has no `footer` — asked "may the reset page drop the footer?", the owner said "yes" 2026-12-17'
+    assert owned(line) == frozenset({"reset", "footer"})
+
+
+def places(*lines: str) -> set[str]:
+    from decision_lines import read_line, reused
+
+    found = [(str(n), d) for n, line in enumerate(lines) if (d := read_line(line))]
+    return reused(found)
+
+
+YES = '"Yes, drop the menu and the footer" 2026-12-17'
+
+
+def test_one_yes_split_over_two_plans_answers_neither() -> None:
+    assert places(
+        f"Decision: `menu` goes — the owner said {YES}",
+        f"Decision: `footer` goes — the owner said {YES}",
+    ) == {"0", "1"}
+
+
+def test_one_yes_with_changed_punctuation_is_still_reuse() -> None:
+    assert places(
+        f"Decision: `menu` goes — the owner said {YES}",
+        'Decision: `footer` goes — the owner said "yes drop the menu and the footer!" 2026-12-17',
+    ) == {"0", "1"}
+
+
+def test_two_yeses_to_two_quoted_questions_both_answer() -> None:
+    assert (
+        places(
+            'Decision: `menu` goes — asked "drop the menu?", the owner said "yes" 2026-12-17',
+            'Decision: `footer` goes — asked "drop the footer?", the owner said "yes" 2026-12-17',
+        )
+        == set()
+    )
+
+
+def test_one_asked_question_answers_only_the_lines_whose_part_it_names() -> None:
+    asked = 'asked "drop the menu and the footer?", the owner said "yes" 2026-12-17'
+    assert places(
+        f"Decision: `menu` goes — {asked}",
+        f"Decision: `footer` goes — {asked}",
+        f"Decision: `badge` goes — {asked}",
+    ) == {"2"}
+
+
+ASKED_FOOTER = 'Decision: the `/reset` page has no `footer` — asked "may the reset page drop the footer?", the owner said'
+
+
+@pytest.mark.parametrize(
+    ("said", "names"),
+    [
+        ("No", frozenset()),
+        ("No (Recommended)", frozenset()),
+        ("not now", frozenset()),
+        ("never", frozenset()),
+        ("don't", frozenset()),
+        ("pending", frozenset()),
+        ("TBD", frozenset()),
+        ("Please keep it", frozenset()),
+        ("now is fine", frozenset()),
+        ("noted, go ahead", frozenset()),
+        ("good", frozenset()),
+        ("yesterday was fine", frozenset()),
+        ("yes", frozenset({"reset", "footer"})),
+        ("Yes (Recommended)", frozenset({"reset", "footer"})),
+        ("OK", frozenset({"reset", "footer"})),
+        ("okay, drop it", frozenset()),
+        ("Yes, but keep the footer", frozenset()),
+        ("Yes.", frozenset({"reset", "footer"})),
+        ("ok, go ahead", frozenset({"reset", "footer"})),
+        ("yes please", frozenset({"reset", "footer"})),
+        ("Yes, thanks!", frozenset({"reset", "footer"})),
+        ("go ahead", frozenset({"reset", "footer"})),
+        ("sure", frozenset({"reset", "footer"})),
+        ("approved", frozenset({"reset", "footer"})),
+        ("please do", frozenset({"reset", "footer"})),
+        ("confirmed", frozenset({"reset", "footer"})),
+    ],
+    ids=[
+        "no",
+        "no-recommended",
+        "not",
+        "never",
+        "dont",
+        "pending",
+        "tbd",
+        "keep-it",
+        "now-is-fine",
+        "noted",
+        "good",
+        "yesterday",
+        "yes",
+        "yes-recommended",
+        "ok",
+        "okay-with-more-words",
+        "yes-but",
+        "yes-dot",
+        "ok-go-ahead",
+        "yes-please",
+        "yes-thanks",
+        "go-ahead",
+        "sure",
+        "approved",
+        "please-do",
+        "confirmed",
+    ],
+)
+def test_an_asked_reply_answers_only_when_it_is_a_whole_phrase_of_agreement(
+    said: str, names: frozenset[str]
+) -> None:
+    assert owned(f'{ASKED_FOOTER} "{said}" 2026-12-17') == names
+
+
+def test_a_yes_that_keeps_what_the_line_removes_answers_nothing() -> None:
+    line = 'Decision: the page has no `footer` — asked "Can we simplify the page and drop the footer?", the owner said "Yes, but keep the footer" 2026-12-17'
+    assert owned(line) == frozenset()
+
+
+def test_a_pending_word_in_the_quoted_question_does_not_refuse_the_line() -> None:
+    line = 'Decision: keep the `Pending orders` tab — asked "keep the Pending orders tab?", the owner said "yes" 2026-12-17'
+    assert owned(line) == frozenset({"pending orders"})
+
+
+def test_a_pending_word_outside_the_quotes_still_refuses_the_line() -> None:
+    from decision_lines import read_line
+
+    line = 'Decision: keep the `Pending orders` tab — asked "keep the Pending orders tab?", the owner said "yes", approval pending 2026-12-17'
+    assert read_line(line) is None
+
+
+def test_words_in_backticks_after_the_dash_are_a_reference_not_owner_words() -> None:
+    line = "Decision: keep the `footer` — the owner said `keep the footer` 2026-12-17"
+    assert owned(line) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("approval", "answers"),
+    [
+        ('set by `"headerStyle": "compact"` in `app.json`, 2026-12-17', []),
+        (
+            'the owner said "keep the `footer` here" 2026-12-17',
+            ["keep the footer here"],
+        ),
+    ],
+    ids=["quotes-inside-backticks", "backticks-inside-quotes"],
+)
+def test_a_backtick_span_is_a_reference_before_any_spoken_quote(
+    approval: str, answers: list[str]
+) -> None:
+    from decision_lines import owner_quotes
+
+    assert owner_quotes(approval) == (answers, [])

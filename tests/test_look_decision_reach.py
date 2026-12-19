@@ -27,7 +27,7 @@ project = pytest.fixture(look_project)
 
 LEADS = "image-1.png: Close button [align] is not centred in its row"
 ORDERS = "image-2.png: Close button [align] is not centred in its row"
-BULK = "Decision: `Bulk Edit` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
+BULK = 'Decision: `Bulk Edit` stays at the row end on `/leads` — the owner said "keep Bulk Edit at the row end on /leads" 2026-12-01'
 
 
 def failing_items(
@@ -116,7 +116,7 @@ def test_the_route_comes_from_the_capture_record_of_the_reviewed_image(
             }
         )
     )
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, LEADS, [cite])
 
 
@@ -147,7 +147,7 @@ def test_a_renamed_copy_takes_its_route_from_its_bytes_only_when_they_name_one_r
     if answered:
         assert dispute(project, images, LEADS, [cite]) == 0
     else:
-        with pytest.raises(ValueError, match="names the route and the element"):
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
             dispute(project, images, LEADS, [cite])
 
 
@@ -168,7 +168,7 @@ def test_a_decision_covers_the_page_it_names_and_no_page_below_it(
     if answered:
         assert dispute(project, images, ALIGN, [cite]) == 0
     else:
-        with pytest.raises(ValueError, match="names the route and the element"):
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
             dispute(project, images, ALIGN, [cite])
 
 
@@ -189,16 +189,16 @@ def test_a_decision_names_the_element_or_the_measured_pair_exactly(
     if answered:
         assert dispute(project, images, item, [cite]) == 0
     else:
-        with pytest.raises(ValueError, match="names the route and the element"):
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
             dispute(project, images, item, [cite])
 
 
 def test_a_decision_that_names_another_pair_does_not_answer_a_measured_pair(
     tmp_path: Path, project: Path
 ) -> None:
-    decision = "Decision: `Save` and `Close` may touch on `/leads` — maintainer, in session, 2026-12-01"
+    decision = 'Decision: `Save` and `Close` may touch on `/leads` — the owner said "Save and Close may touch on /leads" 2026-12-01'
     images, cite = real_gap(tmp_path, project, decision)
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, GAP, [cite])
 
 
@@ -222,14 +222,16 @@ def test_a_date_that_is_no_day_of_the_calendar_answers_nothing(
 ) -> None:
     decision = OWNER.replace("2026-12-01", "2026-02-30")
     images, line = decided(tmp_path, project, decision, ALIGN)
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
 
 
 def test_a_dispute_reads_the_rules_the_captures_and_the_images_once(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    decision = OWNER.replace("`/leads`", "`/leads`, `/orders` and `/billing`")
+    decision = OWNER.replace("`/leads`", "`/leads`, `/orders` and `/billing`").replace(
+        'on /leads"', 'on /leads, /orders and /billing"'
+    )
     items = [LEADS, ORDERS, LEADS.replace("image-1", "image-3")]
     images, cite = pages(
         tmp_path, project, decision, items, ["/leads", "/orders", "/billing"]

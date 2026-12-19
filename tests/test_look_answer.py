@@ -1,6 +1,8 @@
 """The reviewer's answer: the rule line forms it may write, and the Fail lines that cannot stand."""
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import look_answer
@@ -127,6 +129,38 @@ def test_a_fail_line_that_cannot_stand_is_refused(
     record = look_with_line(tmp_path, project, line, outcome)
     assert str(record["outcome"]).startswith(outcome)
     assert reason in str(record["outcome"])
+
+
+@pytest.mark.parametrize(
+    "fix",
+    [
+        "remove the helper line",
+        "move the three row actions into a row menu",
+        "use the theme accent dot instead of the New badge",
+        "remove the helper line under the table header",
+    ],
+)
+def test_no_clutter_fail_whose_fix_names_a_page_part_stands(
+    tmp_path: Path, project: Path, fix: str
+) -> None:
+    line = (
+        "No clutter: Fail — image-1.png: a helper line repeats the title. "
+        f"Fix: {fix} (kept 15, removed 1)"
+    )
+    record = look_with_line(tmp_path, project, line, "findings")
+    assert record["outcome"] == "findings"
+
+
+def test_loading_the_look_records_leaves_the_no_clutter_reader_unloaded() -> None:
+    hooks = Path(look_answer.__file__).parent
+    code = (
+        f"import sys\nsys.path.insert(0, {str(hooks)!r})\nimport look_records\n"
+        "print('no_clutter' in sys.modules)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.strip() == "False"
 
 
 def look_with_line(

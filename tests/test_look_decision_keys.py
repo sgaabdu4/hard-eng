@@ -144,3 +144,15 @@ def test_a_scope_line_that_names_one_screen_changes_only_its_key(
     after = keys(tmp_path, [], digests, "Board.\n/settings shows two cards.")
     assert after[0] != before[0]
     assert after[1] == before[1]
+
+
+def test_a_removed_page_decision_rereads_an_image_that_two_pages_captured_alike(
+    tmp_path: Path,
+) -> None:
+    capture(tmp_path, "leads", "c" * 64, "/leads")
+    capture(tmp_path, "orders", "c" * 64, "/orders")
+    leads = decision(5, "the `footer` stays on /leads")
+    other = decision(6, "the `badge` goes")
+    before = keys(tmp_path, [leads, other], ["c" * 64])
+    after = keys(tmp_path, [other], ["c" * 64])
+    assert after != before
