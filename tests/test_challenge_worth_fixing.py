@@ -19,7 +19,9 @@ BOTH = (
 )
 
 
-def first(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str) -> str:
+def first(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> str:
     """A first open review by a stand-in reviewer that prints `output`; the reviewed head."""
     monkeypatch.setenv("CLAUDECODE", "1")
     (branch / "src").mkdir()
@@ -86,7 +88,9 @@ def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
     head = commit(root, "fix the finding")
     _, scope = challenge.covered_point(root, None, head)
     save_checked_review(
-        root, (head, scope), "app.py:1 `worth fixing` the new name reads oddly\nVERDICT: findings"
+        root,
+        (head, scope),
+        "app.py:1 `worth fixing` the new name reads oddly\nVERDICT: findings",
     )
     record = challenge.store(root, head).with_suffix(".json").read_text()
     assert '"outcome": "clean"' in record

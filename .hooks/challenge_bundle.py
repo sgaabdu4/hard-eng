@@ -16,12 +16,14 @@ from challenge import (
     HISTORY_BYTES,
     JOIN_TARGET,
     KINDS,
+    NOT_BLOCKING,
     REVIEW_BYTES,
     TASK,
     VERDICTS,
     clip,
     closed,
     earlier_reviews,
+    finding_lines,
     newest_decisions,
     store,
     undotted,
@@ -48,7 +50,6 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
-NOT_BLOCKING = "Not blocking: record each `worth fixing` point below as a follow-up after the merge."
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 LATER_ROUND = (
     "The last review of this branch ended with the points "
@@ -72,7 +73,9 @@ CLOSING = (
     "This is a closing round. " + LATER_ROUND + "; "
     "if the diff and source lines below already settle every point, answer directly with no tool "
     "calls, and read full files only when a point needs more context. The open hunt is over: a new point does not count, "
-    "in old code or in a fix, so report none. " + RECHECK + "Finish with one last line, exactly `VERDICT: clean` when no listed "
+    "in old code or in a fix, so report none. "
+    + RECHECK
+    + "Finish with one last line, exactly `VERDICT: clean` when no listed "
     "point is still open, else `VERDICT: findings`.\n{fence}\n{block}\n{fence}"
 )
 DELTA = (
@@ -123,21 +126,6 @@ def verdict_of(reviewer: str, cut: bool, output: str) -> str:
     return VERDICTS[lines[-1]]
 
 
-def finding_lines(text: str) -> list[tuple[str, str, bool]]:
-    """Each finding line of a review with its file:line and whether it blocks: a `must fix` line and the place lines after it block; a `worth fixing` line and the place lines after it do not."""
-    found: list[tuple[str, str, bool]] = []
-    blocks = True
-    for line in text.splitlines():
-        if start := FINDING_START.match(line):
-            lowered = line.lower()
-            if "must fix" in lowered:
-                blocks = True
-            elif "worth fixing" in lowered:
-                blocks = False
-            found.append((start[1], line, blocks))
-    return found
-
-
 def blocking(text: str) -> tuple[str, str]:
     """A review's text and outcome when only `must fix` points block: findings that name places, none of which blocks, give a clean round that keeps its `worth fixing` points under the line that says they do not block."""
     lines = finding_lines(text)
@@ -148,6 +136,15 @@ def blocking(text: str) -> tuple[str, str]:
     body[first:first] = [NOT_BLOCKING]
     body[-1:] = ["VERDICT: clean"]
     return "\n".join(body) + "\n", "clean"
+
+
+def counted_outcome(
+    root: Path, output: str, outcome: str, places: list[str]
+) -> tuple[str, str]:
+    """The text and outcome that a review records: in a later round only findings at `places` count, and only a `must fix` point blocks."""
+    if places and outcome == "findings":
+        output, outcome = closed(root, output, places)
+    return blocking(output) if outcome == "findings" else (output, outcome)
 
 
 def checked_verdict(
@@ -161,8 +158,8 @@ def checked_verdict(
     outcome = verdict_of(reviewer, cut, output)
     points = review_closing(root, reviewed, outcome, common)
     if cut and outcome == "findings":
-        normalized = closed(root, output, points)[0] if points else output
-        final = verdict_of(reviewer, cut, blocking(normalized)[0])
+        normalized = counted_outcome(root, output, outcome, points)[0]
+        final = verdict_of(reviewer, cut, normalized)
         if final.startswith("not done"):
             return final, []
     return outcome, points
@@ -228,12 +225,12 @@ def closing_prompt(
     parts.append(f"Review by {reviewer} at {commit}:\n{shown}")
     if shown != text:
         parts.append("That review is cut for size. Its points: " + ", ".join(points))
-    text = CLOSING if patches is not None else DELTA
+    template = CLOSING if patches is not None else DELTA
     used = (
         len("\n".join(parts).encode())
         + len(TASK.encode())
         + len(KINDS.encode())
-        + len(text.encode())
+        + len(template.encode())
     )
     room = min(
         CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES, max(0, PROMPT_LIMIT_BYTES - used)
@@ -258,7 +255,10 @@ def closing_prompt(
     kind, counts = (
         ("Closing round", "no new point counts")
         if patches is not None
-        else ("Delta round", f"a new point counts only on a line changed since {commit[:12]}")
+        else (
+            "Delta round",
+            f"a new point counts only on a line changed since {commit[:12]}",
+        )
     )
     print(
         f"{kind}: {len(points)} lines of the last review are checked again and "
@@ -272,7 +272,7 @@ def closing_prompt(
     task = (TASK + KINDS).format(target=target)
     if any(CUT_MARK in part for part in parts):
         task += CUT_RULE + " "
-    return task + text.format(
+    return task + template.format(
         nonce=nonce, revision=span[1], fence=f"FENCE {nonce}", block="\n".join(parts)
     )
 
@@ -800,7 +800,9 @@ def closing_bundle(
             note = _cut_note("", kept, diff_room, (diff_base, revision))
             part = (
                 f"Diff since last review ({diff_base[:12]}..{revision[:12]}):\n"
-                + _clip_lines("".join(body for _, body in kept).strip(), diff_room, note)
+                + _clip_lines(
+                    "".join(body for _, body in kept).strip(), diff_room, note
+                )
             )
             sections.append(part)
             used += len(part.encode()) + 2

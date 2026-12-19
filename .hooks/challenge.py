@@ -82,6 +82,7 @@ HUNT = (
 VERDICT = "Finish with one last line, exactly `VERDICT: clean` or `VERDICT: findings`."
 PROMPT = TASK + KINDS + HUNT + VERDICT
 JOIN_TARGET = "the join edits and resolved paths in the prepared bundle"
+NOT_BLOCKING = "Not blocking: record each `worth fixing` point below as a follow-up after the merge."
 NOT_COUNTED = "Not counted, new and on no changed line: "
 CUT_READ = "CUT FILES: all read"
 CUT_RULE = f"When the bundle is cut, follow the cut notice to read each affected file. Then write `{CUT_READ}` just before the VERDICT line. A clean review of a cut bundle requires that line."
@@ -471,6 +472,21 @@ def newest_decisions(declined: list[str]) -> list[str]:
     return declined
 
 
+def finding_lines(text: str) -> list[tuple[str, str, bool]]:
+    """Each finding line of a review with its file:line and whether it blocks: a `must fix` line and the place lines after it block; a `worth fixing` line and the place lines after it do not."""
+    found: list[tuple[str, str, bool]] = []
+    blocks = True
+    for line in text.splitlines():
+        if start := FINDING_START.match(line):
+            lowered = line.lower()
+            if "must fix" in lowered:
+                blocks = True
+            elif "worth fixing" in lowered:
+                blocks = False
+            found.append((start[1], line, blocks))
+    return found
+
+
 def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
     """The text and the outcome of a later round. A finding line counts when its first file:line, or any file:line on it, is one of `places`: a point of the last review, or in a delta round a line changed since it; any other is marked as not counted, and with none that counts the round is clean."""
     body = text.rstrip().splitlines()
@@ -479,7 +495,9 @@ def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
         found = FINDING_START.match(line)
         if found and (
             found[1] in places
-            or any(undotted(root, place) in places for place in CITED_LINE.findall(line))
+            or any(
+                undotted(root, place) in places for place in CITED_LINE.findall(line)
+            )
         ):
             counted += 1
         elif found:
@@ -788,12 +806,9 @@ def save(
     revision, covers = reviewed
     outcome, output = result
     common = common or common_dir(root)
-    if closing and outcome == "findings":
-        output, outcome = closed(root, output, closing)
-    if outcome == "findings":
-        from challenge_bundle import blocking
+    from challenge_bundle import counted_outcome
 
-        output, outcome = blocking(output)
+    output, outcome = counted_outcome(root, output, outcome, closing)
     path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
@@ -847,8 +862,6 @@ def save(
 
 def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> None:
     """Tell the working session, never the reviewing one, what to do with findings and which `worth fixing` points are follow-ups; from the second review of this branch that ended with findings, ask whether the part they lie in is needed."""
-    from challenge_bundle import NOT_BLOCKING, finding_lines
-
     output = store(root, revision).with_suffix(".txt")
     text = output.read_text(errors="replace") if output.is_file() else ""
     if worth := [line for _, line, blocks in finding_lines(text) if not blocks]:
@@ -893,8 +906,6 @@ def unanswered_findings(
     point: str | None = None,
 ) -> list[str]:
     """The `file:line` of each `must fix` finding in the reviewer's text that no `Review declined:` line in the plans names; a `worth fixing` finding does not block."""
-    from challenge_bundle import finding_lines
-
     output = Path(record.get("output", ""))
     text = output.read_text(errors="replace") if output.is_file() else ""
     lines = finding_lines(text)
