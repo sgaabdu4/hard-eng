@@ -598,6 +598,26 @@ def test_a_changed_element_counts_only_when_the_claim_names_it(
 
 
 @pytest.mark.parametrize(
+    ("item", "measured"),
+    [
+        (
+            WEIGHT,
+            values(texts=[text_fact("Price", weight=700), text_fact("Label", n=2)]),
+        ),
+        (LINE, values(lines=[{"at": "Price", "base": 20, "top": 10, "bottom": 30}])),
+    ],
+    ids=["repeated-label", "missing-row"],
+)
+def test_an_unresolved_comparison_in_both_captures_still_counts(
+    tmp_path: Path, project: Path, item: str, measured: dict[str, object]
+) -> None:
+    images = pictures(project, measured, measured)
+    record = read_item(tmp_path, project, images, item)
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+@pytest.mark.parametrize(
     ("kind", "item", "rows"),
     [
         ("weight", WEIGHT, "texts"),
