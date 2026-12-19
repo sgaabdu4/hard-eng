@@ -319,7 +319,7 @@ def newest_captures[T: Mapping[str, object]](
             not require_ancestor or commit == base or ancestor(root, commit, base)
         ):
             ordinary.append(record)
-        else:
+        elif record.get("dirty") is False:
             commits.setdefault(commit, []).append(record)
 
     changed = CHANGES.get((str(root), head, base))
