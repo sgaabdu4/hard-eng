@@ -235,3 +235,15 @@ def test_a_cut_delta_diff_needs_the_cut_read_line(
     path.write_text(path.read_text() + "y = 1\n")
     run(branch, tmp_path, "one more line", f"{challenge.CUT_READ}\nVERDICT: clean")
     assert record_of(branch)["outcome"] == "clean"
+
+
+def test_a_delta_round_names_only_the_diff_since_the_last_review(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    last = reviewed(branch, tmp_path, monkeypatch)
+    point = git(branch, "merge-base", "HEAD", "main")
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
+    head = git(branch, "rev-parse", "HEAD")
+    assert f"the change since the last review: `git diff {last} {head}`" in prompt
+    assert f"`git diff {point} " not in prompt

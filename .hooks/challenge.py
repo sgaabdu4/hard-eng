@@ -88,8 +88,9 @@ CUT_RULE = f"When the bundle is cut, follow the cut notice to read each affected
 FIX_RULES = (
     "Verify each finding against source first: a real one is a fault that the source "
     "shows and real use can reach, a project rule that the source breaks, or a part "
-    "that the source shows the intended outcome does not need. `must fix` and `worth fixing` both need a fix or a "
-    "decline. Name the mistake and fix every place in the change that has it, in this "
+    "that the source shows the intended outcome does not need. `must fix` needs a fix or a "
+    "decline; a `worth fixing` point does not block, so record it as a follow-up after "
+    "the merge. Name the mistake and fix every place in the change that has it, in this "
     "round: each place, or once in the code they share. Fix a fault in a part that "
     "the intended outcome needs with the smallest correct change: a check in the "
     "faulty code and a test are fine, and a new mode, option, fallback or stored "
@@ -789,6 +790,10 @@ def save(
     common = common or common_dir(root)
     if closing and outcome == "findings":
         output, outcome = closed(root, output, closing)
+    if outcome == "findings":
+        from challenge_bundle import blocking
+
+        output, outcome = blocking(output)
     path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
@@ -841,7 +846,13 @@ def save(
 
 
 def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> None:
-    """Tell the working session, never the reviewing one, what to do with findings; from the second review of this branch that ended with findings, ask whether the part they lie in is needed."""
+    """Tell the working session, never the reviewing one, what to do with findings and which `worth fixing` points are follow-ups; from the second review of this branch that ended with findings, ask whether the part they lie in is needed."""
+    from challenge_bundle import NOT_BLOCKING, finding_lines
+
+    output = store(root, revision).with_suffix(".txt")
+    text = output.read_text(errors="replace") if output.is_file() else ""
+    if worth := [line for _, line, blocks in finding_lines(text) if not blocks]:
+        print("\n".join([NOT_BLOCKING, *worth]))
     if outcome != "findings":
         return
     from challenge_tree import conflicted_join, review_tree
@@ -881,18 +892,17 @@ def unanswered_findings(
     *,
     point: str | None = None,
 ) -> list[str]:
-    """The `file:line` of each finding in the reviewer's text that no `Review declined:` line in the plans names."""
+    """The `file:line` of each `must fix` finding in the reviewer's text that no `Review declined:` line in the plans names; a `worth fixing` finding does not block."""
+    from challenge_bundle import finding_lines
+
     output = Path(record.get("output", ""))
     text = output.read_text(errors="replace") if output.is_file() else ""
-    found = dict.fromkeys(
-        undotted(root, match[1])
-        for line in text.splitlines()
-        if (match := FINDING_START.match(line))
-    )
+    lines = finding_lines(text)
+    found = dict.fromkeys(undotted(root, place) for place, _, blocks in lines if blocks)
     branch_start = default_branch_point(root) if point is None else point
     texts = changed_plan_texts(root, branch_start, revision) if branch_start else []
     declined = declined_in(texts)
-    if not found:
+    if not lines:
         return [] if declined else ["findings that name no file and line"]
     answered = {
         cited

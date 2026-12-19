@@ -1,0 +1,92 @@
+"""Only a `must fix` point blocks: a round whose open points are all `worth fixing` is clean and prints them as follow-ups (#1533)."""
+
+from pathlib import Path
+
+import challenge
+import challenge_bundle
+import pytest
+from conftest import commit, git
+from test_challenge_closing_scope import save_checked_review
+from test_challenge_delta_round import counted, edit, reviewed, run
+from test_join_review_workflow import find_join_error
+
+WORTH = "src/a.py:3 `worth fixing` a fallback that the outcome does not need\nVERDICT: findings"
+BOTH = (
+    "src/a.py:3 `must fix` the list is read while it is empty\n"
+    "src/b.py:9 the same read\n"
+    "src/c.py:12 `worth fixing` a fallback that the outcome does not need\n"
+    "VERDICT: findings"
+)
+
+
+def first(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str) -> str:
+    """A first open review by a stand-in reviewer that prints `output`; the reviewed head."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text("value = 1\n")
+    run(branch, tmp_path, "the change", output)
+    return git(branch, "rev-parse", "HEAD")
+
+
+def test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    head = first(branch, tmp_path, monkeypatch, WORTH)
+    shown = capsys.readouterr().out
+    outcome, open_places, text = counted(branch)
+    assert outcome == "clean"
+    assert open_places == []
+    assert f"{challenge_bundle.NOT_BLOCKING}\n{WORTH.splitlines()[0]}" in text
+    assert f"{challenge_bundle.NOT_BLOCKING}\n{WORTH.splitlines()[0]}" in shown
+    assert text.endswith("VERDICT: clean\n")
+    big = (False, "a big change")
+    assert challenge.shipping_note(branch, head, verdict=big) == (
+        "Independent review by codex: clean"
+    )
+    assert isinstance(challenge.checked_review(branch, head, verdict=big), dict)
+
+
+def test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    head = first(branch, tmp_path, monkeypatch, BOTH)
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/a.py:3", "src/b.py:9"]
+    assert f"{challenge_bundle.NOT_BLOCKING}\n{BOTH.splitlines()[2]}" in (
+        capsys.readouterr().out
+    )
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\. "):
+        challenge.shipping_note(branch, head, verdict=(False, "a big change"))
+
+
+def test_a_delta_round_whose_new_point_is_worth_fixing_is_clean(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 3\nguard = values or None\n")
+    run(branch, tmp_path, "fix", WORTH.replace("src/a.py:3", "src/a.py:4"))
+    outcome, open_places, text = counted(branch)
+    assert outcome == "clean"
+    assert open_places == []
+    assert challenge_bundle.NOT_BLOCKING in text
+
+
+def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
+    tmp_path: Path,
+) -> None:
+    root, app = find_join_error(tmp_path)
+    app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
+    head = commit(root, "fix the finding")
+    _, scope = challenge.covered_point(root, None, head)
+    save_checked_review(
+        root, (head, scope), "app.py:1 `worth fixing` the new name reads oddly\nVERDICT: findings"
+    )
+    record = challenge.store(root, head).with_suffix(".json").read_text()
+    assert '"outcome": "clean"' in record

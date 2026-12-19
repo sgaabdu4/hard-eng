@@ -193,7 +193,7 @@ def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machine
     assert "a check in the faulty code and a test are fine" in shown
     assert "a new mode, option, fallback or stored state is not" in shown
     assert "every file:line of the finding before the `::`" in shown
-    assert "`must fix` and `worth fixing` both need a fix or a decline" in shown
+    assert "`must fix` needs a fix or a decline; a `worth fixing` point does not block" in shown
     assert "cannot tell whether the outcome needs a part, keep it" in shown
     assert "review rounds with findings" not in shown
 
@@ -267,7 +267,7 @@ def test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship(
     big(branch)
     head = review_with(branch, tmp_path, monkeypatch, PLACES)
     assert "every file:line of the finding before the `::`" in capsys.readouterr().out
-    with pytest.raises(ValueError, match=r"src/a\.py:3, src/b\.py:9, src/c\.py:12\."):
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\. "):
         challenge.shipping_note(branch, head)
     fallback = "src/c.py:12 the fallback :: the plan needs it"
     declined_plan(branch, "src/a.py:3 the empty read :: no caller passes one", fallback)
