@@ -85,6 +85,7 @@ PROMPT = TASK + KINDS + HUNT + VERDICT
 JOIN_TARGET = "the join edits and resolved paths in the prepared bundle"
 NOT_BLOCKING = "Not blocking: record each `worth fixing` point below as a follow-up after the merge."
 NOT_COUNTED = "Not counted, new and on no changed line: "
+UNPLACED_MUST_FIX = "a `must fix` that names no file and line"
 CUT_READ = "CUT FILES: all read"
 CUT_RULE = f"When the bundle is cut, follow the cut notice to read each affected file. Then write `{CUT_READ}` just before the VERDICT line. A clean review of a cut bundle requires that line."
 FIX_RULES = (
@@ -487,24 +488,13 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
     ]
 
 
-def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
-    """The text and the outcome of a later round. A finding line counts when its first file:line, or any file:line on it, is one of `places`: a point of the last review, or in a delta round a line changed since it; any other is marked as not counted, and with none that counts the round is clean."""
-    body = text.rstrip().splitlines()
-    counted = 0
-    for index, line in enumerate(body):
-        found = FINDING_START.match(line)
-        if found and (
-            found[1] in places
-            or any(
-                undotted(root, place) in places for place in CITED_LINE.findall(line)
-            )
-        ):
-            counted += 1
-        elif found:
-            body[index] = NOT_COUNTED + line
-    if not counted:
-        body[-1:] = ["VERDICT: clean"]
-    return "\n".join(body) + "\n", "findings" if counted else "clean"
+def unplaced_must_fix(text: str) -> bool:
+    """Whether a line that names no file:line and is not marked as not counted says `must fix`."""
+    return any(
+        "must fix" in line.lower()
+        for line in text.splitlines()
+        if not FINDING_START.match(line) and not line.startswith(NOT_COUNTED)
+    )
 
 
 def prompt_for(
@@ -909,21 +899,19 @@ def unanswered_findings(
     output = Path(record.get("output", ""))
     text = output.read_text(errors="replace") if output.is_file() else ""
     lines = finding_lines(text)
-    weighed = record.get("outcome") != "findings" or any(b for _, _, b in lines)
-    found = dict.fromkeys(
-        undotted(root, place) for place, _, blocks in lines if blocks or not weighed
-    )
+    unplaced = [UNPLACED_MUST_FIX] if unplaced_must_fix(text) else []
+    found = dict.fromkeys(undotted(root, place) for place, _, blocks in lines if blocks)
     branch_start = default_branch_point(root) if point is None else point
     texts = changed_plan_texts(root, branch_start, revision) if branch_start else []
     declined = declined_in(texts)
     if not lines:
-        return [] if declined else ["findings that name no file and line"]
+        return unplaced or ([] if declined else ["findings that name no file and line"])
     answered = {
         cited
         for line in declined
         for cited in CITED_LINE.findall(line.split(" :: ")[0])
     } | set(decided_places(texts))
-    return [item for item in found if item not in answered]
+    return [*unplaced, *(item for item in found if item not in answered)]
 
 
 def checked_review(

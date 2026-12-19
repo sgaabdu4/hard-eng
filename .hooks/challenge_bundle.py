@@ -10,6 +10,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from challenge import (
+    CITED_LINE,
     CLOSING_BYTES,
     CUT_READ,
     CUT_RULE,
@@ -24,12 +25,12 @@ from challenge import (
     TASK,
     VERDICTS,
     clip,
-    closed,
     earlier_reviews,
     finding_lines,
     newest_decisions,
     store,
     undotted,
+    unplaced_must_fix,
 )
 from challenge_carry import SUBMODULES
 from challenge_tree import MergePatch, inherited_tips, review_tree
@@ -150,18 +151,33 @@ def blocking(text: str) -> tuple[str, str]:
     """A review's text and outcome when only `must fix` points block: findings that name places, none of which blocks, give a clean round that keeps its `worth fixing` points under the line that says they do not block."""
     lines = finding_lines(text)
     body = text.rstrip().splitlines()
-    placed = {line for _, line, _ in lines}
-    unplaced = (
-        "must fix" in line.lower()
-        for line in body
-        if line not in placed and not line.startswith(NOT_COUNTED)
-    )
-    if not lines or any(blocks for _, _, blocks in lines) or any(unplaced):
+    if not lines or any(blocks for _, _, blocks in lines) or unplaced_must_fix(text):
         return text, "findings"
     first = body.index(lines[0][1])
     body[first:first] = [NOT_BLOCKING]
     body[-1:] = ["VERDICT: clean"]
     return "\n".join(body) + "\n", "clean"
+
+
+def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
+    """The text and the outcome of a later round. A finding line counts when its first file:line, or any file:line on it, is one of `places`: a point of the last review, or in a delta round a line changed since it; any other is marked as not counted. With none that counts and no `must fix` that names no place, the round is clean."""
+    body = text.rstrip().splitlines()
+    counted = 0
+    for index, line in enumerate(body):
+        found = FINDING_START.match(line)
+        if found and (
+            found[1] in places
+            or any(
+                undotted(root, place) in places for place in CITED_LINE.findall(line)
+            )
+        ):
+            counted += 1
+        elif found:
+            body[index] = NOT_COUNTED + line
+    if not counted and not unplaced_must_fix(text):
+        body[-1:] = ["VERDICT: clean"]
+        return "\n".join(body) + "\n", "clean"
+    return "\n".join(body) + "\n", "findings"
 
 
 def counted_outcome(
