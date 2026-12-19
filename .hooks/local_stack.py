@@ -67,6 +67,8 @@ ONE_PLAYWRIGHT_RUN = re.compile(
 )
 TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
 FLUTTER_REPORT = f"--file-reporter=json:{OUTPUT}/e2e.json"
+FAILURE_CONDITIONS = ("failure()", "always()", "!cancelled()")
+COVERING = "`failure()`, `always()` or `!cancelled()`"
 WORKSPACE_PATHS = frozenset({"", ".", "${{ github.workspace }}"})
 SECRET_FIX = (
     "a job that reads a secret may not upload browser output (CI secret upload rule), so move "
@@ -390,9 +392,16 @@ def _upload_problem(paths: list[str], folder: str) -> str | None:
     return None if None in problems else problems[0]
 
 
+def _covers_failure(condition: object) -> bool:
+    text = str(condition or "").strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    return text in FAILURE_CONDITIONS
+
+
 def _github_recording(name: str, text: str, folder: str) -> list[str]:
     from ci_cache import step_line, workflow_parts
-    from ci_secret_upload import github_secret_names, uploads_on_failure
+    from ci_secret_upload import github_secret_names
 
     data, jobs = workflow_parts(text)
     if not jobs:
@@ -417,14 +426,24 @@ def _github_recording(name: str, text: str, folder: str) -> list[str]:
                 f"{where} runs `{CI_RUN}` and reads {', '.join(secrets)}; {SECRET_FIX}"
             )
             continue
+        uploads = [
+            step
+            for step in steps[runs[0] :]
+            if isinstance(step, dict) and "upload-artifact" in str(step.get("uses", ""))
+        ]
+        kept = [step for step in uploads if _covers_failure(step.get("if"))]
+        if uploads and not kept:
+            shown = str(uploads[0].get("if") or "success()")
+            hits.append(
+                f"{where} keeps no recording when it fails: its upload step runs only under "
+                f"`{shown}`; give that step one of the whole conditions {COVERING}"
+            )
+            continue
         paths = [
             str(step["with"].get("path", ""))
             if isinstance(step.get("with"), dict)
             else ""
-            for step in steps[runs[0] :]
-            if isinstance(step, dict)
-            and "upload-artifact" in str(step.get("uses", ""))
-            and uploads_on_failure(str(step.get("if", "")))
+            for step in kept
         ]
         if problem := _upload_problem(paths, folder):
             fix = RECORDING_FIX["github"].format(folder=folder)

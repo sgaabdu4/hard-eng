@@ -68,11 +68,6 @@ def _gitlab(tmp_path: Path, pipeline: str) -> Path:
     ("kind", "text"),
     [
         ("github", BARE_WORKFLOW),
-        (
-            "github",
-            BARE_WORKFLOW
-            + UPLOAD_STEP.format(path="test-results").replace("failure()", "success()"),
-        ),
         ("gitlab", GITLAB),
         ("gitlab", GITLAB + "  artifacts:\n    paths:\n      - test-results\n"),
     ],
@@ -155,6 +150,7 @@ def test_a_job_whose_upload_path_cannot_be_read_gets_the_finding(
         ("failure()", True),
         ("${{ always() }}", True),
         ("' !cancelled() '", True),
+        ("success()", False),
         ("always() && steps.e2e.outcome == 'success'", False),
         ("steps.e2e.outcome == 'success'", False),
         ("failure() && github.ref == 'refs/heads/main'", False),
