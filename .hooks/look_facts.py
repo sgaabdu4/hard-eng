@@ -645,6 +645,23 @@ def _named_after(rest: str, keys: Iterable[str], element: str) -> list[str]:
     return named
 
 
+def claim_keys(
+    kind: str, element: str, claim: str, measured: dict[str, object]
+) -> set[str]:
+    """The fact keys that a claim of this kind reads: the element, and for a `weight` or `line` claim each element that its note names, found the way the claim check finds them."""
+    keys = {element}
+    note = claim.replace("’", "'")
+    if kind == "weight" and (found := WEIGHT_CLAIM.match(note)):
+        weights = _weights(measured)
+        keys |= {
+            weights[key][0] for key in _named_after(found[2].strip(), weights, element)
+        }
+    if kind == "line" and (found := LINE_CLAIM.match(note)):
+        rows = dict(_line_rows(measured))
+        keys |= set(_named_after(found[2].strip(), rows, element))
+    return keys
+
+
 def _line_claim(
     element: str, measured: dict[str, object], claim: str
 ) -> tuple[bool, str] | None:

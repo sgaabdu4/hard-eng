@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from look_answer import FRAME, answer_lines, judge, recheck_lines
-from look_ends import Ends, without_uncounted
+from look_ends import Ends, without_old_fails, without_uncounted
 from look_facts import item_keys
 from look_records import with_code_decisions, with_earlier_fails
 from look_reviewer import folder_proof, run_reviewer
@@ -63,7 +63,8 @@ def kept_frames(
     ]
     _, lines = with_code_decisions("findings", lines, frames)
     _, lines, _ = without_uncounted("findings", lines, ends)
-    _, lines = with_earlier_fails("findings", lines, earlier)
+    kept, _ = without_old_fails(earlier, ends)
+    _, lines = with_earlier_fails("findings", lines, kept)
     refused = refusal.removeprefix(ITEM_REFUSAL).partition("`")[0]
     named = set(FRAME.findall(refused)) | {
         frame
@@ -115,7 +116,9 @@ def finish(
     else:
         outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
         outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends)
+        earlier_fails, old = without_old_fails(earlier_fails, ends)
         outcome, rule_lines = with_earlier_fails(outcome, rule_lines, earlier_fails)
+        moved += [entry for entry in old if entry not in moved]
         if moved:
             record["not_counted"] = moved
     record.update(

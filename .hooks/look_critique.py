@@ -253,7 +253,9 @@ def recorded_tells(
 
     captures = capture_records(root)
     return {
-        image.name: tells_of(measured_of(captures, look.sha256(image.read_bytes())))
+        image.name: tells_of(
+            measured_of(captures, look.sha256(image.read_bytes()), image.name)
+        )
         for image in images
     }
 

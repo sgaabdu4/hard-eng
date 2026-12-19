@@ -523,7 +523,7 @@ def review(
     start: str,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
-    from look_pictures import capture_records, image_inputs, key_lines, measured_of
+    from look_pictures import Pictures, image_inputs, key_lines, measured_of
     from look_records import image_keys, shown_line
     from look_repair import finish
 
@@ -549,21 +549,18 @@ def review(
                 }
             )
         digests = [str(item["sha256"]) for item in listed]
-        for item, key in zip(
-            listed,
-            image_keys(root, scope, design_id, digests, unmeasured, decisions),
-            strict=True,
-        ):
+        filenames = [image.name for image in images]
+        known = Pictures.read(root)
+        files = known.files(root, head, digests, filenames)
+        keys = image_keys(root, scope, design_id, digests, unmeasured, decisions, files)
+        for item, key in zip(listed, keys, strict=True):
             item["inputs"] = key
-        ringed, values, notes = image_inputs(root, names, digests)
-        captures = capture_records(root)
+        ringed, values, notes = image_inputs(root, names, digests, files)
         frames = {
-            name: measured_of(captures, digest)
-            for name, digest in zip(names, digests, strict=True)
+            name: measured_of(known.captures, digest, file)
+            for name, digest, file in zip(names, digests, files, strict=True)
         }
-        pictures = [
-            (n, i.name, d) for n, i, d in zip(names, images, digests, strict=True)
-        ]
+        pictures = list(zip(names, filenames, digests, strict=True))
         items, earlier_fails, ends = earlier_ends(
             root, head, point, pictures, judged_names(unmeasured), frames, start
         )
@@ -813,8 +810,10 @@ def look_command(root: Path, argv: list[str]) -> int:
     digests = [sha256(image.read_bytes()) for image in images]
     if stale := stale_problem(root, images, digests, head):
         raise ValueError(f"look: {stale}")
-    lacking = lacks_record(root, digests)
-    keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
+    lacking, names = lacks_record(root, digests), [image.name for image in images]
+    keys = image_keys(
+        root, scope, design_digest, digests, lacking, decisions, names, head
+    )
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)

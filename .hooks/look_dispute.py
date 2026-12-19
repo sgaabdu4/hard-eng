@@ -234,9 +234,9 @@ def locate(
     return founds, list(dict.fromkeys(items))
 
 
-def measured_lines(root: Path, digest: str, key: str) -> list[str]:
+def measured_lines(root: Path, digest: str, key: str, file: str = "") -> list[str]:
     """The decided facts of the measured element, one line for each kind, as the facts list shows them."""
-    values = measured_of(capture_records(root), digest)
+    values = measured_of(capture_records(root), digest, file)
     return [
         f"- {kind}: {fact.why}"
         for kind, build in FACTS.items()
@@ -249,8 +249,8 @@ def measured_text(root: Path, shown: list[tuple[Path, str, str]], key: str) -> s
     """The measured facts of the key in each image that has any; none in all of them is a refusal."""
     blocks = [
         f"Measured facts of {key} in {frame}:\n" + "\n".join(lines)
-        for _, frame, digest in shown
-        if (lines := measured_lines(root, digest, key))
+        for path, frame, digest in shown
+        if (lines := measured_lines(root, digest, key, path.name))
     ]
     if not blocks:
         raise problem(

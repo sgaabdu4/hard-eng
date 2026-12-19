@@ -1,9 +1,18 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
 from pathlib import Path
+from typing import NamedTuple
 
 Picture = tuple[str, str]
-Captures = list[dict[str, object]]
+Capture = dict[str, object]
+Captures = list[Capture]
+
+
+class CaptureInputs(NamedTuple):
+    rings: list[dict[str, int]]
+    values: str
+    note: str
+    measurement_key: str
 
 
 class Pictures:
@@ -11,11 +20,15 @@ class Pictures:
 
     def __init__(self, captures: list[dict[str, object]]) -> None:
         self.captures = captures
+        self.by_digest: dict[str, Captures] = {}
+        self._inputs: dict[tuple[str, str], CaptureInputs] = {}
+        self._current: dict[tuple[Path, str, str, str], Capture | None] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
         for record in captures:
             name, digest = str(record.get("image")), str(record.get("sha256"))
+            self.by_digest.setdefault(digest, []).append(record)
             route = record.get("route")
             route = route if isinstance(route, str) else ""
             self._exact.setdefault((name, digest), route)
@@ -25,10 +38,56 @@ class Pictures:
                 routes.add(route)
 
     @classmethod
-    def read(cls, root: Path) -> "Pictures":
-        from ui_proof import browser_record_files
+    def read(cls, root: Path | None) -> "Pictures":
+        if root is None:
+            return cls([])
+        from project_files import keep
+        from ui_proof import KEPT_CAPTURES, browser_record_files
 
-        return cls([record for _, record in browser_record_files(root)])
+        folder = KEPT_CAPTURES.get() or root / ".hard-eng/browser"
+        return keep(
+            "records",
+            ("look pictures", str(folder)),
+            lambda: cls([record for _, record in browser_record_files(root)]),
+        )
+
+    def current(self, root: Path, head: str, file: str, digest: str) -> Capture | None:
+        key = (root, head, file, digest)
+        if key not in self._current:
+            self._current[key] = current_capture(
+                root, head, file, self.by_digest.get(digest, [])
+            )
+        return self._current[key]
+
+    def files(
+        self, root: Path | None, head: str, digests: list[str], files: list[str]
+    ) -> list[str]:
+        """Use the current capture's file when equal bytes have several records."""
+        return [
+            str(capture["image"])
+            if root
+            and head
+            and len(self.by_digest.get(digest, [])) > 1
+            and (capture := self.current(root, head, file, digest))
+            else file
+            for digest, file in zip(digests, files, strict=True)
+        ]
+
+    def inputs(self, digest: str, file: str) -> CaptureInputs:
+        matches = self.by_digest.get(digest, [])
+        named = file if (file, digest) in self._exact else ""
+        key = (digest, named)
+        if key not in self._inputs:
+            self._inputs[key] = capture_inputs(matches, digest, named)
+        return self._inputs[key]
+
+    def scope_route(self, digest: str) -> str:
+        routes = {
+            route
+            for record in self.by_digest.get(digest, [])
+            if isinstance(route := record.get("route"), str)
+        }
+        return routes.pop() if len(routes) == 1 else ""
 
     def route(self, file: str, digest: str, stored: str = "") -> str:
         """The route of the capture record of this file name and digest. With none: a renamed copy takes the route of its bytes when they name one route; a name that a capture of other bytes took again, or bytes that no capture holds, keep the stored route. Empty when the route is not known."""
@@ -101,19 +160,75 @@ def _valid_ring_box(box: object) -> dict[str, int] | None:
 
 def capture_records(root: Path | None) -> Captures:
     """The `.hard-eng/browser` capture records, read once; none without a root."""
-    if root is None:
-        return []
-    from ui_proof import browser_record_files
-
-    return [item for _, item in browser_record_files(root)]
+    return Pictures.read(root).captures
 
 
-def confirmed_ring_boxes(captures: Captures, digest: str) -> list[dict[str, int]]:
+def nearest_captures(root: Path, head: str, records: Captures) -> Captures:
+    """The captures from the nearest commit."""
+    if len(records) < 2:
+        return records
+    from project_files import keep
+    from update_pr import git_lines
+
+    commits = {str(record["commit"]) for record in records}
+
+    def distance(commit: str) -> float:
+        lines = keep(
+            "records",
+            ("capture distance", str(root), commit, head),
+            lambda: git_lines(root, "rev-list", "--count", f"{commit}..{head}"),
+        )
+        return int(lines[0]) if lines else float("inf")
+
+    if head in commits:
+        commits = {head}
+    elif len(commits) > 1:
+        distances = {commit: distance(commit) for commit in commits}
+        best = min(distances.values())
+        commits = {commit for commit, value in distances.items() if value == best}
+    return [record for record in records if record["commit"] in commits]
+
+
+def current_capture(
+    root: Path, head: str, file: str, records: Captures
+) -> Capture | None:
+    from capture_fresh import capture_current
+    from ui_regress import _same_screen
+
+    if len(records) > 1 and (
+        own := next((record for record in records if record.get("image") == file), None)
+    ):
+        records = [record for record in records if _same_screen(record, own)]
+    at_head = [
+        record
+        for record in records
+        if record.get("commit") == head
+        and capture_current(root, record, head, allow_dirty=True)
+    ]
+    current = at_head or [
+        record
+        for record in records
+        if capture_current(root, record, head, allow_dirty=True)
+    ]
+    closest = nearest_captures(root, head, current)
+    return next(
+        (record for record in closest if record.get("image") == file),
+        next(iter(closest), None),
+    )
+
+
+def with_bytes(captures: Captures, digest: str, file: str = "") -> Captures:
+    """The capture of this file with these bytes, or for an unnamed copy the matching records in file order."""
+    matches = [item for item in captures if item.get("sha256") == digest]
+    return [item for item in matches if file and item.get("image") == file] or matches
+
+
+def confirmed_ring_boxes(
+    captures: Captures, digest: str, file: str = ""
+) -> list[dict[str, int]]:
     """Confirmed `--ring` pixel boxes from the capture record matching `digest`."""
-    for item in captures:
-        if item.get("sha256") != digest or not isinstance(
-            raw := item.get("ring_boxes"), list
-        ):
+    for item in with_bytes(captures, digest, file):
+        if not isinstance(raw := item.get("ring_boxes"), list):
             continue
         boxes = [valid for entry in raw if (valid := _valid_ring_box(entry))]
         if boxes:
@@ -121,19 +236,21 @@ def confirmed_ring_boxes(captures: Captures, digest: str) -> list[dict[str, int]
     return []
 
 
-def measured_of(captures: Captures, digest: str) -> dict[str, object] | None:
-    for item in captures:
+def measured_of(
+    captures: Captures, digest: str, file: str = ""
+) -> dict[str, object] | None:
+    for item in with_bytes(captures, digest, file):
         values = item.get("measured")
-        if item.get("sha256") == digest and isinstance(values, dict):
+        if isinstance(values, dict):
             return values
     return None
 
 
-def capture_note(captures: Captures, digest: str) -> str:
+def capture_note(captures: Captures, digest: str, file: str = "") -> str:
     """The size of the image and of the screen it was taken on, from the capture record with this digest."""
-    for item in captures:
+    for item in with_bytes(captures, digest, file):
         image, screen = item.get("image_height"), item.get("viewport_height")
-        if item.get("sha256") == digest and isinstance(image, int) and screen:
+        if isinstance(image, int) and screen:
             steps = item.get("steps")
             after = (
                 f", after {', '.join(map(str, steps))}"
@@ -144,12 +261,21 @@ def capture_note(captures: Captures, digest: str) -> str:
     return ""
 
 
-def recorded_values(captures: Captures, digest: str) -> str:
-    """The measured facts of the image with this digest, by element, with what each check covered."""
+def capture_inputs(captures: Captures, digest: str, file: str) -> CaptureInputs:
+    import json
+    from hashlib import sha256
+
     from look_facts import measured_text
 
-    values = measured_of(captures, digest)
-    return measured_text(values) if values else ""
+    measured = measured_of(captures, digest, file)
+    return CaptureInputs(
+        confirmed_ring_boxes(captures, digest, file),
+        measured_text(measured) if measured else "",
+        capture_note(captures, digest, file),
+        sha256(json.dumps(measured, sort_keys=True).encode()).hexdigest()
+        if measured
+        else "",
+    )
 
 
 def key_lines(frames: dict[str, dict[str, object] | None]) -> str:
@@ -167,17 +293,21 @@ def image_inputs(
     root: Path | None,
     names: list[str],
     digests: list[str],
+    files: list[str] | None = None,
 ) -> tuple[dict[str, list[dict[str, int]]], dict[str, str], dict[str, str]]:
-    """The ring boxes, the measured values and the capture notes that the reviewer reads for each image, from one read of the capture records."""
-    captures = capture_records(root)
+    """The ring boxes, measured values and capture notes that the reviewer reads for each image. A recorded file uses only its own capture."""
+    known = Pictures.read(root)
     ringed: dict[str, list[dict[str, int]]] = {}
     values: dict[str, str] = {}
     notes: dict[str, str] = {}
-    for name, digest in zip(names, digests, strict=True):
-        if boxes := confirmed_ring_boxes(captures, digest):
-            ringed[name] = boxes
-        if text := recorded_values(captures, digest):
-            values[name] = text
-        if note := capture_note(captures, digest):
-            notes[name] = note
+    for name, digest, file in zip(
+        names, digests, files or [""] * len(names), strict=True
+    ):
+        inputs = known.inputs(digest, file)
+        if inputs.rings:
+            ringed[name] = inputs.rings
+        if inputs.values:
+            values[name] = inputs.values
+        if inputs.note:
+            notes[name] = inputs.note
     return ringed, values, notes
