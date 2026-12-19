@@ -363,15 +363,15 @@ def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
         time.sleep(0.02)
 
 
-def open_name(path: str, roots: dict[str, str]) -> tuple[str, str]:
-    for scope, root in roots.items():
+def open_name(path: str, roots: tuple[OpenPath, ...]) -> OpenPath:
+    for scope, root in roots:
         if path == root or path.startswith(root + "/"):
             return scope, path[len(root) :]
     return "", path
 
 
 def read_counts(
-    folder: Path, roots: dict[str, str]
+    folder: Path, roots: tuple[OpenPath, ...]
 ) -> tuple[dict[str, int], OpenCounts]:
     """The total work and named opens from every Python process of one run."""
     total = dict.fromkeys(COUNTS, 0)
@@ -509,7 +509,7 @@ class Clone(NamedTuple):
         if count:
             wait_for_processes(counts)
         work, opened = (
-            read_counts(counts, {"clone ": str(self.path), "temp ": env["TMPDIR"]})
+            read_counts(counts, (("clone ", str(self.path)), ("temp ", env["TMPDIR"])))
             if count
             else (dict.fromkeys(COUNTS, 0), None)
         )
@@ -735,15 +735,13 @@ def open_groups(counts: OpenCounts) -> OpenCounts:
     return grouped
 
 
-def display_open(path: OpenPath, roots: dict[str, str]) -> str:
+def display_open(path: OpenPath, roots: tuple[OpenPath, ...]) -> str:
     scope, name = path
     if scope == "unnamed":
         return "opens without a path"
     if not scope:
         scope, name = open_name(name, roots)
-    if scope == "~":
-        return repr(f"~{name}")
-    return f"{scope}{name!r}"
+    return repr(f"~{name}") if scope == "~" else f"{scope}{name!r}"
 
 
 def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
@@ -763,7 +761,9 @@ def open_lines(opened: dict[str, OpenCounts], side: str, source: Path) -> list[s
         else (control - base) + (base - control)
     )
     paths = sorted(diffs, key=lambda path: (-diffs[path], path))
-    roots = {"source ": str(source), "tool ": str(SOURCE), "~": str(Path.home())}
+    home = Path.home()
+    roots = (("source ", str(source)), ("tool ", str(SOURCE)))
+    roots += (("~", str(home)), ("~", str(home.resolve())))
     lines = [
         f"    {display_open(path, roots)}: {open_columns(grouped, [path])}"
         for path in paths[:MAX_OPEN_LINES]
