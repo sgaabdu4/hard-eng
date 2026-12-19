@@ -889,7 +889,9 @@ def test_indexeddb_failures_keep_saved_values_private(
         signed_account(tmp_path, browser)
     else:
         login_page(tmp_path, write_account(TOKEN, move_to("/app.html")))
-        account_page(tmp_path)
+        account_page(
+            tmp_path, IDB_READ.replace("show(false);", 'location.replace("/login");')
+        )
     real = browser.run_tool
     marker = {
         "dump": "const valueKind",
