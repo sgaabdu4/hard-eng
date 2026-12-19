@@ -1,6 +1,6 @@
 # Keep the isolated judge tool signed in
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -16,7 +16,7 @@ Sources: [Issue 1532](https://github.com/sgaabdu4/hard-eng/issues/1532), read in
 - Judge model: In scope — The Codex default uses the reasoning role
 - Fallback choices: Later — user, builder brief of 19 Dec 2026
 The [settings reference](https://code.claude.com/docs/en/settings-reference#apikeyhelper) defines the helper. The [CLI reference](https://code.claude.com/docs/en/cli-reference) gives command line settings precedence over file values for one session.
-Reviewer: N/A — one small issue names the failures and the model mismatch. The CLI references only specify flag behavior.
+Reviewer: A second reader of another model read the plan, tests and built change. It gave 4 required and 5 smaller points: the address in saved evidence, an address without a helper, cleanup when the run is stopped, incomplete judge turns, malformed settings and a broken model overlay among them. Each has a row here. The coordinator's real run then found that the tool could not start as a script; that has its own row.
 Deliverables: None
 
 ## Repository context
@@ -29,7 +29,7 @@ Single source: Share Claude settings flags between status and run. Raise `Ungrad
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous — the builder brief and rulings J1 to J3 and L1 to L9 of 19 Dec 2026 authorize local edits, commits and checks. The latest round uses only fake clients. Review and delivery stay with the coordinator.
+Authority: Autonomous — the builder brief and rulings J1 to J3 and L1 to L9 of 19 Dec 2026 authorize local edits, commits and checks. The builder's review rounds use only fake clients. The real run, review and delivery stay with the coordinator.
 Decision: Keep project and local sources. Carry only the helper and its endpoint alongside the existing plugin exclusions and sandbox. Keep the fixed isolation description in results.
 Decision: The [Claude settings reference](https://code.claude.com/docs/en/settings-reference#env) establishes that local CLI settings replace a matching shell export. The test checks the private settings file. Only the documentation establishes which value wins. Carry `ANTHROPIC_BASE_URL` even without a helper. A malformed environment or endpoint blocks sign-in.
 Decision: Resolve the Codex default at use through `role_config`. A broken local overlay must not prevent loading tests or running Claude alone. If a local overlay prevents matching a Claude quota record, that record is skipped.
@@ -65,13 +65,13 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 The standalone help command failed to import `challenge` before the entry point set up the hook path. With PYTHONPATH absent, the same subprocess printed help and exited successfully after the fix.
-Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review round made no live model call.
+Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review rounds made no live model call. The coordinator's real run at the final code is in the Real service line.
 E2E: N/A — no application journey. Run the command-line case by hand.
-Real service: Required — Claude: the manual `readme-look-carry` run with `--judge` completed the agent turn. The Codex judge could not sign in.
+Real service: Passed — Claude Code 2.1.353 and Codex CLI 0.178.0 on the owner's signed-in accounts, 19 Dec 2026, at c67588e8d through `real-service`: `tests/agent_checks.py --case readme-look-carry --judge` ran once with `--client claude` and once with `--client codex`. The machine signs Claude in through a helper and its address. The shell held no `ANTHROPIC_BASE_URL` and no Anthropic key variable, so the sign-in came only from the tool's private settings file. The Claude agent (claude-opus-5-5, 3 steps) was judged by Codex, and the Codex agent (gpt-6.3-astra, 2 steps) by Claude: both PASS. Each judge returned four JSON verdicts and graded its three control replies as designed. The real replies went through the same readers as the fake clients' replies: steps, last message and judge JSON. A scan of the 42 evidence and log files for the address in four forms and the helper text in two found none. No refusal was caused or met.
 AI calls: N/A — no new model call. The existing case uses the same rubric and cache.
-Retro: The first run lost the helper's endpoint → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in`. Echoed diagnostics → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence`. The first replay failed to import a new worker pool on the old tree. Resolving it at run time let all four regression tests run and fail by assertion.
+Retro: (1) The first brief said to carry only the helper, so the first real run sent the sign-in to the default address and got HTTP 401; the helper and its address are one unit → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in`. (2) Echoed diagnostics could save the helper text → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence`. (3) The review rounds ran only under pytest, whose setup hid that the script could not start alone; only the real run found it → `tests/test_agent_results.py::test_agent_checks_help_without_pythonpath`. (4) The first replay failed to import a new worker pool on the old tree. Resolving it at run time let all four regression tests run and fail by assertion.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
