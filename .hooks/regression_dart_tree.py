@@ -192,13 +192,10 @@ def _unnamed(
     path: PurePosixPath,
     home: PurePosixPath,
     links: tuple[set[str], dict[str, set[str]]],
-    graphs: dict[PurePosixPath, set[str]],
 ) -> bool | None:
-    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: under a dot folder, one dot and not in the checkout's asset graph, or its source came with the fix. A file that only exports the output does not drive it."""
+    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: under a dot folder, or its source came with the fix. A file that only exports the output does not drive it."""
     if path.name.count(".") < 2:
-        if _dotted(path, home):
-            return None
-        return True if path.as_posix() in _written(root, home, graphs) else None
+        return None if _dotted(path, home) else True
     known, shown = links
     stem = (path.parent / f"{path.name.partition('.')[0]}.dart").as_posix()
     if stem in known and path.as_posix() not in shown.get(stem, ()):
@@ -213,11 +210,12 @@ def _dotted(path: PurePosixPath, home: PurePosixPath) -> bool:
 
 
 def _written(
-    root: Path, home: PurePosixPath, graphs: dict[PurePosixPath, set[str]]
-) -> set[str]:
-    """The files that build_runner last wrote into the source of the checkout's package at `home`, from its asset graph; empty when the graph is missing or has another shape."""
+    root: Path, home: PurePosixPath, graphs: dict[PurePosixPath, set[str] | None]
+) -> set[str] | None:
+    """The files that build_runner last wrote into the source of the checkout's package at `home`, from its asset graph; None when the graph is missing or has another shape."""
     if home not in graphs:
-        graphs[home] = set()
+        found: set[str] = set()
+        written: set[str] | None = found
         try:
             graph = json.loads(_read(root / home / ".dart_tool/build/asset_graph.json"))
             ids, state = graph["ids"], graph["buildState"]
@@ -226,12 +224,13 @@ def _written(
                 for step in results[key][1::2]:
                     fields = dict(zip(step[0::2], step[1::2], strict=True))
                     if fields["inArtifactTree"] is False:
-                        graphs[home].update(
+                        found.update(
                             (home / ids[n].partition("|")[2]).as_posix()
                             for n in fields["outputs"]
                         )
         except (ValueError, LookupError, TypeError, AttributeError):
-            graphs[home] = set()
+            written = None
+        graphs[home] = written
     return graphs[home]
 
 
@@ -242,15 +241,18 @@ def _ignored_outputs(
     links: tuple[dict[str, str], dict[str, set[str]]],
     known: set[str],
     copy: Copy,
-) -> tuple[dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str]]:
-    """Copy each ignored gen-l10n output whose files match; return each gen-l10n folder with whether it matches, the outputs that no `part` line names to make in each package, and those of them with no `<stem>.dart` in the tree or the checkout, which another tool may have written."""
+) -> tuple[
+    dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str], set[str]
+]:
+    """Copy each ignored gen-l10n output whose files match, and each one-dot file that a readable build record does not list; return each gen-l10n folder with whether it matches, the outputs that no `part` line names to make in each package, those of them with no `<stem>.dart` in the tree or the checkout, which another tool may have written, and those of them that no readable build record lists, which the tree gets as a copy when no build writes them."""
     from generated_marks import LocalizationOutput, localization_output
 
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
     loose: set[str] = set()
-    graphs: dict[PurePosixPath, set[str]] = {}
+    inputs: set[str] = set()
+    graphs: dict[PurePosixPath, set[str] | None] = {}
     needs, shown = links
     pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
@@ -269,13 +271,19 @@ def _ignored_outputs(
                 copy(rel)
             continue
         home = _home(tree, path)
-        unnamed = _unnamed(root, path, home, (known, shown), graphs)
+        unnamed = _unnamed(root, path, home, (known, shown))
         if unnamed is None:
             continue
         if unnamed:
+            written = _written(root, home, graphs)
+            if written is None or rel not in written:
+                if written is not None and path.name.count(".") < 2:
+                    copy(rel)
+                    continue
+                inputs.add(rel)
             loose.add(rel)
         make.setdefault(home, []).append(rel)
-    return l10n, make, loose
+    return l10n, make, loose, inputs
 
 
 def _build(
@@ -312,7 +320,7 @@ def prepare_generated(
     copy: Copy,
     copies: tuple[list[str], list[str]],
 ) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ."""
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's, and each ignored Dart file that no generator writes, and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ."""
     from ship_actions import _same_bytes
 
     own = PurePosixPath(pkg)
@@ -321,12 +329,12 @@ def prepare_generated(
     needs, uses, shown = _links(tree, present)
     copied: list[str] = []
 
-    def copy_l10n(rel: str) -> None:
+    def copy_listed(rel: str) -> None:
         copy(rel)
         copied.append(rel)
 
-    l10n, make, loose = _ignored_outputs(
-        root, tree, own, (needs, shown), set(present), copy_l10n
+    l10n, make, loose, inputs = _ignored_outputs(
+        root, tree, own, (needs, shown), set(present), copy_listed
     )
     parts: list[str] = []
     equal: dict[str, bool] = {}
@@ -345,6 +353,8 @@ def prepare_generated(
         named = [] if loose.intersection(outputs) else outputs
         if problem := _build(root, tree, home, named, present, timeout, needed):
             return problem
+    for rel in sorted(rel for rel in inputs if not (tree / rel).exists()):
+        copy_listed(rel)
     for rel in parts:
         copy(rel)
     copied.extend(parts)
