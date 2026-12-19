@@ -251,6 +251,7 @@ def _ignored_outputs(
     links: tuple[dict[str, str], dict[str, set[str]]],
     known: set[str],
     copy: Copy,
+    deferred: list[str],
 ) -> tuple[
     dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str], set[str]
 ]:
@@ -267,7 +268,7 @@ def _ignored_outputs(
     loose: set[str] = set()
     inputs: set[str] = set()
     graphs: dict[PurePosixPath, set[str] | None] = {}
-    sets = (loose, inputs)
+    sets = (loose, inputs, deferred)
     needs, shown = links
     pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
@@ -289,9 +290,10 @@ def _ignored_outputs(
         unnamed = _unnamed(root, path, home, (known, shown))
         if unnamed is None or default_localization_output(root, rel):
             continue
-        if unnamed and not _undriven(
-            root, rel, _written(root, home, graphs), copy, sets
-        ):
+        written = _written(root, home, graphs)
+        if written is None and _dots(path) < 2 and not _uses_builder(root, tree, home):
+            written = set()
+        if unnamed and not _undriven(root, rel, written, copy, sets):
             continue
         make.setdefault(home, []).append(rel)
     return l10n, make, loose, inputs
@@ -302,16 +304,17 @@ def _undriven(
     rel: str,
     written: set[str] | None,
     copy: Copy,
-    sets: tuple[set[str], set[str]],
+    sets: tuple[set[str], set[str], list[str]],
 ) -> bool:
-    """Copy a one-dot library that no file drives and that a readable build record does not list, and give False; skip a one-dot part that no readable record lists, and give False; else add the file to the outputs that need a full build, and to the inputs when it is a library that no readable record lists, and give True. A file that starts with `part of` is a part, never an input."""
-    loose, inputs = sets
+    """Copy a one-dot library that no file drives and that a readable build record does not list, and give False; keep a one-dot library with no readable record for a build that only a test that needs it starts, and give False; skip a one-dot part that no readable record lists, and give False; else add the file to the outputs that need a full build, and to the inputs when it is a library that no readable record lists, and give True. A file that starts with `part of` is a part, never an input."""
+    loose, inputs, deferred = sets
     listed = written is not None and rel in written
     library = not listed and not _is_part_file(root / rel)
-    one_dot = _dots(PurePosixPath(rel)) < 2
-    if one_dot and not listed and (written is not None or not library):
-        if library:
+    if _dots(PurePosixPath(rel)) < 2 and not listed:
+        if library and written is not None:
             copy(rel)
+        elif library:
+            deferred.append(rel)
         return False
     loose.add(rel)
     if library:
@@ -358,13 +361,11 @@ def prepare_generated(
     timeout: float,
     copy: Copy,
     copies: tuple[list[str], list[str]],
+    deferred: list[str],
 ) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's, and each ignored Dart file that no generator writes, and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ."""
-    from ship_actions import _same_bytes
-
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's, and each ignored Dart file that no generator writes, and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ; `deferred` gets each file that waits for `build_deferred`."""
     own = PurePosixPath(pkg)
-    listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
-    present = [rel for rel in listed if not _nested(tree, own, rel)]
+    present = _present(tree, own)
     needs, uses, shown = _links(tree, present)
     copied: list[str] = []
 
@@ -373,7 +374,7 @@ def prepare_generated(
         copied.append(rel)
 
     l10n, make, loose, inputs = _ignored_outputs(
-        root, tree, own, (needs, shown), set(present), copy_listed
+        root, tree, own, (needs, shown), set(present), copy_listed, deferred
     )
     parts: list[str] = []
     equal: dict[str, bool] = {}
@@ -396,10 +397,76 @@ def prepare_generated(
     for rel in parts:
         copy(rel)
     copied.extend(parts)
+    _record(root, tree, present, copied, copies)
+    return None
+
+
+def _present(tree: Path, own: PurePosixPath) -> list[str]:
+    listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
+    return [rel for rel in listed if not _nested(tree, own, rel)]
+
+
+def _record(
+    root: Path,
+    tree: Path,
+    present: list[str],
+    copied: list[str],
+    copies: tuple[list[str], list[str]],
+) -> None:
+    from ship_actions import _same_bytes
+
     every, stale = copies
     every.extend(copied)
     if copied and not all(_same_bytes(root / rel, tree / rel) for rel in present):
         stale.extend(copied)
+
+
+def _uses_builder(root: Path, tree: Path, home: PurePosixPath) -> bool:
+    """The package's own pubspec in the checkout or the tree names build_runner; a python3 without PyYAML or a pubspec it cannot read counts as yes, so no file is copied at once."""
+    try:
+        import yaml
+    except ImportError:
+        return True
+    for checkout in (root, tree):
+        try:
+            spec = yaml.safe_load(_read(checkout / home / "pubspec.yaml"))
+        except yaml.YAMLError:
+            return True
+        lists = (
+            (spec.get(k) for k in ("dependencies", "dev_dependencies"))
+            if isinstance(spec, dict)
+            else ()
+        )
+        if any(isinstance(names, dict) and "build_runner" in names for names in lists):
+            return True
+    return False
+
+
+def named(problem: str, pkg: str, rels: list[str]) -> bool:
+    """A launch refusal names one of `rels` by its path in the package."""
+    own = PurePosixPath(pkg)
+    return any(f"'{PurePosixPath(rel).relative_to(own)}'" in problem for rel in rels)
+
+
+def build_deferred(
+    root: Path,
+    tree: Path,
+    pkg: str,
+    deferred: list[str],
+    timeout: float,
+    copies: tuple[list[str], list[str]],
+    copy: Copy,
+) -> str | None:
+    """Run the one full build that the files of `deferred` wait for, then copy each one that is still missing; return why the build failed, with nothing copied."""
+    own = PurePosixPath(pkg)
+    present = _present(tree, own)
+    for home in sorted({_home(tree, PurePosixPath(rel)) for rel in deferred}):
+        if problem := _build(root, tree, home, [], present, timeout, True):
+            return problem
+    copied = [rel for rel in deferred if not (tree / rel).exists()]
+    for rel in copied:
+        copy(rel)
+    _record(root, tree, present, copied, copies)
     return None
 
 

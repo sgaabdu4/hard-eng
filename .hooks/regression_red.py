@@ -481,8 +481,9 @@ def prepare_deps(
     gate: Gate,
     timeout: float,
     copies: tuple[list[str], list[str]] | None = None,
+    deferred: list[str] | None = None,
 ) -> str | None:
-    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made. `copies` gets each copied output, then each one that may hold fixed code."""
+    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made. `copies` gets each copied output, then each one that may hold fixed code; `deferred` gets each Dart file that waits for a test that needs it."""
     lang = group.get("language")
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
@@ -506,7 +507,13 @@ def prepare_deps(
         copy = _tree_copy(root, tree)
         copy_package_config(root, root_pkg, copy)
         return prepare_generated(
-            root, tree, pkg, timeout, copy, ([], []) if copies is None else copies
+            root,
+            tree,
+            pkg,
+            timeout,
+            copy,
+            ([], []) if copies is None else copies,
+            [] if deferred is None else deferred,
         )
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
@@ -729,6 +736,34 @@ def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
     )
 
 
+def _start_after_build(
+    root: Path,
+    tree: Path,
+    item: Target,
+    timeout: float,
+    kept: tuple[tuple[list[str], list[str]], list[str]],
+) -> str | None:
+    """Start the test; when it cannot start for a Dart file that waits for a build, run that build once for the tree, copy what it leaves missing and start the test again."""
+    copies, deferred = kept
+    problem = _run_one_target(root, tree, item, timeout, copies)
+    pkg = item.group["path"]
+    if not (problem and deferred and "could not start on the pre-fix tree" in problem):
+        return problem
+    from regression_dart_tree import build_deferred, named
+
+    if not named(problem, pkg, deferred):
+        return problem
+    waiting = deferred.copy()
+    deferred.clear()
+    failed = build_deferred(
+        root, tree, pkg, waiting, timeout, copies, _tree_copy(root, tree)
+    )
+    if failed:
+        files = ", ".join(f"`{rel}`" for rel in waiting)
+        return f"{problem} The build that would make or copy {files} failed: {failed}"
+    return _run_one_target(root, tree, item, timeout, copies)
+
+
 def _run_group(
     root: Path, pre_fix: str, items: list[Target], timeout: float
 ) -> list[str]:
@@ -764,12 +799,20 @@ def _run_group(
             _overlay_tests(root, tree, pre_fix, items)
             prepared: dict[tuple[str, str | None, str], str | None] = {}
             copies: dict[tuple[str, str | None, str], tuple[list[str], list[str]]] = {}
+            deferred: dict[tuple[str, str | None, str], list[str]] = {}
             for item in items:
                 dep_key = _prep_key(root, item.group, item.gate)
                 if dep_key not in prepared:
                     copies[dep_key] = ([], [])
+                    deferred[dep_key] = []
                     prepared[dep_key] = prepare_deps(
-                        root, tree, item.group, item.gate, timeout, copies[dep_key]
+                        root,
+                        tree,
+                        item.group,
+                        item.gate,
+                        timeout,
+                        copies[dep_key],
+                        deferred[dep_key],
                     )
                 if (cause := prepared[dep_key]) is not None:
                     problem = (
@@ -777,8 +820,12 @@ def _run_group(
                         f"pre-fix tree at `{pre_fix[:12]}`: {cause}"
                     )
                 else:
-                    problem = _run_one_target(
-                        root, tree, item, timeout, copies[dep_key]
+                    problem = _start_after_build(
+                        root,
+                        tree,
+                        item,
+                        timeout,
+                        (copies[dep_key], deferred[dep_key]),
                     )
                 if problem:
                     print(f"FAIL {problem}", flush=True)
