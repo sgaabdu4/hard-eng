@@ -89,11 +89,6 @@ class IndexedDB:
         return {"origin": self.origin, "databases": self.databases}
 
 
-def login_place(url: str) -> str:
-    parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
-
-
 def safe_step(
     step: Callable[..., str], problem: str, *arguments: str, text: str | None = None
 ) -> str:
