@@ -411,7 +411,7 @@ def test_a_closing_round_gets_the_decision_lines_too(
     head = commit(branch, "later")
     point = git(branch, "merge-base", "HEAD", "main")
     prompt = challenge.prompt_for(branch, point, head)
-    assert "closing round" in prompt
+    assert "delta round" in prompt
     assert "features/x/PLAN.md:5 owner decision" in prompt
 
 

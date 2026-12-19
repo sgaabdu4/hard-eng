@@ -84,12 +84,13 @@ def test_the_round_after_findings_only_checks_the_points_of_the_last_review(
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     prompt = prompt_of(next_round(branch, tmp_path, 4, "VERDICT: clean"))
-    assert "This is a closing round" in prompt
-    assert "a new point does not count, in old code or in a fix" in prompt
+    assert "This is a delta round" in prompt
+    assert "A new point with no changed file:line on its line does not count" in prompt
     assert "src/a.py:3 breaks when the list is empty" in prompt
     assert "sort it again into the three kinds" in prompt
     assert "stays open until it is removed or declined" in prompt
-    assert "list every fault you can prove" not in prompt
+    assert "list every new fault that you can prove in its added or changed lines" in prompt
+    assert "Read the whole change" not in prompt
 
 
 def test_a_new_point_in_a_closing_round_is_not_counted_and_the_round_is_clean(
@@ -100,7 +101,7 @@ def test_a_new_point_in_a_closing_round_is_not_counted_and_the_round_is_clean(
     record = record_of(branch)
     text = Path(record["output"]).read_text()
     assert record["outcome"] == "clean"
-    assert "Not counted, new in a closing round: src/z.py:1" in text
+    assert f"{challenge.NOT_COUNTED}src/z.py:1" in text
     assert text.endswith("VERDICT: clean\n")
     note = challenge.shipping_note(branch, git(branch, "rev-parse", "HEAD"))
     assert note == "Independent review by codex: clean, closing round"
@@ -325,7 +326,7 @@ def test_closing_round_bundle_includes_fix_diff_and_cited_lines(
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
-    assert "This is a closing round" in prompt
+    assert "This is a delta round" in prompt
     assert "+    if not xs:" in prompt
     assert "3:         return 0" in prompt
     fences = [line for line in prompt.splitlines() if line.startswith("FENCE ")]
