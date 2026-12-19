@@ -20,9 +20,11 @@ from test_look_dispute import full_answer
 from test_look_findings_cover import answer, sent_files, sha
 from test_look_full_read import head_of, write_policy
 from test_look_rename import (
+    CRAMPED,
     KEPT,
     NEW,
     OLD,
+    STILL,
     capture,
     design,
     equal_pair,
@@ -30,6 +32,7 @@ from test_look_rename import (
     move,
     new_item,
     rechecks,
+    rename_keeping_record,
 )
 
 project = pytest.fixture(look_project)
@@ -40,6 +43,47 @@ CARD = "the card is cramped"
 def counted(record: dict[str, object]) -> list[str]:
     """The Fail lines of the record."""
     return [line for line in cast(list[str], record["rules"]) if ": Fail" in line]
+
+
+def save_fail(project: Path, image: Path, record: dict[str, object]) -> None:
+    assert record["outcome"] == "clean"
+    record.update(
+        outcome="findings", rules=[f"Alignment: Fail — {CRAMPED} Fix: change it."]
+    )
+    record_path(project, head_of(project), [sha(image)]).write_text(json.dumps(record))
+
+
+def changed_after_rename(
+    tmp_path: Path, project: Path, image: Path, renamed: bool, *, failing: bool
+) -> Path:
+    design(project, KEPT, OLD, "Cards use borders.")
+    if renamed:
+        image = rename_keeping_record(image, project, "s-390.png")
+    else:
+        capture(image, project)
+    reply = answer(1, CRAMPED, STILL) if failing else answer(1)
+    install_agent(tmp_path, "claude", 1, reply)
+    record = run_look(project, "codex", [image])
+    assert record["outcome"] == ("findings" if failing else "clean")
+    design(project, KEPT, NEW, "Cards use borders.")
+    image.write_bytes(image.read_bytes() + b"v3")
+    capture(image, project)
+    return image
+
+
+@pytest.mark.parametrize("renamed", [False, True], ids=["kept", "renamed"])
+def test_lost_recheck(tmp_path: Path, project: Path, renamed: bool) -> None:
+    image = first_read(tmp_path, project)
+    design(project, KEPT, NEW)
+    image.write_bytes(image.read_bytes() + b"v2")
+    capture(image, project)
+    install_agent(tmp_path, "claude", 1, answer(1))
+    save_fail(project, image, run_look(project, "codex", [image]))
+    image = changed_after_rename(tmp_path, project, image, renamed, failing=True)
+    log = install_agent(tmp_path, "claude", 1, answer(1))
+    record = run_look(project, "codex", [image])
+    assert record["outcome"] == "not done: the reviewer skipped Recheck R1"
+    assert len(rechecks(log)) == 1 and CRAMPED in rechecks(log)[0]
 
 
 def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
@@ -54,13 +98,7 @@ def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
     design(project, KEPT, OLD, "Cards use borders.")
     image = move(original[0], project, "s.png")
     install_agent(tmp_path, "claude", 1, good_answer(1))
-    record = run_look(project, "codex", [image])
-    assert record["outcome"] == "clean"
-    record.update(
-        outcome="findings",
-        rules=[f"Alignment: Fail — image-1.png: {CARD} Fix: change it."],
-    )
-    record_path(project, head_of(project), [sha(image)]).write_text(json.dumps(record))
+    save_fail(project, image, run_look(project, "codex", [image]))
     design(project, KEPT, NEW)
     return image
 

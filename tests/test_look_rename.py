@@ -54,6 +54,12 @@ def move(image: Path, project: Path, name: str, route: str = ROUTE) -> Path:
     return moved
 
 
+def rename_keeping_record(image: Path, project: Path, name: str) -> Path:
+    moved = image.rename(image.with_name(name))
+    capture(moved, project)
+    return moved
+
+
 def new_item(words: str = KEPT.rstrip(".")) -> str:
     return full_answer(
         f'image-1.png: the Email label [judgement] breaks "{words}" Fix: change it.'
