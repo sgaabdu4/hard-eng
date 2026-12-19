@@ -655,6 +655,19 @@ def test_the_counted_and_shown_lines_keep_the_indent_heuristic_when_git_turns_it
     assert shown_added(prompt) == set(counted)
 
 
+def test_the_counted_lines_ignore_a_text_conversion_driver_that_moves_lines(
+    branch: Path, tmp_path: Path
+) -> None:
+    (branch / "app.py").write_text("".join(f"value_{n} = {n}\n" for n in range(1, 6)))
+    last = commit(branch, "the change")
+    edit(branch, "app.py", 3, "value_3 = 30\n")
+    head = commit(branch, "the fix")
+    plain = challenge_tree.new_lines(branch, last, head, None)
+    (branch / ".git/info/attributes").write_text("*.py diff=drop\n")
+    git(branch, "config", "diff.drop.textconv", script(tmp_path, "drop", 'sed 1d "$1"'))
+    assert challenge_tree.new_lines(branch, last, head, None) == plain == ["app.py:3"]
+
+
 def test_the_open_delta_and_closing_round_prompts_define_each_weight_once(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
