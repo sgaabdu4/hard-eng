@@ -60,7 +60,8 @@ KINDS = (
     "out. Asks for more than the outcome needs: a point whose remedy is a hardening, a fallback or a wider check for a "
     "case that does not fail in normal work; leave it out. A part that the change "
     "itself adds and the outcome does not need is no such point: it is real. A point "
-    "that is left out needs no fix and no answer, so do not list it. "
+    "that is left out needs no fix and no answer, so do not list it. A fault with no "
+    "file and line starts its line with `must fix`, then states the fault. "
 )
 HUNT = (
     "This is the one open round for this change: later rounds check its points "
