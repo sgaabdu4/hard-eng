@@ -1,6 +1,6 @@
 # Keep the isolated judge tool signed in
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -29,7 +29,7 @@ Single source: Share Claude settings flags between status and run. Raise `Ungrad
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous — the builder brief and rulings J1 to J3 and L1 to L9 of 19 Dec 2026 authorize local edits, commits and checks. The builder's review rounds use only fake clients. The real run, review and delivery stay with the coordinator.
+Authority: Autonomous — the builder brief and rulings J1 to J3, L1 to L9 and N1 to N6 of 19 Dec 2026 authorize local edits, commits and checks. The builder's review rounds use only fake clients. The real run, review and delivery stay with the coordinator.
 Decision: Keep project and local sources. Carry only the helper and its endpoint alongside the existing plugin exclusions and sandbox. Keep the fixed isolation description in results.
 Decision: The [Claude settings reference](https://code.claude.com/docs/en/settings-reference#env) establishes that local CLI settings replace a matching shell export. The test checks the private settings file. Only the documentation establishes which value wins. Carry `ANTHROPIC_BASE_URL` even without a helper. A malformed environment or endpoint blocks sign-in.
 Decision: Resolve the Codex default at use through `role_config`. A broken local overlay must not prevent loading tests or running Claude alone. If a local overlay prevents matching a Claude quota record, that record is skipped.
@@ -68,9 +68,10 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 The standalone help command failed to import `challenge` before the entry point set up the hook path. With PYTHONPATH absent, the same subprocess printed help and exited successfully after the fix.
-Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review rounds made no live model call. The coordinator's real run at the final code is in the Real service line.
+Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review rounds made no live model call. The Real service line records the coordinator's run before the latest changes.
+The latest review identified six faults. All 61 acceptance cases passed using fake clients. The address table covers malformed, missing, local and shell settings. The standalone tool passed the caller's model to Codex as agent and judge. Another profile's settings stayed out. Both worker calls stopped on SIGTERM and the private file disappeared after a status timeout.
 E2E: N/A — no application journey. Run the command-line case by hand.
 Real service: Passed — Claude Code 2.1.353 and Codex CLI 0.178.0 on the owner's signed-in accounts, 19 Dec 2026, at c67588e8d through `real-service`: `tests/agent_checks.py --case readme-look-carry --judge` ran once with `--client claude` and once with `--client codex`. The machine signs Claude in through a helper and its address. The shell held no `ANTHROPIC_BASE_URL` and no Anthropic key variable, so the sign-in came only from the tool's private settings file. The Claude agent (claude-opus-5-5, 3 steps) was judged by Codex, and the Codex agent (gpt-6.3-astra, 2 steps) by Claude: both PASS. Each judge returned four JSON verdicts and graded its three control replies as designed. The real replies went through the same readers as the fake clients' replies: steps, last message and judge JSON. A scan of the 42 evidence and log files for the address in four forms and the helper text in two found none. No refusal was caused or met.
 AI calls: N/A — no new model call. The existing case uses the same rubric and cache.
