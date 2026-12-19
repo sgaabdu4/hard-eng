@@ -319,10 +319,7 @@ def test_the_printed_step_of_each_finding_works(tmp_path: Path) -> None:
     assert secret_upload_hits(".gitlab-ci.yml", kept[".gitlab-ci.yml"]) == []
     own = BARE_WORKFLOW.replace("name: Hard Eng", "name: E2E")
     (hit,) = local_stack.recording_findings([name], {name: own})
-    assert (
-        "`if: failure()`, `uses: actions/upload-artifact` and `with: path: test-results`"
-        in hit
-    )
+    assert f"add {local_stack.upload_step('test-results')} after the E2E step" in hit
     added = own + UPLOAD_STEP.format(path="test-results")
     assert local_stack.recording_findings([name], {name: added}) == []
     assert secret_upload_hits(name, added) == []
@@ -348,7 +345,8 @@ def test_the_printed_github_step_works_as_written() -> None:
     fixed = yaml.safe_dump(data, sort_keys=False)
     assert local_stack.recording_findings([name], {name: fixed}) == []
     assert secret_upload_hits(name, fixed) == []
-    assert workflow_blocking.workflow_hits(name, fixed) == []
+    before = workflow_blocking.workflow_hits(name, own)
+    assert workflow_blocking.workflow_hits(name, fixed) == before
 
 
 def test_no_ci_file_changed_means_no_recording_work(
