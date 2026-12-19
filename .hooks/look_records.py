@@ -464,13 +464,14 @@ def combined(
         if str(item["sha256"]) in covered
     }
     reviewed = iter(cast(list[dict[str, object]], fresh["images"]) if fresh else [])
-    record["images"] = [
+    entries = [
         {**kept[digest], "file": image.name}
         if digest in covered
         else {**next(reviewed), "file": image.name}
         for image, digest in zip(images, digests, strict=True)
     ]
-    if covered:
+    record["images"] = entries
+    if covered or any("skipped" in entry for entry in entries):
         from look_ends import carry_uncounted
 
         carry_uncounted(record, base, covered)
