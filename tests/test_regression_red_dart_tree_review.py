@@ -248,20 +248,28 @@ LOCALES = tuple(
 )
 
 
-@pytest.mark.parametrize("case", ["no-copies", "l10n-copies", "asset-only"], ids=str)
+@pytest.mark.parametrize(
+    "case", ["no-copies", "l10n-copies", "asset-only", "ignored-input"], ids=str
+)
 def test_a_dart_test_command_that_cannot_launch_could_not_start(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    named: dict[str, list[str]] = {"no-copies": [], "l10n-copies": list(L10N)}
+    named: dict[str, list[str]] = {
+        "no-copies": [],
+        "l10n-copies": list(L10N),
+        "ignored-input": [*L10N, *PARTS, OPTIONS],
+    }
     copied = named.get(case, [*L10N, *LOCALES, *PARTS])
-    if case == "asset-only":
+    inputs = case == "ignored-input"
+    if case in {"asset-only", "ignored-input"}:
         tree, pre_fix, _ = _project(
             repository,
             tmp_path,
             monkeypatch,
             differ=False,
+            files={"app/.gitignore": "lib/options.dart\n"} if inputs else None,
             fix={"app/assets/logo.txt": "2\n"},
-            outputs=LOCALES,
+            outputs=(OPTIONS,) if inputs else LOCALES,
         )
     else:
         tree, pre_fix = _only_l10n_copied(
@@ -393,6 +401,17 @@ def test_an_ignored_dart_input_that_the_build_record_does_not_list_is_copied(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert _log_text(tree / OPTIONS) == _gen(OPTIONS)
     assert _dart_starts(log) == []
+
+
+@pytest.mark.parametrize("record", ["not json\n", '{"version": 48}\n'])
+def test_an_unreadable_build_record_counts_as_no_record(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    tree, log = _input_tree(repository, tmp_path, monkeypatch, OPTIONS)
+    write(repository, "app/.dart_tool/build/asset_graph.json", record)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _log_text(tree / OPTIONS) == _gen(OPTIONS)
+    assert len(_dart_starts(log)) == 1
 
 
 def test_a_one_dot_file_that_the_full_build_writes_is_not_copied(
