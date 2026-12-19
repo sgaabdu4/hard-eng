@@ -304,8 +304,6 @@ def newest_captures[T: Mapping[str, object]](
     ordinary: list[T] = []
     commits: dict[str, list[T]] = {}
     for record in records:
-        if require_ancestor and record.get("dirty") is not False:
-            continue
         commit = record.get("commit")
         if not isinstance(commit, str) or (
             commit != base and not COMMIT_ID.fullmatch(commit)
@@ -542,6 +540,8 @@ def base_capture_counts(
     require_ancestor: bool = True,
 ) -> bool:
     """Whether a record counts as the capture of the base app: by the rule of `capture_current` at the base, else by the update route."""
+    if require_ancestor and record.get("dirty") is not False:
+        return False
     return bool(
         newest_captures(
             root,

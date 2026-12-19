@@ -529,7 +529,13 @@ def old_finder(
                 root, base, head, stem, record, positional=True
             )
             return f"{advice}. {recovery}" if advice else recovery
-        items = browser_record_files(evidence)
+        items = [
+            (path, r)
+            for path, r in browser_record_files(evidence)
+            if isinstance(r.get("commit"), str)
+        ]
+        clean = {r.get("commit") for _, r in items if r.get("dirty") is False}
+        items = [(path, r) for path, r in items if r.get("commit") in clean]
         changed = False
         for key, findings in _finding_groups(record).items():
             problem, worse = _group_problem(
