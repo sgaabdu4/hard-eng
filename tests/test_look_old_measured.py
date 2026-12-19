@@ -695,6 +695,43 @@ def test_a_clean_read_is_not_reused_when_only_hidden_facts_change(
     assert read_item(tmp_path, project, images, item)["outcome"] == "findings"
 
 
+@pytest.mark.parametrize("rerun", [False, True], ids=["changed-key", "saved-findings"])
+def test_equal_bytes_with_distinct_keys_preserve_the_verdict_and_reread_changes(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str], rerun: bool
+) -> None:
+    branch_off(project)
+    images = make_images(project, 2)
+    images[1].write_bytes(images[0].read_bytes())
+    next_head(project)
+    first = named_facts("line", 40, 80)
+    changed = named_facts("line", 50, 80)
+    assert look_facts.measured_text(first) == look_facts.measured_text(changed)
+    for image, facts in zip(images, [first, LEFT], strict=True):
+        ui_measure.write_record(project, image, 390, [], "/leads", measured=facts)
+    install_agent(tmp_path, "claude", 2, answer(2, LINE if rerun else ""))
+    initial = run_look(project, "claude", images)
+    assert initial["outcome"] == ("findings" if rerun else "clean")
+    before = listed(initial, "images")
+    assert before[0]["inputs"] != before[1]["inputs"]
+    capsys.readouterr()
+    if not rerun:
+        (project / "README.md").write_text("another note\n")
+        commit(project, "update notes")
+        ui_measure.write_record(project, images[0], 390, [], "/leads", measured=changed)
+        ui_measure.write_record(project, images[1], 390, [], "/leads", measured=LEFT)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    result = run_look(project, "claude", images)
+    output = capsys.readouterr().out
+    if rerun:
+        assert "this head already has a findings verdict" in output
+        assert result == initial
+    else:
+        assert "sent 2 of 2 pictures to the reviewer" in output
+        after = listed(result, "images")
+        assert after[0]["inputs"] != before[0]["inputs"]
+        assert after[1]["inputs"] == before[1]["inputs"]
+
+
 def test_a_later_head_with_changed_facts_is_read_again(
     tmp_path: Path, project: Path
 ) -> None:
