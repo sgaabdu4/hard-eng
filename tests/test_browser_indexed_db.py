@@ -258,3 +258,86 @@ def test_capture_checks_related_hosts(
     else:
         with pytest.raises(ValueError, match="same host"):
             check_restored(counts, str(state), url)
+
+
+@pytest.mark.parametrize("interrupt", [True, False])
+def test_plain_restore_removes_routes_when_stopped(
+    tmp_path: Path, interrupt: bool
+) -> None:
+    from browser_indexed_db import prepare_plain_state
+
+    state = tmp_path / "admin.json"
+    origin = "https://app.example.test"
+    state.write_text(
+        json.dumps(
+            {
+                "origins": [{"origin": "https://api.example.test"}],
+                app.COPY: {
+                    "origin": origin,
+                    "databases": [{"name": "db", "stores": []}],
+                    "kept": [["db", "store"]],
+                },
+            }
+        )
+    )
+    active: set[str] = set()
+
+    def stop(*arguments: str, text: str | None = None) -> str:
+        if arguments[:2] == ("network", "route"):
+            active.add(arguments[2])
+        elif arguments[:2] == ("network", "unroute"):
+            active.remove(arguments[2])
+        elif arguments[:3] == ("--json", "state", "load"):
+            assert len(active) == 2
+            if interrupt:
+                raise KeyboardInterrupt
+            raise ValueError("failed")
+        return ""
+
+    with pytest.raises(KeyboardInterrupt if interrupt else ValueError):
+        prepare_plain_state(
+            stop,
+            tmp_path,
+            [
+                "--session",
+                session(),
+                "--state",
+                str(state),
+                "set",
+                "viewport",
+                "390",
+                "900",
+            ],
+            False,
+        )
+    assert not active
+
+
+def test_placeholder_refuses_measure_and_screenshot_until_the_real_open(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    site: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app.signed_account(tmp_path, browser)
+    name = session()
+    image = tmp_path / "shot.png"
+    try:
+        plain_step(
+            tmp_path, name, "--state", str(role), "set", "viewport", "390", "900"
+        )
+        measure = ["measure", "--session", name, "--name", "pending"]
+        assert browser.browser_command(tmp_path, measure) == 1
+        assert "open the real page" in capsys.readouterr().err
+        assert not app.kept(tmp_path, "pending")
+        with pytest.raises(AssertionError, match="open the real page"):
+            plain_step(tmp_path, name, "screenshot", str(image))
+        assert not image.exists()
+        plain_step(tmp_path, name, "open", site + "/app.html")
+        assert browser.browser_command(tmp_path, measure) == 0
+        app.check_images(app.kept(tmp_path, "pending"), count=1)
+        plain_step(tmp_path, name, "screenshot", str(image))
+        assert image.is_file()
+    finally:
+        plain_step(tmp_path, name, "close")
