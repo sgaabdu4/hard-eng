@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 from gate_config import GateConfig, parse_config
 
@@ -577,8 +578,6 @@ def check_session_image(tool: str, root: Path, session: str) -> None:
     note = saved_state_note(output_folder(root), session)
     if not note.is_file():
         return
-    from urllib.parse import urlsplit
-
     from browser_indexed_db import PLACEHOLDER, _retry, check_restored
     from ui_load_frames import settled_after_moves, tool_steps
 
@@ -758,11 +757,15 @@ def capture_page(
     return image, landed, held_text
 
 
+def login_place(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
+
+
 def refuse_sign_in_page(
     root: Path, args: argparse.Namespace, landed: str, width: int
 ) -> None:
     """With a saved sign-in, landing on its role's sign-in page means the sign-in no longer works; `signin` names the state file after its role, and only the origin and path are compared, since a redirect adds a query."""
-    from browser_indexed_db import login_place
     from route_privacy import recorded_route
 
     role = Path(args.state).stem
@@ -795,8 +798,6 @@ def refuse_dead_local_server(url: str) -> None:
     """After a failed capture, name the cause with one line when the page is on this machine and nothing answers at its address, since the local server ends with the command that started it."""
     from ipaddress import ip_address
     from socket import create_connection
-    from urllib.parse import urlsplit
-
     parts = urlsplit(url)
     host = parts.hostname or ""
     if parts.scheme not in ("http", "https"):

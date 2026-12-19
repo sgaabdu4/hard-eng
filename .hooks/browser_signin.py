@@ -14,6 +14,7 @@ from browser import (
     browser_roles,
     ensure_tool,
     limit_sessions,
+    login_place,
     output_folder,
     require,
     run_tool,
@@ -25,7 +26,6 @@ from browser_indexed_db import (
     TRANSPORT_BYTES,
     IndexedDB,
     _place,
-    login_place,
     safe_step,
 )
 from gate_config import parse_config
