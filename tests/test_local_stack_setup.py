@@ -277,6 +277,7 @@ def test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file(
         "exec flutter test integration_test --file-reporter=json:test-results/e2e.json -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json"
         in script
     )
+    assert "mkdir -p test-results" not in script
     assert changes[".gitignore"].splitlines()[-3:] == [
         ".local-stack/",
         ".local-stack.appwrite.json",

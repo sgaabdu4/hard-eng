@@ -54,6 +54,7 @@ CI_FILE = re.compile(r"^(?:\.github/workflows/[^/]+|\.gitlab/.+)\.ya?ml$")
 E2E_SCRIPTS = ("test:e2e", "e2e")
 OUTPUT = "test-results"
 WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
+KEEP_TITLE = "Keep the E2E recording of a failed run"
 RECORDING_FIX = {
     "github": (
         f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add a step after the E2E step with "
@@ -62,9 +63,10 @@ RECORDING_FIX = {
     "gitlab": "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)",
 }
 ONE_PLAYWRIGHT_RUN = re.compile(
-    r"(?:(?:bunx|npx|bun x)\s+)?playwright\s+test(?:\s+[^\s;&|<>()`$\\]+)*\s*"
+    r"(?:(?:bunx|npx|bun x)[ \t]+)?playwright[ \t]+test(?:[ \t]+(?!--(?:[ \t]|$))[^\s;&|<>()`$\\]+)*[ \t]*"
 )
 TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
+FLUTTER_REPORT = f"--file-reporter=json:{OUTPUT}/e2e.json"
 WORKSPACE_PATHS = frozenset({"", ".", "${{ github.workspace }}"})
 SECRET_FIX = (
     "a job that reads a secret may not upload browser output (CI secret upload rule), so move "
@@ -341,6 +343,14 @@ def output_folder(suite: Suite | None) -> str:
     return f"{suite.package}/{OUTPUT}" if suite and suite.package else OUTPUT
 
 
+def upload_step(folder: str) -> str:
+    """The GitHub step that keeps the suite's output folder when the job fails, as one line of YAML for the owner to add."""
+    from shards import UPLOAD
+
+    action = UPLOAD.split(" #")[0]
+    return f"`- {{name: {KEEP_TITLE}, if: failure(), uses: {action}, with: {{path: {folder}}}}}`"
+
+
 def _plain(path: str) -> str:
     path = path.strip().strip("'\"").removeprefix("./")
     for end in ("/**", "/*", "/"):
@@ -474,6 +484,30 @@ def _gitlab_paths(artifacts: object) -> list[str]:
     ]
 
 
+def _suite_arguments(script: str, suite: Suite) -> list[set[str]]:
+    """The whole arguments after the suite command on each start script line that runs it; `--name value` reads as `--name=value`."""
+    import shlex
+
+    words = suite.command.split()
+    found: list[set[str]] = []
+    for line in code_lines(script).splitlines():
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            continue
+        for start in range(len(parts) - len(words) + 1):
+            if parts[start : start + len(words)] != words:
+                continue
+            rest = parts[start + len(words) :]
+            args: set[str] = set()
+            for index, word in enumerate(rest):
+                after = rest[index + 1] if index + 1 < len(rest) else "-"
+                joined = word.startswith("--") and "=" not in word
+                args.add(f"{word}={after}" if joined and after[:1] != "-" else word)
+            found.append(args)
+    return found
+
+
 def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
     where = f"{suite.package}/package.json" if suite.package else "package.json"
     try:
@@ -493,7 +527,8 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
             "run `playwright test` with no other command"
         )
         return [why]
-    if f"{suite.command}{TRACE_FLAGS}" in code_lines(texts.get(SCRIPT, "")):
+    wanted = set(TRACE_FLAGS.split())
+    if any(wanted <= args for args in _suite_arguments(texts.get(SCRIPT, ""), suite)):
         return []
     why = (
         f"{SCRIPT}:1 runs `{suite.command}` without `{TRACE_FLAGS.strip()}`, so a failed run "
@@ -502,11 +537,29 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
     return [why]
 
 
+def _report_findings(texts: dict[str, str], suite: Suite) -> list[str]:
+    runs = _suite_arguments(texts.get(SCRIPT, ""), suite)
+    if any(FLUTTER_REPORT in args for args in runs):
+        return []
+    why = (
+        f"{SCRIPT}:1 runs `{suite.command}` without `{FLUTTER_REPORT}`, so a failed run "
+        f"keeps no JSON report; run `{suite.command} {FLUTTER_REPORT}` in its `e2e` mode"
+    )
+    return [why]
+
+
 def recording_findings(names: list[str], texts: dict[str, str]) -> list[str]:
-    """#1536: each CI job that runs the local stack's E2E mode keeps a readable recording of the suite's output folder when it fails, reads no secret, and a Playwright suite runs with the trace flags."""
+    """#1536: each CI job that runs the local stack's E2E mode keeps a readable recording of the suite's output folder when it fails, reads no secret, a Playwright suite runs with the trace flags and a `flutter test` suite writes its JSON report."""
     suite, _ = e2e_suite(names, texts)
     folder = output_folder(suite)
-    findings = _trace_findings(texts, suite) if suite and suite.kind == "bun" else []
+    kind = suite.kind if suite else ""
+    findings = (
+        _trace_findings(texts, suite)
+        if suite and kind == "bun"
+        else _report_findings(texts, suite)
+        if suite and kind == "flutter"
+        else []
+    )
     for name in names:
         text = texts.get(name, "")
         if not ci_file(name) or CI_RUN not in code_lines(text):
