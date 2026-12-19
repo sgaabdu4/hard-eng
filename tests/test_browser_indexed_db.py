@@ -197,6 +197,51 @@ def test_plain_restore_recovers_after_removing_the_start_script(
         plain_step(tmp_path, name, "close")
 
 
+def test_three_captures_do_not_resend_the_outbox(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[str] = []
+    get = app.Site.do_GET
+
+    def observe(handler: app.Site) -> None:
+        if handler.path == "/outbox":
+            sent.append(handler.path)
+            handler.reply(200, "")
+        else:
+            get(handler)
+
+    monkeypatch.setattr(app.Site, "do_GET", observe)
+    app.outbox_page(
+        tmp_path,
+        False,
+        """
+        const opening = indexedDB.open("account");
+        opening.onsuccess = () => {
+          const tx = opening.result.transaction("outbox", "readwrite");
+          const outbox = tx.objectStore("outbox");
+          const count = outbox.count();
+          count.onsuccess = () => {
+            if (count.result) new Image().src = "/outbox";
+            outbox.clear();
+          };
+          tx.oncomplete = () => opening.result.close();
+        };
+    """,
+    )
+    assert app.signin(browser, tmp_path) == 0
+    assert sent == ["/outbox"]
+    sent.clear()
+    for index in range(3):
+        name = f"outbox-{index}"
+        app.capture(browser, tmp_path, site + "/app.html", name, "--state", str(role))
+        app.check_images(app.kept(tmp_path, name))
+    assert sent == []
+
+
 def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
