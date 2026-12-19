@@ -106,6 +106,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages(&root);
     let bunfigs = counted_bunfigs(&root, &head_packages)?;
+    refuse_nested_settings(&head_packages, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
@@ -120,6 +121,26 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base_packages,
         bunfigs,
     })
+}
+
+fn refuse_nested_settings(
+    packages: &BTreeSet<String>,
+    bunfigs: &[String],
+) -> Result<(), CheckError> {
+    for file in bunfigs {
+        let Some(inner) = file.strip_suffix(&format!("/{BUNFIG}")) else {
+            continue;
+        };
+        let outer = packages
+            .iter()
+            .find(|outer| inner.starts_with(&format!("{outer}/")));
+        if let Some(outer) = outer {
+            return Err(CheckError(format!(
+                "the package {inner} holds its own bunfig.toml and lies inside the package {outer}. One supported layout: a package with its own bunfig.toml does not lie inside another package, because one start cannot give each of them its own settings. Next step: move the settings of {inner} into the bunfig.toml of the project root, or move {inner} out of {outer}."
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {

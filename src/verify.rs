@@ -14,7 +14,7 @@ pub struct Tools {
 }
 
 pub type Options = work::Options<Tools>;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,7 @@ struct Start {
     code: Option<i32>,
     junit: PathBuf,
     lcov: PathBuf,
+    expected: BTreeSet<String>,
 }
 
 struct Ran {
@@ -199,6 +200,7 @@ fn start_bun(
     paths: &[String],
     dir: &Path,
     number: usize,
+    expected: &BTreeSet<String>,
 ) -> Result<(Start, Vec<u8>), CheckError> {
     let (junit, coverage) = if number == 0 {
         (dir.join(JUNIT), dir.join(COVERAGE))
@@ -237,6 +239,7 @@ fn start_bun(
             code: output.status.code(),
             junit,
             lcov: coverage.join("lcov.info"),
+            expected: expected.clone(),
         },
         log,
     ))
@@ -248,39 +251,42 @@ fn run_tests(
     dir: &Path,
     tests: &BTreeSet<String>,
 ) -> Result<Ran, CheckError> {
-    let mut shared: Vec<String> = Vec::new();
-    let mut own: Vec<&str> = Vec::new();
-    for package in loaded.pick.packages() {
-        if !tests
-            .iter()
-            .any(|file| file.starts_with(&format!("{package}/")))
-        {
-            continue;
+    let mut owned: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
+    for file in tests {
+        if let Some(owner) = graph::owner(loaded.head_packages.iter(), file) {
+            owned.entry(owner).or_default().insert(file.clone());
         }
+    }
+    let mut shared: (Vec<String>, BTreeSet<String>) = (Vec::new(), BTreeSet::new());
+    let mut plan: Vec<(String, Vec<String>, BTreeSet<String>)> = Vec::new();
+    for (package, files) in owned {
         let own_file = format!("{package}/{BUNFIG}");
         if loaded.bunfigs.contains(&own_file) && git::is_project_file(&loaded.root, &own_file) {
-            own.push(package);
+            plan.push((package.clone(), vec!["./".to_owned()], files));
         } else {
-            shared.push(format!("./{package}/"));
+            shared.0.push(format!("./{package}/"));
+            shared.1.extend(files);
         }
+    }
+    if !shared.0.is_empty() {
+        plan.insert(0, (String::new(), shared.0, shared.1));
     }
     let mut starts = Vec::new();
     let mut log = Vec::new();
-    let mut plan: Vec<(String, Vec<String>)> = Vec::new();
-    if !shared.is_empty() {
-        plan.push((String::new(), shared));
-    }
-    plan.extend(
-        own.into_iter()
-            .map(|package| (package.to_owned(), vec!["./".to_owned()])),
-    );
-    for (number, (folder, paths)) in plan.iter().enumerate() {
-        let (start, text) = start_bun(options, loaded, folder, paths, dir, number)?;
+    for (number, (folder, paths, expected)) in plan.iter().enumerate() {
+        let (start, text) = start_bun(options, loaded, folder, paths, dir, number, expected)?;
         starts.push(start);
         log.extend(text);
     }
     fs::write(dir.join("js-test.output.txt"), log).map_err(io)?;
     Ok(Ran { starts })
+}
+
+pub fn unreported(starts: &[(BTreeSet<String>, BTreeSet<String>)]) -> BTreeSet<String> {
+    starts
+        .iter()
+        .flat_map(|(expected, reported)| expected.difference(reported).cloned())
+        .collect()
 }
 
 fn test_job(
@@ -327,7 +333,7 @@ fn test_job(
         });
     };
     let mut outcome = Outcome::Pass;
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut reports: Vec<(BTreeSet<String>, BTreeSet<String>)> = Vec::new();
     let mut invalid: Vec<String> = Vec::new();
     for start in &ran.starts {
         let mut part = report::read(
@@ -349,6 +355,7 @@ fn test_job(
         }
         if let Outcome::Invalid(why) = &part {
             invalid.push(format!("{why} (start in {})", label(&start.folder)));
+            reports.push((start.expected.clone(), BTreeSet::new()));
             continue;
         }
         if let Ok(skipped) = report::junit_skipped(&start.junit) {
@@ -363,9 +370,15 @@ fn test_job(
                     .collect(),
             );
         }
-        if let Ok(ran_files) = report::junit_ran_files(&start.junit) {
-            seen.extend(ran_files.iter().map(|file| in_folder(&start.folder, file)));
-        }
+        let reported = report::junit_ran_files(&start.junit)
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(|file| covered::project_path(&start.folder, file))
+                    .collect()
+            })
+            .unwrap_or_default();
+        reports.push((start.expected.clone(), reported));
         outcome = match (outcome, part) {
             (Outcome::Pass, other) | (other, Outcome::Pass) => other,
             (
@@ -391,11 +404,15 @@ fn test_job(
         outcome = Outcome::Invalid(invalid.join("; "));
     }
     if !matches!(outcome, Outcome::Findings { .. }) {
-        let missing: Vec<&str> = tests.difference(&seen).map(String::as_str).collect();
+        let missing = unreported(&reports);
         if !missing.is_empty() {
             outcome = Outcome::Invalid(format!(
                 "no test ran in these files: {}",
-                missing.join(", ")
+                missing
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
     }
