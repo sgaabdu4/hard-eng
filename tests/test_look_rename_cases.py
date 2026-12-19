@@ -108,7 +108,9 @@ def test_a_carried_rename_link_only_belongs_to_its_original_file() -> None:
     assert kept["was"] == entry["was"] == "r.png"
 
 
-def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
+def renamed_read(
+    tmp_path: Path, project: Path, *, extra: bool = False, keep_record: bool = False
+) -> Path:
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
     images = make_images(project, 2 if extra else 1)
@@ -118,11 +120,37 @@ def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
     install_agent(tmp_path, "claude", len(images), good_answer(len(images)))
     assert run_look(project, "codex", original)["outcome"] == "clean"
     design(project, KEPT, OLD, "Cards use borders.")
-    image = move(original[0], project, "s.png")
+    rename = rename_keeping_record if keep_record else move
+    image = rename(original[0], project, "s.png")
     install_agent(tmp_path, "claude", 1, good_answer(1))
     save_fail(project, image, run_look(project, "codex", [image]))
     design(project, KEPT, NEW)
     return image
+
+
+def test_a_closed_fail_stays_closed_when_the_middle_name_returns(
+    tmp_path: Path, project: Path
+) -> None:
+    image = renamed_read(tmp_path, project, keep_record=True)
+    image.write_bytes(image.read_bytes() + b"changed")
+    capture(image, project)
+    gone = "Recheck R1: gone. image-1.png: the card has room"
+    log = install_agent(tmp_path, "claude", 1, answer(1, recheck=gone))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    assert len(rechecks(log)) == 1
+
+    design(project, KEPT, NEW, "Cards use borders.")
+    moved = rename_keeping_record(image, project, "t.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [moved])["outcome"] == "clean"
+
+    design(project, KEPT, NEW, "Cards use two borders.")
+    image.write_bytes(PNG + b"other")
+    capture(image, project)
+    capture(moved, project)
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
+    record = run_look(project, "codex", [image, moved])
+    assert (record["outcome"], rechecks(log)) == ("clean", [])
 
 
 def test_a_clean_answer_must_recheck_the_changed_file_after_a_rename(
