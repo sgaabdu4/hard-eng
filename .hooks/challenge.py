@@ -533,7 +533,7 @@ def prompt_for(
     )
     texts = changed_plan_texts(root, tree or branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
-    closing, patches = closing_scope(root, reviews, revision, branch)
+    closing, patches, listed = closing_scope(root, reviews, revision, branch)
     if closing:
         return closing_prompt(
             root,
@@ -542,6 +542,7 @@ def prompt_for(
             declined,
             patches=patches,
             inherited=inherited,
+            listed=listed,
         )
     target = (
         JOIN_TARGET
