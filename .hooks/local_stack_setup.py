@@ -17,13 +17,13 @@ from local_stack import (
     FLUTTER_REPORT,
     JOB,
     KEEP_TITLE,
-    ONE_PLAYWRIGHT_RUN,
     OUTPUT,
     SECRET_FIX,
     TRACE_FLAGS,
     Suite,
     code_lines,
     e2e_suite,
+    one_playwright_run,
     output_folder,
     project_backends,
     runs_local_e2e,
@@ -36,7 +36,6 @@ TOOL_STEPS = re.compile(
     r"(?ms)^    env:\n      EXTRA_SDK_TOOLS:.*?^          bun-version: [^\n]*\n"
 )
 TOP_LEVEL_AFTER_JOBS = re.compile(r"(?m)^\S")
-NEXT_JOB = r"^ {0,2}\S"
 STACK_START_MINUTES = 10
 STARTED = ".git/hard-eng-local-stack-$CI_JOB_ID"
 STACK_NAME = (
@@ -259,11 +258,9 @@ def _with_keep(root: Path, content: str) -> str:
     suite, _ = e2e_suite(*project_files(root))
     folder = output_folder(suite)
     start = content.find("\n" + JOB_NAME)
-    after = (
-        re.compile(NEXT_JOB, re.MULTILINE).search(content, start + 1 + len(JOB_NAME))
-        if start >= 0
-        else None
-    )
+    from ci_jobs import NEXT_JOB
+
+    after = NEXT_JOB.search(content, start + 1 + len(JOB_NAME)) if start >= 0 else None
     stop = (
         content.find(STOP_NAME, start, after.start() if after else len(content))
         if start >= 0 and isinstance(job, dict)
@@ -541,7 +538,7 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
     install = "\n  bun x playwright install ${CI:+--with-deps}" if browsers else ""
     variable = 'APP_ENVIRONMENT_FILE="$file"' if suite.package else FILE_VARIABLE
     script = str(manifest.get("scripts", {}).get(suite.command.split()[-1], ""))
-    trace = TRACE_FLAGS if browsers and re.fullmatch(ONE_PLAYWRIGHT_RUN, script) else ""
+    trace = TRACE_FLAGS if browsers and one_playwright_run(script) else ""
     return (
         f"{enter}bun install --frozen-lockfile{install}\n  {variable} exec {suite.command}{trace}",
         "",
