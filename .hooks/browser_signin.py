@@ -110,11 +110,11 @@ def save_page_state(step: Callable[..., str], pending: Path, landing: str) -> st
     except CopyRefused as error:
         return str(error)
     parts = urlsplit(landing)
-    if copy["origin"] != f"{parts.scheme}://{parts.netloc}":
+    if copy.origin != f"{parts.scheme}://{parts.netloc}":
         raise ValueError("the page moved before the browser could save its IndexedDB")
-    if copy["databases"]:
+    if copy.databases:
         saved = json.loads(pending.read_text())
-        saved[COPY_KEY] = copy
+        saved[COPY_KEY] = copy.payload()
         pending.write_text(json.dumps(saved) + "\n")
     return ""
 

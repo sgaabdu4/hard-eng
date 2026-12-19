@@ -2,6 +2,7 @@ import json
 import subprocess
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import urlsplit
@@ -147,9 +148,13 @@ class Database(TypedDict):
     stores: list[Store]
 
 
-class IndexedDB(TypedDict):
+@dataclass(frozen=True)
+class IndexedDB:
     origin: str
     databases: list[Database]
+
+    def payload(self) -> dict[str, object]:
+        return {"origin": self.origin, "databases": self.databases}
 
 
 class CopyRefused(ValueError):
@@ -191,7 +196,7 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
         step, DUMP_JS.replace("RESTORE_OVERHEAD", str(len(RESTORE_JS) + 128)), problem
     )
     if not isinstance(copy, dict):
-        raise ValueError(problem)
+        raise TypeError(problem)
     if "error" in copy:
         kind = copy.get("kind")
         reason = f" contains {kind} and" if isinstance(kind, str) else ""
@@ -203,7 +208,7 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
             f"IndexedDB {_place(copy['tooLarge'])} needs {copy['bytes']} bytes, over the "
             f"{TRANSPORT_BYTES}-byte browser transfer limit"
         )
-    return cast(IndexedDB, copy)
+    return IndexedDB(copy["origin"], copy["databases"])
 
 
 def _state_json(state: str | Path) -> dict[str, object] | None:
@@ -218,24 +223,26 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
     saved = _state_json(state)
     if saved is None or COPY_KEY not in saved:
         return None
-    copy = cast(IndexedDB, saved[COPY_KEY])
+    copy = cast(dict[str, object], saved[COPY_KEY])
     try:
-        origin = urlsplit(copy["origin"])
+        origin = cast(str, copy["origin"])
+        parts = urlsplit(origin)
+        databases = cast(list[Database], copy["databases"])
         if (
-            origin.scheme not in ("http", "https")
-            or not origin.hostname
-            or origin.username is not None
-            or origin.path
-            or origin.query
-            or origin.fragment
-            or not copy["databases"]
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.username is not None
+            or parts.path
+            or parts.query
+            or parts.fragment
+            or not databases
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ValueError(
             f"{RESTORE_FAILED}: the saved copy is invalid. {_retry(str(state))}"
         ) from None
-    return copy
+    return IndexedDB(origin, databases)
 
 
 def _retry(state: str) -> str:
@@ -299,7 +306,7 @@ def _load_behind_routes(
 
 def restore_indexed_db(step: Callable[..., str], state: str, copy: IndexedDB) -> None:
     marker = uuid.uuid4().hex
-    origin = copy["origin"]
+    origin = copy.origin
     route = f"{origin}/.hard-eng-state-{uuid.uuid4().hex}"
     problem = f"{RESTORE_FAILED}. {_retry(state)}"
     routes = _load_behind_routes(step, state, origin, marker, problem)
@@ -307,7 +314,7 @@ def restore_indexed_db(step: Callable[..., str], state: str, copy: IndexedDB) ->
     script = (
         RESTORE_JS.replace("ORIGIN", json.dumps(origin))
         .replace("MARKER", json.dumps(marker))
-        .replace("SAVED", json.dumps(json.dumps(copy, separators=(",", ":"))))
+        .replace("SAVED", json.dumps(json.dumps(copy.payload(), separators=(",", ":"))))
     )
     if len(script.encode()) > TRANSPORT_BYTES:
         raise ValueError(problem)
@@ -389,7 +396,7 @@ def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) ->
         return
     origins = _state_origins(saved)
     if copy is not None:
-        origins.add(copy["origin"])
+        origins.add(copy.origin)
     domains = {
         entry["domain"].lower()
         for entry in _entries(saved, "cookies")
@@ -433,11 +440,11 @@ def check_restored(
         _check_origin(state, origin, parts.hostname or "", copy)
     if copy is None:
         return False
-    if copy["origin"] != origin:
+    if copy.origin != origin:
         return True
     expected = [
         [db["name"], [store["name"] for store in db["stores"] if store["rows"]]]
-        for db in copy["databases"]
+        for db in copy.databases
     ]
     problem = "the saved IndexedDB could not be verified after the page opened; no image was kept"
     result = _reply(
