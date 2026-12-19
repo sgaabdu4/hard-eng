@@ -52,7 +52,11 @@ pub enum Cause {
     },
     UnsupportedPreload {
         file: String,
+        place: String,
         value: String,
+    },
+    UnparsedBunfig {
+        file: String,
     },
     TestSetup {
         path: String,

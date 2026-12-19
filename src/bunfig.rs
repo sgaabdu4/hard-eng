@@ -1,61 +1,80 @@
-use toml::{Table, Value};
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
 
-pub fn preloads(text: &str) -> Result<Vec<String>, String> {
-    let table: Table = text
-        .parse()
-        .map_err(|_| "the file does not parse as TOML".to_owned())?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub place: String,
+    pub value: String,
+    pub path: Option<String>,
+}
+
+pub fn preloads(text: &str) -> Result<Vec<Found>, String> {
+    let table = DeTable::parse(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
     let mut found = Vec::new();
-    collect(&table, &mut Vec::new(), &mut found)?;
+    collect(text, table.get_ref(), &mut Vec::new(), &mut found);
     Ok(found)
 }
 
-fn collect(table: &Table, path: &mut Vec<String>, found: &mut Vec<String>) -> Result<(), String> {
-    for (key, value) in table {
-        if key == "preload" {
-            let at = if path.is_empty() {
-                "preload".to_owned()
-            } else {
-                format!("{}.preload", path.join("."))
-            };
-            if *path != ["test"] {
-                return Err(format!(
-                    "a preload setting at {at}, and the pinned Bun loads only [test] preload"
-                ));
-            }
-            match value {
-                Value::String(one) => found.push(one.clone()),
-                Value::Array(items) => {
-                    for item in items {
-                        let text = item.as_str().ok_or_else(|| {
-                            format!("a preload entry at {at} that is not a string")
-                        })?;
-                        found.push(text.to_owned());
-                    }
-                }
-                _ => {
-                    return Err(format!(
-                        "a preload value at {at} that is not a string or a list of strings"
-                    ));
-                }
-            }
-        } else {
-            path.push(key.clone());
-            descend(value, path, found)?;
-            path.pop();
-        }
-    }
-    Ok(())
+fn written(text: &str, value: &Spanned<DeValue<'_>>) -> String {
+    text.get(value.span())
+        .unwrap_or_else(|| value.get_ref().type_str())
+        .to_owned()
 }
 
-fn descend(value: &Value, path: &mut Vec<String>, found: &mut Vec<String>) -> Result<(), String> {
-    match value {
-        Value::Table(inner) => collect(inner, path, found),
-        Value::Array(items) => {
-            for item in items {
-                descend(item, path, found)?;
-            }
-            Ok(())
+fn collect(text: &str, table: &DeTable<'_>, path: &mut Vec<String>, found: &mut Vec<Found>) {
+    for (key, value) in table {
+        let name = key.get_ref().to_string();
+        if name != "preload" {
+            path.push(name);
+            descend(text, value.get_ref(), path, found);
+            path.pop();
+            continue;
         }
-        _ => Ok(()),
+        let place = if path.is_empty() {
+            name
+        } else {
+            format!("{}.{name}", path.join("."))
+        };
+        if *path != ["test"] {
+            found.push(Found {
+                place,
+                value: written(text, value),
+                path: None,
+            });
+            continue;
+        }
+        match value.get_ref() {
+            DeValue::String(one) => found.push(Found {
+                place,
+                value: written(text, value),
+                path: Some(one.to_string()),
+            }),
+            DeValue::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    found.push(Found {
+                        place: format!("{place}[{index}]"),
+                        value: written(text, item),
+                        path: item.get_ref().as_str().map(str::to_owned),
+                    });
+                }
+            }
+            _ => found.push(Found {
+                place,
+                value: written(text, value),
+                path: None,
+            }),
+        }
+    }
+}
+
+fn descend(text: &str, value: &DeValue<'_>, path: &mut Vec<String>, found: &mut Vec<Found>) {
+    match value {
+        DeValue::Table(inner) => collect(text, inner, path, found),
+        DeValue::Array(items) => {
+            for item in items {
+                descend(text, item.get_ref(), path, found);
+            }
+        }
+        _ => {}
     }
 }

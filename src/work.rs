@@ -205,9 +205,13 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
             .trim_end_matches('/');
         let text = fs::read_to_string(root.join(&file)).map_err(io)?;
         match bunfig::preloads(&text) {
-            Ok(values) => {
-                for value in values {
-                    match preload_target(root, dir, &value) {
+            Ok(found) => {
+                for item in found {
+                    match item
+                        .path
+                        .as_deref()
+                        .and_then(|value| preload_target(root, dir, value))
+                    {
                         Some(name) => causes.extend(
                             paths
                                 .iter()
@@ -216,15 +220,13 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
                         ),
                         None => causes.push(Cause::UnsupportedPreload {
                             file: file.clone(),
-                            value,
+                            place: item.place,
+                            value: item.value,
                         }),
                     }
                 }
             }
-            Err(why) => causes.push(Cause::UnsupportedPreload {
-                file: file.clone(),
-                value: why,
-            }),
+            Err(_) => causes.push(Cause::UnparsedBunfig { file: file.clone() }),
         }
     }
     Ok(causes)
