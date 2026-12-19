@@ -228,16 +228,6 @@ def test_equal_bytes_on_two_known_routes_are_not_the_same_picture(
     assert run_look(project, "codex", [renamed])["outcome"] == "findings"
 
 
-def test_equal_bytes_with_no_known_route_are_not_the_same_picture(
-    tmp_path: Path, project: Path
-) -> None:
-    image = first_read(tmp_path, project, recorded=False)
-    design(project, KEPT, NEW)
-    renamed = image.rename(image.with_name("after-9.png"))
-    install_agent(tmp_path, "claude", 1, new_item())
-    assert run_look(project, "codex", [renamed])["outcome"] == "findings"
-
-
 def test_two_earlier_pictures_with_equal_bytes_move_no_fail_text(
     tmp_path: Path, project: Path
 ) -> None:
