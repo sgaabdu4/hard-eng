@@ -1099,7 +1099,7 @@ fn a_bunfig_in_a_package_that_the_change_adds_widens_the_pick_to_every_package()
     assert_eq!(reached(&repo)?, set(&["app-one"]));
     fs::write(
         repo.root.join("packages/shared/bunfig.toml"),
-        "[test]\ncoverage = false\n",
+        "[test]\ntimeout = 9000\n",
     )?;
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
     Ok(())
@@ -1213,11 +1213,6 @@ fn bun_loads_preload_only_under_test_and_only_a_literal_path_is_followed_so_othe
             "preload = \"./packages/shared/setup.ts\"\n",
             "preload",
             "\"./packages/shared/setup.ts\"",
-        ),
-        (
-            "[test]\ntest.preload = [\"./packages/shared/setup.ts\"]\n",
-            "test.test.preload",
-            "[\"./packages/shared/setup.ts\"]",
         ),
         (
             "[test]\npreload = [\"./other/../packages/shared/setup.ts\"]\n",
@@ -1507,10 +1502,9 @@ fn a_preload_that_ends_in_a_link_that_cannot_be_followed_widens_the_pick()
 }
 
 #[test]
-fn a_bunfig_that_does_not_parse_or_holds_a_preload_of_an_unknown_form_widens_the_pick()
--> Result<(), Box<dyn Error>> {
+fn a_bunfig_that_holds_a_preload_of_an_unknown_form_widens_the_pick() -> Result<(), Box<dyn Error>>
+{
     let forms = [
-        "[test]\npreload = [\"./a.ts\"\n",
         "[test]\npreload = 7\n",
         "[test]\npreload = [\"./a.ts\", 7]\n",
         "[test]\npreload = [\"/abs/setup.ts\"]\n",

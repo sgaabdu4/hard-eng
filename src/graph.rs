@@ -55,9 +55,6 @@ pub enum Cause {
         place: String,
         value: String,
     },
-    UnparsedBunfig {
-        file: String,
-    },
     TestSetup {
         path: String,
     },

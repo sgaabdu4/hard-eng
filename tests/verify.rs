@@ -223,8 +223,8 @@ fn a_project_setting_that_hides_a_source_file_from_the_coverage_report_is_refuse
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
-    assert!(errors.contains("packages/shared/src/list.ts:"), "{errors}");
-    assert!(errors.contains("(changed-lines-covered)"), "{errors}");
+    assert!(errors.contains("coveragePathIgnorePatterns"), "{errors}");
+    assert!(errors.contains("bunfig.toml"), "{errors}");
     Ok(())
 }
 
@@ -341,12 +341,27 @@ fn a_project_setting_that_hides_a_test_file_is_refused() -> Result<(), Box<dyn E
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
+    assert!(errors.contains("pathIgnorePatterns"), "{errors}");
+    assert!(errors.contains("bunfig.toml"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_test_file_with_no_test_in_it_is_named_as_not_run() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-no-test-in-file")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/empty.test.ts"),
+        "import { test } from \"bun:test\";\nexport const unused = test;\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
     assert!(
-        errors.contains("js-test: the result cannot be trusted"),
-        "{errors}"
-    );
-    assert!(
-        errors.contains("packages/shared/src/money.test.ts"),
+        errors.contains("no test ran in these files: packages/shared/src/empty.test.ts"),
         "{errors}"
     );
     Ok(())
@@ -1235,5 +1250,81 @@ fn a_package_without_its_own_bunfig_inside_a_package_with_one_runs_in_both_start
         .ok_or("no start in the package folder")?;
     assert!(root_start.contains(&format!("{editor}/src/editor.test.ts")));
     assert!(own_start.contains("plugins/editor/src/editor.test.ts"));
+    Ok(())
+}
+
+#[test]
+fn a_test_table_key_outside_the_two_supported_ones_is_refused_by_name() -> Result<(), Box<dyn Error>>
+{
+    let forms = [
+        ("[test]\ncoverage = false\n", "coverage"),
+        (
+            "[test]\ncoverageReporter = [\"text\"]\n",
+            "coverageReporter",
+        ),
+        ("[test]\ncoverageDir = \"other\"\n", "coverageDir"),
+        ("[test.reporter]\njunit = \"x.xml\"\n", "reporter"),
+        ("test.coverage = false\n", "coverage"),
+        ("test = { coverage = false }\n", "coverage"),
+        (
+            "[test]\npreload = [\"./setup.ts\"]\ntimeout = 5\nsmol = true\n",
+            "smol",
+        ),
+        ("test = 1\n", "not a table"),
+        ("[test]\npreload = [\"./a.ts\"\n", "cannot be checked"),
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, (form, expected)) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-test-keys-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(repo.root.join(file), form)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{form} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{form}: {errors}");
+            assert!(errors.contains(expected), "{form}: {errors}");
+        }
+    }
+    let repo = ready("verify-test-keys-root")?;
+    repo.append("bunfig.toml", "\n[test]\ncoverage = false\n")?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("bunfig.toml holds the key coverage"),
+        "{errors}"
+    );
+    assert!(errors.contains("preload and timeout"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_timeout_key_is_supported_and_hides_no_test() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-timeout-key")?;
+    own_settings_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/app-two/bunfig.toml"),
+        "[test]\npreload = [\"./setup.ts\"]\ntimeout = 1\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/app-two/src/slow.test.ts"),
+        "import { expect, test } from \"bun:test\";\n\ntest(\"slow\", async () => {\n  await new Promise((done) => setTimeout(done, 200));\n  expect(1).toBe(1);\n});\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    let report = fs::read_to_string(tree.join("js-test.1.junit.xml"))?;
+    assert!(report.contains("name=\"slow\""), "{report}");
+    assert!(!report.contains("<failure"), "{report}");
     Ok(())
 }

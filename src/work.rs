@@ -107,6 +107,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let head_packages = graph::packages(&root);
     let bunfigs = counted_bunfigs(&root, &head_packages)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
+    refuse_unsupported_keys(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
@@ -121,6 +122,27 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base_packages,
         bunfigs,
     })
+}
+
+fn refuse_unsupported_keys(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
+    let supported = bunfig::TEST_KEYS.join(" and ");
+    for file in bunfigs {
+        if !git::is_project_file(root, file) {
+            continue;
+        }
+        let text = fs::read_to_string(root.join(file)).map_err(io)?;
+        let keys = bunfig::unsupported_test_keys(&text).map_err(|why| {
+            CheckError(format!(
+                "{file} cannot be checked: {why}. The keys of its [test] table must be known. Next step: fix the file."
+            ))
+        })?;
+        if let Some(key) = keys.first() {
+            return Err(CheckError(format!(
+                "{file} holds the key {key} in its [test] table. The program owns the test and coverage reports, so the [test] table of a counted bunfig.toml may hold only the keys {supported}. Next step: remove {key} from {file}."
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn refuse_nested_settings(
@@ -291,29 +313,26 @@ fn test_setup_causes(
             .unwrap_or("")
             .trim_end_matches('/');
         let text = fs::read_to_string(root.join(&file)).map_err(io)?;
-        match bunfig::preloads(&text) {
-            Ok(found) => {
-                for item in found {
-                    match item
-                        .path
-                        .as_deref()
-                        .and_then(|value| preload_target(root, dir, value))
-                    {
-                        Some(name) => causes.extend(
-                            paths
-                                .iter()
-                                .filter(|path| **path == name)
-                                .map(|path| Cause::TestSetup { path: path.clone() }),
-                        ),
-                        None => causes.push(Cause::UnsupportedPreload {
-                            file: file.clone(),
-                            place: item.place,
-                            value: item.value,
-                        }),
-                    }
-                }
+        let found = bunfig::preloads(&text)
+            .map_err(|why| CheckError(format!("{file} cannot be checked: {why}.")))?;
+        for item in found {
+            match item
+                .path
+                .as_deref()
+                .and_then(|value| preload_target(root, dir, value))
+            {
+                Some(name) => causes.extend(
+                    paths
+                        .iter()
+                        .filter(|path| **path == name)
+                        .map(|path| Cause::TestSetup { path: path.clone() }),
+                ),
+                None => causes.push(Cause::UnsupportedPreload {
+                    file: file.clone(),
+                    place: item.place,
+                    value: item.value,
+                }),
             }
-            Err(_) => causes.push(Cause::UnparsedBunfig { file: file.clone() }),
         }
     }
     Ok(causes)

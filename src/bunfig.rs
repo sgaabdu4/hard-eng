@@ -15,6 +15,27 @@ pub fn preloads(text: &str) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
+pub const TEST_KEYS: [&str; 2] = ["preload", "timeout"];
+
+pub fn unsupported_test_keys(text: &str) -> Result<Vec<String>, String> {
+    let table = DeTable::parse(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
+    let Some((_, value)) = table
+        .get_ref()
+        .iter()
+        .find(|(key, _)| key.get_ref().as_ref() == "test")
+    else {
+        return Ok(Vec::new());
+    };
+    match value.get_ref() {
+        DeValue::Table(inner) => Ok(inner
+            .iter()
+            .map(|(key, _)| key.get_ref().to_string())
+            .filter(|name| !TEST_KEYS.contains(&name.as_str()))
+            .collect()),
+        _ => Err("the test setting is not a table".to_owned()),
+    }
+}
+
 fn written(text: &str, value: &Spanned<DeValue<'_>>) -> String {
     let own = text.get(value.span());
     match value.get_ref() {
