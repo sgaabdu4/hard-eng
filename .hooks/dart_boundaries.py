@@ -365,21 +365,21 @@ def localization_file(options: object) -> PurePosixPath | None:
     return PurePosixPath(str(folder), PurePosixPath(str(name)).name)
 
 
+def _arb_dir(options: object) -> str:
+    folder = options.get("arb-dir") if isinstance(options, dict) else None
+    return str(folder or "lib/l10n")
+
+
 def localization_arbs(directory: Path, options: object) -> list[Path]:
-    """The `.arb` files that gen-l10n reads in a package folder: those on disk directly in the `arb-dir` of its l10n.yaml options, and its `template-arb-file`."""
-    settings = options if isinstance(options, dict) else {}
-    folder = directory / str(settings.get("arb-dir") or "lib/l10n")
-    arbs = sorted(folder.glob("*.arb"))
-    name = PurePosixPath(str(settings.get("template-arb-file") or "app_en.arb"))
-    template = folder / name
-    if (
-        not name.is_absolute()
-        and ".." not in name.parts
-        and template.is_file()
-        and template not in arbs
-    ):
-        arbs.append(template)
-    return sorted(arbs)
+    """The `.arb` files whose locales gen-l10n writes for a package folder: those on disk directly in the `arb-dir` of its l10n.yaml options."""
+    return sorted((directory / _arb_dir(options)).glob("*.arb"))
+
+
+def localization_template(options: object) -> PurePosixPath | None:
+    """The `template-arb-file` of l10n.yaml options, relative to its package; None when it would lie outside the package."""
+    name = options.get("template-arb-file") if isinstance(options, dict) else None
+    path = PurePosixPath(_arb_dir(options), str(name or "app_en.arb"))
+    return None if path.is_absolute() or ".." in path.parts else path
 
 
 def localization_main(directory: Path) -> PurePosixPath | None:
