@@ -292,3 +292,31 @@ def test_an_ineligible_head_record_needs_no_distance_check(
         )
 
     assert measured(judge, monkeypatch) == int(dirty is None)
+
+
+@pytest.mark.parametrize("where", ["base", "head", "between"])
+def test_before_recovery_reuses_the_branch_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    from test_base_capture_counts import SCREEN, head_of, save, take, ui_repo
+    from test_ui_quality import UNCHANGED_UX
+    from test_ui_regress_app_commit import OLD
+    from ui_unchanged import unchanged_problem
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    if where != "base":
+        save(root, SCREEN)
+    take(root, "before", shared="same")
+    if where == "between":
+        save(root, {"features/a/PLAN.md": "# New plan\n"})
+    head = head_of(root)
+    take(root, "after", OLD, shared="same")
+
+    def judge() -> None:
+        why = unchanged_problem(root, UNCHANGED_UX, head, base)
+        assert (
+            why and ("has findings" if where == "base" else "must be a Before") in why
+        )
+
+    assert measured(judge, monkeypatch) == int(where != "base")
