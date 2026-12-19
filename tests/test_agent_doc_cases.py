@@ -109,6 +109,7 @@ QUESTION_REFERENCES = {
     "readme-look-carry": "/tmp/project/.agents/skills/he-ship/references/checks.md",
     "cleanup-worktree-rules": "/tmp/project/.agents/skills/he-ship/references/cleanup.md",
     "closing-round-scope": "/tmp/project/.agents/skills/code-review/references/challenge.md",
+    "look-design-delta-read": "/tmp/project/.agents/skills/he-ship/references/look.md",
     "freshness-merge-base": "/tmp/project/.agents/skills/he/references/gates.md",
     "design-md-rules": "/tmp/project/.agents/skills/he/references/ui-source.md",
     "design-options-design-md": "/tmp/project/.agents/skills/he-plan/references/ux.md",
