@@ -119,32 +119,78 @@ def test_a_step_that_needs_a_person_fails_the_job() -> None:
     assert repair_commands(deno_by_hand) is None
 
 
+UPGRADE = "flutter pub upgrade --major-versions --unlock-transitive a"
+IOS_COMMAND = "flutter build ios --config-only"
+UNREFRESHED = f"the iOS lock files are not refreshed; on a Mac, run `{IOS_COMMAND}`"
+
+
+def flutter_failure(directory: Path) -> str:
+    """The freshness failure of a Flutter project with an iOS folder, as this machine prints it."""
+    (directory / "ios").mkdir(exist_ok=True)
+    gate: Gate = {"name": "freshness", "role": "freshness", "command": ["flutter"]}
+    step = repair_text(
+        "flutter", gate, directory, directory, ([("a", "1", "2")], False)
+    )
+    return f"Outdated direct dependencies: a 1 → 2. {step}"
+
+
+def stub_flutter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: int) -> Path:
+    log = tmp_path / "flutter-calls.txt"
+    tool = tmp_path / "bin/flutter"
+    tool.parent.mkdir()
+    tool.write_text(
+        f'#!/bin/sh\necho "$*" >> {log}\n[ "$1" = build ] && exit {build}\nexit 0\n'
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
+    return log
+
+
 @pytest.mark.parametrize(
     ("platform", "commands"),
-    [
-        (
-            "darwin",
-            [
-                "flutter pub upgrade --major-versions --unlock-transitive a",
-                "flutter build ios --config-only",
-            ],
-        ),
-        ("linux", None),
-    ],
+    [("darwin", [UPGRADE, IOS_COMMAND]), ("linux", [UPGRADE])],
 )
 def test_the_bump_reads_the_flutter_step_with_the_ios_refresh(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     platform: str,
-    commands: list[str] | None,
+    commands: list[str],
 ) -> None:
-    """On a Mac the bump runs the iOS refresh after the update; elsewhere the step needs a Mac, so a person repairs it."""
+    """On a Mac the bump runs the iOS refresh after the update; elsewhere it still runs the update, as before the iOS step."""
     monkeypatch.setattr(sys, "platform", platform)
-    (tmp_path / "ios").mkdir()
-    gate: Gate = {"name": "freshness", "role": "freshness", "command": ["flutter"]}
-    step = repair_text("flutter", gate, tmp_path, tmp_path, ([("a", "1", "2")], False))
-    message = f"Outdated direct dependencies: a 1 → 2. {step}"
-    assert repair_commands(message) == commands
+    assert repair_commands(flutter_failure(tmp_path)) == commands
+
+
+def test_off_a_mac_the_bump_runs_the_update_and_lists_the_ios_step_for_a_mac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job passes, and the steps file that the PR body names says the iOS lock files still need a Mac."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    log = stub_flutter(tmp_path, monkeypatch, 0)
+    repairs = dependency_bump.freshness_repairs(tmp_path, flutter_failure(tmp_path))
+    assert repairs is not None
+    steps = tmp_path / "steps.txt"
+    assert apply_repairs(tmp_path, repairs, [], steps) == 0
+    assert log.read_text() == UPGRADE.removeprefix("flutter ") + "\n"
+    assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
+
+
+def test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The update stays listed, the iOS step is named for a person and the job fails: never a silent pass."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    log = stub_flutter(tmp_path, monkeypatch, 3)
+    repairs = dependency_bump.freshness_repairs(tmp_path, flutter_failure(tmp_path))
+    assert repairs is not None
+    steps = tmp_path / "steps.txt"
+    assert apply_repairs(tmp_path, repairs, [], steps) == 1
+    assert log.read_text().splitlines() == [
+        UPGRADE.removeprefix("flutter "),
+        IOS_COMMAND.removeprefix("flutter "),
+    ]
+    assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
+    assert f".: `{IOS_COMMAND}` failed with exit 3" in capsys.readouterr().err
 
 
 def test_setup_deletes_the_old_scheduled_bump_workflow(
