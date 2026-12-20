@@ -328,8 +328,7 @@ def _supabase_hits(
     tables: dict[str, frozenset[str]],
 ) -> list[str]:
     hits: list[str] = []
-    starts = list(SUPABASE_FROM.finditer(code))
-    for index, match in enumerate(starts):
+    for match in SUPABASE_FROM.finditer(code):
         receiver, table = match[1], match[3]
         if (
             receiver == "storage"

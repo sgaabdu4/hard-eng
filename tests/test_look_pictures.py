@@ -62,8 +62,9 @@ def next_read(project: Path, file: str, digest: str) -> tuple[bool, bool]:
     next_head(project)
     head = git(project, "rev-parse", "HEAD").strip()
     pairs = [("image-1.png", file, digest)]
+    links = look_ends.rename_links(project, head, "", [(file, digest)])
     found, _, ends = look_ends.earlier_ends(
-        project, head, "", pairs, judged_rule_names(), {}, "", []
+        project, head, "", pairs, judged_rule_names(), {}, "", links
     )
     return bool(found), "image-1.png" in ends.closing
 
@@ -197,3 +198,84 @@ def test_a_newer_routed_finding_wins_over_an_older_route_less_clean_record_for_a
     stored(ignored, [entry("after.png", "first", "after.png /leads")], True, 1)
     stored(ignored, [entry("after.png", "manual", None)], False, 2)
     assert next_read(ignored, "after.png", "again") == (True, True)
+
+
+def _entry(
+    file: str, digest: str, route: str = ""
+) -> tuple[dict[str, object], tuple[str, str]]:
+    return {"file": file, "sha256": digest}, (file, route)
+
+
+HELD = [
+    [_entry("settings.png", "tablet"), _entry("settings.png", "phone")],
+    [_entry("settings.png", "phone"), _entry("settings.png", "tablet")],
+    [_entry("settings.png", "tablet")],
+    [_entry("settings.png", "tablet", "/a"), _entry("settings.png", "phone", "/b")],
+    [_entry("settings.png", "tablet"), _entry("settings.png", "tablet")],
+]
+RUN = [
+    ("settings.png", "tablet"),
+    ("settings.png", "phone"),
+    ("settings.png", "new"),
+    ("settings.png", "other new"),
+    ("settings.png", "routed"),
+    ("list.png", "list"),
+    ("settings.png", "tablet"),
+    ("reglages.png", "tablet"),
+]
+ROUTED: list[dict[str, object]] = [
+    {"image": "settings.png", "sha256": "routed", "route": "/a"}
+]
+
+
+NAMES = [_entry("settings.png", "tablet"), _entry("list.png", "list")]
+LIST = [_entry("list.png", "list")]
+ONE, FIRST, SECOND, LISTED = HELD[2][0][0], NAMES[0][0], NAMES[1][0], LIST[0][0]
+Owned = dict[int, tuple[int, dict[str, object]] | None]
+OWNERS: dict[
+    str, tuple[list[list[tuple[dict[str, object], tuple[str, str]]]], Owned]
+] = {
+    "one-tablet": ([HELD[2]], {0: (0, ONE)}),
+    "one-new-bytes": ([HELD[2]], {2: (0, ONE)}),
+    "one-routed": ([HELD[2]], {4: (0, ONE)}),
+    "one-beside-other-names": ([HELD[2]], {0: (0, ONE), 5: None, 7: None}),
+    "one-routed-beside-list": ([HELD[2]], {4: (0, ONE), 5: None}),
+    "one-name-twice-in-run": ([HELD[2]], {0: None, 2: None}),
+    "one-routed-name-twice-in-run": ([HELD[2]], {0: None, 4: None, 5: None}),
+    "names-each-once": ([NAMES], {0: (0, FIRST), 5: (0, SECOND)}),
+    "names-new-bytes": ([NAMES], {2: (0, FIRST), 5: (0, SECOND), 7: None}),
+    "names-one-twice-in-run": ([NAMES], {0: None, 1: None, 5: (0, SECOND)}),
+    "two-records": ([LIST, HELD[2]], {0: (1, ONE), 5: (0, LISTED), 7: None}),
+    "record-twice": ([HELD[0]], {0: None}),
+    "record-twice-beside-list": ([HELD[0]], {1: None, 5: None}),
+    "record-twice-other-order": ([HELD[1]], {0: None, 1: None, 7: None}),
+    "two-routes": ([HELD[3]], {4: None}),
+    "two-routes-beside-others": ([HELD[3]], {4: None, 5: None, 7: None}),
+    "twin-bytes": ([HELD[4]], {0: None}),
+}
+
+
+@pytest.mark.parametrize(("records", "owned"), OWNERS.values(), ids=list(OWNERS))
+def test_owners_give_each_picture_its_fixed_entry_in_every_order(
+    records: list[list[tuple[dict[str, object], tuple[str, str]]]], owned: Owned
+) -> None:
+    from itertools import permutations
+
+    known = look_pictures.Pictures(ROUTED)
+    for order in permutations(owned):
+        run = [RUN[n] for n in order]
+        assert known.owners(run, records) == {RUN[n]: owned[n] for n in owned}
+
+
+def test_a_name_twice_in_the_run_or_in_the_record_gives_no_entry() -> None:
+    known = look_pictures.Pictures(ROUTED)
+    tablet, new, routed, copy = RUN[0], RUN[2], RUN[4], RUN[7]
+    alone = HELD[2][0][0]
+    beside = [_entry("settings.png", "routed", "/a"), _entry("settings.png", "tablet")]
+    assert known.owners([tablet], [HELD[2]]) == {tablet: (0, alone)}
+    assert known.owners([tablet, copy], [HELD[2]]) == {tablet: (0, alone), copy: None}
+    assert known.owners([tablet], [HELD[0]]) == {tablet: None}
+    assert known.owners([routed], [HELD[3]]) == {routed: None}
+    assert known.owners([tablet, new], [HELD[2]]) == {tablet: None, new: None}
+    for run in ([routed, tablet], [tablet, routed]):
+        assert known.owners(run, [beside]) == {routed: None, tablet: None}

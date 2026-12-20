@@ -202,24 +202,28 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
 StatePage = tuple[bool, list[Finding]]
 
 
-def settled(step: Callable[..., str]) -> tuple[int, bool, str, bool]:
+def settled(
+    step: Callable[..., str], storage: bool = False
+) -> tuple[int, bool, str, bool]:
     """The open page's HTTP status, blank flag, landing place and settle-limit flag once it is still."""
     status, blank, landed, limited = json.loads(
-        json.loads(step("eval", "--stdin", text=settle_script()))
+        json.loads(step("eval", "--stdin", text=settle_script(storage)))
     )
     return int(status), bool(blank), str(landed), bool(limited)
 
 
-def settled_after_moves(step: Callable[..., str]) -> tuple[int, bool, str, bool]:
+def settled_after_moves(
+    step: Callable[..., str], storage: bool = False
+) -> tuple[int, bool, str, bool]:
     """`settled` for a page that may move to another page while it settles, as an app does after a failed session request."""
     for _ in range(MOVES):
         try:
-            return settled(step)
+            return settled(step, storage)
         except ValueError as error:
             if "navigated" not in str(error):
                 raise
             step("wait", "--load", "load")
-    return settled(step)
+    return settled(step, storage)
 
 
 def measured_in_place(

@@ -17,10 +17,11 @@ from look_answer import (
     fail_parts,
     part_item,
     with_opening,
+    without_opening_quotes,
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, matched_name, with_bytes
+from look_pictures import Pictures, carried, matched_name, with_bytes
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep, keeping
 
@@ -503,24 +504,19 @@ def earlier_findings(
     owned: dict[tuple[str, str], None] = {}
     current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
-    held = [
-        [
-            (item, known.entry(item))
-            for item in cast(list[dict[str, object]], record.get("images", []))
-            if "skipped" not in item
-        ]
-        for record in records
-    ]
-    decider = {name: known.best_match(pic, held) for name, pic in current.items()}
+    held = known.held(records)
+    decider = {
+        name: known.best_match(picture, held) for name, picture in current.items()
+    }
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue
         then = {
             str(item.get("name")): matched_name(picture, current)
             for item, picture in held[index]
-            if "carried_from" not in item
+            if not carried(item)
         }
-        decided = {name for name, at in decider.items() if at == index}
+        decided = {name for name, at in decider.items() if at and at[0] == index}
         names = [name for name in current if name in decided and name in then.values()]
         if not names:
             continue
@@ -592,9 +588,10 @@ def _namer(then: dict[str, str]) -> Callable[[str], str]:
 
 
 def shown_line(text: str) -> str:
-    """The earlier Fail text as the reviewer reads it: a frame that no picture of this run has is `an earlier picture`."""
+    """The earlier Fail text as the reviewer reads it: a frame that no picture of this run has is `an earlier picture`, and the opening words hold no quote (see `without_opening_quotes`)."""
     return _reframed(
-        text, lambda frame: UNKNOWN_PICTURE if frame == UNKNOWN_FRAME else frame
+        without_opening_quotes(text),
+        lambda frame: UNKNOWN_PICTURE if frame == UNKNOWN_FRAME else frame,
     )
 
 

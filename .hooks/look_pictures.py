@@ -1,11 +1,22 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
+from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, cast
+
+if TYPE_CHECKING:
+    from look_ends import Delta
 
 Picture = tuple[str, str]
 Capture = dict[str, object]
 Captures = list[Capture]
+Read = tuple[dict[str, object], dict[str, object]]
+Held = list[tuple[dict[str, object], Picture]]
+DELTA_NOTICE = (
+    "Hard Eng: look: the design documents changed since the read of {count} pictures "
+    "whose own inputs are equal; each gets a design-delta read of the added and changed lines."
+)
 
 
 class CaptureInputs(NamedTuple):
@@ -116,19 +127,28 @@ class Pictures:
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
         return self.aliases.get(file, file), self.route(file, digest, stored)
 
-    def entry(self, item: dict[str, object]) -> Picture:
-        """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
+    def entry(self, item: dict[str, object], names: Iterable[str] = ()) -> Picture:
+        """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback. A carried entry under a new file name is the read that it carries: its stored picture starts with the earlier name, one of `names` or of the rename links of the run; with none of them, the whole stored picture is its name, never the new file name."""
         file, stored = _stored_picture(item)
+        shown = str(item.get("picture") or "")
+        if carried(item) and shown != file and not shown.startswith(f"{file} "):
+            file, stored = shown, ""
+            for name in sorted({*names, *self.aliases.values()}, key=len, reverse=True):
+                if shown == name or shown.startswith(f"{name} "):
+                    file, stored = name, shown[len(name) + 1 :]
+                    break
         return self.picture(file, str(item.get("sha256") or ""), stored)
 
-    def set_renames(
+    def renames(
         self,
         current: list[tuple[str, str]],
         read: list[list[dict[str, object]]],
         before: set[str],
-    ) -> None:
+    ) -> dict[str, str]:
+        """The earlier name of each picture of the run, (file name, digest) each, that is a rename of a picture read on the branch; no link changes this object."""
+        links: dict[str, str] = {}
         if not read:
-            return
+            return links
         files: dict[str, int] = {}
         digests: dict[str, int] = {}
         for file, digest in current:
@@ -167,22 +187,65 @@ class Pictures:
                 continue
             ((name, stored),) = found
             if name not in files and stored == route and versions[name] == {digest}:
-                self.aliases[file] = name
+                links[file] = name
+        return links
+
+    def held(self, records: list[dict[str, object]]) -> list[Held]:
+        """The entries that each record judged, with their pictures; a skipped entry was not judged. A carried entry takes its read name from the file names of the entries that these records read."""
+        names = {
+            str(item.get("file"))
+            for record in records
+            for item in cast(list[dict[str, object]], record.get("images", []))
+            if not carried(item)
+        }
+        return [
+            [
+                (item, self.entry(item, names))
+                for item in cast(list[dict[str, object]], record.get("images", []))
+                if "skipped" not in item
+            ]
+            for record in records
+        ]
 
     @staticmethod
     def best_match(
-        picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
-    ) -> int | None:
-        fallback = None
+        picture: Picture, held: list[Held], digest: str = ""
+    ) -> tuple[int, dict[str, object]] | None:
+        """The newest entry of this picture, carried or read, and the index of its record: it holds the design, the verdict and the points under which the branch last judged the picture. The same route goes before the same file name only (see `same_picture`); among entries of one record that match equally, the one with these bytes wins, so the order of the entries does not decide."""
+        fallback: tuple[int, dict[str, object]] | None = None
         for index, pictures in enumerate(held):
-            level = max(
-                (same_picture(each, picture) for _, each in pictures), default=0
-            )
-            if level == 2:
-                return index
-            if level and fallback is None:
-                fallback = index
+            levels = [(same_picture(each, picture), item) for item, each in pictures]
+            best = max((level for level, _ in levels), default=0)
+            ties = [item for level, item in levels if best and level == best]
+            if not ties:
+                continue
+            item = next((i for i in ties if i.get("sha256") == digest), ties[0])
+            if best == 2:
+                return index, item
+            fallback = fallback or (index, item)
         return fallback
+
+    def owners(
+        self, run: list[tuple[str, str]], held: list[Held]
+    ) -> dict[tuple[str, str], tuple[int, dict[str, object]] | None]:
+        """The earlier entry of each picture of the run, by (file name, digest): develop's match (see `best_match`) when the picture's file name, after the rename links, occurs once among the pictures of the run and once among the judged entries of that match's record; else none. Only the design-delta read asks this, so a picture with a name twice gets develop's read."""
+        pictures = [self.picture(file, digest) for file, digest in run]
+        names = [name for name, _ in pictures]
+
+        def once(name: str, at: tuple[int, dict[str, object]]) -> bool:
+            entries = [each[0] for _, each in held[at[0]]]
+            return names.count(name) == 1 and entries.count(name) == 1
+
+        return {
+            pair: at if at and once(picture[0], at) else None
+            for pair, picture in zip(run, pictures, strict=True)
+            for at in [self.best_match(picture, held, pair[1])]
+        }
+
+
+def carried(item: Mapping[str, object]) -> bool:
+    """Whether an image entry was carried from an earlier record (see `look_records.combined`): its verdict and points are those of the read that it carries, under the name that read used."""
+    return "carried_from" in item
 
 
 def _stored_picture(item: dict[str, object]) -> Picture:
@@ -215,6 +278,185 @@ def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
         if best
         else ""
     )
+
+
+def design_deltas(
+    root: Path,
+    head: str,
+    point: str,
+    images: list[Path],
+    digests: list[str],
+    keys: list[str],
+    keyed: Callable[[str], list[str]],
+    design: str,
+    every: bool = False,
+    links: Mapping[str, str] | None = None,
+) -> tuple[dict[str, "Delta"], dict[str, str]]:
+    """The design lines added or changed since the entry that last judged each picture on this branch, carried or read (see `_newest_reads`), when its own inputs equal that entry, by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. `links` are the rename links of the run (see `look_ends.rename_links`), so a renamed picture matches the read of its earlier name. With `every` (`look --all`) each picture gets a full read."""
+    from look_records import unambiguous_keys
+
+    wanted = unambiguous_keys(digests, keys)
+    open_ = (
+        set()
+        if every
+        else {digest for digest in digests if digests.count(digest) == 1}
+        - _held_now(root, head, point, wanted)
+    )
+    known = copy(Pictures.read(root))
+    known.aliases = dict(links or {})
+    run = [(i.name, d) for i, d in zip(images, digests, strict=True)]
+    reads = _newest_reads(
+        known, root, head, point, [(f, d) for f, d in run if d in open_], run
+    )
+    if not reads:
+        return {}, wanted
+    since: dict[tuple[str, str], list[tuple[int, str, dict[str, object]]]] = {}
+    record_of = {digest: record for digest, (record, _) in reads.items()}
+    for index, digest in enumerate(digests):
+        record, item = reads.get(digest, ({}, {}))
+        old = str(record.get("design_doc") or "")
+        if item and old != design:
+            since.setdefault((str(record["head"]), old), []).append(
+                (index, digest, item)
+            )
+    deltas: dict[str, Delta] = {}
+    for (owner, old), rows in since.items():
+        at_old, delta = keyed(old), _delta_since(root, owner, old)
+        for index, digest, item in rows:
+            if delta is None or at_old[index] != item.get("inputs"):
+                continue
+            if delta.lines:
+                deltas[digest] = delta
+            elif not _old_items(record_of[digest], item):
+                wanted[digest] = str(item["inputs"])
+    if deltas:
+        print(DELTA_NOTICE.format(count=len(deltas)))
+    return deltas, wanted
+
+
+def _old_items(record: dict[str, object], item: dict[str, object]) -> bool:
+    """Whether the record lists an old measured item on the frame of this entry, its place in the record as `look_ends.carry_uncounted` numbers it (see `look_ends.OLD_MEASURED`); any design change makes such an item count again, so its picture needs a read."""
+    from look_ends import OLD_MEASURED
+
+    entries = cast(list[dict[str, object]], record.get("images", []))
+    place = next(n for n, entry in enumerate(entries, 1) if entry is item)
+    return any(
+        entry.get("reason") == OLD_MEASURED
+        and str(entry.get("item")).partition(":")[0].strip() == f"image-{place}.png"
+        for entry in cast(list[dict[str, object]], record.get("not_counted", []))
+    )
+
+
+def keys_under(
+    root: Path | None,
+    scope: str,
+    digests: list[str],
+    unmeasured: bool,
+    decisions: list[str] | None,
+    files: list[str],
+    head: str,
+) -> Callable[[str], list[str]]:
+    """The keys of these images under any design digest (see `look_records.image_keys`), so a picture can be matched with a read under other design documents."""
+    from look_records import image_keys
+
+    return lambda design: image_keys(
+        root, scope, design, digests, unmeasured, decisions, files, head
+    )
+
+
+def _held_now(root: Path, head: str, point: str, wanted: dict[str, str]) -> set[str]:
+    """The digests whose newest record on this branch under the key of this run is of this head, or covers them with a counted pass (see `look_passes.held_back`), so the match of develop (see `look_records.covering_record`) decides them; a record that failed the picture, or whose pass is from before the branch work, leaves it to a design-delta read."""
+    from look_passes import held_back
+    from look_records import branch_records
+
+    decided: set[str] = set()
+    held: set[str] = set()
+    for _, record in branch_records(root, head, ("clean", "findings", "partial")):
+        for item in cast(list[dict[str, object]], record.get("images", [])):
+            digest = str(item.get("sha256"))
+            if digest not in decided and wanted.get(digest) == item.get("inputs"):
+                decided.add(digest)
+                if _covers(record, item, head) and (
+                    record.get("head") == head
+                    or held_back(root, head, point, record, {digest})
+                ):
+                    held.add(digest)
+    return held
+
+
+def _covers(record: dict[str, object], item: dict[str, object], head: str) -> bool:
+    """Whether a record that holds this entry under the key of this run decides it as develop does: a record of this head, a clean one, the kept part of an unfinished one, or a findings record whose Fail items name another image."""
+    from look_records import failing_images
+
+    kept = cast(list[str], record.get("kept") or [])
+    if kept:
+        return item.get("name") in kept
+    if record.get("head") == head or record.get("outcome") == "clean":
+        return True
+    failing = failing_images(record)
+    return failing is not None and str(item.get("sha256")) not in failing
+
+
+def _newest_reads(
+    known: Pictures,
+    root: Path,
+    head: str,
+    point: str,
+    current: list[Picture],
+    run: list[Picture],
+) -> dict[str, Read]:
+    """The record and entry that last judged each of these pictures of the run, (file name, digest) each (see `Pictures.owners`), by digest. The picture has none unless that entry holds these bytes, is marked read, is the only entry of these bytes in its record, which is of a head after the branch point, and is the newest entry on the branch with these bytes, so an entry that its run skipped leaves it with none."""
+    from look_ends import heads_before
+    from look_records import branch_records
+
+    records = [record for _, record in branch_records(root, head)] if current else []
+    before = heads_before(root, head, point, records)
+    held = known.held(records)
+    newest: dict[str, int] = {}
+    for record in reversed(records):
+        for item in cast(list[dict[str, object]], record.get("images", [])):
+            newest[str(item.get("sha256"))] = id(item)
+    found: dict[str, Read] = {}
+    matches = known.owners(run, held)
+    for file, digest in current:
+        judged = matches[(file, digest)]
+        record, item = (records[judged[0]], judged[1]) if judged else ({}, {})
+        entries = cast(list[dict[str, object]], record.get("images", []))
+        if (
+            item.get("sha256") == digest
+            and item.get("read") is True
+            and newest.get(digest) == id(item)
+            and [str(entry.get("sha256")) for entry in entries].count(digest) == 1
+            and str(record.get("head")) not in before
+        ):
+            found[digest] = (record, item)
+    return found
+
+
+def _delta_since(root: Path, owner: str, old: str) -> "Delta | None":
+    """The design lines added or changed since the commit `owner`, when its committed design documents have the digest `old` that its read used; None when they cannot be read back."""
+    import look
+    from look_ends import design_delta
+
+    try:
+        if look.design_hash(root, owner) != old:
+            return None
+        return design_delta(
+            look._raw_design_sections(root, owner), look._raw_design_sections(root)
+        )
+    except ValueError:
+        return None
+
+
+def stamped(record: dict[str, object], keys: list[str], design: str) -> None:
+    """Give each entry of the record that a run writes the key of this run, and the record the design digest of this run, also a code record of skipped pictures, so a carried entry sits in a record that names the design under which it holds. A picture held back after a design change that only removed lines so keeps its earlier read under the key of this run."""
+    entries = cast(list[dict[str, object]], record["images"])
+    for entry, key in zip(entries, keys, strict=True):
+        entry["inputs"] = key
+    if design:
+        record["design_doc"] = design
+    else:
+        record.pop("design_doc", None)
 
 
 def _valid_ring_box(box: object) -> dict[str, int] | None:
