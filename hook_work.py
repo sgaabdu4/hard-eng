@@ -701,14 +701,22 @@ def measure(
     return Measured(counted, Timings(bests, band), last_lines, opened)
 
 
-PROC_PID = re.compile(r"^(/proc/)[0-9]+(?=/)")
-TEMP_GROUPS = (
-    (re.compile(r"(\.json\.)[0-9]+(?=(?:\.tmp)?$)"), r"\g<1><pid>"),
-    (re.compile(r"(\.pyc\.)[0-9]+$"), r"\g<1><id>"),
-    (re.compile(r"(/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)"), r"\g<1><id>"),
-    (re.compile(r"^(/(?:tmp|semgrep-))[a-z0-9_]{8}(?=\.[a-z]+$)"), r"\g<1><id>"),
-    (re.compile(r"[a-z0-9_]{8}(?=/|$)"), "<id>"),
+SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
+GATE_TIMES = re.compile(
+    r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
 )
+OPEN_GROUPS = {
+    "": ((re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),),
+    "clone ": ((GATE_TIMES, r"\g<1><pid>"),),
+    "~": ((SETTINGS_ID, "<id>"),),
+    "temp ": (
+        (re.compile(r"(\.json\.)[0-9]+(?=(?:\.tmp)?$)"), r"\g<1><pid>"),
+        (re.compile(r"(\.pyc\.)[0-9]+$"), r"\g<1><id>"),
+        (SETTINGS_ID, "<id>"),
+        (re.compile(r"^(/(?:tmp|semgrep-))[a-z0-9_]{8}(?=\.[a-z]+$)"), r"\g<1><id>"),
+        (re.compile(r"[a-z0-9_]{8}(?=/|$)"), "<id>"),
+    ),
+}
 MAX_OPEN_LINES = 20
 
 
@@ -730,11 +738,8 @@ def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
     for (scope, name), count in counts.items():
         if not scope:
             scope, name = open_name(name, roots)
-        if scope == "temp ":
-            for pattern, replacement in TEMP_GROUPS:
-                name = pattern.sub(replacement, name)
-        elif not scope:
-            name = PROC_PID.sub(r"\g<1><pid>", name)
+        for pattern, replacement in OPEN_GROUPS.get(scope, ()):
+            name = pattern.sub(replacement, name)
         grouped[scope, name] += count
     return grouped
 
