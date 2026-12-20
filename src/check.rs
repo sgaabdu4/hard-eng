@@ -190,7 +190,7 @@ pub fn run_as(
                 if name == jobs::TYPES {
                     context.pick.packages()
                 } else {
-                    context.lintable.iter().map(String::as_str).collect()
+                    BTreeSet::new()
                 },
                 |lease| match name {
                     jobs::FORMAT => format_job(&context, lease),

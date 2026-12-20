@@ -2537,6 +2537,44 @@ fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
 }
 
 #[test]
+fn lint_and_format_keep_their_own_peaks_across_changed_file_lists() -> Fine {
+    let repo = ready("booking-lint-format")?;
+    let table = repo.xdg.join("hard-eng/bookings/table.json");
+    change(&repo)?;
+    let first = repo.run("check")?;
+    assert!(first.status.success(), "{}", say(&first));
+    let prior: serde_json::Value = serde_json::from_slice(&fs::read(&table)?)?;
+    repo.append(LIST, "\nexport const changed = 2;\n")?;
+    let second = repo.run("check")?;
+    assert!(second.status.success(), "{}", say(&second));
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&table)?)?;
+    let log = text(&second.stderr);
+    for job in ["js-format", "js-lint"] {
+        let suffix = format!("/{job}");
+        let (unit, cost) = prior["costs"]
+            .as_object()
+            .ok_or("no job costs")?
+            .iter()
+            .find(|(key, _)| key.ends_with(&suffix))
+            .ok_or("missing booking")?;
+        let shared = cost["shared"].as_u64().ok_or("controller")?;
+        let worker = cost["worker"].as_u64().ok_or("worker")?;
+        assert!(shared + worker > 0);
+        assert!(
+            log.lines().any(|line| {
+                line.contains(&format!("starts, {job} "))
+                    && line.contains(&format!("shared {shared}, per worker {worker},"))
+            }),
+            "{log}"
+        );
+        let next = &after["costs"][unit];
+        assert!(next["shared"].as_u64().ok_or("controller")? >= shared);
+        assert!(next["worker"].as_u64().ok_or("worker")? >= worker);
+    }
+    Ok(())
+}
+
+#[test]
 fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine {
     let repo = ready("booking-store")?;
     change(&repo)?;
