@@ -154,7 +154,7 @@ for (const [name, stores] of wanted) {
 return JSON.stringify(kept);
 })(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
-  .some((input) => input.checkVisibility())"""
+  .some((input) => input.checkVisibility(VISIBLE))"""
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -169,7 +169,7 @@ def environment_value(name: str, env_file: Path | None) -> str:
 
 
 def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> str:
-    from ui_load_frames import settled_after_moves
+    from ui_load_frames import VISIBLE, settled_after_moves
 
     login = login_place(login_url)
     deadline = time.monotonic() + 6
@@ -188,7 +188,7 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
                 if time.monotonic() < deadline:
                     step("wait", "200")
                     continue
-                if json.loads(step("eval", LOGIN_FORM)):
+                if json.loads(step("eval", LOGIN_FORM.replace("VISIBLE", VISIBLE))):
                     break
             return parts._replace(
                 netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""

@@ -38,9 +38,10 @@ const ready = () => {
 while (!ready() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 return ready();
 })()"""
+VISIBLE = "{ checkOpacity: true, checkVisibilityCSS: true }"
 FRAME_SCRIPT = """(() => {
 BLANK_JS
-const VISIBLE = { checkOpacity: true, checkVisibilityCSS: true };
+const VISIBLE = VISIBLE_OPTIONS;
 const NAMES = new Set(["header", "nav", "h1", "a", "button"]);
 const BAR = "header,[role=banner]";
 const counts = {};
@@ -58,7 +59,7 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
 return JSON.stringify({ blank, parts, ran });
-})()"""
+})()""".replace("VISIBLE_OPTIONS", VISIBLE)
 
 Finding = dict[str, object]
 Frame = dict[str, object]
