@@ -530,6 +530,7 @@ def judged_late(
     shard: str | None,
     root: Path,
     base: str | None,
+    refused: tuple[list[str], list[str]] = ([], []),
 ) -> bool:
     """The deferred judge of this check's update PR, after its own run; the check reports its own failed gates."""
     asked = LATE[:]
@@ -540,6 +541,11 @@ def judged_late(
     AFTER_RUN.append(shard == "rest")
     try:
         return bool(adopt(judged=base))
+    except ValueError as error:
+        from run_recap import raised
+
+        raised(kept, *refused, str(error))
+        raise
     finally:
         LATE.clear()
         AFTER_RUN.clear()

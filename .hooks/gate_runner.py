@@ -754,12 +754,11 @@ def check(
                     judge_settings(groups, timeout, config, (plan_stage, shard, gate))
             related = base if related_tests else None
             started = time.time()
+            judge = partial(adopt, chosen=languages)
             failed = (
                 (run_gates(groups, timeout, related) is not False)
                 | refused_at_end([*late, *rules[1]])
-                | judged_late(
-                    partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
-                )
+                | judged_late(judge, FAILED_GATES, shard, ROOT, base, (late, rules[1]))
             )
             failed = process_group.finish_check(
                 lock,
