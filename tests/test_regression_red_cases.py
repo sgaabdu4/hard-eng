@@ -208,6 +208,7 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
 def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
     root, work = tmp_path / "root", tmp_path / "work"
     for folder in (root, work):
         (folder / "py/config").mkdir(parents=True)
