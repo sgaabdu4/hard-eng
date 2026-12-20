@@ -8,6 +8,7 @@ from pathlib import Path
 
 import challenge
 import challenge_quiet
+import look_reviewer
 import pytest
 from conftest import fake_cli, git, gone
 from test_challenge import big, record_of
@@ -111,3 +112,91 @@ def test_a_quota_word_in_echoed_text_in_the_echoed_prompt_or_in_a_line_that_more
     assert challenge.challenge(branch, None, None) == 0
     record = record_of(branch)
     assert (record["reviewer"], record["outcome"]) == ("codex", "clean")
+
+
+FAILURES = {
+    "quota": "Claude AI usage limit reached",
+    "auth": "Not logged in. Please run /login",
+    "connection": "Connection error: the network is unreachable",
+}
+CLAUDE_WARNING = "Warning: Code Mode (experimental) isn't available. Starting with the ordinary tools.\n"
+CODEX_WARNING = "warning: Model metadata for `gpt-x` not found.\n"
+
+
+def session_of(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    for name in ("CLAUDECODE", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(name, raising=False)
+    if host == "claude":
+        monkeypatch.setenv("CLAUDECODE", "1")
+    else:
+        monkeypatch.setenv("CODEX_THREAD_ID", "codex-1")
+
+
+def delay_kind(branch: Path, reviewer: str) -> str:
+    delays = json.loads(challenge.delay_path(challenge.common_dir(branch)).read_text())
+    return delays[reviewer]["kind"]
+
+
+@pytest.mark.parametrize("kind", FAILURES)
+@pytest.mark.parametrize(
+    ("reviewer", "host"), [("claude", "codex"), ("codex", "claude")]
+)
+def test_a_failed_reviewer_names_its_stdout_error_not_its_stderr_warning_and_is_delayed(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    reviewer: str,
+    host: str,
+) -> None:
+    big(branch)
+    error = FAILURES[kind]
+    if reviewer == "claude":
+        fake_cli(tmp_path / "bin", "claude", error, 1, CLAUDE_WARNING)
+    else:
+        fake_cli(tmp_path / "bin", "codex", "", 1, f"{CODEX_WARNING}ERROR: {error}\n")
+    fake_cli(tmp_path / "bin", host, "Looks solid.\nVERDICT: clean")
+    session_of(monkeypatch, host)
+    assert challenge.challenge(branch, None, None) == 0
+    shown = "ERROR: " + error if reviewer == "codex" else error
+    fresh = record_of(branch)["fresh"]
+    assert fresh.startswith(f"{reviewer} exited 1: {shown}")
+    assert "arning" not in fresh
+    assert delay_kind(branch, reviewer) == kind
+
+
+def stream_failure(reviewer: str, error: str) -> str:
+    if reviewer == "claude":
+        rows = [
+            {"type": "system", "subtype": "init"},
+            {"type": "assistant", "error": "unknown", "message": {"role": "assistant"}},
+            {"type": "result", "subtype": "success", "is_error": True, "result": error},
+        ]
+    else:
+        rows = [
+            {"type": "turn.started"},
+            {"type": "error", "message": "Reconnecting... 2/5"},
+            {"type": "turn.failed", "error": {"message": error}},
+        ]
+    return "\n".join(json.dumps(row) for row in rows)
+
+
+@pytest.mark.parametrize("kind", FAILURES)
+@pytest.mark.parametrize("reviewer", ["claude", "codex"])
+def test_a_failed_look_reviewer_names_the_error_of_its_stream_and_is_delayed(
+    branch: Path, tmp_path: Path, kind: str, reviewer: str
+) -> None:
+    error = FAILURES[kind]
+    warning = CLAUDE_WARNING if reviewer == "claude" else CODEX_WARNING
+    fake_cli(tmp_path / "bin", reviewer, stream_failure(reviewer, error), 1, warning)
+    folder = tmp_path / "work"
+    folder.mkdir()
+    result, problem, failed = look_reviewer.run_reviewer(
+        reviewer, folder, "Look at the pictures.", branch
+    )
+    assert (result, failed) == (None, True)
+    assert problem == f"not done: {reviewer} exited 1: {error}"
+    challenge.note_reviewer_failure(
+        challenge.common_dir(branch), branch, reviewer, problem
+    )
+    assert delay_kind(branch, reviewer) == kind
