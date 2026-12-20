@@ -188,6 +188,34 @@ def test_pre_push_names_only_the_extra_tracked_plan(
     ]
 
 
+def test_pre_push_groups_project_imports_but_keeps_literal_reads(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
+    case = case_repository(tmp_path)
+    source_dir = case / "src"
+    source_dir.mkdir()
+    (source_dir / "app.py").write_text("value = 42\n")
+    commit(case, "add a project module")
+    body = """if 'pre-push' in os.sys.argv:
+        from ship_actions import snapshot
+        with snapshot(Path.cwd(), 'HEAD', os.environ.copy(), prepare=False) as project:
+            os.sys.path.insert(0, str(project / 'src'))
+            import app
+            cache = Path(app.__cached__)
+            assert app.value == 42 and cache.is_file()
+            literal = cache.parent / 'other.cpython-314.pyc.12345'
+            literal.write_bytes(b'literal')"""
+    source, base, head = hooks_repository(
+        tmp_path, body + "\n            literal.read_bytes()", base_body=body
+    )
+    lines = run_command(capsys, source, case, base, head, "--entry", "pre-push")
+    path = f"/hard-eng-pushes-{os.getuid()}/hard-eng-push-<id>/project/src/__pycache__/other.cpython-314.pyc.12345"
+    assert [line for line in lines if line.startswith("    ")] == [
+        f"    temp {path!r}: base 1, head 2, control 1"
+    ]
+
+
 def test_measure_ignores_the_callers_gate_store(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -239,10 +267,6 @@ def test_measure_ignores_the_callers_gate_store(
         pytest.param("/hard-eng-gate-times.json.<pid>.tmp", id="gate_times.py:222"),
         pytest.param("/module.pyc.<id>", id="importlib/_bootstrap_external.py:205"),
         pytest.param(
-            "/hard-eng-pushes-42/hard-eng-push-<id>/project/.hooks/__pycache__/agent_hooks.cpython-314.pyc.<id>",
-            id="ship_actions.py:458+importlib/_bootstrap_external.py:307+205",
-        ),
-        pytest.param(
             "/hard-eng-pushes-42/hard-eng-push-<id>/project/.git/hard-eng/gate-cache/hard-eng-gate-times.json.<pid>.tmp",
             id="ship_actions.py:458+gate_times.py:222",
         ),
@@ -267,6 +291,9 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
         "/hard-eng-pushes-X/hard-eng-push-abcdefgh/project/report",
         "/elsewhere/module.pyc.12345",
         "/elsewhere/__pycache__/agent_hooks.cpython-314.pyc.12345",
+        "/src/app.cpython-314.pyc.12345",
+        "/src/__pycache__/app.cpython-314.pyc.bak",
+        "/.hooks/__pycache__/agent_hooks.cpython-314.pyc.12345",
         "/.hooks/__pycache__/tracked.pyc.12345",
         "/elsewhere/hard-eng-gate-times.json.123.tmp",
         "/tmpabcdefgh.unknown",
