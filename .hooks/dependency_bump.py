@@ -98,6 +98,24 @@ def due_repairs(
     return repairs, manual
 
 
+def ios_failure(directory: Path) -> str:
+    """How the iOS lock refresh failed: a nonzero exit, the time limit or no start; empty when it passed."""
+    from freshness import IOS_COMMAND
+
+    try:
+        done = subprocess.run(
+            ["bash", "-c", IOS_COMMAND],
+            cwd=directory,
+            check=False,
+            timeout=STEP_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return f"ran past the {STEP_SECONDS} s limit"
+    except OSError as error:
+        return f"could not start: {error}"
+    return f"failed with exit {done.returncode}" if done.returncode else ""
+
+
 def apply_repairs(
     root: Path, repairs: list[tuple[Path, str]], manual: list[str], steps: Path
 ) -> int:
@@ -112,17 +130,13 @@ def apply_repairs(
         print(lines[-1], flush=True)
         if command == IOS_UNREFRESHED:
             continue
-        done = subprocess.run(
-            ["bash", "-c", command],
-            cwd=directory,
-            check=command != IOS_COMMAND,
-            timeout=STEP_SECONDS,
-        )
-        if done.returncode:
-            lines[-1] = f"{place}: {IOS_UNREFRESHED}"
-            manual.append(
-                f"{place}: `{IOS_COMMAND}` failed with exit {done.returncode}"
+        if command != IOS_COMMAND:
+            subprocess.run(
+                ["bash", "-c", command], cwd=directory, check=True, timeout=STEP_SECONDS
             )
+        elif failure := ios_failure(directory):
+            lines[-1] = f"{place}: {IOS_UNREFRESHED}"
+            manual.append(f"{place}: `{IOS_COMMAND}` {failure}")
     steps.write_text("".join(f"{line}\n" for line in lines))
     if manual:
         print("A person must repair these:\n" + "\n".join(manual), file=sys.stderr)
