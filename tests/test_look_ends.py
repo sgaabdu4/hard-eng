@@ -115,12 +115,19 @@ def test_every_read_sorts_each_point_and_reports_only_the_real_ones(
         assert kind in prompt
 
 
-def decision_findings(tmp_path: Path, project: Path) -> tuple[list[Path], int]:
-    line = decision_plan(project)
+def decision_look(
+    tmp_path: Path, project: Path, *lines: str
+) -> tuple[list[Path], int, object]:
+    line = decision_plan(project, *lines)
     images = make_images(project, 1)
     install_agent(tmp_path, "claude", 1, answer(1, NEW))
     found = run_look(project, "claude", images, extra=["--plan", PLAN])
-    assert found["outcome"] == "findings"
+    return images, line, found["outcome"]
+
+
+def decision_findings(tmp_path: Path, project: Path) -> tuple[list[Path], int]:
+    images, line, outcome = decision_look(tmp_path, project)
+    assert outcome == "findings"
     return images, line
 
 
@@ -143,13 +150,8 @@ def test_a_dispute_that_cites_a_decision_line_clears_the_judgement_item(
 
 
 def refused_cite(tmp_path: Path, project: Path, lines: list[str]) -> None:
-    line = decision_plan(project, *lines)
-    images = make_images(project, 1)
-    install_agent(tmp_path, "claude", 1, answer(1, NEW))
-    assert (
-        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
-        == "findings"
-    )
+    images, line, outcome = decision_look(tmp_path, project, *lines)
+    assert outcome == "findings"
     with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"])
 
@@ -234,13 +236,8 @@ def test_a_decision_dispute_relies_only_on_the_cited_line_that_cleared_the_item(
 
     branch_off(project)
     unused = 'Decision: `site menu` goes — the owner said "yes, drop the site menu" 2026-12-01'
-    line = decision_plan(project, CHOICE, unused)
-    images = make_images(project, 1)
-    install_agent(tmp_path, "claude", 1, answer(1, NEW))
-    assert (
-        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
-        == "findings"
-    )
+    images, line, outcome = decision_look(tmp_path, project, CHOICE, unused)
+    assert outcome == "findings"
     assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line + 1}"]) == 0
     record = stored(project, images)
     held = cast(list[dict[str, object]], record["disputes"])
