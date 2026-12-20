@@ -1,7 +1,17 @@
 # Possible changes to the syntax checks
 
-Semgrep 1.187.0 and the embedded rules agree on these cases. Each proposal
-would change what passes. Count its effect on real code before adopting it.
+The URL rule below is stricter by design. For the other cases, Semgrep
+1.187.0 and the embedded rules agree. Count the effect of each proposal
+on real code before adopting it.
+
+## hot-path-url-parse-in-loop
+
+Put `for (const [x,y] of pairs) {` on line 1 and `URL.parse(base); }` on
+line 102 with only blank lines between them. The generic reference stops
+at a span of 100 lines. The embedded rule reports line 102 because the
+parse is in the loop body and uses neither binding. Both report the
+same call on line 101. The production comparison found no extra hits
+in 581 files.
 
 ## hot-path-bool-array
 

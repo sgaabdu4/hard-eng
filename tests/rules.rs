@@ -1,5 +1,26 @@
 use hard_eng::rules::Engine;
 
+#[test]
+fn long_loop_bodies_still_report_the_parse_line() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for n in [100, 101] {
+        let source = format!(
+            "for (const [x,y] of pairs) {{{}URL.parse(base); }}",
+            "\n".repeat(n)
+        );
+        for path in ["long.ts", "long.js"] {
+            let hits = engine.scan([(path, source.as_str())])?;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].rule.as_deref(), Some("hot-path-url-parse-in-loop"));
+            assert_eq!(
+                hits[0].line,
+                Some(u32::try_from(n + 1).map_err(|e| e.to_string())?)
+            );
+        }
+    }
+    Ok(())
+}
+
 fn annotated(id: &str) -> Option<&'static str> {
     match id {
         "regex-built-in-function-javascript" => Some("hot-path-regex-in-function"),
@@ -13,6 +34,9 @@ fn annotated(id: &str) -> Option<&'static str> {
             Some("hot-path-serial-helper")
         }
         "next-frame-call-javascript" => Some("hot-path-next-frame"),
+        "url-parse-in-loop-javascript" | "url-parse-in-loop-javascript-destructuring" => {
+            Some("hot-path-url-parse-in-loop")
+        }
         _ => None,
     }
 }
