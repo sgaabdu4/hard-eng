@@ -301,6 +301,30 @@ def scan_group(command: list[str], role: str, language: str) -> tuple[Group, Gat
     return {"path": ".", "language": language, "checks": [gate]}, gate
 
 
+def nothing(*_arguments: object) -> None:
+    return None
+
+
+def no_hits(*_arguments: object) -> list[str]:
+    return []
+
+
+def no_defaults(*_arguments: object) -> dict[str, object]:
+    return {}
+
+
+def other_kind(*_arguments: object) -> str:
+    return "other"
+
+
+def fallow_alone(*_arguments: object) -> list[str]:
+    return ["fallow"]
+
+
+def always(*_arguments: object) -> bool:
+    return True
+
+
 @pytest.mark.parametrize(
     ("command", "role", "fallow", "decimate"),
     [
@@ -357,12 +381,8 @@ def test_the_task_builders_and_the_start_judge_ask_the_one_decider(
     monkeypatch.setattr(resolved_settings, "validate_resolved", judge)
     fallow = scan_group(HEALTH, "dead-code-duplicates", "javascript")
     dart = scan_group(DECIMATE_SCAN, "dead-code-duplicates", "dart")
-    monkeypatch.setattr(
-        resolved_settings, "fallow_invocation", lambda *_: None, raising=False
-    )
-    monkeypatch.setattr(
-        resolved_settings, "decimate_kind", lambda *_: "other", raising=False
-    )
+    monkeypatch.setattr(resolved_settings, "fallow_invocation", nothing, raising=False)
+    monkeypatch.setattr(resolved_settings, "decimate_kind", other_kind, raising=False)
     with ThreadPoolExecutor(1) as pool:
         defaults = resolved_settings.Defaults(pool, tmp_path, 900)
         built = [
@@ -375,7 +395,7 @@ def test_the_task_builders_and_the_start_judge_ask_the_one_decider(
         ]
     assert built == []
     plain = scan_group(["python3", "-c", "pass"], "lint", "python")
-    monkeypatch.setattr(resolved_settings, "fallow_invocation", lambda *_: ["fallow"])
+    monkeypatch.setattr(resolved_settings, "fallow_invocation", fallow_alone)
     resolved_settings.judge_before_run(tmp_path, *plain, [plain[0]], 900)
     assert judged == [plain[1]]
 
@@ -399,11 +419,11 @@ def test_judge_before_run_still_judges_nothing_for_an_unreadable_command(
     import resolved_settings
 
     judged: list[tuple[object, ...]] = []
-    monkeypatch.setattr(
-        resolved_settings,
-        "validate_resolved",
-        lambda *arguments: judged.append(arguments),
-    )
+
+    def judge(*arguments: object) -> None:
+        judged.append(arguments)
+
+    monkeypatch.setattr(resolved_settings, "validate_resolved", judge)
     group, gate = scan_group(UNREADABLE, "dead-code-duplicates", "javascript")
     resolved_settings.judge_before_run(tmp_path, group, gate, [group], 900)
     assert judged == []
@@ -439,8 +459,8 @@ def test_each_refusal_path_of_a_dart_scan_still_stops_before_the_run(
 ) -> None:
     import resolved_settings
 
-    monkeypatch.setattr(resolved_settings, "decimate_hits", lambda *_: [])
-    monkeypatch.setattr(resolved_settings, "_cached_defaults", lambda *_: {})
+    monkeypatch.setattr(resolved_settings, "decimate_hits", no_hits)
+    monkeypatch.setattr(resolved_settings, "_cached_defaults", no_defaults)
     script = " ".join(["env", "CI=1", *DECIMATE_SCAN, "--file", "lib/main.dart"])
     (tmp_path / "package.json").write_text(json.dumps({"scripts": {"dd": script}}))
     group, gate = scan_group(command, "dead-code-duplicates", "dart")
@@ -449,6 +469,10 @@ def test_each_refusal_path_of_a_dart_scan_still_stops_before_the_run(
 
 
 STAND_IN = "Hard Eng limits, stand-in: value 1."
+
+
+def stand_in(*_arguments: object) -> list[str]:
+    return [STAND_IN]
 
 
 def committed_ready_change(root: Path, completed_plan: str) -> None:
@@ -488,9 +512,7 @@ def test_only_a_passing_ready_check_without_a_narrowing_option_prints_the_limits
 ) -> None:
     import resolved_settings
 
-    monkeypatch.setattr(
-        resolved_settings, "limit_lines", lambda *_: [STAND_IN], raising=False
-    )
+    monkeypatch.setattr(resolved_settings, "limit_lines", stand_in, raising=False)
     configure(tmp_path, [command_gate("verify", code, role="lint")])
     committed_ready_change(tmp_path, completed_plan)
     monkeypatch.setattr(
@@ -675,7 +697,7 @@ def test_the_ready_check_names_only_the_gates_that_ran_and_starts_no_tool_for_th
 
     import process_group
 
-    monkeypatch.setattr(process_group, "leaves_full_check_to_ci", lambda *_: True)
+    monkeypatch.setattr(process_group, "leaves_full_check_to_ci", always)
     starts: list[tuple[str, ...]] = []
     real: Callable[..., None] = subprocess.Popen.__init__
 
@@ -687,16 +709,18 @@ def test_the_ready_check_names_only_the_gates_that_ran_and_starts_no_tool_for_th
 
     monkeypatch.setattr(subprocess.Popen, "__init__", counted)
     (tmp_path / "main.py").write_text("x = 1\n")
-    fallow = {
+    fallow: dict[str, object] = {
         "name": "dead-code",
         "role": "dead-code-duplicates",
         "command": FALLOW_SCAN,
         "report": {"type": "fallow", "path": "coverage/fallow.json"},
     }
-    configure(tmp_path, [{"name": "lint", "role": "lint", "command": LINT}, fallow])
+    lint: dict[str, object] = {"name": "lint", "role": "lint", "command": LINT}
+    configure(tmp_path, [lint, fallow])
     committed_ready_change(tmp_path, completed_plan)
     runs: list[tuple[list[tuple[str, ...]], list[str]]] = []
-    for options in (["--plan-stage", "Ready"], []):
+    asked: tuple[list[str], list[str]] = (["--plan-stage", "Ready"], [])
+    for options in asked:
         starts.clear()
         monkeypatch.setattr(
             sys, "argv", ["hard-eng.py", "check", "--base", "HEAD", *options]
