@@ -53,15 +53,19 @@ def test_a_renamed_picture_gets_the_design_delta_read_of_its_kept_name(
     assert renamed == kept
 
 
-def carried_chain(home: Path, project: Path, last: str) -> tuple[dict, str]:
-    """r-390.png read clean, a removed design line holds it back as s-390.png, then an added line and the name `last`; the record and prompt of that third run."""
+def carried_chain(
+    home: Path, project: Path, last: str
+) -> tuple[dict[str, object], list[str], str]:
+    """r-390.png read clean, a removed design line holds it back as s-390.png, then an added line and the name `last`; the record, rule lines and prompt of that third run."""
     from test_look_rename import KEPT, NEW, capture, design, first_read, move, new_item
 
     image = first_read(home, project)
     design(project, KEPT)
     image = move(image, project, "s-390.png")
     held = run_look(project, "codex", [image])
-    assert held["outcome"] == "clean" and "carried_from" in held["images"][0]
+    entries = held["images"]
+    assert held["outcome"] == "clean" and isinstance(entries, list)
+    assert "carried_from" in entries[0]
     design(project, KEPT, NEW)
     if last == image.name:
         capture(image, project)
@@ -70,7 +74,13 @@ def carried_chain(home: Path, project: Path, last: str) -> tuple[dict, str]:
     log = install_agent(home, "claude", 1, new_item(NEW.rstrip(".")))
     log.unlink(missing_ok=True)
     record = run_look(project, "codex", [image])
-    return record, prompt_text(log).replace(str(home), "HOME")
+    rules = record["rules"]
+    assert isinstance(rules, list)
+    return (
+        record,
+        [str(rule) for rule in rules],
+        prompt_text(log).replace(str(home), "HOME"),
+    )
 
 
 def test_a_rename_after_a_carried_rename_counts_a_quoted_new_item(
@@ -78,9 +88,9 @@ def test_a_rename_after_a_carried_rename_counts_a_quoted_new_item(
 ) -> None:
     from test_look_rename import NEW
 
-    record, _ = carried_chain(tmp_path, project, "t-390.png")
+    record, rules, _ = carried_chain(tmp_path, project, "t-390.png")
     assert record["outcome"] == "findings"
-    (line,) = [rule for rule in record["rules"] if rule.startswith("Design system:")]
+    (line,) = [rule for rule in rules if rule.startswith("Design system:")]
     assert f'"{NEW.rstrip(".")}"' in line
     assert record.get("not_counted", []) == []
 
@@ -92,8 +102,10 @@ def test_a_rename_after_a_carried_rename_reads_as_its_kept_name(
     for last in ("s-390.png", "t-390.png"):
         home = tmp_path / last.partition("-")[0]
         home.mkdir()
-        record, prompt = carried_chain(home, look_project(home, monkeypatch), last)
-        fails = [rule for rule in record["rules"] if ": Fail" in rule]
+        record, rules, prompt = carried_chain(
+            home, look_project(home, monkeypatch), last
+        )
+        fails = [rule for rule in rules if ": Fail" in rule]
         ends.append((record["outcome"], fails, record.get("not_counted"), prompt))
     kept, renamed = ends
     assert DELTA_NOTE in kept[3] and kept[1]
