@@ -133,6 +133,7 @@ def test_a_plain_flag_beside_the_step_is_read_past(
     assert pointer_mark(argv) == expected
 
 
+@pytest.mark.usefixtures("browser")
 def test_launch_arguments_keep_the_opened_route(tmp_path: Path, site: str) -> None:
     from browser_notes import session_position
 

@@ -558,6 +558,7 @@ def follow_update_steps(
         run_printed(root, command, site, absent=missing and command.startswith(BROWSER))
 
 
+@pytest.mark.usefixtures("browser")
 @pytest.mark.parametrize("case", ["missing", "start", "lead"])
 def test_the_update_click_instructions_reach_a_passing_proof(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str, case: str
