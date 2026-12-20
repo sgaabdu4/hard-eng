@@ -1,4 +1,4 @@
-"""The state of a picture for its design-delta read is its newest judged entry: a picture skipped beside it and a second file of the same name never take that state away."""
+"""The state of a picture for its design-delta read is its newest judged entry: a picture skipped beside it never takes that state away. A picture whose file name occurs twice gets develop's read (see `test_look_ties`)."""
 
 from pathlib import Path
 
@@ -10,7 +10,6 @@ from test_look import (
     look_project,
     make_images,
     next_head,
-    prompt_text,
     run_look,
 )
 from test_look_design_delta import (
@@ -48,36 +47,6 @@ def test_a_skipped_picture_beside_a_held_one_keeps_its_design_delta_read(
     captured(project, held)
     counted = item(1, "status chip", ADDED)
     record, _ = next_round(tmp_path, project, [held], {"Alignment": counted})
-    assert record["outcome"] == "findings"
-    assert counted in fail_line(record, "Alignment")
-
-
-def two_folders(
-    tmp_path: Path, project: Path, first: str
-) -> tuple[dict[str, Path], list[Path]]:
-    """settings.png in a phone and a tablet folder, other bytes and no capture record, read clean with `first` sent first."""
-    designed(project)
-    images = {}
-    for folder in ("phone", "tablet"):
-        (project / folder).mkdir()
-        images[folder] = project / folder / "settings.png"
-        images[folder].write_bytes(PNG + folder.encode())
-    order = [images[first], *(path for name, path in images.items() if name != first)]
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    assert run_look(project, "claude", order)["outcome"] == "clean"
-    return images, order
-
-
-@pytest.mark.parametrize("first", ["phone", "tablet"])
-def test_one_file_name_in_two_folders_keeps_its_design_delta_read_in_any_order(
-    tmp_path: Path, project: Path, first: str
-) -> None:
-    images = two_folders(tmp_path, project, first)[0]
-    add_line(project)
-    counted = item(1, "status chip", ADDED)
-    record, _ = next_round(
-        tmp_path, project, [images["tablet"]], {"Alignment": counted}
-    )
     assert record["outcome"] == "findings"
     assert counted in fail_line(record, "Alignment")
 
@@ -125,47 +94,3 @@ def test_a_first_design_document_gives_a_design_delta_read_of_all_its_lines(
     record, prompt = next_round(tmp_path, project, [image], {"Alignment": counted})
     assert DELTA_NOTE in prompt and ADDED in prompt
     assert counted in fail_line(record, "Alignment")
-
-
-def tablet_point_again(
-    tmp_path: Path, project: Path, first: str, last: str, phone: bytes = b""
-) -> None:
-    """The tablet's open point counts in a later read with the other first, and new `phone` bytes when given."""
-    from test_look_design_delta import answer
-
-    images, order = two_folders(tmp_path, project, first)
-    add_line(project)
-    point = item(order.index(images["tablet"]) + 1, "status chip", ADDED)
-    record, _ = next_round(tmp_path, project, order, {"Alignment": point})
-    assert point in fail_line(record, "Alignment")
-    add_line(project, line="Rows keep their filler number.")
-    if phone:
-        images["phone"].write_bytes(PNG + phone)
-    order = sorted(images.values(), key=lambda path: path.parent.name != last)
-    frame = order.index(images["tablet"]) + 1
-    point = item(frame, "status chip", ADDED)
-    still = f"Recheck R1: still shown. {point}"
-    log = install_agent(tmp_path, "claude", 2, answer(2, {"Alignment": point}, still))
-    log.unlink(missing_ok=True)
-    record = run_look(project, "claude", order)
-    recheck = (
-        f"R1: Alignment: Fail — {point} Fix: change it. (frames: image-{frame}.png)"
-    )
-    assert recheck in prompt_text(log)
-    assert record["outcome"] == "findings"
-    assert point in fail_line(record, "Alignment")
-
-
-@pytest.mark.parametrize("first", ["phone", "tablet"])
-def test_an_open_point_on_one_of_two_same_named_files_counts_again_in_any_order(
-    tmp_path: Path, project: Path, first: str
-) -> None:
-    tablet_point_again(tmp_path, project, first, first)
-
-
-@pytest.mark.parametrize("first", ["phone", "tablet"])
-@pytest.mark.parametrize("last", ["phone", "tablet"])
-def test_a_recaptured_file_never_takes_the_open_point_of_its_same_named_twin(
-    tmp_path: Path, project: Path, first: str, last: str
-) -> None:
-    tablet_point_again(tmp_path, project, first, last, b"recaptured phone")

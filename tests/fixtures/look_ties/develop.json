@@ -1,0 +1,3322 @@
+{
+ "alone-phone-design": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "alone-phone-same": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "alone-tablet-design": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "alone-tablet-same": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-both-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-both-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-both-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-both-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "beside-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "copy-reglages.png-en-fr": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "copy-reglages.png-fr-en": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "copy-settings.png-en-fr": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "copy-settings.png-fr-en": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "folders-phone": [
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": []
+  }
+ ],
+ "folders-tablet": [
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": []
+  }
+ ],
+ "held-phone-tablet": [
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": []
+  }
+ ],
+ "held-tablet-phone": [
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": []
+  }
+ ],
+ "record-en-fr": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "record-fr-en": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "renamed-none-moved-old": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "renamed-none-old-moved": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "renamed-routed-moved-old": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "renamed-routed-old-moved": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-phone-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-none-tablet-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-phone-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-phone-tablet-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-phone-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-same-tablet-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-phone-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-phone-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-phone-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-phone-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-phone-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-phone-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-phone-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-phone-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-phone-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-phone-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-phone-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-phone-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [],
+   "not_counted": [
+    [
+     "Alignment",
+     "image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
+     "new in a closing read"
+    ]
+   ],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "clean",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-tablet-none-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-tablet-none-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-tablet-phone-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-tablet-phone-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-tablet-tablet-phone-tablet": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-2.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-2.png)"
+   ]
+  }
+ ],
+ "route-two-tablet-tablet-tablet-tablet-phone": [
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [],
+   "outcome": "findings",
+   "rechecks": []
+  },
+  {
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
+   ],
+   "not_counted": [],
+   "notes": [
+    "These images already had their open read on this branch: image-1.png, image-2.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point."
+   ],
+   "outcome": "findings",
+   "rechecks": [
+    "R1: Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it. (frames: image-1.png)"
+   ]
+  }
+ ]
+}
