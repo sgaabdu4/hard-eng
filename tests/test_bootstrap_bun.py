@@ -113,6 +113,12 @@ def stand_in(folder: Path, says: str) -> Path:
     return folder
 
 
+def says_arguments(store: Path) -> Path:
+    (store / "bun").write_text('#!/bin/sh\necho pinned "$@" "$(command -v bun)"\n')
+    (store / "bunx").write_text("#!/bin/sh\necho unread\n")
+    return store / "bun"
+
+
 @pytest.fixture
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A tool store and a Bun of another version first on PATH."""
@@ -134,10 +140,14 @@ def test_a_bun_tests_gate_starts_the_pinned_bun_from_the_store(
     tmp_path: Path, store: Path
 ) -> None:
     """Regression #1616: the coverage input comes from the pinned Bun, as in CI, not from the Bun first on PATH."""
-    stand_in(store, "pinned")
+    bun = says_arguments(stand_in(store, "pinned"))
     for role in ("tests", "tests-behind-utc"):
-        for command in (["bun", "test"], ["bun", "run", "test"], ["bunx", "x"]):
-            assert gate_output(role, command, tmp_path) == "pinned"
+        for command, start in (
+            (["bun", "test"], "test"),
+            (["bun", "run", "test"], "run test"),
+            (["bunx", "x"], "x x"),
+        ):
+            assert gate_output(role, command, tmp_path) == f"pinned {start} {bun}"
 
 
 def test_a_bun_tests_gate_stops_when_the_store_has_no_pinned_bun(
@@ -222,25 +232,33 @@ def test_the_native_tool_list_names_the_pinned_bun_for_a_bun_tests_gate(
 def test_a_path_qualified_bun_tests_gate_starts_the_store_executable(
     tmp_path: Path, store: Path
 ) -> None:
-    stand_in(store, "pinned")
-    (store / "bun").write_text('#!/bin/sh\necho pinned "$@" "$(command -v bun)"\n')
+    bun = says_arguments(stand_in(store, "pinned"))
     stand_in(tmp_path / "node_modules" / ".bin", "project")
     command = ["./node_modules/.bin/bun", "test", "--coverage"]
     found = gate_output("tests", command, tmp_path)
-    assert found == f"pinned test --coverage {store / 'bun'}"
+    assert found == f"pinned test --coverage {bun}"
     assert gate_output("performance", command, tmp_path) == "project"
 
 
-def test_a_bunx_tests_gate_stops_when_the_store_has_no_bunx(
+def test_a_bunx_tests_gate_starts_the_store_bun_with_x(
+    tmp_path: Path, store: Path
+) -> None:
+    bun = says_arguments(stand_in(store, "pinned"))
+    (store / "bunx").unlink()
+    found = gate_output("tests", ["bunx", "tsc", "--noEmit"], tmp_path)
+    assert found == f"pinned x tsc --noEmit {bun}"
+
+
+def test_a_store_folder_without_a_runnable_bun_stops_with_the_incomplete_line(
     tmp_path: Path, store: Path
 ) -> None:
     stand_in(store, "pinned")
-    (store / "bunx").unlink()
+    (store / "bun").chmod(0o644)
     with pytest.raises(ValueError) as stop:
         run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
     assert str(stop.value) == (
         f"The tests gate makes coverage only with the pinned Bun {BUN}, and the tool "
-        f"store's Bun {BUN} is incomplete: its bunx is absent or cannot run. Remove "
+        f"store's Bun {BUN} is incomplete: its bun is absent or cannot run. Remove "
         f"the folder `{store.parent}`, then run `python3 .hooks/hard-eng.py check "
         "--full` once with a network connection to install the pinned tools."
     )
@@ -255,7 +273,7 @@ def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
     import subprocess
 
     stand_in(store, "pinned")
-    (store / "bunx").unlink()
+    (store / "bun").unlink()
     offline = tmp_path / "mise"
     offline.write_text(
         f"#!/bin/sh\necho {shlex.quote(json.dumps({'PATH': str(store)}))}\n"
@@ -284,7 +302,7 @@ def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
     full_check()
     assert calls == []
     with pytest.raises(ValueError) as stop:
-        run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
+        run_gate_command("tests", ["bun", "test"], tmp_path, 30, None, sys.stderr)
     shutil.rmtree(str(stop.value).split("`")[1])
     full_check()
     assert calls[0] == ["install", *batch]
