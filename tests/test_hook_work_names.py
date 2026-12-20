@@ -1,6 +1,8 @@
 import os
+import tempfile
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from conftest import commit, init
@@ -207,7 +209,8 @@ def test_pre_push_groups_project_imports_but_keeps_literal_reads(
             cache = Path(app.__cached__)
             assert app.value == 42 and cache.is_file()
             literal = cache.parent / 'other.cpython-314.pyc.12345'
-            literal.write_bytes(b'literal')"""
+            (project / 'marker.txt').rename(literal)
+            literal.read_bytes()"""
     source, base, head = hooks_repository(
         tmp_path, body + "\n            literal.read_bytes()", base_body=body
     )
@@ -218,26 +221,57 @@ def test_pre_push_groups_project_imports_but_keeps_literal_reads(
     ]
 
 
+@pytest.mark.parametrize("mode", ["normal", "-O", "-OO", "hidden", "plain"])
 def test_pre_push_groups_pytest_writes_and_keeps_the_extra_read(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    mode: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
+    if mode == "hidden":
+        hidden = tmp_path / ".cache/tmp"
+        hidden.mkdir(parents=True)
+        monkeypatch.setenv("TMPDIR", str(hidden))
+        monkeypatch.setattr(tempfile, "tempdir", None)
     case = case_repository(tmp_path)
+    (case / "app.py").write_text("value = 42\n")
     (case / "test_case.py").write_text(
+        "from app import value\n"
         "def test_result(tmp_path):\n"
         "    path = tmp_path / 'result'\n"
-        "    path.write_text('42')\n"
+        "    path.write_text(str(value))\n"
         "    assert path.read_text() == '42'\n"
     )
     commit(case, "add a test with temporary output")
-    body = """if 'pre-push' in os.sys.argv:
+    flags = [mode] if mode in ("-O", "-OO") else []
+    action = f"subprocess.run([os.sys.executable, *{flags!r}, '-m', 'pytest', '-q', 'test_case.py'], cwd=project, check=True)"
+    if mode == "plain":
+        action = """import tempfile
+            def write_cache(root):
+                folder = Path(tempfile.mkdtemp(prefix='pytest-cache-files-', dir=root))
+                (folder / 'README.md').write_bytes(b'cache')
+                open(os.fsencode(folder / '.gitignore'), 'wb').close()
+                os.close(os.open(folder / 'CACHEDIR.TAG', os.O_CREAT | os.O_RDWR))
+            for root in (project, Path.cwd(), Path(os.environ['TMPDIR'])):
+                write_cache(root)"""
+    body = f"""if 'pre-push' in os.sys.argv:
         from ship_actions import snapshot
         with snapshot(Path.cwd(), 'HEAD', os.environ.copy(), prepare=False) as project:
-            subprocess.run([os.sys.executable, '-m', 'pytest', '-q', 'test_case.py'], cwd=project, check=True)"""
+            {action}"""
     source, base, head = hooks_repository(
         tmp_path, body + "\n            open('marker.txt').close()", base_body=body
     )
-    lines = run_command(capsys, source, case, base, head, "--entry", "pre-push")
+    with patch.object(hook_work, "count_lines", wraps=hook_work.count_lines) as report:
+        lines = run_command(capsys, source, case, base, head, "--entry", "pre-push")
+    measured = report.call_args.args[1]
+    assert "pre-push: exit codes base 0 head 0 control 0" in lines
+    groups = {
+        side: hook_work.open_groups(paths, source)
+        for side, paths in measured.opened.items()
+    }
+    assert groups["base"] == groups["control"]
+    assert groups["head"] == groups["base"] + Counter({("", "marker.txt"): 1})
     assert [line for line in lines if line.startswith("    ")] == [
         "    'marker.txt': base 0, head 1, control 0"
     ]
@@ -330,6 +364,10 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
             id="_pytest/cacheprovider.py:67+76",
         ),
         ("/src/app.cpython-314.pyc.12345", None),
+        ("/src/__pycache__/app.cpython-314.opt-3.pyc.12345", None),
+        ("/src/__pycache__/app.cpython-314.opt-1.pyc.12345.bak", None),
+        ("/src/__pycache__/app.cpython-314.pyo.12345", None),
+        ("/tests/__pycache__/test_app.cpython-314-pytest-9.2.0.pyo.12345.bak", None),
         ("/src/__pycache__/app.cpython-314.pyc.bak", None),
         ("/tests/test_app.cpython-314-pytest-9.2.0.pyc.12345", None),
         ("/pkg/pytest-cache-files-abcdefgh/tracked", None),
