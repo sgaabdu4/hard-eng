@@ -346,6 +346,6 @@ pub fn run<T>(
         dir,
         facts: linux::machine,
     };
-    let project = tools::sha256_hex(&crate::git::common_dir(root)?);
+    let project = tools::sha256_hex(crate::git::common_dir(root)?.as_os_str().as_encoded_bytes());
     scheduler.acquire(&project, job)?.measure(start)
 }

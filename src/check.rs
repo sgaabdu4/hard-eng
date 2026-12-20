@@ -1,3 +1,4 @@
+use crate::booking::{self, Booking};
 use crate::covered;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::Pick;
@@ -172,12 +173,15 @@ pub fn run_as(
         let hit = restored.is_some();
         let mut job = match restored {
             Some(job) => job,
-            None => match name {
-                jobs::FORMAT => format_job(&context)?,
-                jobs::LINT => lint_job(&context)?,
-                jobs::TYPES => types_job(&context, &mut compiled)?,
-                _ => switch_off_job(&context)?,
-            },
+            None if name == jobs::SWITCH_OFFS => switch_off_job(&context)?,
+            None if name != jobs::TYPES && context.lintable.is_empty() => {
+                skipped(&context, name, "no changed JavaScript or TypeScript file")?
+            }
+            None => booking::run(&context.root, name, |lease| match name {
+                jobs::FORMAT => format_job(&context, lease),
+                jobs::LINT => lint_job(&context, lease),
+                _ => types_job(&context, &mut compiled, lease),
+            })?,
         };
         if hasher.hash()? != context.tree {
             lines.push(format!(
@@ -422,10 +426,18 @@ fn pinned(name: &str) -> Result<String, CheckError> {
     Ok(format!("{name} {} {}", pin.version, pin.content_sha256))
 }
 
-fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
+fn exec(context: &Context<'_>, lease: &Booking<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
     let mut command = work::tool_command(&context.bun.path()?, &context.root);
-    command.args(args);
-    let output = command.output().map_err(|error| {
+    let (head, files) = args.split_at(
+        args.iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len()),
+    );
+    command
+        .args(head)
+        .arg(format!("--threads={}", lease.workers))
+        .args(files);
+    let output = lease.output(&mut command).map_err(|error| {
         CheckError(format!(
             "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
         ))
@@ -539,12 +551,9 @@ pub fn format(options: &Options) -> Result<Summary, CheckError> {
     })
 }
 
-fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::FORMAT;
-    if context.lintable.is_empty() {
-        return skipped(context, NAME, "no changed JavaScript or TypeScript file");
-    }
-    let run = exec(context, &format_args(FORMAT_MODE, &context.lintable))?;
+    let run = exec(context, lease, &format_args(FORMAT_MODE, &context.lintable))?;
     let evidence = context.dir.join(FORMAT_REPORT);
     fs::write(&evidence, [run.stdout, run.stderr].concat()).map_err(io)?;
     Ok(Job {
@@ -561,18 +570,15 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
-fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::LINT;
-    if context.lintable.is_empty() {
-        return skipped(context, NAME, "no changed JavaScript or TypeScript file");
-    }
     let settings = context.dir.join(LINT_FILE);
     fs::write(&settings, LINT_SETTINGS).map_err(io)?;
     let mut args = os(LINT_ARGS);
     args.push(settings.into_os_string());
     args.extend(os(LINT_OUTPUT));
     args.extend(work::path_args(&context.lintable));
-    let run = exec(context, &args)?;
+    let run = exec(context, lease, &args)?;
     if fs::read(context.dir.join(LINT_FILE)).map_err(io)? != LINT_SETTINGS.as_bytes() {
         return Err(CheckError("lint settings changed during the run".into()));
     }
@@ -802,7 +808,11 @@ fn refusal(file: String, why: String) -> Location {
     }
 }
 
-fn types_job(context: &Context<'_>, inputs: &mut BTreeSet<String>) -> Result<Job, CheckError> {
+fn types_job(
+    context: &Context<'_>,
+    inputs: &mut BTreeSet<String>,
+    lease: &Booking<'_>,
+) -> Result<Job, CheckError> {
     const NAME: &str = jobs::TYPES;
     let packages: Vec<String> = context
         .pick
@@ -872,7 +882,7 @@ fn types_job(context: &Context<'_>, inputs: &mut BTreeSet<String>) -> Result<Job
         for (file, shown) in &projects.found {
             let mut args = project_args(context, file, shown);
             args.push(LIST.into());
-            let run = exec(context, &args)?;
+            let run = exec(context, lease, &args)?;
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
             let (files, mut rest) = tsc::split_listing(&output);
             rest.push_str(git::strict_text(&run.stderr, "the compiler's summary")?);
@@ -883,7 +893,7 @@ fn types_job(context: &Context<'_>, inputs: &mut BTreeSet<String>) -> Result<Job
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
                 let mut args = project_args(context, file, shown);
                 args.push(OsString::from(LIST_ONLY));
-                let listing = exec(context, &args)?;
+                let listing = exec(context, lease, &args)?;
                 if listing.code != Some(0) {
                     let heard = said(&listing);
                     refusals.push(refusal(

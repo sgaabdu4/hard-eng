@@ -1,3 +1,4 @@
+use crate::booking::{self, Booking};
 use crate::covered::{self, Source, in_folder};
 use crate::git::{self, TreeHasher};
 use crate::graph;
@@ -28,12 +29,13 @@ const COVERAGE: &str = "js-test.coverage";
 const BUNFIG: &str = "bunfig.toml";
 const LOST: &str = "this package had test files at the base and has none now";
 const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
-const BUN_FLAGS: [&str; 5] = [
+const BUN_FLAGS: [&str; 6] = [
     "test",
     "--no-install",
     "--reporter=junit",
     "--coverage",
     "--coverage-reporter=lcov",
+    "--parallel-delay=0",
 ];
 
 struct Start {
@@ -431,7 +433,9 @@ impl Reuse {
                 _ => {}
             }
         }
-        run_tests(options, loaded, dir, plans)
+        booking::run(&loaded.root, jobs::TEST, |lease| {
+            run_tests(options, loaded, dir, plans, lease)
+        })
     }
 
     fn moved(&self, naming: &Naming<'_>, tree: &str) -> bool {
@@ -605,6 +609,7 @@ fn flag(name: &str, path: &Path) -> String {
 }
 
 fn start_bun(
+    lease: &Booking<'_>,
     options: &Options,
     loaded: &work::Loaded,
     plan: &Plan,
@@ -624,10 +629,11 @@ fn start_bun(
     command
         .envs(work::TEST_ENV)
         .args(BUN_FLAGS)
+        .arg(format!("--parallel={}", lease.workers))
         .arg(flag("--reporter-outfile=", &junit))
         .arg(flag("--coverage-dir=", &coverage))
         .args(work::path_args(&plan.paths));
-    let output = command.output().map_err(|error| {
+    let output = lease.output(&mut command).map_err(|error| {
         CheckError(format!(
             "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
         ))
@@ -689,11 +695,12 @@ fn run_tests(
     loaded: &work::Loaded,
     dir: &Path,
     plans: &[Plan],
+    lease: &Booking<'_>,
 ) -> Result<Ran, CheckError> {
     let mut starts = Vec::new();
     let mut log = Vec::new();
     for (number, plan) in plans.iter().enumerate() {
-        let (start, text) = start_bun(options, loaded, plan, dir, number)?;
+        let (start, text) = start_bun(lease, options, loaded, plan, dir, number)?;
         starts.push(start);
         log.extend(text);
     }

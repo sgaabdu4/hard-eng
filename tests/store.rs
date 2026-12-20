@@ -2496,3 +2496,40 @@ fn a_probe_setting_that_cannot_be_named_keeps_coverage_out_of_the_store() -> Fin
     }
     Ok(())
 }
+
+#[test]
+fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine {
+    let repo = ready("booking-store")?;
+    change(&repo)?;
+    let path = repo.xdg.join("hard-eng/bookings/table.json");
+    for (cmd, names) in [
+        ("verify", &["js-test", "changed-lines-covered"][..]),
+        ("check", CHECKED),
+    ] {
+        let first = repo.run(cmd)?;
+        assert!(first.status.success(), "{}", say(&first));
+        let cold = text(&first.stderr);
+        for job in names {
+            assert!(
+                cold.contains(&format!("memory booking: starts, {job} ")),
+                "{cold}"
+            );
+        }
+        assert_eq!(cold.matches("1 worker(s)").count(), names.len(), "{cold}");
+        let saved = fs::read(&path)?;
+        let value: serde_json::Value = serde_json::from_slice(&saved)?;
+        assert_eq!(value["leases"], serde_json::json!({}));
+        fs::write(&path, "broken")?;
+        let warm = repo.run(cmd)?;
+        assert!(warm.status.success(), "{}", say(&warm));
+        assert!(!say(&warm).contains("memory booking:"), "{}", say(&warm));
+        assert_eq!(fs::read(&path)?, b"broken");
+        let ci = repo.run_with_env(cmd, &[("CI", "true")])?;
+        assert!(ci.status.success(), "{}", say(&ci));
+        assert!(say(&ci).contains("repaired the damaged table"));
+        for job in names {
+            assert!(say(&ci).contains(&format!("memory booking: starts, {job} ")));
+        }
+    }
+    Ok(())
+}

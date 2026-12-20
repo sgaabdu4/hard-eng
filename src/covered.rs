@@ -1,3 +1,4 @@
+use crate::booking::{self, Booking};
 use crate::git;
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
@@ -129,14 +130,21 @@ fn listed_lines(
     Ok(listed)
 }
 
-fn has_no_code(bun: &work::Tool, root: &Path, file: &str) -> Result<bool, CheckError> {
+fn has_no_code(
+    lease: &Booking<'_>,
+    bun: &work::Tool,
+    root: &Path,
+    file: &str,
+) -> Result<bool, CheckError> {
     if !git::is_project_file(root, file) {
         return Ok(false);
     }
-    Ok(work::tool_command(&bun.fresh_path()?, root)
-        .args(PROBE)
-        .args(work::path_args(&[file.to_owned()]))
-        .output()
+    Ok(lease
+        .output(
+            work::tool_command(&bun.fresh_path()?, root)
+                .args(PROBE)
+                .args(work::path_args(&[file.to_owned()])),
+        )
         .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
 }
 
@@ -149,6 +157,18 @@ pub fn job(
     bun: &work::Tool,
     dir: &Path,
     source: &Source,
+) -> Result<Job, CheckError> {
+    booking::run(&loaded.root, jobs::COVERED, |lease| {
+        judge(loaded, bun, dir, source, lease)
+    })
+}
+
+fn judge(
+    loaded: &Loaded,
+    bun: &work::Tool,
+    dir: &Path,
+    source: &Source,
+    lease: &Booking<'_>,
 ) -> Result<Job, CheckError> {
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
@@ -190,7 +210,7 @@ pub fn job(
                             .filter(|line| hits.get(line) == Some(&0))
                             .map(|line| finding(&item.file, *line, UNCOVERED)),
                     ),
-                    None if has_no_code(bun, &loaded.root, &item.file)? => {}
+                    None if has_no_code(lease, bun, &loaded.root, &item.file)? => {}
                     None => {
                         let first = item.lines.first().copied().unwrap_or(1);
                         findings.push(finding(&item.file, first, NOT_LOADED));

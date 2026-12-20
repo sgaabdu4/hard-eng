@@ -87,9 +87,15 @@ fn refuse_command_scope() -> Result<(), GitError> {
     Ok(())
 }
 
-static ACCEPTED: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
+#[derive(Clone)]
+struct Repository {
+    top: PathBuf,
+    common: PathBuf,
+}
 
-fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
+static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
+
+fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     if let Ok(known) = ACCEPTED.lock()
         && let Some(top) = known.get(&canonical)
@@ -109,7 +115,12 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             "-c",
             "core.fsmonitor=false",
         ])
-        .args(["rev-parse", "--show-toplevel"]);
+        .args([
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ]);
     refuse_command_scope()?;
     for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
@@ -134,11 +145,23 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             reason.trim()
         )));
     }
-    let top = PathBuf::from(utf8(&output.stdout)?.trim());
-    if let Ok(mut known) = ACCEPTED.lock() {
-        known.insert(canonical, top.clone());
+    let mut paths = utf8(&output.stdout)?.lines();
+    let (Some(top), Some(common), None) = (paths.next(), paths.next(), paths.next()) else {
+        return Err(GitError("Git did not return two repository paths".into()));
+    };
+    let repo = Repository {
+        top: top.into(),
+        common: common.into(),
+    };
+    if !repo.top.is_absolute() || !repo.common.is_absolute() {
+        return Err(GitError(
+            "Git did not return absolute repository paths".into(),
+        ));
     }
-    Ok(top)
+    if let Ok(mut known) = ACCEPTED.lock() {
+        known.insert(canonical, repo.clone());
+    }
+    Ok(repo)
 }
 
 pub fn temp_dir() -> PathBuf {
@@ -151,21 +174,17 @@ pub fn temp_dir() -> PathBuf {
         .clone()
 }
 
-pub(crate) fn common_dir(root: &Path) -> Result<Vec<u8>, GitError> {
-    git(
-        root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        None,
-    )
+pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, GitError> {
+    Ok(accepted(&trusted_git(root)?, root)?.common)
 }
 
 pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
-    accepted_top(&trusted_git(root)?, root)
+    Ok(accepted(&trusted_git(root)?, root)?.top)
 }
 
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
     let program = trusted_git(root)?;
-    let top = accepted_top(&program, root)?;
+    let top = accepted(&program, root)?.top;
     let mut command = Command::new(&program);
     command
         .current_dir(root)
