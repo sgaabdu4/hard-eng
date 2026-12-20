@@ -1,8 +1,44 @@
 use super::*;
 
 #[test]
+fn source_suffixes_limit_yaml_rules() -> Result<(), String> {
+    for (scope, included, excluded) in [
+        (
+            "workflow",
+            ".github/workflows/build.yml",
+            ".github/workflows/sub/build.yaml",
+        ),
+        ("pipeline", ".gitlab-ci.yml", "src/.gitlab-ci.yml"),
+        ("pipeline", ".github/workflows/build.yaml", "config.yaml"),
+    ] {
+        let text = format!(
+            r#"id: sample
+language: yaml
+scope: {scope}
+rule: {{kind: stream, regex: 'bad'}}
+---
+bad:
+  - source: '"bad"'
+    lines: [1]
+good: ['"good"']
+near: ['"ok"']
+"#
+        );
+        let engine = Engine::load(&[("sample.yaml.yml", &text)])?;
+        let input = r#""bad""#;
+        let result = engine.scan([(included, input), (excluded, input)])?;
+        assert!(result.partial_files.is_empty());
+        assert_eq!(result.findings.len(), 1);
+        assert_eq!(result.findings[0].file, included);
+    }
+    Ok(())
+}
+
+#[test]
 fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
     for (language, extension, root, bad, good) in [
+        ("yaml", "yaml", "stream", r#"x: bad"#, r#"x: good"#),
+        ("yaml", "yml", "stream", r#"x: bad"#, r#"x: good"#),
         (
             "rust",
             "rs",

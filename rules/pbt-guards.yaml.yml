@@ -1,0 +1,91 @@
+id: pbt-guards
+language: yaml
+scope: owned
+rule:
+  any:
+    - any: [{kind: block_mapping_pair}, {kind: flow_pair}]
+      regex: '^(?:HYPOTHESIS_MAX_EXAMPLES|PROPTEST_CASES)\s*:\s*["'']?0*[0-4]["'']?\s*$'
+    - all:
+        - any: [{kind: string_scalar}, {kind: single_quote_scalar}, {kind: double_quote_scalar}, {kind: block_scalar}]
+        - any:
+            - regex: '\b(?:HYPOTHESIS_MAX_EXAMPLES|PROPTEST_CASES)\s*=\s*["'']?0*[0-4](?:[^\d.]|$)'
+            - regex: '--no-(?:unwinding-assertions|assertion-reach-checks|overflow-checks|memory-safety-checks)\b'
+            - regex: '--(?:per[_-](?:condition|path)[_-]timeout(?:\s*=\s*|\s+)0+(?:\.0+)?|max[_-]iterations(?:\s*=\s*|\s+)0*[01])(?:[^\d.]|$)'
+            - regex: '(?i)\bquint\s+(?:(?:run|verify|test|compile|typecheck)\b[^;|&\n]*)?--max-(?:samples|steps)(?:\s*=\s*|\s+)0*[01](?:[^\d.]|$)'
+---
+bad:
+  - source: |-
+      run: check --no-overflow-checks
+    path: src/pbt-guards-bad-0.yaml
+    lines: [1]
+  - source: |-
+      run: check --no-unwinding-assertions
+    path: src/pbt-guards-bad-1.yaml
+    lines: [1]
+  - source: |-
+      run: check --no-assertion-reach-checks
+    path: src/pbt-guards-bad-2.yaml
+    lines: [1]
+  - source: |-
+      run: check --no-memory-safety-checks
+    path: src/pbt-guards-bad-3.yaml
+    lines: [1]
+  - source: |-
+      run: verify --per_condition_timeout 0.0
+    path: src/pbt-guards-bad-4.yaml
+    lines: [1]
+  - source: |-
+      run: verify --per-path-timeout=0
+    path: src/pbt-guards-bad-5.yaml
+    lines: [1]
+  - source: |-
+      run: verify --max-iterations=1
+    path: src/pbt-guards-bad-6.yaml
+    lines: [1]
+  - source: |-
+      run: quint run --max-samples 1
+    path: src/pbt-guards-bad-7.yaml
+    lines: [1]
+  - source: |-
+      run: quint verify --max-steps=0
+    path: src/pbt-guards-bad-8.yaml
+    lines: [1]
+  - source: |-
+      PROPTEST_CASES: 1
+      HYPOTHESIS_MAX_EXAMPLES: 4
+    path: src/pbt-guards-bad-9.yaml
+    lines: [1, 2]
+  - source: |-
+      PROPTEST_CASES: "02"
+    path: src/pbt-guards-bad-10.yaml
+    lines: [1]
+good:
+  - source: |-
+      run: verify --max-iterations=20
+    path: src/pbt-guards-good-0.yaml
+near:
+  - source: |-
+      run: check --no-overflow-checks2
+    path: src/pbt-guards-near-0.yaml
+  - source: |-
+      run: verify --per-path-timeout 0.5
+    path: src/pbt-guards-near-1.yaml
+  - source: |-
+      run: verify --max-iterations=10
+    path: src/pbt-guards-near-2.yaml
+  - source: |-
+      run: other --max-samples 1
+    path: src/pbt-guards-near-3.yaml
+  - source: |-
+      run: quint run --max-steps 10
+    path: src/pbt-guards-near-4.yaml
+  - source: |-
+      PROPTEST_CASES: 5
+    path: src/pbt-guards-near-5.yaml
+  - source: |-
+      HYPOTHESIS_MAX_EXAMPLES: 40
+    path: src/pbt-guards-near-6.yaml
+  - source: |-
+      # PROPTEST_CASES=1
+      run: run
+    path: src/pbt-guards-near-7.yaml

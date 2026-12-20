@@ -85,6 +85,11 @@ impl Scope {
         let token = matches!(ext, "js" | "ts" | "dart" | "swift") && theme(path);
         match self {
             Self::Owned | Self::Journey => true,
+            Self::Workflow | Self::Pipeline => {
+                (matches!(ext, "yaml" | "yml")
+                    && Path::new(path).parent() == Some(Path::new(".github/workflows")))
+                    || (self == Self::Pipeline && path == ".gitlab-ci.yml")
+            }
             Self::OwnedSource => matches!(ext, "py" | "dart") && !test(path),
             Self::Module => {
                 ext == "py"

@@ -18,6 +18,8 @@ pub enum Scope {
     Owned,
     OwnedSource,
     Module,
+    Workflow,
+    Pipeline,
 }
 
 pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope), String> {
@@ -42,6 +44,8 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             Some("owned") => Scope::Owned,
             Some("owned-source") => Scope::OwnedSource,
             Some("module") => Scope::Module,
+            Some("workflow") => Scope::Workflow,
+            Some("pipeline") => Scope::Pipeline,
             _ => return Err(format!("unknown scope {value}")),
         },
     };
@@ -71,6 +75,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
         "javascript" | "js" | "jsx" => "javascript",
         "python" => "python",
         "dart" => "dart",
+        "yaml" => "yaml",
         "rust" => "rust",
         "swift" => "swift",
         _ => return Err("unsupported rule language".into()),
