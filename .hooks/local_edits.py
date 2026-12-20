@@ -213,9 +213,9 @@ def refuse_untracked_overlap(
     repair: bool,
     *,
     ignored_only: bool,
-    written: frozenset[str] = frozenset(),
+    written: frozenset[str] | None = None,
 ) -> None:
-    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them. A file that already holds the bytes the update writes there loses nothing. Files that this setup run wrote lose nothing either, so they alone pass; beside another file they are named too, since the next run writes them again from the checkout that the person fixed."""
+    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them. In a setup rerun, `written` names the files that the run wrote: a file that already holds the bytes the update writes there loses nothing, nor do the written files, so they alone pass; beside another file they are named too, since the next run writes them again from the checkout that the person fixed."""
     from update import local_state
 
     changed = subprocess.check_output(
@@ -239,10 +239,10 @@ def refuse_untracked_overlap(
         for line in local_state(root, [*names, *sorted(parents)])
         if line.startswith(states)
     ]
-    if found:
+    if found and written is not None:
         same = landed_bytes(root, landed, found)
         found = [name for name in found if name not in same]
-    if not set(found) <= written:
+    if not set(found) <= (written or frozenset()):
         from hook_chain import SETUP_COMMAND
         from update_runner import remember_failure, update_attempt
 

@@ -658,7 +658,8 @@ def prepare_update(
     from stale_updates import settle_worktree_hook
 
     settle_worktree_hook(root)
-    note, written = "", frozenset[str]()
+    note = ""
+    written: frozenset[str] | None = None
     if repair:
         note, written = repair_checkout(
             root, json.loads((root / SOURCE_FILE).read_text())["revision"]
@@ -787,7 +788,7 @@ def build_update(
     repair: bool,
     *,
     take_update: bool = False,
-    written: frozenset[str] = frozenset(),
+    written: frozenset[str] | None = None,
 ) -> str:
     from hook_chain import use_own_hooks
     from local_edits import refuse_untracked_overlap
