@@ -505,9 +505,9 @@ def earlier_findings(
     current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
     held = known.held(records)
-    decider = {
-        name: known.best_match(current[name], held, digest) for name, _, digest in pairs
-    }
+    decider = known.best_matches(
+        {name: (current[name], digest) for name, _, digest in pairs}, held
+    )
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue
