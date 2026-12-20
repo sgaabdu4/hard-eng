@@ -99,7 +99,9 @@ def test_two_rule_refusals_are_two_entries_and_count_as_two(
 ) -> None:
     base = git(repository, "rev-parse", "HEAD")
     off, marker = "# no" + "qa", "TO" + "DO"
-    code = f"def total(x: int) -> int:\n    # {marker}: tax\n    return x  {off}: E501\n"
+    code = (
+        f"def total(x: int) -> int:\n    # {marker}: tax\n    return x  {off}: E501\n"
+    )
     (repository / "a.py").write_text(code)
     commit(repository, "change")
     _, rules = debt.checked_rules(repository, base, False, False, None)
