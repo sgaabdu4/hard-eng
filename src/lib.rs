@@ -9,6 +9,7 @@ pub mod decision;
 pub mod git;
 pub mod graph;
 pub mod host;
+pub mod install;
 pub mod jobs;
 pub mod jsonc;
 pub mod key;
