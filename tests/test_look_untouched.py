@@ -277,7 +277,7 @@ def test_picture_identity_before_ranking_base_captures(tmp_path: Path) -> None:
     }
     head = save(root, {"src/Orders.tsx": "export const Orders = () => null\n"})
     own = DialogCapture("head", True, True, True, True, True).record("head.png", head)
-    pictures = [("frame", "head.png", "a" * 64)]
+    pictures: list[tuple[str, str, str]] = [("frame", "head.png", "a" * 64)]
     cases = [
         DialogCapture(place, *flags)
         for place in commits

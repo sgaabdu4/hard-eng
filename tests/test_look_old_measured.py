@@ -308,7 +308,7 @@ def test_the_update_capture_decides_the_measured_item_on_an_untouched_picture(
             {**shared, "image": "old.png", "commit": start, "measured": prior}
         )
     frame = "image-1.png"
-    pictures = [(frame, "after.png", digest)]
+    pictures: list[tuple[str, str, str]] = [(frame, "after.png", digest)]
     known = look_pictures.Pictures(captures)
     ends = look_ends.ends_of(project, head, pictures, [], known, start, set(), {})
     assert ends.untouched == {frame}
