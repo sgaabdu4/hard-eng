@@ -49,7 +49,8 @@ location of the inner expression. Scope checks use the original tree.
 ## Syntax variants
 
 `cargo test --test rule_variants` generates single-site edits of the
-bad and good examples. It checks the originating rule's line numbers,
+bad and good examples for JavaScript, TypeScript and Python. It checks
+the originating rule's line numbers,
 including repeated findings, against the reviewed reference results.
 A path selects the grammar. The generator discards edits that the
 grammar rejects. It does not run a type checker or resolve names.
@@ -144,7 +145,9 @@ unknown. An unknown value fails the numeric test and cannot exclude a hit.
 The unit is a check ID in a file kind. Several reference IDs can feed
 one check. Web groups the JavaScript and TypeScript rules. Source covers
 shared checks once across all applicable suffixes. The earlier web and
-Python rows appear as prior. This inventory also includes checks that
+Python rows appear as prior. The table shows the inventory before
+the Dart port. All 19 Dart rows marked now have since been ported.
+This inventory also includes checks that
 the plan retires, so its totals are separate from the delivery plan.
 
 Now means the input is one source file plus existing scope facts.

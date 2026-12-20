@@ -5,6 +5,24 @@ hot-path tables describe possible changes where Semgrep 1.187.0 and the
 embedded rules agree. Count the effect of each proposal on real code
 before adopting it.
 
+## Dart comparison
+
+The annotated examples agree on all 59 findings. Three embedded
+examples differ from Semgrep 1.187.0.
+
+| Side | Check | Count | Example | Verdict |
+| --- | --- | ---: | --- | --- |
+| Reference only | hot-path-json-column | 1 | `/* 'jsonb' */` | Wrong stop. The quoted text is part of a block comment. |
+| Reference only | hot-path-whole-rows | 1 | `/* 'select * from t' */` | Wrong stop. A comment cannot execute a query. |
+| Scanner only | hot-path-bool-array | 1 | `List<bool>.filled(n, value)` | True hit. The explicit element type establishes a Boolean list even when the fill value is a variable. |
+
+Both readers also report 16 findings on another rule's examples.
+Eight lines in the colour-literal examples contain typed colours, including
+`Color.new(0xFFFF0000)`. Eight lines in the typed examples have raw
+colours such as `Colors.red`. All 16 are true hits. A raw colour can
+violate both checks. The public starter sources produced no hits.
+The pinned revision has no production Dart application.
+
 ## Closed exceptions for the generated comparison
 
 Only the following disagreements are allowed. A wrapper in this table
