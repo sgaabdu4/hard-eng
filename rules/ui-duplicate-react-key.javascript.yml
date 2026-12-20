@@ -11,12 +11,12 @@ rule:
             regex: '^key\s*='
             has:
               any:
-                - &literal
+                - &keyValue
                   all:
-                    - any: [{kind: string}, {kind: number}]
+                    - any: [{kind: string}, {kind: number}, {kind: identifier}]
                     - pattern: $KEY
                 - kind: jsx_expression
-                  has: *literal
+                  has: *keyValue
         - kind: jsx_element
           has:
             kind: jsx_opening_element
@@ -37,9 +37,12 @@ bad:
     lines: [1]
   - source: 'const x=<><X key={"a"}/><Y key={"a"}/></>'
     lines: [1]
+  - source: 'const a=<><X key={n}/><X key={n}/></>'
+    lines: [1]
 good:
   - 'const a=<><X key="a"/><X key="b"/></>'
 near:
-  - 'const a=<><X key={n}/><X key={n}/></>'
+  - 'const a=<><X key={n}/><X key={m}/></>'
+  - 'const a=<><X key={next()}/><X key={next()}/></>'
   - 'const a=<X key="x"><X key="x"/></X>'
   - 'const a=<><A><X key="a"/></A><B><Y key="a"/></B></>'

@@ -1,0 +1,58 @@
+id: pbt-guards
+language: TypeScript
+scope: owned
+rule:
+  kind: pair
+  regex: '^(?:numRuns\s*:\s*0*[0-4]|endOnFailure\s*:\s*true|(?:interruptAfterTimeLimit|skipAllAfterTimeLimit)\s*:\s*0+|maxCommands\s*:\s*0*[01])$'
+  inside:
+    kind: object
+    any:
+      - inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            any:
+              - regex: '^(?:fc\.(?:assert|configureGlobal|commands)|(?:test|it)(?:\.\w+)*\.prop)\s*\('
+              - regex: '^(?:\w+\.)?(?:assert|configureGlobal|commands)\s*\('
+                inside:
+                  stopBy: end
+                  kind: program
+                  has:
+                    stopBy: end
+                    any:
+                      - kind: import_statement
+                        regex: '["'']@?fast-check(?:/|["''])'
+                      - kind: call_expression
+                        regex: '^require\(["'']@?fast-check(?:/|["''])'
+      - inside:
+          kind: variable_declarator
+          all:
+            - has: {field: name, pattern: $OPTIONS}
+            - inside:
+                stopBy: end
+                kind: program
+                has:
+                  stopBy: end
+                  any:
+                    - pattern: fc.assert($PROP, $OPTIONS)
+                    - pattern: fc.configureGlobal($OPTIONS)
+                    - pattern: fc.commands($CMDS, $OPTIONS)
+---
+bad:
+  - source: |-
+      fc.assert(prop, {numRuns: 4});
+      fc.configureGlobal({numRuns: 1})
+    lines: [1, 2]
+  - source: 'import * as check from "fast-check"; check.assert(prop, {numRuns: 0})'
+    lines: [1]
+  - source: |-
+      const options = {numRuns: 3};
+      fc.assert(prop, options)
+    lines: [1]
+good:
+  - 'fc.assert(prop, {numRuns: 100})'
+near:
+  - 'fc.assert(prop, {numRuns: 5})'
+  - 'const cfg={numRuns: 1}'
+  - 'other.assert(prop, {numRuns: 1})'
+  - 'fc.assert(prop, {numRuns: limit})'

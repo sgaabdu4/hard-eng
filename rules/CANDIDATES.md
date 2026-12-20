@@ -1,8 +1,30 @@
 # Possible changes to the syntax checks
 
-The URL rule below is stricter by design. For the other cases, Semgrep
-1.187.0 and the embedded rules agree. Count the effect of each proposal
-on real code before adopting it.
+The URL and positional selector checks are stricter by design. The other
+hot-path tables describe possible changes where Semgrep 1.187.0 and the
+embedded rules agree. Count the effect of each proposal on real code
+before adopting it.
+
+## positional-selectors
+
+In a test, `page.getByRole("button").nth(1)` selects by position.
+The reference hook misses this call. The syntax rule reports it in
+both languages. The 581 production files gave no extra hits. They do
+not establish how often the rule would stop a real test suite.
+
+## UI differences
+
+The syntax checks ignore a quoted `"<button>"` or `"<details>"` outside
+markup and skip sibling keys computed from a variable. The text checks
+flag all three. A drag-library import exempts manual drag setup even
+without a package manifest. The reference checks the dependency list.
+Conversely, a dependency without an import does not exempt the file.
+Neither change added a finding in 581 production files.
+
+The screen rule excludes bare stems such as `pl`, `h`, `row` and `from`
+that lack a utility value. It also distinguishes a style prop from a
+variable named `style`. The reference reported 13 additional class
+names on 581 production inputs.
 
 ## hot-path-url-parse-in-loop
 
@@ -63,3 +85,11 @@ Each file below contains `Array(5).fill(false)`, checked by `hot-path-bool-array
 | `src/BloodTests/panel.ts` | Skip | Report | A production folder can end in `Tests`. |
 | `src/two/x.TS` | Skip | Report | Case-sensitive suffix selection skips this file. |
 | `src/upper.Mjs` | Skip | Report | The same issue applies to module scripts. |
+
+## Skipped checks
+
+| Rule | Intent | Can the syntax tree express it without line layout? |
+| --- | --- | --- |
+| hot-path-await-in-loop | Report an await inside a loop unless the loop can stop early, deliberately sleeps or carries a value between iterations. | Yes for the structural cases, including the helper shape. Reproducing the reference's dependence on the preceding loop's closing brace would require layout. |
+| comment-markers | Report TODO, FIXME, HACK and XXX inside comments. | Yes for the markers. Reporting once per physical line, including inside a multiline comment, needs positions within the comment text. |
+| comment-blocks | Report adjacent comment lines or a multiline block comment in a changed hunk. | No. The same two sibling comments can be adjacent or separated by a blank line. The check needs source positions and hunk boundaries. |
