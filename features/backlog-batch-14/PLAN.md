@@ -1,6 +1,6 @@
 # Backlog batch 14: the old plans under features/ go
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -89,13 +89,13 @@ Authority: Autonomous — the owner's order of 20 Dec 2026 and the coordinator's
 - [x] Logic: this change fixes no bug: the plan's `Same cause:` line gives that reason, and the plan has no `Regression:` row (brief) → N/A — this plan
 - [x] Logic: the test input move is one commit: the usability test and its fixture move together, as the move fixes no fault, so there is no separate fix commit; after it and after the text commit, the touched tests and static with `--plan-stage Ready` run before the next step (brief) → N/A — the builder's logs
 - [x] Logic: the plan listing time is measured before and after: `plans._plan_files`, the uncached listing behind `plans.plan_files`, takes a median of 6.4 ms with the 387 old plans and 0.9 ms with none, on this machine (brief) → N/A — the builder's timing
-- [x] Logic: no change touches code that a hook runs: the diff changes tests, a fixture, an ADR and plan files only, so no hook starts a new process and no fix prints a new line (brief) → N/A — the diff
+- [x] Logic: no change touches code that a hook runs: the diff changes tests, a fixture, an ADR and plan files only, so no hook gets new code or new recurring work and no fix prints a new line; a push of this branch reads each deleted plan once in the move check of the plan judge (388 `git show` starts, counted by the reviewer), while the compared range holds the deletions (brief; review round 1) → N/A — the diff
 - [x] Logic: the deletion removes every file under `features/` that develop held at the rebase, but the plan of this change: 411 files at develop `fde48ec39`, which are the 387 plans and 23 other files of the branch point and the plan of batch 11 that landed since; no file is kept for a reader, so no kept-file line follows; a plan that lands on develop after the rebase stays, as a new plan, and the pull request text says so; the 3 old plans that hold a local path (#1618, point 3) go with the rest, and the history keeps them (brief, the closed rule; the coordinator's rebase step) → N/A — `git ls-files features` after the deletion commit
-- [x] Logic: the deletion of the old plans is the last commit, alone; the plan is the first commit; at most 10 commits; each changed file stays at or under 1,000 lines, counted after each commit; `plan_order.order_problem` prints `order: None` (brief) → N/A — the builder's log
+- [x] Logic: the deletion of the old plans is its own commit, after every other change and before the Complete plan commit; the plan is the first commit; at most 10 commits; each changed file stays at or under 1,000 lines, counted after each commit; `plan_order.order_problem` prints `order: None` (brief) → N/A — the builder's log
 - [x] Logic: static and quick pass after the deletion commit, with `--plan-stage Ready`, and the tests of every file in the reader list pass; each finding is repaired in its own commit (brief; the coordinator's message) → N/A — the builder's logs
 - [x] Logic: no code that serves old plans in installed projects is removed, and, as the builder's choice, no code is removed at all; no check, option or dependency is added; no suppression, skip marker, ignore comment, allowlist entry or baseline; no project, client or person name and no local path (brief) → N/A — the static and quick checks and the coordinator's review of the diff
 - [x] Logic: the `Reviewer:` line says what the second reader found; the Retro line says what the escaped-bug step asked (brief) → N/A — this plan
-- [ ] Logic: the builder does not push, open a PR or run `challenge`, and leaves the plan Ready; the report says first whether a release ships without `features/hook-work-names/PLAN.md` (brief; the coordinator's message) → N/A — the builder's final report to the coordinator
+- [x] Logic: the builder does not push, open a PR or run `challenge`, and leaves the plan Ready; the report says first whether a release ships without `features/hook-work-names/PLAN.md` (brief; the coordinator's message) → N/A — the builder's final report to the coordinator
 
 ## Baseline + execution
 
@@ -113,8 +113,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: On a trial of the deletion commit, the same as the last commit of this branch but for this plan text: static and quick with `--plan-stage Ready` exit 0, `order: None`, and the reader tests (`tests/test_ui_quality.py`, `tests/test_lone_plan.py`, `tests/test_look_pictures.py`, `tests/test_skill_links.py`, the 11 test files that read `docs/adr`, `tests/test_ship_routes.py`, `tests/test_shipping_delivered.py`, `tests/test_join_merge.py`) 1,224 passed; `git ls-files features` then lists only this plan (builder's logs). After each earlier commit, its touched tests and static passed. After the rebase onto develop `fde48ec39`, static, quick, the order check and the changed reader tests ran again at the final head; their results are in the builder's report.
+Result: Passed
+Evidence: Coordinator's runs at `a321309c1` on develop `fde48ec39`: static, quick and the rest shard exit 0 with 5, 7 and 22 gates; `order: None`; the deletion commit holds 411 deletions and nothing else; `tests/test_ui_quality.py`, `tests/test_lone_plan.py`, `tests/test_look_pictures.py`, `tests/test_ship_routes.py`, `tests/test_shipping_delivered.py`, `tests/test_join_merge.py` and `tests/test_plans.py` 282 passed. Review round 1 by another model family: clean, with one point worth fixing, taken in the hook row above. Read in `ship_scope.plan_scope`: a release needs no plan path. Not checked: macOS before CI, and a real release run with no plan path. On a trial of the deletion commit, the same as the last commit of this branch but for this plan text: static and quick with `--plan-stage Ready` exit 0, `order: None`, and the reader tests (`tests/test_ui_quality.py`, `tests/test_lone_plan.py`, `tests/test_look_pictures.py`, `tests/test_skill_links.py`, the 11 test files that read `docs/adr`, `tests/test_ship_routes.py`, `tests/test_shipping_delivered.py`, `tests/test_join_merge.py`) 1,224 passed; `git ls-files features` then lists only this plan (builder's logs). After each earlier commit, its touched tests and static passed. After the rebase onto develop `fde48ec39`, static, quick, the order check and the changed reader tests ran again at the final head; their results are in the builder's report.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
