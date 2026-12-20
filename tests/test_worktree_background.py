@@ -260,6 +260,26 @@ def test_the_merge_stage_starts_no_tidy_with_an_interpreter_inside_the_task(
     assert capsys.readouterr() == usual
 
 
+def test_the_merge_time_tidy_guard_matches_the_task_worktree_by_folder_identity(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = linked(primary, "CaseTask")
+    interpreter = task / "python"
+    shutil.copy2(os.path.realpath(sys.executable), interpreter)
+    other_case = task.with_name(task.name.lower()) / "python"
+    if other_case.exists() and os.path.samefile(other_case, interpreter):
+        spelling = other_case
+    else:
+        alias = tmp_path / "task-alias"
+        alias.symlink_to(task)
+        spelling = alias / "python"
+    assert str(spelling) != str(interpreter)
+    monkeypatch.setattr(sys, "_base_executable", str(spelling))
+    calls = record_tidy_starts(monkeypatch, task)
+    ship_actions.start_tidy(task)
+    assert not [command for command, _ in calls]
+
+
 def test_the_merge_time_tidy_keeps_its_merged_task_worktree(
     primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
