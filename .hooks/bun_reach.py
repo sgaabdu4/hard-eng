@@ -15,8 +15,9 @@ TEST_ROLES = frozenset({"tests", "tests-behind-utc"})
 BUN_NAMES = frozenset({"bun", "bunx"})
 MISSING_PIN = (
     "The tests gate makes coverage only with the pinned Bun {pin}, and the tool store "
-    "has none; PATH gives Bun {found}. Run `python3 .hooks/hard-eng.py check` once "
-    "with a network connection to install the pinned tools."
+    "has no {name} of it; the gate's own {name} is Bun {found}. Run "
+    "`python3 .hooks/hard-eng.py check --full` once with a network connection to "
+    "install the pinned tools."
 )
 
 
@@ -83,7 +84,7 @@ def pinned_test_command(
         found = answer.stdout.strip() or "none"
     except OSError:
         found = "none"
-    raise ValueError(MISSING_PIN.format(pin=pin, found=found))
+    raise ValueError(MISSING_PIN.format(pin=pin, name=program.name, found=found))
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:
