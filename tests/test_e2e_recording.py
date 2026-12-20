@@ -606,10 +606,7 @@ def test_a_flutter_suite_without_the_json_report_gets_a_finding() -> None:
     assert "-d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=" in line
     fixed = {**old, "scripts/local-stack.sh": f"#!/bin/sh\n{line}"}
     assert local_stack.recording_findings(list(fixed), fixed) == []
-    run = line.removeprefix("exec ").strip()
-    quoted = {**old, "scripts/local-stack.sh": f"#!/bin/sh\nlog=`{run}` || exit 1\n"}
-    (again,) = local_stack.recording_findings(list(quoted), quoted)
-    assert all(DIRECT in found for found in (hit, again))
+    assert DIRECT in hit
     drive = {
         **base,
         "test_driver/app_test.dart": "void main() {}\n",

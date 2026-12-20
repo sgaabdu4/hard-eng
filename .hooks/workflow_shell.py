@@ -465,16 +465,12 @@ def split_shell_segments(line: str) -> list[ShellSegment]:
     return out
 
 
-def _skip_flags(
-    tokens: list[str],
-    index: int,
-    values: frozenset[str] | tuple[str, ...] = LAUNCHER_VALUE_FLAGS,
-) -> int:
+def _skip_flags(tokens: list[str], index: int) -> int:
     while index < len(tokens) and tokens[index].startswith("-"):
         flag = tokens[index]
         if flag == "--":
             return index + 1
-        index += 2 if flag in values else 1
+        index += 2 if flag in LAUNCHER_VALUE_FLAGS else 1
     return index
 
 
@@ -493,7 +489,7 @@ def skip_time_flags(tokens: list[str], index: int) -> int:
     return index
 
 
-def skip_launcher_prefix(tokens: list[str], *, wrappers: bool = False) -> list[str]:
+def skip_launcher_prefix(tokens: list[str]) -> list[str]:
     index = 0
     while index < len(tokens):
         word = tokens[index]
@@ -503,10 +499,6 @@ def skip_launcher_prefix(tokens: list[str], *, wrappers: bool = False) -> list[s
             index = skip_time_flags(tokens, index + 1)
         elif base in {"env", "command", "exec", "sudo", "nohup", "bunx", "npx"}:
             index = _skip_flags(tokens, index + 1)
-        elif wrappers and base == "timeout":
-            index = _skip_flags(tokens, index + 1, ("-k", "-s")) + 1
-        elif wrappers and base == "xvfb-run":
-            index = _skip_flags(tokens, index + 1, ("-e", "-f", "-n", "-p", "-s", "-w"))
         elif (
             index + 1 < len(tokens) and (base, tokens[index + 1]) in TWO_WORD_LAUNCHERS
         ):
