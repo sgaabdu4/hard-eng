@@ -19,26 +19,6 @@ rule:
 bad:
   - source: |-
       import re
-      def f(s):
-          pat = "a"
-          re.match(pat, s)
-          pat += s
-    lines: [4]
-  - source: |-
-      import re
-      def f(s):
-          pat = "a"
-          pat = "b"
-          re.compile(pat)
-    lines: [5]
-  - source: |-
-      import re
-      def f(pat):
-          pat = "a"
-          return re.compile(pat)
-    lines: [4]
-  - source: |-
-      import re
       if ready:
           PAT = "abc"
           def f(s): return re.match(PAT, s)
@@ -98,6 +78,23 @@ good:
     import re
     compiled = re.compile("ok")
 near:
+  - |-
+    import re
+    def f(s):
+        pat = "a"
+        re.match(pat, s)
+        pat += s
+  - |-
+    import re
+    def f(s):
+        pat = "a"
+        pat = "b"
+        re.compile(pat)
+  - |-
+    import re
+    def f(pat):
+        pat = "a"
+        return re.compile(pat)
   - |-
     import re
     def f(s):

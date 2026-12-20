@@ -177,7 +177,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                 if row != id || l != &language {
                     continue;
                 }
-                if site.starts_with("review flow case ") {
+                if site.starts_with("review flow case ") || site.starts_with("review local case ") {
                     continue;
                 }
                 let column = match k.as_str() {

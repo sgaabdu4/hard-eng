@@ -104,11 +104,6 @@ bad:
   - source: |-
       function f(){if (ready) { var delay=12; } setTimeout(run, delay)}
     lines: [1]
-  - source: 'function f(){var delay=0; setTimeout(run, delay); delay+=10}'
-    lines: [1]
-  - source: |-
-      function f(){let delay=0; setTimeout(run, delay); delay+=10}
-    lines: [1]
   - source: 'function f(){var delay=12; setTimeout(run, delay)}'
     lines: [1]
   - source: |-
@@ -255,6 +250,8 @@ good:
   - 'setTimeout(run, 500)'
   - 'await Promise.all(tasks)'
 near:
+  - 'function f(){var delay=0; setTimeout(run, delay); delay+=10}'
+  - 'function f(){let delay=0; setTimeout(run, delay); delay+=10}'
   - 'function a(){const {setTimeout: sleep} = require("node:timers/promises");} function b(){sleep(0)}'
   - |-
     function f(){let delay=0; function retry(){setTimeout(run, delay); delay+=10}}

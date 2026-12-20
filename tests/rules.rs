@@ -1,15 +1,16 @@
 use hard_eng::rules::Engine;
 
 #[test]
-fn an_annotation_alone_does_not_make_a_pattern_constant() -> Result<(), String> {
+fn annotated_patterns_still_require_one_write() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for (initial, branch, expected) in [
-        (" = 'ab'", "b'ab'", true),
-        (" = 'ab'", "get_pattern()", false),
-        ("", "b'ab'", false),
+        (" = 'ab'", "pass", true),
+        (" = 'ab'", "pattern = b'ab'", false),
+        (" = 'ab'", "pattern = get_pattern()", false),
+        ("", "pattern = b'ab'", false),
     ] {
         let source = format!(
-            "import re\ndef f(s):\n    pattern: str | bytes{initial}\n    if binary:\n        pattern = {branch}\n    return re.search(pattern,s)"
+            "import re\ndef f(s):\n    pattern: str | bytes{initial}\n    if binary:\n        {branch}\n    return re.search(pattern,s)"
         );
         let (hits, partial) = engine
             .scan([("src/view.py", source.as_str())])?
@@ -26,12 +27,12 @@ fn an_annotation_alone_does_not_make_a_pattern_constant() -> Result<(), String> 
 }
 
 #[test]
-fn handlers_join_literal_values_and_unbound_paths() -> Result<(), String> {
+fn a_second_write_in_a_handler_prevents_following_the_name() -> Result<(), String> {
     let engine = Engine::embedded()?;
     let mut errors = Vec::new();
     for (handler, expected) in [
         ("pass", true),
-        ("head = b'other'", true),
+        ("head = b'other'", false),
         ("head = other", false),
         ("return", true),
         ("raise", true),

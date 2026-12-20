@@ -497,6 +497,7 @@ fn uncertain(tree: &Tree, rule: &Rule) -> Result<Vec<std::ops::Range<usize>>, St
 }
 
 fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<Vec<u32>, String> {
+    let unread = facts.map_or(&[][..], |file| file.unread.as_slice());
     if let Some(pattern) = &rule.requires_text
         && !pattern
             .is_match(tree.root().text().as_ref())
@@ -512,9 +513,10 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
                 "import_statement" | "import_from_statement"
             )
         }) {
-            if pattern
-                .is_match(import.text().as_ref())
-                .map_err(|e| e.to_string())?
+            if !partial::overlaps(unread, import.range())
+                && pattern
+                    .is_match(import.text().as_ref())
+                    .map_err(|e| e.to_string())?
             {
                 found = true;
                 break;
@@ -530,7 +532,7 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
     let mut seen = std::collections::BTreeSet::new();
     let mut result = Vec::new();
     let file_matches = std::cell::OnceCell::new();
-    let bindings = std::cell::LazyCell::new(|| flow::Bindings::read(&expressions.root()));
+    let bindings = std::cell::LazyCell::new(|| flow::Bindings::literals(&expressions.root()));
     for m in expressions
         .root()
         .find_all(&rule.config.matcher)
@@ -553,10 +555,7 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
                 (matches!(
                     rule.tokens,
                     Some(tokens::Tokens::Config | tokens::Tokens::Properties)
-                ) || !file
-                    .unread
-                    .iter()
-                    .any(|t| t.bytes.contains(&m.range().start)))
+                ) || !partial::overlaps(unread, m.range()))
                     && rule.imports.iter().all(|(name, targets)| {
                         m.get_env()
                             .get_match(name)
@@ -585,9 +584,7 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
         }
         let event = if matches!(rule.tokens, Some(tokens::Tokens::Drag)) {
             m.get_env().get_match("MOVE").and_then(|n| {
-                bindings.literal(n, flow::Paths::Any, |v| {
-                    constants::Condition::MoveEvent.accepts(v, &bindings)
-                })
+                bindings.literal(n, |v| constants::Condition::MoveEvent.accepts(v, &bindings))
             })
         } else {
             None
@@ -617,21 +614,12 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
             }
             offsets
         } else if let Some(tokens) = rule.tokens {
-            tokens.lines(&m, event.as_ref().map(|v| v.range().start))?
+            tokens.lines(&m, event.as_ref().map(|v| v.range().start), unread)?
         } else {
             vec![0]
         };
         for offset in offsets {
             let line = start + offset + 1;
-            if (offset > 0
-                || matches!(
-                    rule.tokens,
-                    Some(tokens::Tokens::Config | tokens::Tokens::Properties)
-                ))
-                && facts.is_some_and(|file| file.unread.iter().any(|r| r.lines.contains(&line)))
-            {
-                continue;
-            }
             if matches!(rule.tokens, Some(tokens::Tokens::WebStyle))
                 && let Some(call) = tokens::class_helper(&m)
                 && !seen.insert((line, call.to_string()))

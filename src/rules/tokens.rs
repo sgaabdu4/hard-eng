@@ -168,6 +168,7 @@ impl Tokens {
         self,
         node: &ast_grep_core::NodeMatch<'_, super::View>,
         event: Option<usize>,
+        unread: &[super::UnreadRange],
     ) -> Result<Vec<usize>> {
         let p = patterns()?;
         let raw = node.text();
@@ -263,9 +264,28 @@ impl Tokens {
                 }
             }
             Self::Properties => {
-                let code = masked(node, |c| {
+                let mut code = masked(node, |c| {
                     c.kind() == "comment" && c.text().starts_with("/*")
                 });
+                for span in unread {
+                    let start = span
+                        .bytes
+                        .start
+                        .saturating_sub(node.range().start)
+                        .min(code.len());
+                    let end = span
+                        .bytes
+                        .end
+                        .saturating_sub(node.range().start)
+                        .min(code.len());
+                    let blank = code
+                        .get(start..end)
+                        .ok_or("invalid unread bytes")?
+                        .bytes()
+                        .map(|b| if b == b'\n' { '\n' } else { ' ' })
+                        .collect::<String>();
+                    code.replace_range(start..end, &blank);
+                }
                 let code = code.replace("\r\n", "\n").replace(
                     [
                         '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
@@ -277,6 +297,13 @@ impl Tokens {
             }
             Self::Config => {
                 let mut seen = BTreeSet::new();
+                let mut record = |i, base: usize, hit: fancy_regex::Match<'_>| {
+                    if !super::partial::overlaps(unread, base + hit.start()..base + hit.end())
+                        && seen.insert((i, hit.as_str().to_owned()))
+                    {
+                        out.push(i);
+                    }
+                };
                 if node.kind() == "document" {
                     for array in node.dfs().filter(|n| n.kind() == "array") {
                         let raw = array.text();
@@ -292,20 +319,20 @@ impl Tokens {
                             let hit = hit.map_err(error)?;
                             let i = array.start_pos().line() - node.start_pos().line()
                                 + at(&raw, hit.start());
-                            if seen.insert((i, hit.as_str().to_owned())) {
-                                out.push(i);
-                            }
+                            record(i, array.range().start, hit);
                         }
                     }
                 }
-                for (i, line) in text.lines().enumerate() {
+                let mut offset = node.range().start;
+                for (i, part) in text.split_inclusive('\n').enumerate() {
+                    let base = offset;
+                    offset += part.len();
+                    let line = part.trim_end_matches(['\r', '\n']);
                     if line.trim_start().starts_with('#') {
                         continue;
                     }
                     for hit in p["pbt_guards.CONFIG_WEAK"].find_iter(line) {
-                        if seen.insert((i, hit.map_err(error)?.as_str().to_owned())) {
-                            out.push(i);
-                        }
+                        record(i, base, hit.map_err(error)?);
                     }
                     if p["pbt_guards.QUINT_CMD_WORD"]
                         .is_match(line)
@@ -313,9 +340,7 @@ impl Tokens {
                         || line.contains("\"quint\"")
                     {
                         for hit in p["pbt_guards.QUINT_CLI_OFF"].find_iter(line) {
-                            if seen.insert((i, hit.map_err(error)?.as_str().to_owned())) {
-                                out.push(i);
-                            }
+                            record(i, base, hit.map_err(error)?);
                         }
                     }
                 }

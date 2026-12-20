@@ -7,12 +7,6 @@ const YES: u8 = 1;
 const NO: u8 = 2;
 const UNBOUND: u8 = 4;
 
-#[derive(PartialEq)]
-pub(super) enum Paths {
-    Any,
-    Every,
-}
-
 fn function(n: &Node) -> bool {
     matches!(
         n.kind().as_ref(),
@@ -39,7 +33,7 @@ enum Scope {
     Function,
     Block,
     Parameter,
-    Loop,
+    Region,
     Catch,
     Comprehension,
     Python,
@@ -48,6 +42,7 @@ enum Scope {
 }
 
 struct Write<'a> {
+    target: usize,
     at: Node<'a>,
     scope: Scope,
     value: Option<Node<'a>>,
@@ -64,6 +59,7 @@ impl<'a> Bindings<'a> {
                     .entry(target.text().into_owned())
                     .or_default()
                     .push(Write {
+                        target: target.node_id(),
                         at: at.clone(),
                         scope,
                         value,
@@ -111,6 +107,10 @@ impl<'a> Bindings<'a> {
             | "expression_list"
             | "tuple"
             | "list"
+            | "non_null_expression"
+            | "as_expression"
+            | "type_assertion"
+            | "satisfies_expression"
             | "parenthesized_expression" => {
                 for id in target.children().filter(|c| c.is_named()) {
                     self.add(at, id, scope, None);
@@ -160,12 +160,36 @@ impl<'a> Bindings<'a> {
                     bind("name", scope, n.field("value"));
                 }
                 "for_statement" if python => bind("left", Scope::Python, None),
-                "for_statement" if n.lang() == &Language::Dart => bind("name", Scope::Loop, None),
+                "for_statement" if n.lang() == &Language::Dart => bind("name", Scope::Region, None),
+                "variable_pattern" if n.lang() == &Language::Dart => {
+                    if let Some(name) = n.field("name")
+                        && let Some(owner) = n.ancestors().find(|a| {
+                            matches!(
+                                a.kind().as_ref(),
+                                "switch_statement_case"
+                                    | "switch_expression_case"
+                                    | "if_statement"
+                                    | "for_statement"
+                                    | "pattern_variable_declaration"
+                            )
+                        })
+                    {
+                        match owner.kind().as_ref() {
+                            "pattern_variable_declaration" => map.add(&n, name, Scope::Block, None),
+                            "if_statement" => {
+                                if let Some(body) = owner.field("consequence") {
+                                    map.add(&body, name, Scope::Region, None);
+                                }
+                            }
+                            _ => map.add(&owner, name, Scope::Region, None),
+                        }
+                    }
+                }
                 "for_in_statement" => bind(
                     "left",
                     match n.field("kind").map(|v| v.text()).as_deref() {
                         Some("var") => Scope::Function,
-                        Some(_) => Scope::Loop,
+                        Some(_) => Scope::Region,
                         None => Scope::Assign,
                     },
                     None,
@@ -241,6 +265,56 @@ impl<'a> Bindings<'a> {
         map
     }
 
+    pub(super) fn literals(root: &Node<'a>) -> Self {
+        let mut map = Self::read(root);
+        map.0
+            .retain(|_, writes| writes.iter().any(|w| w.value.is_some()));
+        if map.0.is_empty() {
+            return map;
+        }
+        let targets: HashSet<_> = map.0.values().flatten().map(|w| w.target).collect();
+        for id in root.dfs().filter(|n| {
+            matches!(
+                n.kind().as_ref(),
+                "identifier"
+                    | "identifier_dollar_escaped"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+            )
+        }) {
+            let Some(writes) = map.0.get_mut(id.text().as_ref()) else {
+                continue;
+            };
+            if !known_position(&id, targets.contains(&id.node_id())) {
+                writes.push(Write {
+                    target: id.node_id(),
+                    at: id,
+                    scope: Scope::Assign,
+                    value: None,
+                });
+            }
+        }
+        map
+    }
+
+    pub(super) fn guarded_import(&self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|writes| {
+            writes.iter().any(|w| {
+                if matches!(w.scope, Scope::Global | Scope::Nonlocal) {
+                    return false;
+                }
+                let guarded = |a: Node| match a.kind().as_ref() {
+                    "finally_clause" | "switch_statement" | "switch_expression" => true,
+                    "for_statement" | "while_statement" => {
+                        a.children().any(|c| c.kind() == "else_clause")
+                    }
+                    _ => false,
+                };
+                guarded(w.at.clone()) || w.at.ancestors().any(guarded)
+            })
+        })
+    }
+
     fn selected(&self, use_at: &Node, name: &str) -> Option<(Node<'a>, Vec<&Write<'a>>)> {
         let writes = self.0.get(name)?;
         let mut declarations = HashMap::new();
@@ -259,7 +333,7 @@ impl<'a> Bindings<'a> {
                 } else {
                     n.ancestors().find(function)?
                 }),
-                Scope::Loop => Some(n.clone()),
+                Scope::Region => Some(n.clone()),
                 Scope::Catch => Some(if n.lang() == &Language::Dart {
                     n.next()?
                 } else {
@@ -356,60 +430,13 @@ impl<'a> Bindings<'a> {
     pub(super) fn literal(
         &self,
         n: &Node<'a>,
-        paths: Paths,
         test: impl Fn(&Node<'a>) -> bool,
     ) -> Option<Node<'a>> {
-        let (scope, writes) = self.selected(n, &n.text())?;
-        let caller = n.ancestors().find(function);
-        let owner = if function(&scope) {
-            Some(scope.node_id())
-        } else {
-            enclosing(&scope)
-        };
-        let outer = owner.is_none()
-            || owner != caller.as_ref().map(|f| f.node_id())
-            || writes
-                .iter()
-                .any(|w| w.scope != Scope::Parameter && enclosing(&w.at) != owner);
-        if outer {
-            if paths == Paths::Any {
-                return writes.iter().filter_map(|w| w.value.clone()).find(test);
-            }
-            let [only] = writes.as_slice() else {
-                return None;
-            };
-            if owner == enclosing(n) && only.at.range().end > n.range().start {
-                return None;
-            }
-            if !supported(n) || !supported(&only.at) {
-                return None;
-            }
-            return only.value.clone().filter(test);
-        }
-        let mut walk = Walk::new(n.node_id());
-        let mut start = UNBOUND;
-        let mut selected = None;
-        for w in writes {
-            if !supported(&w.at) {
-                return None;
-            }
-            if w.scope == Scope::Parameter {
-                start = NO;
-                continue;
-            }
-            let value = if let Some(v) = w.value.as_ref().filter(|v| test(v)) {
-                selected = Some(v.clone());
-                YES
-            } else {
-                NO
-            };
-            walk.writes.insert(w.at.node_id(), value);
-        }
-        if !supported(n) {
+        let (_, writes) = self.selected(n, &n.text())?;
+        let [only] = writes.as_slice() else {
             return None;
-        }
-        walk.body(&caller?, start);
-        selected.filter(|_| walk.found & YES != 0 && (paths == Paths::Any || walk.found & NO == 0))
+        };
+        only.value.clone().filter(test)
     }
 }
 
@@ -518,31 +545,178 @@ pub(super) fn independent(call: &Node) -> bool {
     true
 }
 
-fn supported(n: &Node) -> bool {
-    n.ancestors().take_while(|a| !function(a)).all(|a| {
-        let k = a.kind();
-        !k.ends_with("_statement")
-            || matches!(
-                k.as_ref(),
-                "expression_statement"
-                    | "return_statement"
-                    | "if_statement"
-                    | "for_statement"
-                    | "for_in_statement"
-                    | "while_statement"
-                    | "do_statement"
-                    | "try_statement"
-                    | "with_statement"
-                    | "switch_statement"
-                    | "match_statement"
-                    | "throw_statement"
-                    | "raise_statement"
-                    | "export_statement"
-                    | "assert_statement"
-                    | "delete_statement"
-                    | "import_statement"
-                    | "import_from_statement"
-            )
+fn known_position(id: &Node, target: bool) -> bool {
+    id.ancestors().enumerate().all(|(depth, parent)| {
+        let direct = depth == 0 && !target;
+        let field = |key| {
+            parent
+                .field(key)
+                .is_some_and(|n| n.node_id() == id.node_id())
+        };
+        match parent.kind().as_ref() {
+            "assignment"
+            | "assignment_expression"
+            | "augmented_assignment"
+            | "augmented_assignment_expression"
+            | "named_expression"
+            | "variable_declarator"
+            | "initialized_variable_declaration"
+            | "initialized_identifier"
+            | "static_final_declaration"
+            | "default_parameter"
+            | "typed_default_parameter"
+            | "assignment_pattern"
+            | "object_assignment_pattern" => !direct || field("right") || field("value"),
+            "for_in_statement" | "for_in_clause" => !direct || field("right"),
+            "for_statement" => {
+                !direct
+                    || field("right")
+                    || field("value")
+                    || field("condition")
+                    || field("increment")
+                    || field("initializer")
+            }
+            "if_statement" | "while_statement" | "do_statement" => !direct || field("condition"),
+            "pair_pattern" => !direct || field("key"),
+            "with_statement" | "with_clause" | "with_item" => {
+                id.lang() == &Language::Python && !direct
+            }
+            "slice"
+            | "if_clause"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+            | "concatenated_string" => id.lang() == &Language::Python,
+            "import_specifier"
+            | "export_specifier"
+            | "dotted_name"
+            | "global_statement"
+            | "nonlocal_statement"
+            | "type"
+            | "type_annotation"
+            | "label"
+            | "function_signature"
+            | "keyword_argument"
+            | "named_argument"
+            | "member_expression"
+            | "attribute"
+            | "pair"
+            | "arguments"
+            | "argument_list"
+            | "call"
+            | "call_expression"
+            | "new_expression"
+            | "return_statement"
+            | "expression_statement"
+            | "arrow_function"
+            | "function_body"
+            | "function_expression_body"
+            | "lambda"
+            | "subscript_expression"
+            | "subscript"
+            | "index_expression"
+            | "parenthesized_expression"
+            | "binary_operator"
+            | "binary_expression"
+            | "boolean_operator"
+            | "comparison_operator"
+            | "unary_operator"
+            | "unary_expression"
+            | "not_operator"
+            | "conditional_expression"
+            | "ternary_expression"
+            | "sequence_expression"
+            | "jsx_expression"
+            | "template_substitution"
+            | "interpolation"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "type_assertion"
+            | "object"
+            | "array"
+            | "list"
+            | "tuple"
+            | "set"
+            | "list_literal"
+            | "map_literal"
+            | "spread_element"
+            | "await"
+            | "await_expression"
+            | "throw_statement"
+            | "raise_statement"
+            | "logical_and_expression"
+            | "logical_or_expression"
+            | "equality_expression"
+            | "additive_expression"
+            | "relational_expression"
+            | "multiplicative_expression" => true,
+            "program"
+            | "module"
+            | "source_file"
+            | "block"
+            | "statement_block"
+            | "class_body"
+            | "class_definition"
+            | "class_declaration"
+            | "member_declaration"
+            | "method_signature"
+            | "formal_parameters"
+            | "formal_parameter_list"
+            | "formal_parameter"
+            | "parameters"
+            | "required_parameter"
+            | "optional_parameter"
+            | "typed_parameter"
+            | "lambda_parameters"
+            | "declaration"
+            | "lexical_declaration"
+            | "variable_declaration"
+            | "variable_pattern"
+            | "initialized_identifier_list"
+            | "static_final_declaration_list"
+            | "record_pattern"
+            | "top_level_variable_declaration"
+            | "local_variable_declaration"
+            | "pattern_variable_declaration"
+            | "try_statement"
+            | "catch_clause"
+            | "except_clause"
+            | "finally_clause"
+            | "elif_clause"
+            | "else_clause"
+            | "switch_statement"
+            | "switch_body"
+            | "switch_case"
+            | "switch_default"
+            | "switch_block"
+            | "switch_statement_case"
+            | "switch_expression"
+            | "switch_expression_case"
+            | "match_statement"
+            | "case_clause"
+            | "export_statement"
+            | "import_statement"
+            | "import_from_statement"
+            | "aliased_import"
+            | "import_clause"
+            | "named_imports"
+            | "decorated_definition"
+            | "decorator"
+            | "update_expression"
+            | "jsx_element"
+            | "jsx_attribute"
+            | "jsx_opening_element"
+            | "jsx_self_closing_element"
+            | "string"
+            | "template_string"
+            | "string_literal"
+            | "string_literal_single_quotes"
+            | "string_literal_double_quotes"
+            | "dictionary" => !direct,
+            _ => !direct && function(&parent),
+        }
     })
 }
 

@@ -12,6 +12,12 @@ pub struct UnreadRange {
     pub end_column: usize,
 }
 
+pub(super) fn overlaps(unread: &[UnreadRange], span: Range<usize>) -> bool {
+    unread
+        .iter()
+        .any(|r| r.bytes.start.max(span.start) < r.bytes.end.min(span.end))
+}
+
 #[derive(Debug)]
 pub struct PartialFile {
     pub file: String,

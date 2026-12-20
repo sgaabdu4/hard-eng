@@ -41,12 +41,23 @@ fn python_class(n: &Node) -> Option<Range<usize>> {
 }
 
 impl Imports {
-    pub(super) fn read(tree: &Tree) -> Self {
+    pub(super) fn read(tree: &Tree, unread: &[super::UnreadRange]) -> Self {
         let mut names = Self::default();
         let grouped = Tree::doc(tree.root().get_doc().with(super::Syntax::Groups));
         let root = grouped.root();
         let python = root.kind() == "module";
         for node in root.dfs() {
+            if matches!(
+                node.kind().as_ref(),
+                "import_statement"
+                    | "import_from_statement"
+                    | "import_specification"
+                    | "use_as_clause"
+                    | "variable_declarator"
+            ) && super::partial::overlaps(unread, node.range())
+            {
+                continue;
+            }
             match node.kind().as_ref() {
                 "import_statement" | "import_from_statement" if python => names.python(&node),
                 "import_statement" => names.web(&node),
@@ -308,6 +319,17 @@ impl Imports {
                 }
             })
         };
+        if let Some((cache, tree)) = flow
+            && self
+                .0
+                .get(head)
+                .is_some_and(|bindings| bindings.iter().any(matches))
+            && cache
+                .get_or_init(|| super::flow::Bindings::read(&tree.root()))
+                .guarded_import(head)
+        {
+            return false;
+        }
         if n.lang() == &super::Language::Python
             && !module
             && let Some((cache, tree)) = flow

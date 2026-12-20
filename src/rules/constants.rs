@@ -1,7 +1,4 @@
-use super::{
-    View,
-    flow::{Bindings, Paths},
-};
+use super::{View, flow::Bindings};
 use serde::Deserialize;
 
 type Node<'a> = ast_grep_core::Node<'a, View>;
@@ -45,13 +42,8 @@ impl Condition {
             return python_pattern(node, names, depth, false);
         }
         if node.kind() == "identifier" {
-            let paths = if matches!(self, Self::MoveEvent) {
-                Paths::Any
-            } else {
-                Paths::Every
-            };
             return names
-                .literal(node, paths, |v| self.check(v, names, depth + 1))
+                .literal(node, |v| self.check(v, names, depth + 1))
                 .is_some();
         }
         let value = if depth == 0 {
@@ -107,9 +99,7 @@ fn python_pattern<'a>(
         "conditional_expression" => {
             parts.next().is_some_and(known) && parts.nth(1).is_some_and(known)
         }
-        "identifier" => names
-            .literal(node, Paths::Every, |n| known(n.clone()))
-            .is_some(),
+        "identifier" => names.literal(node, |n| known(n.clone())).is_some(),
         _ => false,
     }
 }
@@ -127,9 +117,9 @@ fn dart_pattern<'a>(node: &Node<'a>, names: &Bindings<'a>, depth: usize) -> bool
         "conditional_expression" => ["consequence", "alternative"]
             .iter()
             .all(|k| node.field(k).is_some_and(known)),
-        "identifier" | "identifier_dollar_escaped" => names
-            .literal(node, Paths::Every, |n| known(n.clone()))
-            .is_some(),
+        "identifier" | "identifier_dollar_escaped" => {
+            names.literal(node, |n| known(n.clone())).is_some()
+        }
         _ => false,
     }
 }

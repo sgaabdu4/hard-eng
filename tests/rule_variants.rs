@@ -441,6 +441,119 @@ fn grammar_variants() -> Result<(), String> {
 }
 
 #[test]
+fn unknown_positions_and_uncertain_imports_cannot_supply_a_value() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let mut failures = Vec::new();
+    for (path, id, source) in [
+        (
+            "src/a.ts",
+            "hot-path-next-frame",
+            "function f(){ let d=0; d!++; setTimeout(run,d); }",
+        ),
+        (
+            "src/a.ts",
+            "hot-path-next-frame",
+            "function f(){ let d=0; d! = 500; setTimeout(run,d); }",
+        ),
+        (
+            "src/a.js",
+            "hot-path-next-frame",
+            "function f(bag){ let d=0; with (bag) { use(d) } setTimeout(run,d) }",
+        ),
+        (
+            "src/a.py",
+            "hot-path-regex-in-function",
+            "def f(s):\n    try: pass\n    finally: import re\n    return re.compile('abc')",
+        ),
+        (
+            "src/a.py",
+            "hot-path-regex-in-function",
+            "def f(xs):\n    for x in xs: pass\n    else: import re\n    return re.compile('abc')",
+        ),
+        (
+            "src/a.py",
+            "hot-path-regex-in-function",
+            "import re\ndef f(xs):\n    while xs:\n        re = other\n    else: pass\n    return re.compile('abc')",
+        ),
+        (
+            "src/a.js",
+            "pbt-guards",
+            "import {assert as check} from 'fast-check'; switch(k){ case 1: check=other; } check(prop,{numRuns: 1})",
+        ),
+    ] {
+        let (hits, partial) = engine.scan([(path, source)])?.into_parts();
+        assert!(partial.is_empty());
+        if hits.iter().any(|h| h.rule.as_deref() == Some(id)) {
+            failures.push(source);
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
+#[test]
+fn reads_keys_and_nested_bindings_leave_the_only_write_intact() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (path, id, source) in [
+        (
+            "src/a.js",
+            "hot-path-next-frame",
+            "function f(){const d=0; use(d, {d: obj.d}); setTimeout(run,d)}",
+        ),
+        (
+            "src/a.py",
+            "hot-path-regex-in-function",
+            "import re\ndef f(s):\n    p='a'\n    sink(p=obj.p)\n    return re.match(p,s)",
+        ),
+        (
+            "lib/a.dart",
+            "hot-path-regex-in-function",
+            "bool f(String s){final p='a'; sink(p: obj.p); return RegExp(p).hasMatch(s);}",
+        ),
+        (
+            "lib/a.dart",
+            "hot-path-regex-in-function",
+            "bool f(String s){final p='a'; for(final (p,n) in rs) use(p); return RegExp(p).hasMatch(s);}",
+        ),
+    ] {
+        let (hits, partial) = engine.scan([(path, source)])?.into_parts();
+        assert!(partial.is_empty());
+        assert_eq!(
+            hits.iter()
+                .filter(|h| h.rule.as_deref() == Some(id))
+                .count(),
+            1,
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_comprehensions_slices_and_adjacent_strings_read_names() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let mut failures = Vec::new();
+    for body in [
+        "return re.compile(f'{p}' 'x')",
+        "return next(re.search(p, s) for s in items)",
+        "return [s for s in items if re.match(p, s)]",
+        "return (items[:len(p)], re.compile(p))",
+    ] {
+        let source = format!("import re\np='x'\ndef f(items):\n    {body}");
+        let (hits, partial) = engine.scan([("src/a.py", source.as_str())])?.into_parts();
+        assert!(partial.is_empty());
+        if !hits
+            .iter()
+            .any(|h| h.rule.as_deref() == Some("hot-path-regex-in-function"))
+        {
+            failures.push(body);
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
+#[test]
 fn reviewed_sites_keep_their_reported_lines() -> Result<(), String> {
     let engine = Engine::embedded()?;
     let mut failures = Vec::new();
@@ -474,6 +587,80 @@ fn reviewed_sites_keep_their_reported_lines() -> Result<(), String> {
     }
     assert!(checked > 0);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn intact_matches_at_unread_byte_boundaries_report() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let command = "check --no-overflow-checks";
+    let mut failures = Vec::new();
+    for (path, source, expected) in [
+        (
+            "src/b1_before.sh",
+            format!("{command}\nif then fi )\n"),
+            vec![1],
+        ),
+        (
+            "src/n1_joined.json",
+            format!(r#"{{"command": "{command}", "a": }}"#),
+            vec![1],
+        ),
+        (
+            "tests/sel_damaged.py",
+            "(\npage.locator(\n  \"li:nth-child(2)\")\n]".into(),
+            vec![3],
+        ),
+        (
+            "src/b1_between.sh",
+            format!("{command}\nif then fi )\n{command}\n"),
+            vec![1, 3],
+        ),
+        (
+            "src/b2_joined.sh",
+            format!("{command}; if then fi ); {command}\n"),
+            vec![1],
+        ),
+        ("src/be1_before.sh", format!("if (\n{command}\n"), vec![2]),
+        (
+            "src/je2_inside.json",
+            format!(r#"{{"a": , "command": "{command}"}}"#),
+            vec![1],
+        ),
+    ] {
+        let (hits, partial) = engine.scan([(path, source.as_str())])?.into_parts();
+        let rule = if path.ends_with(".py") {
+            "positional-selectors"
+        } else {
+            "pbt-guards"
+        };
+        let actual: Vec<_> = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some(rule))
+            .filter_map(|h| h.line)
+            .collect();
+        if actual != expected || partial.is_empty() {
+            failures.push(format!("{path} {actual:?} {partial:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    let source = "function broken( {\n}\nconst options = {numRuns: 3};\nfc.assert(prop, options)";
+    for path in [
+        "src/pbt_damaged.js",
+        "src/pbt_damaged.ts",
+        "src/pbt_damaged.tsx",
+    ] {
+        let (hits, partial) = engine.scan([(path, source)])?.into_parts();
+        assert!(!hits.iter().any(|h| h.rule.as_deref() == Some("pbt-guards")));
+        let name = source.find("options").ok_or("missing declaration")?;
+        assert!(partial[0].ranges.iter().any(|r| r.bytes.contains(&name)));
+        assert!(
+            partial[0]
+                .ranges
+                .iter()
+                .all(|r| r.bytes.end <= 37 || r.bytes.start >= 49)
+        );
+    }
     Ok(())
 }
 

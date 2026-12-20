@@ -807,6 +807,7 @@ e2e-writes-through-ui	ts	error	around	reference	partial	1	5d66be4a45656f2972b9f9
 e2e-writes-through-ui	ts	error	around	reference	partial	1	805c36b98ce655c66926f2cd90ba189ce26452304155b7863fc1e8fbcc681c41	reference reports inside an unread range	ruled	2026-12-20 round 3
 e2e-writes-through-ui	ts	error	around	reference	partial	1	8146ddaa115d9bfe0355c0313f16325d306badcea021f81cd7fa7193de3fee1a	finding needs an import inside an unread range	ruled	2026-12-20 round 4
 e2e-writes-through-ui	ts	error	around	reference	partial	1	8d77c6cbea009c7f09cc2b8b3bb4706353a5449ab0410931324a86c2c1764c74	reference reports inside an unread range	ruled	2026-12-20 round 3
+e2e-writes-through-ui	ts	error	around	reference	partial	1	ae480b0a9a2f04f07c100fe6b80af6e4879d732a574d6373903e8e13c5a0c85b	reference reports inside an unread range	ruled	2026-12-20 round 5
 e2e-writes-through-ui	ts	error	around	reference	partial	1	b93a163615dc47362d7798b9b00f23390b8ccdc4f2d01656b703432f368a4c7d	reference reports inside an unread range	ruled	2026-12-20 round 3
 e2e-writes-through-ui	ts	error	file-wide	reference	partial	1	3ddc46787fdeb0da09b4266ab6309507513093edae372ab81e7337e72813e21e	reference reports inside an unread range	ruled	2026-12-20 round 3
 e2e-writes-through-ui	ts	error	file-wide	reference	partial	1	3f13f2684ac7175befc062792c3566fe2bdd676187ad721e23bd2fb10a24d4d3	finding needs an import inside an unread range	ruled	2026-12-20 round 4
@@ -875,9 +876,9 @@ fixed-waits-tests	js	edit	block arrow	engine	whole	1	9fbcdaa8c1a54d15324527d507d
 fixed-waits-tests	js	edit	parentheses	engine	whole	1	15e39f3047b20df26080c034b46b5ff703e272d3800d9a82f9ceaedfff3fb24e	grouping or erased type	ruled	2026-12-20 round 3
 fixed-waits-tests	js	edit	parentheses	engine	whole	1	5065aa5e45866c637a267c8acdc5592191543d4a7f897b4dea1e5793be275e27	grouping or erased type	ruled	2026-12-20 round 3
 fixed-waits-tests	js	error	around	both	partial	1	99187b626f02bac398c7780219475ee8c52256ff467b2c983e3a9efa8b4aebfb	reference reports inside an unread range	ruled	2026-12-20 round 4
-fixed-waits-tests	js	error	around	reference	partial	1	6ba30c150b9d907de77823b6aafe289dd8cb38ee7f1a75caccd537bcd83a9cb1	reference reports inside an unread range	ruled	2026-12-20 round 3
-fixed-waits-tests	js	error	around	reference	partial	1	7468a439913ec05bca515746f655459805a42fc40adf3eeb02e5352c76d1da43	reference reports inside an unread range	ruled	2026-12-20 round 3
-fixed-waits-tests	js	error	around	reference	partial	1	e7931b05a53ad5a1aeab83a1793303f269ff2dd4de457448c6cfdedfd9ab2ac0	reference reports inside an unread range	ruled	2026-12-20 round 3
+fixed-waits-tests	js	error	around	reference	partial	1	6ba30c150b9d907de77823b6aafe289dd8cb38ee7f1a75caccd537bcd83a9cb1	finding needs an import inside an unread range	ruled	2026-12-20 round 5
+fixed-waits-tests	js	error	around	reference	partial	1	7468a439913ec05bca515746f655459805a42fc40adf3eeb02e5352c76d1da43	finding needs an import inside an unread range	ruled	2026-12-20 round 5
+fixed-waits-tests	js	error	around	reference	partial	1	e7931b05a53ad5a1aeab83a1793303f269ff2dd4de457448c6cfdedfd9ab2ac0	finding needs an import inside an unread range	ruled	2026-12-20 round 5
 fixed-waits-tests	js	error	file-wide	both	partial	1	5f0f157c08f8e893ac8567c154f3220b8c0a060705f401e281282d44e6c4f57a	different recovery boundaries	ruled	2026-12-20 round 3
 fixed-waits-tests	js	error	file-wide	reference	partial	1	3ab92dce6602a54274a7dda491e07281456a17c3e9431238c2c85afef81bc03d	finding needs an import inside an unread range	ruled	2026-12-20 round 4
 fixed-waits-tests	js	error	file-wide	reference	partial	1	e423f7ad12a22179001b069158b2ed21e74978a76463d489a3efc828ae302753	finding needs an import inside an unread range	ruled	2026-12-20 round 4
@@ -898,9 +899,9 @@ fixed-waits-tests	ts	edit	satisfies	engine	whole	1	c66a972b01fadf8dd5b61a247b996
 fixed-waits-tests	ts	edit	satisfies	engine	whole	1	dc8c335354826e72491110849754bbc2dca93d9c0a9ea4235dadcd284f73052d	grouping or erased type	ruled	2026-12-20 round 3
 fixed-waits-tests	ts	edit	satisfies	engine	whole	1	dd4f5ba09df31cae012f33450c24e7545ef497548341118bdcdecd1800d84062	grouping or erased type	ruled	2026-12-20 round 3
 fixed-waits-tests	ts	error	around	both	partial	1	ed06c8fc06eb95a290db06cd9df1d3d7520c055ad3b1c27b7c05e7bf4ca69205	reference reports inside an unread range	ruled	2026-12-20 round 4
-fixed-waits-tests	ts	error	around	reference	partial	1	16684838d02464e16d013bc66f546243c48438f71953918770320d48578e1afa	reference reports inside an unread range	ruled	2026-12-20 round 3
-fixed-waits-tests	ts	error	around	reference	partial	1	2ebe27f2b03cf5dcccfadfd5a0e47f19dfd8dbae207ef1662504ffe366d90cad	reference reports inside an unread range	ruled	2026-12-20 round 3
-fixed-waits-tests	ts	error	around	reference	partial	1	8269372a09d1fe45e5264e86b2f449657e6248bc6e3c803df95b117f275cc53b	reference reports inside an unread range	ruled	2026-12-20 round 3
+fixed-waits-tests	ts	error	around	reference	partial	1	16684838d02464e16d013bc66f546243c48438f71953918770320d48578e1afa	finding needs an import inside an unread range	ruled	2026-12-20 round 5
+fixed-waits-tests	ts	error	around	reference	partial	1	2ebe27f2b03cf5dcccfadfd5a0e47f19dfd8dbae207ef1662504ffe366d90cad	finding needs an import inside an unread range	ruled	2026-12-20 round 5
+fixed-waits-tests	ts	error	around	reference	partial	1	8269372a09d1fe45e5264e86b2f449657e6248bc6e3c803df95b117f275cc53b	finding needs an import inside an unread range	ruled	2026-12-20 round 5
 fixed-waits-tests	ts	error	around	reference	partial	1	f399e5fa3871ec018a2b24fbd0c322af227579c87bc0fc469478a07f27ba78b2	reference reports inside an unread range	ruled	2026-12-20 round 3
 fixed-waits-tests	ts	error	file-wide	both	partial	1	4bed080598dd30e632c0290f9710b1c379b91f576929e3ca1f5b8758d39d398b	different recovery boundaries	ruled	2026-12-20 round 3
 fixed-waits-tests	ts	error	file-wide	reference	partial	1	3a674f7040c3c14f0e831a83ebc255f308d5846a1fb46285b01e7d725e2d7648	finding needs an import inside an unread range	ruled	2026-12-20 round 4
@@ -1345,7 +1346,9 @@ hot-path-json-column	tsx	error	file-wide	engine	partial	1	ce4c98d91c6eaad2b1e663
 hot-path-json-column	tsx	error	file-wide	engine	partial	1	d720fae6483c8726835c0580df80d7f3e5f6f597e50bd02b5864efa471d92a74	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-json-column	tsx	error	file-wide	engine	partial	1	f03af41f13e92c75b714aa796352d68183a641275366ebf2ef0f1e55e49f5840	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-json-column	tsx	error	file-wide	engine	partial	1	f2173fcb12cbaeac1a4233f1de1e0ad077e74632dc9a8237f68817219e12decc	intact subtree in a partial file	ruled	2026-12-20 round 3
+hot-path-next-frame	cjs	path	near	reference	whole	1	5e574b015e41c2b57a14ad09ccc591e49309c22a9ebf4f190d8c924c2eba25ba	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	cjs	path	near	reference	whole	1	81fc16571583121771566f92999e6ca0dc547d33695f33eccd16b1c2079c3f09	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	cjs	path	near	reference	whole	1	c933f89bb6253a76fb594c3a621e84c4051570fb4633fbb45bf313f3bdc83f5a	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	cts	path	bad	engine	whole	1	01c4a23dd9091bb5a3f622831e3a7825555c224e107294cd342c0665927e2aa4	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	038cda43c6cdad9d9290bbfe0633aa2d32628b0acf1d895968f5a64743a3a060	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	05b82a45bbd0177096b47bf9dd04cc364025c189f5999cc56dd5d8d973840e5a	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1355,7 +1358,6 @@ hot-path-next-frame	cts	path	bad	engine	whole	1	181b2aaab1bd74f1377ee7278d2cad6d
 hot-path-next-frame	cts	path	bad	engine	whole	1	18211fa77ea11681f7f6f08c89c7b5d2f5eddd2ba3f6b40c2b038f4cab578a39	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	194a3601873440f63a3b9175b47f91aac451ab6ea1cad4e19186be53db233790	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	1c2217152eb4f61090d656b60440e96507ae599739dac78e2499f172d142d947	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
-hot-path-next-frame	cts	path	bad	engine	whole	1	26d541003f9e0da3a81387a869c2fa1a4b7a8d2dd208ee4fc497c47c522df657	additional module extension examples	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	2b478199c18be614fd93febe626d45c396e0d24e5142d736ce3c252967e1be06	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	2d3f8c31e9705f391dba28067395421fd1d31326bcbf915c2d4556adb9f2d3d0	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	3352c3edc13b7cb734727ad51199d53e551b5d23ec1c1f7746f449980a67d742	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1367,7 +1369,6 @@ hot-path-next-frame	cts	path	bad	engine	whole	1	5696a9878f90ae21cfdd911aba67b842
 hot-path-next-frame	cts	path	bad	engine	whole	1	5bc5ff32c7653d6f335f1c20b50daf34b21e768cc63ce6d5faeaa8f78e03ea35	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	5ed6366fa6c1f03b0926695971c03bebbf22c18898ec3aba78e34abb0de04f60	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	63e3233beaed97688c1cb3865d0b156cc0ec43ebdb0d63e334efca92d5d6e1ef	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
-hot-path-next-frame	cts	path	bad	engine	whole	1	65d3ec81e0859d0d3eec7d96def27e98772da1a3c2bdf480d4e2006dd8837246	additional module extension examples	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	689aa8e6c212b11655ddb972542b5a1887d5cd727b0f4e66e394c921b8f133fa	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	68eff6d58dca7784254171dcb97c183618ce6e7d454e1318accadce40940f039	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	cts	path	bad	engine	whole	1	692822c706174e71ac2ef971bce45e2d49de7a875da6b993cdc3d238e489177b	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1436,49 +1437,85 @@ hot-path-next-frame	js	edit	function	reference	whole	1	399e0fbd43817a2732e01d932
 hot-path-next-frame	js	edit	function	reference	whole	1	3e952212019a6df7f7e71b53bb9cc49681123da5e6634a05f420c1c4e14327a6	outer variable with a second write	ruled	2026-12-20 round 4
 hot-path-next-frame	js	edit	function	reference	whole	1	4c011adcb59ae9f8fbed6b5ebb1d62d6d6dba8a966759c325987b847ba8e8469	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	function	reference	whole	1	5552ae9177f8e0383d3abb3c121dbcfb84c7fabd511b849de44b42526d588815	outer variable with a second write	ruled	2026-12-20 round 4
+hot-path-next-frame	js	edit	function	reference	whole	1	7d804490de076b101b3b17abce74610f1bd815b84a1215ffb9b9f09d2f1f8eb0	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	function	reference	whole	1	7ddb421aa09719179c4f62b9e8b0e4939dc6400f9e3b87b951f5b6ad7f3e1d8f	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	function	reference	whole	1	943a2ebeb9dd936fa5328940e35ecda416b7ee1257a5c6f8b4cf43a09259ff47	outer variable with a second write	ruled	2026-12-20 round 4
+hot-path-next-frame	js	edit	function	reference	whole	1	9cb92111fe26be770c5875a5cce4eb93a6c9f7955e925b2764c0749289f03518	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	globalThis.	reference	whole	1	41917633199a27cb4a539d949f891c70b4f3f212e675c7bada5200ed9a751c71	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	globalThis.	reference	whole	1	86813b84f58230a3fefc2271addca553ec873b2e193bd66e916eedd51a7fd213	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	globalThis.	reference	whole	1	97f1990bed2461edbb1fe9c5217791473a14431e5fec9836474fcf8b5d58e2fb	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	if	engine	whole	1	2f5d63d8e91d3d28dfa84f98e2fed407650994c07b61d864a145bb71abea4efb	block-local delay	ruled	2026-12-20 round 3
-hot-path-next-frame	js	edit	if	engine	whole	1	e2ad058edd2f64fba85a1ba4772354424aa6616f5285415ecb5cbf2a9e6658c7	bound on one path only	ruled	2026-12-20 round 4
+hot-path-next-frame	js	edit	if	reference	whole	1	113987b14c5fda53b4d4f09cf1734687e9cb736e25e04b3a426ec49058990c94	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	if	reference	whole	1	2e1e1db7ed73ffe8173aa0c03ba048a39919d408d5a650a93fee0288c3f93f4d	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	if	reference	whole	1	5bdacf31f8e981c22d6535f307cbabde64f283c80be5083e54d7403fda2d30c7	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	if	reference	whole	1	6ef574ade589fc7b2741329f64f0d9275b0554fe8d6159da8ce128f134c59fe0	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	if	reference	whole	1	79f5859619bcc383e16996665350537b9ed0856e7e02c56d4bf859600eee34ac	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	if	reference	whole	1	92b1ed5a7cf8fa4a9b4e5ced176921e8dca601fb6e91b65cd985ca3fbc38080c	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	if	reference	whole	1	a6b796b59a61ff883324fa11e4d07db44f79a9c8362300f47a0ac3106d8bd1fa	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	if	reference	whole	1	a6cb311539dab3f2c013a6c90e05d3f53f17d62e03c2f13f696b48c93d5661bf	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	if	reference	whole	1	b44bac18fb41eaad8867f84d76e006f4cf8d477c6a06fe2fbf1346f3018a8ed7	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	if	reference	whole	1	c53cbdd72a7ca370a876c9e477a64df0940fbf119d04e2872f40098c0e6d249c	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	if	reference	whole	1	cf6ac9179e271321da7ab0261f290d2ce9f5cffec73539cc03e5f5f49bd2b01b	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	if	reference	whole	1	edf444151ade2e889416fc7314dbbe045c8674025c769eccbc8b4657ac98419b	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	let	engine	whole	1	edd26c3fb272eb22d478f9266d5274e333a6dfcbbd1c513a8653eb4782838376	promise timer import in backticks	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	optional call	reference	whole	1	419431b55d2dda2bedaaa5aa0b34de78fbbe37bcc277314799975cbbda5a78f4	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	optional call	reference	whole	1	4d1d64ed451da86e0acdb5c677248bd276cfd790db70704dc9647a395030bf89	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	optional call	reference	whole	1	993f46a445977205e43364a102455b4e420bc846e333f8a6b91dd3074a1eb898	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	1aa9eb27a3a781c8015d3a7a28c3db7e34c823215530ca9ef94e91e800db4f82	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	parentheses	reference	whole	1	1d0719e8cb44b39185ed4bf39a6af5b09dee6a5657169328d009d493f785fe5f	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	parentheses	reference	whole	1	31e91a544bb000da4e95d696e9f2ebf1304b2e01ad0826d708527ebf8ca9c58f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	327ca08c38ecd4500ad2a582d1120115adce2bfb1b49b243e65abd93285e2b6a	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	370b1b093473749a500d94c61a712a7b9fa1f0e245772951a81c731a3a0b93cf	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	parentheses	reference	whole	1	4976c4457b9899410c5751e95f53d28addca4dd3fa7e09e516b70677cc37fb77	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	67441b448b523926e5fbf27cf68f39734856fa21bc79de8ab0ddf32b19d6f33c	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	a70c0705b120919b2e85c75df6b14a66738ea87ab462eb079b2c87711ab912c3	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	parentheses	reference	whole	1	bd9a5060568ab306c1101cd0f44592e0cf199b7ed03bdabd4cd41c9465504e08	delay changed in a nested callback	ruled	2026-12-20 round 3
-hot-path-next-frame	js	edit	switch	engine	whole	1	4109d6e72cf14192bab1cf09574821766ec4556c066beed1d6db35c11979bca3	bound on one path only	ruled	2026-12-20 round 4
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	cd15cc30daf8ace907de358dabd6d4d5d76f591015a4706922467cc6752d66eb	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	d7ac4f804b5d8202b52ccdbbb6aee5514a84527f26e902e2667a79ea979831ff	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	parentheses	reference	whole	1	f0e32b4cb9bab791a11443cafc3373618fd99bc8188d4dbe1823fcebc98e32ef	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	switch	engine	whole	1	7ba19131a76e4ab12459fa84b5a0f846f7918429e5625c0fe2bfd871968bb166	block-local delay	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	switch	reference	whole	1	62f966f395f8a327dfda185fa5d182ebe6618a6ff1a60567cb2b522d51cba16b	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	switch	reference	whole	1	6d4830ab3c16013b053124d677fbfe0324b71c68ba36eef768087d3603bba0e2	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	switch	reference	whole	1	6d7b4815a61747c36a8fcef6284e4d0237aa964b001ed0f771ea5d4224f3e1bd	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	switch	reference	whole	1	6e961e5acee709b0984bf4afb3e41d686ccb869adc4f99745374accef647d56f	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	switch	reference	whole	1	825eab5114e267e5c607156fd9f7e5eb2157a47c3b4e55babe0a265e7a51480b	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	switch	reference	whole	1	9db07dccc12ba5cbaf461606b7c42b9cbb9381ff9d86055daaaf7d8072667174	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	switch	reference	whole	1	b5eebd91b278676ed0d8cd4356a9600c5bbcdff77113d43f25ec8d9e7ad263a6	timer delay assigned once	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	switch	reference	whole	1	bdb2d73616a8627decec2d5580fd43c4d9492eaaebcb4767a3efd2647abdd36e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	switch	reference	whole	1	ceccf4411c3ab66e78f8e163f4036c6d1d353609f0e22e3a4c96614d9598ffdd	timer delay assigned once	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	switch	reference	whole	1	f5047429b1d78bdf669e80617f9627bf3f62b018430816b1a413fb2849135702	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	switch	reference	whole	1	ff3adb4f660f8822dfcc856a7ee9e4be9102f98c2bf0501fd982009972366313	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	switch	reference	whole	1	ffc3c07e5bf4cedf9396a6a447092ba20b0bbe7c7378d5a939980b62ec35c5b1	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	try	engine	whole	1	28ceb3d1408050235779fe94482c4789a586dcc2cdbcba158e14ee5f131302d5	block-local delay	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	try	reference	whole	1	07833aee732952686ce3207fdfc2886513d53651fc74b67f32a330712c6030e7	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	try	reference	whole	1	1adf1d2b35feff316e8720f927966ef429432debf17a2e98b4b933764c9f600e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	try	reference	whole	1	280f578d7ca591b8563a9d0f55f476e8b3d5a6ea9f7f568c4407bd102bdc7d01	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	try	reference	whole	1	2c9424c798845cf284b92bce6f7bd6679e0be44833dd0cb88844bdd9d1b1cf02	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	try	reference	whole	1	3b6c1f7e90499b9b020b5019c924a115d3055163b149fbeb6168805a023cac91	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	try	reference	whole	1	44742518fb4a78d741ebbc7ac01573ee664b56122ed06fc94fe3ebeb523fdf6e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	try	reference	whole	1	7a0d6e98f74886dbc933c09eb5702b90d86ccacf4c0466102edb20383537aac9	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	try	reference	whole	1	9b59d9c3d62d1fe3e53e4c65929e73d2658ff11c273903f98a5d477e78de2a49	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	try	reference	whole	1	a725e9d674ef6efbb36f6b6430e3b71a8f6d5e42f9055e0c3b44fc98208cbf4b	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	try	reference	whole	1	d1cae3dc2b002e5d68488ecb202b56c98fd463237fa9cbfc6398bdd3fab62f98	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	edit	try	reference	whole	1	daf732c8f162c3ed1ae135185754001dd7fccf3f7907bf0181e415d91213e629	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	try	reference	whole	1	e581899fdaa3c763e7d308b3a6a6cce02b79310286aaca80ba6ad7198c4ca6a7	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	try	reference	whole	1	e5971c8ba884fbe1bd0af968ccb6eb11cd5f5efe2914e66f290e31c447f637e1	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	try	reference	whole	1	f413e277ff3676a344e3c02c8f108409578650e74536eb10b794368c11d5dbe3	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	try	reference	whole	1	ffef5d0e5cefffcab3f812d187fe7d26c2be02dab1f48bcde7d826dd88c68ca2	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	edit	window.	reference	whole	1	1c42f3dac88c1865df008c755f7ea92b1e798b57c0f280473e43b05ac03ecdea	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	edit	window.	reference	whole	1	e886a67d275fb4a191d05f42c377c698121b9ee03887580a19977e0ac4982062	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	edit	window.	reference	whole	1	f06422bfea5d8b1a74f68a43ec4684f1dfcd35c60ec2365475afa7285049cb5e	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	js	enclosing	near	reference	whole	1	7aea9cda9a82802a5f4ba4d98a9a9bf6da0ba25aeea4b447ad7007d625655c95	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	enclosing	near	reference	whole	1	e64ecd502fccad870c8a4ed0587f010d3bd3323b6128179184575fbb2075f2dd	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	enclosing	near	reference	whole	1	f9cce0e32ab75866b7a88b2d9b42d412c8bd6f16b962507868d3c5af83b7a9b5	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	error	after	reference	partial	1	7b5d495ded6fbc6ae499e73e57fe805cd8d311864954f1562863b892d2b073a5	updated timer delay	ruled	2026-12-20 round 3
+hot-path-next-frame	js	error	after	reference	partial	1	d9a0e28c1ddf9676f5b30f2e3c76110d9465368676fa24c7b82e1beaf3d666ef	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	error	after	reference	partial	1	f57d3d65d98cf9429e9c2db416ecbf4e96020ff498442479c4ba369ac51e7b1e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	error	around	both	partial	1	5fee1aab3f135c9701a2102775e6d6505d231413f5dabea192e3f75cd02482e3	reference reports inside an unread range	ruled	2026-12-20 round 4
 hot-path-next-frame	js	error	around	engine	partial	1	0c0e92d44150a87f60a4296d12f6abb6a946995c98a120a1f91b784be5eaf640	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	0cbb748af36464303c8b7b36d57fe140a97f784ffec873e1c6eb418f4dc57f1d	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	0f2fe6cbfaa11023caa2aaf4f005552d8624ce231c1a08e3eed7126186ba07d6	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	180277ba6cb8bcaaeee986f6be3c513061b6f6fa8db20451198de4f739b88c84	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	around	engine	partial	1	18b361b8f37d22e7885879e4876daa7a4c09f460ae647be826b6967b8056c0b1	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	1bcf747f7fe261c553fe4bf5c7de7911f501b82a70f54d18655b3805246a06b1	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	1c42af6cdc37a33400354dcdf22b57cbc7a7d9b97a4b203f67f235df648ef17d	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	2601a3b0a10c0f0c8848b99e1adc22c3684a4b952adcef8737e18479e64fce50	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1493,7 +1530,6 @@ hot-path-next-frame	js	error	around	engine	partial	1	4ae6712ae1380605cb6781b9a8a
 hot-path-next-frame	js	error	around	engine	partial	1	4c2a35f8d9c69002d682874ef20d5a0bff0c236da5b728b2c19ede3cb3ffc98c	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	511c0e3ac3e87d4ef746ea5c2e11dfd3fd5e1324c8e51e2f2e9c2bbe85e3453c	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	550d6d4694615049bafbe539dad45f823f833102ea657e53e14c7a9150952555	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	around	engine	partial	1	564441c49443e1c3573b23b031bfcb103fdce4550c93bb9053a61f7430252029	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	js	error	around	engine	partial	1	58da90c7cf60d629d26b56367712f0019c91961cc0e260c8d09384d62d6e5e90	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	67c0961b08e417b7ebc3f66c4b6be0768fc63a9064fd6ed950e89c80acb4ab98	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	71bd54696373d41d4cfe5d5bacf3f93058e875a3d80acc77d7b23a6011d6defe	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1501,7 +1537,6 @@ hot-path-next-frame	js	error	around	engine	partial	1	7360491385f2469a832896cfe38
 hot-path-next-frame	js	error	around	engine	partial	1	78dd1c173093fbca3a184856bf5a95219ef5add273c2ffe92ce002f10c87a9b3	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	7ea52346bcde770e18f1c5844adefbc6ca8d74d7209d6417acbd5dbd8e61dbba	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	8259df7b212083ec21a4bafa6168e97a908be3c8922494ca224e8484dd442ad5	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	around	engine	partial	1	82d1252d70a3c512b86afad687cc2d555ddcc989fc4855492aadc9c6aa2dfa9f	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	82dad15d5d9b7190fcc02d084bcf0c10a8bb5c2afe13516c11144960d7e776db	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	8a87151648be9793c44e8c38f805e4a4224201ca5f2f4e10573b07eab0644e6d	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	926c2395022ce0b71f9e12523de5e72cf555160a73b60c4ff16bb8ec2db808b3	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1512,7 +1547,6 @@ hot-path-next-frame	js	error	around	engine	partial	1	9f63a657d31029f6036d6b5140a
 hot-path-next-frame	js	error	around	engine	partial	1	a8ad667f06253fc418822b3483f933536a84f5b5ae3bc171fc0bafc0a08d1474	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	ae6db8f113ff14a38dfa95540727b1a899f5b784635d278c69f639fb882352ef	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	ae7f5d855c2ed60c1bf24dc84f79937f0a03efcc84a76ffb00d52f0ea50ba5bd	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	around	engine	partial	1	b3e9a00f6bab0dd6683171ef482c63f95e532ef8580118a46fb71f9644b3a2eb	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	js	error	around	engine	partial	1	b688ee5322cafdecf8aae29115eb9525d14fb9165bfefe0273592dfd9a1250c2	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	b72effccc51a74ac23447e83a8ded889de4262d3cf874153d3a0ef0784175312	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	bcd91a862d28e22640012cecc12dd9a4e35322d3d08d2d39e24c14e52f113e45	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1533,23 +1567,34 @@ hot-path-next-frame	js	error	around	engine	partial	1	f7ba5bda0df8eaaadf2184e64d2
 hot-path-next-frame	js	error	around	engine	partial	1	f82e1d042bffccd5b2deb6bab3cb7f0c5b1eabf2f6ec5ed2c000bf8259afab3e	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	fab2aff7466be25defa89d3888c88a4aa80b7b86bd5b65a0706f31cb256fd19f	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	around	engine	partial	1	fb2e64f03ee31569525109068a8b45ef07c27f9bcebce71c54409e465cff5e6b	intact subtree in a partial file	ruled	2026-12-20 round 3
+hot-path-next-frame	js	error	before	reference	partial	1	155dc60acc15cae0f8aa65f39e01021c6a7ff9b0a9d22de316de5eec107df850	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	error	before	reference	partial	1	1a98a3d9869fb854cffb268de4fcb8305a05562abda7456bf104b54a4036a8bb	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	error	before	reference	partial	1	24ae335a80b2036f7c3dfad11c8b941ac1e1b9a5c32eb93ebd62a25ad4d3c4ae	updated timer delay	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	file-wide	engine	partial	1	0bdea3155a75fcc91542933d4e79eb4d0cc76889b35ab44a1d1b8b6fbfbaaccb	surviving match on new damaged examples	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	file-wide	engine	partial	1	52c0ee3af1eae75ea446f4164046d8e2fa09357c6d2d9b376e08504c1270690c	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	js	error	file-wide	engine	partial	1	6687d4758aa27565837ab39dec8639bb14a256f2987f124e118a952341030259	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	file-wide	engine	partial	1	8863b79764c8ab1b7f1f34fe085f0f22617e8dfc9927bb6f300bf46ccf7d0c4f	surviving match on new damaged examples	ruled	2026-12-20 round 3
-hot-path-next-frame	js	error	file-wide	engine	partial	1	e1d113b1ae76a7a2a3f5bc85be5ac0e43441c914d946cf53b77454fc2599b911	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	js	error	file-wide	engine	partial	1	fc7cd74ff84c64d0bcd776f624841383a4d21989519e3ce9d759464345825532	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	file-wide	reference	partial	1	0ab9c264418d506d34bb87cbcee8a2dc61218b2e300a4ec4e3138280068504a7	reference reports inside an unread range	ruled	2026-12-20 round 3
 hot-path-next-frame	js	error	file-wide	reference	partial	1	7874b9bdfd987c3ce4d59d4a6bfe28461d15796df164edd431edb1b8c7c2c96d	reference reports inside an unread range	ruled	2026-12-20 round 3
+hot-path-next-frame	js	path	near	reference	whole	1	21e4e8e4b7105657e8c4da8255c0f9d0a904b36bd10456aafba721cb5f0dd323	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	path	near	reference	whole	1	ed0c3c5446dadf63300bea0a78d1e2357949d3fe6686cb5a0e00584ef9412ce1	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	path	near	reference	whole	1	fc529768f3119e93d52c1da27cdf3505e322cc87dc6110126a46e9d5e8b91c52	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	syntax	near	reference	whole	1	43b24b55da9cb6221c2d9769a394a3bc6417b34f10696a5d9fd770bf548bdcd9	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	syntax	near	reference	whole	1	7f89744b63f0df941eaa41a0312bb455e7efb6b0372b7e19a451d034fbc7dbd0	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	js	syntax	near	reference	whole	1	8315112c5afa695efb442d9a3a9031bae2a7158c8c21b1897098ce73ba94da15	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	syntax	review flow case branch	reference	whole	1	4cad3deb0d20baf4f13cb8ef926657ea73f28eccd49abd7d9aa7fa29ed4f41e6	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	syntax	review flow case destructure	reference	whole	1	2d36bb4d096ebd41f4dca8fabd25b2dfdd0a058e4da8992945d4b3b118d17ea2	a write that the reference does not follow	ruled	2026-12-20 round 4
 hot-path-next-frame	js	syntax	review flow case handler	reference	whole	1	b5e5ba967a1eb5c8cd5fa52e1d915241a1e97d8c644b1534b1568c80796db152	a handler writes another value	ruled	2026-12-20 round 4
 hot-path-next-frame	js	syntax	review flow case j04 hoisted setter	reference	whole	1	e33d8e9a1a91384b14e8903639ab51fd0c47cfdafc3e13c7f15ef5a4d7739543	a write that the reference does not follow	ruled	2026-12-20 round 4
+hot-path-next-frame	js	syntax	review flow case j07 switch default all	reference	whole	1	6b92ec38c44c3027a3fc99bb4bb83fdde7980887f0bf3fd3af80b36fed4461f8	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	js	syntax	review flow case j14 try var catch assign	reference	whole	1	b038d9a882d94f4b2dbdedffbc491863d8cac222a4855f8ef558ff1eaecdc6c9	a handler writes another value	ruled	2026-12-20 round 4
+hot-path-next-frame	js	syntax	review flow case j17 do while continue	reference	whole	1	0a8907aa3979286d4e56eb499a1f9877ebcb2f8fb2a2514ccc37903c827b0f4f	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	syntax	review flow case j41 do while plain	reference	whole	1	604ae4bfb6384c79813bf00ecbaf19f190989d845f808d8b4cc6f701693ee275	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	js	syntax	review flow case update after call	reference	whole	1	5ccb06462c766b42267250ae45da6fba9f97da4ffb96f5059851770cfc035fdb	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	jsx	path	near	reference	whole	1	366eaa6d517149548999d2f5045e3a51a65b5eae5d0a553df01194031939ec84	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	jsx	path	near	reference	whole	1	b889742a543b125a980c2cc16e31816a8f2342956e41dfecb39698bf6589fde5	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	jsx	path	near	reference	whole	1	c0e853f1c02757f975ce656e008b8bd916053fea99bb94559417d4ab3bf20b48	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	mjs	path	near	reference	whole	1	174b77c3320e14cf901cf63101f8369f26b94eacf7417512194ed39d6ca32e8f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	mjs	path	near	reference	whole	1	843ee88e57baffc2382eb1e51d91610d85e8cb768eae9afddd068d59ca670015	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	mjs	path	near	reference	whole	1	f2a123f1319302c5438e715908f3cb8ca0b4f63b249a8e6bc5759383c0db0fe6	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	mts	path	bad	engine	whole	1	01ff2569dd8519abb3c8afc0c4ab60d324418d796595c6971b40db2cedfa6146	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	07245fa862ce17332b8f47479e16a3487d409eb582c26d52c68ae5c80f019c0c	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	07f838fb441f4a64577a4e3aae1aad19d91d7b2ac9e3ae741d22b2714c435a2b	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1562,7 +1607,6 @@ hot-path-next-frame	mts	path	bad	engine	whole	1	1e8dda7c9ff37db6ccd3874a3a3aab46
 hot-path-next-frame	mts	path	bad	engine	whole	1	21eb135d616c96b76b2f0745aa3eacaae48f00fc9bcd9e167b0e5f914c49bc17	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	2cedcdeed90ae9111995e9c9226f0d734a67fe164b9836a35847985a463239a1	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	2d713147d82865a6405c5223902c137ccc7b929d07166b8e615f7730e7854108	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
-hot-path-next-frame	mts	path	bad	engine	whole	1	331a3e39fb76bd653488c603f85a1701d8160850b3120da366a3dabbea13392f	additional module extension examples	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	37703a5d087c91f7fb5752ff9b4e054c038965dd22169d25958fd525266091fe	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	37cb7415ce07c356b6c55264b6ab1104d4d746850b3c90a049435ef25de60152	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	386d97bccbdea2fea002b56786e5616bef154b4f89ce5cbfcd46bc28093b37fb	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1608,7 +1652,6 @@ hot-path-next-frame	mts	path	bad	engine	whole	1	cb365f6180c364cf01d8b360a49e6312
 hot-path-next-frame	mts	path	bad	engine	whole	1	cd5c6512d3c016d45181f53b816ca96865a82e545ff7c205a9bcc588007116ca	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	ce548d9d81b0fd6cb5bb09d3bedc9635f83525b8b7b87198c9dc1e9bee5d25bc	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	d1b1125242c331b5b37100cc6be0190f89122eaf470494e98c9524a498687ad6	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
-hot-path-next-frame	mts	path	bad	engine	whole	1	d2b7568ce29dc82adc2f3214d4353f2638f233a9717d35e6557ed0b26cef53c5	additional module extension examples	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	d57063f5542461d6ba162bb66ae046fe06fa7a9da9c1fe51ff44469dc4ce8fb5	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	d6431000beb3c0670bfc888d6ca0ce7d34ac3f834547f178798b6cf05764e178	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	d6e86e9722c303c79deb5775e57795ca215d86aa6efdaead259906e26347cd8e	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1623,56 +1666,107 @@ hot-path-next-frame	mts	path	bad	engine	whole	1	f65e7403ed98826ef59cbe52e12d2f93
 hot-path-next-frame	mts	path	bad	engine	whole	1	fb5e7f303618aa03140af65e9e445a84e9659ef3e5d1e2a6a5860df3f5805639	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	fbb813ed42fedbca783e702f011bd687d124c78a0eb71b3a186abb7f4e0fa304	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-next-frame	mts	path	bad	engine	whole	1	fe2775c218303a8fa2309c6aa3e77c5904d63fbaf557ba07b41960aea19746e6	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	cast	reference	whole	1	103d46ada950a4c4b86a544c37b4c5ecb724291b9c37c7bcfc3a80c3c7db1614	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	cast	reference	whole	1	25ca26c7143d489a8521d88c82cd4afc49a3b06555a0b8655d97c878f4d9f26e	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	cast	reference	whole	1	66c802f95f5ee4c2de75ba4dab3e7fc4064542b4bfa5a0ad8c442674044cf508	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	cast	reference	whole	1	68d445cf024f2da7f2ba19890ddb0c2afac98564d8683928ddf9fab0c9388a9a	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	cast	reference	whole	1	8da648363663b2f21916849626bdde1727e72a2d581466bf72e05b625c02681a	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	cast	reference	whole	1	9d7df99bbcf5c60e2b4885a43eefaf04b88b7b02d5c2fe2cda14a35012ca369e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	cast	reference	whole	1	d135e7c31f8d3bf58ae82a212b0e1d856ee444e9f86b842adead1167a8fb13d6	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	cast	reference	whole	1	ddcaddd190f5be4986ccb5bb85b61e049ad5a0e7e0fd3115c12b4defcaf48b51	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	cast	reference	whole	1	f607d0da89d4436dd78dc74ebae804b71b3cb3d4a25337425302cfd1ee55eb6b	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	declaration type	reference	whole	1	70f0d362a676d39ef9f98c49218dccb621d0e84e9036ff1cad2767a34bd374ca	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	declaration type	reference	whole	1	8609b8842b54b810b1336606a0d58537d79d544279b75a591e150a6c9146a590	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	declaration type	reference	whole	1	9c9ad97c3c58b23eee97ffa59b32bc62771e10da48b8bf2d399ac06b70665e80	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	function	reference	whole	1	2817ce679af6101a7d1a2b7047925580959e22265f47c14e2330cbde7bf60f3e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	function	reference	whole	1	58695298a4b109daf2276d8ebf8f4886f11272639d5daf034134f1d35c449b95	outer variable with a second write	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	edit	function	reference	whole	1	594fd9e7091dc5c59cee05520a1b9c6cce2adbcdbcee250144dccc61ec2b5784	outer variable with a second write	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	edit	function	reference	whole	1	60b9332f1560d3e7ff2f98cd82c875a169000a9cfd7f64c658a6bee76f9a549a	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	function	reference	whole	1	719051f23e7c5590d1a540400292e5309693d8c6bd0b45666ffb3d8d5dfa36bf	outer variable with a second write	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	edit	function	reference	whole	1	96cc19e8fbc9367badb5575a2e6d22f7c255b8d462d240ab88c843769578066e	outer variable with a second write	ruled	2026-12-20 round 4
+hot-path-next-frame	ts	edit	function	reference	whole	1	be8ffdd2876155ba66249bb33d023bef43b421f75160dba769fbb30d84c200e1	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	function	reference	whole	1	bfac9623ad78a7be95c3c08f138adab1b5055df1d06586100cdada4ca59b2724	outer variable with a second write	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	edit	function	reference	whole	1	e681e05d4b521b262e98e400a528355bb95165f7f2a98d8b11c591d98e9dbb4c	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	function	reference	whole	1	fa8338d7ce98e85b55e62743e5ef235b4552f4954c36bb3482d667c5e98c63d3	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	globalThis.	reference	whole	1	84c06cc8cfd34f4ca8ef518e1fd3f3f1dd25d6a71b9b0e250893677e3f171c76	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	globalThis.	reference	whole	1	ab5add3b41da855e84551b1eaedb6d0c5bd6c22f837d0e223c40eafda9571cb2	delay changed in a nested callback	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	edit	if	engine	whole	1	6e89d5ace99ad0c6985f70f38cc4e77291061f873fc83d27fe8310a3bb0331ae	bound on one path only	ruled	2026-12-20 round 4
+hot-path-next-frame	ts	edit	globalThis.	reference	whole	1	c2e0cbdc1031b875d9e7ed8bb4f1c6b8867725c4243a3d56ee1a524b63cd1c73	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	if	engine	whole	1	c6c80848cb564521d7f4e98539373d813e789cc36c46e15586b34cf5fe91782f	block-local delay	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	if	reference	whole	1	00071cecf6f1dd282f70ede6252c58e4629597e151c7c4cc35562b562fc58b65	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	if	reference	whole	1	0772461ca12fb4bb7af9d743145dc89f9dea21296c0a2b8ab7c99a20d0c8584e	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	if	reference	whole	1	15a8d9201aab4c3065c43c5ad0d5a0a9793ca6955028610114dc01676ef73d3d	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	if	reference	whole	1	4fa6eeec5468203f193e074812a7abd9d2d2d4159ae2acdd0b525aa2debdf501	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	if	reference	whole	1	531ba7306fcd79912510ae9311f817a49a26e846a7a4b41d00f757bf127e9e18	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	if	reference	whole	1	56d9dd011ba262c22f085ed3de08e2ec7e08f277c97a9523199a00b1842250f5	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	if	reference	whole	1	6416319db12ac19048b305938b157d80d296ac533733289c9444f2743ea36f02	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	if	reference	whole	1	865bea324062a378a034214fa7a84dffee3da8e057be65a13ce55d6714b7e96e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	if	reference	whole	1	8d28fc8f326a79eb3dc0311c6e2d85dd292372de7541f14079938df1ae6ba597	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	if	reference	whole	1	a5b423b2df6994db65ec30da5772cc8f2b891cc2e96bbc6209d506fbe2230b74	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	if	reference	whole	1	aed794d86c197c78659bb49c61aff150cb959b20a39e3527563d964dbab4dd7f	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	if	reference	whole	1	f8a97e7a19ca4785372f7130f836e327b0857f25be0d77bc725b22ff36063541	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	let	engine	whole	1	721052fc87804ec6c28da2016b106a966c2a14a15d50b5e1d904a1f723cf8079	promise timer import in backticks	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	optional call	reference	whole	1	897256e544770ed9839a951746e7028a84edea1603243d3935e7ddb597ad203f	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	optional call	reference	whole	1	b9bf5df8de5c25bcf0b6582bd8e3e9342d4a6f27673dfe2a4b25081271db2fac	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	optional call	reference	whole	1	f0eabd21c6ee98319da33870be616467548b1a2882058221832e87532760272f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	1397284885dfbedcb39682c086abe301c36b09795769797790aa360ede793668	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	parentheses	reference	whole	1	159097fe5608fc49f3c8c52e7393d5f914f3a4f5dd86c593f598dd2517eaa176	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	41731eada36de10a9ba3bbf277bc425eff3902c00f46aeb47ba1aa47695d3570	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	8d286627786e04cb4bafbdb0a716f78bd0a7fa4cf3fe65cfa925ee458304711d	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	93d4ccf06426d233070c2a1edcdb8ed3d210d345a018c2be504af19b02779b75	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	parentheses	reference	whole	1	9c2f451671360832b4eb7f98f333f06afcbaaf53db113bcc06317f624a751904	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	9f3164a0bf08a66e60d687d646fdddb1cb75b847d22d65deb842ec361310f886	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	parentheses	reference	whole	1	a72e6bc4fea3b4042e539e616388a7bdf8ed111de1afba1ea011e8df04810450	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	b46894b577c09d85a2e102eca94a314f5b7cfc9bbae2ea842752f6cd940501d7	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	c40b706dc7ec2bce34bf97f4463395ffebf53a288b35bff39c8974dc331c4508	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	parentheses	reference	whole	1	cba58995957affa33e92881170902716b2f21ea4b5641c5912fd995a20d94beb	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	parentheses	reference	whole	1	dbbda4b70b2cc28a31d722dbc87dda5bc25a4f0bddaa3b1781056dbf976c95ae	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	satisfies	reference	whole	1	322ce6df43bf4909810e8dde532d1440ed5bc76dd548a8a6253ba1d261583899	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	satisfies	reference	whole	1	5a329efdd3c831bdba70b9366518be1ea1ecddbff29121803a14026a75086342	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	satisfies	reference	whole	1	5bf353f4bb961e7b235b3ad136855d473c005eab026db684d76ddf5ce02af605	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	satisfies	reference	whole	1	72752f46a2c1d294f4f1e2e60e7b186c5636935b56192dee6529552d329b98b0	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	satisfies	reference	whole	1	814e8754cd6d710653c6ce51fe9c2462d06893e7c8d53a32ce1ad587f086b96b	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	satisfies	reference	whole	1	a3cf4d9228cc576cf0569384b2589a6d593982070be09bcc500db77dfcbef0b1	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	switch	engine	whole	1	3c30ec4d13babfacdef2c595a59e9fa2ec728985567a3ddca9614f5d38828bcf	block-local delay	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	edit	switch	engine	whole	1	952a0375f57407e86532933bcfc985679eac9c95930598554c366673ea5935dc	bound on one path only	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	edit	switch	reference	whole	1	11dc3404400c78a52278f7d52ce8fce22a8ade86c54d9aaa47887dcd5f06013b	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	switch	reference	whole	1	1335f8965d60114a3124282594d62ecf53d678d5d3db0a83c419f3c7006cff78	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	switch	reference	whole	1	18793b2eb0810461cd65aafa1f654f52a0372f176857fb8fa4b40b1f94194686	timer delay assigned once	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	switch	reference	whole	1	23b017fe67ee5daeb8860995a3802815169136c830a8d020c5324b6bc7a93e5d	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	switch	reference	whole	1	41b93b3813633232ef56fd8c080f3a6314ed4350977dfddcdb9794f6a3f79bef	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	switch	reference	whole	1	52961b749701dc136a8cb14891ea93d702aa515c3181bcb52707083a0ec1c1ba	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	switch	reference	whole	1	5f0ae1d227b617c5fe75dd69c638bc7054c4f4ace4b67051016ef0567e9640d3	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	switch	reference	whole	1	802367672e65ccb9c19badb1a343d37bfd7346c0089269e9428bd8ef4eba7558	timer delay assigned once	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	switch	reference	whole	1	8495f9311c679b149cabb67c61b75934dd04d1942e4c432ed6a3f16cd9d19988	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	switch	reference	whole	1	c5eabcd3a30e632460bd99d21b87fee8e63db0c1baf32166b310c9fc4bce3962	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	switch	reference	whole	1	e71ecb1895042f3f2376d6ff9d56f20388efdc90d1479983db2b95d188619012	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	switch	reference	whole	1	f0603c9848d73e53b0f71d242023b016ce885bab95a7a53b88f6873f88289ea7	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	try	engine	whole	1	1542687ff688a6c8cb6c5c8a38b8f3e328f4ba4d86cb755ff5766c3479a709ec	block-local delay	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	try	reference	whole	1	0043be30eec67a2daaa48d765f2ba4af1f969ca132aee79cb43e816558b14eb6	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	try	reference	whole	1	0d52467261bee298a2a986e930ad22ac22a46320f3b3bcedb5c3d06ad95eeca5	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	try	reference	whole	1	27392ed8977c7d6caa1d7deac92fcddbd5c875151c9972e46c4f8a9bbb58ba26	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	try	reference	whole	1	2ae6139dbcc1e9b0333f5b6a740c8d9ffb87a1de6dc872a23053907e4c3dafc7	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	try	reference	whole	1	3b2ef55be97afb1b40fff6c65521a0ffac843cc4993360b84d7f30bd19d5e131	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	try	reference	whole	1	5831ba3378c9e993291e8e988c7506d91d026bc5373fa56f2a6cc30ca10f2423	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	try	reference	whole	1	5e44696dfb203e7d58e8c7557e6bfb4ea453d28943ebd9addd158b3eb823edce	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	try	reference	whole	1	628e01ff765c60c93be5e71179287be7014740311337f194a681d061ebf61ebd	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	try	reference	whole	1	7fc079eeeaeab1f6e02aa0fcefc3d04692c651a79cefe4ca0de96769304c2736	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	try	reference	whole	1	991b9cd5e10c9a421ff1e27beec470705628a81bd5ae58ddd1e49b15b52d84d3	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	try	reference	whole	1	9b205ed365370fb432fe9f40e3af77af96a731f845fdcf85975f5dc0f17a4738	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	edit	try	reference	whole	1	a2e689d7eb0813fd51c0046cd28531f9f7a2274be9602ca2629bf4ca5d02dcec	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	try	reference	whole	1	d835d32d672f30042c5e97dd2611e9020cb4baa6bab8a1ca6f946a648e4155e6	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	try	reference	whole	1	ed0d6f5cbcea529661c0ca1db1b7dd056702e14f8c30dd57794599d8a3c60713	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	try	reference	whole	1	f52ca503416751cb00bf844e42701ec0c16bf0150d568ce8b57b07deb1858b21	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	type argument	reference	whole	1	26237f0ad8bc25afa3ed938d123e69109c823ddd526531d57dc271933c4ecf1d	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	edit	type argument	reference	whole	1	659fcb0ae4dfe9d116f755073442c0d968b1cc74b24b49660f4999873bd0d14a	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	type argument	reference	whole	1	e9ba54f252692c65cdeae931397b6b92fd1e9eb11fb128d3d9441479c0a96f77	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	window.	reference	whole	1	1ab84e5133acb71eed2ff5b4b44ad869a339c7c6f6453427d7173b82f30fb510	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	edit	window.	reference	whole	1	1b48c7c6e57d407efc4cd32c174283d46965d141af76faaac7b859baa8ec9c0f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	edit	window.	reference	whole	1	1bbd2dd0d4bef30e9bf44fa9701f3635022e6a3d3d35a1891941e03f2571049d	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	enclosing	near	reference	whole	1	019819ed707bf0b096f15cfded37a3ecbe096338fc20a43e8fd21dab52d72963	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	enclosing	near	reference	whole	1	3c508c9072ddc8eb97f2c395a5d6f8443498bc04b89d7cf7c9a04e4f430748fa	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	enclosing	near	reference	whole	1	b8be5b266f16fba617f43672da527b62f656f212fd976f57844cd56d599c4334	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	error	after	reference	partial	1	4fe84e71f14b6d27f076b1de3581d9844fdd26c315aa83fcfddf8702b542eb4a	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	error	after	reference	partial	1	5cb8687fa0875ac61c7285cc4fc3ab3898d7e4979823435de31055b7ef7b7042	updated timer delay	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	error	after	reference	partial	1	abbc21014fe9907ff2817123c5fe917de53e33ec73e9d885627e6e30507fc980	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	error	around	both	partial	1	4400508160a338575f29bb3dd7615b27c8cc43b577f6bb517b8ed6429edd4214	reference reports inside an unread range	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	error	around	engine	partial	1	0bbe6b3d49154794f5a679911790726f5f813ae23bdec4261c0ec5836104ae36	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	18f144096216529db209035a7bf856e567a4d94775629f521bcf9353af54983a	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1689,16 +1783,12 @@ hot-path-next-frame	ts	error	around	engine	partial	1	59278880620604299a3b37b1587
 hot-path-next-frame	ts	error	around	engine	partial	1	5c45eb5f725ab4701e21a2879db72e45f5f334d002c12e41ce00c674dd597bea	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	6528f109d1734ccc87dda0dca31716aa016e9b6faec590decdaf705edcb43df6	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	687566788cc436597a16b3cd57b5baf9eb439f413ef86884afacae0d799e8189	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	around	engine	partial	1	6ddddc457e19d4a3c1a06e0dce51538658acdc98fbeff9fbe50d7049bebb229b	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	72f71b3e8b55fe69fde42c876e366b70121562316301f66b80279363ed72f53a	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	77ec0570de4e8bf29759f011c8e756afa7763eb3df47bb3c012bceba5ddc1211	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	788d0f1bf8c961c2d0e1041e658c5604f8e9081c6032ed1f9673129266042ece	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	78b2ccbef31cf1b9941f0241212da47970762d71f13fa242ebedca8daf66f168	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	around	engine	partial	1	89415fd18ecfdb7406b066f907a7bde658e993eba6b6b5197fba5f014e2785b5	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	89ea8c1f2793be04c2f873a171a9454f2bb8824f5b4f0b7fccd6ada705e06717	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	around	engine	partial	1	8a1a8f5f3562bda7cd33b6368b4f8508f6db29db587065d375549752613a094a	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	error	around	engine	partial	1	8ac7df2a726545ad85b499b1d8429e614894bbd4f671d4211fe71f2606c62d9f	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	around	engine	partial	1	8ae77d59ddd35a9216ff3a782144baa932803eb9e928c76193c0e887d39920ae	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	error	around	engine	partial	1	8c6d2d0080b9a82cccf0bf74f33758e5af465178c564d6158fd23380745309b5	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	903361c7ce25954085d7edc901d945485217267c292b1e8345d8de02f7040160	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	92d137c1397f76ff6444d03d0abb2706f1d13f78018579c51612ef6c5511d406	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1722,23 +1812,35 @@ hot-path-next-frame	ts	error	around	engine	partial	1	e66772ffdaba83e2a4a67a94c8b
 hot-path-next-frame	ts	error	around	engine	partial	1	f4aead707715a6058ca349cff7bb9bb8d278b67a98129c7738a23d3131cd17af	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	fa7ce9ee4801b57207f7e7c7f51967645480dbb7c40f93456c6697b87edddf1c	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	around	engine	partial	1	fb6962a50658f1bca1f154d72757f51b6fac90c5e774317bd98b052509f11721	intact subtree in a partial file	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	error	before	reference	partial	1	077edf8bcec788dd6cd3766010ca8a2d4f5ca4879ce99932bec59764f3d17fbb	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	error	before	reference	partial	1	8f423eeac14248296cf28de9212f1cfda0a95316cacbf090c64da4f38c303a28	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	error	before	reference	partial	1	b8e26ad23acfb3b82c2e3382d02f9160afd11f8d8b38ad38f77833a1ab569b41	updated timer delay	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	file-wide	engine	partial	1	12a8e49dcd48889c44f97f7788cef7309b66ff92742f8e768c9241cdb252c10d	intact subtree in a partial file	ruled	2026-12-20 round 4
-hot-path-next-frame	ts	error	file-wide	engine	partial	1	21d597432f92d370205344b1c5773592e17a82ea916df70083cd48323c28c0bd	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	error	file-wide	engine	partial	1	2964911388fff4c026f04462a33e4844eb1d11c02fb2d3240939edea4b23f328	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	file-wide	engine	partial	1	3fade14344caeaec6d26c0dc0c0435e62b6eccdfbb3fe3cf21674c7ad6dc0e8d	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	file-wide	engine	partial	1	9ffb74e1cbbaf262aab35559ed799eb53fef1c2b380d09e22abbe7cd5b06f9bc	surviving match on new damaged examples	ruled	2026-12-20 round 3
-hot-path-next-frame	ts	error	file-wide	engine	partial	1	ba4aaefa6ba89666b5925bcdba8b53277a8d41ee2a0ca54f7e3fdf9b8f85a1e5	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	file-wide	reference	partial	1	a5957bbc7071b61ff464c16d31bb7318a75ca623b8f98f9549192a546b2398fe	syntax damage on new examples	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	error	file-wide	reference	partial	1	cf864a399824bfbaea35a7066b242423dc11631a25572765b30dd4432a9e9859	syntax damage on new examples	ruled	2026-12-20 round 3
 hot-path-next-frame	ts	path	near	reference	whole	1	1aa5b3f8292b2f524887553d6b22a26d261735cd768cb7dccd380835b98de79c	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	path	near	reference	whole	1	363c3da9f41ce6ff5cc4f9abf85ef1cf2614c1abb8ff04dd64868ca06a2d8662	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	path	near	reference	whole	1	d68a2edd9fad6a8e6552a5365b592109cf293e843135032df3cf4766c6cc5572	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	syntax	near	reference	whole	1	0443ea62bad3dee453933b8f5204b9cddcdb5ecc93f621d81396744d1c186635	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	ts	syntax	near	reference	whole	1	216bb7929a6389071411533f9dc22906eed4098f3b909ff2e83587d4a8ef809f	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	syntax	near	reference	whole	1	462e49e110aa664fddf0c19fc53d61303b63e54c1a1faaf1f21624a76353fe30	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	ts	syntax	review flow case branch	reference	whole	1	ba07c4eebc82bfdf6f6130b0a526f9578cbc4d988b649700e448f5578985ea70	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	ts	syntax	review flow case destructure	reference	whole	1	2b1fd936f68c7d4696647000d26d320b9836f1eb7d79cc3bf7825e1440dd3284	a write that the reference does not follow	ruled	2026-12-20 round 4
 hot-path-next-frame	ts	syntax	review flow case handler	reference	whole	1	1c16ba36cf9a862c8c34096900f6642521b436a1cc60e80f25e44d122ae7f1f0	a handler writes another value	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	edit	cast	reference	whole	1	07dc94564fbf3505ebcec7f4c54162a6915885863a5d1433dc0e09acd5445e4b	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	cast	reference	whole	1	12704abd343cf25eb64c61295f5e5bd5e2440b906bc8afe0be0c04def8cac69a	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	cast	reference	whole	1	2ed05218a24c152e99e2ae469dcdc158d76b5d93c922ed8ea3ce06ba2cbf2221	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	cast	reference	whole	1	3bda99d5b3e1fa00c94a5635c7ef65984ca9432fc3acbd7ee3c880dcbddf2050	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	cast	reference	whole	1	50a7ed31d199286265b79f7bfc4ad140901833db173c110d79dc3e2972091d52	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	cast	reference	whole	1	5948a11a5e2abef67a9b0182084498e9284f1465e2868d9f0dd07f64288006d8	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	cast	reference	whole	1	9b04e886763c461a47f6bf04c345c0f916389bec24586550ec8d0040f9ad1c00	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	cast	reference	whole	1	dfc201ad163735399da4e304c8cc6290ee67585b3ff5967fd9244de9cc67cb0e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	cast	reference	whole	1	e8ead0f89dd36a75f489b97d3338305fec19628f6bfb31ee656b966959157d15	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	declaration type	reference	whole	1	1fb2fcfff8816aa0405fd2fc405fe0b25e174f85182c3c96a541a50b6ddb2583	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	declaration type	reference	whole	1	29a87ccb1708d11b6690a16c8faae5af77ef781a6f3ac193211100950ac5d0ec	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	declaration type	reference	whole	1	705f7cdaec8bae718120b27b0cd97002d58733c0046ae224411de5efe4461364	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	function	reference	whole	1	1e03711d6e953ef09d11290ca76f1b2cb0dca9e8708ba1a695010498ea134fc9	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	function	reference	whole	1	2a7c762a9e599c3cc64f73c28da2f169bdce4e230b7dc01b24bcc17565048a0a	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	function	reference	whole	1	2ff33179b1c6f4c9e18004ca0f4b1400eed03b3ce17bdac676045c0ddce24c75	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	function	reference	whole	1	38ee3c6eef9754b6924a876f06ee1a034779e0f3291d9a32cd3780dd2c58506b	outer variable with a second write	ruled	2026-12-20 round 4
@@ -1747,43 +1849,85 @@ hot-path-next-frame	tsx	edit	function	reference	whole	1	64d920697f15f5d9bff855c7
 hot-path-next-frame	tsx	edit	function	reference	whole	1	9869d687dfe8d7ff2c0c2c6ae6d47fee5444081f836564a513e576ead6ad86c6	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	function	reference	whole	1	a7bcb6e52699383a2cb9598a7801717803c9fe313c88a25580ca5e13ac0005bd	outer variable with a second write	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	edit	function	reference	whole	1	b7a1943408dca0e58dfd886deea644c10e9f40e16f8ab566a8b831bd70fe7e52	outer variable with a second write	ruled	2026-12-20 round 4
+hot-path-next-frame	tsx	edit	function	reference	whole	1	e4910e683a2491870f21b993681bfa00f64691ba41ee9b60dca2f2786f2ed8e5	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	globalThis.	reference	whole	1	2e4884288b03e53490f3acca4c33b46649093c901acdbf82de9b4d994ee0caf2	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	globalThis.	reference	whole	1	8e46635745e7d45f52108167b89d0de0d72bf4c0c05e99eba2d0e55a58184f16	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	globalThis.	reference	whole	1	ef18386a8fa53b23560efb121b20c3375b42a64bca9769c2090e6f5e6391e7df	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	if	engine	whole	1	7b0ce9b5288e72432a3c40d102eabee2a0b81406812c17693ed9f04746b4ea89	block-local delay	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	edit	if	engine	whole	1	d563bca4dea8e3f4eced1b2bf3efe6d7f7ea38faae3797a5d499cc9e01cb532c	bound on one path only	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	edit	if	reference	whole	1	05d0a2ecaf8a435a8546d80edfc4367bd7bb99ab2255e0bd785254290b429ad2	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	if	reference	whole	1	0f3d0ce7fab3d0b1a55a4fa27308bc2dee1a9e20fe12585057840a259f475374	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	if	reference	whole	1	3607e81d02fdd7e3b998c608d7ec284c80cf7cd80401302a66c94b52fa97474b	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	if	reference	whole	1	3931ce59cd198378908544260330c10a8e05c00aadafe568fa7fc53acb3be9e5	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	if	reference	whole	1	9b2c9f5a55d4bddad8221fe9a2f2961e151b8b86b03fc031cc678b26cb836965	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	if	reference	whole	1	a093b1ff3ffbd25b65e0afe6c6255b3ae3464bb9c30147446fcf5f0224020e87	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	if	reference	whole	1	a42be13884e3a13656c29977c3d49fa743107330d95782ef9054b4dc2269cc1e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	if	reference	whole	1	a49e93a47f67b3a87a3fc12ee49d9559b69794c9c55986e65e8931ac1109c38d	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	if	reference	whole	1	a4fb723cb3528407570f4c2cf9a34b0259bab232ef0418fbf47fa40cf7a6c9a9	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	if	reference	whole	1	bf060f2c27003f7ffccae3cbd28bdda77b2b522a29d1445d9c72726a67c76671	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	if	reference	whole	1	d0d037dbdb66762bf8ccf70bcf2b336f3f97ff3d0615729527e7a3a61841edd5	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	if	reference	whole	1	f7a4bb2702d037e96a57fbaa79c79874536d1147121eaccc0b6d44d3a9ae07a5	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	let	engine	whole	1	62d38eace9367d2a1e9497ad1f494fa3e926d149867be541ad1fc5698c39c96e	promise timer import in backticks	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	optional call	reference	whole	1	18bb313404236af21f0ef99327c8aca35d5489e252f42bbe31b110f33706b4c7	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	optional call	reference	whole	1	3f44a31ea89df72dce0b492e0b51022295b67cec016652ecd9717bda072cfd88	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	optional call	reference	whole	1	656cf3afc1a549a225d9c66f55b4ebae699b3f510bef8ed9f577aee399c15da0	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	1bd4992006b4b57d468f712e10d0b601989693df9f21aa9b10adcc53eec3337f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	21b9d9fa4ca211d0c0a1136b17ebbc33dd020dac89aa69ddcdc08662f590dfab	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	485a302a1449dd71c3a423ca4a83a4a4a98497e5fc964b5d8da81f43ab808ea4	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	4f2c6847ca0588a6d5802f8416cf4037983d6037236ae3d8af896547b8484229	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	55de2b1c05e814779997a19f62d51beb819a63f9aadca3d2ee41d9f4b1f7a566	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	66875f608bde9eb4efe350be21506b96e7b72906dae2f0ac21f3912197f38713	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	755a481b1d4dd397b97fdc641a469f8f6d9a33364053bbd2fd4e584d687f291e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	7570b8def4ab7c2a8606be37c4617523cc5ab196f00cf36c2c3cfe9275d57048	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	8e40bd9e26babb44e687aed5d09fb7b9cd99ca8b5806c2c7b8947111cb14d98c	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	981858186b0dba416fe454db6ebe7e697f0b737226f52269fa770a0b2387d949	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	ae4dc70a17b3f185cb5841b35cb9cdab42805ac2c626a8adb1b9091424110afe	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	parentheses	reference	whole	1	ece6cd73cf84251e21b59d9eba75a26cca95c8c9bdc3d0b61a3c73ee1d100aed	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	satisfies	reference	whole	1	131d2e1f03a274642bff4e474264ea352f0060effeb8b1c47f1a4d30116002ee	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	satisfies	reference	whole	1	791ecbe51b965bb0b365b42ea9e01609924b50553e3c297a5fbf1af9ee23831e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	satisfies	reference	whole	1	82411518ad8bfd8843019979538b8167c0f38827612a7de7dcf4a5c30ec80dee	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	satisfies	reference	whole	1	a4f547916b21276841f1c570cbdf5d4e4adfcb83a3d738e847afff36926d9703	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	satisfies	reference	whole	1	cc349c7fdb90966d551479cc765aec64fb1212d64763c999d260367a04a2ac58	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	satisfies	reference	whole	1	d952cdb57c930898268c00d26b9b028e61fca88beb653fef635e686e98ecbe4d	delay changed in a nested callback	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	edit	switch	engine	whole	1	746f90eaebd8e4de10d6c12bd82682bb23111f2585a5fbdaa2f63b9d39607315	bound on one path only	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	edit	switch	engine	whole	1	7bb73c242fd32d47146b213877fa011fce1eac39904ac8b250c8bc9f4a5de4ac	block-local delay	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	switch	reference	whole	1	1ebdb07bf4501509dd92dd1cd39fe9cc46578047b0563fbe8b7b3b3a6427fd0f	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	switch	reference	whole	1	26187e4053e43277997995d61b6aaca40acd07637890559cef66a01c956845a2	timer delay assigned once	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	switch	reference	whole	1	462df7e1d5580be19aeffbca90beb54b15b2be717c8822929f31a4849a18618f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	switch	reference	whole	1	5355e67f47a54394017a7b3ad2455b2fa2c9f811d7b044fd7c9e3020c4d4bc7e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	switch	reference	whole	1	546d9801b5b25ff87820ec750ebd8e22e5348d3c5af65b994970f1e114641061	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	switch	reference	whole	1	5c518a0b1455ca89fbb6ab8b95c55ffbbcf75ba094210be481dae70cc9ced27b	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	switch	reference	whole	1	8ea23ac1d54d3078dc7e64a1218e79b4098ea510deff17d238ca5313c07bd490	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	switch	reference	whole	1	91d15f1feaa5f1988c1d6790424741e9fa4a13bb58b15df4b724a50841c4abe4	timer delay assigned once	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	switch	reference	whole	1	b5c6b7a3d538a33e0636a468dd39d3172c01c67970130c4bea1917a02c75b989	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	switch	reference	whole	1	d417ad515b5188ae4b13f8df4ca1dc547e408eb09542744072ad7f45d94284ab	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	switch	reference	whole	1	d7a8019bd2eb9dca65aaa6046aa2b6d553342902b332d62e8eb90f282368c434	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	switch	reference	whole	1	ed183394a211c0f08df7a256b0b568a29055c839352a35262054626b3266fcc3	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	try	engine	whole	1	dc6942dd931e3a09cd8b1a99c80e0ee654e4f4d92b87818cfe513d4bce75236a	block-local delay	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	try	reference	whole	1	01f6f07f63872ba0215ca37bd9048e33b5e67da73494639870cfa1fdd3cfbb28	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	try	reference	whole	1	0c0e1d29998baa95b25aab894d29539b1bea21133654c079336c3bcfe31d24ea	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	try	reference	whole	1	2a7f02cc51472387263f0507c7004d299e092f19c9dfbfe9715ed93496814f7c	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	try	reference	whole	1	2eece2089f97159a254985b994a88daebc1ef0b179bc248a7f20a8f13b8d8444	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	try	reference	whole	1	338ac8cfd4b8e9b850a1c999bff5296d0f8937ade1099e4ba9560c1eeff47d1a	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	try	reference	whole	1	3876a37ad887cc68a8d27ae20faa679eb0f2b8e29ef4bb6f9636d3c194f30b55	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	try	reference	whole	1	3ad4a4abfd503ff02a1c3287aa301d780e4440ebb21e995450e72b3ebcec5f04	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	try	reference	whole	1	7d6ff3a2faa27ef8197131e4573339419b9ab43df15cee07d8ef22af91c1a2da	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	try	reference	whole	1	896eb22a7cd2fe9588fa541e833c7fd56a4fdfcf8184a0ffd6108cb04630c28e	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	try	reference	whole	1	9ad902f3794b139fd17374f6186e089b5bc0c01b56f9bd58370fb0ab653ca388	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	try	reference	whole	1	ae4082dc78d7d7395406f483d5f2b2d402577fbb8418785b7d745b011360360f	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	try	reference	whole	1	af0832f304a8b1b82b148b1a349a62f6d4e9df98e46bf8dcb1d19b9cb085c8de	timer delay declared outside the scope of its use	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	try	reference	whole	1	bd5cf582bdf863a12e49f686bd2e8f1830516bf9fe5a90200da9b668810c688b	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	try	reference	whole	1	fcb16fbf68c701a9ad5e4f63561032782cd9ca59e8d344c00931af8d435b1846	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	try	reference	whole	1	fed64dcbde5b08bd84b33ce556f85c8a0ece6ccbf366f0986ee339b1a9fff700	delay changed in a nested callback	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	edit	type argument	reference	whole	1	265aa36b13d921623155e68d1a1e8274f27ecb9eca739da39686a00915ce64fd	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	type argument	reference	whole	1	66e1476265b0042e42e2323beb99b1f1fb375650d0defc9b7c6aaa2689fc1a04	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	type argument	reference	whole	1	6bc3070dc46df26c06c4ffd6f91515128325fcc9cfad4d00a9e3cf83fea72ea7	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	edit	window.	reference	whole	1	0319b060448939bad1e5e8eb0592953dc2ba2aa789019db29ecb29f73c5f6f58	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	edit	window.	reference	whole	1	f3ff4fd1a34b5249aecc42c197f84b53e32b2f2d0f1071e40c7f92f1c718f21f	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	edit	window.	reference	whole	1	fc5c2a8020e9b5980c8c9af3e637b82a8634d3e7c11696d656419d96e482ef3e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	enclosing	near	reference	whole	1	07acda1fc382dc8c1f4ec62d9d3377008f768c7a4212e75246c4b73a6dc9fa80	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	enclosing	near	reference	whole	1	b41b263a4d44d9adf99a47982c2cf0bc82143983af3975bf0dbe4142963728ab	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	enclosing	near	reference	whole	1	ece549f8e03996db6e59827f03aed7938f1c8d839dd265e95c3790f03efcfb75	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	error	after	reference	partial	1	816f9acf5c17e84907a21ccbc369eb6eebb8cfc632ce46f2b8a2c1634ec79ecc	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	error	after	reference	partial	1	b1dc3d5d43249fb38767adba41d634fabc92db017f7bc054f274429295060553	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	error	after	reference	partial	1	c794fc250d9253e612d2bb62c4b32e9089bda908fe3da5c93c8c51375356dcb1	updated timer delay	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	both	partial	1	b0d2f6d4b502102e205b56d394f93ce492ab9ba8b95ff1a1f1203b49f5f107c1	reference reports inside an unread range	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	error	around	engine	partial	1	0d70b63f3c9c960fb1146aca0f1601f4c1fdb6a631568a7ae998e49ac3287775	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1800,7 +1944,6 @@ hot-path-next-frame	tsx	error	around	engine	partial	1	4ae08b3f1650dd4436deb1de21
 hot-path-next-frame	tsx	error	around	engine	partial	1	5315859b36bb1da72ac72a742579e3a43b422f7f439c07637bfc8e1ec4a41eb0	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	54907cd8253d678f9c7db667b9eaa30b2c847436e15350767830fe2921c4d3e4	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	56b0f7d6496ae7f0b2d8124b761001253e45d04ca5e081cfd6f00b58f0c27f82	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	around	engine	partial	1	63147712ef9991a4a5ff96f7404bc41c868ffb78137d6e7d9df96c258574d526	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	6ace6a31efc5922f56ef37b6612b35ca481d35f932f26bed7ed6223487313fdf	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	71a4a4046e56eec1469f795a8803b983c58741c087410e3643a4116bb4f53aa0	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	71c884639bf253bccd285a0e7eaf6a4a166af92132c347f141c956bf868226e4	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1818,9 +1961,7 @@ hot-path-next-frame	tsx	error	around	engine	partial	1	a11ffd6bd9eb8eba0675621c55
 hot-path-next-frame	tsx	error	around	engine	partial	1	a3b54fa8fc0e2548a629237492c1c5f5b209ba2bd3a9f022d83caf6d77ab9db7	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	a5fc91a45f65998cb7a1dd9eda1070c466f7c8f402866002a03cc16c651a03bd	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	a639b971e3dcf63978be4037f68fd4c00641f87a5b49dc7e6f2d0f7bece90d33	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	around	engine	partial	1	a8b033279e5f9b88b732fa316dd8543a3963dcf7c3856d4a21fe72257103d78f	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	ab05ddb4adf7a2235a6fe6a04d92acb418c38d8b1f1bb57cc68ac5854b51b8f7	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	around	engine	partial	1	b0b9f8d7251ba924009b0f8f934fdc18b747cb510da574ff9fdd0c92d1869ef3	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	error	around	engine	partial	1	b13f90f9391e03bd1c1f641ec6b3fd2d6a6d2fe28cc9eea55d30b6d255d31ad6	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	b37359f9b354190240299676fcb8bab910267826c21715a47c3ca7b4747af4e2	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	c0ce4607ac640a67c943cf75b098c23eb462ecb44e54e3fa7de6e2599a1cbb62	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1832,19 +1973,20 @@ hot-path-next-frame	tsx	error	around	engine	partial	1	db27fcb27361225e93c2cc9168
 hot-path-next-frame	tsx	error	around	engine	partial	1	dde7fc782bde39f868cb4a820a9c31681e68398f77a24979d4e404bf7c6fafdb	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	e325c2555515f933994c634de6246acd677cb6bc96b92e45a4b7bd7230ac070a	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	around	engine	partial	1	f199b2bcbb9f6a346dec6bb97a5ded63c8c3c103c78710476eb0cdc857f620c8	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	around	engine	partial	1	f3ff597ef751a186dc6a0beb2872dea98712a9fc244836c5ac7554f4932d4326	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	error	around	engine	partial	1	fedd3bc17813df1bea091687304cf3cba90e6eebb723883a1988f174e189329b	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	before	reference	partial	1	02476bf9ad33b8fe1a62454bbb9419f5abeba72e78180c8d9764d81c064e6363	updated timer delay	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	file-wide	engine	partial	1	0e380368c75a806b64408097608022b0bf738294649eb96b5d88d8f1c7759f1c	intact subtree in a partial file	ruled	2026-12-20 round 4
-hot-path-next-frame	tsx	error	file-wide	engine	partial	1	2cb337b4d3bb0c284dff668f6bb8824c66410f0338385f763dfd017937ab5537	surviving match on new damaged examples	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	error	before	reference	partial	1	5cdfa1d419c206f10fbd6fc8b290e2e7acf0b7faef8c7c1cbfb98cb84729e893	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	error	before	reference	partial	1	ae8307850a6f1cbe54a167d1e0797a9eb80e450d8e4a0295e75be8dba38d910c	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	error	file-wide	engine	partial	1	4304edbe85a11166fcfa3f7ceb0cc23696ca4a3ddad6f208c0a3b383f13b78a7	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	file-wide	engine	partial	1	c7bd361edbdf1ae9d9bef8f89a928fae2777f30a7f0ff85ac912c9d0d9f09bc7	surviving match on new damaged examples	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	file-wide	engine	partial	1	e965b76f0e1814142eeff3813844955fee039469379c99ebc4230f8c3a51dcee	intact subtree in a partial file	ruled	2026-12-20 round 3
-hot-path-next-frame	tsx	error	file-wide	engine	partial	1	f1d77a55fe98c479ad5cb5e86aceee07691608899a57ba27e1f19cb5e8e7e661	intact subtree in a partial file	ruled	2026-12-20 round 4
 hot-path-next-frame	tsx	error	file-wide	reference	partial	1	70dde163082d9a1dfaaa8e359284105ec3117c2e699945fdf545fa259e99ce8b	syntax damage on new examples	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	error	file-wide	reference	partial	1	c309c6bd1926ca7ae0c8e69d2bfe52c2e2ed404b72a28eb4bdf85d65c0a0cc8f	syntax damage on new examples	ruled	2026-12-20 round 3
 hot-path-next-frame	tsx	path	near	reference	whole	1	543e97f2703adad69d3d3a8ee107dd2118cb6f8562aa6f303e0c6c63cbe3b2bb	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	path	near	reference	whole	1	6fe0e99fc63665ddc3b961ac4133a15168090dd7d222d7af85b9cb64287a9ac7	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	path	near	reference	whole	1	e37d2d0807f3c39243b4eebb23b9a76110a5d6d9792a74a1d8685be83e1d8f2e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-next-frame	tsx	syntax	near	reference	whole	1	135e35efde727c300e6ae79f69157209ff912664326dd04d3777d9d39779ae98	delay changed in a nested callback	ruled	2026-12-20 round 3
+hot-path-next-frame	tsx	syntax	near	reference	whole	1	54bad227345312640b410d4d78cf77b2121c0cbdb40640459440032f857d6ab8	name with more than one write	ruled	2026-12-20 round 5
+hot-path-next-frame	tsx	syntax	near	reference	whole	1	c39f64ce985288da96d263a52d059ddd6af45031b20ed47203faf7e21b6cf8b5	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	cts	path	bad	engine	whole	1	5b0d5d87b16a8f6e8101f91b5e050c3e741286f6bffc237008abb72867d3170d	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-regex-in-function	cts	path	bad	engine	whole	1	6ea448936da91cec066423221853756d822f3468ab5c46d4fd5d8b830ecae1e5	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
 hot-path-regex-in-function	cts	path	bad	engine	whole	1	8359e39fe72213a864a11880e8c764ff1e07a4795c8370a7f0808c6e9c66e180	TypeScript module extension (0 of 756 files, Semgrep 1.187.0 semgrep_interfaces/lang.json lines 853–856)	ruled	2026-12-20 round 3
@@ -1859,7 +2001,11 @@ hot-path-regex-in-function	dart	error	file-wide	engine	partial	1	4d22aeca8acdd90
 hot-path-regex-in-function	dart	syntax	regex ext	engine	whole	1	5077f2266e86a1efff0f51989d7a98f50b02cd21f7061cbf88a5c770658170ff	arrow regex	ruled	2026-12-20 round 3
 hot-path-regex-in-function	dart	syntax	regex getter	engine	whole	1	db2a9ea7f8d1cfbeae6f5bb9ae7028e4ea51e72dcd2a971294bc92911933ac83	arrow regex	ruled	2026-12-20 round 3
 hot-path-regex-in-function	dart	syntax	regex method	engine	whole	1	b43109ee7cc67af82fc132d831900797558467d4003db0bbfd321de5ec7b44bd	arrow regex	ruled	2026-12-20 round 3
+hot-path-regex-in-function	dart	syntax	review flow case branch	reference	whole	1	342fe19446b0bf15040311f6a3e6f23fcc882545934a5c623233f982902ae730	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	dart	syntax	review flow case d09 closure write	reference	whole	1	da641581ccd5905ffd6e7d091a1742d5b6de7998105a4793e164da5d5fbaef31	a write that the reference does not follow	ruled	2026-12-20 round 4
+hot-path-regex-in-function	dart	syntax	review flow case d14 switch expr	engine	whole	1	9db032364fbebb71d0cd093bd04111051ba0b0e9677a2f7b625cb063a4201869	literal written in the call, in a Dart switch expression arm	ruled	2026-12-20 round 5
+hot-path-regex-in-function	dart	syntax	review flow case d20 aug before	reference	whole	1	1aedd0b747dc635e5a1570aabc35b624aca0e7ccac58da16677bedd1d33fe469	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	dart	syntax	review flow case exit	reference	whole	1	c5ee38e61c0ec9801497d9b7e2c8bb6b2c7a449c6663c7e51133d11ff5e813a2	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	dart	syntax	review flow case handler	reference	whole	1	7cf3a1665e50038303dc21094953cd8cf4da0c6755fbb465e57e1fc291a8452a	a handler writes another value	ruled	2026-12-20 round 4
 hot-path-regex-in-function	js	error	around	engine	partial	1	1e0fa9587b15c6d98761930ab3d53983eb5e37aad1de3b536f981ff598337307	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-regex-in-function	js	error	around	engine	partial	1	3065885daa118e4b330494d42666a474235c089369dd96733d35f84fd4106273	intact subtree in a partial file	ruled	2026-12-20 round 3
@@ -1899,6 +2045,10 @@ hot-path-regex-in-function	py	edit	declaration type	engine	whole	1	93dc0091a552c
 hot-path-regex-in-function	py	edit	declaration type	engine	whole	1	b89f10942cd7b25f78da6e65bf55e120b5824fe8b1c8bf75ef29adbeb4bdade4	constant interpolation with a typed binding	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	declaration type	engine	whole	1	e63632dd070b23ac816da639b56d8981efbbd426691c761b0cc2308fe1adc9db	constant interpolation with a typed binding	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	declaration type	engine	whole	1	f8fa46738cfddb6ebbff44324b48a62dfdde88d8afb4a7374d9ac6d0f907094d	constant interpolation with a typed binding	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	declaration type	reference	whole	1	4794eab4c16357263bc99419cfccea5a0410d3dbdf114c3d1b73210f1bc9441f	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	declaration type	reference	whole	1	5fbca4d60a29ae0beec3f429479043d974222f579d8fe0a146b973a5037046bf	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	declaration type	reference	whole	1	7a4e9ec68f5732850fec3e87fbedef36ba4bb16266907ad97d79cce17eea21a0	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	declaration type	reference	whole	1	bdaf29ad281ec3575d5c679db23f01b75e4cfef70f4e7b4ec8bd201bb8955e05	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	function	both	whole	1	1368d4c4a32abde96e065c87e3b0967f151e7bae69b303f2c130ad95d1aca589	enclosing function name with one write, read in a nested function	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	function	engine	whole	1	0f46fe3177661b31e6871febfcb9ca5bca06930a3de02839674757ba6b184d23	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	function	engine	whole	1	1687872c39a47ecbaec0baaea3841b8e686fd98d43268f794b4554d24c88c33e	local byte string pattern	ruled	2026-12-20 round 4
@@ -1908,23 +2058,40 @@ hot-path-regex-in-function	py	edit	function	engine	whole	1	9ca74963046aca9d37ca9
 hot-path-regex-in-function	py	edit	function	engine	whole	1	a727a317b137ac2484d62b22a3fb43407bc6c3b79b65036af69e7ceee4622b78	constant interpolation with a typed binding	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	function	engine	whole	1	d931cd2bf4fd50cb6f605f372e867b00ec1b09de3f4891e2adc0724858276ec8	enclosing function name with one write, read in a nested function	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	function	engine	whole	1	fb290475b2d31e6661689a5e90f83faa096a9da4363024ba34633c5e408f3336	local byte string pattern	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	edit	function	reference	whole	1	0432ab3ff6b570e8deeaddb4cb633e12ad929bcc0a56a6e4f473ffba4b0db935	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	function	reference	whole	1	2d453308f8cb46027021e78a9ea932ce4bb7be6c11e3384ebd973b72a7ac6d5c	function-local import used outside its scope / rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	function	reference	whole	1	305c7c831d1fdd3ad2168553b34f509ca10f63da5d6a3812e414d5ed8c6976e9	function-local import used outside its scope / rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	function	reference	whole	1	6c36473d87bc44911bd51ff832a6050b231103d02f0c8a9578cc0097b2ed909e	function-local import used outside its scope / rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	function	reference	whole	1	7ec3082830d5afa353fc7dcbd075dfab4846dfb670124f93dabb77ca637445d9	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	function	reference	whole	1	882d0953d2a9ae78a95c57a3ee13cd03da332eec3ab69fe415bc2c8863b8d659	function-local import used outside its scope / rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	function	reference	whole	1	ad9b978060a1b0b16f4e92491b8ecf4e9fbd6b12cbf9e725e6f0c6e95b9ca146	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	function	reference	whole	1	bdbf3313004e77b1ad7f7182bfab4118976116458e5d1fee7c0709b985863637	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	function	reference	whole	1	c112f588f50b3f829e7810684c6f667887ba95bc8bdfa9ad664554db820cf3a4	function-local import used outside its scope / rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	function	reference	whole	1	d41f5d409b5b74dcf81b04a63b2acdc45f6c339f9f2d3a14e3b3d0b5014c6b52	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	function	reference	whole	1	e5524f32751f39d9f054da54597a97ec7f7134adff12d55e710b2b520b9bad7b	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	function	reference	whole	1	eb3d705e4164ad575951b4d9e5d368c76823641b49bee4426f4495885a2291ec	function-local import used outside its scope / rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	if	both	whole	1	6cc6e02d0ddb57ac37bce4494e2f7f3c5612f42e448f435313c7726e9e63f0c7	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	if	engine	whole	1	39e737b6d78f7bb474bf98515e118f5f6fe7f752dc8b8496dbc52af44a9257c2	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	if	engine	whole	1	6b0124e1fe98d87916d6b915e7bf9c46ca00a08e387041c5b48f1194662c84dc	local byte string pattern	ruled	2026-12-20 round 3
-hot-path-regex-in-function	py	edit	if	engine	whole	1	6cd81bdfdabe8df7dc334faa6bf069582f6bcbff9ea5858222c1e9d399ae14b1	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	if	engine	whole	1	7420b407190d4ac80ed81ab9c98ffcb56ead792c8e3ba9571da3d6176e0686f3	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	if	engine	whole	1	885469d5a9d47b623b93b604682b2f83bc952e8a6c880bb7dcc262cf3acdfa1b	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	if	engine	whole	1	ae0b5fd92399b4bf0d19a8907e3ab34a5101474b4679691315c65ea64660a2d7	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	if	engine	whole	1	f322ee195f2665e5b1b7700dd7d3766155409d8491fe17b6c5dade5fcd9ee2d5	local byte string pattern	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	if	reference	whole	1	0d07a7a0987970455ed1be012b82ac05d7e7bd4f75f6d27b7c39d465dafebb35	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	17ef41f2b772e4ceccfe026710c2fdd72284ce9420c8eda257022a90a30a427d	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	328b8c9bcda1fd8e9a88fb7b01449dfbb9d7eeca4c74aa95d446bfe3d0315f32	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	if	reference	whole	1	38a516a1b7c5b8cc0537db2c80d5f3147b9b940096a5b1db57c6a9d14b6d73dc	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	if	reference	whole	1	48bbde2e6881739ff44d5fa6130faeb984d2969b6149402211aaac98f4116337	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	if	reference	whole	1	5033202bf3049f204e1f0bb2e393002ff8c5a6c1dd625930e5893a5e5a240aca	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	548c576d6659e4f64ca6ead6971fc7542b0b92de4ff0b220de58555c2c6b354a	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	58186b9aa432f25f6a068953cc80c405edec40ce32f1e721920c0ce58cb8b3e8	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	6065ef6f85845794278ece41c0db18ca8c85b2eec8840ac413b6f919bdb92b6f	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	if	reference	whole	1	7c3da2ccc029399ab064001884e41f4e12898531c8cb82017cc19baa45c2da05	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	if	reference	whole	1	7e61b25dca7214a35eb08cd5405cf4b07b22de2f32c3fc8d99a92b1750df5ccd	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	a99241f1846dd4666ee82cb2e526879d40659ba577c3cbb5a2810a4501630fae	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	b318f92a5f27a319f018e1fe3fa07d24dadc56db8081c3679fc78b36b9cdb2b1	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	c4f30e88db5f8002855ee59742673f2c71c6fc40ed5248bbad750ec1cb9ace95	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	if	reference	whole	1	c9868d0b67da5b0aa6d7155dc3d6480de839780644f07943ffb03601338ee9ad	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	if	reference	whole	1	f3383d1977ce2168f2c55ec773bc4ff5b23a25b9af2ec0d592bc297e7092cd15	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	page.	engine	whole	1	32c572a543ce7cc243d9e71cf232a2d7f7a49c697a0000fbea4dbe49fa5563d0	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	page.	engine	whole	1	532a7f688c041c0dbd360c2ec78087debbe4c9651ef8f6daff7c25672f06f2a5	local byte string pattern	ruled	2026-12-20 round 3
@@ -1935,21 +2102,43 @@ hot-path-regex-in-function	py	edit	parentheses	engine	whole	1	bf5aaa9ae51a7a44cc
 hot-path-regex-in-function	py	edit	parentheses	engine	whole	1	c7252c06760ecc7b1db7f6af00558389d6af682109668620548136f6e1f778e3	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	parentheses	engine	whole	1	dd15ee5a59411248e6fdc690700ce6dda62e38fac39dcadeee220e5be3b3645e	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	parentheses	engine	whole	1	efa81b89c1d78faf86ff5b4899803f299d215e3d19ccea051194700492675d64	local byte string pattern	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	053117c6a126f639e17b7060f58bc9930d836c742b3f86ec8f93b8fd2a0e9116	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	0d8f7d16da3e219e8f739fe17801752023ca9b5da7f23152cc2a18c70f326e59	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	1712e9f09afe124513390050273325adda7dfbbc3554bdc979dc9ee31a6c0e65	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	4652141c9a66c72c26dcb0108b6bd988ee3ed9e59f5ff87fe8d7487a3957855a	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	4850bc6cd369fd81ce77b69583578b2e2d11d1557151943a883d53e1a2e43b0b	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	7466ead7616abdd7c49c43e5f15e4d59db7d1b7bddb86b49ead9886775650257	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	7c553cc97983236c736badbb7ff6747cbf6470556a1d6630c69741a208b18409	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	8ced3b692ad6f3d59c86e5dace4f7fbb67b0de35a619efee3e703381e7c87ac2	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	91d717b6ea14b24284fce374a43b3ab647b3aaf525a100c1de3dd9b7ea2ea66a	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	a85e0e39c5a3b604d71bc0929c7d1ca6cbc3bcf6e53c40814e08b3683d1df731	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	ac68ae4b6f49a2a3c177083e94a435a5ec627d361533d4801f824b964511b28c	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	b22bc9c772070b9d4c78227a5e6cbf75008d4c85ade0f677ce27bae878224bb4	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	ce40aae3a1187a46df71442e86d9cd72f6ca8a8292243da03e9829c81c57216c	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	e763c83abdfb38b244a478f1b359ac3916e88921d776fd1a283328aeb70a602c	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	f6815d6aa7ea6b431e55176c1814c63a56f414f6e98f2f484b6c6dc365318f3e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	fcc29387bf4e984afc5d49b91de20d87e1474aafa7795777146f6723e77a2a29	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	1	fefd847d47f5cc54d03bbb1dabc88dbb6ddfd7d5767bebe3d06455123e21556a	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	self.	engine	whole	1	79869f3c4449e6d098cf657c8c2382eaf118339db42a94d5d0c54992b7f964b1	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	self.	engine	whole	1	e07158afd2d9e3fc4f528349c4adb9d991ce92b26211c0246beaee424ad04e90	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	switch	both	whole	1	bff1bab752631b9ba5613534915946d9daa1fa7e7f71a67bd70db53a51211659	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	switch	both	whole	1	f12f5ca8383e3db3ce098dfa95642f3ef56cdd01bfad6faafa2309ed3b1f9127	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	edit	switch	engine	whole	1	20d35bec4aae091f38fa1550e2d445d00b45b62edbe6bbb9bc6abff410cf5ec1	bound on one path only	ruled	2026-12-20 round 4
-hot-path-regex-in-function	py	edit	switch	engine	whole	1	d18d70aaf303e4ae38519973a1715829c80f9b1cb325316d24e4389991502163	bound on one path only	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	0465b4ac02b628e1346714d72057f88c61ef2fe472f82e28bbde533be7e30853	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	10fe1514002e4f319eb248343d2dddb0cdd210794c51a112f1b8b4b42933441b	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	129d858749d3a80874037bda34dd5735e4955d0a4799d1f4b74de91c0ed8eaee	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	1e367ba9e9a27e49f1898a05c404493360ad580d8b80a11208e2584420341cd5	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	22c3dc81028d203febbf583bc9b3784997a3ded5c26fc118265a7b0ae3a72324	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	399bd1be27dad6807d6ad8dec2f2e7b62c12b2e98aba651f3ff620df40ef8e52	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	switch	reference	whole	1	49e9b82710051030895847616d2c3d08caed4fe3d3d60e52b6db5b03b86ce40f	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	switch	reference	whole	1	53de29eb0a968eb739be9edc7d6d4210eba4c459e75cceb847bcb54505b9d119	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	802318fce84eaedc500152f1cae97a276158f2a574d46139d6e28b242717e272	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	switch	reference	whole	1	8ef59c2b6e53c76815a98b1fbd1611d1590d9596109e6a399afc55942e7ff9a7	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	a75e4beae5eeba2652a66bb8b5ee89c39305cb71b2cf2091e0aee04b45a62491	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	a984664ec252cbc1727b720510dca56c3199115a81854e3349779b10628c0d57	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	b2414ec57c0da196a55d19e708f680abcfa7e67261c5cb2b9cab481aa72bf8f0	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	b3d1c74deca39c647d65e4e3fe293da0fb4a973da6db664dc1c530707da30c84	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	switch	reference	whole	1	daf1228fa2a6ceb474a8cfb5298cf762125d920f1a364bafb370e9d0c0f312f4	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	switch	reference	whole	1	db84af4c93d8177725ffaaa547d4695c2f48cc3b0401123314a4ab1904a8f9ef	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	try	engine	whole	1	1c5042974a5ac36945bd5d26d501ecebfdfa93e4c762b47e79ea2840037eab8f	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	try	engine	whole	1	46d0b89513ea3435c294e41438ce61905fadc80555019b03cf483338e2a78fb6	local byte string pattern	ruled	2026-12-20 round 3
@@ -1958,15 +2147,35 @@ hot-path-regex-in-function	py	edit	try	engine	whole	1	b11e6230b88e3a835ade8ec535
 hot-path-regex-in-function	py	edit	try	engine	whole	1	bde1ded4fbd043d7c39cb2e64da9602e417fbe2dee21ad0c5464aaa50982231c	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	try	engine	whole	1	e2968e129db86b2120dd0590bfd39851c58baa0e7cc7a2f985cd965a3cd1cda1	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	try	reference	whole	1	155659e97404aae2d76e7caea9177460111bc57663260891b4d5d7130044aaa7	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	try	reference	whole	1	224a4cfe73a9ea1f07f372eb85fb1be38ddd5edcaf42cd27d666bb7421afb43d	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	try	reference	whole	1	31a755dd7ab939f7044f19ccad5eeb1c02f28031b02a152d2bc4d8dcc859f16e	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	try	reference	whole	1	405d23cf5b6873cb4057a6258cc5f9862dc20509609ee3a4389a009b2688ff40	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	try	reference	whole	1	44d9f921cd12017cdae2eb92b3649f1af8892488ea62332d625b62d007452cf0	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	47d200a7d7b74588d98053acde2fc2deb6b2097885de3a2de9854772e37c5a2f	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	4c9f56eb0149628755931a4d7b50c6f617146f7b41c1f2a59b11431757053497	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	4faa9e2a25dbf863e25bf8e5b8d7a816a8efef2cac43438183ada53a9173466b	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	try	reference	whole	1	56ca44659b72e3d52ee237ce63071d6b47b019285813005ef0d3e31cc463b0f7	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	try	reference	whole	1	599d331439851ffae61540c5249b31dc329ba9caced92ffcf7750de225d74d5f	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	70e4e8daebf1b8d7ee1bdc8a8b1029653a49c7742a55ba08eca8180502a20ccf	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	7117a474f7acb97e8e0326fa71b95fab0322a2833fe9cd7ad1d4c77c403d5042	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	73db6101f134d155166bb7a75bb471622200f42ba2a1d6ee707ab9620b134a86	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	edit	try	reference	whole	1	81c827926de1a97dc225ccc7561f8c45be7039b6b3881526a24009c534c2a51b	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	edit	try	reference	whole	1	86f460e5b77510e47f452fcd332cbe7d220f8485134da0fbdc45986bb9f858e5	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	edit	try	reference	whole	1	8e8355476d826bdedead95fb5741654e29c060646aa5b85cd5cf36dfa330c82b	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	9b3b2118dfc705e4337af8b56863ea9e640d2d077e54e1b5abf0847926d1ecdb	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	a1b4ef6d6b3a0b66fbe0f2455c83556a0b23f42e8068e9f8c0874a55cb5221a6	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	af646b5271245d6a2fc5da0cf04c037c5b64dfdd5d140149d531ea5c8b02a275	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	edit	try	reference	whole	1	c514e1df42cccb7b0711fe92aca2e6dac20d22c15b028e0365fa1130c11f8db6	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	enclosing	bad	engine	whole	1	d5fe9772b6705eed5e94985a12acbb4d96e9522ac5ac20eefda4f0edfce7c891	local byte string pattern	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	enclosing	near	reference	whole	1	0334b39d594dfdff20c6755f905d554eab4182eef4285b2ad6236fc534eed5aa	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	enclosing	near	reference	whole	1	50ed96c8da1fd28421e13b34af1ca3d72f9a7bec0cff3db0caebdac117325d71	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	enclosing	near	reference	whole	1	6b57eadbd133822d612a5b4fd8ca90799f9159b2260ea2528daf5050cccda75a	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	enclosing	near	reference	whole	1	bda393bf4374d16735850c6cff23fe7a1d0c3d1928a79c8cda9e1b0462c6986e	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	enclosing	near	reference	whole	1	c0d8391c8ebe81492260f7434a16218c7363039e3791c37cab594e6ab957c118	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	error	after	reference	partial	1	29b51a8dc0951a897df61a7be25c41e7728e4e4b536832d09d33a15235b09f61	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	error	after	reference	partial	1	823f1797cf44cee9b977a7ad1f0c0df2e8fc17b7ba281d4c80607ba6fa61d9fd	rebound import	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	error	after	reference	partial	1	8b87d99cc5ff06d2d9b6e2a8e39aaae3990ca0534efcefa62f2ff81cc1618fae	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	error	after	reference	partial	1	b4f25a6dddbbf63ae668ea0896daa50ee40b7875f21c161cb0d43d2f01412083	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	error	after	reference	partial	1	b733ed268c1602cb628aecb071f3e02241203566b8e6831f5f2e4903a9fbd4ae	rebound import	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	error	around	engine	partial	1	205e83581ea73e30313a3ef15d7f79960f15a91ddd28cedd989f3d7285631b9f	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	error	around	engine	partial	1	20fdbfbd1478b5e8241564dc60c8a2b22482ebddaffe2e0a83d54f84ee89eb3c	constant interpolation with a typed binding	ruled	2026-12-20 round 3
@@ -1974,25 +2183,50 @@ hot-path-regex-in-function	py	error	around	engine	partial	1	b99b7349d3bc6053c8be
 hot-path-regex-in-function	py	error	around	engine	partial	1	c84664bd70b878829de0489025515e2dbfcd28d00dea51f5b0a625d4ddf3164e	constant interpolation with a typed binding	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	error	around	engine	partial	1	e01b5cde62333588a2819a4e3ab8a40854d7f8a819a9589ee9eeeb7573a08375	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	error	around	engine	partial	1	e39dfc8a20d65442623a6ffbc4c2815d03a62f0f4d9691390ee0fc8da7361bae	constant interpolation with a typed binding	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	error	around	reference	partial	1	05e3851d5c2218d2017630361c5442c9cfbd66a15cb9d3103e56c4ef1cf5ce34	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	error	around	reference	partial	1	3d10948ca4592427cbb7afe886dff9a8f39eeabfe72690ecade2f816134f917d	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	error	around	reference	partial	1	73dbef800af35bb9840f8acd55e094ee00e43350270e8d2284f74e104a6400cc	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	error	before	reference	partial	1	0d9c9f73d44a37a5cde69e37083ef38de511d3b5e9d60e67653ef1de2d8baba6	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	error	before	reference	partial	1	585af56a7697d894b43d831cb74fec9d25fda3841542048bbbe118b44c59650a	rebound import	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	error	before	reference	partial	1	7dd122df9e32bca186ac1554bd5ee8feb87febdebba8bf344549fbf0b70babea	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	error	before	reference	partial	1	b4a34cb9de5b1e207f7f323620e70e1e0bff6590c1abca29c01c58a9c2ecd6a8	rebound import	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	error	before	reference	partial	1	b8d7429f479dbce608ec6674dd73c0bb35ee19aae08a358c8ec02d02fd30c33d	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	error	file-wide	reference	partial	1	2724442d5d12d699ba091c12a8cc585e462ff4f1ff1d35a12ddcd4e69d8c24f6	rebound import	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	error	file-wide	reference	partial	1	6eb3de3a6b7dd0e9aeca7f2b5a49fa1f06725d6206810742ead361d621fa8966	rebound import	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	error	file-wide	reference	partial	1	9b88d988c4a6cd22bea4c62ff61a53d309842de01e1bd45a6f33bafeae549f76	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	error	file-wide	reference	partial	1	d265f590cc1c3b4c6140e3bcee8e233ef9a4e5ed7b3ce7deda8a6330f9f369bb	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	error	file-wide	reference	partial	1	e026b023c61f39c0f2821847bd45881e47f4e7201964afee7d2afa263be84983	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	path	bad	engine	whole	1	4f8ea6473160e04cd772b669d9e27fdcd7c8d750c1ba2f49d9a0967a0a7211b6	local byte string pattern	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	path	near	reference	whole	1	0643c1824e5e7c89c22a411f01a47833dbac862f43e5ee83316d5baa1ac6ca25	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	path	near	reference	whole	1	7b36dcc83890b7fd71869f6922ce7eee6c58c8d7eca0025888ed11f76b03af89	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	path	near	reference	whole	1	85b4643f51be60cc16b880243c61911031f773871c15df6b8a7742ca2ba80f00	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	path	near	reference	whole	1	8e1c41b23eb89220c09b2feecb899c7857deb311630d8c1f04f428de7f0378a8	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	path	near	reference	whole	1	ed7c706d941e2e5c1794c72dccd642305193ba109a5c805bbad5205b4f0e818e	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	span	review flow case update after multiline call	reference	whole	1	bb6438168633d77a7040099329262ca97f6c46fe95181bb1465dffde1da03277	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	bad	engine	whole	1	ed6e9297aaf56d72acfdbe31d0a97e7362f65dabfe4b669be7525128897e6c02	local byte string pattern	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	syntax	f-string	engine	whole	1	fe3d3fbdeae2ac036dd549717079d4ef125f3411406d5d4f631ad071cdf97394	constant interpolation with a typed binding	ruled	2026-12-20 round 3
 hot-path-regex-in-function	py	syntax	f-string	reference	whole	1	2842c6627b3cb14ad663d431b3c27998374a3550d5d9cacbc25a55c1adbd55a5	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	syntax	f-string	reference	whole	1	5d7df898645f7ee524af50729b7cb22f620646b7e3e5125f62bc0fa059102eac	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	syntax	f-string	reference	whole	1	6d739e9c664dc10ec93b862f33d18d7b0bffa77978efbb1a24bfbe79772f70b5	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	syntax	f-string	reference	whole	1	9085b66d2efe9bef46e9b8e6f4303183392cbda556a63260a170c036a9db2741	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	f-string	reference	whole	1	dbad7c122c3b00be380056240ff45fb305b5d927c5e63a7a24915b8667624f17	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	syntax	near	reference	whole	1	18d185522b412f23e0611018b688dc9943e0b022c5ce960240f4a5ef3f744355	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	near	reference	whole	1	92e2a04a16fbd5ad34bfe585c9f4242b5b960a2dca59a4bc825304587c4f805b	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	syntax	near	reference	whole	1	a61baefc403b8822eb07ff122844ae866156bac4e81a2d52400f3794c21b2a55	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	near	reference	whole	1	f01431c7b9888733b7a0b2ece28ec849488f857dbce02ad6ee76aed710bb41f4	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	py	syntax	near	reference	whole	1	ffadaec87d6e6c480cfadf1060a11d9cbaeb7cbd8fe2ee6a284106fe0d5e01b7	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	review flow case c11 nonlocal	reference	whole	1	050bfac84c0e661e173a3e4d07f3a22dc99a1a41642a1cbadea68fe6bc8980ea	a write that the reference does not follow	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	syntax	review flow case c15 import as	reference	whole	1	bea5241391fb69e0b26fae779511953ab708526f60d752e3af8f1a08973b8c15	a write that the reference does not follow	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	syntax	review flow case c29 try finally	reference	whole	1	cb414cc24373d1593540e7ac9a03ac1187c642b9d03edaa363a172df02d6c8a9	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	syntax	review flow case c30 if else literal both	reference	whole	1	5b85bc5ef7b1f313c673f346ef107e94838e91df498e0278029cd28b7bf283f5	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	review flow case c31 if only literal with global	engine	whole	1	9dfbb5ff5e5d373488fdd521c3169c17edf1b39031b1a029efe6bce136e3bd44	bound on one path only	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	syntax	review flow case class	reference	whole	1	f302235ab7c4237b004020963d5b4067fae87217141972abad6af2c4a0b4f5da	a write that the reference does not follow	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	syntax	review flow case def	reference	whole	1	8ff656db553dd53a1797e39b8a7a171e8663ccd9c5a2ad809e47067435071011	a write that the reference does not follow	ruled	2026-12-20 round 4
 hot-path-regex-in-function	py	syntax	review flow case delete	reference	whole	1	440c68999351a6eb878066d62780d85548dad0061129b6460f367d25227afdbd	a write that the reference does not follow	ruled	2026-12-20 round 4
+hot-path-regex-in-function	py	syntax	review flow case p04 finally return ok	reference	whole	1	d7be26de5dd5f06eee66bb3aa3ba53a681491666df00b36c84c3c70c31a4d67f	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	syntax	review flow case p16 aug str	reference	whole	1	3e0e5aa728848d69e916c27e5bbc4ca7c275aad48a1713bf3b2facfc8f0f93d4	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	syntax	review flow case p20 loop break else	reference	whole	1	672fb06f93985087434fadac5176b7a88dbc3d01a2c654f246a9ea4ce2123ff3	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	py	syntax	review flow case p30 aug before concat	reference	whole	1	6c44bcbb80e19fd3f15b15392268a05347e92dc71449eee8619df38ff179c409	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	py	syntax	review flow case rebound	reference	whole	1	a07b73b2f85cc5b1d7a7e819d8c2054f85c0cf4f882a2feafac64f4151e0578a	rebound import	ruled	2026-12-20 round 4
 hot-path-regex-in-function	pyi	binding	assignment	reference	whole	1	0d509c0938bf5ee75c37048bdae6e460abbb6c347abd9e753e2b0df745af28fa	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	pyi	binding	assignment	reference	whole	1	e40a0f455ca3c66b6905ed7f62d289701a95d1afdc7b7354e28e969207c2cb92	rebound import	ruled	2026-12-20 round 3
@@ -2001,7 +2235,10 @@ hot-path-regex-in-function	pyi	binding	def	reference	whole	1	a6f6c1dc688c892ab35
 hot-path-regex-in-function	pyi	binding	star	engine	whole	1	72747dd025292914d4d71765b748fc4034c914b7ce04931601b644738cbcdd4f	wildcard import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	pyi	binding	star	engine	whole	1	b49ac4994db8515e9510fbe362cdc808494bd2a2f9b263846f6069e2d27c1c0c	wildcard import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	pyi	path	bad	engine	whole	1	542fb1a3b5b428ecda65cdabf73f93c8b1319a9956d7ec0806a6abcc47ce8b19	local byte string pattern	ruled	2026-12-20 round 3
+hot-path-regex-in-function	pyi	path	near	reference	whole	1	05daabc08b761bf2754cd6cf7e5fcf537d59794a2d5ecdfe8cfe0d9a0df20130	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	pyi	path	near	reference	whole	1	159d8d9fe2b2065c250775fd3450a505a13e96faa4975bb39072c604a71bc5fb	rebound import	ruled	2026-12-20 round 3
+hot-path-regex-in-function	pyi	path	near	reference	whole	1	52ccf8adfc6f220424d18d9d3f10757eded8f069eb25ce065a7b320daa3df9b4	name with more than one write	ruled	2026-12-20 round 5
+hot-path-regex-in-function	pyi	path	near	reference	whole	1	7233c1dfc3b822d1c9be69aa00a3b8aace0dacdcaa5ac352742dd21b911dfa91	name with more than one write	ruled	2026-12-20 round 5
 hot-path-regex-in-function	pyi	path	near	reference	whole	1	da8d86a9fc3eeac53290ca0f8531b31221e9e2cf87fc8d69df6d2d455d5cbada	rebound import	ruled	2026-12-20 round 3
 hot-path-regex-in-function	rs	enclosing	near	reference	whole	1	2266883b2168a03c78b5e83799bcfeb8c4a684134c869af3960f3771217b017e	nested test module	ruled	2026-12-20 round 3
 hot-path-regex-in-function	rs	syntax	format	engine	whole	1	0447e8aa2a52597e43893367797934ccded2a57dd90b33106e6aac7db71e27bf	local lock in match arm	ruled	2026-12-20 round 3
@@ -6471,10 +6708,11 @@ pbt-guards	dart	error	file-wide	reference	partial	1	d659f30a0a7585dc6d23a2b3e11f
 pbt-guards	js	edit	optional call	engine	whole	1	39e7ff94ff588a45eb51919fdd2f6010e9fc3c947d11a785c0baa9ed2b62f7b6	optional assertion through a renamed import	ruled	2026-12-20 round 3
 pbt-guards	js	edit	parentheses	engine	whole	1	9f345cfd77723d502793dcd3c148c5268a71ed8fc3fb7be7fb19ed3ca2dc8339	grouping or erased type	ruled	2026-12-20 round 3
 pbt-guards	js	edit	parentheses	engine	whole	1	ceb903662e5e39efd3a6c603f5a79691dc21fb79b419e8c7129d24f1a0c4a98f	grouping or erased type	ruled	2026-12-20 round 3
+pbt-guards	js	edit	switch	reference	whole	1	d253fc5023ab257bb1ef70c45123c17dd2e8952dc2f7fac13401d7bc07ef2c1c	rebound import	ruled	2026-12-20 round 5
 pbt-guards	js	error	around	both	partial	1	d465565e2cb79cd6c988f8af8709a333a1cb99bd23cf255e47f83f8db85ebb51	reference reports inside an unread range	ruled	2026-12-20 round 4
 pbt-guards	js	error	around	reference	partial	1	6d0a2993de5f8ea98bb910af80c688eeef90adb3428d149d91b079003f6f8aa2	reference reports inside an unread range	ruled	2026-12-20 round 3
-pbt-guards	js	error	around	reference	partial	1	c73d33ef33d2679506bba293a2f4b12fc99f923e78db4ccb799d4475c5e3761d	reference reports inside an unread range	ruled	2026-12-20 round 3
-pbt-guards	js	error	file-wide	reference	partial	1	7e143b00f1f07992839e1009472f514cf70da685cb5920a405281bccd36bc4cb	reference reports inside an unread range	ruled	2026-12-20 round 3
+pbt-guards	js	error	around	reference	partial	1	c73d33ef33d2679506bba293a2f4b12fc99f923e78db4ccb799d4475c5e3761d	finding needs an import inside an unread range	ruled	2026-12-20 round 5
+pbt-guards	js	error	file-wide	reference	partial	1	7e143b00f1f07992839e1009472f514cf70da685cb5920a405281bccd36bc4cb	finding needs a name inside an unread range	ruled	2026-12-20 round 5
 pbt-guards	js	error	file-wide	reference	partial	1	dd7693c1e67d31a1bdd7df20cf87dfc6a4bc1476e9874798f80682e1ee22bfab	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	js	error	file-wide	reference	partial	1	ef8f48f95433e9532452d7ef5dd76c44b67b1311cb22aceb66c52cf80a6b927f	finding needs an import inside an unread range	ruled	2026-12-20 round 4
 pbt-guards	js	error	file-wide	reference	partial	1	fa8354bad80a1b737607e9eaff7dd6fb17d0211288cc9f6b3da6b87088fa2af4	reference reports inside an unread range	ruled	2026-12-20 round 3
@@ -6541,28 +6779,30 @@ pbt-guards	sh	error	file-wide	reference	partial	1	9534d2be69624dd772431ed6ceab23
 pbt-guards	ts	edit	optional call	engine	whole	1	c42d4502b157610af73591ae964812797d4fc68e94311cc212a709b7bea9416c	optional assertion through a renamed import	ruled	2026-12-20 round 3
 pbt-guards	ts	edit	parentheses	engine	whole	1	0218340053ee13c9540a1857eb2ae5918dbfb5f2eff10c5693e9c2da0ba8e6bc	grouping or erased type	ruled	2026-12-20 round 3
 pbt-guards	ts	edit	parentheses	engine	whole	1	fc9da06c02e74fc44a600690fc14b75b05a1ea695b5c114ff49c606d9ae2040c	grouping or erased type	ruled	2026-12-20 round 3
+pbt-guards	ts	edit	switch	reference	whole	1	920155b437e2ffcff1ee2c4bfa83460e9d016c3bf1fc923da28edc8284178ddd	rebound import	ruled	2026-12-20 round 5
 pbt-guards	ts	edit	type argument	engine	whole	1	9c7f00ca73517c09078879bcaaeae5d81af7d1c1a5487b25ab6e415b666c1e53	grouping or erased type	ruled	2026-12-20 round 3
 pbt-guards	ts	error	around	both	partial	1	0bb825f8ffee549c9d8f185f97f33662e414aa0fac470252b3d3758c9d8b664c	reference reports inside an unread range	ruled	2026-12-20 round 4
-pbt-guards	ts	error	around	reference	partial	1	6a309b4461b0ca1696b0fa6296f857c0f527202fd57a96fadcc34e6e72d0216e	reference reports inside an unread range	ruled	2026-12-20 round 3
+pbt-guards	ts	error	around	reference	partial	1	6a309b4461b0ca1696b0fa6296f857c0f527202fd57a96fadcc34e6e72d0216e	finding needs an import inside an unread range	ruled	2026-12-20 round 5
 pbt-guards	ts	error	around	reference	partial	1	b45ca0730a4e3a79fc8db83d822cb3f9637e7718de9b9d8879cc894998835cca	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	ts	error	around	reference	partial	1	bf3e35a6dbb5b6876724dbd3056f000c6f91c7e425ae19320430d9eaa5f39122	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	ts	error	file-wide	reference	partial	1	2331b453c79f15771bfeb27a9e26f01a7c90d89092b0c85903feb06a7318ccc5	finding needs an import inside an unread range	ruled	2026-12-20 round 4
-pbt-guards	ts	error	file-wide	reference	partial	1	24d99d78aa2f0437b94e63003e161e2256c0e79bc63620d14358ce6c8e584dd8	reference reports inside an unread range	ruled	2026-12-20 round 3
+pbt-guards	ts	error	file-wide	reference	partial	1	24d99d78aa2f0437b94e63003e161e2256c0e79bc63620d14358ce6c8e584dd8	finding needs a name inside an unread range	ruled	2026-12-20 round 5
 pbt-guards	ts	error	file-wide	reference	partial	1	9335f862339c94be32f732e7b863535e5377b41196ae27fa94615d5dc1792e57	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	ts	error	file-wide	reference	partial	1	c63a455ce7677ff82de34d1f1dd553ddcaedc6d97ddd220e6d6d9d23b4c50e67	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	ts	error	file-wide	reference	partial	1	cf875193dc1f63becf7e81733250b14c3a22a2d9c65e10d8def0213887d44c77	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	tsx	edit	optional call	engine	whole	1	d3c21c4cd82419ab9767f78e5ebdb88b9a6863903ab72f1cfaa06800decb7dad	optional assertion through a renamed import	ruled	2026-12-20 round 3
 pbt-guards	tsx	edit	parentheses	engine	whole	1	2901471c5038d5020d93376ff1ec4bdae77455a18f362d930c6fcc20a55989e2	grouping or erased type	ruled	2026-12-20 round 3
 pbt-guards	tsx	edit	parentheses	engine	whole	1	b80186ea689335750955ff26cf3990054c1e093376904d198080212b2cbc4f17	grouping or erased type	ruled	2026-12-20 round 3
+pbt-guards	tsx	edit	switch	reference	whole	1	974bd1bef14b866d2040771b02eb9dfb8f85426fb45012d8421a865ffb6751e7	rebound import	ruled	2026-12-20 round 5
 pbt-guards	tsx	edit	type argument	engine	whole	1	70eace32eebc4a8603a13091552497aa7a26a86144d0826f8410735285b30ba2	grouping or erased type	ruled	2026-12-20 round 3
 pbt-guards	tsx	error	around	both	partial	1	539d8951d6eda12d7489480a28a31afe5983ac0cce434504517ea15fc4310bfe	reference reports inside an unread range	ruled	2026-12-20 round 4
 pbt-guards	tsx	error	around	reference	partial	1	4c4f12e49dcc53027beaf61449de958631f55f43c119e7f9ab1865aa7617474f	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	tsx	error	around	reference	partial	1	612ccc2b14e59ac6a333a014741d850b1f7fb0a5416529953ecacccfa811a86b	reference reports inside an unread range	ruled	2026-12-20 round 3
-pbt-guards	tsx	error	around	reference	partial	1	f221ff12d08512ca46ee0dd975d20dc5a2edc14550b5c25a8c16ad96da6f1a0b	reference reports inside an unread range	ruled	2026-12-20 round 3
+pbt-guards	tsx	error	around	reference	partial	1	f221ff12d08512ca46ee0dd975d20dc5a2edc14550b5c25a8c16ad96da6f1a0b	finding needs an import inside an unread range	ruled	2026-12-20 round 5
 pbt-guards	tsx	error	file-wide	reference	partial	1	41f43116a324f811e07ab28e363f64565ef0893d724656576ffe7c63f76e1b18	finding needs an import inside an unread range	ruled	2026-12-20 round 4
 pbt-guards	tsx	error	file-wide	reference	partial	1	68de058714e108c99c2e6798e8ddcca59cae5f20629d61cb9b18c177a47ef2a2	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	tsx	error	file-wide	reference	partial	1	a7a8a28e6a88414364e72809e5025afe0b20924e14bdada26fd1d5d15cbe9bcf	reference reports inside an unread range	ruled	2026-12-20 round 3
-pbt-guards	tsx	error	file-wide	reference	partial	1	fa170c4bdd9a0e4eeab9bd53d1aef7ca06cb1a4ceebc1b6efbf84c3b5bd5c83d	reference reports inside an unread range	ruled	2026-12-20 round 3
+pbt-guards	tsx	error	file-wide	reference	partial	1	fa170c4bdd9a0e4eeab9bd53d1aef7ca06cb1a4ceebc1b6efbf84c3b5bd5c83d	finding needs a name inside an unread range	ruled	2026-12-20 round 5
 pbt-guards	tsx	error	file-wide	reference	partial	1	fb78d271daac2cb932461e99c0b882ae7ef267190ad65ab90f1bba93facc1c6d	reference reports inside an unread range	ruled	2026-12-20 round 3
 pbt-guards	yaml	error	after	reference	partial	1	14beb7cc6e52fc1436257596a259c65407849fd77b647b9f967d3b56d7a01fd3	reference reports inside an unread range	ruled	2026-12-20 round 4
 pbt-guards	yaml	error	after	reference	partial	1	1eb2da2cd6129c3a9330c333a277e82ae0dd7a5dde324215cc6c01810e91bb93	reference reports inside an unread range	ruled	2026-12-20 round 4
@@ -6659,7 +6899,6 @@ positional-selectors	mjs	path	bad	engine	whole	1	15aa063515be6d5539d0b6ac6a030c8
 positional-selectors	mts	path	bad	engine	whole	1	2aa6375d1898207518e1a7cdfd1b9742dc2fac2fed8c70daa540cce6e0269de7	locator index	ruled	2026-12-20 round 3
 positional-selectors	py	error	around	both	partial	1	a680282d5944682f22b3a200b9d0af816c1993734a8d5d4746e231dc9330c682	different recovery boundaries	ruled	2026-12-20 round 3
 positional-selectors	py	error	around	both	partial	1	c0eff90596a46c1967d6eceb054d7b11700b5ee63e809b3db83b1d745344dd54	different recovery boundaries	ruled	2026-12-20 round 3
-positional-selectors	py	error	around	reference	partial	1	54951fb166abd08fd9e6035ca40b10a4b444d710accd94c6dc6210f988e4bf6c	reference reports inside an unread range	ruled	2026-12-20 round 4
 positional-selectors	py	error	before	both	partial	1	24c5c48c1eba6ad7426b282d0277d099ba83e8d9767d01b7c51d354f60f3cf14	reference reports inside an unread range	ruled	2026-12-20 round 4
 positional-selectors	py	error	before	both	partial	1	ef7c1d8b8c1d5f98949ebf9d9cf44d271813584f54c75be70a8ab5c35c092bf9	reference reports inside an unread range	ruled	2026-12-20 round 4
 positional-selectors	py	error	before	reference	partial	1	41c6416e7f9ac98393ce994eb8dfbad1251b3aed3eac2505a080ddbb330012c8	reference reports inside an unread range	ruled	2026-12-20 round 4
@@ -7511,9 +7750,13 @@ ui-drag-source	js	syntax	near	reference	whole	1	60aebadcd7ffd18f8f39e72647ecbfdc
 ui-drag-source	js	syntax	near	reference	whole	1	bd3d42f310807f34d21fd8ea2ecb3027716ad5327f9c458b7e21a3d6fcfc1628	event name in prose	ruled	2026-12-20 round 3
 ui-drag-source	js	syntax	review flow case arrow	reference	whole	1	855caf635bba0273c77ef0fcded2e2343aeef972021436dc75c7a5c67a4b726c	event name hidden by a parameter	ruled	2026-12-20 round 4
 ui-drag-source	js	syntax	review flow case augmented	reference	whole	1	d3d20419cead10ffcad307d55a29e4e008ce8a7f5dc47481cf7932bba429ac21	a write that the reference does not follow	ruled	2026-12-20 round 4
+ui-drag-source	js	syntax	review flow case branch	reference	whole	1	e4b1fe7b06c836f5df246143bef0b82a7d58f387ee48457f1c12bc5546f9d840	name with more than one write	ruled	2026-12-20 round 5
 ui-drag-source	js	syntax	review flow case catch	reference	whole	1	f5d5eb93ff4f8d31eddaca24a308d79963179bf494bcd97d781edf1d4300fcc3	event name hidden by a parameter	ruled	2026-12-20 round 4
 ui-drag-source	js	syntax	review flow case destructure	reference	whole	1	fb0e25bdd05398cc86a5058e9f009e09c6c118a41259f866a06c7a14f434f494	a write that the reference does not follow	ruled	2026-12-20 round 4
+ui-drag-source	js	syntax	review flow case handler	reference	whole	1	cefe0b8fbc18d808d98a6e5e2385ed83166dcdf49ad9a96c8f4ae9d9a9b7089f	name with more than one write	ruled	2026-12-20 round 5
+ui-drag-source	js	syntax	review flow case loop	reference	whole	1	867e453f2b602171bacb8c29cf3627c6951eb90cec3a74bda2e7e4715e5b8360	name with more than one write	ruled	2026-12-20 round 5
 ui-drag-source	js	syntax	review flow case loop target	reference	whole	1	6bdef14ea3f7d139cd9409134dd5839f04610bf07438419849d9435fa6849fac	a write that the reference does not follow	ruled	2026-12-20 round 4
+ui-drag-source	js	syntax	review flow case nested	reference	whole	1	c7fa79740b654b2ae10a9fd1c060266c110bda57130e47bf3e63de339ef1b99a	name with more than one write	ruled	2026-12-20 round 5
 ui-drag-source	js	syntax	review flow case shadow	reference	whole	1	06e59b06a553bd1b899ea94fa8f1d4356239bed7e4f574416a1a5fc5b0f7026a	event name hidden by a parameter	ruled	2026-12-20 round 4
 ui-drag-source	js	syntax	review flow case update	reference	whole	1	4c98ed234f9ed2906875a4fafa129900d0a3fd6c886fa3a5ed1d2d3d6f7a209e	a write that the reference does not follow	ruled	2026-12-20 round 4
 ui-drag-source	jsx	edit	block arrow	engine	whole	1	b5a5581f88496b728b7b27adfca2220b7039e7e107a3fa9e80b59e78be8f3756	registration beside removal	ruled	2026-12-20 round 3
@@ -8192,9 +8435,13 @@ ui-drag-source	ts	path	near	reference	whole	1	e7164097a89e8dfffd28364914bb68d98d
 ui-drag-source	ts	syntax	bad	engine	whole	1	c4f80c3baf84e8a14e187858261ebf3660374cdb86580a865363554a584e8af3	registration beside removal	ruled	2026-12-20 round 3
 ui-drag-source	ts	syntax	review flow case arrow	reference	whole	1	49139efa593dd84a0c40c8b15c41123325d5be835f81ce3dd2aff1d9bbb0e124	event name hidden by a parameter	ruled	2026-12-20 round 4
 ui-drag-source	ts	syntax	review flow case augmented	reference	whole	1	537f7e94b3d1147fa34d8afa8edd8349bba9af4c7661ef6e278db61f93e62fff	a write that the reference does not follow	ruled	2026-12-20 round 4
+ui-drag-source	ts	syntax	review flow case branch	reference	whole	1	4ab2259e4e40aeb09c0a9162039baa3d5510b7236533a78e4e6810a13c9b2a84	name with more than one write	ruled	2026-12-20 round 5
 ui-drag-source	ts	syntax	review flow case catch	reference	whole	1	dc26b35768d3f4bf49c74ec0a333f2863f43276219b5bd2d33542dd06fc98e38	event name hidden by a parameter	ruled	2026-12-20 round 4
 ui-drag-source	ts	syntax	review flow case destructure	reference	whole	1	715acec566a3674550709d157a58ebed5ae1e175b0ba4f8318a7ac3848299b2b	a write that the reference does not follow	ruled	2026-12-20 round 4
+ui-drag-source	ts	syntax	review flow case handler	reference	whole	1	7d4d87c783d0af5b2d6b513f59a79e8ce429ab0b73033cfad56a04b75af98480	name with more than one write	ruled	2026-12-20 round 5
+ui-drag-source	ts	syntax	review flow case loop	reference	whole	1	9d89d623e482335c0acd990813d8ae04287a9566c9fff07602a092454f727bbf	name with more than one write	ruled	2026-12-20 round 5
 ui-drag-source	ts	syntax	review flow case loop target	reference	whole	1	d22a09e313d48c82e0644d8af143926901a0a257dab6bcbc3827a1ba5ec2df6e	a write that the reference does not follow	ruled	2026-12-20 round 4
+ui-drag-source	ts	syntax	review flow case nested	reference	whole	1	2eee1c2926e07ba6dc1095fdf9d0295ce93a698614a927fa240d91c9841ea277	name with more than one write	ruled	2026-12-20 round 5
 ui-drag-source	ts	syntax	review flow case shadow	reference	whole	1	b940f3d3c952e9e1cc351c7dd93910040ae189b22233e06cd41d9c6d0c91cdb6	event name hidden by a parameter	ruled	2026-12-20 round 4
 ui-drag-source	ts	syntax	review flow case update	reference	whole	1	f7082ab80dc5c00ca318203b05ce82f7a1e40671fec02170fdb3580d812123ef	a write that the reference does not follow	ruled	2026-12-20 round 4
 ui-drag-source	tsx	edit	block arrow	engine	whole	1	43a9cce4431814e63204971b1e5cd102ed7ed4ab03c9bfef50f6bc088997e197	registration beside removal	ruled	2026-12-20 round 3
@@ -9449,38 +9696,14 @@ ui-typed-values	dart	syntax	near	reference	whole	1	5893de94345032e36d14282235dd4
 ui-typed-values	dart	syntax	string	reference	whole	1	5d019f6bb66e81c348281a041e6284467183b2f51ba09ec3e208b6eae6999799	core library cannot re-export a palette	ruled	2026-12-20 round 3
 ui-typed-values	dart	syntax	typed	engine	whole	1	e0f37b6018738643884fab2083d66ae15820b788e81eb4afdbf5256b9f1319df	modified transparent colour	ruled	2026-12-20 round 3
 ui-typed-values	dart	syntax	typed	reference	whole	1	3f2954f7d50a35a26856db6707f2be782a29c6ade1bc106f8e8840f32d8b246f	core library cannot re-export a palette	ruled	2026-12-20 round 3
-ui-typed-values	js	error	file-wide	reference	partial	1	50f42bb6c5ebaaf86f55ca874c60d7dc497d67ff73a34cc4c463d39ca78ac38b	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	js	error	file-wide	reference	partial	1	82bb39df186b11bd503b649127e0adcb0dc60b3dde7fba723a760fb1a35a29b1	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	js	error	file-wide	reference	partial	1	880529760689d3e8dec95e2e7abf60719ede3c11b3c029ecc450c59d2edf6f97	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	js	error	file-wide	reference	partial	1	8c1e97e11ef42de5ab49d1b63d1540e509b8bf6d7a4ea8d998a6a9d94509e7e3	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	js	error	file-wide	reference	partial	1	a85d54cf028d95ced92692aa0b5b61d29ba7436646bcc53dc073caf0c2ecd91e	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	js	error	file-wide	reference	partial	1	cc62bd1e9198efba4fb4ab08632d340c8aa191038c83ab7b0cbf173efd27ac92	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	js	error	file-wide	reference	partial	1	e203819f8ce13702f29b45c0afce3e44aa080b0f2b9a87ace4a0f7c0e0b9bf25	reference reports inside an unread range	ruled	2026-12-20 round 4
+ui-typed-values	js	error	file-wide	both	partial	1	a7e721623d28b64fa93730e5eee8a897153541faea45413914560629dc78ce7f	reference reports inside an unread range	ruled	2026-12-20 round 5
 ui-typed-values	ts	error	JSX in plain TypeScript	reference	partial	1	6b34d367cee1749f588f558036f5bc5cc572f0c52f2a61503e6d1ce2a86f6f46	reference reports inside an unread range	ruled	2026-12-20 round 4
 ui-typed-values	ts	error	JSX in plain TypeScript	reference	partial	1	df0ac14187755c7577f53024565238e7560c45d5d783e8e6e62f77d3fdb7611c	reference reports inside an unread range	ruled	2026-12-20 round 4
 ui-typed-values	ts	error	around	both	partial	1	1697b86e5ce485413a6b877be17adc64fafa99aef7c29c3e692397de2510f84e	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	around	reference	partial	1	c23678d97a9029ba747451092783130cfeefb57417f9fba9614093a02980ad16	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	around	reference	partial	1	c3688b7e3f744e1944ccab98fbf777798a3996e0113817a1010fabc7c30fc5ef	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	around	reference	partial	1	c8bda81a78942f237d4e2199c1b82bc6597c0b731cd3fdfd876a3f91fa3fdea2	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	around	reference	partial	1	d39e6bc1f2f4129a97b60eee61813b46c43740871095ee8d6b9d6ce8717a0f1f	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	file-wide	reference	partial	1	0f32ee69f85bf5ac0f58f4826898b64a4e4d894c20677e3c17c586f2b3bc930b	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	file-wide	reference	partial	1	6a18fdf27205b8b5a0156bd44867ac834f9e84eea07b4fdd5c01e859033b177a	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	file-wide	reference	partial	1	beb5022d0e11cb545eb5f8939b4d0b62c1db40463cf7a826938d3b5bb2d420b8	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	file-wide	reference	partial	1	d737fb525bd0be35593342545b1fbd976a8665bc1b9baf67048453cb2c3a9a73	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	ts	error	file-wide	reference	partial	1	e2cb744d1715f03203cb95e1ce3f760fd9c31b328b83fa4157f2b78a78299e39	reference reports inside an unread range	ruled	2026-12-20 round 4
+ui-typed-values	ts	error	around	both	partial	1	d249c68506a2892b774b4c5f9ce2dc9b0dedb48836edf8621e0f19c02051e364	reference reports inside an unread range	ruled	2026-12-20 round 5
+ui-typed-values	ts	error	file-wide	both	partial	1	674e9baca9109b5b9b4f46199fd3aa84044edade5468a7e9eb09c787cabb9d2d	reference reports inside an unread range	ruled	2026-12-20 round 5
 ui-typed-values	tsx	error	around	both	partial	1	de53bf684a7ef77dcc70a9de99b29e6b21bab844ea95f3a16a248ae62a0a814c	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	around	reference	partial	1	3b1cf365885f9066395102110a4ce49fed78ec929b3abe7f277cb2dfc86ec3f8	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	around	reference	partial	1	3d8e09c8477baa1fcb0147b8d4743f691d8b519d9e6d4a019d6b5a6990d009b0	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	around	reference	partial	1	4842ad535b5e2f487460d257f23064c0755d8379708b858723c4e6b7f0906a0a	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	around	reference	partial	1	a0870a3791b0645f47682d918738acba5849792c624c6744d994af193e0749bc	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	around	reference	partial	1	a7c3f334d4df1147bdd5bf4997feace42202e860b0f1c992bab782bb25a23dc5	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	around	reference	partial	1	bfcf678cb62129b56cc779f90a06a32ab75f05f4cae823c3c9a19677987830a2	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	1ce25ec1d6ab0fa801ef08f48fc9774ed03c33c6e0a5ebb7ca5e313f8c13b143	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	1d612d8ede61e1e621b833f9465813e7d80261e455d6725bb4856b59169d9d94	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	3ac7d79e23ef27dd54b069b80dbbacdb026f110268fb86643bec90f85b6adae2	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	71282c5895c1ae816fb7f6725c8c44bf05334508624727090d0ea5ef01a43abe	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	79deecc2244f7d006867a72475d553417ef2d301fb43f1033976b977b11951ea	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	a2314707bca6838cf63c5323784a7273a132ac20fec287d5e29149b19a1c3a53	reference reports inside an unread range	ruled	2026-12-20 round 4
-ui-typed-values	tsx	error	file-wide	reference	partial	1	df2c83978b6ee55e589d965bb5deca5c26dade00b3de5bf8d95e06f2bb87b473	reference reports inside an unread range	ruled	2026-12-20 round 4
+ui-typed-values	tsx	error	around	both	partial	1	f1391d0917c97da445be61fad989e7fdf48e18320a91630134000f69afa9289f	reference reports inside an unread range	ruled	2026-12-20 round 5
+ui-typed-values	tsx	error	file-wide	both	partial	1	5ef14cb26c025c18f9e640e494c10bc3ebea44aba5eddce9d185d82f5e5a1832	reference reports inside an unread range	ruled	2026-12-20 round 5
 workflow-secret-upload	yml	error	review flow case w10 two docs	engine	whole	1	991d4666263062c3758acb1b9ac8e83f556ce61e1c0dbdd4aef0679bbd6b65f6	file that the reference's reader rejects and the engine's parser reads	ruled	2026-12-20 round 4
 workflow-secret-upload	yml	error	review flow case ye4 tab	engine	whole	1	44e4061f36b3c738e0af785fb86727413f19fb8ba1b3e0d14deb4ba9ebd5a40c	file that the reference's reader rejects and the engine's parser reads	ruled	2026-12-20 round 4

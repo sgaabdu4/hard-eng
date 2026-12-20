@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: ["rebuild/**"]
   workflow_dispatch:
+    inputs:
+      BASE_SHA:
+        description: Comparison commit before the selected revision
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -34,12 +39,11 @@ jobs:
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
       - name: Gate
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
           RULE_CHANGES: ${{ runner.temp }}/rule-changes
         run: ./gate.sh
       - name: List changed reference cases
         id: cases
-        if: github.event_name == 'pull_request'
         run: |
           cd "$RUNNER_TEMP/rule-changes"
           wc -l requests removed

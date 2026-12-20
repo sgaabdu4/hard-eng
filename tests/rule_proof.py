@@ -14,7 +14,7 @@ DATA = ROOT / 'tests/data'
 PIN = '17f491410ad328a3c7bd9417f4b59a7dc2f0033b'
 HOOKS = '2cfce1b7896d11d6d7b3abb5cd72e3fc94c8b83fc1d685f5268952d46fd1b4fc'
 CORE = '81584fd307d8bc16dd4e57a53772d6e7f783ff525c5b06db145ba2b080af56ee'
-RULINGS = '2ea1a1ad68157a7a012e0c4c01ae9513b057f040f431eb03075b86bacbd5fbc6'
+RULINGS = '3605a86cbcad5a737ec3a51027cc8add48a7f492430c46b55376c4ca9dd64759'
 
 
 def digest(value):
@@ -49,7 +49,7 @@ def compare(items, rows, rulings):
             raise ValueError('invalid difference row')
         if not counts[sha] or counts[sha] != int(count):
             raise ValueError(f'stale difference {sha}')
-        if status == 'ruled' and ruling in ('2026-12-20 round 3', '2026-12-20 round 4'):
+        if status == 'ruled' and ruling in ('2026-12-20 round 3', '2026-12-20 round 4', '2026-12-20 round 5'):
             approved.append(row)
         elif status != 'proposed' or ruling != '-':
             raise ValueError('invalid ruling')
@@ -70,6 +70,10 @@ def verdicts(items):
     return zip(items, compare(items, [r.split('\t') for r in rows], RULINGS), strict=True)
 
 
+def reference_digest():
+    return files_digest(ROOT, [ROOT / 'tests/rule_reference.py', ROOT / 'tests/rule_tables.py'])
+
+
 def metadata(records, outputs):
     files = [ROOT / name for name in ('Cargo.lock', 'build.rs', 'src/rules.rs',
                                      'tests/rule_variants.rs', 'tests/data/rule_matrix.tsv', 'src/rules/hook_tables.json',
@@ -79,7 +83,7 @@ def metadata(records, outputs):
     return {
         'inputs': digest([r[:5] for r in records]),
         'engine': files_digest(ROOT, files),
-        'reference': files_digest(ROOT, [ROOT / 'tests/rule_reference.py', ROOT / 'tests/rule_tables.py']),
+        'reference': reference_digest(),
         'semgrep': '1.187.0', 'core': CORE, 'pin': PIN, 'hooks': HOOKS,
         'outputs': digest(outputs), 'rows': len(records),
     }
@@ -92,8 +96,18 @@ def case_key(record):
 def merge_base():
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=ROOT)
-    target = os.environ.get('BASE_SHA') or 'HEAD'
-    base = git('merge-base', target, 'HEAD').decode().strip()
+    target = os.environ.get('BASE_SHA')
+    message = 'set BASE_SHA to the comparison commit before HEAD'
+    push = os.environ.get('GITHUB_EVENT_NAME') == 'push'
+    if not target or (not push and target == '0' * 40):
+        raise SystemExit(message)
+    if target == '0' * 40:
+        return None
+    base = git('rev-parse', '--verify', '--end-of-options', target + '^{commit}').decode().strip()
+    if not push:
+        base = git('merge-base', base, 'HEAD').decode().strip()
+    if base == git('rev-parse', 'HEAD').decode().strip():
+        raise SystemExit(message)
     name = 'tests/data/rule_variants.json'
     if not git('ls-tree', base, '--', name):
         return None
@@ -111,7 +125,8 @@ def changes(base, records, expected):
     if base:
         manifest, outputs = base
         if all(manifest[k] == v for k, v in
-               [('semgrep', '1.187.0'), ('core', CORE), ('pin', PIN), ('hooks', HOOKS)]):
+               [('semgrep', '1.187.0'), ('core', CORE), ('pin', PIN), ('hooks', HOOKS),
+                ('reference', reference_digest())]):
             if outputs and len(outputs[0]) == 3:
                 if manifest['inputs'] == digest([r[:5] for r in records]):
                     old = {k: row[2] for k, row in zip(keys, outputs, strict=True)}

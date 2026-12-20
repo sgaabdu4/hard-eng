@@ -153,6 +153,9 @@ the resolver joins alternatives. One path from the import to the use
 suffices. A module name read in a function uses the module's final
 bindings and writes declared global. An earlier class binding hides an
 import at a decorator in that class. Assigning `None` creates no cache.
+An import or another write of its name in a `finally` block, a switch
+or either part of a loop with an `else` excludes that import throughout
+the file.
 The resolver does not follow re-exports or evaluate dynamic imports.
 
 The Python consumers are `ai-sdk-retries` and the `hot-path-` checks for
@@ -223,11 +226,15 @@ state, then compares the two sides again. Keep both files together.
 Review the full texts and results before updating the ruling receipt.
 Regenerating the snapshots does not grant approval.
 
-In a pull request the gate compares the reference answers against the
-merge base of `BASE_SHA` and HEAD. For local work set `BASE_SHA` to
-the intended base commit. Without it, the gate checks edits against HEAD.
-An unchanged rule ID, path, source and reference pin must keep the same
-answer, even if both columns were regenerated. The gate lists new and
+Set `BASE_SHA` before running the gate or pushing. A missing base or
+a comparison against HEAD itself fails. Local checks and pull requests
+use the merge base with that commit. CI passes the pull request base,
+the commit before a push or the required manual input. A push compares
+directly with the previous commit. A first push with an all-zero base
+replays every case. An unchanged rule ID, path, source, reference pin
+and adapter must keep the same answer, even if both columns were
+regenerated. Changing the reference adapter or its tables requires a
+full replay. The gate lists new and
 removed cases in `target/rule-changes` or `RULE_CHANGES`. A source edit
 removes one case and adds another. The reference job replays those
 cases only. A new pin or a missing base snapshot requires a full replay.
@@ -311,20 +318,16 @@ known name. Python patterns can join known strings and interpolate
 known values. Dart patterns include known interpolations and conditional
 expressions with two known alternatives.
 
-For timer delays and regex patterns a local read needs at least one
-known value and every reaching value must satisfy the rule. A path
-with no binding contributes no value. A move event needs only one
-matching path. The walk joins branch arms, follows loop updates back to
-the start until the values settle, follows switch fall-through and
-starts handlers with the values from before and within the try body.
-Exits stop the current path. A write after a straight-line use cannot
-reach it. A loop can carry that write back to the use.
-
-An outer name, including a local written by a nested function, needs
-exactly one write for timers and patterns. For move events one matching
-write suffices. An update, capture, parameter, import or deletion counts
-as a write with an unknown value. Only a plain assignment or declaration
-can supply a known value.
+For a delay, move event or regex pattern, follow a name only if its
+variable has one write. Count local writes in the owning function and
+all writes to other variables across the file, including nested writers.
+That write must be a plain declaration or assignment of a value the
+rule accepts, directly or through another such name. Order and branches
+do not matter. Unknown scope or syntax prevents following the name.
+In the written comparison this excluded 175 reference timer findings,
+96 regex findings and 8 drag findings. On 48,004 real files the change
+lost no reference finding and removed two engine-only regex findings.
+See [the position lists](LIMITS.md#following-names) for the exact bounds.
 
 ## Coverage after the grammar additions
 

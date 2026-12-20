@@ -1,8 +1,11 @@
 import gzip
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import rule_proof as proof
 
@@ -25,19 +28,48 @@ class Proof(unittest.TestCase):
 
     def test_rewriting_both_answers_cannot_forge_the_reference(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'variants.json'
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=fixture',
+                                                '-c', 'user.email=fixture@example.invalid',
+                                                *args], cwd=folder).decode().strip()
+
+            git('init', '-q')
+            path = Path(folder) / 'tests/data/rule_variants.json'
+            path.parent.mkdir(parents=True)
             # Remove both subn hits and replace both reference answers, as
             # in the forgery that previously survived a full gate run.
             source = 'import re\ndef parse(s):\n    return re.subn("abc","x",s)'
             records = [['hot-path-regex-in-function', 'src/subn.' + ext,
                         'binding', 'subn', source, [3], [], True] for ext in ('py', 'pyi')]
             snapshot(path, records, [row[:6] for row in records])
-            base = json.loads(path.read_text()), json.loads(gzip.decompress(path.with_suffix('.json.gz').read_bytes()))
+            git('add', 'tests')
+            git('commit', '-qm', 'Original answers')
+            original = git('rev-parse', 'HEAD')
             changed = [[*row[:5], [], *row[6:]] for row in records]
             snapshot(path, changed, [row[:6] for row in changed])
             self.assertEqual(check_snapshot(path, changed), [])
+            git('commit', '-qam', 'Rewrite both answers')
+            with patch.object(proof, 'ROOT', Path(folder)), patch.dict(os.environ):
+                for target in ('', 'HEAD', git('rev-parse', 'HEAD')):
+                    with self.subTest(target=target), self.assertRaisesRegex(SystemExit, 'set BASE_SHA'):
+                        os.environ['BASE_SHA'] = target
+                        proof.merge_base()
+                os.environ['BASE_SHA'] = original
+                base = proof.merge_base()
             with self.assertRaisesRegex(ValueError, 'reference answer'):
                 proof.changes(base, changed, [row[5] for row in changed])
+
+    def test_changed_adapter_or_first_push_replays_all_rows(self):
+        records = [[*self.engine[0][:4], source, [], [], True] for source in ('f()', 'g()')]
+        base = proof.metadata(records, []), [[*r[5:], r[2:4], [], proof.case_key(r)] for r in records]
+        self.assertEqual(proof.changes(base, records, [[], []]), ([], []))
+        base[0]['reference'] = 'previous adapter'
+        self.assertEqual(proof.changes(base, records, [[], []]), (records, []))
+        with patch.dict(os.environ, BASE_SHA='0' * 40, GITHUB_EVENT_NAME='push'):
+            self.assertIsNone(proof.merge_base())
+        with patch.dict(os.environ, BASE_SHA='0' * 40, GITHUB_EVENT_NAME='workflow_dispatch'):
+            with self.assertRaisesRegex(SystemExit, 'set BASE_SHA'):
+                proof.merge_base()
 
     def test_path_and_end_of_yaml_range_are_part_of_each_record(self):
         with tempfile.TemporaryDirectory() as folder:

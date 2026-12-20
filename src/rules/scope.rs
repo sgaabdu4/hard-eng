@@ -149,7 +149,7 @@ impl<'a> Facts<'a> {
         targets: &super::imports::Targets,
     ) -> bool {
         self.imports
-            .get_or_init(|| super::imports::Imports::read(self.tree))
+            .get_or_init(|| super::imports::Imports::read(self.tree, &self.unread))
             .matches(
                 node,
                 targets.names(),
@@ -250,15 +250,16 @@ impl<'a> Facts<'a> {
                 }
                 _ => None,
             };
-            source.is_some_and(|mut s| {
-                while matches!(s.kind().as_ref(), "as_expression" | "satisfies_expression") {
-                    let Some(value) = s.children().find(|c| c.is_named()) else {
-                        return false;
-                    };
-                    s = value;
-                }
-                s.kind() == "string" && matches(s.text().trim_matches(['\'', '"']))
-            })
+            !super::partial::overlaps(&self.unread, n.range())
+                && source.is_some_and(|mut s| {
+                    while matches!(s.kind().as_ref(), "as_expression" | "satisfies_expression") {
+                        let Some(value) = s.children().find(|c| c.is_named()) else {
+                            return false;
+                        };
+                        s = value;
+                    }
+                    s.kind() == "string" && matches(s.text().trim_matches(['\'', '"']))
+                })
         })
     }
 
@@ -277,12 +278,13 @@ impl<'a> Facts<'a> {
                             "import_statement" => node.field("name"),
                             _ => None,
                         };
-                        module.is_some_and(|m| {
-                            let name = m.field("name").unwrap_or(m);
-                            tokens::any_name("real_clock.PYTHON_UI_HINTS", |hint| {
-                                name.text().split('.').next() == Some(hint)
+                        !super::partial::overlaps(&self.unread, node.range())
+                            && module.is_some_and(|m| {
+                                let name = m.field("name").unwrap_or(m);
+                                tokens::any_name("real_clock.PYTHON_UI_HINTS", |hint| {
+                                    name.text().split('.').next() == Some(hint)
+                                })
                             })
-                        })
                     });
             }
             e2e(self.file)
