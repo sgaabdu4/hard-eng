@@ -492,6 +492,27 @@ def test_a_same_change_rebase_with_nothing_to_read_gives_the_clean_result_with_n
     )
 
 
+def test_a_same_change_rebase_followed_by_a_docs_revert_still_gets_a_round(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    on_main(branch, {"docs/guide.md": "# Guide\n\nOld text.\n"}, "docs")
+    git(branch, "rebase", "-q", "main")
+    write_parts(
+        branch, {"extra.py": "value = 2\n", "docs/guide.md": "# Guide\n\nNew text.\n"}
+    )
+    head = commit(branch, "code and docs")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=[])
+    on_main(branch, {".hooks/other_tool.py": "X = 1\n"}, "base hook")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, {"docs/guide.md": "# Guide\n\nOld text.\n"})
+    reverted = commit(branch, "revert the docs edit")
+    assert not carries(branch, monkeypatch, capsys)
+    assert challenge_host.requests(branch) != []
+    record = challenge_host.finished(branch, reverted)
+    assert record.get("carried_reason") != "same-change-rebase"
+
+
 def test_a_plan_commit_after_a_same_change_carry_still_carries(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
