@@ -129,7 +129,8 @@ def test_a_look_on_a_detached_head_warns_once_that_a_rewrite_drops_earlier_reads
         git(project, "checkout", "-q", "--detach")
     images = make_images(project, 1)
     answer = findings_answer(1, judged_rule_names()[0], "The title is cut.")
-    outputs, reused = [], ""
+    outputs: list[int] = []
+    reused = read_at = ""
     for step in ("look", "fold", "again"):
         if step == "fold":
             (project / "notes.txt").write_text("a fix\n")
