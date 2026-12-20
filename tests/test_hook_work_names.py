@@ -311,6 +311,39 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
     assert hook_work.open_groups(records) == {("temp ", pattern): 2}
 
 
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        pytest.param(
+            "/src/sub/__pycache__/app.cpython-314.pyc.12345",
+            "/src/sub/__pycache__/app.cpython-314.pyc.<id>",
+            id="importlib/_bootstrap_external.py:307+205",
+        ),
+        pytest.param(
+            "/tests/__pycache__/test_app.cpython-314-pytest-9.2.0.pyc.12345",
+            "/tests/__pycache__/test_app.cpython-314-pytest-9.2.0.pyc.<pid>",
+            id="_pytest/assertion/rewrite.py:315",
+        ),
+        pytest.param(
+            "/pkg/pytest-cache-files-abcdefgh/.gitignore",
+            "/pkg/pytest-cache-files-<id>/.gitignore",
+            id="_pytest/cacheprovider.py:67+76",
+        ),
+        ("/src/app.cpython-314.pyc.12345", None),
+        ("/src/__pycache__/app.cpython-314.pyc.bak", None),
+        ("/tests/test_app.cpython-314-pytest-9.2.0.pyc.12345", None),
+        ("/pkg/pytest-cache-files-abcdefgh/tracked", None),
+    ],
+)
+def test_cache_writers_keep_other_names_and_reads(
+    name: str, expected: str | None
+) -> None:
+    assert hook_work.grouped_open_name("clone ", name) == name
+    assert hook_work.grouped_open_name("clone ", name, writing=True) == (
+        expected or name
+    )
+
+
 def test_pytest_cleanup_groups_only_the_generated_directory() -> None:
     root = "/pytest-of-user/garbage-"
     names = (
