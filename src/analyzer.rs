@@ -6,7 +6,7 @@ use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, Stamp, Summary, io};
 use crate::{booking, jobs};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use url::Url;
@@ -19,7 +19,12 @@ pub(crate) fn app(root: &Path) -> bool {
     git::is_project_file(root, "pubspec.yaml") && !root.join("package.json").exists()
 }
 
-fn packages(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+struct Packages {
+    roots: BTreeSet<PathBuf>,
+    libraries: BTreeMap<String, Url>,
+}
+
+fn packages(root: &Path) -> Result<Packages, String> {
     let bytes = git::read_project_file(root, CONFIG).ok_or(CONFIG)?;
     let config: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if config["configVersion"] != 2 {
@@ -27,6 +32,7 @@ fn packages(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     }
     let base = Url::from_file_path(root.join(CONFIG)).map_err(|_| CONFIG)?;
     let mut paths = BTreeSet::new();
+    let mut libraries = BTreeMap::new();
     for entry in config["packages"].as_array().ok_or("no package list")? {
         let uri = base
             .join(entry["rootUri"].as_str().ok_or("missing package root")?)
@@ -38,24 +44,52 @@ fn packages(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                 git::shown(&dir)
             ));
         }
-        if let Some(value) = entry.get("packageUri") {
-            let base = Url::from_directory_path(&dir).map_err(|_| CONFIG)?;
-            let library = base
+        let name = entry["name"].as_str().ok_or("missing package name")?;
+        let base = Url::from_directory_path(&dir).map_err(|_| CONFIG)?;
+        let library = match entry.get("packageUri") {
+            Some(value) => base
                 .join(value.as_str().ok_or(CONFIG)?)
-                .map_err(|e| e.to_string())?;
-            if !library
-                .to_file_path()
-                .is_ok_and(|path| path.starts_with(&dir) && !path.starts_with(dir.join(".git")))
-            {
-                return Err(format!("package library outside {}", git::shown(&dir)));
-            }
+                .map_err(|e| e.to_string())?,
+            None => base,
+        };
+        if !library
+            .to_file_path()
+            .is_ok_and(|path| path.starts_with(&dir) && !path.starts_with(dir.join(".git")))
+        {
+            return Err(format!("package library outside {}", git::shown(&dir)));
+        }
+        if libraries.insert(name.to_owned(), library).is_some() {
+            return Err(format!("duplicate package {name}"));
         }
         paths.insert(dir);
     }
     if !paths.contains(root) {
         return Err("package config omits the app".into());
     }
-    Ok(paths)
+    Ok(Packages {
+        roots: paths,
+        libraries,
+    })
+}
+
+impl Packages {
+    fn resolve(&self, file: &Path, uri: &str) -> Option<PathBuf> {
+        let url = if let Some(spec) = uri.strip_prefix("package:") {
+            let (name, path) = spec.split_once('/')?;
+            self.libraries.get(name)?.join(path).ok()?
+        } else {
+            Url::from_file_path(file).ok()?.join(uri).ok()?
+        };
+        let path = url.to_file_path().ok()?;
+        (!path
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+            && self
+                .roots
+                .iter()
+                .any(|root| path.starts_with(root) && !path.starts_with(root.join(".git"))))
+        .then_some(path)
+    }
 }
 
 fn options(root: &Path, path: &Path) -> Result<(), Unnamed> {
@@ -75,27 +109,25 @@ fn options(root: &Path, path: &Path) -> Result<(), Unnamed> {
     Ok(())
 }
 
-fn directives(file: &Path, roots: &BTreeSet<PathBuf>) -> Result<(), String> {
-    let unknown = || format!("cannot read Dart directives in {}", git::shown(file));
-    let source = fs::read_to_string(file).map_err(|_| unknown())?;
-    let base = Url::from_file_path(file).map_err(|_| unknown())?;
-    for uri in crate::graph::dart_uris(&source).ok_or_else(unknown)? {
-        if uri.starts_with("dart:") || uri.starts_with("package:") {
+fn directives(
+    entry: &Path,
+    packages: &Packages,
+    seen: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    let mut pending = vec![entry.to_owned()];
+    while let Some(file) = pending.pop() {
+        if !seen.insert(file.clone()) {
             continue;
         }
-        let target = base.join(uri).ok().and_then(|url| url.to_file_path().ok());
-        if !target.is_some_and(|path| {
-            !path
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-                && roots
-                    .iter()
-                    .any(|root| path.starts_with(root) && !path.starts_with(root.join(".git")))
-        }) {
-            return Err(format!(
-                "{} uses {uri} outside analyzer inputs",
-                git::shown(file)
-            ));
+        let unknown = || format!("cannot read Dart directives in {}", git::shown(&file));
+        let source = fs::read_to_string(&file).map_err(|_| unknown())?;
+        for uri in crate::graph::dart_uris(&source).ok_or_else(unknown)? {
+            if !uri.starts_with("dart:") {
+                let target = packages.resolve(&file, uri).ok_or_else(|| {
+                    format!("{} uses {uri} outside analyzer inputs", git::shown(&file))
+                })?;
+                pending.push(target);
+            }
         }
     }
     Ok(())
@@ -111,10 +143,11 @@ struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
-    fn key(&self, mut inspect: impl FnMut(&Path, &BTreeSet<PathBuf>)) -> Result<String, String> {
+    fn key(&self, mut inspect: impl FnMut(&Path, &Packages)) -> Result<String, String> {
         let top = git::repository(self.root).map_err(|e| e.0)?;
         let prefix = self.root.strip_prefix(&top).map_err(|e| e.to_string())?;
-        let mut roots = packages(self.root)?;
+        let mut packages = packages(self.root)?;
+        let roots = &mut packages.roots;
         for parent in top.ancestors().skip(1) {
             let path = parent.join("analysis_options.yaml");
             if !matches!(fs::symlink_metadata(&path),Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -141,6 +174,7 @@ impl Inputs<'_> {
             inputs.push(format!("{name} {:?}", std::env::var_os(name)));
         }
         roots.insert(top.clone());
+        let roots = &packages.roots;
         for dir in std::iter::once(&top).chain(roots.iter().filter(|dir| *dir != &top)) {
             if self.records.starts_with(dir)
                 || self.store.is_some_and(|s| s.stats(dir).starts_with(dir))
@@ -153,8 +187,11 @@ impl Inputs<'_> {
             inputs.push(
                 Disk::directory(dir, self.store, |path| {
                     options(dir, path)?;
-                    if dir != self.sdk && path.extension().is_some_and(|ext| ext == "dart") {
-                        inspect(&dir.join(path), &roots);
+                    if dir == &top
+                        && path.starts_with(prefix)
+                        && path.extension().is_some_and(|ext| ext == "dart")
+                    {
+                        inspect(&dir.join(path), &packages);
                     }
                     Ok(())
                 })
@@ -221,9 +258,10 @@ pub(crate) fn run(
         fs::write(&evidence, &output.stdout).map_err(io)?;
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
         let mut refusal = None;
-        let after = |file: &Path, roots: &BTreeSet<PathBuf>| {
+        let mut seen = BTreeSet::new();
+        let after = |file: &Path, packages: &Packages| {
             if store.is_some() && refusal.is_none() {
-                refusal = directives(file, roots).err();
+                refusal = directives(file, packages, &mut seen).err();
             }
         };
         if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
