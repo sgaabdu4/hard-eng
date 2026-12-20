@@ -1,10 +1,11 @@
-"""Faults of the measure that real pages hit: low contrast, text in a filled box, a pale tonal button and control text under a bottom bar that a scroll clears."""
+"""Faults of the measure that real pages hit: low contrast, text in a filled box, a pale tonal button, control text under a bottom bar that a scroll clears and rounded controls that draw no edge."""
 
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from measure_pages import found, measure_page_text
+from test_ui_faults_browser import PAIR, TOUCH_CSS, hits
 from ui_capture import WIDTHS, capture
 from view_pages import bar_page
 
@@ -328,3 +329,15 @@ def test_scrolling_can_clear_control_text_under_a_bottom_bar(
         record = measure_page_text(tmp_path, site, browser, page, name=f"h{height}")
         counts.append(len(found(record, "covered-text")))
     assert counts == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("css", "count"),
+    [("", 0), (".g{background:#eee}", 1)],
+    ids=["transparent", "filled"],
+)
+def test_stacked_rounded_controls_touch_only_when_they_draw_an_edge(
+    tmp_path: Path, site: str, browser: ModuleType, css: str, count: int
+) -> None:
+    found = hits(tmp_path, site, browser, "touching-blocks", PAIR, TOUCH_CSS + css)
+    assert len(found) == count

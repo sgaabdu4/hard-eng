@@ -841,6 +841,14 @@ TOUCH_CSS = (
     ".note{padding:12px 16px;background:#fdecea;border-radius:8px}"
     ".row{padding:12px 16px;border:1px solid #ccc}.band{background:#eef;padding:16px}.band2{background:#fee;padding:16px}"
     ".s1,.s2{display:block;min-height:44px;min-width:120px}.in{display:block;height:44px;width:240px}"
+    ".g{display:block;width:100%;min-height:44px;padding:0 16px;background:transparent;border:0;text-align:left}"
+    ".card{padding:16px;border:1px solid #ccc;border-radius:8px}.r{border-radius:4px}"
+    ".fill{background:#eee;padding:8px}.k{display:block;margin:0}.bare{appearance:none;background:none;border:0}"
+)
+PAIR = "<div class=card><button class='g r'>Profile</button><button class='g r'>Billing</button></div>"
+WIDGETS = "".join(
+    f"<div class=fill>{kind}</div><input type={kind} class=k>"
+    for kind in ("checkbox", "radio", "range")
 )
 TOUCHES = {
     "the-client-list-under-a-header-button": (HEAD + SKELETON, "", 1),
@@ -902,6 +910,30 @@ TOUCHES = {
         ".m{display:flex}.note{padding:2px 8px}",
         0,
     ),
+    "transparent-square-buttons": (PAIR.replace(" r'", "'"), "", 0),
+    "transparent-rounded-buttons": (PAIR, "", 0),
+    "rounded-buttons-grouped": (PAIR.replace("card", "card role=group"), "", 0),
+    "transparent-rounded-buttons-listed": (
+        "<ul class=card><li><button class='g r'>Profile</button><li><button class='g r'>Billing</button></ul>",
+        "",
+        0,
+    ),
+    "filled-rounded-buttons": (PAIR, ".g{background:#eee}", 1),
+    "rounded-buttons-with-facing-borders": (PAIR, ".g{border-block:1px solid #ccc}", 1),
+    "rounded-buttons-with-a-shadow": (PAIR, ".g{box-shadow:0 1px 2px #999}", 1),
+    "a-filled-block-on-button-text": (
+        "<div class=card><div class=fill>Plan</div><button class='g r'>Billing</button></div>",
+        ".g{min-height:0}",
+        1,
+    ),
+    "gradient-rounded-buttons": (PAIR, ".g{background:linear-gradient(#eee,#ddd)}", 1),
+    "media-and-a-rule-under-filled-blocks": (
+        f"<div class=fill>Plan</div><img class=k src='{PICTURE}'><div class=fill>Note</div><hr class=k>",
+        "",
+        3,
+    ),
+    "native-widgets-under-filled-blocks": (WIDGETS, "", 5),
+    "widgets-without-native-look": (WIDGETS.replace("=k", "='k bare'"), "", 0),
 }
 
 
