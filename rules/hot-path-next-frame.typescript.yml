@@ -27,7 +27,8 @@ rule:
                       stopBy: end
                       has:
                         any:
-                          - kind: import_statement
+                          - &directImport
+                            kind: import_statement
                             all:
                               - has: &module
                                   field: source
@@ -67,7 +68,14 @@ rule:
             field: function
             kind: identifier
             pattern: $TIMER
-        - not: {regex: '^[\w$]+\s*<'}
+        - any:
+            - not: {regex: '^[\w$]+\s*<'}
+            - all:
+                - has: {field: function, pattern: setTimeout}
+                - inside:
+                    kind: program
+                    stopBy: end
+                    has: *directImport
         - any:
             - pattern: $TIMER()
             - pattern: $TIMER(undefined)

@@ -16,7 +16,7 @@ rule:
         - kind: ternary_expression
           has:
             field: condition
-            regex: &pending '^\(?\s*(?:[\w$?.]*[Ll]oading|[\w$?.]*[Pp]ending)\s*\)?$|={2,3}\s*["''](?:pending|loading)["'']'
+            regex: &pending '^(?:!\s*\(+|\(?)\s*(?:[\w$?.]*[Ll]oading|[\w$?.]*[Pp]ending)\s*\)?$|={2,3}\s*["''](?:pending|loading)["'']'
           any:
             - has:
                 field: consequence
@@ -29,7 +29,7 @@ rule:
           all:
             - has:
                 field: condition
-                regex: '^[!(\s]*![!(\s]*[\w$?.]*(?:[Ll]oading|[Pp]ending)[)\s]*$'
+                regex: '^[!(\s]*!\s*[\w$?.]*(?:[Ll]oading|[Pp]ending)[)\s]*$'
             - has:
                 field: alternative
                 regex: '^\s*\(?\s*(?:<|null\b|false\b|undefined\b)'

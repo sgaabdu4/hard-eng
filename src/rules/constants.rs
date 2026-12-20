@@ -124,6 +124,7 @@ fn binds(pattern: &Node, name: &str) -> bool {
 
 fn initializer<'a>(node: &Node<'a>) -> Option<Node<'a>> {
     let name = node.text();
+    let mut preceding = None;
     for scope in node.ancestors() {
         match scope.kind().as_ref() {
             "program" | "statement_block" | "for_statement" | "switch_case" | "switch_default" => {}
@@ -146,6 +147,30 @@ fn initializer<'a>(node: &Node<'a>) -> Option<Node<'a>> {
             _ => continue,
         }
         for statement in scope.children() {
+            if statement.range().end <= node.range().start
+                && matches!(
+                    statement.kind().as_ref(),
+                    "try_statement" | "if_statement" | "switch_statement"
+                )
+                && let Some(binding) = statement.dfs().find(|b| {
+                    b.kind() == "variable_declarator"
+                        && b.field("name").is_some_and(|id| id.text() == name)
+                        && !b
+                            .ancestors()
+                            .take_while(|p| p.range() != statement.range())
+                            .any(|p| {
+                                matches!(
+                                    p.kind().as_ref(),
+                                    "function_declaration"
+                                        | "function_expression"
+                                        | "arrow_function"
+                                        | "method_definition"
+                                )
+                            })
+                })
+            {
+                preceding = binding.field("value");
+            }
             let declaration = statement.field("declaration").unwrap_or(statement);
             if !matches!(
                 declaration.kind().as_ref(),
@@ -185,5 +210,5 @@ fn initializer<'a>(node: &Node<'a>) -> Option<Node<'a>> {
             }
         }
     }
-    None
+    preceding
 }
