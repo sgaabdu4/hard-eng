@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import shipping
+from closing_words import closing_problems
 from pr_text import event_problem, pr_text_command, ready_problem
 from test_pr_text import _VALID, _project
 
@@ -90,3 +91,51 @@ def test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_p
     tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str, base: str
 ) -> None:
     assert _closing_problems(tmp_path, f"{_VALID}{line}\n", base, capsys) == [""] * 3
+
+
+WORDS = [
+    "close",
+    "closes",
+    "closed",
+    "fix",
+    "fixes",
+    "fixed",
+    "resolve",
+    "resolves",
+    "resolved",
+]
+CASES = ["CLOSES", "Fixes", "rEsOlVeD"]
+
+
+@pytest.mark.parametrize("word", WORDS + CASES)
+def test_each_closing_word_of_github_is_refused_in_any_case(word: str) -> None:
+    """GitHub's nine closing words, in lower, upper and mixed case, each name the reference form."""
+    (problem,) = closing_problems(f"{word} #12\n", "develop", lambda: "main")
+    assert f"`{word} #12`" in problem
+    assert "Refs #12" in problem
+
+
+@pytest.mark.parametrize(
+    ("line", "reference"),
+    [
+        ("Closes #12", "#12"),
+        ("Closes: #12", "#12"),
+        ("Closes\t#12", "#12"),
+        ("Closes  #12", "#12"),
+        ("Closes acme/widget#12", "acme/widget#12"),
+    ],
+    ids=["space", "colon", "tab", "spaces", "other-repository"],
+)
+def test_what_may_follow_a_closing_word_is_refused(line: str, reference: str) -> None:
+    """The closed list after a closing word: an optional colon, then spaces or tabs, then `#N` or `owner/repo#N`."""
+    (problem,) = closing_problems(f"{line}\n", "develop", lambda: "main")
+    assert f"Refs {reference}" in problem
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Closes - #12", "Closes issue #12", "Closes #x12", "Closes:: #12", "Closes#12"],
+    ids=["dash", "word", "no-digit", "two-colons", "no-space"],
+)
+def test_a_thing_just_outside_the_closed_list_passes(line: str) -> None:
+    assert closing_problems(f"{line}\n", "develop", lambda: "main") == []
