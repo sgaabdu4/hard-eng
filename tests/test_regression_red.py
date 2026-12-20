@@ -414,7 +414,8 @@ def _assert_python_and_js_commands(root: Path, work: Path) -> None:
     path_built = regression_commands.build_run(
         root, work, py_group, path_gate, "py/tests/test_a.py", "test_one", "test_one"
     )
-    assert path_built is not None and path_built[0][0] == "/opt/bin/pytest"
+    assert path_built is not None
+    assert path_built[0][0] == "/opt/bin/pytest"
 
     with pytest.raises(ValueError, match="Focused test selection"):
         suite_filters.reject_test_filters(

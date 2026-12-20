@@ -882,8 +882,9 @@ def test_prepare_preserves_git_config_safe_directory_while_stripping_overrides(
     assert captured[0]["GIT_CONFIG_COUNT"] == "1"
     assert captured[0]["GIT_CONFIG_KEY_0"] == "safe.directory"
     assert captured[0]["GIT_CONFIG_VALUE_0"] == "*"
-    assert "GIT_LITERAL_PATHSPECS" not in captured[0]
-    assert "GIT_DIR" not in captured[0]
+    assert [
+        name for name in ("GIT_LITERAL_PATHSPECS", "GIT_DIR") if name in captured[0]
+    ] == []
 
 
 def test_prepare_refuses_tracked_file_even_with_untracked_hardlink_sibling(

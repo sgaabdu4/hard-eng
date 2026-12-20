@@ -200,7 +200,8 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         target: Path, command: list[str], env: Mapping[str, str] | None
     ) -> None:
         assert target == tmp_path
-        assert env is None
+        inherited = env is None
+        assert inherited
         config_path = target / "bunfig.toml"
         assert command[0] == str(fake_bun)
         if command[1:] != UPGRADE[1:]:
@@ -218,7 +219,8 @@ def test_web_scaffold_reads_the_release_age_before_installing(
             RELEASE_AGE_SECONDS
         )
         if stack == "nextjs":
-            assert env is None
+            inherited = env is None
+            assert inherited
             return
         assert env is not None
         assert env["XDG_CONFIG_HOME"] == str(profile)

@@ -652,10 +652,8 @@ def test_round6_shell_quoting_cfg_cd_routing_pbxgroup_untracked_and_push_partial
     cfg_built = regression_commands.build_run(
         root, work, py_group, cfg_gate, "tests/t.py", "test_x", "test_x"
     )
-    assert (
-        cfg_built is not None
-        and "-p pytester" in cfg_built[0][cfg_built[0].index("-o") + 1]
-    )
+    assert cfg_built is not None
+    assert "-p pytester" in cfg_built[0][cfg_built[0].index("-o") + 1]
 
     dyn_gate = cast(
         Gate,

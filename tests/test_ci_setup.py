@@ -73,7 +73,8 @@ def test_native_tool_bootstrap_preserves_ci_sdk_executables(
     ) -> subprocess.CompletedProcess[str]:
         captured[:] = command
         environment = _kwargs["env"]
-        assert isinstance(environment, dict)
+        if not isinstance(environment, dict):
+            pytest.fail(f"the run got a {type(environment).__name__}, not a dict")
         assert environment["MISE_DATA_DIR"] == str(data)
         assert environment["BUN_INSTALL_CACHE_DIR"] == str(
             tmp_path / "configured/cache"

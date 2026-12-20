@@ -204,7 +204,7 @@ def test_check_passes_the_cache_to_all_uv_descendants(
         assert paths[1] == paths[0]
     else:
         assert paths[1] == expected
-    assert os.environ.get("XDG_CACHE_HOME") == str(ordinary)
+    assert os.environ["XDG_CACHE_HOME"] == str(ordinary)
 
 
 def test_gate_that_changes_directory_to_a_blocked_cache_prints_a_fix(
@@ -252,7 +252,9 @@ def test_uv_workspace_member_keeps_the_root_cache(
 
     environment = tool_setup.command_uv_env(["uv", "run"], directory=member)
 
-    assert environment is not None and "UV_CACHE_DIR" not in environment
+    assert environment is not None
+    cache = environment.get("UV_CACHE_DIR")
+    assert cache is None
 
 
 @pytest.mark.parametrize(
@@ -278,9 +280,8 @@ def test_native_uv_project_option_keeps_the_selected_packages_cache(
     env = tool_setup.command_uv_env(command, directory=tmp_path)
 
     assert env is not None
-    assert env.get("UV_CACHE_DIR") == (
-        cache if mode in {"disabled", "environment"} else None
-    )
+    cache_dir = env.get("UV_CACHE_DIR")
+    assert cache_dir == (cache if mode in {"disabled", "environment"} else None)
 
 
 def test_an_ordinary_gate_failure_has_no_uv_cache_advice(
@@ -660,7 +661,8 @@ def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
         assert listing[: len(command)] == command
         assert env is not None
         assert env["UV_CACHE_DIR"] == cache
-        assert env.get("XDG_CACHE_HOME") == os.environ.get("XDG_CACHE_HOME")
+        ours, caller = env.get("XDG_CACHE_HOME"), os.environ.get("XDG_CACHE_HOME")
+        assert ours == caller
         return subprocess.CompletedProcess(listing, 0, "test_fixture.py: 1", "")
 
     monkeypatch.setattr(shards, "run_in_group", collect)
