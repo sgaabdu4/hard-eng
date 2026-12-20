@@ -336,18 +336,40 @@ fn lcov_uncovered_lines_are_the_findings() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn lcov_partial_reports_are_invalid_even_with_exit_zero() {
-    let in_a_line = LCOV_CLEAN.replace("DA:2,3\nLF:2\nLH:2\nend_of_record\n", "DA:2,");
-    for text in [
-        half(LCOV_CLEAN),
-        half(LCOV_UNCOVERED),
-        in_a_line.as_str(),
-        LCOV_CLEAN,
+    use hard_eng::report::LcovError;
+
+    let expected = ["src/a.ts", "src/b.ts"];
+    assert!(lcov_records(Some(LCOV_UNCOVERED), &expected).is_ok());
+    for (text, reason) in [
+        (
+            LCOV_UNCOVERED
+                .trim_end_matches("end_of_record\n")
+                .to_owned(),
+            "the last record has no end_of_record",
+        ),
+        (
+            LCOV_UNCOVERED.replacen("end_of_record\n", "", 1),
+            "a record starts before the last one has end_of_record",
+        ),
+        (
+            LCOV_UNCOVERED.replace("DA:2,0", "DA:2,"),
+            "bad DA line: DA:2,",
+        ),
+        (
+            LCOV_UNCOVERED.replace("LH:1\n", ""),
+            "the line totals are incomplete",
+        ),
     ] {
+        let result = lcov_records(Some(&text), &expected);
         assert!(
-            lcov_records(Some(text), &["src/a.ts", "src/b.ts"]).is_err(),
-            "{text}"
+            matches!(&result, Err(LcovError::Invalid(why)) if why == reason),
+            "{text}: {result:?}"
         );
     }
+    assert!(matches!(
+        lcov_records(Some(LCOV_CLEAN), &expected),
+        Err(LcovError::Missing { files, .. }) if files.len() == 1 && files.contains("src/b.ts")
+    ));
 }
 
 #[test]
@@ -848,6 +870,26 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
                 )
                 .replace("tests=\"2\"", "tests=\"3\"")
                 .replace("failures=\"0\"", "failures=\"1\""),
+        );
+        let repeated = junit_text
+            .replace(
+                &case,
+                &format!("{case}<testcase name=\"{name}\"><failure/></testcase>"),
+            )
+            .replace("tests=\"2\"", "tests=\"3\"")
+            .replace("failures=\"0\"", "failures=\"1\"");
+        assert_eq!(
+            outcome(
+                "junit-repeated",
+                &junit(&["a.test.ts", "b.test.ts"]),
+                Some(0),
+                Some(&repeated)
+            )?,
+            Outcome::Findings {
+                count: 1,
+                locations: vec![]
+            },
+            "{repeated}"
         );
         xml_faults.push(junit_text.replace(&format!("name=\"{name}\""), "name=\"\""));
     }
