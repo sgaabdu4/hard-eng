@@ -55,6 +55,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             "constants",
             "when",
             "syntax",
+            "oncePerLine",
         ],
     )?;
     let id = config["id"].as_str().ok_or("missing rule id")?;

@@ -208,7 +208,13 @@ impl<'a> Facts<'a> {
                 }
                 _ => None,
             };
-            source.is_some_and(|s| {
+            source.is_some_and(|mut s| {
+                while matches!(s.kind().as_ref(), "as_expression" | "satisfies_expression") {
+                    let Some(value) = s.children().find(|c| c.is_named()) else {
+                        return false;
+                    };
+                    s = value;
+                }
                 s.kind() == "string" && matches(s.text().trim_matches(['\'', '"']))
             })
         })

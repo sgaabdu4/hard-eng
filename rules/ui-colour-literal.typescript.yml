@@ -1,6 +1,7 @@
 id: ui-colour-literal
 language: TypeScript
 scope: colour
+oncePerLine: true
 rule:
   kind: string_fragment
   regex: '-\[(?:#(?:[\da-fA-F]{3}|[\da-fA-F]{6}|[\da-fA-F]{8})\b|(?:rgba?|hsla?|oklch)\(\s*[^v\s])'

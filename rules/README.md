@@ -32,6 +32,9 @@ near: ['bad(1)']
 
 Run `cargo test --lib rules` to check all the examples.
 
+Use `oncePerLine: true` for checks that report only once per source
+line. By default the result contains every matching node.
+
 ## Matching expressions
 
 The optional `syntax` field selects a view of the same parse tree.

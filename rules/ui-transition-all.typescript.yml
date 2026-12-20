@@ -1,6 +1,7 @@
 id: ui-transition-all
 language: TypeScript
 scope: web
+oncePerLine: true
 rule:
   any:
     - kind: string_fragment

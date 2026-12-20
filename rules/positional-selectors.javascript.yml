@@ -5,13 +5,11 @@ rule:
   any:
     - all:
         - pattern: $TARGET.nth($INDEX)
-        - any:
-            - has:
-                field: function
-                has:
-                  field: object
-                  regex: '\.(locator|getBy\w+|frameLocator)\s*\('
-            - pattern: $NTH
+        - has:
+            field: function
+            has:
+              field: object
+              regex: '\.(locator|getBy\w+|frameLocator)\s*\('
     - pattern: $PAGE.mouse.click($X, $Y)
     - pattern: $PAGE?.mouse.click($X, $Y)
     - pattern: mouse.click($X, $Y)
@@ -26,12 +24,8 @@ rule:
             pattern: $LOOKUP
 when:
   LOOKUP: uiSelector
-  NTH: uiSelector
 ---
 bad:
-  - source: 'import "playwright"; list.nth(1)'
-    path: tests/sample.js
-    lines: [1]
   - source: |-
       page.locator("li:nth-child(2)");
       page.locator("//ul/li[2]")
@@ -47,6 +41,8 @@ bad:
     path: tests/sample.js
     lines: [1]
 good:
+  - source: 'import "playwright"; list.nth(1)'
+    path: tests/sample.js
   - source: 'page.getByRole("button")'
     path: tests/sample.js
 near:

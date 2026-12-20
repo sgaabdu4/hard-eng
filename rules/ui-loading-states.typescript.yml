@@ -2,6 +2,7 @@ id: ui-loading-states
 language: TypeScript
 scope: loading
 syntax: operands
+oncePerLine: true
 rule:
   any:
     - any: [{kind: string_fragment}, {kind: jsx_text}]
