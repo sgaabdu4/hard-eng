@@ -108,9 +108,10 @@ The grammar can represent a non-variable name as its own token kind.
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
 | Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. List values and map values are reads. A set entry and a map key count as writes. | Named argument labels and signature names |
 
-In JavaScript, JSX, TypeScript and TSX, neither the re-exported name in
-`export { d } from "./x"` nor the alias in `export { e as d }` writes
-the local `d`. If the only write is `let d = 0`, the engine reports
+In JavaScript, JSX, TypeScript and TSX, `export { d } from "./x"` and
+`export { d as e } from "./x"` take `d` from another module. Neither
+form writes the local `d`. The alias in `export { e as d }` also leaves
+it alone. If the only write is `let d = 0`, the engine reports
 `setTimeout(run, d)` even when the reference does not. The ruling of
 20 December 2026 allows this engine-only finding because the local
 delay has one literal value.
