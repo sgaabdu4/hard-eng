@@ -1960,6 +1960,7 @@ fn file_impact_follows_imports_and_widens_unresolved_edges() -> Result<(), Box<d
         fs::write(root.join(&leaf), source)?;
         fs::write(root.join(&bridge), source)?;
         let removed = impact(&root)?;
+        assert_eq!(removed["all"], false, "{removed}");
         assert_eq!(
             removed["files"],
             serde_json::json!(BTreeSet::from([&leaf, &bridge, &needed])),

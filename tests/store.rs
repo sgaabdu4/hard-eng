@@ -2700,6 +2700,55 @@ echo '{"version":1,"diagnostics":[]}'
             fs::remove_dir_all(&repo.records)?;
         }
     }
+    write(&app, "lib/main.dart", "import 'local.dart';")?;
+    for hub in ["hub.dart", "hub.inc"] {
+        write(&app, "bin/escape.dart", &format!("import '{hub}';"))?;
+        let path = format!("bin/{hub}");
+        write(
+            &app,
+            &path,
+            "import '../../../home/outside.dart';\nexport '../../../home/outside.dart';",
+        )?;
+        for _ in 0..2 {
+            let out = check()?;
+            assert!(out.status.success(), "{}", say(&out));
+            assert!(
+                say(&out).contains(&path) && say(&out).contains("../../../home/outside.dart"),
+                "{}",
+                say(&out)
+            );
+            assert!(matches!(
+                record_of(&repo, "dart-analyze")?.evidence,
+                Evidence::ToolReport { .. }
+            ));
+            fs::remove_dir_all(&repo.records)?;
+        }
+        fs::remove_file(app.join(&path))?;
+    }
+    fs::remove_file(app.join("bin/escape.dart"))?;
+    write(&app, "lib/main.dart", "import 'package:app/relay';")?;
+    write(&app, "lib/relay", "export 'hub.inc';")?;
+    for (body, safe) in [
+        ("export 'local.dart';", true),
+        ("export '../../../home/outside.dart';", false),
+    ] {
+        write(&app, "lib/hub.inc", body)?;
+        for again in [false, true] {
+            let out = check()?;
+            assert!(out.status.success(), "{}", say(&out));
+            assert_eq!(
+                matches!(
+                    record_of(&repo, "dart-analyze")?.evidence,
+                    Evidence::StoreHit { .. }
+                ),
+                safe && again
+            );
+            if !safe {
+                assert!(say(&out).contains("lib/hub.inc"), "{}", say(&out));
+            }
+            fs::remove_dir_all(&repo.records)?;
+        }
+    }
     write(&app, "lib/main.dart", "analyzer: {}")?;
     for _ in 0..2 {
         let out = check()?;

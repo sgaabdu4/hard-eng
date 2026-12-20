@@ -362,6 +362,19 @@ mod tests {
         index.written = stat.ctime.0 + 1;
         index.entries[0].stat = Some(stat);
         assert!(read(&index)?);
+        index.written = written;
+        assert!(!read(&index)?);
+        let modified = fs::metadata(&path)?.modified()?;
+        fs::write(&path, b"two")?;
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(modified)?;
+        assert_eq!(fs::metadata(&path)?.modified()?, modified);
+        assert!(
+            read(&index)?,
+            "a same-size rewrite with the old mtime must be read"
+        );
         Ok(())
     }
 
