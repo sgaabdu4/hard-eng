@@ -62,10 +62,15 @@ pub(super) struct Process {
     pub start: u64,
 }
 
+fn gone(error: &io::Error) -> bool {
+    const ESRCH: i32 = 3;
+    error.kind() == ErrorKind::NotFound || error.raw_os_error() == Some(ESRCH)
+}
+
 fn stat(pid: u32) -> io::Result<Option<(Process, u32)>> {
     let data = match fs::read(format!("/proc/{pid}/stat")) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) if gone(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
     let fields = data.rsplit(|b| *b == b')').next().ok_or_else(invalid)?;
@@ -141,4 +146,24 @@ pub(super) fn sample() -> (u64, u64) {
     let pid = std::process::id();
     let parent = rss(pid);
     (parent, tree(pid).saturating_sub(parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    #[test]
+    fn an_open_proc_file_can_lose_its_process() -> io::Result<()> {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()?;
+        let mut file = fs::File::open(format!("/proc/{}/stat", child.id()))?;
+        let mut bytes = Vec::new();
+        assert!(child.wait()?.success());
+        let error = file.read_to_end(&mut bytes).err().ok_or_else(invalid)?;
+        assert!(gone(&error));
+        assert!(gone(&io::Error::from(ErrorKind::NotFound)));
+        assert!(!gone(&io::Error::from(ErrorKind::PermissionDenied)));
+        Ok(())
+    }
 }
