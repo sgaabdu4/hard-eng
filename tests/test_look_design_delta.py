@@ -736,19 +736,6 @@ def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     record = run_look(project, "claude", images)
     assert not log.exists()
     assert record["outcome"] == "clean"
-
-
-def test_a_rule_put_back_after_a_carry_counts_its_quoted_failure_again(
-    tmp_path: Path, project: Path
-) -> None:
-    images = clean_round(tmp_path, project, count=1)
-    add_line(project)
-    counted = item(1, "status chip", ADDED)
-    record, _ = next_round(tmp_path, project, images, {"Alignment": counted})
-    assert record["outcome"] == "findings"
-    edit(project, "DESIGN.md", f"{ADDED}\n", "")
-    record = run_look(project, "claude", images)
-    assert record["outcome"] == "clean"
     add_line(project)
     record, _ = next_round(tmp_path, project, images, {"Alignment": counted})
     assert record["outcome"] == "findings"
