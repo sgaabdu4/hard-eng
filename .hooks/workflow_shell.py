@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -465,28 +465,28 @@ def split_shell_segments(line: str) -> list[ShellSegment]:
     return out
 
 
-def _skip_flags(tokens: list[str], index: int) -> int:
+def skip_flags(
+    tokens: list[str], index: int, takes_value: Callable[[str], bool]
+) -> int:
     while index < len(tokens) and tokens[index].startswith("-"):
         flag = tokens[index]
         if flag == "--":
             return index + 1
-        index += 2 if flag in LAUNCHER_VALUE_FLAGS else 1
+        index += 2 if takes_value(flag) else 1
     return index
+
+
+def time_flag_takes_value(flag: str) -> bool:
+    return flag in TIME_VALUE_LONG or (
+        len(flag) >= 2
+        and flag[1] != "-"
+        and flag[-1] in {"f", "o"}
+        and all(ch in TIME_NO_ARG_SHORT for ch in flag[1:-1])
+    )
 
 
 def skip_time_flags(tokens: list[str], index: int) -> int:
-    while index < len(tokens) and tokens[index].startswith("-"):
-        flag = tokens[index]
-        if flag == "--":
-            return index + 1
-        takes_value = flag in TIME_VALUE_LONG or (
-            len(flag) >= 2
-            and flag[1] != "-"
-            and flag[-1] in {"f", "o"}
-            and all(ch in TIME_NO_ARG_SHORT for ch in flag[1:-1])
-        )
-        index += 2 if takes_value else 1
-    return index
+    return skip_flags(tokens, index, time_flag_takes_value)
 
 
 def skip_launcher_prefix(tokens: list[str]) -> list[str]:
@@ -498,11 +498,11 @@ def skip_launcher_prefix(tokens: list[str]) -> list[str]:
         elif (base := PurePosixPath(word).name) == "time":
             index = skip_time_flags(tokens, index + 1)
         elif base in {"env", "command", "exec", "sudo", "nohup", "bunx", "npx"}:
-            index = _skip_flags(tokens, index + 1)
+            index = skip_flags(tokens, index + 1, LAUNCHER_VALUE_FLAGS.__contains__)
         elif (
             index + 1 < len(tokens) and (base, tokens[index + 1]) in TWO_WORD_LAUNCHERS
         ):
-            index = _skip_flags(tokens, index + 2)
+            index = skip_flags(tokens, index + 2, LAUNCHER_VALUE_FLAGS.__contains__)
         else:
             break
     return tokens[index:]
