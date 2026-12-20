@@ -74,15 +74,18 @@ const drawsSide = (el, side) => {
   const s = info.get(el).s, w = parseFloat(s[`border${side}Width`]) || 0;
   return s.boxShadow !== "none" || /gradient/.test(s.backgroundImage) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && opaque(s.backgroundColor)) || (w >= 1 && s[`border${side}Style`] !== "none" && opaque(s[`border${side}Color`]));
 };
-const hard = (el, side) => el.matches(CONTROLS + ",img,svg,video,canvas,hr") || (box.has(el) && drawsSide(el, side));
+const WIDGETS = "input[type=checkbox],input[type=radio],input[type=range]";
+const drawnControl = (el, side) => el.matches(CONTROLS) && ((el.matches(WIDGETS) && info.get(el).s.appearance !== "none") || drawsSide(el, side));
+const hard = (el, side) => el.matches("img,svg,video,canvas,hr") || drawnControl(el, side) || (box.has(el) && drawsSide(el, side));
 const inkEdge = (el, bottom) => {
   let edge = null;
   const side = bottom ? "Bottom" : "Top";
   for (const n of [el, ...el.querySelectorAll("*")]) {
     if (!info.has(n) || preview(n) || (n.closest("svg") !== null && n.tagName !== "svg")) continue;
-    const firm = hard(n, side);
+    const drawn = hard(n, side), lines = !drawn && n.matches(CONTROLS) ? lineBoxes(textNodes(n)) : null;
+    const firm = drawn || !!lines?.length;
     if (!firm && !hasText(n)) continue;
-    const v = bottom ? info.get(n).b.bottom : info.get(n).b.top;
+    const v = lines?.length ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
     if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
   }
   return edge;
