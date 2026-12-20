@@ -143,7 +143,7 @@ pub fn coverage(
     reports: &[(String, PathBuf)],
 ) -> Result<String, Unnamed> {
     let mut text = Text::default();
-    text.line(&[FORMAT, "job", jobs::COVERED, "rules", "1"]);
+    text.line(&[FORMAT, "job", jobs::COVERED, "rules", "2"]);
     text.line(&["test", &test.key]);
     text.line(&["base-to-tree", &loaded.base, &loaded.diff_identity]);
     text.line(&crate::covered::PROBE);

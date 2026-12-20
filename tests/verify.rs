@@ -1558,7 +1558,46 @@ fn a_folder_named_bunfig_in_a_counted_place_is_refused_by_name() -> Result<(), B
 }
 
 #[test]
-fn only_a_lone_cr_widens_coverage_to_old_uncovered_lines() -> Result<(), Box<dyn Error>> {
+fn shifted_coverage_reports_the_last_bun_line_and_the_first_separator() -> Result<(), Box<dyn Error>>
+{
+    for (tag, separator) in [("cr", "\r"), ("ls", "\u{2028}"), ("ps", "\u{2029}")] {
+        let repo = ready(&format!("coverage-last-{tag}"))?;
+        let file = "packages/shared/src/shift.ts";
+        fs::write(
+            repo.root.join(file),
+            format!(
+                "/* π{separator}a{separator}b */\nexport function x(a:number){{\n if(a===1)return 1;\n return 0; }}\n"
+            ),
+        )?;
+        let missing = text(&repo.run("verify")?.stderr);
+        assert!(
+            missing.contains("no test loads this file") && missing.contains("LF line 1, column 5"),
+            "{missing}"
+        );
+        fs::write(
+            repo.root.join("packages/shared/src/shift.test.ts"),
+            "import {test} from 'bun:test'; import {x} from './shift'; test('first',()=>{x(1)});\n",
+        )?;
+        let result = repo.run("verify")?;
+        let errors = text(&result.stderr);
+        assert!(
+            !result.status.success()
+                && errors.contains("shift.ts:6 no test reaches this line")
+                && errors.contains("LF line 1, column 5"),
+            "{errors}"
+        );
+        repo.append(
+            "packages/shared/src/shift.test.ts",
+            "test('last',()=>{x(0)});\n",
+        )?;
+        assert!(repo.run("verify")?.status.success());
+    }
+    Ok(())
+}
+
+#[test]
+fn lone_cr_but_neither_lf_nor_crlf_widens_coverage_to_old_uncovered_lines()
+-> Result<(), Box<dyn Error>> {
     for (tag, separator, pass) in [
         ("lf", "\n", true),
         ("crlf", "\r\n", true),

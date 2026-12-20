@@ -50,7 +50,28 @@ struct Changed {
     file: String,
     lines: Vec<u32>,
     unknown: bool,
-    whole: bool,
+    repair: Option<String>,
+}
+
+fn separator(bytes: &[u8]) -> Option<String> {
+    std::str::from_utf8(bytes)
+        .ok()?
+        .split_inclusive('\n')
+        .enumerate()
+        .find_map(|(row, line)| {
+            let (column, c) = line
+                .strip_suffix("\r\n")
+                .unwrap_or(line)
+                .chars()
+                .enumerate()
+                .find(|(_, c)| matches!(c, '\r' | '\u{2028}' | '\u{2029}'))?;
+            Some(format!(
+                "remove U+{:04X} at LF line {}, column {}",
+                u32::from(c),
+                row + 1,
+                column + 1
+            ))
+        })
 }
 
 pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool {
@@ -76,7 +97,7 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
                 file: line.path,
                 lines: Vec::new(),
                 unknown: false,
-                whole: false,
+                repair: None,
             })
             .lines
             .push(line.line);
@@ -88,7 +109,7 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
                 file: path,
                 lines: Vec::new(),
                 unknown: false,
-                whole: false,
+                repair: None,
             })
             .unknown = true;
     }
@@ -99,18 +120,15 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
             continue;
         }
         let bytes = fs::read(loaded.root.join(path)).map_err(io)?;
-        if bytes
-            .split_inclusive(|b| *b == b'\n')
-            .any(|line| line.strip_suffix(b"\r\n").unwrap_or(line).contains(&b'\r'))
-        {
+        if let Some(repair) = separator(&bytes) {
             let count = bytes.split_inclusive(|b| *b == b'\n').count();
             let item = found.entry(path.clone()).or_insert_with(|| Changed {
                 file: path.clone(),
                 lines: Vec::new(),
                 unknown: false,
-                whole: false,
+                repair: None,
             });
-            item.whole = true;
+            item.repair = Some(repair);
             item.lines = (1..=u32::try_from(count)
                 .map_err(|_| CheckError("too many source lines".into()))?)
                 .collect();
@@ -230,20 +248,29 @@ fn judge(
                     findings.push(finding(&item.file, 1, UNKNOWN));
                     continue;
                 }
-                match listed.get(&item.file) {
-                    Some(hits) if item.whole => findings.extend(
-                        hits.iter()
-                            .filter(|(_, hits)| **hits == 0)
-                            .map(|(line, _)| finding(&item.file, *line, UNCOVERED)),
-                    ),
-                    Some(hits) => findings.extend(
+                match (listed.get(&item.file), &item.repair) {
+                    (Some(hits), Some(repair)) => {
+                        findings.extend(hits.iter().filter(|(_, hits)| **hits == 0).map(
+                            |(line, _)| {
+                                finding(
+                                    &item.file,
+                                    *line,
+                                    &format!("{UNCOVERED} (Bun line {line}, {repair})"),
+                                )
+                            },
+                        ))
+                    }
+                    (Some(hits), None) => findings.extend(
                         item.lines
                             .iter()
                             .filter(|line| hits.get(line) == Some(&0))
                             .map(|line| finding(&item.file, *line, UNCOVERED)),
                     ),
-                    None if has_no_code(lease, bun, &loaded.root, &item.file)? => {}
-                    None => {
+                    (None, Some(repair)) => {
+                        findings.push(finding(&item.file, 1, &format!("{NOT_LOADED} ({repair})")))
+                    }
+                    (None, None) if has_no_code(lease, bun, &loaded.root, &item.file)? => {}
+                    (None, None) => {
                         let first = item.lines.first().copied().unwrap_or(1);
                         findings.push(finding(&item.file, first, NOT_LOADED));
                     }
