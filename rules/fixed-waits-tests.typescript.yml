@@ -5,6 +5,7 @@ rule:
   kind: call_expression
   any:
     - pattern: $PAGE.waitForTimeout($MS)
+    - pattern: $PAGE?.waitForTimeout($MS)
     - pattern: waitForTimeout($MS)
       inside: {kind: await_expression}
     - all:
@@ -36,6 +37,9 @@ when:
   WAIT: uiTest
 ---
 bad:
+  - source: |-
+      await page?.waitForTimeout(500)
+    lines: [1]
   - source: |-
       import "@playwright/test"; await new Promise<void>((r) => setTimeout(r, 500));
     lines: [1]

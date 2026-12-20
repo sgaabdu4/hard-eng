@@ -3,7 +3,7 @@ language: TypeScript
 scope: owned
 rule:
   kind: pair
-  regex: '^(?:numRuns\s*:\s*0*[0-4]|endOnFailure\s*:\s*true|(?:interruptAfterTimeLimit|skipAllAfterTimeLimit)\s*:\s*0+|maxCommands\s*:\s*0*[01])$'
+  regex: '^(?:numRuns\s*:\s*0*[0-4]|endOnFailure\s*:\s*true|(?:interruptAfterTimeLimit|skipAllAfterTimeLimit)\s*:\s*0+|maxCommands\s*:\s*0*[01])(?:\s+(?:as|satisfies)\s+[\w.]+)?$'
   inside:
     kind: object
     any:
@@ -39,6 +39,9 @@ rule:
                     - pattern: fc.commands($CMDS, $OPTIONS)
 ---
 bad:
+  - source: |-
+      fc.assert(prop, {numRuns: 1 as number})
+    lines: [1]
   - source: |-
       fc.assert(prop, {numRuns: 4});
       fc.configureGlobal({numRuns: 1})

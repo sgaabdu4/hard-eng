@@ -6,12 +6,18 @@ rule:
   regex: '^(?:[\w$]+\s*\.\s*)*request\s*\.\s*(?:post|put|patch|delete)\s*\('
   inside:
     stopBy: end
-    follows:
-      stopBy: end
-      has:
-        stopBy: end
-        kind: member_expression
-        regex: '^page\s*\.'
+    any:
+      - follows: &step
+          stopBy: end
+          has:
+            stopBy: end
+            kind: member_expression
+            regex: '^page\s*\.'
+      - has:
+          stopBy: end
+          kind: call_expression
+          follows: *step
+          regex: '^(?:[\w$]+\.)*request\.(post|put|patch|delete)\('
     inside:
       kind: statement_block
       inside:
@@ -23,6 +29,9 @@ rule:
             regex: '^test(?:\s*\.\s*only)?\s*\('
 ---
 bad:
+  - source: |-
+      import {test} from "@playwright/test"; test("go",async ({page,request})=>{await Promise.all([page.waitForResponse("/"), request.post("/")]);})
+    lines: [1]
   - source: |-
       import {test} from "@playwright/test"; test("go",async ({page,request})=>{await page.goto("/"); await page.request.post("/");})
     lines: [1]
