@@ -29,23 +29,34 @@ when:
 ---
 bad:
   - source: 'import "playwright"; list.nth(1)'
+    path: tests/sample.js
     lines: [1]
   - source: |-
       page.locator("li:nth-child(2)");
       page.locator("//ul/li[2]")
+    path: tests/sample.js
     lines: [1, 2]
   - source: 'page.getByRole("button").nth(1)'
+    path: tests/sample.js
     lines: [1]
   - source: 'page.mouse.click(10,20)'
+    path: tests/sample.js
     lines: [1]
   - source: 'page.locator(".Button_root__ab123")'
+    path: tests/sample.js
     lines: [1]
 good:
-  - 'page.getByRole("button")'
+  - source: 'page.getByRole("button")'
+    path: tests/sample.js
 near:
-  - |-
-    expect(list.nth(1)).toBe(2)
-  - 'page.locator("button")'
-  - 'page.locator("//ul/li[@role]")'
-  - 'page.locator(".button")'
-  - 'items.find(x => x.id === 1)'
+  - source: |-
+      expect(list.nth(1)).toBe(2)
+    path: tests/sample.js
+  - source: 'page.locator("button")'
+    path: tests/sample.js
+  - source: 'page.locator("//ul/li[@role]")'
+    path: tests/sample.js
+  - source: 'page.locator(".button")'
+    path: tests/sample.js
+  - source: 'items.find(x => x.id === 1)'
+    path: tests/sample.js

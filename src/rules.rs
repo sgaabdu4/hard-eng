@@ -25,15 +25,30 @@ type Tree = AstGrep<StrDoc<Language>>;
 #[serde(deny_unknown_fields)]
 struct Bad {
     source: String,
+    path: Option<String>,
     lines: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[serde(untagged)]
+enum Passing {
+    Plain(String),
+    Located { path: String, source: String },
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Examples {
     bad: Vec<Bad>,
-    good: Vec<String>,
-    near: Vec<String>,
+    good: Vec<Passing>,
+    near: Vec<Passing>,
+}
+
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub findings: Vec<Location>,
+    pub partial_files: Vec<String>,
 }
 
 pub struct Engine {
@@ -62,7 +77,7 @@ impl Engine {
     pub fn scan<'a>(
         &self,
         files: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Result<Vec<Location>, String> {
+    ) -> Result<Scan, String> {
         self.scan_with_context(
             files
                 .into_iter()
@@ -73,8 +88,8 @@ impl Engine {
     pub fn scan_with_context<'a>(
         &self,
         files: impl IntoIterator<Item = (&'a str, &'a str, Context)>,
-    ) -> Result<Vec<Location>, String> {
-        let mut hits = Vec::new();
+    ) -> Result<Scan, String> {
+        let mut scan = Scan::default();
         for (file, source, context) in files {
             let Some(lang) = language(file) else { continue };
             let rules = self
@@ -86,11 +101,16 @@ impl Engine {
             }
             #[cfg(test)]
             self.parses.set(self.parses.get() + 1);
-            let tree = parse(lang, source).map_err(|e| format!("{file}: {e}"))?;
+            let doc =
+                StrDoc::try_new(source, lang).map_err(|e| format!("{file}: parse failed: {e}"))?;
+            if doc.tree.root_node().has_error() {
+                scan.partial_files.push(file.to_owned());
+            }
+            let tree = Tree::doc(doc);
             let facts = scope::Facts::new(file, &tree, context);
             for rule in rules.filter(|r| facts.accepts(r.scope)) {
                 for line in lines(&tree, rule, Some(&facts))? {
-                    hits.push(Location {
+                    scan.findings.push(Location {
                         file: file.to_owned(),
                         line: Some(line),
                         rule: Some(rule.config.id.clone()),
@@ -98,7 +118,7 @@ impl Engine {
                 }
             }
         }
-        Ok(hits)
+        Ok(scan)
     }
 }
 
@@ -181,25 +201,46 @@ impl Examples {
             if bad.lines.is_empty() {
                 return Err("bad example needs expected lines".into());
             }
-            check_example(rule, "bad", &bad.source, &bad.lines)?;
+            check_example(rule, "bad", bad.path.as_deref(), &bad.source, &bad.lines)?;
         }
         for (kind, cases) in [("good", &self.good), ("near", &self.near)] {
-            for source in cases {
-                check_example(rule, kind, source, &[])?;
+            for case in cases {
+                let (path, source) = match case {
+                    Passing::Plain(s) => (None, s),
+                    Passing::Located { path, source } => (Some(path.as_str()), source),
+                };
+                check_example(rule, kind, path, source, &[])?;
             }
         }
         Ok(())
     }
 }
 
-fn check_example(rule: &Rule, kind: &str, source: &str, expected: &[u32]) -> Result<(), String> {
+fn check_example(
+    rule: &Rule,
+    kind: &str,
+    path: Option<&str>,
+    source: &str,
+    expected: &[u32],
+) -> Result<(), String> {
     let tree = parse(rule.config.language, source).map_err(|e| format!("{kind}: {e}"))?;
-    let facts = matches!(rule.scope, Scope::TestOrE2e | Scope::Journey)
-        .then(|| scope::Facts::new("sample.test.ts", &tree, Context::default()));
-    let actual = if facts.as_ref().is_some_and(|file| !file.accepts(rule.scope)) {
+    if !rule.when.is_empty() && path.is_none_or(str::is_empty) {
+        return Err(format!("{kind} example requires a path for when"));
+    }
+    let context = Context {
+        ui: true,
+        library: rule.scope == Scope::Library,
+        ..Context::default()
+    };
+    let file = path.unwrap_or("sample.test.ts");
+    let facts = scope::Facts::new(file, &tree, context);
+    let actual = if (path.is_some()
+        && (!rule.scope.reads(file, context) || !facts.accepts(rule.scope)))
+        || (rule.scope == Scope::Journey && !facts.accepts(rule.scope))
+    {
         Vec::new()
     } else {
-        lines(&tree, rule, facts.as_ref())?
+        lines(&tree, rule, Some(&facts))?
     };
     if actual != expected {
         return Err(format!(
@@ -220,6 +261,9 @@ fn parse(lang: Language, source: &str) -> Result<Tree, String> {
 fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<Vec<u32>, String> {
     tree.root()
         .find_all(&rule.config.matcher)
+        .filter(|m| {
+            !m.ancestors().any(|n| n.is_error()) && !m.dfs().any(|n| n.is_error() || n.is_missing())
+        })
         .filter(|m| {
             facts.is_none_or(|file| {
                 rule.when.iter().all(|(name, condition)| {

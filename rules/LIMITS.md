@@ -1,4 +1,18 @@
-# JavaScript parsing limits
+# Partial parses
+
+Both scan methods return findings and a `partial_files` list. A path on
+that list has a syntax error or missing node. Inspect the list even when
+there are no findings. Unrelated prose can yield only a partial parse.
+Matches inside an error node or containing broken syntax are discarded.
+Other matches in the file and later files are retained. Rule examples
+must parse completely.
+
+Semgrep 1.187.0 also reports partial parses for `interface Box<in T>`,
+`interface Box<in out T>` and `import source x from "./a.wasm"`.
+Both scanners report a boolean array on the next line. Grammars can
+recover different spans for other invalid input.
+
+## JavaScript grammar limits
 
 - Auto-accessors such as `class C { accessor x = 1 }` fail with tree-sitter-javascript 0.25.0. Semgrep 1.187.0 reads the file.
 - Deferred imports such as `import defer * as mod from "./mod.js"` fail with tree-sitter-javascript 0.25.0. Semgrep 1.187.0 reports a partial parse and can still find a match on the next line.

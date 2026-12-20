@@ -5,6 +5,15 @@ hot-path tables describe possible changes where Semgrep 1.187.0 and the
 embedded rules agree. Count the effect of each proposal on real code
 before adopting it.
 
+## Retained decisions
+
+| Check | Example | Decision |
+| --- | --- | --- |
+| real-clock-tests | `test("a", () => Date.now()); test("b", () => vi.useFakeTimers())` | The plan exempts the file. The reference limits the exception to the covered test and reports the first read. |
+| Theme file names | `ApiTokens.tsx` with two sibling `key="a"` elements or `EditColor.tsx` with `bg-[#abc]` | Both readers treat these names as themes and skip the key or colour-literal check. |
+| ui-typed-values | `const ticket = "#1024"` and `const issue = "#100"` | Both readers report these as colours even when the digits label tickets. |
+| ui-screen-styling | `<p className="sr-only"/>` | The reference exempts the class when a library stylesheet defines `.sr-only`. The scanner needs that cross-file list before it can apply the exemption. |
+
 ## positional-selectors
 
 In a test, `page.getByRole("button").nth(1)` selects by position.

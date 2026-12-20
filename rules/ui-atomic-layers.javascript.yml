@@ -21,19 +21,24 @@ bad:
       import {Panel} from "../organisms/Panel";
       import {Card} from "../molecules/Card";
       export const X = () => null
+    path: ui/lib/atoms/View.jsx
     lines: [1, 2]
   - source: |-
       import "../templates/Page";
       export function X(){}
+    path: ui/lib/atoms/View.jsx
     lines: [1]
 good:
-  - |-
-    import "./Y";
-    export function X(){}
+  - source: |-
+      import "./Y";
+      export function X(){}
+    path: ui/lib/atoms/View.jsx
 near:
-  - |-
-    import "pkg/organisms/Box";
-    export function X(){}
-  - |-
-    import "../atoms/Y";
-    export function X(){}
+  - source: |-
+      import "pkg/organisms/Box";
+      export function X(){}
+    path: ui/lib/atoms/View.jsx
+  - source: |-
+      import "../atoms/Y";
+      export function X(){}
+    path: ui/lib/atoms/View.jsx

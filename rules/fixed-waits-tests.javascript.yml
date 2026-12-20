@@ -39,27 +39,37 @@ when:
 bad:
   - source: |-
       await page?.waitForTimeout(500)
+    path: tests/sample.js
     lines: [1]
   - source: |-
       page.waitForTimeout(500);
       await page.waitForTimeout(250)
+    path: tests/sample.js
     lines: [1, 2]
   - source: |-
       import "react";
       await sleep(10)
+    path: tests/sample.js
     lines: [2]
   - source: |-
       import "react";
       await setTimeout(20)
+    path: tests/sample.js
     lines: [2]
   - source: |-
       import "react";
       await new Promise(resolve => setTimeout(resolve, 100))
+    path: tests/sample.js
     lines: [2]
 good:
-  - 'await page.waitForLoadState()'
+  - source: 'await page.waitForLoadState()'
+    path: tests/sample.js
 near:
-  - 'await sleep(10)'
-  - 'import "react"; await sleep(0)'
-  - 'import "react"; setTimeout(callback, 20)'
-  - 'import "react"; while (!ready()) { await sleep(10) }'
+  - source: 'await sleep(10)'
+    path: tests/sample.js
+  - source: 'import "react"; await sleep(0)'
+    path: tests/sample.js
+  - source: 'import "react"; setTimeout(callback, 20)'
+    path: tests/sample.js
+  - source: 'import "react"; while (!ready()) { await sleep(10) }'
+    path: tests/sample.js

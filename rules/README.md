@@ -62,8 +62,10 @@ Use `when: {TARGET: {folders: [lower, leaf]}}` to restrict a branch
 that binds `$TARGET` to files under either folder. The names are whole
 path segments, matched without case. Branches without that capture still
 apply. Use `exceptStemSuffix: button` to skip one branch in files whose
-stem ends in Button, regardless of case. UI snippets exercise patterns independently of file selection.
-Run the scope tests to check selection with paths and project context.
+stem ends in Button, regardless of case. Every example of a rule with `when` needs a repository-relative `path`.
+Use `source` and `path` for passing cases and include `lines` for bad cases.
+The reader applies file selection and capture conditions to that path.
+Library examples supply library membership and UI examples supply UI membership.
 
 Test checks accept all eight JS and TS extensions. Use `test` for test
 names and folders, `test-or-e2e` to include the E2E suite, `owned` for

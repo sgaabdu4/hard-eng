@@ -24,29 +24,39 @@ bad:
       from playwright.sync_api import Page
       time.sleep(1)
       page.wait_for_timeout(20)
+    path: tests/sample.py
     lines: [2, 3]
   - source: |-
       import selenium
       sleep(1)
       asyncio.sleep(delay)
+    path: tests/sample.py
     lines: [2, 3]
   - source: page.wait_for_timeout(0)
+    path: tests/sample.py
     lines: [1]
 good:
-  - page.wait_for_selector("button")
+  - source: page.wait_for_selector("button")
+    path: tests/sample.py
 near:
-  - |-
-    import playwright
-    time.sleep(0)
-    asyncio.sleep(0.0)
-  - |-
-    import appium
-    clock.sleep(1)
-  - |-
-    import appium
-    sleep(delay)
-  - wait_for_timeout(20)
-  - time.sleep(1)
-  - |-
-    import selenium_extra
-    asyncio.sleep(1)
+  - source: |-
+      import playwright
+      time.sleep(0)
+      asyncio.sleep(0.0)
+    path: tests/sample.py
+  - source: |-
+      import appium
+      clock.sleep(1)
+    path: tests/sample.py
+  - source: |-
+      import appium
+      sleep(delay)
+    path: tests/sample.py
+  - source: wait_for_timeout(20)
+    path: tests/sample.py
+  - source: time.sleep(1)
+    path: tests/sample.py
+  - source: |-
+      import selenium_extra
+      asyncio.sleep(1)
+    path: tests/sample.py

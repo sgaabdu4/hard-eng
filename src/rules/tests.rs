@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn example_paths_test_the_declared_folder_and_cannot_be_omitted() -> Result<(), String> {
+    let name = "ui-atomic-layers.typescript.yml";
+    let text = include_str!("../../rules/ui-atomic-layers.typescript.yml");
+    Engine::load(&[(name, text)])?;
+    let wrong = text.replace("folders: [atom, atoms]", "folders: [typo]");
+    let message = Engine::load(&[(name, &wrong)]).err().unwrap_or_default();
+    assert!(message.contains("expected lines"), "{message}");
+    let missing = text.replacen("    path: ui/lib/atoms/View.tsx\n", "", 1);
+    let message = Engine::load(&[(name, &missing)]).err().unwrap_or_default();
+    assert!(message.contains("path"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn partial_parse_does_not_drop_later_statements_or_files() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let report = engine.scan([
+        (
+            "a.ts",
+            "export interface Box<in T> { value: T }\nnew Array(n).fill(false)",
+        ),
+        (
+            "b.ts",
+            "export interface Box<in out T> { value: T }\nnew Array(n).fill(false)",
+        ),
+        (
+            "c.js",
+            "import source x from './a.wasm';\nnew Array(n).fill(false)",
+        ),
+        ("d.ts", "This is entirely unrelated prose !@# ???"),
+        ("e.ts", "new Array(n).fill(false)"),
+    ])?;
+    assert_eq!(report.partial_files, ["a.ts", "b.ts", "c.js", "d.ts"]);
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .map(|h| (h.file.as_str(), h.line))
+            .collect::<Vec<_>>(),
+        [
+            ("a.ts", Some(2)),
+            ("b.ts", Some(2)),
+            ("c.js", Some(2)),
+            ("e.ts", Some(1))
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn generated_sources_are_skipped_before_parsing() -> Result<(), String> {
     let engine = Engine::embedded()?;
     let generated = Context {
@@ -12,10 +62,11 @@ fn generated_sources_are_skipped_before_parsing() -> Result<(), String> {
         ("src/a.js", "new Array(n).fill(false)"),
         ("src/a.py", "[False] * n"),
     ] {
-        assert_eq!(engine.scan([(file, source)])?.len(), 1);
+        assert_eq!(engine.scan([(file, source)])?.findings.len(), 1);
         assert!(
             engine
                 .scan_with_context([(file, source, generated)])?
+                .findings
                 .is_empty()
         );
     }
@@ -59,10 +110,15 @@ fn python_paths_and_imports_limit_hook_rules() -> Result<(), String> {
                 )
                 .replace("source: bad()", "source: import playwright; bad()");
         }
+        let yaml = if scope == "test-or-e2e" {
+            example_paths(&yaml, "tests/sample.py")
+        } else {
+            yaml
+        };
         let engine = Engine::load(&[("first.python.yml", &yaml)])?;
         let source = format!("{prefix}\nbad()");
         assert_eq!(
-            !engine.scan([(file, source.as_str())])?.is_empty(),
+            !engine.scan([(file, source.as_str())])?.findings.is_empty(),
             expected,
             "{scope} {file} {prefix}"
         );
@@ -85,9 +141,16 @@ fn python_uses_the_same_reader_and_scope_checks() -> Result<(), String> {
         ("src/a.ts", 1),
         ("src/a.py.txt", 0),
     ] {
-        assert_eq!(engine.scan([(file, "bad()")])?.len(), count, "{file}");
+        assert_eq!(
+            engine.scan([(file, "bad()")])?.findings.len(),
+            count,
+            "{file}"
+        );
     }
-    assert!(engine.scan([("src/a.py", "def :")]).is_err());
+    assert_eq!(
+        engine.scan([("src/a.py", "def :")])?.partial_files,
+        ["src/a.py"]
+    );
     let broken = py.replace("lines: [1]", "lines: [2]");
     assert!(Engine::load(&[(name, &broken)]).is_err());
     Ok(())
@@ -132,7 +195,7 @@ fn test_scope_uses_test_names_e2e_folders_and_imports() -> Result<(), String> {
         let engine = Engine::load(&[(NAME, &yaml)])?;
         let source = format!("{prefix}bad()");
         assert_eq!(
-            !engine.scan([(file, source.as_str())])?.is_empty(),
+            !engine.scan([(file, source.as_str())])?.findings.is_empty(),
             expected,
             "{file} {prefix}"
         );
@@ -143,6 +206,7 @@ fn test_scope_uses_test_names_e2e_folders_and_imports() -> Result<(), String> {
         assert!(
             engine
                 .scan_with_context([(file, source.as_str(), generated)])?
+                .findings
                 .is_empty()
         );
     }
@@ -153,6 +217,7 @@ fn test_scope_uses_test_names_e2e_folders_and_imports() -> Result<(), String> {
 fn ui_operations_in_tests_share_import_and_path_checks() -> Result<(), String> {
     let yaml = SAMPLE.replace("  pattern: bad()", "  all: [{pattern: 'bad()'}, {pattern: '$MATCH'}]\nscope: test-or-e2e\nwhen: {MATCH: uiTest}")
         .replace("source: bad()", "source: import 'react'; bad()");
+    let yaml = example_paths(&yaml, "tests/sample.ts");
     let engine = Engine::load(&[(NAME, &yaml)])?;
     for (file, source, hit) in [
         ("tests/x.ts", "bad()", false),
@@ -164,7 +229,7 @@ fn ui_operations_in_tests_share_import_and_path_checks() -> Result<(), String> {
         ("tests/x.ts", "import 'reactive';bad()", false),
     ] {
         assert_eq!(
-            !engine.scan([(file, source)])?.is_empty(),
+            !engine.scan([(file, source)])?.findings.is_empty(),
             hit,
             "{file} {source}"
         );
@@ -178,19 +243,26 @@ fn path_conditions_apply_only_to_the_branch_that_captured_a_node() -> Result<(),
         "  pattern: bad()",
         "  any:\n    - all: [{pattern: 'bad()'}, {pattern: '$HIT'}]\n    - pattern: 'other()'\nwhen:\n  HIT: {folders: [lower, leaf]}",
     );
+    let yaml = example_paths(&yaml, "lower/sample.ts");
     let engine = Engine::load(&[(NAME, &yaml)])?;
     for (file, count) in [
         ("a/leaf/x.ts", 2),
         ("lower/sub/y.ts", 2),
         ("lowercase/z.ts", 1),
     ] {
-        assert_eq!(engine.scan([(file, "bad();other()")])?.len(), count);
+        assert_eq!(
+            engine.scan([(file, "bad();other()")])?.findings.len(),
+            count
+        );
     }
     refused(&yaml.replace("HIT:", "UNKNOWN:"), "UNKNOWN");
     let suffix = yaml.replace("folders: [lower, leaf]", "exceptStemSuffix: button");
     let scoped = Engine::load(&[(NAME, &suffix)])?;
     for (file, count) in [("SaveButton.tsx", 1), ("ButtonGroup.tsx", 2)] {
-        assert_eq!(scoped.scan([(file, "bad();other()")])?.len(), count);
+        assert_eq!(
+            scoped.scan([(file, "bad();other()")])?.findings.len(),
+            count
+        );
     }
     refused(&yaml.replace("folders:", "folder:"), "folder");
     Ok(())
@@ -283,7 +355,9 @@ fn scope_uses_membership_theme_and_rendering_context() -> Result<(), String> {
     ] {
         let yaml = SAMPLE.replace("rule:", &format!("scope: {scope}\nrule:"));
         let engine = Engine::load(&[(NAME, &yaml)])?;
-        let hits = engine.scan_with_context([(path, source, context)])?;
+        let hits = engine
+            .scan_with_context([(path, source, context)])?
+            .findings;
         assert_eq!(!hits.is_empty(), expected, "{scope} {path} {source}");
     }
     Ok(())
@@ -303,9 +377,12 @@ fn ui_scope_selects_owned_web_files_without_changing_production_rules() -> Resul
         "src/a_test.ts",
         "src/a.spec.tsx",
     ] {
-        assert!(engine.scan([(path, "bad()")])?.is_empty(), "{path}");
+        assert!(
+            engine.scan([(path, "bad()")])?.findings.is_empty(),
+            "{path}"
+        );
     }
-    assert_eq!(engine.scan([("src/a.ts", "bad()")])?.len(), 1);
+    assert_eq!(engine.scan([("src/a.ts", "bad()")])?.findings.len(), 1);
     refused(&web.replace("scope: web", "scope: wrong"), "wrong");
     Ok(())
 }
@@ -341,10 +418,12 @@ near:
   - 'const n = 1; try {} catch (n) { check(n) }'
 "#;
     let engine = Engine::load(&[(NAME, numbers)])?;
-    let hits = engine.scan([
-        ("a.ts", "const wait = 1; check(wait)"),
-        ("b.ts", "check(wait)"),
-    ])?;
+    let hits = engine
+        .scan([
+            ("a.ts", "const wait = 1; check(wait)"),
+            ("b.ts", "check(wait)"),
+        ])?
+        .findings;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].file, "a.ts");
     assert_eq!(engine.parses.get(), 2);
@@ -375,6 +454,18 @@ near: ['check("123456789 " + ("12345" + "67890"))']
     Engine::load(&[(NAME, text)])?;
     refused(&text.replace("words:", "wrods:"), "wrods");
     Ok(())
+}
+
+fn example_paths(yaml: &str, file: &str) -> String {
+    yaml.replace(
+        "    lines: [1]",
+        &format!("    path: {file}\n    lines: [1]"),
+    )
+    .replace("['ok()']", &format!("[{{source: 'ok()', path: {file}}}]"))
+    .replace(
+        "['bad(1)']",
+        &format!("[{{source: 'bad(1)', path: {file}}}]"),
+    )
 }
 
 const NAME: &str = "first.typescript.yml";
@@ -424,13 +515,15 @@ fn bad_rule_files_name_the_file_and_cause() {
 fn two_rules_share_one_parse_and_both_files_are_read() -> Result<(), String> {
     let second = SAMPLE.replace("first", "second");
     let engine = Engine::load(&[(NAME, SAMPLE), ("second.typescript.yml", &second)])?;
-    let hits = engine.scan([("a.ts", "bad()")])?;
+    let hits = engine.scan([("a.ts", "bad()")])?.findings;
     assert_eq!(engine.parses.get(), 1);
     assert_eq!(
         hits.iter().map(|h| h.rule.as_deref()).collect::<Vec<_>>(),
         [Some("first"), Some("second")]
     );
-    let hits = Engine::load(&[(NAME, SAMPLE)])?.scan([("a.ts", "bad()"), ("b.ts", "\nbad()")])?;
+    let hits = Engine::load(&[(NAME, SAMPLE)])?
+        .scan([("a.ts", "bad()"), ("b.ts", "\nbad()")])?
+        .findings;
     assert_eq!(
         hits.iter()
             .map(|h| (h.file.as_str(), h.line))
@@ -441,13 +534,18 @@ fn two_rules_share_one_parse_and_both_files_are_read() -> Result<(), String> {
 }
 
 #[test]
-fn syntax_errors_refuse_the_file_even_after_a_match() -> Result<(), String> {
+fn syntax_errors_mark_the_file_and_preserve_intact_matches() -> Result<(), String> {
     let engine = Engine::load(&[(NAME, SAMPLE)])?;
     for text in ["bad();\nconst = ;", "bad();\nif (a) {"] {
-        let error = engine.scan([("broken.ts", text)]).err().unwrap_or_default();
-        assert!(
-            error.contains("broken.ts") && error.contains("parse"),
-            "{error}"
+        let report = engine.scan([("broken.ts", text), ("valid.ts", "bad()")])?;
+        assert_eq!(report.partial_files, ["broken.ts"]);
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .map(|h| h.file.as_str())
+                .collect::<Vec<_>>(),
+            ["broken.ts", "valid.ts"]
         );
     }
     Ok(())
@@ -466,7 +564,7 @@ fn eight_endings_use_their_grammar() -> Result<(), String> {
             _ => "bad()",
         };
         let name = format!("a.{ext}");
-        let hits = engine.scan([(name.as_str(), source)])?;
+        let hits = engine.scan([(name.as_str(), source)])?.findings;
         let id = if ext.contains('t') { "first" } else { "other" };
         assert_eq!(hits.len(), 1, "{ext}");
         assert_eq!(hits[0].rule.as_deref(), Some(id));
@@ -495,9 +593,12 @@ fn only_production_paths_are_scanned() -> Result<(), String> {
         "xTests.swift/a.ts",
         "a.txt",
     ] {
-        assert!(engine.scan([(name, "bad()")])?.is_empty(), "{name}");
+        assert!(
+            engine.scan([(name, "bad()")])?.findings.is_empty(),
+            "{name}"
+        );
     }
-    assert_eq!(engine.scan([("src/a.ts", "bad()")])?.len(), 1);
+    assert_eq!(engine.scan([("src/a.ts", "bad()")])?.findings.len(), 1);
     Ok(())
 }
 
@@ -598,7 +699,10 @@ fn duplicate_rule_id_and_language_never_double_the_findings() -> Result<(), Stri
     let js = SAMPLE.replace("TypeScript", "JavaScript");
     let engine = Engine::load(&[(NAME, SAMPLE), ("first.javascript.yml", &js)])?;
     assert_eq!(
-        engine.scan([("a.ts", "bad()"), ("b.js", "bad()")])?.len(),
+        engine
+            .scan([("a.ts", "bad()"), ("b.js", "bad()")])?
+            .findings
+            .len(),
         2
     );
     let error = Engine::load(&[(NAME, SAMPLE), (NAME, SAMPLE)])

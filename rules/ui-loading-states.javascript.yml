@@ -64,26 +64,39 @@ when:
 bad:
   - source: |-
       export const View = ({ isLoading }) => (!isLoading ? <List /> : <Spinner />);
+    path: ui/screens/View.jsx
     lines: [1]
   - source: |-
       const label="Loading...";
       const x=<p>Loading…</p>
+    path: ui/screens/View.jsx
     lines: [1, 2]
   - source: 'const a=loading ? <Spinner/> : <List/>'
+    path: ui/screens/View.jsx
     lines: [1]
   - source: 'function View(){if (isLoading) return <Spin/>; return <List/>}'
+    path: ui/screens/View.jsx
     lines: [1]
   - source: 'const a = loading ? <CardSkeleton/> : <header><List/></header>'
+    path: ui/screens/View.jsx
     lines: [1]
   - source: 'const x=<Suspense fallback={null}><Page/></Suspense>'
+    path: ui/screens/View.jsx
     lines: [1]
   - source: 'const x=loading && <Spinner/>'
+    path: ui/screens/View.jsx
     lines: [1]
 good:
-  - 'const a=loading ? <RowSkeleton/> : <List/>'
+  - source: 'const a=loading ? <RowSkeleton/> : <List/>'
+    path: ui/screens/View.jsx
 near:
-  - "const view = !isLoading ? <List/> : <Skeleton/>"
-  - 'const a=selected ? <Spinner/> : <List/>'
-  - 'const a=<span aria-label="Loading..."/>'
-  - 'const label="Finished loading"'
-  - 'const x=<Suspense fallback={<RowSkeleton/>}><Page/></Suspense>'
+  - source: "const view = !isLoading ? <List/> : <Skeleton/>"
+    path: ui/screens/View.jsx
+  - source: 'const a=selected ? <Spinner/> : <List/>'
+    path: ui/screens/View.jsx
+  - source: 'const a=<span aria-label="Loading..."/>'
+    path: ui/screens/View.jsx
+  - source: 'const label="Finished loading"'
+    path: ui/screens/View.jsx
+  - source: 'const x=<Suspense fallback={<RowSkeleton/>}><Page/></Suspense>'
+    path: ui/screens/View.jsx

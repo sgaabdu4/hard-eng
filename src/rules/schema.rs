@@ -92,7 +92,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
     let samples: Value = from_str(examples).map_err(|e| e.to_string())?;
     keys(&samples, &["bad", "good", "near"])?;
     for bad in samples["bad"].as_array().ok_or("expected bad examples")? {
-        keys(bad, &["source", "lines"])?;
+        keys(bad, &["source", "lines", "path"])?;
     }
     Ok((config, examples, scope))
 }
