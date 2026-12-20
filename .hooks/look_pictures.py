@@ -419,13 +419,13 @@ def _delta_since(root: Path, owner: str, old: str) -> "Delta | None":
 
 
 def stamped(record: dict[str, object], keys: list[str], design: str) -> None:
-    """Give each entry of the record that a run writes the key of this run; a record that names a design digest names the one of this run. A picture held back after a design change that only removed lines so keeps its earlier read under the key of this run."""
+    """Give each entry of the record that a run writes the key of this run, and the record the design digest of this run, also a code record of skipped pictures, so a carried entry sits in a record that names the design under which it holds. A picture held back after a design change that only removed lines so keeps its earlier read under the key of this run."""
     entries = cast(list[dict[str, object]], record["images"])
     for entry, key in zip(entries, keys, strict=True):
         entry["inputs"] = key
-    if design and "design_doc" in record:
+    if design:
         record["design_doc"] = design
-    elif not design:
+    else:
         record.pop("design_doc", None)
 
 
