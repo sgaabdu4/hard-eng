@@ -202,17 +202,20 @@ class Pictures:
 
     @staticmethod
     def best_match(
-        picture: Picture, held: list[Held]
+        picture: Picture, held: list[Held], digest: str = ""
     ) -> tuple[int, dict[str, object]] | None:
-        """The newest entry of this picture, carried or read, and the index of its record: it holds the design, the verdict and the points under which the branch last judged the picture. The same route goes before the same file name only (see `same_picture`)."""
+        """The newest entry of this picture, carried or read, and the index of its record: it holds the design, the verdict and the points under which the branch last judged the picture. The same route goes before the same file name only (see `same_picture`); among entries of one record that match equally, the one with these bytes wins, so the order of the entries does not decide."""
         fallback: tuple[int, dict[str, object]] | None = None
         for index, pictures in enumerate(held):
             levels = [(same_picture(each, picture), item) for item, each in pictures]
-            if exact := next((item for level, item in levels if level == 2), None):
-                return index, exact
-            near = next((item for level, item in levels if level), None)
-            if near and fallback is None:
-                fallback = index, near
+            best = max((level for level, _ in levels), default=0)
+            ties = [item for level, item in levels if best and level == best]
+            if not ties:
+                continue
+            item = next((i for i in ties if i.get("sha256") == digest), ties[0])
+            if best == 2:
+                return index, item
+            fallback = fallback or (index, item)
         return fallback
 
 
@@ -389,7 +392,7 @@ def _newest_reads(
             newest[str(item.get("sha256"))] = id(item)
     found: dict[str, Read] = {}
     for file, digest in current:
-        judged = known.best_match(known.picture(file, digest), held)
+        judged = known.best_match(known.picture(file, digest), held, digest)
         record, item = (records[judged[0]], judged[1]) if judged else ({}, {})
         entries = cast(list[dict[str, object]], record.get("images", []))
         if (
