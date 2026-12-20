@@ -1,0 +1,38 @@
+id: ui-base-elements-in-library
+language: TypeScript
+scope: base
+rule:
+  any:
+    - kind: identifier
+      regex: '^(button|input|select|textarea|dialog)$'
+      inside:
+        regex: '^<[a-z]'
+        field: name
+    - any:
+        - pattern: createElement($TAG)
+        - pattern: $LIB.createElement($TAG)
+        - pattern: createElement($TAG, $$$)
+        - pattern: $LIB.createElement($TAG, $$$)
+constraints:
+  TAG:
+    regex: '^["''](button|input|select|textarea|dialog)["'']$'
+---
+bad:
+  - source: 'const a = <button><input/></button>'
+    lines: [1, 1]
+  - source: |-
+      const a = <><select/>
+      <textarea/>
+      <dialog/></>
+    lines: [1, 2, 3]
+  - source: |-
+      createElement("input", props);
+      React.createElement("button")
+    lines: [1, 2]
+good:
+  - 'const a=<Button/>'
+near:
+  - 'createElement(Component, props)'
+  - 'const a=<buttonGroup/>'
+  - 'const a = "<button>"'
+  - 'const a = <div>button</div>'
