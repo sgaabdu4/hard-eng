@@ -8,6 +8,8 @@
 
 ## Limits
 
+- On Linux the 100 ms warm target held at 5,000 installed files (18.281 ms median, 19.660 worst). At 50,000 it failed in 11 of 20 runs (100.075 ms median, 102.119 worst). At 200,000 it failed in all 20 (380.655 ms median, 471.544 worst). The median walk alone took 360.390 ms there. No size between those samples was measured.
+
 - The inspection graph keeps whole package jobs. A runtime reader of another package must declare that dependency. An imported file can also be read through a worker, preload or file operation that leaves no import edge.
 - The production readers require a run for each discovered test file and coverage records for changed sources with code. They cannot detect an omitted case inside a file when all declared counts still match, or an omitted record for an unchanged source. SARIF has no production consumer.
 
