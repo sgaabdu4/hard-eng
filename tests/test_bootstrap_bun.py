@@ -166,14 +166,13 @@ def test_a_tests_gate_that_does_not_start_bun_keeps_its_path(
 def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
     tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    del store
     batches: list[list[str]] = []
     before = os.environ["PATH"]
 
     def batch(selected: list[str], timeout: float) -> None:
         del timeout
         batches.append(selected)
-        if f"bun@{BUN}" in selected:
-            os.environ["PATH"] = f"{store}{os.pathsep}{os.environ['PATH']}"
 
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
@@ -188,26 +187,19 @@ def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
     tool_setup.provision_tools(tmp_path, [group("javascript", ["bun", "test"])], 30)
     biome = tool_setup.package_spec("biome")
     assert batches == [[biome], [biome], [biome, f"bun@{BUN}"]]
-    assert str(store) not in os.environ["PATH"].split(os.pathsep)
-    assert os.environ["PATH"].endswith(before)
+    assert os.environ["PATH"] == before
 
 
 def test_a_store_bun_already_on_path_stays_there(
-    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+    store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stand_in(store, "pinned")
+    import json
+
+    store.mkdir(parents=True)
     monkeypatch.setenv("PATH", f"{os.environ['PATH']}{os.pathsep}{store}")
     before = os.environ["PATH"]
-
-    def batch(selected: list[str], timeout: float) -> None:
-        del selected, timeout
-        os.environ["PATH"] = f"{store}{os.pathsep}{os.environ['PATH']}"
-
-    monkeypatch.setattr(tool_setup, "provision_batch", batch)
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-    gate = {"name": "tests", "role": "tests", "command": ["bun", "test"]}
-    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
-    tool_setup.provision_tools(tmp_path, [group], 30)
+    listed = json.dumps({"PATH": os.pathsep.join([str(store), before])})
+    tool_setup.export_tool_paths(listed, store.parents[3])
     assert os.environ["PATH"] == before
 
 
@@ -287,9 +279,7 @@ def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
         CI_LEAVES.clear()
 
 
-def test_the_added_paths_leave_out_the_store_bun(
-    store: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_added_paths_leave_out_the_store_bun(store: Path) -> None:
     import json
 
     data = store.parents[3]

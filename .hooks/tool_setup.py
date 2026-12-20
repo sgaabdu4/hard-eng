@@ -386,14 +386,11 @@ def provision_tools(
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
-    selected += (bun := bun_tests_batch(groups))
-    before = os.environ["PATH"]
+    selected += bun_tests_batch(groups)
     if selected and offline is not None:
         provision_batch(selected, timeout, offline=offline)
     elif selected:
         provision_batch(selected, timeout)
-    if bun:
-        os.environ["PATH"] = without_store_bun(os.environ["PATH"], before)
     if targets is not None:
         from sandbox_uv_cache import warm_gate_tools
 
@@ -681,7 +678,7 @@ def _resolve_offline(
     ):
         return False
     previous_path = os.environ["PATH"]
-    os.environ["PATH"] = os.pathsep.join([*paths, previous_path])
+    os.environ["PATH"] = os.pathsep.join([*without_store_bun(paths), previous_path])
     if not broken_tools(
         batch, data_directory, timeout, all_tools=all_tools or bool(paths)
     ):
@@ -923,7 +920,8 @@ def parsed_tool_paths(output: str, data_directory: Path) -> list[str]:
 
 def export_tool_paths(output: str, data_directory: Path) -> list[str]:
     tool_paths = parsed_tool_paths(output, data_directory)
-    os.environ["PATH"] = os.pathsep.join([*tool_paths, os.environ["PATH"]])
+    added = without_store_bun(tool_paths)
+    os.environ["PATH"] = os.pathsep.join([*added, os.environ["PATH"]])
     return tool_paths
 
 
