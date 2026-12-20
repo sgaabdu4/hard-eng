@@ -1,6 +1,7 @@
 id: ui-screen-styling
 language: TypeScript
 scope: screen
+syntax: operands
 rule:
   any:
     - kind: import_statement

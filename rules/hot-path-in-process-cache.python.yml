@@ -1,5 +1,6 @@
 id: hot-path-in-process-cache
 language: Python
+syntax: groups
 rule:
   any:
     - kind: import_statement

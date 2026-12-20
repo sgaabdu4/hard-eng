@@ -1,5 +1,6 @@
 id: hot-path-sequential-awaits
 language: Python
+syntax: groups
 rule:
   all:
     - kind: expression_statement

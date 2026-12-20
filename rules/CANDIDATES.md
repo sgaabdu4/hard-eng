@@ -5,6 +5,30 @@ hot-path tables describe possible changes where Semgrep 1.187.0 and the
 embedded rules agree. Count the effect of each proposal on real code
 before adopting it.
 
+## Closed exceptions for the generated comparison
+
+Only the following disagreements are allowed. A wrapper in this table
+means one of the generated syntax changes with the same operands,
+receiver, bindings, branch and return value. Check the changed expression
+before assigning an exception. A different receiver, condition, scope
+or binding needs its own comparison.
+
+| Reference error | Example | Verdict |
+| --- | --- | --- |
+| Positional locator | `page.getByRole("button").nth(1)` | The hook misses a position that can change when the page order changes. |
+| Literal key spelling | `<X key={"a"}/><X key={("a")}/>` | Comparing the source spelling misses identical sibling keys. Parentheses, static templates and erased type annotations preserve the key. |
+| Erased TypeScript syntax or grouping on a hook operand | `await page.waitForTimeout<number>(500)`, `const r = (await fetch(url)); if (!r.ok) return` | A text hook can miss a call, value or binding across a type argument, annotation, assertion, `satisfies` or parentheses. Those operators do not alter the value or the operation. This permits only an extra true hit on that operation. |
+| Optional execution of a hook call | `page?.waitForTimeout?.(500)` | The receiver can exist. A text hook that misses the optional chain leaves the same fixed wait unchecked. The same reasoning applies to a hook call on the same binding with the same arguments. |
+| Literal spelling in a hook | ``page.locator(`li:nth-child(2)`)`` | A template without substitutions has the same value as the quoted string. A hook that loses the literal solely because of the delimiter misses the same fault. |
+| Boolean branch or arrow notation in a hook | `loading ? <Spinner/> : <List/>`, `retry(() => { return c.run() })` | Parentheses around a condition and an explicit return in place of an implicit return preserve the branch or result. A hook that loses this operation misses the fault. |
+| Qualified lookalikes in text hooks | `const c = new Client(); retry(() => page.c.run())` | A property on a different object does not refer to the imported or local binding. A textual suffix match alone cannot establish that the named client, import or test API is used. |
+| Inaccessible local in a hook | `if (ready) { const r = await fetch(url) } if (!r.ok) return` | A block-local declaration cannot provide a value outside its scope. Linking its name to the outer read is a wrong stop. |
+| A hook counting the same operation twice | `page.request.post("/")` | Nested matching expressions around one call do not perform two writes. One report per operation is sufficient. Separate operations on a line still count separately when the reference reports both. |
+
+The file-level clock decision below is a plan exception. The other
+candidate proposals are outside this list. No Semgrep discrepancy is
+waived by the hook exceptions.
+
 ## Retained decisions
 
 | Check | Example | Decision |

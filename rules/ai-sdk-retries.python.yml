@@ -1,6 +1,7 @@
 id: ai-sdk-retries
 language: Python
 scope: owned-source
+syntax: groups
 rule:
   all:
     - kind: call

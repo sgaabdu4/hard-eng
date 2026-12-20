@@ -1,6 +1,7 @@
 id: pbt-guards
 language: TypeScript
 scope: owned
+syntax: operands
 rule:
   kind: pair
   regex: '^(?:numRuns\s*:\s*0*[0-4]|endOnFailure\s*:\s*true|(?:interruptAfterTimeLimit|skipAllAfterTimeLimit)\s*:\s*0+|maxCommands\s*:\s*0*[01])(?:\s+(?:as|satisfies)\s+[\w.]+)?$'

@@ -1,5 +1,6 @@
 id: hot-path-serial-helper
 language: Python
+syntax: groups
 rule:
   all:
     - kind: call

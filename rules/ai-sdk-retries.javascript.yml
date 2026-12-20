@@ -1,5 +1,6 @@
 id: ai-sdk-retries
 language: JavaScript
+syntax: operands
 rule:
   all:
     - any:

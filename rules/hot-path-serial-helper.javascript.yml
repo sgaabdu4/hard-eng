@@ -1,5 +1,6 @@
 id: hot-path-serial-helper
 language: JavaScript
+syntax: values
 rule:
   kind: call_expression
   all:

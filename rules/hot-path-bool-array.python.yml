@@ -1,5 +1,6 @@
 id: hot-path-bool-array
 language: Python
+syntax: groups
 rule:
   any:
     - pattern: '[False] * $N'

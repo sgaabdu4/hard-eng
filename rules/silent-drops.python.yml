@@ -1,6 +1,7 @@
 id: silent-drops
 language: Python
 scope: owned-source
+syntax: groups
 rule:
   all:
     - any: [{kind: if_statement}, {kind: elif_clause}]

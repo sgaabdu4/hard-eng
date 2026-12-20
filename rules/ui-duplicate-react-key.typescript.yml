@@ -1,6 +1,7 @@
 id: ui-duplicate-react-key
 language: TypeScript
 scope: jsx
+syntax: operands
 rule:
   all:
     - &element

@@ -1,5 +1,6 @@
 id: hot-path-whole-rows
 language: TypeScript
+syntax: values
 rule:
   any:
     - all:

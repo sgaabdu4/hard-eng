@@ -1,5 +1,6 @@
 id: ai-sdk-retries
 language: TypeScript
+syntax: operands
 rule:
   all:
     - any:

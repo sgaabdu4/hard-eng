@@ -47,7 +47,15 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
     };
     keys(
         &config,
-        &["id", "language", "rule", "constraints", "constants", "when"],
+        &[
+            "id",
+            "language",
+            "rule",
+            "constraints",
+            "constants",
+            "when",
+            "syntax",
+        ],
     )?;
     let id = config["id"].as_str().ok_or("missing rule id")?;
     if id.is_empty() || id.contains(['.', '/', '\\']) || id.contains(char::is_whitespace) {

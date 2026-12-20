@@ -1,5 +1,6 @@
 id: hot-path-set-in-loop
 language: Python
+syntax: groups
 rule:
   all:
     - any: [{pattern: 'set($ARG)'}, {pattern: 'frozenset($ARG)'}]

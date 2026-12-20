@@ -1,5 +1,6 @@
 id: hot-path-regex-in-function
 language: TypeScript
+syntax: values
 rule:
   any:
     - kind: regex

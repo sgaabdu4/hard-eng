@@ -1,5 +1,6 @@
 id: hot-path-bool-array
 language: JavaScript
+syntax: values
 rule:
   any:
     - pattern: new Array($N).fill($VALUE)

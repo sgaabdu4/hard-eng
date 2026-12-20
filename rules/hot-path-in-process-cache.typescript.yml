@@ -1,5 +1,6 @@
 id: hot-path-in-process-cache
 language: TypeScript
+syntax: values
 rule:
   any:
     - any:

@@ -1,5 +1,6 @@
 id: hot-path-bool-array
 language: TypeScript
+syntax: values
 rule:
   any:
     - pattern: new Array($N).fill($VALUE)

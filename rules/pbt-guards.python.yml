@@ -1,6 +1,7 @@
 id: pbt-guards
 language: Python
 scope: owned
+syntax: groups
 rule:
   any:
     - kind: comment

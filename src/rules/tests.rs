@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn expression_wrappers_keep_the_inner_value_and_location() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (file, source, rule) in [
+        ("a.py", "flags = [(False)] * n", "hot-path-bool-array"),
+        ("a.js", "require?.(('mem'))", "hot-path-in-process-cache"),
+        (
+            "a.ts",
+            "new Array(n).fill<number>((false) as boolean)",
+            "hot-path-bool-array",
+        ),
+        (
+            "a.tsx",
+            "function f() { return RegExp?.<string>('x') }",
+            "hot-path-regex-in-function",
+        ),
+        ("a.ts", "db.select().from?.(t)", "hot-path-whole-rows"),
+    ] {
+        let scan = engine.scan([(file, source)])?;
+        assert!(
+            scan.findings
+                .iter()
+                .any(|h| h.rule.as_deref() == Some(rule) && h.line == Some(1)),
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pattern_errors_identify_the_rule_and_bad_pattern() {
+    let yaml = SAMPLE.replace("pattern: bad()", "pattern: 'foo(('");
+    let error = Engine::load(&[(NAME, &yaml)]).err().unwrap_or_default();
+    assert!(
+        error.contains(NAME) && error.contains("first") && error.contains("foo(("),
+        "{error}"
+    );
+}
+
+#[test]
 fn example_paths_test_the_declared_folder_and_cannot_be_omitted() -> Result<(), String> {
     let name = "ui-atomic-layers.typescript.yml";
     let text = include_str!("../../rules/ui-atomic-layers.typescript.yml");

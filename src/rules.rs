@@ -7,6 +7,8 @@ use serde::Deserialize;
 mod constants;
 mod schema;
 mod scope;
+mod view;
+use view::{Syntax, View};
 
 use schema::Scope;
 pub use scope::Context;
@@ -14,12 +16,13 @@ pub use scope::Context;
 const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
 struct Rule {
+    syntax: Syntax,
     scope: Scope,
     when: std::collections::BTreeMap<String, scope::Condition>,
     config: RuleConfig<Language>,
     constants: std::collections::BTreeMap<String, constants::Condition>,
 }
-type Tree = AstGrep<StrDoc<Language>>;
+type Tree = AstGrep<View>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,7 +109,7 @@ impl Engine {
             if doc.tree.root_node().has_error() {
                 scan.partial_files.push(file.to_owned());
             }
-            let tree = Tree::doc(doc);
+            let tree = Tree::doc(View::new(doc));
             let facts = scope::Facts::new(file, &tree, context);
             for rule in rules.filter(|r| facts.accepts(r.scope)) {
                 for line in lines(&tree, rule, Some(&facts))? {
@@ -124,6 +127,13 @@ impl Engine {
 
 fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> {
     let (mut yaml, examples, scope) = schema::documents(name, text)?;
+    let syntax = yaml
+        .as_object_mut()
+        .and_then(|obj| obj.remove("syntax"))
+        .map(serde_json::from_value::<Syntax>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
     let when = yaml
         .as_object_mut()
         .and_then(|obj| obj.remove("when"))
@@ -161,8 +171,11 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
             continue;
         }
         config.language = lang;
-        let compiled = RuleConfig::try_from(config.clone(), &GlobalRules::default())
-            .map_err(|e| format!("{e:?}"))?;
+        let compiled =
+            RuleConfig::try_from(config.clone(), &GlobalRules::default()).map_err(|e| {
+                let patterns = text.split_once("\n---\n").map_or(text, |(rule, _)| rule);
+                format!("rule {} ({lang}): {e:?}\n{patterns}", config.id)
+            })?;
         for var in when.keys() {
             if !compiled.matcher.defined_vars().contains(var.as_str()) {
                 return Err(format!("unbound scope capture {var}"));
@@ -174,6 +187,7 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
             }
         }
         let rule = Rule {
+            syntax,
             scope,
             when: when.clone(),
             config: compiled,
@@ -255,11 +269,13 @@ fn parse(lang: Language, source: &str) -> Result<Tree, String> {
     if doc.tree.root_node().has_error() {
         return Err(format!("cannot parse {lang} source"));
     }
-    Ok(Tree::doc(doc))
+    Ok(Tree::doc(View::new(doc)))
 }
 
 fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<Vec<u32>, String> {
-    tree.root()
+    let expressions = Tree::doc(tree.root().get_doc().with(rule.syntax));
+    expressions
+        .root()
         .find_all(&rule.config.matcher)
         .filter(|m| {
             !m.ancestors().any(|n| n.is_error()) && !m.dfs().any(|n| n.is_error() || n.is_missing())

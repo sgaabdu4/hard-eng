@@ -1,6 +1,7 @@
 id: ui-base-elements-in-library
 language: TypeScript
 scope: base
+syntax: operands
 rule:
   any:
     - kind: identifier

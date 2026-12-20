@@ -1,6 +1,7 @@
 id: e2e-writes-through-ui
 language: TypeScript
 scope: journey
+syntax: operands
 rule:
   kind: call_expression
   regex: '^(?:[\w$]+\s*\.\s*)*request\s*\.\s*(?:post|put|patch|delete)\s*\('

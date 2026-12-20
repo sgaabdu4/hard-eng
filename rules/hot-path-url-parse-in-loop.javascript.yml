@@ -1,5 +1,6 @@
 id: hot-path-url-parse-in-loop
 language: JavaScript
+syntax: values
 rule:
   all:
     - any:

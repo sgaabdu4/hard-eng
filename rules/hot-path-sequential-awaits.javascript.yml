@@ -1,5 +1,6 @@
 id: hot-path-sequential-awaits
 language: JavaScript
+syntax: groups
 rule:
   any:
     - all:

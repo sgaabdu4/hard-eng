@@ -1,5 +1,6 @@
 id: hot-path-url-parse-in-loop
 language: TypeScript
+syntax: values
 rule:
   all:
     - any:

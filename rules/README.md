@@ -32,6 +32,15 @@ near: ['bad(1)']
 
 Run `cargo test --lib rules` to check all the examples.
 
+## Matching expressions
+
+The optional `syntax` field selects a view of the same parse tree.
+`exact` keeps all nodes. `groups` looks through grouped expressions.
+`values` also looks through `as` assertions and skips type arguments
+and optional-call punctuation. `operands` looks through groups, `as`
+and `satisfies` while retaining the call syntax. A match reports the
+location of the inner expression. Scope checks use the original tree.
+
 ## File scope
 
 Omit `scope` for the default production filter. For UI rules, the caller

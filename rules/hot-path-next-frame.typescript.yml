@@ -1,5 +1,6 @@
 id: hot-path-next-frame
 language: TypeScript
+syntax: values
 rule:
   any:
     - pattern: process.nextTick($$$)

@@ -1,5 +1,6 @@
 id: hot-path-regex-in-function
 language: JavaScript
+syntax: values
 rule:
   any:
     - kind: regex

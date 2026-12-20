@@ -1,6 +1,7 @@
 id: ui-typed-values
 language: TypeScript
 scope: typed
+syntax: operands
 rule:
   any:
     - kind: string_fragment

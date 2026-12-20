@@ -1,5 +1,6 @@
 id: hot-path-sequential-awaits
 language: TypeScript
+syntax: groups
 rule:
   any:
     - all:

@@ -1,7 +1,7 @@
-use super::{Language, StrDoc};
+use super::View;
 use serde::Deserialize;
 
-type Node<'a> = ast_grep_core::Node<'a, StrDoc<Language>>;
+type Node<'a> = ast_grep_core::Node<'a, View>;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

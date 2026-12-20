@@ -1,5 +1,6 @@
 id: hot-path-serial-helper
 language: TypeScript
+syntax: values
 rule:
   kind: call_expression
   all:

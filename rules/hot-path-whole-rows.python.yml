@@ -1,5 +1,6 @@
 id: hot-path-whole-rows
 language: Python
+syntax: groups
 rule:
   any:
     - kind: string
