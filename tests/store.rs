@@ -2773,7 +2773,7 @@ fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> F
     let home = repo.root.with_file_name("home");
     let sdk = home.join("flutter/bin/cache/dart-sdk");
     let tool = sdk.join("bin/dart");
-    let app = repo.root.join("app");
+    let app = repo.root.join("apps/app");
     write(
         &sdk,
         "bin/dart",
@@ -2785,16 +2785,22 @@ cat "$HOME/answer"
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
     let cache = home.join("cache");
     write(&cache, "lib/value.dart", "int value=1;")?;
-    write(&repo.root, "dep/lib/local.dart", "int local=1;")?;
+    let dep = repo.root.join("packages/dep");
+    write(&dep, "pubspec.yaml", "name: dep\n")?;
+    write(&dep, "lib/local.dart", "int local=1;")?;
     write(&app, "pubspec.yaml", "name: app\n")?;
-    write(&app, "lib/main.dart", "void main() {}")?;
+    write(
+        &app,
+        "lib/main.dart",
+        "import 'package:dep/local.dart'; int run() => local;",
+    )?;
     write(
         &app,
         ".dart_tool/package_config.json",
         &serde_json::json!({
             "configVersion":2,"packages":[
                 {"name":"app","rootUri":"../","packageUri":"lib/"},
-                {"name":"dep","rootUri":"../../dep","packageUri":"lib/"},
+                {"name":"dep","rootUri":"../../../packages/dep","packageUri":"lib/"},
                 {"name":"extra","rootUri":url::Url::from_directory_path(&cache).map_err(|_|"cache URI")?.as_str(),"packageUri":"lib/"}
             ]
         })
@@ -2814,7 +2820,7 @@ cat "$HOME/answer"
     write(&home, "answer", clean)?;
     for (dir, file, edit) in [
         (&app, "analysis_options.yaml", "analyzer: {}"),
-        (&repo.root, "dep/lib/local.dart", "int local=2;"),
+        (&dep, "lib/local.dart", "int local=2;"),
         (&cache, "lib/value.dart", "int value=2;"),
         (&sdk, "version", "3.14.2"),
     ] {
