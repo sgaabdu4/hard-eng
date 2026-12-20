@@ -128,8 +128,14 @@ class Pictures:
         return self.aliases.get(file, file), self.route(file, digest, stored)
 
     def entry(self, item: dict[str, object]) -> Picture:
-        """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
+        """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback. A carried entry under a new file name is the read that it carries: its stored picture starts with the earlier name that a rename link of the run names."""
         file, stored = _stored_picture(item)
+        shown = str(item.get("picture") or "")
+        if carried(item) and shown != file and not shown.startswith(f"{file} "):
+            for name in sorted(set(self.aliases.values()), key=len, reverse=True):
+                if shown == name or shown.startswith(f"{name} "):
+                    file, stored = name, shown[len(name) + 1 :]
+                    break
         return self.picture(file, str(item.get("sha256") or ""), stored)
 
     def renames(
@@ -218,9 +224,6 @@ def carried(item: Mapping[str, object]) -> bool:
 def _stored_picture(item: dict[str, object]) -> Picture:
     file = str(item.get("file"))
     shown = str(item.get("picture") or "")
-    if carried(item) and shown and not shown.startswith(f"{file} ") and shown != file:
-        name, _, route = shown.partition(" ")
-        return name, route
     return file, shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
 
 
