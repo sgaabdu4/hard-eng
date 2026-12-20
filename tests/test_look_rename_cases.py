@@ -520,4 +520,6 @@ def test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_on
     assert [item["item"].partition(":")[0] for item in dropped] == [
         f"image-{number}.png" for number in range(1, 21)
     ]
-    assert {item["reason"] for item in dropped} == {"new in a closing read"}
+    assert {item["reason"] for item in dropped} == {
+        "new in a design-delta read and quotes no added or changed design line"
+    }
