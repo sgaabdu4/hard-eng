@@ -2744,6 +2744,24 @@ fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() 
         matches!(watch.read_events(), Err(nix::errno::Errno::EAGAIN)),
         "warm hit opened the SDK payload"
     );
+    let extra = sdk.join(".git");
+    std::os::unix::fs::symlink(&payload, &extra)?;
+    let linked = run()?;
+    assert!(
+        !linked.status.success() && say(&linked).contains("symbolic link"),
+        "{}",
+        say(&linked)
+    );
+    fs::remove_file(&extra)?;
+    fs::write(&extra, "added")?;
+    let added = run()?;
+    assert!(
+        !added.status.success() && say(&added).contains("content hash"),
+        "{}",
+        say(&added)
+    );
+    fs::remove_file(&extra)?;
+    assert!(run()?.status.success());
     let modified = fs::metadata(&payload)?.modified()?;
     fs::write(&payload, "other")?;
     fs::File::open(&payload)?.set_modified(modified)?;

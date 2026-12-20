@@ -65,6 +65,19 @@ struct Index {
 }
 
 impl Index {
+    fn start(prefix: String) -> Self {
+        let written = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or_default();
+        Self {
+            written,
+            prefix,
+            ..Self::default()
+        }
+    }
+
     fn load(path: &Path) -> Option<Self> {
         let data = fs::read(path).ok()?;
         let (sum, body) = data.split_at_checked(64)?;
@@ -149,6 +162,46 @@ impl Entry {
 }
 
 impl Disk {
+    pub(crate) fn pin(
+        root: &Path,
+        store: &Store,
+        files: &[(String, std::path::PathBuf)],
+        hash: impl FnOnce() -> Result<String, crate::tools::ToolsError>,
+    ) -> Result<String, crate::tools::ToolsError> {
+        use crate::tools::ToolsError;
+        let path = store.stats(root).with_extension("pin");
+        let mut current = Index::start(git::shown(root));
+        let stat = |file: &Path| Stat::read(file).map_err(|e| ToolsError::Io(e.0));
+        for (name, file) in files {
+            current.entries.push(Entry {
+                path: name.clone(),
+                stat: Some(stat(file)?),
+                value: String::new(),
+            });
+        }
+        if let Some(old) = Index::load(&path)
+            && current.prefix == old.prefix
+            && current.entries == old.entries
+            && old
+                .entries
+                .iter()
+                .all(|entry| entry.stat.as_ref().is_some_and(|s| s.stable(old.written)))
+        {
+            return Ok(old.digest);
+        }
+        current.digest = hash()?;
+        for ((_, file), entry) in files.iter().zip(&current.entries) {
+            if Some(stat(file)?) != entry.stat {
+                return Err(ToolsError::Io(format!(
+                    "{} changed while reading",
+                    entry.path
+                )));
+            }
+        }
+        current.save(&path);
+        Ok(current.digest)
+    }
+
     pub(crate) fn read(
         project: &Path,
         store: Option<&Store>,
@@ -186,16 +239,7 @@ impl Disk {
     ) -> Result<Self, Unnamed> {
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
-        let written = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_secs()).ok())
-            .unwrap_or_default();
-        let mut current = Index {
-            written,
-            prefix: text_of(prefix)?.to_owned(),
-            ..Index::default()
-        };
+        let mut current = Index::start(text_of(prefix)?.to_owned());
         let old = std::thread::scope(|scope| {
             let index = path.as_deref().map(|p| scope.spawn(move || Index::load(p)));
             walk(root, prefix, "", &mut current.entries)?;

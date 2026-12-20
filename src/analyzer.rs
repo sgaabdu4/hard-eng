@@ -41,7 +41,7 @@ fn sdk_root(binary: &Path, flutter: bool) -> Option<PathBuf> {
     .then_some(root)
 }
 
-fn dart_sdk(root: &Path) -> Result<PathBuf, CheckError> {
+fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<PathBuf, CheckError> {
     let bad = |error: tools::ToolsError| CheckError(error.to_string());
     let lock = match fs::read_to_string(root.join("tools.lock.json")) {
         Ok(text) => tools::parse_lock(&text).map_err(bad)?,
@@ -54,11 +54,12 @@ fn dart_sdk(root: &Path) -> Result<PathBuf, CheckError> {
         if lock.tools.contains_key(tool) {
             let platform =
                 tools::platform().ok_or_else(|| CheckError("unsupported SDK platform".into()))?;
-            let binary = tools::binary_path(
+            let binary = tools::verified(
                 &lock,
                 tool,
                 platform,
                 &tools::data_dir_from_env().map_err(bad)?,
+                store,
             )
             .map_err(bad)?;
             return sdk_root(&binary, tool == "flutter")
@@ -322,7 +323,7 @@ pub(crate) fn run(
             lines: vec!["hard-eng check: pass, no file changed".into()],
         });
     }
-    let sdk = dart_sdk(&root)?;
+    let sdk = dart_sdk(&root, store)?;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);
