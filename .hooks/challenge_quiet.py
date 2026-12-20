@@ -4,10 +4,18 @@ import json
 import time
 
 FAILURE_WORDS = (
-    ("quota", ("usage limit", "quota", "rate limit", "limit reached")),
+    ("quota", ("usage limit", "weekly limit", "quota", "rate limit", "limit reached")),
     (
         "auth",
-        ("not signed in", "not logged in", "unauthorized", "authentication", "log in"),
+        (
+            "not signed in",
+            "not logged in",
+            "unauthorized",
+            "authentication",
+            "log in",
+            "invalid api key",
+            "oauth token",
+        ),
     ),
     ("connection", ("connection", "network", "unreachable", "could not resolve")),
 )
