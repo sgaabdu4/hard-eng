@@ -291,11 +291,9 @@ def compile_client(value: Json) -> re.Pattern[str] | None:
     return pattern
 
 
-def check_schedule(value: Json) -> tuple[str, bool]:
-    if value is None:
-        return "timer", False
+def check_schedule(value: Json) -> str:
     if isinstance(value, str) and value in SCHEDULES:
-        return value, True
+        return value
     raise TrelloError("trello.json: schedule must be 'timer' or 'manual'")
 
 
@@ -325,18 +323,22 @@ def inspect_trigger(main: Path) -> Obj:
         return {"installed": False}
     app_dir = raw.get("appDir")
     register_cmd = raw.get("register")
-    app_url = raw.get("appUrl")
-    target_main = main.resolve()
-    registered = (
-        isinstance(app_dir, str)
-        and bool(app_dir.strip())
-        and _matches_target_project(
-            Path(app_dir).expanduser() / "targets.json", target_main
-        )
+    if (
+        not isinstance(app_dir, str)
+        or not app_dir.strip()
+        or not isinstance(register_cmd, str)
+        or not register_cmd.strip()
+    ):
+        return {"installed": False}
+    registered = _matches_target_project(
+        Path(app_dir.strip()).expanduser() / "targets.json", main.resolve()
     )
-    result: Obj = {"installed": True, "registered": registered}
-    if isinstance(register_cmd, str) and register_cmd.strip():
-        result["register"] = register_cmd.strip()
+    result: Obj = {
+        "installed": True,
+        "registered": registered,
+        "register": register_cmd.strip(),
+    }
+    app_url = raw.get("appUrl")
     if isinstance(app_url, str) and app_url.strip():
         result["appUrl"] = app_url.strip()
     return result
@@ -366,7 +368,8 @@ def load_config(root: Path) -> Config:
         lists = string_map(data["lists"], "lists", (*REQUIRED_LISTS, *OPTIONAL_LISTS))
         check_lists(lists)
     check_roles(data.get("roles"))
-    schedule, schedule_configured = check_schedule(data.get("schedule"))
+    schedule_configured = "schedule" in data
+    schedule = check_schedule(data["schedule"]) if schedule_configured else "timer"
     hours = check_timing(data.get("timing"))
     allowed = data.get("allowed")
     if allowed is not None and (

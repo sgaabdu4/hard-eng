@@ -631,7 +631,7 @@ def test_schedule_config_defaults_accepts_manual_and_refuses_invalid(
         assert loaded.schedule == valid
         assert loaded.schedule_configured is True
 
-    for invalid in ("daily", "", True, 42):
+    for invalid in (None, "daily", "", True, 42):
         project.configure(schedule=invalid)
         with pytest.raises(
             project.mods.api.TrelloError, match="schedule must be 'timer' or 'manual'"
@@ -689,9 +689,20 @@ def test_probe_reports_schedule_and_trigger_registration(
     }
 
     descriptor.write_text(json.dumps({"appDir": str(app_dir)}))
+    assert project.run("probe").payload["trigger"] == {"installed": False}
+
+    descriptor.write_text(
+        json.dumps(
+            {
+                "appDir": str(app_dir),
+                "register": f"node {app_dir}/scripts/register-target.mjs",
+            }
+        )
+    )
     assert project.run("probe").payload["trigger"] == {
         "installed": True,
         "registered": False,
+        "register": f"node {app_dir}/scripts/register-target.mjs",
     }
 
     descriptor.write_text(

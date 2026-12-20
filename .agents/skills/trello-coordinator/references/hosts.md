@@ -7,10 +7,10 @@ Load in every run, for the schedule check, and to start a worker. Use the sectio
 - Start = a new thread on the project's main checkout (Local), never a new worktree, on the `coordinator` role's model; run the skill once.
 - Schedule = when `trello.json` sets `"schedule": "manual"`, keep no recurring `timer` (runs start on demand, for example through [on-demand trigger](#on-demand-trigger)). Otherwise (`"timer"` or unset), keep one interval task bound to this thread, titled `timer`, every `timing.everyMinutes`, with prompt `"Run the trello-coordinator skill."`.
 - Schedule check = in every run, after the worktree check and before `probe`: call `list_scheduled_tasks` and use only tasks bound to this thread. Call it in scheduled runs too, even though the tool text says not to. Only this step and the [claim stop](#another-machine-holds-the-claim) change `timer`. Do these steps in order:
-  1. When `trello.json` sets `"schedule": "manual"`, or the run prompt explicitly keeps the timer disabled: delete any `timer` task bound to this thread with `delete_scheduled_task` (or leave it `enabled: false`), and skip steps 2–5.
-  2. An interval task with that prompt and another title, or no title, came from an older release → give it the title `timer`. Two or more interval tasks with that prompt → keep one as `timer` and delete the others with `delete_scheduled_task`.
-  3. No `timer` → if `trello.json` does not set `schedule` yet, run `probe` first and follow [on-demand trigger](#on-demand-trigger) before creating `timer`; otherwise create it. `timer` turned off, or its `everyMs` is not `timing.everyMinutes` × 60000 → set `enabled: true` and that `everyMs` now, with its `scheduledTaskId`. Its next run then comes one interval from now, not at once.
-  4. A task titled `wake` or `alarm` came from an older release → delete it with `delete_scheduled_task`. After deleting `wake`, tell the owner once to delete the board's Trello Automation rule that sends each comment to a URL.
+  1. Delete any legacy `wake` or `alarm` task with `delete_scheduled_task` (after deleting `wake`, tell the owner once to delete the board's Trello Automation rule that sends each comment to a URL). Collect every interval task bound to this thread whose prompt is `"Run the trello-coordinator skill."` (any title, including `timer`, another title, or untitled).
+  2. When `trello.json` sets `"schedule": "manual"`: delete every matching coordinator interval task with `delete_scheduled_task` and stop here (skip steps 3–5).
+  3. When `trello.json` does not set `schedule` yet and no matching coordinator interval task exists: run `probe` first and follow [on-demand trigger](#on-demand-trigger). Only if the resulting schedule is `"timer"` (or the owner has not switched to `"manual"`), continue to step 4; if `"manual"`, delete any matching interval task and stop here.
+  4. An interval task with that prompt and another title, or no title, came from an older release → give it the title `timer`. Two or more matching interval tasks → keep one as `timer` and delete the others with `delete_scheduled_task`. No `timer` → create it. `timer` turned off, or its `everyMs` is not `timing.everyMinutes` × 60000 → set `enabled: true` and that `everyMs` now, with its `scheduledTaskId`. Its next run then comes one interval from now, not at once.
   5. A run that created `timer` or changed its `everyMs` → tell the owner once how often the coordinator now runs.
 - Workers = `delegate_task` with `target.providerInstanceId` = the role's `provider` (none set → the coordinator's own provider) and `target.model` = its `model`, `isolation: "worktree"`, `clientRequestId` `card<N>-r<round>`. Follow-ups = `t3_thread_send` to the worker's thread. Mixed Claude + GPT roles work here.
 - Builder after a planner on the same card = `delegate_task` without `isolation`; the brief names the planner's worktree path from `handover.md` and says to work only there. Start it only after the planner has ended.
@@ -50,8 +50,9 @@ Ask with `request_secret`, `delivery: "file"`, one value at a time, key first. T
 
 ## Claude Code
 
-- In a session = `/loop <everyMinutes>m Run the trello-coordinator skill.`; it stops when the session closes.
-- Unattended = an OS timer (launchd or cron) runs `claude -p "Run the trello-coordinator skill."` from the repository root; each run is a new session, so workers continue from their handover notes.
+- When `trello.json` sets `"schedule": "manual"`, run on demand only and stop any `/loop` or OS timer.
+- In a session (`"schedule": "timer"` or unset) = `/loop <everyMinutes>m Run the trello-coordinator skill.`; it stops when the session closes.
+- Unattended (`"schedule": "timer"` or unset) = an OS timer (launchd or cron) runs `claude -p "Run the trello-coordinator skill."` from the repository root; each run is a new session, so workers continue from their handover notes.
 - Workers = subagents with the role's `model` in their own worktree; follow-ups = message the same subagent while the session lives. Claude models only.
 - Run state = none that a new session can read: stalls follow the 20-minute rule in [run](run.md).
 
@@ -59,28 +60,30 @@ Ask with `request_secret`, `delivery: "file"`, one value at a time, key first. T
 
 ## Codex
 
-- Schedule = an OS timer runs `codex exec "Run the trello-coordinator skill." < /dev/null` from the repository root; Codex has no built-in schedule.
+- Schedule = when `trello.json` sets `"schedule": "manual"`, run on demand only and remove any OS timer. Otherwise (`"timer"` or unset), an OS timer runs `codex exec "Run the trello-coordinator skill." < /dev/null` from the repository root; Codex has no built-in schedule.
 - Workers = Codex subagents with the role's model, continued from handover notes across runs. OpenAI models only. Missing key or token = as in Claude Code.
 - Run state = as in Claude Code.
 
 ## On-demand trigger
 
-Check once on first setup when `probe` reports `scheduleConfigured: false` (or whenever the owner asks for a web Start button). Once `trello.json` sets `"schedule": "manual"` or `"schedule": "timer"`, never ask again.
+T3 Code only (`trello-trigger` invokes `t3 thread send` against a T3 Code thread). On Claude Code and Codex, `"schedule": "manual"` disables recurring loops and OS timers without running `trello-trigger`.
+
+Check once on first setup when `probe` reports `scheduleConfigured: false` (or whenever the owner asks for a web Start button). Keep the timer default until the owner confirms `"manual"`; once `trello.json` sets `"schedule": "manual"` or `"schedule": "timer"`, never ask again.
 
 - **Installed on this host** (`probe` prints `trigger.installed: true`):
-  - `trigger.registered: true` → already wired up; set `"schedule": "manual"` in `trello.json` if unset, remove any `timer`, and say nothing.
-  - `trigger.registered: false` → ask the owner once whether to register this board in `trello-trigger` (naming `trigger.appUrl` if set) and run on demand instead of on a timer. On yes: run `<trigger.register> --project <main checkout> --thread <thisThreadId>`, set `"schedule": "manual"` in `trello.json`, and remove any `timer`. On no: set `"schedule": "timer"` in `trello.json`.
+  - Ask the owner once whether to bind this coordinator thread in `trello-trigger` (naming `trigger.appUrl` if set, and noting if `trigger.registered: true` shows the checkout is already listed) and use `"schedule": "manual"` instead of a recurring timer.
+  - On yes: run `<trigger.register> --project <main checkout> --thread <thisThreadId>` so `targets.json` points to this exact thread, set `"schedule": "manual"` in `trello.json`, and remove any matching interval task.
+  - On no: set `"schedule": "timer"` in `trello.json`.
 - **Not installed on this host** (`probe` prints `trigger.installed: false`):
-  - On T3 Code, call `t3_environment_links` first to check for linked remote machines.
+  - Call `t3_environment_links` first to list linked remote machines.
   - Ask the owner once, recommendation first:
-    - Linked machine(s) found → move this coordinator to an always-on linked host (where `trello-trigger` may already live, or install it there), install `trello-trigger` automatically on this host, or keep a recurring timer (`"schedule": "timer"`).
+    - Linked machine(s) found → move this coordinator to a named linked host, install `trello-trigger` automatically on this host, or keep a recurring timer (`"schedule": "timer"`). If the owner picks a linked host, move there ([Move to a new machine](#another-machine-holds-the-claim)) and run `probe` on that host's main checkout to check `~/.config/trello-coordinator/trigger.json` and board registration there before deciding whether to register or install, using that host's checkout and thread ID.
     - No linked machines → install `trello-trigger` automatically on this host (web Start button + finish emails, auto-timer off) or keep a recurring timer (`"schedule": "timer"`).
   - On automatic install approval:
-    1. Clone `https://github.com/sgaabdu4/trello-trigger.git` into `~/Workspaces/trello-trigger` (if `~/Workspaces` exists, else `~/trello-trigger`).
-    2. Ask only for the owner admin email and allowed sign-in email(s), plus the Resend API key or SMTP password via `request_secret` (`delivery: "file"` on T3 Code, else a temp file outside the repo — never paste secrets in chat).
-    3. Run `node <trello-trigger-dir>/scripts/setup.mjs --project <main checkout> --thread <thisThreadId> --admin-emails <owner> --allowed-emails <emails> --resend-key-file <file>` (or the `--smtp-*` flags for SMTP). It writes `0600` `.env`, registers this board, starts the background service (`systemd` or `launchd`), and writes `~/.config/trello-coordinator/trigger.json`. Delete any user-created temp secret file once setup succeeds.
-    4. If the owner wants remote access from a phone or teammate, offer to deploy `<trello-trigger-dir>/worker/wrangler.example.jsonc` with `wrangler` and `cloudflared` when available.
-    5. Set `"schedule": "manual"` in `trello.json` and remove any `timer`.
+    1. Ask first for the owner admin email and allowed sign-in email(s), plus the Resend API key or SMTP password via `request_secret` (`delivery: "file"` — never paste secrets in chat).
+    2. Use `~/Workspaces/trello-trigger` (if `~/Workspaces` exists, else `~/trello-trigger`): if that folder already holds a `trello-trigger` checkout with `scripts/setup.mjs`, reuse it; otherwise clone `https://github.com/sgaabdu4/trello-trigger.git` there.
+    3. Run `node <trello-trigger-dir>/scripts/setup.mjs --project <main checkout> --thread <thisThreadId> --admin-emails <owner> --allowed-emails <emails> --resend-key-file <file>` (or the `--smtp-*` flags for SMTP). It writes `0600` `.env`, registers this board, starts the background service (`systemd` or `launchd`), and writes `~/.config/trello-coordinator/trigger.json`.
+    4. Set `"schedule": "manual"` in `trello.json` and remove any matching interval task.
 
 ## Roles + models
 
