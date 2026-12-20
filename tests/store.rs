@@ -2687,6 +2687,76 @@ echo '{{"version":1,"diagnostics":[]}}'
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() -> Fine {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let repo = ws::repo("flutter-pin", false)?;
+    let sdk = repo.xdg.join("hard-eng/tools/flutter/3.50.2");
+    write(&sdk, "bin/flutter", "#!/bin/sh\nexit 1\n")?;
+    write(&sdk, "bin/cache/dart-sdk/version", "3.14.2")?;
+    write(
+        &sdk,
+        "bin/cache/dart-sdk/bin/dart",
+        "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
+    )?;
+    for binary in ["bin/flutter", "bin/cache/dart-sdk/bin/dart"] {
+        fs::set_permissions(sdk.join(binary), fs::Permissions::from_mode(0o755))?;
+    }
+    let payload = sdk.join("library");
+    fs::write(&payload, "first")?;
+    let app = repo.root.join("app");
+    write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    let platform = hard_eng::tools::platform().ok_or("platform")?;
+    let lock = serde_json::json!({"schema":1,"tools":{"flutter":{"version":"3.50.2","platforms":{(platform):{
+        "url":"https://example.invalid/sdk.zip","sha256":"1".repeat(64),"content_sha256":hard_eng::tools::content_hash(&sdk)?,"root":"","binary":"bin/flutter"
+    }}}}});
+    write(&app, "tools.lock.json", &lock.to_string())?;
+    let run = || {
+        ws::program()
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&repo.records)
+            .current_dir(&app)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .output()
+    };
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    watch.add_watch(payload.as_path(), AddWatchFlags::IN_OPEN)?;
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let cold = run()?;
+    assert!(
+        cold.status.success() && say(&cold).contains("miss, stored"),
+        "{}",
+        say(&cold)
+    );
+    assert!(!watch.read_events()?.is_empty());
+    let hit = run()?;
+    assert!(
+        hit.status.success() && say(&hit).contains("result store: hit"),
+        "{}",
+        say(&hit)
+    );
+    assert!(
+        matches!(watch.read_events(), Err(nix::errno::Errno::EAGAIN)),
+        "warm hit opened the SDK payload"
+    );
+    let modified = fs::metadata(&payload)?.modified()?;
+    fs::write(&payload, "other")?;
+    fs::File::open(&payload)?.set_modified(modified)?;
+    let damaged = run()?;
+    assert!(
+        !damaged.status.success() && say(&damaged).contains("content hash"),
+        "{}",
+        say(&damaged)
+    );
+    Ok(())
+}
+
+#[test]
 fn dart_directives_that_leave_the_snapshot_never_reuse_an_analyzer_pass() -> Fine {
     let repo = ws::repo("analyzer-directive", false)?;
     let home = repo.root.with_file_name("home");
