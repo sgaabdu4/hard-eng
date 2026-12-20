@@ -688,6 +688,30 @@ def two_parts(pad: int, gap: int, route: str) -> list[dict[str, object]]:
 BOTH = r"a-\d+\.png and b-\d+\.png draw the same part "
 
 
+def drifted_records(root: Path) -> list[str]:
+    folder = root / ".hard-eng/browser"
+    digests = []
+    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
+        write_clean_browser(root, name=name, route="/account")
+        for path in folder.glob(f"{name}-*.json"):
+            data = json.loads(path.read_text())
+            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
+            path.write_text(json.dumps(data))
+            digests.append(data["sha256"])
+    return digests
+
+
+def assert_names_both_drifts(text: str) -> None:
+    assert re.search(
+        BOTH + r"\(Name `li` and Name `li`\) with padding 12 against 16 \(limit 1 px\)",
+        text,
+    )
+    assert re.search(
+        BOTH + r"\(Total `li` and Total `li`\) with gap 4 against 12 \(limit 1 px\)",
+        text,
+    )
+
+
 def test_ship_refuses_drift_between_two_captured_screens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -695,24 +719,10 @@ def test_ship_refuses_drift_between_two_captured_screens(
 
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
-    folder = root / ".hard-eng/browser"
-    write_clean_browser(root, name="a", route="/account")
-    write_clean_browser(root, name="b", route="/account")
-    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
-        for path in folder.glob(f"{name}-*.json"):
-            data = json.loads(path.read_text())
-            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
-            path.write_text(json.dumps(data))
+    drifted_records(root)
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert re.search(
-        BOTH + r"\(Name `li` and Name `li`\) with padding 12 against 16 \(limit 1 px\)",
-        problem,
-    )
-    assert re.search(
-        BOTH + r"\(Total `li` and Total `li`\) with gap 4 against 12 \(limit 1 px\)",
-        problem,
-    )
+    assert_names_both_drifts(problem)
 
 
 def test_the_measured_verdict_fails_on_drift_and_names_both_images(
@@ -723,26 +733,11 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
 
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
-    folder = root / ".hard-eng/browser"
-    digests = []
-    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
-        write_clean_browser(root, name=name, route="/account")
-        for path in folder.glob(f"{name}-*.json"):
-            data = json.loads(path.read_text())
-            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
-            path.write_text(json.dumps(data))
-            digests.append(data["sha256"])
+    digests = drifted_records(root)
     head = git(root, "rev-parse", "HEAD").strip()
     verdict, text = look_records.measure_verdict(root, head, digests)
     assert verdict == "Fail"
-    assert re.search(
-        BOTH + r"\(Name `li` and Name `li`\) with padding 12 against 16 \(limit 1 px\)",
-        text,
-    )
-    assert re.search(
-        BOTH + r"\(Total `li` and Total `li`\) with gap 4 against 12 \(limit 1 px\)",
-        text,
-    )
+    assert_names_both_drifts(text)
     assert "\n" not in text
 
 

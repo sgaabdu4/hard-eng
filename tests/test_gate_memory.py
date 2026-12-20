@@ -11,6 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, wait
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import gate_memory
 import gate_schedule
@@ -215,29 +216,43 @@ def stat_line(pid: int, session: int, pages: int, name: str = "node") -> str:
     return f"{pid} ({name}) " + " ".join(fields)
 
 
-def fake_proc(tmp_path: Path, rows: list[tuple[int, int, int, str]]) -> Path:
+def fake_proc(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[tuple[int, int, int, str]],
+) -> Path:
     proc = tmp_path / "proc"
     proc.mkdir()
     for pid, session, pages, name in rows:
         (proc / str(pid)).mkdir()
         (proc / str(pid) / "stat").write_text(stat_line(pid, session, pages, name))
     (proc / "meminfo").write_text("not a process\n")
+
+    def getsid(pid: int) -> int:
+        try:
+            stat = (proc / str(pid) / "stat").read_bytes()
+            return int(stat.rsplit(b")", 1)[1].split()[3])
+        except (FileNotFoundError, IndexError, ValueError) as error:
+            raise ProcessLookupError(pid) from error
+
+    monkeypatch.setattr(gate_memory.os, "getsid", getsid)
     return proc
 
 
-def measuring_proc(tmp_path: Path) -> Path:
+def measuring_proc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A fake /proc that this system's sampler accepts as one it can measure with."""
-    proc = fake_proc(tmp_path, [])
+    proc = fake_proc(tmp_path, monkeypatch, [])
     (proc / "self").mkdir()
     (proc / "self" / "stat").write_text(stat_line(1, 1, 1))
     return proc
 
 
 def test_resident_size_sums_every_process_of_a_session_even_with_brackets_in_a_name(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     proc = fake_proc(
         tmp_path,
+        monkeypatch,
         [
             (100, 100, 10, "bun"),
             (101, 100, 20, "node (worker) x"),
@@ -257,10 +272,59 @@ def test_resident_size_sums_every_process_of_a_session_even_with_brackets_in_a_n
     assert gate_memory.resident_by_session(tmp_path / "gone", frozenset({100})) == {}
 
 
-def test_the_sampler_keeps_the_largest_sum_of_a_gate_and_stops_when_nothing_is_watched(
-    tmp_path: Path,
+def test_one_scan_reads_each_wanted_process_stat_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    proc = fake_proc(tmp_path, [(100, 100, 10, "a"), (101, 101, 30, "b")])
+    proc = fake_proc(
+        tmp_path,
+        monkeypatch,
+        [
+            (100, 100, 10, "wanted"),
+            (201, 200, 5, "a"),
+            (202, 200, 20, "b"),
+            (203, 200, 7, "c"),
+        ],
+    )
+    with mock.patch.object(
+        Path, "read_text", autospec=True, side_effect=Path.read_text
+    ) as read:
+        assert gate_memory.resident_by_session(proc, frozenset({100})) == {
+            100: 10 * gate_memory.PAGE_BYTES
+        }
+    read.assert_called_once_with(proc / "100/stat", errors="replace")
+
+
+@pytest.mark.parametrize(
+    ("error", "wanted_alive"), [(ProcessLookupError, False), (PermissionError, True)]
+)
+def test_session_lookup_errors_keep_the_old_stat_fallback_when_possible(
+    error: type[OSError],
+    wanted_alive: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proc = fake_proc(tmp_path, monkeypatch, [(100, 100, 10, "wanted")])
+
+    def getsid(_pid: int) -> int:
+        raise error
+
+    monkeypatch.setattr(gate_memory.os, "getsid", getsid)
+    with mock.patch.object(
+        Path, "read_text", autospec=True, side_effect=Path.read_text
+    ) as read:
+        sizes = gate_memory.resident_by_session(proc, frozenset({100}))
+    if wanted_alive:
+        assert sizes == {100: 10 * gate_memory.PAGE_BYTES}
+        read.assert_called_once_with(proc / "100/stat", errors="replace")
+    else:
+        assert sizes == {}
+        read.assert_not_called()
+
+
+def test_the_sampler_keeps_the_largest_sum_of_a_gate_and_stops_when_nothing_is_watched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc = fake_proc(tmp_path, monkeypatch, [(100, 100, 10, "a"), (101, 101, 30, "b")])
     sampler = gate_memory.Sampler(proc, 0.01)
     page = gate_memory.PAGE_BYTES
     sampler.watch(100, "site/tests")
@@ -314,7 +378,7 @@ def test_tracking_is_off_where_the_system_has_no_proc(
     monkeypatch.setattr(gate_memory.SAMPLER, "proc", tmp_path / "missing")
     with gate_memory.tracking("site/tests"):
         assert getattr(process_group.TRACKING, "key", None) is None
-    proc = measuring_proc(tmp_path)
+    proc = measuring_proc(tmp_path, monkeypatch)
     monkeypatch.setattr(gate_memory.SAMPLER, "proc", proc)
     with gate_memory.tracking("site/tests"):
         assert process_group.TRACKING.key == "site/tests"
@@ -378,7 +442,7 @@ def test_a_run_prints_the_table_to_save_only_when_a_peak_is_missing_or_low(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    proc = measuring_proc(tmp_path)
+    proc = measuring_proc(tmp_path, monkeypatch)
     sampler = gate_memory.Sampler(proc)
     monkeypatch.setattr(gate_memory, "SAMPLER", sampler)
     sampler.peaks.update(
@@ -447,7 +511,7 @@ def test_peaks_book_only_where_this_system_can_measure_them(
     history, observed = gate_memory.scheduling(root, None)
     assert history(group, heavy()) is None
     assert observed is None
-    proc = measuring_proc(tmp_path)
+    proc = measuring_proc(tmp_path, monkeypatch)
     monkeypatch.setattr(gate_memory.SAMPLER, "proc", proc)
     history, observed = gate_memory.scheduling(root, None)
     assert history(group, heavy()) == 2048 * MIB

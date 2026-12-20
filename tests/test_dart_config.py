@@ -554,14 +554,19 @@ def test_flutter_performance_suite_runs_without_package_test(
         assert performance[0]["command"] == expected
 
 
+def generated_repository_spy(root: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitattributes").write_text("*.g.dart linguist-generated=true\n")
+    spy = Mock(wraps=subprocess.run)
+    monkeypatch.setattr(subprocess, "run", spy)
+    return spy
+
+
 def test_generated_sources_reads_paths_from_a_file_not_a_live_pipe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue 375: writing paths into git's stdin while it wrote output deadlocked on macOS."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / ".gitattributes").write_text("*.g.dart linguist-generated=true\n")
-    spy = Mock(wraps=subprocess.run)
-    monkeypatch.setattr(subprocess, "run", spy)
+    spy = generated_repository_spy(tmp_path, monkeypatch)
     names = [f"lib/file_{index}{'.g' * (index % 2)}.dart" for index in range(5000)]
     assert generated_sources(tmp_path, names) == set(names[1::2])
     assert "input" not in spy.call_args.kwargs
@@ -573,10 +578,7 @@ def test_generated_sources_starts_one_git_process_in_a_repository(
 ) -> None:
     names = ["lib/a.g.dart", "lib/b.dart"]
     assert generated_sources(tmp_path, names) == set()
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / ".gitattributes").write_text("*.g.dart linguist-generated=true\n")
-    spy = Mock(wraps=subprocess.run)
-    monkeypatch.setattr(subprocess, "run", spy)
+    spy = generated_repository_spy(tmp_path, monkeypatch)
     assert generated_sources(tmp_path, names) == {"lib/a.g.dart"}
     assert spy.call_count == 1
 

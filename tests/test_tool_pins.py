@@ -347,9 +347,9 @@ def test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug(
     hold = next(item for item in tool_pins.TOOL_HOLDS if item["package"] == "semgrep")
     freshness.validate_holds([hold], date(2026, 12, 12))
     assert TOOL_VERSIONS["semgrep"] == "1.187.0"
-    assert hold["version"] == "1.189.0"
+    assert hold["version"] == "1.190.0"
     assert "semgrep/semgrep#12131" in str(hold["reason"])
-    newest: Releases = {"1.189.0": (3.0, PLAIN)}
+    newest: Releases = {"1.190.0": (3.0, PLAIN)}
     now = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
     assert tool_pins.pin_check(replies({"semgrep": newest}), now, [hold]) == 0
     assert "semgrep: held at 1.187.0" in capsys.readouterr().out

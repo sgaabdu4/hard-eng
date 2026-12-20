@@ -59,15 +59,18 @@ const tapBox = (el) => {
   return { width, height };
 };"""
 BASE_JS = r"""const SCALE = SCALE_JSON;
-const gist = (el) => {
+const firstText = (el, pick) => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let n = walker.nextNode();
   for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
-    const t = framed.has(n.parentElement) ? "" : n.nodeValue.trim();
-    if (t) return firstChars(hide(t.replace(/\s+/g, " ")));
+    const found = pick(n);
+    if (found !== undefined) return found;
   }
-  return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
+const gist = (el) => firstText(el, (n) => {
+  const t = framed.has(n.parentElement) ? "" : n.nodeValue.trim();
+  if (t) return firstChars(hide(t.replace(/\s+/g, " ")));
+}) ?? (frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase());
 const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "DEFS", "TITLE", "DESC", "METADATA", "LINEARGRADIENT", "RADIALGRADIENT", "STOP", "PATTERN", "CLIPPATH", "MASK", "FILTER", "SYMBOL", "MARKER", "ANIMATE", "ANIMATETRANSFORM", "SET", "VIEW"]);
 const els = [], skipped = [], skippedByEl = new Map();
 const pairPx = (a, b, limit) => {
@@ -164,19 +167,14 @@ for (const [parent, own] of kids) {
   }
   for (const group of bySign.values()) if (group.length > 1) repeated.push(group);
 }
-const firstTextOf = memo((el) => {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let n = walker.nextNode();
-  for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
-    const at = n.nodeValue.trim() && n.parentElement && info.get(n.parentElement);
-    if (!at) continue;
-    const range = document.createRange();
-    range.selectNodeContents(n);
-    const r = [...range.getClientRects()].find((q) => q.width > 0);
-    if (r) return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, s: at.s, el: n.parentElement };
-  }
-  return null;
-});
+const firstTextOf = memo((el) => firstText(el, (n) => {
+  const at = n.nodeValue.trim() && n.parentElement && info.get(n.parentElement);
+  if (!at) return undefined;
+  const range = document.createRange();
+  range.selectNodeContents(n);
+  const r = [...range.getClientRects()].find((q) => q.width > 0);
+  if (r) return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, s: at.s, el: n.parentElement };
+}) ?? null);
 const autoSide = (el, side) => String(el.computedStyleMap().get("margin-" + side)) === "auto";
 const hasText = memo((el) => { for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) return true; return false; });
 const inlineOf = (el) => !!info.get(el) && info.get(el).s.display === "inline";

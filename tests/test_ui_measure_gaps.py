@@ -502,14 +502,23 @@ def test_a_scroll_range_must_be_able_to_come_into_view(
     assert counts(tmp_path, site, browser, body, rule) == expected
 
 
-def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    body, rule, _ = SCROLLS["a-scroll-area-that-the-window-cuts"]
+def scroll_finding(
+    tmp_path: Path, site: str, browser: ModuleType, name: str
+) -> dict[str, object]:
+    body, rule, _ = SCROLLS[name]
     counts(tmp_path, site, browser, body, rule)
     record = json.loads((tmp_path / ".hard-eng/browser/gap-1280.json").read_text())
     [finding] = [item for item in record["findings"] if item["rule"] == rule]
-    assert finding["at"].startswith("Row 1")
+    return finding
+
+
+def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    finding = scroll_finding(
+        tmp_path, site, browser, "a-scroll-area-that-the-window-cuts"
+    )
+    assert str(finding["at"]).startswith("Row 1")
     assert finding["hidden"] == 400
     assert finding["viewport"] == [1280, 900]
 
@@ -531,10 +540,7 @@ def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
 def test_a_scroll_finding_names_the_boxes_and_the_window(
     tmp_path: Path, site: str, browser: ModuleType, name: str, fields: dict[str, object]
 ) -> None:
-    body, rule, _ = SCROLLS[name]
-    counts(tmp_path, site, browser, body, rule)
-    record = json.loads((tmp_path / ".hard-eng/browser/gap-1280.json").read_text())
-    [finding] = [item for item in record["findings"] if item["rule"] == rule]
+    finding = scroll_finding(tmp_path, site, browser, name)
     shown = {
         key: str(finding[key])[: len(value)] if isinstance(value, str) else finding[key]
         for key, value in fields.items()

@@ -546,17 +546,22 @@ def _rust_imports(rel: str, text: str, all_files: set[str]) -> set[str]:
             if clean in all_files:
                 targets.add(clean)
     for match in RUST_USE_RE.finditer(text):
-        anchor, chain = match[1], match[2].split("::")
-        base = PurePosixPath("src") if anchor == "crate" else parent.parent
-        for size in range(len(chain), 0, -1):
-            sub = "/".join(chain[:size])
-            for candidate in (f"{base}/{sub}.rs", f"{base}/{sub}/mod.rs"):
-                clean = candidate.removeprefix("./")
-                if clean in all_files:
-                    targets.add(clean)
-                    break
+        base = PurePosixPath("src") if match[1] == "crate" else parent.parent
+        targets.update(rust_chain_targets(base, match[2].split("::"), all_files))
     targets.discard(rel)
     return targets
+
+
+def rust_chain_targets(
+    base: PurePosixPath, chain: list[str], all_files: set[str]
+) -> Iterator[str]:
+    for size in range(len(chain), 0, -1):
+        sub = "/".join(chain[:size])
+        for candidate in (f"{base}/{sub}.rs", f"{base}/{sub}/mod.rs"):
+            clean = candidate.removeprefix("./")
+            if clean in all_files:
+                yield clean
+                break
 
 
 def _swift_passthroughs(rel: str, text: str) -> list[PassThrough]:

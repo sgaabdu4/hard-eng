@@ -897,17 +897,20 @@ def test_install_adds_freshness_to_an_existing_gate_file(
     assert roles.count("freshness") == 1
 
 
-WORKSPACE_REPORT = """bun outdated v1.4.3 (c6da4a4d3)
+WORKSPACE_ROW = """|-------------|---------|--------|--------|
+| typescript  | 5.9.3   | 5.9.3  | 7.0.2  |
+"""
+WORKSPACE_REPORT = (
+    """bun outdated v1.4.3 (c6da4a4d3)
 |-------------------------------------|
 | Package     | Current | Update | Latest |
-|-------------|---------|--------|--------|
-| typescript  | 5.9.3   | 5.9.3  | 7.0.2  |
-|-------------|---------|--------|--------|
-| typescript  | 5.9.3   | 5.9.3  | 7.0.2  |
-|-------------|---------|--------|--------|
+"""
+    + WORKSPACE_ROW * 2
+    + """|-------------|---------|--------|--------|
 | left-pad    | 1.2.0   | 1.2.0  | 1.3.0  |
 |-------------------------------------|
 """
+)
 
 
 def test_the_bun_repair_command_covers_a_workspace_once(tmp_path: Path) -> None:

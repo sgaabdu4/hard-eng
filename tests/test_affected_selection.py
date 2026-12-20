@@ -212,6 +212,14 @@ def test_docs_only_change_runs_only_the_secret_scan(
     ]
 
 
+def root_and_b_groups(shared: list[Gate]) -> list[Group]:
+    return [
+        {"path": ".", "checks": [], "depends_on": []},
+        {"path": "b", "checks": [], "depends_on": []},
+        {"path": ".", "checks": shared},
+    ]
+
+
 @pytest.mark.parametrize("change", ["edited", "deleted", "replaced"])
 @pytest.mark.parametrize("runs_checks", [False, True])
 def test_only_workflows_that_run_the_checks_select_every_package(
@@ -225,11 +233,7 @@ def test_only_workflows_that_run_the_checks_select_every_package(
     lint: Gate = {"name": "lint", "role": "workflows", "command": ["x"]}
     audit: Gate = {"name": "audit", "role": "ci-security", "command": ["x"]}
     shell: Gate = {"name": "shell", "role": "shell", "command": ["x"]}
-    groups: list[Group] = [
-        {"path": ".", "checks": [], "depends_on": []},
-        {"path": "b", "checks": [], "depends_on": []},
-        {"path": ".", "checks": [secrets, lint, audit, shell]},
-    ]
+    groups = root_and_b_groups([secrets, lint, audit, shell])
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"packages": groups[:-1], "shared": groups[-1]["checks"]})
     )
@@ -258,11 +262,7 @@ def test_only_workflows_that_run_the_checks_select_every_package(
 
 def test_ci_scripts_keep_their_owner_checks(repository: Path) -> None:
     shell: Gate = {"name": "shell", "role": "shell", "command": ["x"]}
-    groups: list[Group] = [
-        {"path": ".", "checks": [], "depends_on": []},
-        {"path": "b", "checks": [], "depends_on": []},
-        {"path": ".", "checks": [shell]},
-    ]
+    groups = root_and_b_groups([shell])
     script = repository / ".github/scripts/deploy.sh"
     script.parent.mkdir(parents=True)
     script.write_text("echo deploy\n")
