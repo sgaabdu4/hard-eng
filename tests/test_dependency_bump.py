@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import dependency_bump
 import gate_config
@@ -175,22 +176,42 @@ def test_off_a_mac_the_bump_runs_the_update_and_lists_the_ios_step_for_a_mac(
     assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
 
 
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("exit", "failed with exit 3"),
+        ("timeout", "ran past the 1 s limit"),
+        ("start", "could not start"),
+    ],
+)
 def test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+    said: str,
 ) -> None:
-    """The update stays listed, the iOS step is named for a person and the job fails: never a silent pass."""
+    """A nonzero exit, a time limit and a start failure of the iOS step each keep the listed update, name the step for a person and fail the job: never a silent pass."""
     monkeypatch.setattr(sys, "platform", "darwin")
     log = stub_flutter(tmp_path, monkeypatch, 3)
+    monkeypatch.setattr(dependency_bump, "STEP_SECONDS", 1)
+    run = subprocess.run
+
+    def failing(command: list[str], **options: Any) -> object:
+        if IOS_COMMAND in command and kind == "timeout":
+            raise subprocess.TimeoutExpired(command, 1)
+        if IOS_COMMAND in command and kind == "start":
+            raise FileNotFoundError(2, "No such file or directory", "bash")
+        return run(command, **options)
+
+    monkeypatch.setattr(dependency_bump.subprocess, "run", failing)
     repairs = dependency_bump.freshness_repairs(tmp_path, flutter_failure(tmp_path))
     assert repairs is not None
     steps = tmp_path / "steps.txt"
     assert apply_repairs(tmp_path, repairs, [], steps) == 1
-    assert log.read_text().splitlines() == [
-        UPGRADE.removeprefix("flutter "),
-        IOS_COMMAND.removeprefix("flutter "),
-    ]
+    assert log.read_text().splitlines()[0] == UPGRADE.removeprefix("flutter ")
     assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
-    assert f".: `{IOS_COMMAND}` failed with exit 3" in capsys.readouterr().err
+    assert f".: `{IOS_COMMAND}` {said}" in capsys.readouterr().err
 
 
 def test_setup_deletes_the_old_scheduled_bump_workflow(
