@@ -168,7 +168,7 @@ impl Scheduler {
                     let (used, holders) = table.occupied(&self.dir)?;
                     let history = table.costs.get(&key);
                     let cost = history.copied().unwrap_or_default();
-                    if history.is_none() || job == jobs::COVERED {
+                    if history.is_none() || matches!(job, jobs::COVERED | jobs::ANALYZE) {
                         facts.cpus = 1;
                     }
                     let decision = decide(facts, cost, used);

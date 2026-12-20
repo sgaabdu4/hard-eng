@@ -9,6 +9,7 @@ pub struct Expected {
 }
 
 pub const WORKFLOW: &str = ".github/workflows/ci.yml";
+pub const ANALYZE: &str = "dart-analyze";
 pub const FORMAT: &str = "js-format";
 pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";
@@ -21,7 +22,7 @@ pub const VERIFY_HOST: &str = "verify";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
-        FORMAT | LINT | SWITCH_OFFS | TYPES => Some(CHECK_HOST),
+        FORMAT | LINT | SWITCH_OFFS | TYPES | ANALYZE => Some(CHECK_HOST),
         TEST | COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -50,4 +51,19 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
             job: job.to_owned(),
         })
         .collect())
+}
+
+pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, CheckError> {
+    if crate::analyzer::app(root) {
+        let base = crate::git::resolve(root, base)?;
+        crate::git::refuse_hidden(root)?;
+        if crate::git::changes(root, &base)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![Expected {
+            workflow: WORKFLOW.to_owned(),
+            job: ANALYZE.to_owned(),
+        }]);
+    }
+    expected(&work::load(root, base)?)
 }

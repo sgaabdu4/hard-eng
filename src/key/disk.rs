@@ -165,7 +165,24 @@ impl Disk {
         let prefix = project
             .strip_prefix(&root)
             .map_err(|_| unnamed("project is outside the repository"))?;
-        let path = store.map(|s| s.stats(&root));
+        Self::scan(&root, prefix, store, |_| Ok(()))
+    }
+
+    pub(crate) fn directory(
+        root: &Path,
+        store: Option<&Store>,
+        validate: impl Fn(&Path) -> Result<(), Unnamed>,
+    ) -> Result<String, Unnamed> {
+        Self::scan(root, Path::new(""), store, validate).map(|disk| disk.digest)
+    }
+
+    fn scan(
+        root: &Path,
+        prefix: &Path,
+        store: Option<&Store>,
+        validate: impl Fn(&Path) -> Result<(), Unnamed>,
+    ) -> Result<Self, Unnamed> {
+        let path = store.map(|s| s.stats(root));
         let old = path.as_deref().and_then(Index::load);
         let written = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -176,11 +193,14 @@ impl Disk {
             written,
             entries: Vec::new(),
         };
-        walk(&root, prefix, "", &mut current.entries)?;
+        walk(root, prefix, "", &mut current.entries)?;
+        for entry in &current.entries {
+            validate(Path::new(&entry.path))?;
+        }
         current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         let empty = Index::default();
         let prior = old.as_ref().unwrap_or(&empty);
-        let reread = hash_files(&root, prior, &mut current.entries)?;
+        let reread = hash_files(root, prior, &mut current.entries)?;
         let changed = old.as_ref().and_then(|last| current.changed(last));
         if let Some(path) = path
             && (reread || current.entries != prior.entries)

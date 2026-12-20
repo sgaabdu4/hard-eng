@@ -117,6 +117,9 @@ pub fn run_as(
         Some(path) if !origin::in_ci(&writer, ci) => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
+    if crate::analyzer::app(&options.root) {
+        return crate::analyzer::run(options, &writer, store.as_ref());
+    }
     let work::Loaded {
         root,
         base,

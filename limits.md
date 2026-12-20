@@ -1,5 +1,7 @@
 # Result store limits
 
+- The analyzer trial covers a standalone Dart app and the SDK bundled with Flutter. A mixed app with `package.json` follows the TypeScript rules. A linked package root, options above the repository, an options include or an analyzer plugin disables reuse. Arbitrary source reads outside the repository, SDK and configured package roots are outside this trial. CI must provide the SDK and resolved packages. The repository workflow currently exercises the TypeScript fixture.
+
 - Digest reuse assumes the filesystem updates change time on writes, with clock resolution of one second or finer. A zero change time forces a full read. A filesystem reporting a fixed positive change time or a coarser clock could hide a same-size edit with restored modification time. The tests cover the one-second boundary, a missing change time and edits that restore modification time on Linux.
 - A writer with access to the store can forge both an entry and its manifest. Digests detect damage but provide no proof of who wrote them.
 - A test or build macro can read data outside the repository without listing it as a coverage source. Those reads, Git metadata, the network, the clock and randomness remain outside the key. A reported source outside the named files prevents storage.

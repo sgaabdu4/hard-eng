@@ -591,6 +591,16 @@ fn a_passing_second_worktree_gets_the_same_pass_from_a_hit() -> Fine {
     assert!(note(&said).starts_with("hit, key "), "{said}");
     assert_eq!(entries(&first).len(), 2);
     assert_eq!(covered_hit(&second)?, record_of(&first, COVER)?.inputs);
+    assert_eq!(lcov_of(&first)?, lcov_of(&second)?);
+    let saved = fs::read(records_dir(&second)?.join(hard_eng::store::COVERAGE))?;
+    fs::remove_dir_all(first.store())?;
+    fs::remove_dir_all(&first.records)?;
+    assert!(passed(&first)?.contains("miss, stored"));
+    assert_eq!(lcov_of(&first)?, lcov_of(&second)?);
+    assert_eq!(
+        fs::read(records_dir(&first)?.join(hard_eng::store::COVERAGE))?,
+        saved
+    );
     Ok(())
 }
 
@@ -2491,4 +2501,119 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
     fs::write(&file, "damaged")?;
     write(&repo.root, path, "export const value = 2;")?;
     assert_fresh_failure(&repo)
+}
+
+#[test]
+fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> Fine {
+    let repo = ws::repo("analyzer-store", false)?;
+    let home = repo.root.with_file_name("home");
+    let sdk = home.join("flutter/bin/cache/dart-sdk");
+    let tool = sdk.join("bin/dart");
+    let app = repo.root.join("app");
+    write(
+        &sdk,
+        "bin/dart",
+        r#"#!/bin/sh
+echo start >> "$HOME/starts"
+cat "$HOME/answer"
+"#,
+    )?;
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
+    let cache = home.join("cache");
+    write(&cache, "lib/value.dart", "int value=1;")?;
+    write(&repo.root, "dep/lib/local.dart", "int local=1;")?;
+    write(&app, "pubspec.yaml", "name: app\n")?;
+    write(&app, "lib/main.dart", "void main() {}")?;
+    write(
+        &app,
+        ".dart_tool/package_config.json",
+        &serde_json::json!({
+            "configVersion":2,"packages":[
+                {"name":"app","rootUri":"../","packageUri":"lib/"},
+                {"name":"dep","rootUri":"../../dep","packageUri":"lib/"},
+                {"name":"extra","rootUri":url::Url::from_directory_path(&cache).map_err(|_|"cache URI")?.as_str(),"packageUri":"lib/"}
+            ]
+        })
+        .to_string(),
+    )?;
+    let records = &repo.records;
+    let run = || {
+        ws::program()
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(records)
+            .current_dir(&app)
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .output()
+    };
+    let clean = r#"{"version":1,"diagnostics":[]}"#;
+    write(&home, "answer", clean)?;
+    for (dir, file) in [
+        (&app, "analysis_options.yaml"),
+        (&repo.root, "dep/lib/local.dart"),
+        (&cache, "lib/value.dart"),
+        (&sdk, "version"),
+    ] {
+        for hit in [false, true] {
+            let out = run()?;
+            assert!(out.status.success(), "{}", say(&out));
+            let rec = record_of(&repo, "dart-analyze")?;
+            assert_eq!(matches!(rec.evidence, Evidence::StoreHit { .. }), hit);
+            assert_eq!(
+                fs::read_to_string(records_dir(&repo)?.join("dart-analyze.report.json"))?,
+                clean
+            );
+            fs::remove_dir_all(records)?;
+        }
+        write(dir, file, "analyzer: {}")?;
+    }
+    let options = app.join("analysis_options.yaml");
+    for body in ["include: ../../../outside.yaml", "plugins: [custom]"] {
+        fs::write(&options, body)?;
+        for _ in 0..2 {
+            let out = run()?;
+            assert!(out.status.success(), "{}", say(&out));
+            assert!(say(&out).contains("analysis_options.yaml"), "{}", say(&out));
+            assert!(matches!(
+                record_of(&repo, "dart-analyze")?.evidence,
+                Evidence::ToolReport { .. }
+            ));
+            fs::remove_dir_all(records)?;
+        }
+    }
+    fs::write(options, "analyzer: {}")?;
+    let outside = home.join("outside");
+    fs::write(&outside, "source")?;
+    let link = cache.join("lib/linked.dart");
+    std::os::unix::fs::symlink(&outside, &link)?;
+    for _ in 0..2 {
+        let out = run()?;
+        assert!(out.status.success(), "{}", say(&out));
+        assert!(say(&out).contains("linked.dart"), "{}", say(&out));
+        assert!(matches!(
+            record_of(&repo, "dart-analyze")?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+        fs::remove_dir_all(records)?;
+    }
+    fs::remove_file(link)?;
+    for response in [
+        "",
+        "{",
+        r#"{"version":1}"#,
+        r#"{"version":1,"diagnostics":[{}]}"#,
+    ] {
+        write(&home, "answer", response)?;
+        for _ in 0..2 {
+            let out = run()?;
+            assert!(!out.status.success(), "{}", say(&out));
+            assert!(matches!(
+                record_of(&repo, "dart-analyze")?.evidence,
+                Evidence::ToolReport { .. }
+            ));
+            fs::remove_dir_all(records)?;
+        }
+    }
+    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 18);
+    Ok(())
 }

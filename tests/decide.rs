@@ -1189,3 +1189,45 @@ fn a_wait_ends_when_its_time_is_over_and_asks_for_no_jobs_of_an_unfinished_run()
     );
     Ok(())
 }
+
+#[test]
+fn analyzer_report_is_required_by_the_merge_decision() -> Result<(), Box<dyn Error>> {
+    let case = case_from(repo("analyzer-decision", false)?, "app", |repo| {
+        fs::create_dir_all(repo.root.join("app/lib"))?;
+        fs::write(repo.root.join("app/pubspec.yaml"), "name: app\n")?;
+        fs::write(repo.root.join("app/lib/app.dart"), "int value = 1;\n")?;
+        Ok(())
+    })?;
+    assert_eq!(case.jobs, ["dart-analyze"]);
+    let clean = br#"{"version":1,"diagnostics":[]}"#;
+    let record = record(
+        "dart-analyze",
+        &case.tree,
+        &case.repo.base,
+        ci_writer(RUN, 1),
+        Outcome::Success,
+    );
+    for body in [
+        None,
+        Some(&b"{"[..]),
+        Some(&br#"{"version":1,"diagnostics":[{}]}"#[..]),
+        Some(&clean[..]),
+    ] {
+        let mut world = standard(&case)?;
+        let mut files = vec![("dart-analyze.json".into(), record.to_json()?.into_bytes())];
+        if let Some(bytes) = body {
+            files.push(("dart-analyze.report.json".into(), bytes.to_vec()));
+        }
+        world.blobs.insert(1000, zip_of(&files)?);
+        let fake = start(world)?;
+        let answer = ask(&case, &fake, &[])?;
+        assert_eq!(
+            answer.code,
+            Some(if body == Some(&clean[..]) { 0 } else { 1 }),
+            "{}{}",
+            answer.out,
+            answer.err
+        );
+    }
+    Ok(())
+}

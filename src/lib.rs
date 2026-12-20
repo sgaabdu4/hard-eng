@@ -1,3 +1,4 @@
+mod analyzer;
 pub mod booking;
 pub mod bunfig;
 pub mod check;

@@ -32,6 +32,7 @@ pub struct JsonSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Format {
     Sarif,
+    DartAnalyzer,
     Junit { needed: Vec<String> },
     Lcov,
     LcovFiles(Vec<String>),
@@ -66,6 +67,7 @@ struct Parsed {
 pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
     read_with(exit_code, path, |text| match format {
         Format::Sarif => parse_sarif(text),
+        Format::DartAnalyzer => parse_analyzer(text),
         Format::Junit { needed } => parse_junit(&read_junit(text)?, needed),
         Format::Lcov => parse_lcov(text, None),
         Format::LcovFiles(files) => parse_lcov(text, Some(files)),
@@ -834,4 +836,38 @@ fn parse_junit(cases: &[Case], needed: &[String]) -> Result<Parsed, String> {
         }
     }
     Ok(parsed)
+}
+
+pub(crate) fn analyzer_passes(text: &str) -> bool {
+    parse_analyzer(text).is_ok_and(|p| p.count == 0)
+}
+
+fn parse_analyzer(text: &str) -> Result<Parsed, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if value["version"] != 1 {
+        return Err("unknown analyzer report version".into());
+    }
+    let diagnostics = value["diagnostics"]
+        .as_array()
+        .ok_or("missing diagnostics")?;
+    let mut locations = Vec::new();
+    for item in diagnostics {
+        let place = &item["location"];
+        let line = place["range"]["start"]["line"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or("invalid diagnostic line")?;
+        let file = place["file"].as_str().ok_or("missing diagnostic file")?;
+        let rule = item["code"].as_str().ok_or("missing diagnostic code")?;
+        locations.push(Location {
+            file: file.to_owned(),
+            line: Some(line),
+            rule: Some(rule.to_owned()),
+        });
+    }
+    Ok(Parsed {
+        count: locations.len(),
+        locations,
+    })
 }

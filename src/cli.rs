@@ -147,13 +147,13 @@ fn run_job_command<T>(
 
 fn run_plan(
     words: &[&str],
-    plan: fn(&work::Loaded) -> Result<serde_json::Value, work::CheckError>,
+    plan: fn(&std::path::Path, &str) -> Result<serde_json::Value, work::CheckError>,
 ) -> ExitCode {
     let Some(args) = parse_job_args(words, false) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    match work::load(&args.root, &args.base).and_then(|loaded| plan(&loaded)) {
+    match plan(&args.root, &args.base) {
         Ok(value) => {
             println!("{value}");
             ExitCode::SUCCESS
@@ -165,15 +165,16 @@ fn run_plan(
     }
 }
 
-fn plan_jobs(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckError> {
-    let pairs: Vec<serde_json::Value> = jobs::expected(loaded)?
+fn plan_jobs(root: &std::path::Path, base: &str) -> Result<serde_json::Value, work::CheckError> {
+    let pairs: Vec<serde_json::Value> = jobs::at(root, base)?
         .iter()
         .map(|item| serde_json::json!({ "workflow": item.workflow, "job": item.job }))
         .collect();
     Ok(serde_json::json!({ "jobs": pairs }))
 }
 
-fn plan_units(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckError> {
+fn plan_units(root: &std::path::Path, base: &str) -> Result<serde_json::Value, work::CheckError> {
+    let loaded = work::load(root, base)?;
     let project =
         Project::read(&loaded.root).map_err(|error| work::CheckError(error.to_string()))?;
     let units: Vec<serde_json::Value> = project

@@ -32,6 +32,8 @@ similar = { version = "3.3.0", default-features = false, features = ["text"] }
 tar = { version = "0.4.47", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+yaml_serde = "0.10.7"
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
