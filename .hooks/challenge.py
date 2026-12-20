@@ -200,23 +200,6 @@ def host_for(host: str | None) -> str:
     return host
 
 
-def failure_kind(outcome: str, reviewer: str) -> str | None:
-    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
-    text = outcome.lower()
-    if text.startswith(f"not done: {reviewer} timed out"):
-        return "timeout"
-    if text == f"not done: {reviewer} opened no pictures":
-        return "no pictures"
-    if not text.startswith(f"not done: {reviewer} exited "):
-        return None
-    from challenge_quiet import FAILURE_WORDS
-
-    return next(
-        (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
-        None,
-    )
-
-
 def program_identity(reviewer: str) -> str | None:
     found = shutil.which(reviewer)
     if found is None:
@@ -234,6 +217,8 @@ def note_reviewer_failure(
     common: Path, root: Path, reviewer: str, outcome: str
 ) -> None:
     """Record a confirmed failure of a reviewer for a short time; the record only moves the reviewer later in the order and never grants a review."""
+    from challenge_quiet import failure_kind
+
     kind = failure_kind(outcome, reviewer)
     program = program_identity(reviewer)
     if kind is None or program is None:
