@@ -140,6 +140,14 @@ def _seed_caller_update_repo(
     return target, base, changed
 
 
+def _second_run_changes(root: Path, changes: dict[str, str]) -> dict[str, str]:
+    for rel, text in changes.items():
+        (root / rel).write_text(text)
+    repeated: dict[str, str] = {}
+    ci_setup.configure_ci(root, SOURCE, EMPTY_CONFIG, repeated)
+    return repeated
+
+
 def _assert_shared_top_and_anchors(tmp_path: Path, hard_eng: str) -> None:
     shared_top = (
         "name: SharedTop\n"
@@ -227,11 +235,7 @@ def _assert_shared_top_and_anchors(tmp_path: Path, hard_eng: str) -> None:
         doc = yaml.safe_load(changes[f".github/workflows/{name}"])
         assert doc["jobs"]["hard-eng"]["permissions"] == expected_full
         assert doc["jobs"]["lint"]["permissions"] == {"contents": "read"}
-    for rel, text in changes.items():
-        (extra_root / rel).write_text(text)
-    repeated: dict[str, str] = {}
-    ci_setup.configure_ci(extra_root, SOURCE, EMPTY_CONFIG, repeated)
-    assert repeated == {}
+    assert _second_run_changes(extra_root, changes) == {}
 
 
 def test_syncs_missing_permissions_in_workflow_and_job_level_callers(
@@ -332,11 +336,7 @@ def test_syncs_missing_permissions_in_workflow_and_job_level_callers(
     assert mixed_out.count("checks: read") == 2
     assert "      checks: read # custom comment\n" in mixed_out
     assert mixed_out.count("pull-requests: read") == 2
-    for rel, text in changes.items():
-        (tmp_path / rel).write_text(text)
-    repeated: dict[str, str] = {}
-    ci_setup.configure_ci(tmp_path, SOURCE, EMPTY_CONFIG, repeated)
-    assert repeated == {}
+    assert _second_run_changes(tmp_path, changes) == {}
     _assert_shared_top_and_anchors(tmp_path, hard_eng)
 
 
@@ -602,11 +602,7 @@ def test_handles_commented_aliases_shared_uses_and_reused_job_anchors(
     empty_doc = yaml.safe_load(changes[".github/workflows/reused_job_empty.yml"])
     assert empty_doc["jobs"]["first"]["permissions"] == expected
     assert empty_doc["jobs"]["second"]["permissions"] == expected
-    for rel, text in changes.items():
-        (tmp_path / rel).write_text(text)
-    repeated: dict[str, str] = {}
-    ci_setup.configure_ci(tmp_path, SOURCE, EMPTY_CONFIG, repeated)
-    assert repeated == {}
+    assert _second_run_changes(tmp_path, changes) == {}
     _assert_round4_yaml_edges(tmp_path / "edges", hard_eng, expected)
 
 
