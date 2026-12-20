@@ -2,6 +2,7 @@
 
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -264,7 +265,7 @@ def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
     gate = {"name": "tests", "role": "tests", "command": ["bun", "test"]}
     group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
 
-    def asked(words: list[str]) -> list[str]:
+    def asked(words: Sequence[str]) -> list[str]:
         quick, full = "--quick" in words, "--full" in words
         owned = process_group.leaves_full_check_to_ci(tmp_path, quick, full, None)
         chosen = quick_groups(tmp_path, [group], quick, ci_owned=owned)
