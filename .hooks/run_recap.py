@@ -55,12 +55,14 @@ def blocked(why: str, group: Group, gate: Gate) -> str:
     key = gate_key(group, gate, None)
     language = group.get("language")
     part = gate.get("part")
-    if why == "language":
+    if why == "language" and language:
         return f"Hard Eng has no run before the fix for {language} tests of {key}"
+    if why == "language":
+        return f"the group of its tests gate {key} names no language"
     if why == "shard" and part:
         return f"its tests gate {key} runs in shard {part}; the job of shard {part} proves it"
     if why == "shard":
-        return f"its tests gate {key} runs in the rest job; that job proves it"
+        return f"its tests gate {key} does not run in this shard job"
     if why == "install":
         return (
             f"the install or code generation of {group['path']} failed in this check; "

@@ -1,5 +1,6 @@
 """Each regression candidate that a check does not prove is named as owed, with its reason (#1634)."""
 
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -20,17 +21,7 @@ TEST = "tests/test_calc.py"
 TAX = f"{TEST}::test_tax"
 RATE = f"{TEST}::test_rate"
 NO_HEAD = "the report of its tests gate holds no passing result for it from this check"
-STARTS: list[list[str]] = []
-WATCHING: list[bool] = []
 Owe = Callable[..., list[str]]
-
-
-def _audit(event: str, args: tuple[object, ...]) -> None:
-    if WATCHING and event == "subprocess.Popen":
-        STARTS.append([str(word) for word in cast(Sequence[object], args[1])])
-
-
-sys.addaudithook(_audit)
 
 
 def _cand(
@@ -48,7 +39,7 @@ def _owed(
     failed: Sequence[str] = (),
     shard: str | None = None,
     *,
-    watch: bool = False,
+    watch: list[list[str]] | None = None,
     fails: bool = False,
 ) -> list[str]:
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
@@ -58,12 +49,19 @@ def _owed(
         project_files.KEPT["references"][("regression_targets", str(repo), base)] = (
             list(cands)
         )
-        WATCHING.extend([True] if watch else [])
+        real: Callable[..., object] = subprocess.Popen
+
+        def counting(args: object, *rest: object, **keywords: object) -> object:
+            if watch is not None and isinstance(args, list):
+                watch.append([str(word) for word in cast(list[object], args)])
+            return real(args, *rest, **keywords)
+
+        monkeypatch.setattr(subprocess, "Popen", counting)
         try:
             found = regression_red.check_regressions(repo, base, groups, failed, shard)
-            assert bool(found) is fails
         finally:
-            WATCHING.clear()
+            monkeypatch.setattr(subprocess, "Popen", real)
+        assert bool(found) is fails
     return capsys.readouterr().out.splitlines()
 
 
@@ -261,14 +259,29 @@ def test_owed_proofs_only_do_not_fail_the_check(
 def test_owed_lines_start_no_new_process(owe: Owe, fix: str, repository: Path) -> None:
     root = git(repository, "rev-list", "--max-parents=0", "HEAD")
     _write_py_report(repository, TEST, ["test_tax"])
-    STARTS.clear()
+    owed: list[list[str]] = []
+    none: list[list[str]] = []
     gate_schedule.CI_LEAVES.set()
     try:
-        owe(_bare(), [_cand(fix)], watch=True)
-        with_owed = len(STARTS)
-        owe(_bare(), [], watch=True)
+        owe(_bare(), [_cand(fix)], watch=owed)
+        owe(_bare(), [], watch=none)
     finally:
         gate_schedule.CI_LEAVES.clear()
-    assert (with_owed, len(STARTS)) == (0, 0)
-    owe([_python_group()], [_cand(root)], watch=True)
-    assert STARTS == [["git", "rev-parse", "--verify", f"{root}^"]]
+    assert (owed, none) == ([], [])
+    parent: list[list[str]] = []
+    owe([_python_group()], [_cand(root)], watch=parent)
+    assert parent == [["git", "rev-parse", "--verify", f"{root}^"]]
+
+
+def test_a_gate_with_no_language_owes_the_proof(owe: Owe, fix: str) -> None:
+    gate = cast(Gate, {"name": "tests", "role": "tests", "command": ["make", "test"]})
+    groups = [cast(Group, {"path": ".", "checks": [gate]})]
+    files = frozenset({"src/lib.rs"})
+    cand = RegressionCandidate("src/lib.rs", "test_tax", "test_tax", files, fix)
+    reason = "the group of its tests gate ./tests names no language"
+    assert owe(groups, [cand]) == _expect(reason, "src/lib.rs::test_tax")
+
+
+def test_a_gate_outside_this_shard_job_owes_the_proof(owe: Owe, fix: str) -> None:
+    out = owe([_python_group()], [_cand(fix)], shard="1")
+    assert out == _expect("its tests gate ./tests does not run in this shard job", TAX)
