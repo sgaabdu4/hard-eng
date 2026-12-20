@@ -106,7 +106,7 @@ The grammar can represent a non-variable name as its own token kind.
 | JavaScript and JSX | Initializers and increments in loop headers, iteration sources, constructor calls, arrow bodies, sequences, ternaries, spread, computed keys in subscripts, shorthand properties, export values and JSX expressions | Uncomputed property keys, binding keys in pairs, import names before an alias and export aliases |
 | TypeScript and TSX | Web reads, including `export { d }`, `export default d`, `export { d as e }` and `export = d`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names, type annotations and the namespace name in `export as namespace d` |
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
-| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. List values and map values are reads. A set entry and a map key count as writes. | Named argument labels and signature names |
+| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. Plain list and map values are reads. A set entry, a map key, an `if` element, a `for` element, a null-aware element and a spread in a map count as writes. | Named argument labels and signature names |
 
 In JavaScript, JSX, TypeScript and TSX, `export { d } from "./x"` and
 `export { d as e } from "./x"` take `d` from another module. Neither
