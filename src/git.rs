@@ -803,7 +803,8 @@ impl TreeHasher {
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
-        let _copy = IndexCopy(&self.index);
+        let _copy = IndexCopy::lock(&self.index, true)
+            .map_err(|e| GitError(format!("the temporary index cannot be locked: {e}")))?;
         match fs::copy(&real, &self.index) {
             Ok(_) => keep_index_time(&real, &self.index)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
@@ -825,12 +826,31 @@ fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
         .set_modified(fs::metadata(real)?.modified()?)
 }
 
-struct IndexCopy<'a>(&'a Path);
+struct IndexCopy<'a> {
+    path: &'a Path,
+    _guard: fs::File,
+}
+
+impl<'a> IndexCopy<'a> {
+    fn lock(path: &'a Path, create: bool) -> std::io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        // Git replaces the index inode, so the lock needs a stable sibling.
+        let guard = path.with_added_extension("guard");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(create)
+            .open(&guard)?;
+        file.try_lock()?;
+        let held = file.metadata()?;
+        let named = fs::symlink_metadata(guard)?;
+        if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) {
+            return Err(std::io::Error::other("temporary index guard changed"));
+        }
+        Ok(Self { path, _guard: file })
+    }
+}
 
 fn remove_abandoned_indexes() {
-    use nix::errno::Errno;
-    use nix::sys::signal::kill;
-    use nix::unistd::Pid;
     let Ok(entries) = fs::read_dir(temp_dir()) else {
         return;
     };
@@ -838,29 +858,28 @@ fn remove_abandoned_indexes() {
         let name = entry.file_name();
         let Some((owner, stamp)) = name
             .to_str()
+            .and_then(|s| s.strip_suffix(".guard"))
             .and_then(|s| s.strip_prefix("hard-eng-index-"))
             .and_then(|s| s.split_once('-'))
         else {
             continue;
         };
-        let stamp = stamp.strip_suffix(".lock").unwrap_or(stamp);
         if !stamp.is_empty()
             && stamp.bytes().all(|b| b.is_ascii_digit())
+            && !owner.is_empty()
             && owner.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(pid) = owner.parse::<i32>()
-            && pid > 0
             && entry.file_type().is_ok_and(|kind| kind.is_file())
-            && kill(Pid::from_raw(pid), None) == Err(Errno::ESRCH)
         {
-            let _ = fs::remove_file(entry.path());
+            drop(IndexCopy::lock(&entry.path().with_extension(""), false));
         }
     }
 }
 
 impl Drop for IndexCopy<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.0);
-        let _ = fs::remove_file(self.0.with_added_extension("lock"));
+        let _ = fs::remove_file(self.path);
+        let _ = fs::remove_file(self.path.with_added_extension("lock"));
+        let _ = fs::remove_file(self.path.with_added_extension("guard"));
     }
 }
 
