@@ -843,3 +843,31 @@ def test_removed_lines_after_an_old_item_of_a_picture_sent_with_a_held_one(
     assert record["outcome"] == "findings"
     assert log.exists()
     assert not_counted(record) == []
+
+
+CENTRED = "Header line: text is centred above the list"
+
+
+def delta_note_of(prompt: str, frame: str) -> str:
+    """The design-delta note that the prompt gives this frame, with its changed lines and its measured-item instruction; empty when it gives none."""
+    import re
+
+    text = " ".join(prompt.split())
+    notes = re.findall(
+        r"had their read on this branch: (.*?)\. This is a design-delta read of them\."
+        r"(.*?an item of a measured kind still counts\.)",
+        text,
+    )
+    return next((note for names, note in notes if frame in names.split(", ")), "")
+
+
+def test_an_untouched_picture_gets_the_changed_lines_in_its_design_delta_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_item_round(tmp_path, project)
+    add_line(project, line=CENTRED)
+    recaptured(project, images[0])
+    _, prompt = next_round(tmp_path, project, images, {})
+    note = delta_note_of(prompt, "image-1.png")
+    assert f"DESIGN.md: {CENTRED}" in note
+    assert "Report each item of a measured kind that these pictures show." in note
