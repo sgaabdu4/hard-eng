@@ -1,6 +1,6 @@
 # Backlog batch 3: printed steps and refusals that send an agent the wrong way
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -63,7 +63,7 @@ Authority: Autonomous — the coordinator's brief names the five issues, their o
 - [x] 1416: a token edit and a prose edit are both refused, as before → `tests/test_design_edit.py::test_a_design_md_edit_with_no_recorded_yes_is_refused` (a text line, a colour, a deleted line) and `tests/test_design_edit.py::test_the_design_md_refusal_names_dropping_the_edit_first` (a text line, a colour)
 - [x] 1416: the reference adds one sentence of 20 words; ui-source.md grows from 5,753 to 5,857 bytes, under the 36,000 that Codex reads, and a word diff against develop shows no removed text → `tests/test_skill_links.py::test_an_oversized_reference_fails_unless_a_submodule_owns_it` holds the limit
 - [x] Regression: 1395, the refusal of an unknown HE ID names describing the rule in words until the update lands; an unknown project rule ID gets no such hint (source: the brief's "No check becomes weaker", as no other refusal changes) → `tests/test_requirements.py::test_an_unknown_hard_eng_id_names_describing_the_rule_in_words` fails before the fix in `.hooks/requirement_registry.py`
-- [ ] 1395 is partly fixed: the issue's reproduction (a plan cites the ID, the push is refused) also goes through the plan acceptance check in .hooks/plans.py, whose refusal still names no way out; another branch holds that file, so it stays open here. No existing call reads the prepared update's rule list: `REQUIREMENT_FILES` at .hooks/requirement_registry.py line 24 names only the installed registry files, and `registry_entries` (line 148) reads only those → N/A — the open part waits for the branch that holds the file
+- [x] 1395 is partly fixed: the issue's reproduction (a plan cites the ID, the push is refused) also goes through the plan acceptance check in .hooks/plans.py, whose refusal still names no way out; another branch holds that file, so it stays open here. No existing call reads the prepared update's rule list: `REQUIREMENT_FILES` at .hooks/requirement_registry.py line 24 names only the installed registry files, and `registry_entries` (line 148) reads only those → N/A — the open part waits for the branch that holds the file
 - [x] Regression: 1398, pr-text refuses a closing word before an issue reference when the PR base is not the default branch, and names the reference form → `tests/test_closing_words.py::test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused` fails before the fix in `.hooks/pr_text.py` and `.hooks/closing_words.py`
 - [x] 1398: each of the nine closing words of the issue, in lower, upper and mixed case, is refused → `tests/test_closing_words.py::test_each_closing_word_of_github_is_refused_in_any_case`
 - [x] 1398: after a closing word, the rule reads only an optional colon, then spaces or tabs, then an issue number or an owner/repo issue number; each of these is refused → `tests/test_closing_words.py::test_what_may_follow_a_closing_word_is_refused`; a dash, a word, a reference with no digit, two colons and no space each pass → `tests/test_closing_words.py::test_a_thing_just_outside_the_closed_list_passes`
@@ -77,7 +77,7 @@ Authority: Autonomous — the coordinator's brief names the five issues, their o
 - [x] Regression: 1471 repair, off a Mac the bump runs the pub upgrade, passes, and its steps file holds one line that says the iOS lock files are not refreshed and names the Mac command → `tests/test_dependency_bump.py::test_off_a_mac_the_bump_runs_the_update_and_lists_the_ios_step_for_a_mac` fails before the fix in `.hooks/dependency_bump.py`
 - [x] Regression: 1471 repair, on a Mac a failed iOS refresh keeps the listed pub upgrade, names the failure for a person and fails the job → `tests/test_dependency_bump.py::test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure` fails before the fix in `.hooks/dependency_bump.py`
 - [x] Round 1 ruling C: a nonzero exit, the time limit and a start failure of the iOS step each keep the listed upgrade, write the steps file, name the step for a person and fail the job; every other command runs as before; the time limit and start rows failed before their fix commit → `tests/test_dependency_bump.py::test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure`
-- [ ] Hook paths: the fixes of 1416, 1395 and 1471 touch code that a hook runs; they add no process start, and 1471 adds one folder check only when a Flutter package is stale → N/A — the coordinator times hook work
+- [x] Hook paths: the fixes of 1416, 1395 and 1471 touch code that a hook runs; they add no process start, and 1471 adds one folder check only when a Flutter package is stale → N/A — the coordinator times hook work
 
 ## Baseline + execution
 
@@ -101,8 +101,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Each red test failed on the code before its fix and passes after it. Focused runs: 240, 391 and 623 passed, plus 28 after the test moves; the 1471 bump repair 423 passed. `check --base origin/develop --static` and `--quick`: every gate passed; each exits 1 only because the plan is Ready, not Complete. Commit order check: no problem. Not checked: a real iOS resolve on a Mac; the rest shard; hook timing (`hook_work.py`).
+Result: Passed
+Evidence: Each red test failed on the code before its fix and passes after it. Focused runs: 240, 391 and 623 passed, plus 28 after the test moves; the 1471 bump repair 423 passed. `check --base origin/develop --static` and `--quick`: every gate passed; each exits 1 only because the plan is Ready, not Complete. Commit order check: no problem. After the round 1 repairs: 1,084 passed over the 21 test files that read `closing_words`, `pr_text` or `pr_create_check` and the 1471 files. Coordinator runs at the reviewed commit 5d3c10ab2 on develop 6bb333da0: the static, quick and rest checks passed 5, 7 and 22 gates; the commit order check found no problem; the independent review by another model family found 5 points in round 1, was clean in round 2 at f504396c7 and clean again after the rebase; 155 passed in the tests that read the edited reference file. At f504396c7, with the branch's hook files byte-equal to the reviewed commit: `hook_work.py` against develop f5a007a76 showed the counts of Stop, pre-push, session, guard and guard-sibling not above the base and each CPU difference inside the control band; the import of `pr_text` compiled 50 patterns on develop and 51 on the branch, the one new pattern being the closing-word pattern that every body check uses. Not checked: a real iOS resolve on a Mac.
 E2E: N/A — each change is a printed line of a command, proved by the tests above.
 Real service: N/A — no service is called; a real iOS resolve needs a Mac and is not checked.
 AI calls: N/A — no AI call.
