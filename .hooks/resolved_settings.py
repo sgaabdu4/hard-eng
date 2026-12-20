@@ -554,11 +554,12 @@ def ruff_lines(root: Path, groups: list[Group], record: list[Judged]) -> list[st
                 and (values := ruff_values(arguments, settings))
             ):
                 names = sets.setdefault(values, [])
-                name = f"gate {gate['name']} ({group['path']})"
+                name = f"{gate['name']} ({group['path']})"
                 names += [] if name in names else [name]
     named = len(sets) > 1
     return [
-        f"Hard Eng limits, Ruff{' ' + ', '.join(names) if named else ''}: {', '.join(values)}."
+        f"Hard Eng limits, Ruff: {', '.join(values)}"
+        + (f" (gates: {', '.join(sorted(names))})." if named else ".")
         for values, names in sets.items()
     ]
 
