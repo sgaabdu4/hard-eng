@@ -213,8 +213,9 @@ def refuse_untracked_overlap(
     repair: bool,
     *,
     ignored_only: bool,
+    written: frozenset[str] | None = None,
 ) -> None:
-    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
+    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them. In a setup rerun, `written` names the files that the run wrote: a file that already holds the bytes the update writes there loses nothing, nor do the written files, so they alone pass; beside another file they are named too, since the next run writes them again from the checkout that the person fixed."""
     from update import local_state
 
     changed = subprocess.check_output(
@@ -234,11 +235,14 @@ def refuse_untracked_overlap(
     }
     states = ("!! ",) if ignored_only else ("?? ", "!! ")
     found = [
-        line[3:].strip('"')
+        line[3:]
         for line in local_state(root, [*names, *sorted(parents)])
         if line.startswith(states)
     ]
-    if found:
+    if found and written is not None:
+        same = landed_bytes(root, landed, found)
+        found = [name for name in found if name not in same]
+    if not set(found) <= (written or frozenset()):
         from hook_chain import SETUP_COMMAND
         from update_runner import remember_failure, update_attempt
 
@@ -250,6 +254,23 @@ def refuse_untracked_overlap(
         if not repair:
             remember_failure(root, update_attempt(tip, revision), error)
         raise error
+
+
+def landed_bytes(root: Path, landed: str, names: list[str]) -> set[str]:
+    """The names whose plain file holds the same bytes as the file that `landed` puts there."""
+    from plan_texts import batch_git_blobs
+
+    files = [
+        name
+        for name in names
+        if (root / name).is_file() and not (root / name).is_symlink()
+    ]
+    blobs = batch_git_blobs(root, [f"{landed}:{name}" for name in files])
+    return {
+        name
+        for name in files
+        if blobs.get(f"{landed}:{name}") == (root / name).read_bytes()
+    }
 
 
 SETUP_WRITABLE_NAMES = frozenset(

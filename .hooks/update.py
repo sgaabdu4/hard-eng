@@ -563,12 +563,15 @@ def retire_local_import(local: Path) -> None:
 
 
 def local_state(root: Path, names: list[str]) -> list[str]:
+    """Each `XY path` entry, with the path as stored: NUL-ended output has no quoting, and with no rename pairs each entry holds one path."""
     return subprocess.check_output(
         [
             "git",
             "--literal-pathspecs",
             "status",
             "--porcelain",
+            "-z",
+            "--no-renames",
             "--untracked-files=all",
             "--ignored",
             "--",
@@ -576,7 +579,8 @@ def local_state(root: Path, names: list[str]) -> list[str]:
         ],
         cwd=root,
         text=True,
-    ).splitlines()
+        errors="surrogateescape",
+    ).split("\0")[:-1]
 
 
 def write_changes(root: Path, changes: dict[str, str | None]) -> None:
@@ -688,7 +692,7 @@ def commit_install(
     expected: dict[str, str | None] | None = None,
 ) -> str:
     reason = "these paths already had local changes: " + install_paths(
-        [line[3:].strip('"') for line in dirty]
+        [line[3:] for line in dirty]
     )
     if not dirty:
         subprocess.run(["git", "add", "--force", "--", *names], cwd=root, check=True)

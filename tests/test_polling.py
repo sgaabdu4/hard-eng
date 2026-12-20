@@ -88,18 +88,18 @@ def test_background_subagent_and_short_waits_pass(payload: object) -> None:
     assert run(payload) == ""
 
 
-def test_the_subagent_rule_asks_for_a_background_run_and_its_notice() -> None:
-    """#993: the installed rule told subagents to poll in a foreground loop first, which this hook refuses a builder in its own thread; the end-notice wait comes first, and a foreground poll stays only for a run with no notice."""
+def test_the_subagent_rule_waits_on_a_background_run_and_never_polls() -> None:
+    """#993, #1397: this hook refuses a foreground loop that sleeps, so a run with no end notice gets a background run that ends on the condition."""
     text = (SOURCE / ".claude/rules/subagents.md").read_text()
     line = next(line for line in text.splitlines() if "long run" in line)
     for words in ("background", "end notice", "never end your turn"):
         assert words in line, words
     clauses = line.split(";")
-    waits = [n for n, clause in enumerate(clauses) if "end notice" in clause]
-    polls = [n for n, clause in enumerate(clauses) if "poll" in clause]
-    assert waits and polls and waits[0] < polls[0]
-    for n in polls:
-        assert "no notice" in clauses[n], clauses[n]
+    fallback = [clause for clause in clauses if "no notice" in clause]
+    assert len(fallback) == 1, clauses
+    for words in ("background run", "ends on the condition", "wait for its notice"):
+        assert words in fallback[0], (words, fallback)
+    assert "poll" not in text and "foreground" not in text, line
 
 
 def test_subagent_rule_forbids_asking_for_secrets() -> None:

@@ -22,10 +22,6 @@ if TYPE_CHECKING:
 RESULT_FILE = ".hard-eng/update-result.txt"
 LOG_FILE = ".hard-eng/update.log"
 TIDY_LOG = "hard-eng-tidy.log"
-TIDY_PROGRAM = (
-    "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
-    "from stale_updates import tidy; tidy(Path.cwd(), forced=True)"
-)
 FAILURE_FILE = ".hard-eng/update-failure.json"
 LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
@@ -570,8 +566,8 @@ def ci_step_notes(root: Path) -> list[str]:
     return [] if "shipping" in gates else [CI_STEP]
 
 
-def repair_checkout(root: Path, previous: str) -> str:
-    """A setup rerun fixes this checkout's pre-push hook, its gates file and the project files that are missing; the update path owns the rest."""
+def repair_checkout(root: Path, previous: str) -> tuple[str, frozenset[str]]:
+    """A setup rerun fixes this checkout's pre-push hook, its gates file and the project files that are missing, and names the files it wrote; the update path owns the rest."""
     import tempfile
 
     import hook_chain
@@ -592,7 +588,10 @@ def repair_checkout(root: Path, previous: str) -> str:
             refused = isinstance(error, ValueError)
             reason = "" if refused else "the installed release could not be fetched: "
             parts = [str(error).rstrip("."), *(ci_step_notes(root) if refused else [])]
-            return f"This checkout is unchanged: {reason}{'; '.join(parts)}."
+            return (
+                f"This checkout is unchanged: {reason}{'; '.join(parts)}.",
+                frozenset(),
+            )
     notes = []
     if needs_hook:
         update.install_planned_hook(root, hook)
@@ -626,6 +625,7 @@ def repair_checkout(root: Path, previous: str) -> str:
         and not update.maybe_installed(name)
         and _checkout_writable(name, content)
     }
+    added = frozenset(name for name in written if not os.path.lexists(root / name))
     for name, content in written.items():
         update.replace_file(root / name, content.encode())
     if written:
@@ -638,7 +638,7 @@ def repair_checkout(root: Path, previous: str) -> str:
         notes.append(
             "the update brings the workflow files and their gates when the `shipping` block of hard-eng.gates.json is on the base branch"
         )
-    return f"This checkout: {'; '.join(notes)}." if notes else ""
+    return f"This checkout: {'; '.join(notes)}." if notes else "", added
 
 
 def failure_kind(error: Exception) -> type[Exception]:
@@ -659,15 +659,18 @@ def prepare_update(
 
     settle_worktree_hook(root)
     note = ""
+    written: frozenset[str] | None = None
     if repair:
-        note = repair_checkout(
+        note, written = repair_checkout(
             root, json.loads((root / SOURCE_FILE).read_text())["revision"]
         )
     try:
         base = update_base(root)
         if not published(root, base):
             return f"{NOT_PUBLISHED} {note}".strip()
-        built = build_update(root, base, repair, take_update=take_update)
+        built = build_update(
+            root, base, repair, take_update=take_update, written=written
+        )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         if not note:
             raise
@@ -780,7 +783,12 @@ def existing_update(
 
 
 def build_update(
-    root: Path, base: str, repair: bool, *, take_update: bool = False
+    root: Path,
+    base: str,
+    repair: bool,
+    *,
+    take_update: bool = False,
+    written: frozenset[str] | None = None,
 ) -> str:
     from hook_chain import use_own_hooks
     from local_edits import refuse_untracked_overlap
@@ -820,6 +828,7 @@ def build_update(
         revision,
         repair or take_update,
         ignored_only=worktree is not None,
+        written=written,
     )
     if not land_prepared_update(root, worktree, landed, expected):
         refuse_changed_checkout(root, worktree)
@@ -969,20 +978,6 @@ def start_update(root: Path) -> str:
         f"{status} ({LOG_FILE}); installed gates apply; next start reports it; no setup meanwhile. "
         f"Last: {last_result(root)}"
     )
-
-
-def start_tidy(root: Path) -> None:
-    """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
-    log = lock_file(root).with_name(TIDY_LOG)
-    with log.open("a") as output:
-        subprocess.Popen(
-            [sys.executable, "-I", "-c", TIDY_PROGRAM, str(Path(__file__).parent)],
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
 
 
 def update_main(root: Path, args: "Namespace") -> int:

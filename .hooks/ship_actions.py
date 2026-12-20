@@ -77,6 +77,10 @@ from update import freshness_notice
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
+TIDY_PROGRAM = (
+    "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+    "from stale_updates import tidy; tidy(Path.cwd(), forced=True)"
+)
 
 
 def remote_base(root: Path, branch: str | None) -> str | None:
@@ -877,6 +881,22 @@ def pass_review(shipment: Shipment) -> None:
     record_ship(s.root, number, s.head_sha, s.method, s.delivery_target)
 
 
+def start_tidy(root: Path) -> None:
+    """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
+    from update_runner import TIDY_LOG, lock_file
+
+    log = lock_file(root).with_name(TIDY_LOG)
+    with log.open("a") as output:
+        subprocess.Popen(
+            [sys.executable, "-I", "-c", TIDY_PROGRAM, str(Path(__file__).parent)],
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+
 @keeping("records")
 def run(
     coordinator: Path,
@@ -906,8 +926,6 @@ def run(
         print(shipment.rule_note)
     bypassed = shipment.review_bypass
     if stage == "merge" and not landed:
-        from update_runner import start_tidy
-
         try:
             shipment = merge(target, shipment.plan, shipment, shipment.method)
         finally:

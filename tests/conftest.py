@@ -164,6 +164,13 @@ def own_browsers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """A direct run with no `--basetemp` keeps its tests in its own seal folder, which its exit or the next run's sweep removes; xdist hands each worker a folder below it."""
+    if not IN_WORKER and config.option.basetemp is None:
+        config.option.basetemp = str(SEAL / "t")
+
+
 def pytest_sessionfinish() -> None:
     """The capture tests share one browser per worker; it closes when the worker's tests end."""
     if capture := sys.modules.get("ui_capture"):
@@ -691,21 +698,6 @@ def feature(
     git(target, "switch", "-qc", "feature/work")
     monkeypatch.setattr(update_runner.signal, "signal", mock.Mock())
     return source, target, remote
-
-
-@pytest.fixture
-def old_fallow_release(
-    release: tuple[Path, Path, str],
-) -> tuple[Path, Path, str]:
-    """A release whose installed project holds the Fallow gate as an older release wrote it, with no health analysis."""
-    path = release[1] / "hard-eng.gates.json"
-    config = json.loads(path.read_text())
-    checks = [gate for package in config["packages"] for gate in package["checks"]]
-    gate = next(gate for gate in checks if gate.get("role") == "dead-code-duplicates")
-    gate["command"] = [part.removesuffix(",health") for part in gate["command"]]
-    path.write_text(json.dumps(config))
-    commit(release[1], "old Fallow gate")
-    return release
 
 
 def remove_application(target: Path) -> None:

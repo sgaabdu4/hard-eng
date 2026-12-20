@@ -875,7 +875,7 @@ def test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_
     tool_only.write_text(TOOL_ONLY_YAML)
     commit(target, "add under-permissioned caller and tool-only workflow")
     revision = git(release[0], "rev-parse", "HEAD")
-    note = update_runner.repair_checkout(target, revision)
+    note, _ = update_runner.repair_checkout(target, revision)
     assert ".github/workflows/extra.yml" in note
     assert ".github/workflows/lint.yml" not in note
     assert ACTIONS_LINE in new_caller.read_text()
