@@ -188,3 +188,37 @@ def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
     assert batches == [[biome], [biome], [biome, f"bun@{BUN}"]]
     assert str(store) not in os.environ["PATH"].split(os.pathsep)
     assert os.environ["PATH"].endswith(before)
+
+
+def test_a_store_bun_already_on_path_stays_there(
+    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stand_in(store, "pinned")
+    monkeypatch.setenv("PATH", f"{os.environ['PATH']}{os.pathsep}{store}")
+    before = os.environ["PATH"]
+
+    def batch(selected: list[str], timeout: float) -> None:
+        del selected, timeout
+        os.environ["PATH"] = f"{store}{os.pathsep}{os.environ['PATH']}"
+
+    monkeypatch.setattr(tool_setup, "provision_batch", batch)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    gate = {"name": "tests", "role": "tests", "command": ["bun", "test"]}
+    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
+    tool_setup.provision_tools(tmp_path, [group], 30)
+    assert os.environ["PATH"] == before
+
+
+def test_the_native_tool_list_names_the_pinned_bun_for_a_bun_tests_gate(
+    tmp_path: Path,
+) -> None:
+    lint = {"name": "format-lint", "command": ["biome", "ci", "."]}
+    tests = {"name": "tests", "role": "tests", "command": ["bun", "test"]}
+    group: Group = {"path": ".", "language": "javascript", "checks": [lint, tests]}
+    biome = tool_setup.package_spec("biome")
+    assert tool_setup.required_native_packages(tmp_path, [group]) == [
+        biome,
+        f"bun@{BUN}",
+    ]
+    group["checks"] = [lint]
+    assert tool_setup.required_native_packages(tmp_path, [group]) == [biome]
