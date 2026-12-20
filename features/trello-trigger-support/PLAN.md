@@ -1,6 +1,6 @@
 # Trello Coordinator On-Demand Trigger Support
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -26,9 +26,9 @@ Authority: Autonomous — user explicitly requested adding `trello-trigger` dete
 
 ## Acceptance + steps
 
-- [ ] Logic: `trello.json` accepts optional `"schedule": "timer" | "manual"`, defaults to `"timer"` with `schedule_configured=False`, and refuses invalid values with `TrelloError` → `tests/test_trello_health.py::test_schedule_config_defaults_accepts_manual_and_refuses_invalid`
-- [ ] Logic: `probe` includes `schedule`, `scheduleConfigured`, and `trigger` (`installed: False` when descriptor is missing or unreadable; `installed: True` with `registered`, `register`, and `appUrl` when `~/.config/trello-coordinator/trigger.json` exists, matching `targets.json` against the main checkout even from a linked worktree) → `tests/test_trello_health.py::test_probe_reports_schedule_and_trigger_registration`
-- [ ] Logic: `references/hosts.md` and `references/commands.md` document `schedule`, keep recurring `timer` off when `schedule` is `"manual"`, and specify first-run detection of local `trello-trigger`, linked remote machines (`t3_environment_links`), and one-command automatic install (`scripts/setup.mjs`) while passing all skill link, size, and script-path checks → `tests/test_skill_links.py::test_distributed_skill_links_resolve`, `tests/test_skill_links.py::test_distributed_skills_call_scripts_by_path_from_any_folder`, `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`
+- [x] Logic: `trello.json` accepts optional `"schedule": "timer" | "manual"`, defaults to `"timer"` with `schedule_configured=False`, and refuses invalid values with `TrelloError` → `tests/test_trello_health.py::test_schedule_config_defaults_accepts_manual_and_refuses_invalid`
+- [x] Logic: `probe` includes `schedule`, `scheduleConfigured`, and `trigger` (`installed: False` when descriptor is missing or unreadable; `installed: True` with `registered`, `register`, and `appUrl` when `~/.config/trello-coordinator/trigger.json` exists, matching `targets.json` against the main checkout even from a linked worktree) → `tests/test_trello_health.py::test_probe_reports_schedule_and_trigger_registration`
+- [x] Logic: `references/hosts.md` and `references/commands.md` document `schedule`, keep recurring `timer` off when `schedule` is `"manual"`, and specify first-run detection of local `trello-trigger`, linked remote machines (`t3_environment_links`), and one-command automatic install (`scripts/setup.mjs`) while passing all skill link, size, and script-path checks → `tests/test_skill_links.py::test_distributed_skill_links_resolve`, `tests/test_skill_links.py::test_distributed_skills_call_scripts_by_path_from_any_folder`, `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`
 
 ## Baseline + execution
 
@@ -46,12 +46,12 @@ N/A — no visual UI or screen changes; CLI output and Markdown skill references
 
 ## Verification
 
-Result: Pending
-Evidence: Pending implementation and gate runs.
+Result: Passed
+Evidence: `uv run --no-sync pytest -q tests/test_trello*.py tests/test_skill_links.py` passed (`217 passed`), re-verified after final cleanup with `uv run --no-sync pytest -q tests/test_trello_health.py tests/test_skill_links.py` (`35 passed`), and `python3 .hooks/hard-eng.py check --base origin/develop` passed every local gate (`dependencies-locked`, `lint`, `complexity`, `annotations`, `format`, `shipped-focused-tests`, `shipped-format`, `duplicates`, `types`, `declarations`, `hook-text`, `shellcheck`, `actionlint`, `freshness`, `secrets-history`, `vulnerabilities`, `source-freshness`, `zizmor`, `secrets-files`, `dead-code`). Limits: full 12-shard pytest suite, performance, and Semgrep security gates run in CI per `shipping.pre_push_checks: "ci"`.
 E2E: N/A — no user-facing app journey; covered by unit tests and Hard Eng CI gates.
 Real service: N/A — `probe` reads local filesystem descriptors only; no external API call is added or changed.
 AI calls: N/A — no AI or paid-media calls in changed code.
-Retro: Pending — fill before marking Complete.
+Retro: None — new optional feature with no escaped bug; tightening long padded table rows in `commands.md` kept the file over 2 KB under Codex's 36,000-byte reference limit while preserving Biome formatting.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.
