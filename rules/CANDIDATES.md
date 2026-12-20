@@ -5,6 +5,15 @@ hot-path tables describe possible changes where Semgrep 1.187.0 and the
 embedded rules agree. Count the effect of each proposal on real code
 before adopting it.
 
+## Rust comparison
+
+One of 306 variant comparisons adds a true finding. In a match arm,
+`let once = OnceLock::new();` followed by
+`let r = once.get_or_init(|| Regex::new("x"));` creates a fresh lock
+on every visit. Semgrep 1.187.0 misses the constructor on line four
+of this variant. The scanner reports it. A shared lock still passes.
+The two annotated inputs agree on all 28 findings.
+
 ## Dart comparison
 
 The annotated examples agree on all 59 findings. Three embedded

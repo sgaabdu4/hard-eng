@@ -22,6 +22,7 @@ fn paths(source: &str, suffixes: &str) -> Result<Vec<String>, String> {
 
 fn wrapper(lang: Lang, s: &str) -> String {
     match lang {
+        Lang::Bash => format!("if true; then\n{s}\nfi"),
         Lang::Json => format!(r#"{{"value":{s}}}"#),
         Lang::Html => format!("<main>{s}</main>"),
         Lang::Python => format!(
@@ -51,7 +52,7 @@ fn literal(lang: Lang, s: &str) -> String {
         Lang::Html => format!("<!-- {} -->", s.replace("--", " ")),
         Lang::Css => format!("/* {} */", s.replace("*/", " ")),
         _ => {
-            let prefix = if matches!(lang, Lang::Python | Lang::Yaml) {
+            let prefix = if matches!(lang, Lang::Python | Lang::Yaml | Lang::Bash) {
                 "# "
             } else {
                 "// "
@@ -65,6 +66,7 @@ fn literal(lang: Lang, s: &str) -> String {
 }
 fn errors(lang: Lang, s: &str) -> [String; 4] {
     let (error, open) = match lang {
+        Lang::Bash => ("then )", "if ("),
         Lang::Json => ("]", "["),
         Lang::Html => ("</>", "<main title=\""),
         Lang::Python => ("broken = )", "def broken( ["),
@@ -147,6 +149,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                         Lang::Rust => "binding,raw,call",
                         Lang::Yaml => "quote,sequence",
                         Lang::Css => "selector,spacing",
+                        Lang::Bash => "quote,block",
                         Lang::Json => "compact,sorted",
                         Lang::Html => "quote,element",
                     }

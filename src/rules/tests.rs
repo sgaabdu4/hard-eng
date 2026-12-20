@@ -170,6 +170,8 @@ near: ['"ok"']
 #[test]
 fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
     for (language, extension, root, bad, good) in [
+        ("bash", "sh", "program", r#"echo bad"#, r#"echo good"#),
+        ("bash", "bash", "program", r#"echo bad"#, r#"echo good"#),
         ("json", "json", "document", r#""bad""#, r#""good""#),
         ("json", "arb", "document", r#""bad""#, r#""good""#),
         (

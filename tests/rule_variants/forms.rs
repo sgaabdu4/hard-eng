@@ -109,6 +109,16 @@ pub(super) fn edits(language: &str, source: &str) -> Result<Vec<String>, String>
             obj.insert("another".into(), 7.into());
             result.push(value.to_string());
         }
+    } else if language == "bash" {
+        result.push(format!("if test -f file; then\n{source}\nfi"));
+        result.push(format!("check() {{\n{source}\n}}"));
+        result.push(format!("(\n{source}\n)"));
+        if let Some((key, value)) = source.split_once('=')
+            && !value.contains(['\n', '\'', '"', ' '])
+        {
+            result.push(format!("{key}='{value}'"));
+            result.push(format!("{key}=\"{value}\""));
+        }
     }
     result.retain(|text| text != source);
     result.sort();

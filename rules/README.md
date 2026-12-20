@@ -1,10 +1,27 @@
 # Syntax rules
 
 Add one file for each rule and language in this folder. Name it
-`<id>.typescript.yml`, `<id>.javascript.yml`, `<id>.python.yml` or `<id>.dart.yml`.
-The build embeds every rule. Python rules read `.py` and `.pyi` files.
-Only README.md, CANDIDATES.md and LIMITS.md are documentation.
-TypeScript rules also run on TSX, and JavaScript rules also run on JSX.
+`<id>.<language>.yml`. The build embeds every rule. Only README.md,
+CANDIDATES.md and LIMITS.md are documentation.
+
+| Language | File extensions |
+| --- | --- |
+| typescript | ts, tsx, mts, cts |
+| javascript | js, jsx, mjs, cjs |
+| python | py, pyi |
+| dart | dart |
+| swift | swift |
+| rust | rs |
+| yaml | yml, yaml |
+| css | css, scss, less |
+| html | html |
+| json | json, arb |
+| bash | sh, bash |
+
+SCSS and Less use the CSS grammar. Both examples of each dialect in
+the pinned tests parsed successfully. Dialect-specific syntax may
+produce a partial parse. JSONC needs another grammar. The JSON grammar
+reported two errors on the example with comments and trailing commas.
 
 Use `id`, `language`, `rule` and optional `constraints`, `constants`, `imports`, `scope` and `when` at the top level.
 The build rejects unsupported keys, including keys inside relations.
@@ -77,6 +94,16 @@ other cases come from the embedded examples, including located
 examples for each folder and suffix. The generator checks parsing.
 It does not check types. JSX examples in plain TypeScript test recovery.
 
+| Grammar | Edits |
+| --- | --- |
+| Swift | Leading line, indentation, comment, function rename, mutable binding, type, if, do, switch, nested function, parentheses, self and optional receiver |
+| Rust | Leading line, indentation, comment, function rename, mutable binding, type, if, match, nested function, parentheses, qualified regex and raw string |
+| YAML | Leading line, indentation, comment, CRLF, blank lines, scalar quotes and sequence forms |
+| CSS | Leading line, indentation, comment, CRLF, selector and declaration spacing |
+| HTML | Leading line, indentation, comment, CRLF, wrapper and attribute quotes |
+| JSON | Leading line, indentation, compact or pretty form with sorted keys, sibling and outer object |
+| Bash | Leading line, indentation, comment, CRLF, if, function, subshell and assignment quotes |
+
 To repeat the comparison, use Semgrep 1.187.0, Python with PyYAML and
 a clone containing the pinned commit `17f491410`. The script extracts
 its rules and hooks in a temporary directory. The external tools only
@@ -128,7 +155,17 @@ with JS, JSX, TS and TSX.
 | typed | UI outside tokens and PDF |
 | loading | UI except plain TS |
 
-The screen and typed scopes treat theme files as tokens in plain JS, TS and Dart.
+Swift uses the same web, colour, screen and typed scopes as Dart.
+The screen and typed scopes treat theme files as tokens in plain JS,
+TS, Swift and Dart. The web and colour scopes also read CSS, SCSS,
+Less and HTML.
+
+Use `workflow` for direct YAML children of `.github/workflows` and
+`pipeline` to include the root `.gitlab-ci.yml` as well. The cache
+check reports the job key because the hook identifies the job by name.
+Use `json` for ordinary JSON files and `localization` for non-test ARB
+files. The configuration checks use `owned` for Bash and YAML.
+
 Dart rules select `.dart` files. The web, colour, screen and typed scopes
 also apply to Dart. The owned-source scope skips test files. The UI test
 condition recognizes integration test paths and the two UI test packages
@@ -168,6 +205,39 @@ The engine folds arithmetic on number literals and joins of string literals.
 A name may refer to a visible `const` or an unreassigned `let` with a literal
 initializer in this file. Calls, reassigned bindings, imports and expressions with names stay
 unknown. An unknown value fails the numeric test and cannot exclude a hit.
+
+## Coverage after the grammar additions
+
+The inventory records the original readiness classification. Of its
+258 language and check pairs, 95 are now implemented, including the
+42 prior pairs, 19 Dart pairs and 34 more pairs in 30 rule files.
+Each CSS rule serves three extensions. Of the rest, 17 are ready by
+input requirements but lack a suitable grammar, 124 await inputs or
+scheduling and 22 are skipped. The remaining ready kinds are Astro,
+Dockerfile, dotenv, INI, JSONC, Just, Make, Prisma, Procfile, SQL,
+Svelte, TOML and Vue.
+
+## Scanner size
+
+The release comparison driver was 12,156,472 bytes with the first
+four languages. These are successive builds on the same machine.
+The HTML step also includes the intervening review changes.
+
+| Added grammar | Bytes | Change |
+| --- | ---: | ---: |
+| Swift | 16,327,904 | +4,171,432 |
+| Rust | 17,506,424 | +1,178,520 |
+| YAML | 17,742,488 | +236,064 |
+| CSS | 17,899,864 | +157,376 |
+| HTML | 17,987,224 | +87,360 |
+| JSON | 17,997,968 | +10,744 |
+| Bash | 19,369,568 | +1,371,600 |
+
+Swift alone added over 2 MB. A smaller build would need a Cargo
+feature per language forwarding to the matching grammar feature of
+`ast-grep-language`. Apply the same feature to dispatch, rule
+embedding and grammar-specific tests. Keep all languages enabled by
+default. No feature selection is implemented in this build.
 
 ## Inputs for the 97 checks waiting on facts
 

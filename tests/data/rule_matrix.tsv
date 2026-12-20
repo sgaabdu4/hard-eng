@@ -74,6 +74,7 @@ hot-path-whole-rows.rust	rs	not applicable, reference checks literal spellings w
 hot-path-whole-rows.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
 hot-path-whole-rows.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
 hot-path-whole-rows.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+pbt-guards.bash	sh,bash	not applicable, matches literal data or command tokens	wrapper	quote,block	before,around,after,file-wide	comment
 pbt-guards.dart	dart	not applicable, reference checks syntax or test context, not an imported target	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
 pbt-guards.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
 pbt-guards.json	json	not applicable, matches literal data or command tokens	mapping	compact,sorted	before,around,after,file-wide	string
