@@ -520,7 +520,8 @@ def test_a_covered_control_still_counts_for_comparison(
     from ui_regress import view_of
 
     lines, head = worse(tmp_path, site, browser, before, after)
-    assert {key.split(" (")[0] for key in keys(lines)} == {"Filters"}
+    nested = {"Filters (1 of 2)", "Filters (2 of 2)"}
+    assert keys(lines) == (nested if "<span>" in control else {"Filters"})
     facts = view_of(head)
     assert facts is not None and facts.versioned_covers == set()
     for height, count in ((2000, 0), (900, 1)):
