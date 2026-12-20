@@ -25,6 +25,7 @@ from test_challenge_carry import (
     REVIEW_INPUT_NAMES,
     asked,
     carries,
+    carries_as_a_same_change_rebase,
     moved,
     on_main,
     override_link_moved,
@@ -610,3 +611,116 @@ def test_a_same_change_rebase_with_a_new_line_after_it_still_gets_a_round(
     point = git(branch, "merge-base", "HEAD", "main")
     assert review_closing(branch, (head, point), "clean") != [DELTA_ROUND]
     assert not carries(branch, monkeypatch, capsys)
+
+
+def moved_by_reset(branch: Path) -> str:
+    """The reviewed branch `feature` rebuilt as one commit with the same tree on another branch, then moved there with `git branch -f`; the new head."""
+    head = squash(branch)
+    git(branch, "branch", "-f", "feature", head)
+    git(branch, "switch", "-q", "feature")
+    return head
+
+
+def open_no_review(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Path:
+    code, shown = asked(branch, monkeypatch, capsys)
+    head = git(branch, "rev-parse", "HEAD")
+    assert code == 1
+    assert f"Independent review at {head}: open, no review yet." in shown
+    return challenge_host.request_file(branch, head)
+
+
+def test_a_plan_only_commit_after_an_equal_tree_carry_onto_a_reset_branch_carries(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = reviewed(branch)
+    rebuilt = moved_by_reset(branch)
+    _, shown = asked(branch, monkeypatch, capsys)
+    assert f"Carried across an equal tree from {old}" in shown
+    write_parts(branch, {"features/task/PLAN.md": "# Task\n\nComplete.\n"})
+    planned = commit(branch, "plan complete")
+    assert carries(branch, monkeypatch, capsys)
+    record = challenge_host.finished(branch, planned)
+    assert (record["carried_from"], record["carried_reason"]) == (rebuilt, "plan-only")
+    assert challenge_host.requests(branch) == []
+
+
+def test_a_session_with_an_open_request_sees_a_later_carry_and_its_request_is_gone(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = reviewed(branch)
+    saved = challenge.store(branch, old).with_suffix(".json")
+    record = saved.read_text()
+    saved.unlink()
+    squash(branch)
+    request = open_no_review(branch, monkeypatch, capsys)
+    assert request.is_file()
+    saved.write_text(record)
+    code, shown = asked(branch, monkeypatch, capsys)
+    assert code == 0
+    assert f"Carried across an equal tree from {old}" in shown
+    assert "open, no review yet" not in shown
+    assert not request.exists()
+
+
+def test_a_branch_made_from_the_base_with_no_review_gets_a_round(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(branch, "switch", "-q", "-c", "fresh", "main")
+    write_parts(branch, {"extra.py": "value = 2\n"})
+    commit(branch, "change")
+    assert open_no_review(branch, monkeypatch, capsys).is_file()
+
+
+def test_a_reset_onto_a_plain_findings_record_gets_a_round(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found = reviewed(branch, "findings")
+    git(branch, "switch", "-q", "-c", "side")
+    git(branch, "branch", "-f", "feature", "main")
+    git(branch, "branch", "-f", "feature", found)
+    git(branch, "switch", "-q", "feature")
+    write_parts(branch, {"features/task/PLAN.md": "# Task\n\nComplete.\n"})
+    commit(branch, "plan complete")
+    assert open_no_review(branch, monkeypatch, capsys).is_file()
+
+
+def test_a_session_with_an_open_request_and_no_review_still_sees_it_open(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_parts(branch, {"extra.py": "value = 2\n"})
+    commit(branch, "change")
+    request = open_no_review(branch, monkeypatch, capsys)
+    assert open_no_review(branch, monkeypatch, capsys) == request
+    assert request.is_file()
+
+
+@pytest.mark.parametrize(
+    ("closing", "plans"),
+    [([], 1), ([".hooks/release_tool.py:2"], 1), ([], 2)],
+    ids=["open-round", "closing-round", "two-plan-commits"],
+)
+def test_a_plan_carry_then_a_rebase_onto_a_hook_change_carries_as_a_same_change_rebase(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    closing: list[str],
+    plans: int,
+) -> None:
+    on_main(branch, {SIGNIN: "def signin():\n    return 1\n"}, "seed")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, SAME_BRANCH)
+    head = commit(branch, "release tool")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=closing)
+    for number in range(plans):
+        plan = SAME_BRANCH["features/release/PLAN.md"] + f"\nStep {number}.\n"
+        write_parts(branch, {"features/release/PLAN.md": plan})
+        planned = commit(branch, f"plan {number}")
+        assert carries(branch, monkeypatch, capsys)
+        assert challenge_host.finished(branch, planned)["carried_reason"] == "plan-only"
+    on_main(branch, SAME_BASE, "sign-in")
+    git(branch, "rebase", "-q", "main")
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
