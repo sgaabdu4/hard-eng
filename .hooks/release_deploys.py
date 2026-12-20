@@ -456,17 +456,20 @@ def shipping_base(gates: str) -> str:
     return base if isinstance(base, str) else ""
 
 
-def owed_cut(root: Path) -> int:
-    """The recorded findings that HE-DEBT-SHRINK-ONLY asks the next counted PR to fix; none for no or a broken debt file."""
-    from debt import Record, load_record
+def owed_cut(root: Path, release: str) -> int:
+    """The cut that the debt check asks of a PR into the release branch, read from that check's own answer, so a counted PR and a waiting mark count as there; none when it asks none or cannot judge."""
+    import re
+    import subprocess
+
+    from debt import debt_point, shrink_problems
 
     try:
-        record = load_record(root)
-    except ValueError:
+        point = debt_point(root, f"origin/{release}")
+        asked = "\n".join(shrink_problems(root, point, True))
+    except (ValueError, subprocess.CalledProcessError):
         return 0
-    if record is None:
-        return 0
-    return max(0, record.lines() - Record({}, {}, record.counted()).allowed())
+    found = re.search(r"Fix (\d+) more recorded findings", asked)
+    return int(found[1]) if found else 0
 
 
 def move_steps(where: str, release: str, cut: int) -> str:
@@ -513,5 +516,5 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
         hits += found
         first = first or (f"{name}: job `{job}`" if job else "")
     if first and shipping_base(gates) == release:
-        hits.append(move_steps(first, release, owed_cut(root)))
+        hits.append(move_steps(first, release, owed_cut(root, release)))
     return hits
