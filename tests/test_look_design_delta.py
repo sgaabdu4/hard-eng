@@ -134,7 +134,16 @@ def test_an_added_design_line_counts_only_an_item_that_quotes_it(
     )
     assert DELTA_NOTE in prompt and ADDED in prompt
     assert FULL not in prompt
-    assert "Pass when none of them fails an image, never N/A" in prompt
+    assert (
+        "Judge new `Design system` faults on these images against these lines; Pass "
+        "only when no image fails that rule, also by an earlier point still shown, "
+        "never N/A." in prompt
+    )
+    assert (
+        "except under a measured rule that you judge, a new [judgement] item only "
+        "when one of these lines makes the image fail" in prompt
+    )
+    assert "Code does not count such a new [judgement] item" in prompt
     assert record["outcome"] == "findings"
     assert counted in fail_line(record, "Alignment")
     assert dropped not in fail_line(record, "Alignment")
@@ -230,8 +239,8 @@ def test_a_quoted_new_item_is_told_to_count_and_need_a_fix(
     assert record["outcome"] == "findings"
     out = " ".join(capsys.readouterr().out.split())
     assert "a new one in a closing read, is not counted" not in out
-    counts = "quotes an added or changed design line counts: like every counted Fail"
-    assert counts in out
+    assert "quotes an added or changed design line counts" not in out
+    assert "A quoted item that the result counts needs a fix or a valid dispute" in out
 
 
 def test_an_added_library_line_gives_a_delta_read(
