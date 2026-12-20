@@ -13,6 +13,7 @@ import pytest
 import update
 import update_runner
 from conftest import add_origin, commit, default_policy, git
+from test_scaffold_replay import release_now
 from test_setup import repository as setup_repository
 from test_updates import select_release
 
@@ -287,3 +288,16 @@ def test_a_setup_rerun_names_an_untracked_file_where_the_update_puts_a_link(
     with pytest.raises(ValueError, match=named):
         update_runner.locked_update(target, repair=True)
     assert notes.read_text() == "mine\n"
+
+
+def test_an_ordinary_update_still_refuses_an_untracked_file_with_the_same_bytes(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = setup_rerun(release, monkeypatch)
+    assert "ready on" in update_runner.locked_update(target, repair=True)
+    git(target, "branch", "-D", update_runner.UPDATE_BRANCH)
+    release_now(release[0], monkeypatch, "a newer release")
+    assert update_runner.apply_update(target) == 0
+    result = (target / update_runner.RESULT_FILE).read_text()
+    assert f"does not track: {', '.join(WRITTEN)}; move or rename them" in result
+    assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
