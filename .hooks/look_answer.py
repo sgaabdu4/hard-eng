@@ -535,7 +535,7 @@ def joined_line(group: list[str], cited: Cited | None = None) -> str:
 def part_says(
     lines: list[str], wanted: list[str], cited: Cited | None
 ) -> dict[tuple[str, str], str]:
-    """For each item of a rule with several Fail lines, keyed by its rule and its text in the joined line (see `own_items`), the opening words of its own line and its own part: what the count reads, so a quote of one line never counts an item of another."""
+    """For each item of a rule with several Fail lines, keyed by its rule and its text in the joined line (see `own_items`), the opening words of its own line and its own part: what the count reads, so a quote of one line never counts an item of another. Items of equal text are one point: the count reads the words of each of their lines, in any order of the lines."""
     says: dict[tuple[str, str], str] = {}
     for label, group in rule_groups(lines, wanted).items():
         for line in group if len(group) > 1 else []:
@@ -543,12 +543,10 @@ def part_says(
             opening = part_item(parts[0])[0] if parts else ""
             owned = [part for part in parts if part_item(part)[1]]
             texts = own_items(line, cited)[0] if owned else []
-            says.update(
-                {
-                    (label, text): f"{opening} {part}"
-                    for text, part in zip(texts, owned, strict=True)
-                }
-            )
+            for text, part in zip(texts, owned, strict=True):
+                said = f"{opening} {part}"
+                key = (label, text)
+                says[key] = f"{says[key]} {said}" if key in says else said
     return says
 
 

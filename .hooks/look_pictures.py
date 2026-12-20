@@ -1,6 +1,5 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from copy import copy
 from pathlib import Path
@@ -226,32 +225,21 @@ class Pictures:
             fallback = fallback or (index, item)
         return fallback
 
-    @staticmethod
-    def best_matches[K](
-        pictures: Mapping[K, tuple[Picture, str]], held: list[Held]
-    ) -> dict[K, tuple[int, dict[str, object]] | None]:
-        """The newest entry of each current picture, (picture, digest) each (see `best_match`), with one earlier entry for at most one picture, so every order of `pictures` gives each the same answer. A match by the picture's own bytes stands. A match by name stands only when its record holds no other entry of that name at that level, no current picture holds its bytes, and no other current picture matches it by name. Any other match gives none: the picture gets the read of a picture with no state."""
-        found = {
-            key: Pictures.best_match(picture, held, digest)
-            for key, (picture, digest) in pictures.items()
-        }
-        own = {
-            key: at is not None and at[1].get("sha256") == pictures[key][1]
-            for key, at in found.items()
-        }
-        taken = Counter(id(at[1]) for at in found.values() if at)
+    def owners(
+        self, run: list[tuple[str, str]], held: list[Held]
+    ) -> dict[tuple[str, str], tuple[int, dict[str, object]] | None]:
+        """The earlier entry of each picture of the run, by (file name, digest): develop's match (see `best_match`) when the picture's file name, after the rename links, occurs once among the pictures of the run and once among the judged entries of that match's record; else none. Only the design-delta read asks this, so a picture with a name twice gets develop's read."""
+        pictures = [self.picture(file, digest) for file, digest in run]
+        names = [name for name, _ in pictures]
 
-        def alone(key: K, at: tuple[int, dict[str, object]]) -> bool:
-            picture = pictures[key][0]
-            level = max(same_picture(each, picture) for _, each in held[at[0]])
-            ties = [
-                each for _, each in held[at[0]] if same_picture(each, picture) == level
-            ]
-            return len(ties) == 1 and taken[id(at[1])] == 1
+        def once(name: str, at: tuple[int, dict[str, object]]) -> bool:
+            entries = [each[0] for _, each in held[at[0]]]
+            return names.count(name) == 1 and entries.count(name) == 1
 
         return {
-            key: at if at is not None and (own[key] or alone(key, at)) else None
-            for key, at in found.items()
+            pair: at if at and once(picture[0], at) else None
+            for pair, picture in zip(run, pictures, strict=True)
+            for at in [self.best_match(picture, held, pair[1])]
         }
 
 
@@ -281,6 +269,17 @@ def same_picture(stored: Picture, new: Picture) -> int:
     return int(not stored[1] or not new[1])
 
 
+def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
+    """The name of the picture of this run that a stored entry is, preferring a match over a fallback; empty for none."""
+    levels = {name: same_picture(stored, picture) for name, picture in current.items()}
+    best = max(levels.values(), default=0)
+    return (
+        next((name for name, level in levels.items() if level == best), "")
+        if best
+        else ""
+    )
+
+
 def design_deltas(
     root: Path,
     head: str,
@@ -305,12 +304,9 @@ def design_deltas(
     )
     known = copy(Pictures.read(root))
     known.aliases = dict(links or {})
+    run = [(i.name, d) for i, d in zip(images, digests, strict=True)]
     reads = _newest_reads(
-        known,
-        root,
-        head,
-        point,
-        [(i.name, d) for i, d in zip(images, digests, strict=True) if d in open_],
+        known, root, head, point, [(f, d) for f, d in run if d in open_], run
     )
     if not reads:
         return {}, wanted
@@ -402,9 +398,14 @@ def _covers(record: dict[str, object], item: dict[str, object], head: str) -> bo
 
 
 def _newest_reads(
-    known: Pictures, root: Path, head: str, point: str, current: list[Picture]
+    known: Pictures,
+    root: Path,
+    head: str,
+    point: str,
+    current: list[Picture],
+    run: list[Picture],
 ) -> dict[str, Read]:
-    """The record and entry that last judged each of these pictures, (file name, digest) each (see `Pictures.best_match`), by digest. The picture has none unless that entry holds these bytes, is marked read, is the only entry of these bytes in its record, which is of a head after the branch point, and is the newest entry on the branch with these bytes, so an entry that its run skipped leaves it with none."""
+    """The record and entry that last judged each of these pictures of the run, (file name, digest) each (see `Pictures.owners`), by digest. The picture has none unless that entry holds these bytes, is marked read, is the only entry of these bytes in its record, which is of a head after the branch point, and is the newest entry on the branch with these bytes, so an entry that its run skipped leaves it with none."""
     from look_ends import heads_before
     from look_records import branch_records
 
@@ -416,14 +417,9 @@ def _newest_reads(
         for item in cast(list[dict[str, object]], record.get("images", [])):
             newest[str(item.get("sha256"))] = id(item)
     found: dict[str, Read] = {}
-    matches = known.best_matches(
-        {
-            (file, digest): (known.picture(file, digest), digest)
-            for file, digest in current
-        },
-        held,
-    )
-    for (file, digest), judged in matches.items():
+    matches = known.owners(run, held)
+    for file, digest in current:
+        judged = matches[(file, digest)]
         record, item = (records[judged[0]], judged[1]) if judged else ({}, {})
         entries = cast(list[dict[str, object]], record.get("images", []))
         if (
