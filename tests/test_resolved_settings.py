@@ -1,5 +1,7 @@
 """The full check judges what Ruff prints as its settings, so the spelling of a setting does not matter."""
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -261,3 +263,181 @@ def test_the_banned_api_message_is_free_and_only_the_entries_count(
         *banned("typing.Any", "typing_extensions.Any", message="Name the type"),
     ]
     validate_resolved(root, groups(command, "annotations"), 900)
+
+
+FALLOW_SCAN = [
+    "fallow",
+    "--only",
+    "dead-code,dupes,health",
+    "--max-file-size",
+    "0",
+    "--fail-on-issues",
+    "--format",
+    "json",
+    "--output-file",
+    "coverage/fallow.json",
+]
+HEALTH = ["fallow", "health", "--fail-on-issues"]
+UNREADABLE = ["fallow", "health", "&&", "echo", "done"]
+DECIMATE_SCAN = [
+    "dart-decimate",
+    "check",
+    ".",
+    "--threshold",
+    "0",
+    "--strict",
+    "--format",
+    "json",
+]
+
+
+def scan_group(command: list[str], role: str, language: str) -> tuple[Group, Gate]:
+    gate: Gate = {"name": "scan", "role": role, "command": command}
+    return {"path": ".", "language": language, "checks": [gate]}, gate
+
+
+@pytest.mark.parametrize(
+    ("command", "role", "fallow", "decimate"),
+    [
+        pytest.param(FALLOW_SCAN, "dead-code-duplicates", FALLOW_SCAN, "unreadable"),
+        pytest.param(HEALTH, "dead-code-duplicates", HEALTH, "unreadable"),
+        pytest.param(
+            ["bunx", "fallow@3.59.0", *HEALTH[1:]],
+            "dead-code-duplicates",
+            HEALTH,
+            "unreadable",
+        ),
+        pytest.param(DECIMATE_SCAN, "dead-code-duplicates", None, "judged"),
+        pytest.param(DECIMATE_SCAN, "boundaries", None, "other"),
+        pytest.param(
+            ["dart-decimate", "check", "other"], "dead-code-duplicates", None, "folder"
+        ),
+        pytest.param(
+            ["dart-decimate", "json", "."], "dead-code-duplicates", None, "subcommand"
+        ),
+        pytest.param(COMPLEXITY, "complexity", None, "unreadable"),
+    ],
+)
+def test_one_decider_answers_whether_the_judge_compares_a_gate_with_the_limits(
+    tmp_path: Path,
+    command: list[str],
+    role: str,
+    fallow: list[str] | None,
+    decimate: str,
+) -> None:
+    import resolved_settings
+
+    names = ("fallow_invocation", "decimate_kind")
+    assert [name for name in names if not hasattr(resolved_settings, name)] == []
+    assert resolved_settings.fallow_invocation(command, tmp_path) == fallow
+    assert resolved_settings.decimate_kind(command, role) == decimate
+
+
+def test_the_task_builders_and_the_start_judge_ask_the_one_decider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import resolved_settings
+
+    judged: list[Gate | None] = []
+
+    def judge(
+        _root: Path,
+        _groups: list[Group],
+        _timeout: float,
+        _every: list[Group] | None = None,
+        only: Gate | None = None,
+    ) -> None:
+        judged.append(only)
+
+    monkeypatch.setattr(resolved_settings, "validate_resolved", judge)
+    fallow = scan_group(HEALTH, "dead-code-duplicates", "javascript")
+    dart = scan_group(DECIMATE_SCAN, "dead-code-duplicates", "dart")
+    monkeypatch.setattr(
+        resolved_settings, "fallow_invocation", lambda *_: None, raising=False
+    )
+    monkeypatch.setattr(
+        resolved_settings, "decimate_kind", lambda *_: "other", raising=False
+    )
+    with ThreadPoolExecutor(1) as pool:
+        defaults = resolved_settings.Defaults(pool, tmp_path, 900)
+        built = [
+            *resolved_settings.fallow_tasks(
+                (tmp_path, [fallow[0]], *fallow), defaults, 900
+            ),
+            *resolved_settings.decimate_tasks(
+                (tmp_path, [dart[0]], *dart), defaults, 900
+            ),
+        ]
+    assert built == []
+    plain = scan_group(["python3", "-c", "pass"], "lint", "python")
+    monkeypatch.setattr(resolved_settings, "fallow_invocation", lambda *_: ["fallow"])
+    resolved_settings.judge_before_run(tmp_path, *plain, [plain[0]], 900)
+    assert judged == [plain[1]]
+
+
+def test_fallow_tasks_still_raises_for_an_unreadable_command(tmp_path: Path) -> None:
+    from resolved_settings import Defaults, fallow_tasks
+
+    group, gate = scan_group(UNREADABLE, "dead-code-duplicates", "javascript")
+    with (
+        ThreadPoolExecutor(1) as pool,
+        pytest.raises(ValueError, match=r"the gate holds"),
+    ):
+        fallow_tasks(
+            (tmp_path, [group], group, gate), Defaults(pool, tmp_path, 900), 900
+        )
+
+
+def test_judge_before_run_still_judges_nothing_for_an_unreadable_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import resolved_settings
+
+    judged: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        resolved_settings,
+        "validate_resolved",
+        lambda *arguments: judged.append(arguments),
+    )
+    group, gate = scan_group(UNREADABLE, "dead-code-duplicates", "javascript")
+    resolved_settings.judge_before_run(tmp_path, group, gate, [group], 900)
+    assert judged == []
+
+
+@pytest.mark.parametrize(
+    ("command", "reason"),
+    [
+        pytest.param(
+            ["bun", "run", "dd"],
+            r"not one `dart-decimate` command",
+            id="unreadable Dart scan",
+        ),
+        pytest.param(
+            ["dart-decimate", "json", ".", "--strict"],
+            r"subcommand json",
+            id="wrong subcommand",
+        ),
+        pytest.param(
+            ["dart-decimate", "check", "other"],
+            r"scans `other`, not the gate folder",
+            id="other folder",
+        ),
+        pytest.param(
+            [*DECIMATE_SCAN, "--max-cognitive", "99"],
+            r"option --max-cognitive",
+            id="option hits",
+        ),
+    ],
+)
+def test_each_refusal_path_of_a_dart_scan_still_stops_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str], reason: str
+) -> None:
+    import resolved_settings
+
+    monkeypatch.setattr(resolved_settings, "decimate_hits", lambda *_: [])
+    monkeypatch.setattr(resolved_settings, "_cached_defaults", lambda *_: {})
+    script = " ".join(["env", "CI=1", *DECIMATE_SCAN, "--file", "lib/main.dart"])
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"dd": script}}))
+    group, gate = scan_group(command, "dead-code-duplicates", "dart")
+    with pytest.raises(ValueError, match=rf"HE-NO-SWITCH-OFF[\s\S]*{reason}"):
+        resolved_settings.judge_before_run(tmp_path, group, gate, [group], 900)
