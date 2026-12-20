@@ -67,9 +67,7 @@ fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn E
         if kind.is_symlink() {
             std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
         } else if kind.is_dir() {
-            if name == ".bun" {
-                std::os::unix::fs::symlink(entry.path(), &target)?;
-            } else if name == "node_modules" && !with_modules {
+            if name == "node_modules" && !with_modules {
                 continue;
             } else {
                 copy_tree(&entry.path(), &target, with_modules)?;

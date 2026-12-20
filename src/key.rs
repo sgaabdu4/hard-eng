@@ -658,19 +658,23 @@ fn extended_file(from: &str, item: &str) -> Option<String> {
 fn installed(root: &Path, closure: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
     let modules = root.join("node_modules");
     let mut lines = Vec::new();
-    names_in(&modules, "", &mut lines, true)?;
+    names_in(root, "node_modules", &mut lines, Layout::Modules)?;
     let isolated = fs::metadata(modules.join(".bun")).is_ok_and(|found| found.is_dir());
     if !isolated {
         return Err(unnamed(
             "node_modules has no .bun folder, so nothing of Bun's isolated layout is installed",
         ));
     }
-    names_in(&modules.join(".bun"), ".bun/", &mut lines, false)?;
     for dir in closure {
         let own = root.join(dir).join("node_modules");
         let mut inner = Vec::new();
         if fs::symlink_metadata(&own).is_ok() {
-            names_in(&own, &format!("{dir}/node_modules/"), &mut inner, true)?;
+            names_in(
+                root,
+                &format!("{dir}/node_modules"),
+                &mut inner,
+                Layout::Modules,
+            )?;
         }
         lines.push(format!("{:?}", ["package", dir, &inner.len().to_string()]));
         lines.extend(inner);
@@ -683,14 +687,7 @@ fn installed(root: &Path, closure: &BTreeSet<String>, text: &mut Text) -> Result
     Ok(())
 }
 
-fn link_text(path: &Path) -> Result<String, Unnamed> {
-    match fs::read_link(path) {
-        Ok(text) => Ok(text_of(&text)?.to_owned()),
-        Err(_) => Ok(String::new()),
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Folder,
     Link,
@@ -730,32 +727,50 @@ fn listing(dir: &Path) -> Result<Vec<(String, Kind)>, Unnamed> {
     Ok(found)
 }
 
+enum Layout {
+    Modules,
+    Store,
+    Contents,
+}
+
 fn names_in(
-    dir: &Path,
-    prefix: &str,
+    root: &Path,
+    dir: &str,
     lines: &mut Vec<String>,
-    links_only: bool,
+    layout: Layout,
 ) -> Result<(), Unnamed> {
-    for (name, kind) in listing(dir)? {
-        let shown = format!("{prefix}{name}");
-        let dotted = name.starts_with('.');
-        let inner = dir.join(&name);
-        match kind {
-            Kind::Link => lines.push(format!("{:?}", ["link", &shown, &link_text(&inner)?])),
-            Kind::Folder if (links_only && name.starts_with('@')) || name == ".bin" => {
-                names_in(&inner, &format!("{shown}/"), lines, true)?;
+    let folder = root.join(dir);
+    if matches!(layout, Layout::Modules) && folder.is_symlink() {
+        lines.push(link_line(root, dir, true)?);
+    }
+    for (name, kind) in listing(&folder)? {
+        let path = join(dir, &name);
+        if kind == Kind::Link {
+            lines.push(link_line(root, &path, true)?);
+            continue;
+        }
+        let next = match layout {
+            Layout::Modules if path == "node_modules/.bun" => Layout::Store,
+            Layout::Modules
+                if kind == Kind::Folder && (name.starts_with('@') || name == ".bin") =>
+            {
+                Layout::Modules
             }
-            Kind::Folder if name == "node_modules" && prefix == ".bun/" => {
-                names_in(&inner, &format!("{shown}/"), lines, true)?;
-            }
-            _ if dotted && links_only => {}
-            _ if links_only => {
+            Layout::Modules if name.starts_with('.') => Layout::Contents,
+            Layout::Modules => {
                 return Err(unnamed(format!(
-                    "{shown} in a node_modules folder is not a link, so the install is not Bun's isolated layout"
+                    "{name} in a node_modules folder is not a link, so the install is not Bun's isolated layout"
                 )));
             }
-            Kind::Folder => lines.push(format!("{:?}", ["folder", &shown])),
-            Kind::Other => lines.push(format!("{:?}", ["file", &shown])),
+            Layout::Store if name == "node_modules" => Layout::Modules,
+            Layout::Store => {
+                lines.push(format!("{kind:?} {path:?}"));
+                Layout::Contents
+            }
+            Layout::Contents => Layout::Contents,
+        };
+        if kind == Kind::Folder {
+            names_in(root, &path, lines, next)?;
         }
     }
     Ok(())

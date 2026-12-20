@@ -210,6 +210,32 @@ fn only_local_workspaces_and_integrity_pinned_registry_dependencies_allow_storag
     Ok(())
 }
 
+#[test]
+fn an_unexplained_install_link_must_resolve_inside_the_project() -> Fine {
+    let repo = ready("store-unexplained-link")?;
+    change(&repo)?;
+    let outside = repo.root.with_file_name("outside");
+    fs::create_dir(&outside)?;
+    let middle = repo.root.join("node_modules/.bun/probe/node_modules");
+    fs::create_dir_all(&middle)?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    assert!(passed(&repo)?.contains("result store: hit"));
+    for link in [
+        repo.root.join("node_modules/ext"),
+        middle.join("ext"),
+        repo.root.join("packages/shared/node_modules"),
+    ] {
+        std::os::unix::fs::symlink(&outside, &link)?;
+        let first = passed(&repo)?;
+        let second = passed(&repo)?;
+        assert!(note(&first).contains("outside"), "{first}");
+        assert!(note(&second).contains("outside"), "{second}");
+        fs::remove_file(link)?;
+        assert!(passed(&repo)?.contains("result store: hit"));
+    }
+    Ok(())
+}
+
 fn entries(repo: &Repo) -> Vec<String> {
     let Ok(listing) = fs::read_dir(repo.store()) else {
         return Vec::new();
@@ -542,14 +568,6 @@ fn a_tracked_file_that_no_package_dependency_names_but_a_test_reads_is_in_the_ke
 fn a_changed_install_listing_is_a_miss() -> Fine {
     let first = ready("store-install-listing")?;
     let modules = first.root.join("node_modules");
-    let target = fs::read_link(modules.join(".bun"))?;
-    fs::remove_file(modules.join(".bun"))?;
-    let copied = Command::new("cp")
-        .arg("-a")
-        .arg(&target)
-        .arg(modules.join(".bun"))
-        .status()?;
-    assert!(copied.success());
     change(&first)?;
     let cold = passed(&first)?;
     assert!(note(&cold).starts_with("miss, stored"), "{cold}");
@@ -1214,7 +1232,6 @@ fn pin_misses(
     ) -> Result<hard_eng::work::Summary, hard_eng::work::CheckError>,
 ) -> Fine {
     let repo = ready(name)?;
-    own_install(&repo)?;
     change(&repo)?;
     let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
     let old = "d61e75fbbac28d556deaa6fe7c7cbc23c18b873a6e957ec85376a49b1c709f8c";
@@ -1300,7 +1317,6 @@ fn check_store(repo: &Repo, hit: bool) -> Fine {
 #[test]
 fn passing_check_jobs_restore_the_report_in_a_second_worktree() -> Fine {
     let first = ready("store-check-copy")?;
-    own_install(&first)?;
     change(&first)?;
     check_store(&first, false)?;
     let second = second_worktree(&first, "store-check-copy-two")?;
@@ -1321,7 +1337,6 @@ fn passing_check_jobs_restore_the_report_in_a_second_worktree() -> Fine {
 #[test]
 fn check_jobs_miss_after_a_change_to_the_base_settings_or_files() -> Fine {
     let repo = ready("store-check-inputs")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -1351,7 +1366,6 @@ fn check_jobs_miss_after_a_change_to_the_base_settings_or_files() -> Fine {
 #[test]
 fn damaged_or_lost_check_reports_force_a_fresh_run() -> Fine {
     let repo = ready("store-check-damage")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     for lost in [false, true] {
@@ -1373,7 +1387,6 @@ fn damaged_or_lost_check_reports_force_a_fresh_run() -> Fine {
 #[test]
 fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
     let repo = ready("store-check-ci")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -1423,7 +1436,6 @@ fn a_failing_lint_job_always_runs_again() -> Fine {
 #[test]
 fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
     let repo = ready("store-check-ignored")?;
-    own_install(&repo)?;
     repo.append(".gitignore", "\nlocal.json\n")?;
     let path = "packages/shared/src/jsconfig.json";
     write(&repo.root, path, r#"{"extends":"../../../local.json"}"#)?;
@@ -1448,7 +1460,6 @@ fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
 #[test]
 fn a_check_input_edited_during_the_run_voids_the_snapshot() -> Fine {
     let repo = ready("store-check-moved")?;
-    own_install(&repo)?;
     repo.append(".gitignore", "\nlocal.json\n")?;
     write(
         &repo.root,
@@ -1496,7 +1507,6 @@ fn a_new_bun_pin_misses_stored_checks() -> Fine {
 #[test]
 fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fine {
     let repo = ready("store-format-failure")?;
-    own_install(&repo)?;
     repo.append(LIST, "\nexport const  counter=1\n")?;
     for _ in 0..2 {
         let out = repo.run("check")?;
@@ -1513,25 +1523,9 @@ fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fin
     Ok(())
 }
 
-fn own_install(repo: &Repo) -> Fine {
-    let dir = repo.root.join("node_modules/.bun");
-    let source = fs::read_link(&dir)?;
-    fs::remove_file(&dir)?;
-    assert!(
-        Command::new("cp")
-            .arg("-a")
-            .arg(source)
-            .arg(&dir)
-            .status()?
-            .success()
-    );
-    Ok(())
-}
-
 #[test]
 fn an_installed_file_in_the_compiler_list_is_a_check_input() -> Fine {
     let repo = ready("store-types-installed")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -1549,7 +1543,6 @@ fn an_installed_file_in_the_compiler_list_is_a_check_input() -> Fine {
 #[test]
 fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fine {
     let repo = ready("store-types-mapping")?;
-    own_install(&repo)?;
     repo.append(".gitignore", "\nsettings/\n")?;
     let config = "packages/shared/tsconfig.json";
     repo.edit(config, |s| {
@@ -1600,7 +1593,6 @@ fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fi
 #[test]
 fn a_new_ignored_file_can_change_import_resolution() -> Fine {
     let repo = ready("store-types-resolve")?;
-    own_install(&repo)?;
     repo.append(".gitignore", "\nresolver/\n")?;
     write(
         &repo.root,
@@ -1631,7 +1623,6 @@ fn a_new_ignored_file_can_change_import_resolution() -> Fine {
 #[test]
 fn a_compiled_file_outside_the_project_keeps_types_unstored() -> Fine {
     let repo = ready("store-types-outside")?;
-    own_install(&repo)?;
     let outside = repo.root.parent().ok_or("no parent")?.join("outside.ts");
     fs::write(&outside, "export const outside = 1;\n")?;
     repo.append(MONEY,"\nimport { outside } from \"../../../../outside\";\nexport const checked: number = outside;\n")?;
@@ -1654,7 +1645,6 @@ fn a_compiled_file_outside_the_project_keeps_types_unstored() -> Fine {
 #[test]
 fn a_warm_check_starts_no_bun_process_and_preserves_the_switch_off_scan() -> Fine {
     let repo = ready("store-check-warm")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     fs::remove_dir_all(repo.xdg.join("hard-eng/tools"))?;
@@ -1669,7 +1659,6 @@ fn a_warm_check_starts_no_bun_process_and_preserves_the_switch_off_scan() -> Fin
 #[test]
 fn check_jobs_see_raw_bytes_and_modes_that_git_normalizes() -> Fine {
     let repo = ready("store-check-raw")?;
-    own_install(&repo)?;
     write(&repo.root, ".gitattributes", "*.ts text\n")?;
     git(&repo.root, &["config", "core.fileMode", "false"])?;
     change(&repo)?;
@@ -1708,7 +1697,6 @@ fn check_jobs_see_raw_bytes_and_modes_that_git_normalizes() -> Fine {
 #[test]
 fn check_jobs_decline_extensionless_inheritance() -> Fine {
     let repo = ready("store-check-implicit")?;
-    own_install(&repo)?;
     repo.append(".gitignore", "\n/local\n")?;
     write(
         &repo.root,
@@ -1728,7 +1716,6 @@ fn check_jobs_decline_extensionless_inheritance() -> Fine {
 #[test]
 fn check_jobs_share_a_key_only_with_the_same_program_build() -> Fine {
     let repo = ready("store-check-build")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     let variant = std::env::var_os("HARD_ENG_RULE_VARIANT");
@@ -1764,7 +1751,6 @@ fn check_jobs_share_a_key_only_with_the_same_program_build() -> Fine {
 #[test]
 fn type_check_names_empty_folders_and_nested_installs() -> Fine {
     let repo = ready("store-check-nested")?;
-    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -1794,7 +1780,6 @@ fn type_check_names_empty_folders_and_nested_installs() -> Fine {
 #[test]
 fn a_type_check_with_nested_git_metadata_cannot_hit() -> Fine {
     let repo = ready("store-check-sub")?;
-    own_install(&repo)?;
     let nested = repo.root.join("nested");
     fs::create_dir(&nested)?;
     git(&nested, &["init", "-q"])?;
@@ -1818,7 +1803,6 @@ fn a_type_check_with_nested_git_metadata_cannot_hit() -> Fine {
 #[test]
 fn a_clean_filter_cannot_hide_a_new_lint_finding() -> Fine {
     let repo = ready("store-check-clean")?;
-    own_install(&repo)?;
     git(
         &repo.root,
         &["config", "filter.constant.clean", "printf constant"],
