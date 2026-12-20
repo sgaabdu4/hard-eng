@@ -1,2 +1,6 @@
 #!/bin/sh
-exec "$(git rev-parse --show-toplevel)/gate.sh"
+set -e
+root=$(git rev-parse --show-toplevel)
+local_vars=$(git rev-parse --local-env-vars)
+unset $local_vars
+exec "$root/gate.sh"

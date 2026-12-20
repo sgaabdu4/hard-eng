@@ -62,7 +62,11 @@ class Proof(unittest.TestCase):
             self.test_rewriting_both_answers_cannot_forge_the_reference()
 
     def test_rewriting_both_answers_cannot_forge_the_reference(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ):
+            names = subprocess.check_output(['git', 'rev-parse', '--local-env-vars'], text=True)
+            for name in names.splitlines():
+                os.environ.pop(name, None)
+
             def git(*args):
                 return subprocess.check_output(['git', '-c', 'user.name=fixture',
                                                 '-c', 'user.email=fixture@example.invalid',
@@ -84,7 +88,7 @@ class Proof(unittest.TestCase):
             snapshot(path, changed, [row[:6] for row in changed])
             self.assertEqual(check_snapshot(path, changed), [])
             git('commit', '-qam', 'Rewrite both answers')
-            with patch.object(proof, 'ROOT', Path(folder)), patch.dict(os.environ):
+            with patch.object(proof, 'ROOT', Path(folder)):
                 for target in ('', 'HEAD', git('rev-parse', 'HEAD')):
                     with self.subTest(target=target), self.assertRaisesRegex(SystemExit, 'set BASE_SHA'):
                         os.environ['BASE_SHA'] = target
