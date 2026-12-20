@@ -949,22 +949,21 @@ for (const el of document.body.querySelectorAll("*")) {
   const mark = (getComputedStyle(el).display.startsWith("inline") && el.getClientRects()[0]) || b;
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
   const barText = textKinds.has(el) && !el.closest(VIEW_CONTROLS);
-  let cover = null, bottomCover = false;
+  let cover = null, bottomCover = false, cleared = false;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     let hit = document.elementFromPoint(x, y);
     let layer = false;
-    if (barText && hit && !el.contains(hit) && !hit.contains(el)) {
+    if (textKinds.has(el) && hit && !el.contains(hit) && !hit.contains(el)) {
       const result = textCoverAt(hit, el, b, x, y);
-      hit = result.hit;
-      layer = !!result.paintsHit;
-      bottomCover = result.bottom;
+      cleared = !barText && !!result.hit && el.contains(result.hit);
+      if (barText) [hit, layer, bottomCover] = [result.hit, !!result.paintsHit, result.bottom];
     }
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
     for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {
       const r = n.getBoundingClientRect(), s = getComputedStyle(n);
       layer = pointIn(r, x, y) && coveringPaint(n, s);
     }
-    if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
+    if (layer && !cleared && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
       found.push({ rule: "covered-text", at: key, by: cover });
     }
   }
