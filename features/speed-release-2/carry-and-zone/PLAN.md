@@ -37,17 +37,17 @@ Authority: see the parent plan.
 
 Review carry:
 - [x] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files` (fails on the base).
-- [x] A review does not carry when the base gained a project file → `tests/test_challenge_carry.py::test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config`.
-- [x] A review does not carry when the base changed a review input (`AGENTS.md`, a code-review reference, `.hooks/challenge.py`, `.agents/models.json`, a file `AGENTS.md` links) → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_review_input`.
-- [x] A review does not carry when the base changed a CI or hook file (workflows, `.gitlab-ci.yml`, `.husky/pre-push`, the agent hook files, the Codex rules file, `.hooks/hard-eng.py`) → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file`.
+- [x] A review does not carry when the base gained a project file → `tests/test_challenge_carry.py::test_a_rebase_onto_connected_code_or_config_carries_as_a_same_change_rebase`.
+- [x] A review does not carry when the base changed a review input (`AGENTS.md`, a code-review reference, `.hooks/challenge.py`, `.agents/models.json`, a file `AGENTS.md` links) → `tests/test_challenge_carry.py::test_a_base_change_of_a_review_input_carries_as_a_same_change_rebase`.
+- [x] A review does not carry when the base changed a CI or hook file (workflows, `.gitlab-ci.yml`, `.husky/pre-push`, the agent hook files, the Codex rules file, `.hooks/hard-eng.py`) → `tests/test_challenge_carry.py::test_a_base_change_of_a_ci_or_hook_file_carries_as_a_same_change_rebase`.
 - [x] A review does not carry when the rebase changed one line of the change, and the changed patch never reaches the release proof → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change` (the proof assertion fails on the earlier order).
 - [x] A review does not carry when a commit message changed → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_a_commit_message_changed`.
 - [x] A review with findings or not done never carries → `tests/test_challenge_carry.py::test_a_findings_or_not_done_review_never_carries`.
 - [x] A carried review counts for the push, and ship names where it came from → `tests/test_challenge_carry.py::test_a_carried_review_counts_for_the_push_and_ship_names_where_it_came_from`.
 - [x] The round after a carry passes the earlier review text once → `tests/test_challenge_carry.py::test_the_round_after_a_carry_passes_the_earlier_review_text_once`.
-- [x] A review does not carry when the base gained a project skill → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_gained_a_project_skill` (ownership is proven by `update.proven_installed`, the owner `check` already uses; the test fakes the release proof, which needs the network).
-- [x] A review does not carry when the base moved a hidden submodule pin → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_moved_a_hidden_submodule_pin`.
-- [x] A review does not carry when the base changed a file that only the override links → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_file_that_only_the_override_links`.
+- [x] A review does not carry when the base gained a project skill → `tests/test_challenge_carry.py::test_a_base_that_gained_a_project_skill_carries_as_a_same_change_rebase` (ownership is proven by `update.proven_installed`, the owner `check` already uses; the test fakes the release proof, which needs the network).
+- [x] A review does not carry when the base moved a hidden submodule pin → `tests/test_challenge_carry.py::test_a_base_that_moved_a_hidden_submodule_pin_carries_as_a_same_change_rebase`.
+- [x] A review does not carry when the base changed a file that only the override links → `tests/test_challenge_carry.py::test_a_base_change_of_a_file_only_the_override_links_carries_as_a_same_change_rebase`.
 - [x] A review does not carry after a newer review with findings → `tests/test_challenge_carry.py::test_a_review_does_not_carry_after_a_newer_review_with_findings`.
 - [x] A review does not carry when the base did not move → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_did_not_move`.
 
