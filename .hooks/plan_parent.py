@@ -60,6 +60,12 @@ class MissingJourneys(ValueError):
     """A changed plan with no `Journeys:` line; one plan check names every such plan."""
 
 
+class PlanFaults(ValueError):
+    def __init__(self, entries: list[str]) -> None:
+        super().__init__("\n".join(entries))
+        self.entries = entries
+
+
 def each_stage(
     paths: list[Path], stage: Callable[[Path], str], note: str
 ) -> dict[Path, str]:
@@ -80,7 +86,7 @@ def each_stage(
             if other and not plan_rules_run():
                 break
     if faults:
-        raise ValueError("\n".join(faults))
+        raise PlanFaults(faults)
     return stages
 
 

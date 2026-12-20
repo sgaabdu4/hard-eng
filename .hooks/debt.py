@@ -859,8 +859,9 @@ def schedule_problems(
 class RuleFindings(ValueError):
     """Rule findings of a change, with the changed paths that the check still needs."""
 
-    def __init__(self, message: str, changed: set[str]) -> None:
-        super().__init__(message)
+    def __init__(self, entries: list[str], changed: set[str]) -> None:
+        super().__init__("\n".join(entries))
+        self.entries = entries
         self.changed = changed
 
 
@@ -882,7 +883,7 @@ def checked_rules(
     try:
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
-        changed, rule_errors = found.changed, [str(found)]
+        changed, rule_errors = found.changed, found.entries
     if not pending:
         refused = _debt_refusals(root, base, current)
     return changed, [*refused, *rule_errors]
