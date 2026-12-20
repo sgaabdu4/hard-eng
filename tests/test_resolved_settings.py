@@ -1,6 +1,7 @@
 """The full check judges what Ruff prints as its settings, so the spelling of a setting does not matter."""
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -704,6 +705,32 @@ READY = ("Ready", None, None)
             ],
             id="three packages, two value sets",
         ),
+        pytest.param(
+            "",
+            {},
+            [
+                (
+                    ".",
+                    "complexity",
+                    [*COMPLEXITY[:4], "--select=C901,PLR0912,PLR0915", *COMPLEXITY[6:]],
+                )
+            ],
+            [f"Hard Eng limits, Ruff: {LIMITS}"],
+            id="joined select",
+        ),
+        pytest.param(
+            "",
+            {},
+            [
+                (
+                    ".",
+                    "lint",
+                    [*COMPLEXITY[:4], "--config", 'lint.extend-select = ["C901"]'],
+                )
+            ],
+            [],
+            id="inline config value",
+        ),
     ],
 )
 def test_the_ruff_line_reads_the_judged_settings_of_a_gate_whose_command_selects_the_rules(
@@ -843,3 +870,66 @@ def test_only_a_run_that_can_print_records_the_ruff_settings(
     )
     runner.main()
     assert sorted(seen) == records
+
+
+def test_the_ready_check_starts_no_tool_for_the_fallow_and_decimate_lines(
+    runner: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    completed_plan: str,
+) -> None:
+    import resolved_settings
+
+    tools = tmp_path.parent / f"{tmp_path.name}-tools"
+    tools.mkdir()
+    log = tools / "starts.log"
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(runner, "provision_tools", nothing)
+    monkeypatch.setattr(resolved_settings, "_cached_defaults", no_defaults)
+    monkeypatch.setattr(resolved_settings, "fallow_hits", no_hits)
+    monkeypatch.setattr(resolved_settings, "decimate_hits", no_hits)
+    (tmp_path / "main.py").write_text("x = 1\n")
+    for folder in ("lib/domain", "lib/ui"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "a.dart").write_text("void main() {}\n")
+    rules = {
+        "boundaries": [{"from": "lib/domain", "disallow": "lib/ui"}],
+        "health": {"max_crap": 30},
+    }
+    (tmp_path / ".dart-decimaterc.json").write_text(json.dumps(rules))
+    printed = json.dumps({"config": rules})
+    for name in ("fallow", "dart-decimate"):
+        program = tools / name
+        program.write_text(
+            f'#!/bin/sh\necho {name} >> "{log}"\n'
+            f"[ \"$1\" = config ] && echo '{printed}'\nexit 0\n"
+        )
+        program.chmod(0o755)
+    health: dict[str, object] = {
+        "name": "health",
+        "role": "dead-code-duplicates",
+        "command": HEALTH,
+    }
+    scan: dict[str, object] = {
+        "name": "scan",
+        "role": "dead-code-duplicates",
+        "command": DECIMATE_SCAN,
+    }
+    configure(tmp_path, [health, scan])
+    committed_ready_change(tmp_path, completed_plan)
+    runs: list[tuple[list[str], list[str]]] = []
+    asked: tuple[list[str], list[str]] = (["--plan-stage", "Ready"], [])
+    for options in asked:
+        log.write_text("")
+        monkeypatch.setattr(
+            sys, "argv", ["hard-eng.py", "check", "--base", "HEAD", *options]
+        )
+        assert runner.main() == 0
+        out = capsys.readouterr().out.splitlines()
+        lines = [line for line in out if line.startswith("Hard Eng limits")]
+        runs.append((sorted(log.read_text().split()), lines))
+    assert runs[0][1] == [FALLOW_LINE, DECIMATE_LINE]
+    assert runs[1][1] == []
+    assert runs[0][0] == runs[1][0]
+    assert {"fallow", "dart-decimate"} <= set(runs[0][0])
