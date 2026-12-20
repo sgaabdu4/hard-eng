@@ -117,6 +117,15 @@ pub fn ready(name: &str) -> Result<Repo, Box<dyn Error>> {
     repo(name, true)
 }
 
+pub fn single_entry(dir: &Path) -> Result<Option<PathBuf>, Box<dyn Error>> {
+    let mut entries = fs::read_dir(dir)?;
+    let first = entries.next().transpose()?;
+    if entries.next().is_some() {
+        return Err(format!("more than one entry in {}", hard_eng::git::shown(dir)).into());
+    }
+    Ok(first.map(|entry| entry.path()))
+}
+
 impl Repo {
     pub fn edit(
         &self,
@@ -168,8 +177,8 @@ impl Repo {
 
     pub fn records(&self, jobs: &[&str]) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
         let mut found = BTreeMap::new();
-        for tree in fs::read_dir(&self.records)? {
-            for file in fs::read_dir(tree?.path())? {
+        if let Some(tree) = single_entry(&self.records)? {
+            for file in fs::read_dir(tree)? {
                 let path = file?.path();
                 let name = path
                     .file_name()

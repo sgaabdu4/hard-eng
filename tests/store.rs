@@ -479,12 +479,7 @@ fn record_of(repo: &Repo, job: &str) -> Result<Record, Box<dyn Error>> {
 }
 
 fn records_dir(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
-    let mut found = fs::read_dir(&repo.records)?;
-    let dir = found.next().ok_or("no records folder")??.path();
-    if found.next().is_some() {
-        return Err("more than one records folder".into());
-    }
-    Ok(dir)
+    ws::single_entry(&repo.records)?.ok_or_else(|| "no records folder".into())
 }
 
 fn junit_of(repo: &Repo) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -1686,6 +1681,7 @@ fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
     check_store(&repo, true)?;
     let prior = entries(&repo);
     let ci = || -> Fine {
+        fs::remove_dir_all(&repo.records)?;
         let out = repo.run_with_env("check", &[("CI", "true")])?;
         assert!(out.status.success(), "{}", say(&out));
         for name in CHECKED {
@@ -1701,6 +1697,7 @@ fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
     repo.append("tsconfig.base.json", "\n")?;
     ci()?;
     fs::remove_dir_all(repo.root.join("node_modules"))?;
+    fs::remove_dir_all(&repo.records)?;
     repo.run("check")?;
     for name in CHECKED {
         assert!(matches!(
@@ -2664,10 +2661,7 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
     std::thread::sleep(std::time::Duration::from_millis(2100));
     assert!(passed(&repo)?.contains("miss, stored"));
     assert!(passed(&repo)?.contains("result store: hit"));
-    let file = fs::read_dir(repo.xdg.join("hard-eng/install-stat"))?
-        .next()
-        .ok_or("stat cache")??
-        .path();
+    let file = ws::single_entry(&repo.xdg.join("hard-eng/install-stat"))?.ok_or("stat cache")?;
     fs::write(&file, "damaged")?;
     assert!(passed(&repo)?.contains("result store: hit"));
     assert!(fs::metadata(&file)?.len() > 64);

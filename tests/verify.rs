@@ -883,10 +883,7 @@ fn a_package_with_its_own_bunfig_runs_with_its_own_settings_and_the_coverage_nam
     );
     let found = repo.records(&JOBS)?;
     assert_eq!(found.len(), 2, "one record for each job");
-    let tree = fs::read_dir(&repo.records)?
-        .next()
-        .ok_or("no records folder")??
-        .path();
+    let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
     let lcov = fs::read_to_string(tree.join("js-test.1.coverage/lcov.info"))?;
     assert!(lcov.contains("SF:setup.ts"), "{lcov}");
     assert!(lcov.contains("SF:src/reach.ts"), "{lcov}");
@@ -953,10 +950,7 @@ fn a_relative_records_folder_is_made_absolute_before_a_start_in_a_package_folder
         text(&out.stdout),
         text(&out.stderr)
     );
-    let tree = fs::read_dir(&repo.records)?
-        .next()
-        .ok_or("no records folder")??
-        .path();
+    let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
     assert!(tree.join("js-test.1.junit.xml").is_file());
     assert!(!repo.root.join("packages/app-two/records").exists());
     Ok(())
@@ -1080,10 +1074,7 @@ fn a_start_that_loads_no_source_file_gives_an_empty_coverage_report() -> Result<
         text(&out.stdout),
         text(&out.stderr)
     );
-    let tree = fs::read_dir(&repo.records)?
-        .next()
-        .ok_or("no records folder")??
-        .path();
+    let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
     assert!(tree.join("js-test.1.junit.xml").is_file());
     assert!(!tree.join("js-test.1.coverage/lcov.info").exists());
     Ok(())
