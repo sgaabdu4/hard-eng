@@ -113,6 +113,7 @@ def finish(
             unmeasured=unmeasured,
             rechecks=rechecks,
             keys=keys,
+            cited={frame: delta.cites for frame, delta in ends.delta.items()},
         ),
     )
     if outcome.startswith("not done"):
