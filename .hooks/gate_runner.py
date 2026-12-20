@@ -751,7 +751,7 @@ def check(
             if shard != "merge":
                 provision_tools(ROOT, groups, timeout)
                 if not quick and not part:
-                    judge_settings(groups, timeout, config)
+                    judge_settings(groups, timeout, config, (plan_stage, shard, gate))
             related = base if related_tests else None
             started = time.time()
             failed = (
@@ -769,10 +769,8 @@ def check(
                 (failed, stage, FAILED_GATES, late, rules[1]),
                 (quick, static, shard, gate, groups),
             )
-            if plan_stage == "Ready" and not (quick or static or shard or gate):
-                from resolved_settings import print_limits
-
-                print_limits(ROOT, groups, failed)
+            if not failed and ("limit lines",) in KEPT["references"]:
+                print(*keep("references", ("limit lines",), list), sep="\n")
             mark_part(shard, False)
             return int(failed)
     except Exception as error:
@@ -796,14 +794,16 @@ def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> Non
         staging_skip_check(ROOT, changed)
 
 
-def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
+def judge_settings(
+    groups: list[Group], timeout: float, config: GateConfig, asked: tuple[object, ...]
+) -> None:
     """The full check judges what the tools print and what the ignore file hides, once they are installed; each group is judged against every group of the project, not only the changed ones."""
     from gitleaks_entries import validate_entries
     from resolved_settings import validate_resolved
 
     every = gate_config.config_groups(config)
     validate_entries(ROOT, timeout)
-    validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True)
+    validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True, asked=asked)
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
