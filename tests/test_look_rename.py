@@ -112,7 +112,10 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     record = run_look(project, "codex", [renamed])
     assert record["outcome"] == "clean"
     [entry] = listed(record, "not_counted")
-    assert entry["reason"] == "new in a closing read"
+    assert (
+        entry["reason"]
+        == "new in a design-delta read and quotes no added or changed design line"
+    )
     [entry] = listed(record, "images")
     assert entry["file"] == "s-390.png"
     assert entry["picture"] == f"s-390.png {ROUTE}"
@@ -301,16 +304,18 @@ def read_result(record: dict[str, object], log: Path) -> Read:
         (item["rule"], item["item"], item["reason"])
         for item in cast(list[dict[str, str]], record.get("not_counted", []))
     }
-    closing = prompt_text(log).partition(
-        "already had their open read on this branch: "
-    )[2]
-    return (
-        str(record["outcome"]),
-        fails,
-        moved,
-        rechecks(log),
-        set(re.findall(r"image-\d+\.png", closing.partition(". This is")[0])),
-    )
+    text = prompt_text(log)
+    closing = {
+        frame
+        for opening in (
+            "already had their open read on this branch: ",
+            "had their read on this branch: ",
+        )
+        for frame in re.findall(
+            r"image-\d+\.png", text.partition(opening)[2].partition(". This is")[0]
+        )
+    }
+    return (str(record["outcome"]), fails, moved, rechecks(log), closing)
 
 
 @pytest.mark.parametrize("case", list(CASES))
