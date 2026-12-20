@@ -108,6 +108,7 @@ Decision (repair round 1, review findings 1 to 3): the rule turns round. A list 
 Decision (review finding 4): a signal exit of the rerun behind UTC is a fault on develop and gets its own test and fix commit.
 Decision (repair round 2, review findings 1 and 2): `--maxprocesses` only lowers the worker count, so the added word can raise a run only when it wins over another `--maxprocesses` that Hard Eng did not read. Every positional pytest word must therefore be a test path that `shards.named_path` takes; a doctest file, an `@file` argument list or any other such word means no cap, with no new reader. After this, the places Hard Eng does not read are code that runs inside pytest, such as a plugin or a `conftest.py` that sets the option; they cannot be read without running pytest and stay a stated limit.
 Authority: Autonomous — the coordinator's builder brief of 20 Dec 2026 and its ruling of 20 Dec 2026 authorize local commits and checks on this branch; the coordinator owns review, push and delivery.
+Review declined: .hooks/temp_budget.py:102 an argument file that follows a bare value option, as in `pytest -n auto --cov @ci-args.txt`, is read as the value of that option, so a worker limit of 1 inside the file is not seen and the cap of 2 wins :: the case needs five things at once: Hard Eng's own launcher, an automatic worker count, an argument file placed right after a bare value option, a worker limit that is set only inside that file, and a machine whose memory books fewer workers than it has CPUs; the run then starts the count that the memory books, so the kill that this plan prevents does not follow, and no check result changes; `--maxprocesses` is a ceiling, and this form joins the places that Hard Eng does not read as a stated limit in Risks; three review rounds each named one more such place, and a fourth reader for it would keep the list open
 
 ## Acceptance + steps
 
@@ -155,7 +156,7 @@ Execution: One builder. The plan, then a test commit that fails on the unchanged
 
 ## Risks + recovery
 
-`TEST_WORKER_BYTES` comes from this repository's own suite: a lighter suite on a small machine gets fewer workers than it could use, and a heavier one can still meet the kernel's kill; the note then names the cap. Fewer workers run longer, so a capped gate can reach its time limit. A command whose `-n auto` sits only in a settings file's `addopts` or in `PYTEST_ADDOPTS` gets no cap. The memory read at the gate start does not see memory that other gates take later. Not checked: a run on a 12 GB machine. Recovery: revert the fix commit.
+`TEST_WORKER_BYTES` comes from this repository's own suite: a lighter suite on a small machine gets fewer workers than it could use, and a heavier one can still meet the kernel's kill; the note then names the cap. Fewer workers run longer, so a capped gate can reach its time limit. A command whose `-n auto` sits only in a settings file's `addopts` or in `PYTEST_ADDOPTS` gets no cap. The memory read at the gate start does not see memory that other gates take later. A stated limit: an argument file that directly follows a bare value option (`--cov @file`) is read as that option's value, so a worker limit that is set only inside such a file is not seen. Not checked: a run on a 12 GB machine. Recovery: revert the fix commit.
 
 ## ux_reference
 
