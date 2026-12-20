@@ -149,21 +149,13 @@ def _audit(event, args):
             return
         _state["opens"] += 1
         if args and isinstance(args[0], (str, bytes)):
-            if len(args) > 2 and isinstance(args[0], str) and args[2] & (_posix.O_WRONLY | _posix.O_RDWR):
+            writing = len(args) > 2 and bool(args[2] & (_posix.O_WRONLY | _posix.O_RDWR))
+            name = args[0]
+            if writing and args[1] is None and isinstance(name, str):
                 frame = sys._getframe().f_back
-                while frame and frame.f_code.co_name in ("open", "write_bytes"):
-                    frame = frame.f_back
-                writer = (frame.f_globals.get("__name__"), frame.f_code.co_name) if frame else None
-                if writer == ("tempfile", "_get_default_tempdir"):
-                    _opened.append(args[0].rsplit("/", 1)[0] + "/<probe>")
-                    return
-                if (frame and frame.f_code is _atomic_write) or writer in (
-                    ("_pytest.assertion.rewrite", "_write_pyc"),
-                    ("_pytest.cacheprovider", "_make_cachedir"),
-                ):
-                    _opened.append((args[0],))
-                    return
-            _opened.append(args[0])
+                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
+                    name = name.rsplit("/", 1)[0] + "/<probe>"
+            _opened.append((name, writing))
         else:
             _opened.append(None)
     elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
@@ -216,19 +208,19 @@ def _flush(last=True):
         for opened in _opened:
             if opened is None:
                 out.write("unnamed\\n")
-            elif isinstance(opened, bytes):
-                out.write(f"b {bytes.hex(opened)}\\n")
-            elif isinstance(opened, tuple):
-                out.write(f"w {str.encode(opened[0], 'utf-8', 'surrogatepass').hex()}\\n")
             else:
-                out.write(f"s {str.encode(opened, 'utf-8', 'surrogatepass').hex()}\\n")
+                name, writing = opened
+                if isinstance(name, bytes):
+                    kind, raw = "b", bytes.hex(name)
+                else:
+                    kind, raw = "s", str.encode(name, "utf-8", "surrogatepass").hex()
+                out.write(f"{kind} {int(writing)} {raw}\\n")
     if last:
         posix.unlink(path + ".live")
 
 
 _chain()
 _posix = sys.modules["posix"]
-_atomic_write = sys.modules["_frozen_importlib_external"]._write_atomic.__code__
 if b"HOOK_WORK_OUT" in _posix.environ:
     open(_posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(_posix.getpid()) + ".live", "w").close()
     import atexit
@@ -392,15 +384,16 @@ def read_counts(
             if line == "unnamed":
                 opened["unnamed", ""] += 1
                 continue
-            if line.startswith(("b ", "s ", "w ")):
-                raw = bytes.fromhex(line[2:])
+            if line.startswith(("b ", "s ")):
+                kind, writing, encoded = line.split(" ", 2)
+                raw = bytes.fromhex(encoded)
                 name = (
                     os.fsdecode(raw)
-                    if line[0] == "b"
+                    if kind == "b"
                     else raw.decode("utf-8", "surrogatepass")
                 )
                 scope, name = open_name(name, roots)
-                if line[0] == "w":
+                if writing == "1":
                     name = grouped_open_name(scope, name, writing=True)
                 opened[scope, name] += 1
                 continue
@@ -466,6 +459,7 @@ class Clone(NamedTuple):
     path: Path
     scratch: Path
     counter: Path
+    roots: tuple[OpenPath, ...] = ()
 
     @property
     def state(self) -> Path:
@@ -521,7 +515,10 @@ class Clone(NamedTuple):
         if count:
             wait_for_processes(counts)
         work, opened = (
-            read_counts(counts, (("clone ", str(self.path)), ("temp ", env["TMPDIR"])))
+            read_counts(
+                counts,
+                (("clone ", str(self.path)), ("temp ", env["TMPDIR"]), *self.roots),
+            )
             if count
             else (dict.fromkeys(COUNTS, 0), None)
         )
@@ -877,6 +874,7 @@ def prepare(
     base: str,
     head: str,
     built: dict[tuple[bool, bool], dict[str, Path]],
+    roots: tuple[OpenPath, ...],
 ) -> dict[str, Clone]:
     """Entries with the same install and session start share one clone for each side; each run restores the clone's state first."""
     entry = ENTRIES[name]
@@ -884,7 +882,7 @@ def prepare(
     clones: dict[str, Clone] = {}
     for side in SIDES:
         path = paths.get(side, scratch / f"{name}-{side}-case")
-        clone = Clone(entry, path, scratch, scratch / "counter")
+        clone = Clone(entry, path, scratch, scratch / "counter", roots)
         if side not in paths:
             suffix = padded_tree(entry)[0]
             tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{suffix}"
@@ -957,10 +955,11 @@ def main(argv: list[str]) -> int:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
+            roots = open_roots(source)
             built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
                 clones = prepare(
-                    name, case, scratch, branch, case_base, case_head, built
+                    name, case, scratch, branch, case_base, case_head, built, roots
                 )
                 if (
                     name == "session"

@@ -368,7 +368,7 @@ def test_the_control_names_a_temp_path_without_changing_counts(
     lines = run_command(capsys, source, case, base, head, "--entry", "session")
     assert "    temp '/opened twice': base 1, control 2" in lines
     unrecorded = hook_work.COUNTER.replace(
-        "            _opened.append(args[0])", "            pass"
+        "            _opened.append((name, writing))", "            pass"
     )
     assert unrecorded != hook_work.COUNTER
     monkeypatch.setattr(hook_work, "COUNTER", unrecorded)

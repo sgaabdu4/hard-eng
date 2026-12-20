@@ -42,16 +42,21 @@ GATE_TIMES = re.compile(
     r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
 )
 CACHE_WRITES = (
-    (re.compile(r"(/__pycache__/[^/]+\.cpython-[0-9]+\.pyc\.)[0-9]+$"), r"\g<1><id>"),
     (
         re.compile(
-            r"(/__pycache__/[^/]+\.cpython-[0-9]+-pytest-[0-9]+\.[0-9]+\.[0-9]+\.pyc\.)[0-9]+$"
+            r"((?:^|/)__pycache__/[^/]+\.cpython-[0-9]+(?:\.opt-[12])?\.pyc\.)[0-9]+$"
+        ),
+        r"\g<1><id>",
+    ),
+    (
+        re.compile(
+            r"((?:^|/)__pycache__/[^/]+\.cpython-[0-9]+-pytest-[0-9]+\.[0-9]+\.[0-9]+\.py[co]\.)[0-9]+$"
         ),
         r"\g<1><pid>",
     ),
     (
         re.compile(
-            r"(/pytest-cache-files-)[a-z0-9_]{8}(?=/(?:README\.md|\.gitignore|CACHEDIR\.TAG)$)"
+            r"((?:^|/)pytest-cache-files-)[a-z0-9_]{8}(?=/(?:README\.md|\.gitignore|CACHEDIR\.TAG)$)"
         ),
         r"\g<1><id>",
     ),
@@ -92,17 +97,17 @@ OPEN_GROUPS = {
 
 
 def grouped_open_name(scope: str, name: str, *, writing: bool = False) -> str:
+    if writing:
+        for pattern, replacement in CACHE_WRITES:
+            name = pattern.sub(replacement, name)
     if scope == "temp " and (copy := PUSH_COPY.match(name)):
         rest = name[copy.end() :]
         if rest.startswith("/project/"):
             rest = "/project" + grouped_open_name(
-                "clone ", rest.removeprefix("/project"), writing=writing
+                "clone ", rest.removeprefix("/project")
             )
         return copy[1] + "<id>" + rest
-    rules = (
-        CACHE_WRITES if writing and scope == "clone " else OPEN_GROUPS.get(scope, ())
-    )
-    for pattern, replacement in rules:
+    for pattern, replacement in OPEN_GROUPS.get(scope, ()):
         name = pattern.sub(replacement, name)
     return name
 
