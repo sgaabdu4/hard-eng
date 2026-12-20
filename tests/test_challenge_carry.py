@@ -178,7 +178,7 @@ def rebase_after_clean(
     return git(branch, "rev-parse", "HEAD")
 
 
-CONNECTED_SHAPES = [
+CONNECTED_SHAPES: list[tuple[dict[str, str], dict[str, str], dict[str, str]]] = [
     # Direct dependency changed on base.
     (
         {"dep.py": "X = 1\n"},
