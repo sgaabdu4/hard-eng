@@ -74,6 +74,10 @@ The hard limit is the smaller of RAM and the container ceiling. Jobs share 70% o
 
 Runtime samples keep the largest controller RSS and the largest per-worker estimate from the tool tree, rounded up. On a single-worker run this charges the entire tool to one worker, a conservative estimate when threads share memory. Jobs leave their high readings in the table. Leases identify the owner by PID and kernel start time. A dead owner's tool groups must finish before the space is released. A separate file lock protects updates, and an atomic replacement and a backup protect against interrupted writes.
 
+## Reading reports
+
+One reader validates SARIF, JUnit, LCOV and JSON before interpreting a successful exit. When SARIF lists invocations, each must record successful completion. A required JUnit case must occur exactly once and run. LCOV line totals must appear together and match the observations. A caller with an expected source sequence can also reject a cut between complete records. An unframed stream alone cannot distinguish that cut from a shorter complete report. JSON readers name their required fields, types and finding locations.
+
 ## Result store
 
 `hard-eng verify` stores passing results for `js-test` and `changed-lines-covered`. `hard-eng check` stores passing `js-lint`, `js-format` and `js-types` reports.
@@ -170,7 +174,7 @@ The decision runs from a workflow with the event `pull_request_target`. GitHub's
 
 Whole-file mode uses the current snapshot, including unchanged files, and selects every line of each text file. It needs no base. Both modes refuse a change in the snapshot during selection. Neither mode runs a rule or starts a stored job.
 
-The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot, so untracked files are included. The only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For example, swapping two adjacent two-line blocks can mark either block as inserted. For a modified file containing CRLF the selector reads the current blob from Git’s private snapshot. When it matches the working bytes with CRLF converted to LF, the selector compares those cleaned bytes and still returns the original source. This handles `text eol=crlf` without applying a conversion to paths where Git kept CRLF. The added-lines reader retains its existing CRLF normalization. Bun 1.5.0 can report more LCOV lines than LF-based source lines when a file contains a lone CR. Reconciliation of those coverage coordinates is open.
+The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot, so untracked files are included. The only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For example, swapping two adjacent two-line blocks can mark either block as inserted. For a modified file containing CRLF the selector reads the current blob from Git’s private snapshot. When it matches the working bytes with CRLF converted to LF, the selector compares those cleaned bytes and still returns the original source. This handles `text eol=crlf` without applying a conversion to paths where Git kept CRLF. The added-lines reader retains its existing CRLF normalization. Bun 1.5.0 can report more LCOV lines than LF-based source lines when a file contains a lone CR. For a changed file containing a lone CR, coverage checks every reported line, even beyond the LF line count. Ordinary CRLF retains the changed-line rule.
 
 ## Limits
 

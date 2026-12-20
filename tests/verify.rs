@@ -1556,3 +1556,31 @@ fn a_folder_named_bunfig_in_a_counted_place_is_refused_by_name() -> Result<(), B
     }
     Ok(())
 }
+
+#[test]
+fn only_a_lone_cr_widens_coverage_to_old_uncovered_lines() -> Result<(), Box<dyn Error>> {
+    for (tag, separator, pass) in [
+        ("lf", "\n", true),
+        ("crlf", "\r\n", true),
+        ("cr", "\r", false),
+    ] {
+        let mut repo = ready(&format!("coverage-{tag}"))?;
+        let path = "packages/shared/src/list.ts";
+        repo.append(
+            path,
+            &format!("\nexport const before = 1;{separator}export const after = 2;\n"),
+        )?;
+        append_uncalled_function(&repo)?;
+        git(&repo.root, &["add", path])?;
+        git(&repo.root, &["commit", "-qm", "old gap"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        repo.append(path, "\nexport const touched = 3;\n")?;
+        let result = repo.run("verify")?;
+        let errors = text(&result.stderr);
+        assert_eq!(result.status.success(), pass, "{tag}: {errors}");
+        if !pass {
+            assert!(errors.contains("no test reaches this line"), "{errors}");
+        }
+    }
+    Ok(())
+}

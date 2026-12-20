@@ -50,6 +50,7 @@ struct Changed {
     file: String,
     lines: Vec<u32>,
     unknown: bool,
+    whole: bool,
 }
 
 pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool {
@@ -75,6 +76,7 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
                 file: line.path,
                 lines: Vec::new(),
                 unknown: false,
+                whole: false,
             })
             .lines
             .push(line.line);
@@ -86,8 +88,33 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
                 file: path,
                 lines: Vec::new(),
                 unknown: false,
+                whole: false,
             })
             .unknown = true;
+    }
+    for change in &loaded.changes {
+        let path = &change.path;
+        if change.deleted || !counted(&packages, path) || !git::is_project_file(&loaded.root, path)
+        {
+            continue;
+        }
+        let bytes = fs::read(loaded.root.join(path)).map_err(io)?;
+        if bytes
+            .split_inclusive(|b| *b == b'\n')
+            .any(|line| line.strip_suffix(b"\r\n").unwrap_or(line).contains(&b'\r'))
+        {
+            let count = bytes.split_inclusive(|b| *b == b'\n').count();
+            let item = found.entry(path.clone()).or_insert_with(|| Changed {
+                file: path.clone(),
+                lines: Vec::new(),
+                unknown: false,
+                whole: false,
+            });
+            item.whole = true;
+            item.lines = (1..=u32::try_from(count)
+                .map_err(|_| CheckError("too many source lines".into()))?)
+                .collect();
+        }
     }
     Ok(found.into_values().collect())
 }
@@ -204,6 +231,11 @@ fn judge(
                     continue;
                 }
                 match listed.get(&item.file) {
+                    Some(hits) if item.whole => findings.extend(
+                        hits.iter()
+                            .filter(|(_, hits)| **hits == 0)
+                            .map(|(line, _)| finding(&item.file, *line, UNCOVERED)),
+                    ),
                     Some(hits) => findings.extend(
                         item.lines
                             .iter()
