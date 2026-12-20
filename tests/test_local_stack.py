@@ -555,4 +555,8 @@ SHELL_FORMS = [
     (f"exec {RUN} --trace=retain-on-failure --output=./test-results", True),
     (f"exec {RUN} --trace=retain-on-failure", True),
     (f"exec {RUN} --output=test-results", True),
+    (
+        'bun run test:e2e --trace=retain-on-failure --output="test-results${CI:+-ci}"',
+        True,
+    ),
 ]
