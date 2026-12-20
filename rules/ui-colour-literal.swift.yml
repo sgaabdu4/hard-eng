@@ -1,0 +1,59 @@
+id: ui-colour-literal
+language: swift
+scope: colour
+oncePerLine: true
+rule:
+  any:
+    - kind: call_expression
+      regex: '^(?:self\.)?(?:UI|NS)?Color\((?:\.(?:sRGB|sRGBLinear|displayP3)\s*,\s*)?red:'
+    - kind: playground_literal
+      regex: '^#colorLiteral\('
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = Color(red: 1, green: 0, blue: 0)
+        let b = UIColor(red: 1, green: 0, blue: 0)
+      }
+    path: ui/ui-colour-literal-bad-0.swift
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let c = NSColor(red: 0, green: 0, blue: 1)
+      }
+    path: ui/ui-colour-literal-bad-1.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        let d = Color(.sRGB, red: 1, green: 0, blue: 0)
+      }
+    path: ui/ui-colour-literal-bad-2.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        let e = #colorLiteral(red: 1, green: 0, blue: 0, alpha: 1)
+      }
+    path: ui/ui-colour-literal-bad-3.swift
+    lines: [2]
+good:
+  - source: |-
+      func check() async throws {
+        let x = theme.primary
+      }
+    path: ui/ui-colour-literal-good-0.swift
+near:
+  - source: |-
+      func check() async throws {
+        let x = Color.red
+      }
+    path: ui/ui-colour-literal-near-0.swift
+  - source: |-
+      func check() async throws {
+        let x = Color("red")
+      }
+    path: ui/ui-colour-literal-near-1.swift
+  - source: |-
+      func check() async throws {
+        // Color(red: 1)
+      }
+    path: ui/ui-colour-literal-near-2.swift

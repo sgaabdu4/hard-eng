@@ -1,0 +1,84 @@
+id: ui-typed-values
+language: swift
+scope: typed
+oncePerLine: true
+rule:
+  any:
+    - kind: call_expression
+      regex: '^(?:self\.)?(?:UI|NS)?Color\((?:\.(?:sRGB|sRGBLinear|displayP3)\s*,\s*)?red:'
+    - kind: playground_literal
+      regex: '^#colorLiteral\('
+    - kind: navigation_expression
+      regex: '^(?:UI|NS)?Color\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)$'
+    - kind: call_expression
+      has: {kind: navigation_expression, regex: '\.(?:foregroundColor|foregroundStyle|background|tint|fill|stroke|accentColor|border|shadow)$'}
+      all:
+        - has: {kind: call_suffix, regex: '^\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b'}
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = Color(red: 1, green: 0, blue: 0)
+        let b = UIColor(red: 1, green: 0, blue: 0)
+      }
+    path: ui/ui-typed-values-bad-0.swift
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let c = NSColor(red: 0, green: 0, blue: 1)
+      }
+    path: ui/ui-typed-values-bad-1.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        let d = Color(.sRGB, red: 1, green: 0, blue: 0)
+      }
+    path: ui/ui-typed-values-bad-2.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        let e = #colorLiteral(red: 1, green: 0, blue: 0, alpha: 1)
+      }
+    path: ui/ui-typed-values-bad-3.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        let a = Color.red
+        let b = UIColor.blue
+      }
+    path: ui/ui-typed-values-bad-4.swift
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        view.foregroundStyle(.green)
+      }
+    path: ui/ui-typed-values-bad-5.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.background(.purple)
+      }
+    path: ui/ui-typed-values-bad-6.swift
+    lines: [2]
+good:
+  - source: |-
+      func check() async throws {
+        view.fill(theme.primary)
+      }
+    path: ui/ui-typed-values-good-0.swift
+near:
+  - source: |-
+      func check() async throws {
+        let a = Color.primary
+      }
+    path: ui/ui-typed-values-near-0.swift
+  - source: |-
+      func check() async throws {
+        view.fill(.primary)
+      }
+    path: ui/ui-typed-values-near-1.swift
+  - source: |-
+      func check() async throws {
+        let b = Color("named")
+      }
+    path: ui/ui-typed-values-near-2.swift
