@@ -236,7 +236,43 @@ def test_a_bunx_tests_gate_stops_when_the_store_has_no_bunx(
     (store / "bunx").unlink()
     with pytest.raises(ValueError) as stop:
         run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
-    assert f"the pinned Bun {BUN}" in str(stop.value)
+    assert str(stop.value) == (
+        f"The tests gate makes coverage only with the pinned Bun {BUN}, and the tool "
+        f"store's Bun {BUN} is incomplete: its bunx is absent or cannot run. Remove "
+        f"the folder `{store.parent}`, then run `python3 .hooks/hard-eng.py check "
+        "--full` once with a network connection to install the pinned tools."
+    )
+
+
+def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
+    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+    import subprocess
+
+    stand_in(store, "pinned")
+    (store / "bunx").unlink()
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
+    shutil.rmtree(str(stop.value).split("`")[1])
+    calls: list[list[str]] = []
+
+    def mise(
+        command: list[str],
+        arguments: list[str],
+        storage: Path,
+        environment: dict[str, str],
+        timeout: float,
+    ) -> subprocess.CompletedProcess[str]:
+        del command, storage, environment, timeout
+        calls.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0, '{"PATH": ""}', "")
+
+    monkeypatch.setattr(tool_setup, "run_mise", mise)
+    environment = {"PATH": os.environ["PATH"], "MISE_DATA_DIR": str(store.parents[3])}
+    batch = [f"bun@{BUN}"]
+    tool_setup._install_and_export(batch, tmp_path, environment, tmp_path / "mise", 30)
+    assert calls[0] == ["install", *batch]
 
 
 def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
