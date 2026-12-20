@@ -321,3 +321,18 @@ def test_an_ordinary_update_still_refuses_an_untracked_file_with_the_same_bytes(
     result = (target / update_runner.RESULT_FILE).read_text()
     assert f"does not track: {', '.join(WRITTEN)}; move or rename them" in result
     assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
+
+
+def test_the_local_state_of_a_staged_rename_is_two_entries_of_one_stored_path(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "test@example.invalid")
+    git(tmp_path, "config", "user.name", "Refusal Test")
+    (tmp_path / "old.md").write_text("base\n")
+    commit(tmp_path, "base")
+    git(tmp_path, "mv", "old.md", "café.md")
+    assert update.local_state(tmp_path, ["old.md", "café.md"]) == [
+        "A  café.md",
+        "D  old.md",
+    ]

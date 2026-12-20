@@ -235,7 +235,7 @@ def refuse_untracked_overlap(
     }
     states = ("!! ",) if ignored_only else ("?? ", "!! ")
     found = [
-        line[3:].strip('"')
+        line[3:]
         for line in local_state(root, [*names, *sorted(parents)])
         if line.startswith(states)
     ]
