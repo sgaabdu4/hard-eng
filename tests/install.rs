@@ -5,7 +5,7 @@ use hard_eng::install::{END, START, marked_block};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -329,6 +329,41 @@ fn a_rule_file_that_is_a_folder_is_refused() -> Tested {
         let root = scratch::scratch("install-folder")?;
         fs::create_dir(root.join(name))?;
         refused(&root, &format!("{name} as a folder"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_linked_rule_file_is_refused_and_the_link_stays() -> Tested {
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        for (case, target) in [
+            ("a live link", "elsewhere.md"),
+            ("a dangling link", "missing.md"),
+        ] {
+            let root = scratch::scratch("install-linked")?;
+            support::write(&root, "elsewhere.md", "own lines\n")?;
+            symlink(target, root.join(name))?;
+            let said = refused(&root, &format!("{name} as {case}"))?;
+            assert!(said.contains(name), "{said}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rewritten_rule_file_keeps_its_mode() -> Tested {
+    let root = scratch::scratch("install-mode")?;
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        support::write(&root, name, "own line\n")?;
+        fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o640))?;
+    }
+    installed(&root)?;
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        assert_eq!(
+            fs::metadata(root.join(name))?.mode() & 0o777,
+            0o640,
+            "{name}"
+        );
     }
     Ok(())
 }
