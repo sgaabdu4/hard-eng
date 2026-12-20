@@ -863,6 +863,15 @@ def added_switch_offs(
     return found
 
 
+class RuleFindings(ValueError):
+    """Rule findings of a change, with the changed paths that the check still needs."""
+
+    def __init__(self, entries: list[str], changed: set[str]) -> None:
+        super().__init__("\n".join(entries))
+        self.entries = entries
+        self.changed = changed
+
+
 def validate_rules(
     root: Path,
     base: str | None,
@@ -876,7 +885,6 @@ def validate_rules(
     in_ci = os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI")
     if not (full and screens and stage == "Complete" and not in_ci):
         return validate_suppressions(root, base, screens, full)
-    from debt import RuleFindings
     from local_ui_proof import local_ui_proof_problem
 
     found: list[str] = []
@@ -942,8 +950,6 @@ def validate_suppressions(
         renames = {new: old for old, new in gone.items() if new}
         refusals += whole_blocks(root, changed, added, diff_point, removed, renames)
     if refusals and not full:
-        from debt import RuleFindings
-
         raise RuleFindings(refusals, changed)
     if not full:
         from env_config import env_config_quick_check
@@ -979,6 +985,4 @@ def late_checks(
                 raise
             found.append(str(error))
     if found:
-        from debt import RuleFindings
-
         raise RuleFindings(found, changed)
