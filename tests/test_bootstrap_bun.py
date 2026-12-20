@@ -223,9 +223,11 @@ def test_a_path_qualified_bun_tests_gate_starts_the_store_executable(
     tmp_path: Path, store: Path
 ) -> None:
     stand_in(store, "pinned")
+    (store / "bun").write_text('#!/bin/sh\necho pinned "$@" "$(command -v bun)"\n')
     stand_in(tmp_path / "node_modules" / ".bin", "project")
-    command = ["./node_modules/.bin/bun", "test"]
-    assert gate_output("tests", command, tmp_path) == "pinned"
+    command = ["./node_modules/.bin/bun", "test", "--coverage"]
+    found = gate_output("tests", command, tmp_path)
+    assert found == f"pinned test --coverage {store / 'bun'}"
     assert gate_output("performance", command, tmp_path) == "project"
 
 
