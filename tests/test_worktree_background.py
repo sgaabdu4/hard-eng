@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
+import project_files
 import pytest
 import ship_actions
 import stale_updates
@@ -69,6 +70,7 @@ def test_ship_merge_starts_the_tidy_in_the_background(
     primary: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def merged(*_: object) -> Shipment:
+        assert "records" in project_files.KEPT, "run keeps its records during the merge"
         return shipment(primary)
 
     started = ship_merge_with(primary, monkeypatch, merged)
