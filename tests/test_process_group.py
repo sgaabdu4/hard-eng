@@ -230,3 +230,20 @@ except FileNotFoundError:
 """
     runner = subprocess.run([sys.executable, "-c", script], check=False)
     assert runner.returncode == 128 + signal.SIGTERM
+
+
+def test_the_process_table_keeps_whole_commands_when_columns_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = str(tmp_path / ("long-argument-" * 12))
+    monkeypatch.setenv("COLUMNS", "80")
+    child = subprocess.Popen(
+        [sys.executable, "-c", "input()", marker], stdin=subprocess.PIPE
+    )
+    try:
+        listed = [row.command for row in process_table() if row.pid == child.pid]
+        assert len(listed) == 1
+        assert listed[0].endswith(marker)
+    finally:
+        child.kill()
+        child.wait(timeout=30)
