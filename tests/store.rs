@@ -2637,13 +2637,21 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
 fn a_project_dart_pin_precedes_path_and_must_match() -> Fine {
     let repo = ws::repo("dart-pin", false)?;
     let sdk = repo.xdg.join("hard-eng/tools/dart/3.14.1");
-    write(&sdk, "version", "3.14.1")?;
-    write(
-        &sdk,
-        "bin/dart",
-        "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
-    )?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let other = repo.root.with_file_name("other-sdk");
+    for (dir, name) in [(&sdk, "pin"), (&other, "path")] {
+        write(dir, "version", "3.14.1")?;
+        write(
+            dir,
+            "bin/dart",
+            &format!(
+                r#"#!/bin/sh
+echo {name} >> "$HOME/starts"
+echo '{{"version":1,"diagnostics":[]}}'
+"#
+            ),
+        )?;
+        fs::set_permissions(dir.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    }
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
     let platform = hard_eng::tools::platform().ok_or("platform")?;
@@ -2656,12 +2664,17 @@ fn a_project_dart_pin_precedes_path_and_must_match() -> Fine {
             .args(["check", "--base", &repo.base, "--records"])
             .arg(&repo.records)
             .current_dir(&app)
-            .env("PATH", "/usr/bin:/bin")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", hard_eng::git::shown(&other.join("bin"))),
+            )
+            .env("HOME", &other)
             .env("XDG_DATA_HOME", &repo.xdg)
             .output()
     };
     let out = run()?;
     assert!(out.status.success(), "{}", say(&out));
+    assert_eq!(fs::read_to_string(other.join("starts"))?, "pin\n");
     write(&sdk, "version", "3.14.2")?;
     let out = run()?;
     assert!(
@@ -2669,6 +2682,7 @@ fn a_project_dart_pin_precedes_path_and_must_match() -> Fine {
         "{}",
         say(&out)
     );
+    assert_eq!(fs::read_to_string(other.join("starts"))?, "pin\n");
     Ok(())
 }
 
