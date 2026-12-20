@@ -664,13 +664,19 @@ def workflow_kinds(
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
     kinds += e2e_project_kinds(root, texts)
-    if deploys := {
-        name: text
+    ci = {
+        name: text.lower()
         for name, text in texts.items()
-        if (is_workflow(name) or name == ".gitlab-ci.yml")
-        and "production" in text.lower()
-    }:
+        if is_workflow(name) or name == ".gitlab-ci.yml"
+    }
+    if any("production" in text for text in ci.values()):
         from release_deploys import RELEASE_HEADER, release_hits
+
+        deploys = {
+            name: texts[name]
+            for name, text in ci.items()
+            if "production" in text or "staging" in text or "preview" in text
+        }
 
         gates = texts.get("hard-eng.gates.json", "")
         kinds.append((RELEASE_HEADER, release_hits(root, deploys, gates)))

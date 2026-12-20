@@ -1,11 +1,15 @@
-"""Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline; read by indent, as the CI gate job has no YAML library."""
+"""Only a push to the release branch starts a production deploy job, and no request into the release branch starts a staging deploy job, in a GitHub workflow or a GitLab pipeline; read by indent, as the CI gate job has no YAML library."""
 
+from collections.abc import Callable
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 RELEASE_HEADER = (
-    "CI production deploy: only the release merge deploys to production. Gate each job on "
+    "CI production deploy: only the release merge deploys to production, and a request into "
+    "the release branch starts no staging deploy. Gate each production job on "
     "the release branch, or move it to a workflow that only a push to that branch starts; "
-    "work merges to `develop` (.agents/skills/he/references/integrations.md, Release flow)"
+    "work merges to `develop`; each staging line names its fix "
+    "(.agents/skills/he/references/integrations.md, Release flow)"
 )
 GITLAB_KEYS = {
     "stages",
@@ -38,6 +42,21 @@ ITEMS = "-"
 NODES = "-:"
 VALUE = ""
 BLOCK_MARKS = {"|", "|-", "|+", ">", ">-", ">+"}
+STAGING = {"staging", "preview"}
+PULL_EVENTS = ("pull_request", "pull_request_target")
+BASE_SIDES = {"github.base_ref", "github.event.pull_request.base.ref"}
+REF_SIDES = {"github.ref", "github.ref_name"}
+SOURCE = "$CI_PIPELINE_SOURCE"
+TARGET = "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+UNREAD_WAY = ", and the reader cannot read its trigger or condition as one that stops such a request"
+GITLAB_FIRST = (
+    "Put these lines first under its `rules:`: "
+    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{0}"` and `  when: never`'
+)
+GITLAB_NEW = (
+    "Give it these `rules:` lines in place of any `only` or `except`: "
+    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{0}"`, `  when: never` and `- when: on_success`'
+)
 
 Node = dict[str, object]
 
@@ -209,20 +228,26 @@ def keys(node: Node | None) -> list[str]:
     return [k for k in node or {} if k not in (VALUE, ITEMS, NODES)]
 
 
-def production(node: Node | None) -> bool:
+def environment_words(node: Node | None) -> list[str]:
+    """The words of an environment's name; none for an environment action that deploys nothing."""
     if unquoted(inline(child(node, "action"))) in NOT_DEPLOYS:
-        return False
+        return []
     target = inline(node)
     if target.startswith("{"):
         action = target.partition("action:")[2].split(",")[0].strip(" }'\"")
         if action in NOT_DEPLOYS:
-            return False
+            return []
         target = target.partition("name:")[2].split(",")[0].rstrip("}")
     target = target or inline(child(node, "name"))
-    return (
-        "production"
-        in "".join(c if c.isalpha() else " " for c in target.lower()).split()
-    )
+    return "".join(c if c.isalpha() else " " for c in target.lower()).split()
+
+
+def production(node: Node | None) -> bool:
+    return "production" in environment_words(node)
+
+
+def staging(node: Node | None) -> bool:
+    return bool(STAGING.intersection(environment_words(node)))
 
 
 def judged(condition: str, release: str) -> list[str] | None:
@@ -496,6 +521,227 @@ def gitlab_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
     return hits, first
 
 
+def top_level(text: str, joint: str) -> list[str]:
+    """The parts of a condition between the `joint`s that stand outside brackets and quotes."""
+    parts: list[str] = []
+    depth, quote, start, at = 0, "", 0, 0
+    while at < len(text):
+        c = text[at]
+        if quote or c in "'\"":
+            quote = "" if c == quote else quote or c
+        elif c in "([" or c in ")]":
+            depth += 1 if c in "([" else -1
+        elif depth == 0 and text.startswith(joint, at):
+            parts.append(text[start:at].strip())
+            start = at = at + len(joint)
+            continue
+        at += 1
+    return [*parts, text[start:].strip()]
+
+
+def bare(condition: str) -> str:
+    """A condition without its `${{ }}` and without the quotes around the whole of it."""
+    text = condition.replace("${{", " ").replace("}}", " ").strip()
+    return text[1:-1] if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"" else text
+
+
+def stops(condition: str, stop: Callable[[str], bool]) -> bool:
+    """Whether every `||` arm of the condition has an `&&` arm that `stop` reads as false for the request; a bracketed arm is read inside."""
+    text = bare(condition)
+    return bool(text) and all(
+        any(
+            stops(arm[1:-1], stop)
+            if arm.startswith("(") and arm.endswith(")")
+            else stop(arm)
+            for arm in top_level(either, "&&")
+        )
+        for either in top_level(text, "||")
+    )
+
+
+def sides(arm: str, release: str) -> list[tuple[str, str, str | None]]:
+    """The operator, each side and the branch or word that the other side names: a quoted word, or the release branch for a default-branch name."""
+    op = "!=" if "!=" in arm else "==" if "==" in arm else ""
+    left, _, right = (part.strip() for part in arm.partition(op)) if op else ("", "", "")
+    return [
+        (
+            op,
+            side,
+            release
+            if other in RELEASE_SIDES
+            else unquoted(other)
+            if other[:1] in ("'", '"')
+            else None,
+        )
+        for side, other in ((left, right), (right, left))
+        if op
+    ]
+
+
+def github_stop(arm: str, event: str, release: str, default: str) -> bool:
+    """Whether a condition arm is false for a pull request into the release branch: a target branch test, an event test, or a `github.ref` test on a branch that such a request never has."""
+    if arm.startswith("!"):
+        return False
+    if excludes_event(arm.replace('"', "'"), event):
+        return True
+    for op, side, name in sides(arm, release):
+        if name is not None and op == "!=" and side in BASE_SIDES:
+            return name == release
+        if name is not None and op == "==" and side in REF_SIDES:
+            held = {release, default} if event == "pull_request_target" else {release}
+            return name.removeprefix("refs/heads/") not in held
+    return False
+
+
+def gitlab_arm(arm: str, release: str) -> bool | None:
+    """Whether a rule arm holds for a merge request into the release branch, where GitLab sets no `$CI_COMMIT_BRANCH`; None when the reader cannot tell."""
+    for op, side, name in sides(arm, release):
+        if side == "$CI_COMMIT_BRANCH" and op == "==":
+            return False
+        if name is not None and side in (SOURCE, TARGET):
+            wanted = "merge_request_event" if side == SOURCE else release
+            return (op == "==") == (name == wanted)
+    return None
+
+
+def mr_rules(rules: Node | None, release: str) -> bool | None:
+    """How a `rules` list meets a merge request into the release branch, read in order as GitLab does: False when no rule can match it or a `when: never` rule that surely matches comes first, True when a rule that surely matches runs it, None when a rule may."""
+    for rule in mappings(rules):
+        condition = inline(child(rule, "if"))
+        if stops(condition, lambda arm: gitlab_arm(arm, release) is False):
+            continue
+        text = bare(condition)
+        sure = not text or (
+            len(top_level(text, "||")) == 1
+            and all(gitlab_arm(arm, release) for arm in top_level(text, "&&"))
+        )
+        if unquoted(inline(child(rule, "when"))) != "never":
+            return True if sure else None
+        if sure and child(rule, "changes") is None and child(rule, "exists") is None:
+            return False
+    return False
+
+
+def staged(needs: dict[str, list[str]], deploys: list[str]) -> dict[str, str]:
+    """Each staging deploy job, and each job that needs one directly or through other jobs, with the deploy job it runs after."""
+    found = {job: job for job in deploys}
+    grew = True
+    while grew:
+        grew = False
+        for job, wanted in needs.items():
+            reached = next((found[n] for n in wanted if n in found), "")
+            if reached and job not in found:
+                found[job] = reached
+                grew = True
+    return found
+
+
+def staging_finding(
+    name: str, job: str, deploy: str, way: str, unread: bool, fix: str
+) -> str:
+    what = (
+        "deploys to staging"
+        if job == deploy
+        else f"runs after the staging deploy job `{deploy}`"
+    )
+    return f"{name}: job `{job}` {what} on {way}{UNREAD_WAY if unread else ''}; {fix}"
+
+
+def admitted(triggers: Node | None, event: str, release: str) -> bool | None:
+    """Whether the event's branch filters let a request into the release branch start the workflow; None for a pattern the reader cannot follow."""
+    node = child(triggers, event)
+    for key, listing in (("branches", True), ("branches-ignore", False)):
+        if (found := child(node, key)) is not None:
+            patterns = listed(found)
+            if any(p.startswith("!") or "+" in p for p in patterns):
+                return None
+            return any(fnmatchcase(release, p) for p in patterns) == listing
+    return True
+
+
+def github_staging(
+    name: str, doc: Node, release: str, default: str, done: str
+) -> list[str]:
+    """The staging deploy jobs, and the jobs that need them, that a pull request into the release branch starts in one workflow."""
+    triggers = child(doc, "on")
+    named = listed(triggers) or keys(triggers)
+    events = {e: admitted(triggers, e, release) for e in PULL_EVENTS if e in named}
+    jobs = child(doc, "jobs")
+    needs = {j: listed(child(child(jobs, j), "needs")) for j in keys(jobs)}
+    deploys = [j for j in keys(jobs) if staging(child(child(jobs, j), "environment"))]
+
+    def stopped(job: str, event: str, seen: frozenset[str]) -> bool:
+        own = inline(child(child(jobs, job), "if"))
+        if stops(own, lambda arm: github_stop(arm, event, release, default)):
+            return True
+        return not runs_after_a_skip(own) and any(
+            n not in seen and stopped(n, event, seen | {job}) for n in needs[job]
+            if n in needs
+        )
+
+    hits: list[str] = []
+    for job, deploy in staged(needs, deploys).items():
+        own = inline(child(child(jobs, job), "if"))
+        if not any(
+            way is not False and not stopped(job, e, frozenset())
+            for e, way in events.items()
+        ):
+            continue
+        text = bare(own)
+        line = (
+            f"if: ${{{{ ({text}) && github.base_ref != '{release}' }}}}"
+            if text
+            else f"if: github.base_ref != '{release}'"
+        )
+        way = f"a pull request into `{release}`"
+        fix = f"{done}Set the job's condition to `{line}`"
+        unread = bool(own) or None in events.values()
+        hits.append(staging_finding(name, job, deploy, way, unread, fix))
+    return hits
+
+
+def gitlab_staging(name: str, doc: Node, release: str, done: str) -> list[str]:
+    """The staging deploy jobs, and the jobs that need them, that a merge request into the release branch starts in the pipeline; a job with no `rules` and no `only` runs in a merge request pipeline only when the `workflow` rules make one."""
+    workflow = child(child(doc, "workflow"), "rules")
+    made = False if workflow is None else mr_rules(workflow, release)
+    if workflow is not None and made is False:
+        return []
+    jobs = {
+        j: inherited(doc, child(doc, j))
+        for j in keys(doc)
+        if j not in GITLAB_KEYS and not j.startswith(".")
+    }
+    needs = {
+        j: [
+            unquoted(split_key(n)[1]) if split_key(n)[0] == "job" else n
+            for n in listed(child(job, "needs"))
+        ]
+        for j, (job, _) in jobs.items()
+    }
+    deploys = [j for j, (job, _) in jobs.items() if staging(child(job, "environment"))]
+    hits: list[str] = []
+    for job_id, deploy in staged(needs, deploys).items():
+        job, complete = jobs[job_id]
+        if child(job, "only") is not None:
+            met: bool | None = "merge_requests" in refs_of(
+                child(job, "only")
+            ) and "merge_requests" not in refs_of(child(job, "except"))
+        elif child(job, "rules") is not None:
+            met = mr_rules(child(job, "rules"), release)
+        else:
+            met = made if complete else None
+        if met is False:
+            continue
+        own = child(doc, job_id)
+        form = GITLAB_FIRST if child(own, "rules") is not None else GITLAB_NEW
+        way = f"a merge request into `{release}`"
+        unread = met is None or made is None
+        hits.append(
+            staging_finding(name, job_id, deploy, way, unread, done + form.format(release))
+        )
+    return hits
+
+
 def shipping_base(gates: str) -> str:
     """The `shipping.base` that the gates file text names; empty when it names none, as the policy check reports a bad file."""
     import json
@@ -559,16 +805,26 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     default = release_branch(root)
     release = "main" if default in ("", "develop") else default
     hits: list[str] = []
+    staged_hits: list[str] = []
     first = ""
+    base = shipping_base(gates)
+    done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
     for name, text in sorted(ci.items()):
         read = gitlab_hits if name == ".gitlab-ci.yml" else github_hits
         if default == "develop":
             text = text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
                 "github.event.repository.default_branch", "'develop'"
             )
-        found, job = read(name, outline(text), release)
+        doc = outline(text)
+        found, job = read(name, doc, release)
         hits += found
         first = first or (f"{name}: job `{job}`" if job else "")
-    if first and shipping_base(gates) == release:
+        if base and base != release:
+            staged_hits += (
+                gitlab_staging(name, doc, release, done)
+                if name == ".gitlab-ci.yml"
+                else github_staging(name, doc, release, default, done)
+            )
+    if first and base == release:
         hits.append(move_steps(first, release, owed_cut(root, release)))
-    return hits
+    return hits + staged_hits
