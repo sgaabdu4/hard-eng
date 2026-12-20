@@ -257,33 +257,20 @@ def refuse_untracked_overlap(
 
 
 def landed_bytes(root: Path, landed: str, names: list[str]) -> set[str]:
-    """The names whose plain file holds the same bytes as the file that `landed` puts there, read in one git call."""
+    """The names whose plain file holds the same bytes as the file that `landed` puts there."""
+    from plan_texts import batch_git_blobs
+
     files = [
         name
         for name in names
         if (root / name).is_file() and not (root / name).is_symlink()
     ]
-    if not files:
-        return set()
-    batch = "".join(f"{landed}:{name}\n" for name in files).encode()
-    listed = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=root,
-        input=batch,
-        capture_output=True,
-        check=True,
-    ).stdout
-    same = set()
-    for name in files:
-        header, _, listed = listed.partition(b"\n")
-        kind = header.split()
-        if len(kind) != 3:
-            continue
-        size = int(kind[2])
-        if kind[1] == b"blob" and listed[:size] == (root / name).read_bytes():
-            same.add(name)
-        listed = listed[size + 1 :]
-    return same
+    blobs = batch_git_blobs(root, [f"{landed}:{name}" for name in files])
+    return {
+        name
+        for name in files
+        if blobs.get(f"{landed}:{name}") == (root / name).read_bytes()
+    }
 
 
 SETUP_WRITABLE_NAMES = frozenset(
