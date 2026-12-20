@@ -274,3 +274,16 @@ def test_the_printed_step_ends_a_setup_refusal_over_other_bytes(
     assert rerun.returncode == 0, rerun.stderr
     assert f"ready on {update_runner.UPDATE_BRANCH}" in rerun.stdout
     assert (target / ".mcp.json.mine").read_text() == PRIVATE_MCP
+
+
+def test_a_setup_rerun_names_an_untracked_file_where_the_update_puts_a_link(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = setup_rerun(release, monkeypatch)
+    notes = target / ".claude/skills/appwrite-backend/My Notes.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("mine\n")
+    named = r"does not track: .*appwrite-backend/My Notes\.md.*; move or rename them, then rerun setup to retry"
+    with pytest.raises(ValueError, match=named):
+        update_runner.locked_update(target, repair=True)
+    assert notes.read_text() == "mine\n"
