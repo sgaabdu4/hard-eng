@@ -2447,6 +2447,32 @@ fn a_probe_setting_that_cannot_be_named_keeps_coverage_out_of_the_store() -> Fin
 }
 
 #[test]
+fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
+    let repo = ready("booking-units")?;
+    let first = "packages/app-one/src/invoice.ts";
+    let old = fs::read(repo.root.join(first))?;
+    repo.append(first, "\nexport const changed = 1;\n")?;
+    passed(&repo)?;
+    fs::write(repo.root.join(first), old)?;
+    repo.append(
+        "packages/app-two/src/words.ts",
+        "\nexport const changed = 2;\n",
+    )?;
+    let result = repo.run("verify")?;
+    assert!(result.status.success(), "{}", say(&result));
+    let output = text(&result.stderr);
+    let line = output
+        .lines()
+        .find(|s| s.contains("starts, js-test "))
+        .ok_or("no booking")?;
+    assert!(
+        line.contains("1 worker(s)") && line.contains("per worker 0"),
+        "{line}"
+    );
+    Ok(())
+}
+
+#[test]
 fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine {
     let repo = ready("booking-store")?;
     change(&repo)?;

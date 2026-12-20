@@ -184,11 +184,20 @@ pub fn run_as(
             None if name != jobs::TYPES && context.lintable.is_empty() => {
                 skipped(&context, name, "no changed JavaScript or TypeScript file")?
             }
-            None => booking::run(&context.root, name, |lease| match name {
-                jobs::FORMAT => format_job(&context, lease),
-                jobs::LINT => lint_job(&context, lease),
-                _ => types_job(&context, &mut compiled, lease),
-            })?,
+            None => booking::run(
+                &context.root,
+                name,
+                if name == jobs::TYPES {
+                    context.pick.packages()
+                } else {
+                    context.lintable.iter().map(String::as_str).collect()
+                },
+                |lease| match name {
+                    jobs::FORMAT => format_job(&context, lease),
+                    jobs::LINT => lint_job(&context, lease),
+                    _ => types_job(&context, &mut compiled, lease),
+                },
+            )?,
         };
         if hasher.hash()? != context.tree {
             lines.push(format!(

@@ -177,7 +177,7 @@ pub(crate) fn run(
         Outcome::Pass
     } else {
         let cache = work::TempFolder::create("analyzer-cache")?;
-        let output = booking::run(&root, jobs::ANALYZE, |lease| {
+        let output = booking::run(&root, jobs::ANALYZE, ["."], |lease| {
             lease
                 .output(
                     work::tool_command(&sdk.join("bin/dart"), &root)

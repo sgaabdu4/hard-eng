@@ -161,13 +161,13 @@ pub fn run_as(
     let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
-    let ran = if plans.is_empty() {
-        None
+    let (ran, tested) = if plans.is_empty() {
+        (None, test_job(&loaded, &dir, &scope, None, reuse.key())?)
     } else {
-        Some(reuse.obtain(options, &loaded, &dir, &plans)?)
+        let (ran, tested) = reuse.obtain(&naming, &dir, &scope)?;
+        (Some(ran), tested)
     };
 
-    let tested = test_job(&loaded, &dir, &scope, ran.as_ref(), reuse.key())?;
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -421,23 +421,35 @@ impl Reuse {
 
     fn obtain(
         &mut self,
-        options: &Options,
-        loaded: &work::Loaded,
+        naming: &Naming<'_>,
         dir: &Path,
-        plans: &[Plan],
-    ) -> Result<Ran, CheckError> {
+        scope: &Scope,
+    ) -> Result<(Ran, Job), CheckError> {
+        let loaded = naming.loaded;
+        let plans = naming.plans;
         if let (Some(store), Some(Ok(named))) = (&self.store, &self.named) {
             match store.lookup(&named.key) {
                 Lookup::Hit(outputs) if outputs.len() == plans.len() => {
                     self.hit = true;
-                    return restore(plans, outputs, dir, &named.key);
+                    let ran = restore(plans, outputs, dir, &named.key)?;
+                    let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
+                    return Ok((ran, tested));
                 }
                 Lookup::Damaged(why) => self.damaged = Some(why),
                 _ => {}
             }
         }
-        booking::run(&loaded.root, jobs::TEST, |lease| {
-            run_tests(options, loaded, dir, plans, lease)
+        booking::run(&loaded.root, jobs::TEST, naming.owners, |lease| {
+            let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
+            let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
+            if tested.outcome != Outcome::Pass
+                || plans
+                    .iter()
+                    .any(|plan| plan.paths.iter().any(|p| !p.ends_with('/')))
+            {
+                lease.partial();
+            }
+            Ok((ran, tested))
         })
     }
 

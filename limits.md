@@ -1,5 +1,7 @@
 # Result store limits
 
+- A new test can use more memory than any previous run. Its tree can pass its reservation before the next sample. The sampler waits 2 ms between reads. Scheduling, reading process data and writing the table can delay a correction, and a short peak between reads can go unseen.
+
 - The analyzer trial covers a standalone Dart app and the SDK bundled with Flutter. A mixed app with `package.json` follows the TypeScript rules. A linked package root, options above the repository, an options include or an analyzer plugin disables reuse. Arbitrary source reads outside the repository, SDK and configured package roots are outside this trial. CI must provide the SDK and resolved packages. The repository workflow currently exercises the TypeScript fixture.
 
 - Digest reuse assumes the filesystem updates change time on writes, with clock resolution of one second or finer. A zero change time forces a full read. A filesystem reporting a fixed positive change time or a coarser clock could hide a same-size edit with restored modification time. The tests cover the one-second boundary, a missing change time and edits that restore modification time on Linux.

@@ -138,6 +138,62 @@ fn damaged_table_and_reused_pid_keep_only_the_live_reservations() -> Test {
 }
 
 #[test]
+fn part_runs_can_only_raise_an_existing_record() -> Test {
+    let s = schedule(temp());
+    let mut part = s.acquire("one", jobs::TEST)?;
+    part.partial();
+    let cost = Cost {
+        shared: 0,
+        worker: 200_000,
+    };
+    part.finish(cost)?;
+    let full = s.acquire("one", jobs::TEST)?;
+    assert_eq!(full.workers, 1);
+    s.update(|table| {
+        assert!(table.costs.is_empty());
+        Ok(())
+    })?;
+    full.finish(Cost {
+        shared: 1,
+        worker: 50_000,
+    })?;
+    let mut part = s.acquire("one", jobs::TEST)?;
+    part.partial();
+    part.finish(cost)?;
+    let last = s.acquire("one", jobs::TEST)?;
+    s.update(|table| {
+        let lease = &table.leases[&last.id];
+        assert_eq!(lease.cost.worker, cost.worker);
+        assert_eq!(lease.cost.shared, 1);
+        assert_eq!(table.costs[&last.key].measured_at, 4);
+        Ok(())
+    })?;
+    last.finish(Cost::default())?;
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[test]
+fn a_live_overrun_changes_the_next_decision_before_the_job_finishes() -> Test {
+    let s = schedule(temp());
+    let b = s.acquire("one", jobs::TEST)?;
+    let mut held = 524_288;
+    Booking::correct(&s, &b.id, 7_000_000, &mut held)?;
+    let facts = (s.facts)()?;
+    s.update(|table| {
+        let (used, _) = table.occupied(&s.dir)?;
+        assert_eq!(used, 9_012_144);
+        assert_eq!(decide(facts, Cost::default(), used), Decision::Wait);
+        Ok(())
+    })?;
+    b.finish(Cost::default())?;
+    let second = s.acquire("two", jobs::TEST)?;
+    second.finish(Cost::default())?;
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[test]
 fn first_run_measures_a_child_and_smaller_runs_keep_the_highest_peak() -> Test {
     let s = schedule(temp());
     let first = s.acquire("one", jobs::TEST)?;
@@ -198,9 +254,12 @@ fn two_processes_contend_and_an_orphan_keeps_the_winning_lease() -> Test {
     s.update(|table| {
         table.costs.insert(
             format!("one/{}", jobs::TEST),
-            Cost {
-                shared: 0,
-                worker: 6 * 1024 * 1024,
+            Record {
+                cost: Cost {
+                    shared: 0,
+                    worker: 6 * 1024 * 1024,
+                },
+                measured_at: 1,
             },
         );
         Ok(())

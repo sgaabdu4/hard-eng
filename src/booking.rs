@@ -31,11 +31,22 @@ impl Cost {
         self.shared.saturating_add(n.saturating_mul(self.worker))
     }
     fn reserve(self, n: u64) -> u64 {
-        let peak = self.peak(n);
-        peak.saturating_add(peak / 4)
-            .saturating_add(256 * 1024)
-            .max(512 * 1024)
+        reservation(self.peak(n))
     }
+}
+
+fn reservation(peak: u64) -> u64 {
+    peak.saturating_add(peak / 4)
+        .saturating_add(256 * 1024)
+        .max(512 * 1024)
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Record {
+    #[serde(flatten)]
+    cost: Cost,
+    #[serde(default)]
+    measured_at: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -79,7 +90,7 @@ struct Lease {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Table {
-    costs: BTreeMap<String, Cost>,
+    costs: BTreeMap<String, Record>,
     leases: BTreeMap<String, Lease>,
 }
 
@@ -98,7 +109,11 @@ impl Table {
                 } else {
                     0
                 };
-                let held = lease.booked.max(live);
+                let held = if live > lease.booked {
+                    reservation(live)
+                } else {
+                    lease.booked
+                };
                 used = used.saturating_add(held);
                 holders.push(format!(
                     "{} PID {} ({} KiB)",
@@ -167,7 +182,7 @@ impl Scheduler {
                     let mut facts = (self.facts)()?;
                     let (used, holders) = table.occupied(&self.dir)?;
                     let history = table.costs.get(&key);
-                    let cost = history.copied().unwrap_or_default();
+                    let cost = history.map(|record| record.cost).unwrap_or_default();
                     if history.is_none() || matches!(job, jobs::COVERED | jobs::ANALYZE) {
                         facts.cpus = 1;
                     }
@@ -217,15 +232,17 @@ impl Scheduler {
                             finished: false,
                         },
                     );
-                    Ok(Some(workers))
+                    Ok(Some((workers, booked)))
                 })
                 .map_err(io)?;
-            if let Some(workers) = grant {
+            if let Some((workers, booked)) = grant {
                 return Ok(Booking {
                     scheduler: self,
                     id,
                     key,
                     workers,
+                    booked,
+                    whole: true,
                 });
             }
             waiting = true;
@@ -239,6 +256,8 @@ pub struct Booking<'a> {
     id: String,
     key: String,
     pub workers: u64,
+    booked: u64,
+    whole: bool,
 }
 
 fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
@@ -259,6 +278,30 @@ fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
 }
 
 impl Booking<'_> {
+    pub fn partial(&mut self) {
+        self.whole = false;
+    }
+
+    fn correct(scheduler: &Scheduler, id: &str, live: u64, held: &mut u64) -> sys::Result<()> {
+        if live <= *held {
+            return Ok(());
+        }
+        let raised = reservation(live);
+        scheduler.update(|table| {
+            let lease = table
+                .leases
+                .get_mut(id)
+                .ok_or_else(|| sys::Error::other("lost memory booking"))?;
+            lease.booked = lease.booked.max(raised);
+            eprintln!(
+                "memory booking: overrun, {} used {live} KiB, raised {} to {} KiB",
+                lease.job, *held, lease.booked
+            );
+            *held = lease.booked;
+            Ok(())
+        })
+    }
+
     pub fn output(&self, cmd: &mut Command) -> sys::Result<Output> {
         let child = self.scheduler.update(|table| {
             let lease = table
@@ -287,9 +330,14 @@ impl Booking<'_> {
 
     fn finish(&self, peak: Cost) -> sys::Result<()> {
         self.scheduler.update(|state| {
-            let history = state.costs.entry(self.key.clone()).or_default();
-            history.shared = history.shared.max(peak.shared);
-            history.worker = history.worker.max(peak.worker);
+            if self.whole || state.costs.contains_key(&self.key) {
+                let history = state.costs.entry(self.key.clone()).or_default();
+                history.cost.shared = history.cost.shared.max(peak.shared);
+                if history.measured_at == 0 || peak.worker > history.cost.worker {
+                    history.cost.worker = peak.worker;
+                    history.measured_at = self.workers;
+                }
+            }
             if let Some(lease) = state.leases.get_mut(&self.id) {
                 if linux::group_alive(&lease.groups)? || inherited(&self.scheduler.dir, &self.id)? {
                     lease.finished = true;
@@ -302,31 +350,42 @@ impl Booking<'_> {
     }
 
     fn measure<T>(
-        &self,
-        run: impl FnOnce(&Self) -> Result<T, CheckError>,
+        mut self,
+        run: impl FnOnce(&mut Self) -> Result<T, CheckError>,
     ) -> Result<T, CheckError> {
         let (done, stop) = std::sync::mpsc::channel::<()>();
         let workers = self.workers;
-        let monitor = std::thread::spawn(move || {
-            let mut peak = Cost::default();
-            loop {
-                let (shared, tools) = linux::sample();
-                peak.shared = peak.shared.max(shared);
-                peak.worker = peak.worker.max(tools.div_ceil(workers));
-                if !matches!(
-                    stop.recv_timeout(Duration::from_millis(2)),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    return peak;
+        let scheduler = self.scheduler;
+        let id = self.id.clone();
+        let booked = self.booked;
+        let (result, measurement) = std::thread::scope(|scope| {
+            let monitor = scope.spawn(move || -> sys::Result<Cost> {
+                let mut held = booked;
+                let mut peak = Cost::default();
+                loop {
+                    let (shared, tools) = linux::sample();
+                    Self::correct(scheduler, &id, shared.saturating_add(tools), &mut held)?;
+                    peak.shared = peak.shared.max(shared);
+                    peak.worker = peak.worker.max(tools.div_ceil(workers));
+                    if !matches!(
+                        stop.recv_timeout(Duration::from_millis(2)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        return Ok(peak);
+                    }
                 }
-            }
+            });
+            let result = run(&mut self);
+            drop(done);
+            (result, monitor.join())
         });
-        let result = run(self);
-        drop(done);
-        let peak = monitor
-            .join()
-            .map_err(|_| CheckError("memory measurement failed".into()))?;
-        self.finish(peak).map_err(io)?;
+        let measured = measurement
+            .map_err(|_| sys::Error::other("memory measurement failed"))
+            .and_then(|p| p);
+        self.whole &= result.is_ok() && measured.is_ok();
+        self.finish(measured.as_ref().copied().unwrap_or_default())
+            .map_err(io)?;
+        measured.map_err(io)?;
         result
     }
 }
@@ -334,7 +393,8 @@ impl Booking<'_> {
 pub fn run<T>(
     root: &Path,
     job: &str,
-    start: impl FnOnce(&Booking<'_>) -> Result<T, CheckError>,
+    units: impl IntoIterator<Item = impl AsRef<str>>,
+    start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
     let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     let scheduler = Scheduler {
@@ -342,5 +402,14 @@ pub fn run<T>(
         facts: linux::machine,
     };
     let project = tools::sha256_hex(crate::git::common_dir(root)?.as_os_str().as_encoded_bytes());
+    let prefix = root
+        .strip_prefix(crate::git::repository(root)?)
+        .map_err(|_| CheckError("project is outside the repository".into()))?;
+    let mut identity = prefix.as_os_str().as_encoded_bytes().to_vec();
+    for unit in units {
+        identity.push(0);
+        identity.extend_from_slice(unit.as_ref().as_bytes());
+    }
+    let project = format!("{project}/{}", tools::sha256_hex(&identity));
     scheduler.acquire(&project, job)?.measure(start)
 }

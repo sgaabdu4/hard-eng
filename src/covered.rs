@@ -203,9 +203,12 @@ pub fn job(
     dir: &Path,
     source: &Source,
 ) -> Result<Job, CheckError> {
-    booking::run(&loaded.root, jobs::COVERED, |lease| {
-        judge(loaded, bun, dir, source, lease)
-    })
+    booking::run(
+        &loaded.root,
+        jobs::COVERED,
+        loaded.pick.packages(),
+        |lease| judge(loaded, bun, dir, source, lease),
+    )
 }
 
 fn judge(

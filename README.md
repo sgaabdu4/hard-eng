@@ -76,7 +76,11 @@ The four outcomes are **starts with N workers**, **waits**, **runs alone** and *
 
 The hard limit is the smaller of RAM and the container ceiling. Jobs share 70% of it. Each reservation includes a quarter of the estimated peak plus 256 MiB of headroom, with a minimum reservation of 512 MiB. A first run uses one worker. Later runs get the largest count that fits, up to the available CPU count. A one-worker reservation above the budget runs alone if the peak fits the hard limit. A peak above the hard limit is refused. No decision reads the load.
 
-Runtime samples keep the largest controller RSS and the largest per-worker estimate from the tool tree, rounded up. On a single-worker run this charges the entire tool to one worker, a conservative estimate when threads share memory. Jobs leave their high readings in the table. Leases identify the owner by PID and kernel start time. A dead owner's tool groups must finish before the space is released. A separate file lock protects updates, and an atomic replacement and a backup protect against interrupted writes.
+The project prefix and ordered set of packages identify a unit within the project. Lint and format use the ordered file paths instead. Each job kind keeps separate costs for each unit. A test start names a whole package directory. A filtered or incomplete test run can raise a cost but cannot establish one. Without a complete run the next reservation still starts at one worker.
+
+The first run charges the whole tool tree to one worker. For N workers the estimate allows N copies of that peak and one controller. Later observations can only increase the controller peak and the cost per worker. The table keeps the worker count behind that cost, rounding each tool peak up when dividing by its worker count. A live tree above its reservation gets a larger reservation with headroom. The job reports the overrun and continues. Other jobs wait while the budget is exhausted.
+
+Leases identify the owner by PID and kernel start time. A dead owner's tool groups must finish before the space is released. A separate file lock protects updates, and an atomic replacement and a backup protect against interrupted writes.
 
 ## Reading reports
 
