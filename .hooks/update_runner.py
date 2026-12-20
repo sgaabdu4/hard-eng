@@ -22,10 +22,6 @@ if TYPE_CHECKING:
 RESULT_FILE = ".hard-eng/update-result.txt"
 LOG_FILE = ".hard-eng/update.log"
 TIDY_LOG = "hard-eng-tidy.log"
-TIDY_PROGRAM = (
-    "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
-    "from stale_updates import tidy; tidy(Path.cwd(), forced=True)"
-)
 FAILURE_FILE = ".hard-eng/update-failure.json"
 LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
@@ -981,20 +977,6 @@ def start_update(root: Path) -> str:
         f"{status} ({LOG_FILE}); installed gates apply; next start reports it; no setup meanwhile. "
         f"Last: {last_result(root)}"
     )
-
-
-def start_tidy(root: Path) -> None:
-    """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
-    log = lock_file(root).with_name(TIDY_LOG)
-    with log.open("a") as output:
-        subprocess.Popen(
-            [sys.executable, "-I", "-c", TIDY_PROGRAM, str(Path(__file__).parent)],
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
 
 
 def update_main(root: Path, args: "Namespace") -> int:

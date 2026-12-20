@@ -61,7 +61,7 @@ def ship_merge_with(
     monkeypatch.setattr(ship_actions, "freshness_notice", no_notice)
     monkeypatch.setattr(ship_actions, "pass_review", no_notice)
     monkeypatch.setattr(ship_actions, "merge", merge)
-    monkeypatch.setattr(update_runner, "start_tidy", started.append)
+    monkeypatch.setattr(ship_actions, "start_tidy", started.append)
     return started
 
 
@@ -110,7 +110,7 @@ def test_the_background_start_runs_the_tidy_program_detached(
     primary: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = record_tidy_starts(monkeypatch, primary)
-    update_runner.start_tidy(primary)
+    ship_actions.start_tidy(primary)
     command, options = calls[0]
     assert command[:3] == [sys.executable, "-I", "-c"]
     assert command[-1] == str(Path(update_runner.__file__).parent)
@@ -125,7 +125,7 @@ def test_the_background_start_leaves_the_checkout_clean(
     bare = project(tmp_path)
     with monkeypatch.context() as patched:
         record_tidy_starts(patched, bare)
-        update_runner.start_tidy(bare)
+        ship_actions.start_tidy(bare)
     status = subprocess.run(
         ["git", "status", "--porcelain", "-uall"],
         cwd=bare,
@@ -145,7 +145,7 @@ def test_the_started_tidy_removes_a_merged_worktree_whatever_modules_the_folder_
     work = merged_idle(root, "done")
     with monkeypatch.context() as patched:
         calls = record_tidy_starts(patched, root)
-        update_runner.start_tidy(root)
+        ship_actions.start_tidy(root)
     done = subprocess.run(
         calls[0][0], cwd=root, capture_output=True, text=True, timeout=300, check=False
     )
