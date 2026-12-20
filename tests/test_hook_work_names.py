@@ -185,6 +185,27 @@ def test_groups_temporary_bytecode_settings_and_directory_probes(
     }
 
 
+def test_temporary_gate_and_semgrep_files_keep_tracked_names_literal() -> None:
+    cache = "/.git/hard-eng/gate-cache/hard-eng-gate-times.json."
+    settings = "/.semgrep/settings"
+    records: hook_work.OpenCounts = Counter(
+        {
+            ("clone ", cache + "123.tmp"): 3,
+            ("clone ", cache + "456.tmp"): 3,
+            ("~", settings + "abcdefgh.yml"): 1,
+            ("~", settings + "ijklmnop.yml"): 1,
+            ("clone ", settings + "abcdefgh.yml"): 1,
+            ("clone ", "/hard-eng-gate-times.json.123.tmp"): 1,
+        }
+    )
+    assert hook_work.open_groups(records) == {
+        ("clone ", cache + "<pid>.tmp"): 6,
+        ("~", settings + "<id>.yml"): 2,
+        ("clone ", settings + "abcdefgh.yml"): 1,
+        ("clone ", "/hard-eng-gate-times.json.123.tmp"): 1,
+    }
+
+
 def test_file_open_records_add_up_with_child_pipes_and_exec(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

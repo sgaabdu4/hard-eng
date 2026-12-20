@@ -46,13 +46,13 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 - [x] Logic: File-open paths remain visible when imports disagree, a pre-push fails or counted or timed runs end differently. → `tests/test_hook_work_outcomes.py::test_two_copies_of_the_base_that_disagree_give_no_verdict`, `tests/test_hook_work_outcomes.py::test_refused_pre_push_still_names_control_opens` and `tests/test_hook_work_outcomes.py::test_unlike_endings_still_name_head_opens`.
 - [x] Logic: When the base copies disagree, the report also names extra head opens above both copies. → `tests/test_hook_work_outcomes.py::test_head_and_control_opens_both_print_when_base_copies_disagree`.
 - [x] Logic: Random suffixes on temporary report folders do not create differences. A tracked folder without a random suffix keeps its name. → `tests/test_hook_work_names.py::test_generated_report_folders_leave_only_the_extra_tracked_open`.
-- [ ] Regression: The three files in each temporary Dart parser folder compare equal across sides. Only the extra head open appears. → `tests/test_hook_work_names.py::test_temporary_dart_parser_files_leave_only_the_extra_open` on `hook_work.py`.
-- [ ] Regression: The tracked workflow and coverage plans keep separate paths and counts even when their names end in eight letters. → `tests/test_hook_work_names.py::test_tracked_plan_folders_keep_separate_open_counts` on `hook_work.py`.
+- [x] Logic: The three files in each temporary Dart parser folder compare equal across sides. Only the extra head open appears. → `tests/test_hook_work_names.py::test_temporary_dart_parser_files_leave_only_the_extra_open`.
+- [x] Logic: The tracked workflow and coverage plans keep separate paths and counts even when their names end in eight letters. → `tests/test_hook_work_names.py::test_tracked_plan_folders_keep_separate_open_counts`.
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: The starting tree matches `origin/develop`, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133434) passed at 4c1d78ca1.
+Evidence: The original starting tree matched `origin/develop`, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133434) passed at 4c1d78ca1.
 Execution: Commit “Plan: name the files behind hook-work count differences” alone. Run the regression red, then “Show file-open differences in hook work”. Move the tree helpers unchanged before refining the path output. Confirm the cause before “Skip unrelated processes in gate memory samples”, then give sampler reads and scans their own rows. Finish with “Plan: record hook-work file-open verification”.
 
 ## Risks + recovery
@@ -199,6 +199,10 @@ negative.log
   sampler scans             13          13          14         2
 pre-push: counts head <= base: no; CPU difference inside the control band: yes
 ```
+
+After the rebase, two review tests failed by assertion. The first listed the temporary Dart parser folder and its three files beside the one extra open. The second merged the two tracked plans into one count of two for both relative and absolute paths. Grouping now checks the temporary roots before replacing a folder suffix. Tracked paths keep their names.
+
+The first five comparisons after that change passed at 2,747 strict opens on every side. The extra-open take caught the added source read but also listed the temporary gate times file and Semgrep settings. A third test reproduced these differences. Git's private gate cache and the home Semgrep directory retain their own temporary file rules. The test also keeps lookalikes in tracked folders separate. All 144 tests in the five hook-work files passed.
 
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
