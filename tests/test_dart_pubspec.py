@@ -172,6 +172,19 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
         bloat_audit.audit_repository(dart_root)
 
 
+UV_READS = (
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "UV_CONFIG_FILE",
+    "UV_WORKING_DIR",
+    "UV_PROJECT",
+    "UV_PROJECT_ENVIRONMENT",
+    "TMPDIR",
+    "HOME",
+    "UV_CACHE_DIR",
+)
+
+
 def _capture_uv_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[tuple[list[str], dict[str, str], str]]:
@@ -189,7 +202,8 @@ def _capture_uv_calls(
     ) -> subprocess.CompletedProcess[str]:
         assert capture_output and text and not check
         assert json.loads(input)["paths"]
-        captured.append((list(args), dict(env), cwd))
+        read = {name: env[name] for name in UV_READS if name in env}
+        captured.append((list(args), read, cwd))
         return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
 
     monkeypatch.setattr(dart_pubspec.subprocess, "run", spy_run)
