@@ -5,6 +5,7 @@ from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
 
+from challenge import common_dir, note_reviewer_failure
 from look_answer import (
     FRAME,
     answer_lines,
@@ -44,7 +45,9 @@ def repaired(
     with tempfile.TemporaryDirectory(prefix="hard-eng-look-fix-") as temporary:
         folder = Path(temporary).resolve()
         prompt = PROMPT.format(refusal=first[0], answer=answer)
-        result, _, failed = run_reviewer(reviewer, folder, prompt, root)
+        result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
+        if failed and root is not None:
+            note_reviewer_failure(common_dir(root), root, reviewer, problem)
         text = (
             ""
             if failed or result is None

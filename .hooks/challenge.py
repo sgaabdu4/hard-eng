@@ -128,6 +128,7 @@ DELAY_SECONDS = {
     "quota": 600,
     "auth": 600,
     "connection": 120,
+    "failed": 120,
     "timeout": 300,
     "no pictures": 600,
 }
@@ -200,23 +201,6 @@ def host_for(host: str | None) -> str:
     return host
 
 
-def failure_kind(outcome: str, reviewer: str) -> str | None:
-    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
-    text = outcome.lower()
-    if text.startswith(f"not done: {reviewer} timed out"):
-        return "timeout"
-    if text == f"not done: {reviewer} opened no pictures":
-        return "no pictures"
-    if not text.startswith(f"not done: {reviewer} exited "):
-        return None
-    from challenge_quiet import FAILURE_WORDS
-
-    return next(
-        (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
-        None,
-    )
-
-
 def program_identity(reviewer: str) -> str | None:
     found = shutil.which(reviewer)
     if found is None:
@@ -234,6 +218,8 @@ def note_reviewer_failure(
     common: Path, root: Path, reviewer: str, outcome: str
 ) -> None:
     """Record a confirmed failure of a reviewer for a short time; the record only moves the reviewer later in the order and never grants a review."""
+    from challenge_quiet import failure_kind
+
     kind = failure_kind(outcome, reviewer)
     program = program_identity(reviewer)
     if kind is None or program is None:
@@ -649,7 +635,7 @@ def review(
         else nullcontext(str(root))
     )
     from challenge_bundle import CUT_MARK, checked_verdict
-    from challenge_quiet import WATCH_SECONDS, QuietQuota
+    from challenge_quiet import WATCH_SECONDS, QuietQuota, failure_text
 
     quiet, started = QuietQuota(), time.monotonic()
     try:
@@ -680,8 +666,7 @@ def review(
     if result is None:
         return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", "", []
     if result.returncode != 0 or quiet.stopped:
-        last = result.stderr.strip().rpartition("\n")[2]
-        reason = quiet.reason() or last or "no error output"
+        reason = quiet.reason() or failure_text(result.stdout, result.stderr)
         return f"not done: {reviewer} exited {result.returncode}: {reason}", "", []
     outcome, closing = checked_verdict(
         root, reviewer, (revision, branch), CUT_MARK in prompt, result.stdout, common
@@ -770,8 +755,7 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
                 if candidate == current:
                     fresh = "; ".join(reasons)
                 break
-            if candidate != current:
-                note_reviewer_failure(common, root, candidate, outcome)
+            note_reviewer_failure(common, root, candidate, outcome)
             reasons.append(outcome.removeprefix("not done: "))
         else:
             reviewer = candidates[0]

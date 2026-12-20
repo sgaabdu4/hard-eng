@@ -855,8 +855,8 @@ def adopt(
 
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else gate_times.check_lock(ROOT, update):
-        groups = gate_config.load_groups(ROOT)
         judged = resolved_update_base(ROOT, judged) if judged else None
+        groups = gate_config.load_groups(ROOT, judged, all_groups=True)
         update = update or judged is not None
         run = update_run(ROOT, groups, judged, chosen) if update else groups
         timeout = gate_times.gate_budget(ROOT)

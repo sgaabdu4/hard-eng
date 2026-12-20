@@ -161,6 +161,31 @@ def test_zero_gates_prints_zero_gates_ran_and_records_no_pass(
     assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
 
 
+def test_adopt_loads_its_gates_with_the_base_it_knows(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1455: an adopt that judges an update scans the history from its base; a plain adopt knows no base; every adopt loads every group."""
+    import debt_change
+    import tool_setup
+
+    loaded: list[tuple[str | None, object]] = []
+
+    def stop(_root: Path, base: str | None = None, **options: object) -> list[Group]:
+        loaded.append((base, options.get("all_groups")))
+        raise LookupError("gates loaded")
+
+    def same(_root: Path, base: str) -> str:
+        return base
+
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", _no_requirements)
+    monkeypatch.setattr(debt_change, "resolved_update_base", same)
+    monkeypatch.setattr(gate_config, "load_groups", stop)
+    for judged in ("update-base", None):
+        with pytest.raises(LookupError, match="gates loaded"):
+            runner.adopt(judged=judged)
+    assert loaded == [("update-base", True), (None, True)]
+
+
 def test_stopped_note_explains_signal_exit_codes_without_hiding_scanner_judgement(
     runner: ModuleType,
     tmp_path: Path,
@@ -409,7 +434,13 @@ def test_check_gate_preserves_base_for_secrets_history(
     monkeypatch.setattr(runner, "judge_settings", _no_requirements)
     monkeypatch.setattr(runner, "run_gates", capture_run_gates)
     assert runner.check(base="HEAD", gate="./secrets-history", verify_plan=False) == 0
-    assert seen_history_cmd and f"--log-opts={head}..HEAD" in seen_history_cmd[0]
+    import gitleaks_scan
+
+    [loaded] = seen_history_cmd
+    assert "--log-opts=HEAD..HEAD" in loaded
+    assert f"--log-opts={head}..HEAD" in gitleaks_scan.history_range(
+        "secrets-history", loaded, tmp_path
+    )
 
 
 def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(

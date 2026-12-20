@@ -981,7 +981,7 @@ def checked_groups(
 
     for gate in config["shared"]:
         if gate.get("role") == "secrets-history":
-            gate["command"] = new_commits_command(gate["command"], root, base)
+            gate["command"] = new_commits_command(gate["command"], base)
     selected = groups
     if not all_groups:
         selected = affected_groups(
