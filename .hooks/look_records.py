@@ -17,6 +17,7 @@ from look_answer import (
     fail_parts,
     part_item,
     with_opening,
+    without_opening_quotes,
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
@@ -590,9 +591,10 @@ def _namer(then: dict[str, str]) -> Callable[[str], str]:
 
 
 def shown_line(text: str) -> str:
-    """The earlier Fail text as the reviewer reads it: a frame that no picture of this run has is `an earlier picture`."""
+    """The earlier Fail text as the reviewer reads it: a frame that no picture of this run has is `an earlier picture`, and the opening words hold no quote (see `without_opening_quotes`)."""
     return _reframed(
-        text, lambda frame: UNKNOWN_PICTURE if frame == UNKNOWN_FRAME else frame
+        without_opening_quotes(text),
+        lambda frame: UNKNOWN_PICTURE if frame == UNKNOWN_FRAME else frame,
     )
 
 
