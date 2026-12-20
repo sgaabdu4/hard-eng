@@ -86,6 +86,8 @@ The first run charges the whole tool tree to one worker. For N workers the estim
 
 Leases identify the owner by PID and kernel start time. A dead owner's tool groups must finish before the space is released. A separate file lock protects updates, and an atomic replacement and a backup protect against interrupted writes.
 
+For a booked tool, the parent forwards interrupt, terminate and hangup signals to its process group. A second signal kills the group. The spawning thread waits for the child and the booking ends after the tool stops. On Linux the kernel kills the direct child if its spawning thread dies. Grandchildren do not inherit that signal. If the parent is killed, the next booking recovers the lease once the group and any holders of the inherited guard have gone.
+
 ## Reading reports
 
 One reader validates SARIF, JUnit, LCOV and JSON before interpreting a successful exit. When SARIF lists invocations, each must record successful completion. A required JUnit case must occur exactly once and run. LCOV line totals must appear together and match the observations. A caller with an expected source sequence can also reject a cut between complete records. An unframed stream alone cannot distinguish that cut from a shorter complete report. JSON readers name their required fields, types and finding locations.

@@ -141,8 +141,9 @@ fn damaged_table_and_reused_pid_keep_only_the_live_reservations() -> Test {
 fn an_unbooked_tool_runs_and_keeps_its_own_result() -> Test {
     for code in [0, 17] {
         let out = Booking::unbooked(jobs::TEST).measure(|b| {
-            b.output(Command::new("sh").args(["-c", &format!("echo ran; exit {code}")]))
-                .map_err(io)
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", &format!("echo ran; exit {code}")]);
+            b.output(cmd).map_err(io)
         })?;
         assert_eq!(out.stdout, b"ran\n");
         assert_eq!(out.status.code(), Some(code));
@@ -212,12 +213,12 @@ fn first_run_measures_a_child_and_smaller_runs_keep_the_highest_peak() -> Test {
     let first = s.acquire("one", jobs::TEST)?;
     assert_eq!(first.workers, 1);
     first.measure(|b| {
-        let output = b
-            .output(Command::new("python3").args([
-                "-c",
-                "import time; buf=bytearray(16*1024*1024); time.sleep(.12)",
-            ]))
-            .map_err(io)?;
+        let mut cmd = Command::new("python3");
+        cmd.args([
+            "-c",
+            "import time; buf=bytearray(16*1024*1024); time.sleep(.12)",
+        ]);
+        let output = b.output(cmd).map_err(io)?;
         assert!(output.status.success());
         Ok(())
     })?;
@@ -254,11 +255,10 @@ fn two_processes_contend_and_an_orphan_keeps_the_winning_lease() -> Test {
         let mut input = String::new();
         std::io::stdin().read_line(&mut input)?;
         let booking = s.acquire("one", jobs::TEST)?;
-        let out = booking.output(
-            Command::new("sh")
-                .current_dir(&s.dir)
-                .args(["-c", "echo ready > started; cat < release"]),
-        )?;
+        let mut cmd = Command::new("sh");
+        cmd.current_dir(&s.dir)
+            .args(["-c", "(echo ready > started; cat < release) & wait"]);
+        let out = booking.output(cmd)?;
         assert!(out.status.success());
         booking.finish(Cost::default())?;
         return Ok(());
@@ -358,6 +358,94 @@ fn two_processes_contend_and_an_orphan_keeps_the_winning_lease() -> Test {
         assert!(t.leases.is_empty());
         Ok(())
     })?;
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[test]
+fn interrupting_the_controller_reaps_the_tool_and_ends_the_lease() -> Test {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    const CHILD: &str = "BOOKING_INTERRUPT_DIR";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let s = schedule(path.into());
+        let b = s.acquire("one", jobs::TEST)?;
+        b.measure(|lease| {
+            let mut cmd = Command::new("sh");
+            cmd.current_dir(&s.dir)
+                .args(["-c", "echo ready > started; exec sleep 5"]);
+            let result = lease.output(cmd);
+            assert!(
+                matches!(result,Err(ref e) if e.kind()==ErrorKind::Interrupted),
+                "{result:?}"
+            );
+            Ok(())
+        })?;
+        return Ok(());
+    }
+    let s = schedule(temp());
+    let mut child = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "booking::tests::interrupting_the_controller_reaps_the_tool_and_ends_the_lease",
+        ])
+        .env(CHILD, &s.dir)
+        .spawn()?;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !s.dir.join("started").exists() {
+        if std::time::Instant::now() > until || child.try_wait()?.is_some() {
+            return Err("no running child".into());
+        }
+        std::thread::yield_now();
+    }
+    kill(Pid::from_raw(child.id().try_into()?), Signal::SIGINT)?;
+    assert!(child.wait()?.success());
+    s.update(|table| {
+        assert!(table.leases.is_empty());
+        Ok(())
+    })?;
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[test]
+fn the_spawning_thread_waits_while_other_workers_exit() -> Test {
+    let s = schedule(temp());
+    let b = s.acquire("one", jobs::TEST)?;
+    let mut cmd = Command::new("sh");
+    cmd.current_dir(&s.dir).args([
+        "-c",
+        "echo ready > started; read line < release; echo \"$line\"",
+    ]);
+    assert!(
+        Command::new("mkfifo")
+            .arg(s.dir.join("release"))
+            .status()?
+            .success()
+    );
+    let mut release = File::options()
+        .read(true)
+        .write(true)
+        .open(s.dir.join("release"))?;
+    std::thread::scope(|scope| -> Test {
+        let worker = scope.spawn(|| b.output(cmd));
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !s.dir.join("started").exists() {
+            if std::time::Instant::now() > until {
+                return Err("tool did not start".into());
+            }
+            std::thread::yield_now();
+        }
+        for _ in 0..8 {
+            scope.spawn(|| ()).join().map_err(|_| "worker failed")?;
+        }
+        std::io::Write::write_all(&mut release, b"finished\n")?;
+        let output = worker.join().map_err(|_| "spawner failed")??;
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"finished\n");
+        Ok(())
+    })?;
+    b.finish(Cost::default())?;
     fs::remove_dir_all(s.dir)?;
     Ok(())
 }

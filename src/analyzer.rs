@@ -178,14 +178,11 @@ pub(crate) fn run(
     } else {
         let cache = work::TempFolder::create("analyzer-cache")?;
         let output = booking::run(&root, jobs::ANALYZE, ["."], |lease| {
-            lease
-                .output(
-                    work::tool_command(&sdk.join("bin/dart"), &root)
-                        .env("DART_SUPPRESS_ANALYTICS", "true")
-                        .args(FLAGS)
-                        .arg(format!("--cache={}", git::shown(cache.path()))),
-                )
-                .map_err(io)
+            let mut cmd = work::tool_command(&sdk.join("bin/dart"), &root);
+            cmd.env("DART_SUPPRESS_ANALYTICS", "true")
+                .args(FLAGS)
+                .arg(format!("--cache={}", git::shown(cache.path())));
+            lease.output(cmd).map_err(io)
         })?;
         fs::write(&evidence, &output.stdout).map_err(io)?;
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);

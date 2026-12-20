@@ -466,7 +466,7 @@ fn exec(context: &Context<'_>, lease: &Booking<'_>, args: &[OsString]) -> Result
         .args(head)
         .arg(format!("--threads={}", lease.workers))
         .args(files);
-    let output = lease.output(&mut command).map_err(|error| {
+    let output = lease.output(command).map_err(|error| {
         CheckError(format!(
             "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
         ))

@@ -184,12 +184,10 @@ fn has_no_code(
     if !git::is_project_file(root, file) {
         return Ok(false);
     }
+    let mut cmd = work::tool_command(&bun.fresh_path()?, root);
+    cmd.args(PROBE).args(work::path_args(&[file.to_owned()]));
     Ok(lease
-        .output(
-            work::tool_command(&bun.fresh_path()?, root)
-                .args(PROBE)
-                .args(work::path_args(&[file.to_owned()])),
-        )
+        .output(cmd)
         .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
 }
 

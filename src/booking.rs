@@ -1,4 +1,5 @@
 mod linux;
+mod signals;
 #[cfg(test)]
 mod tests;
 
@@ -317,7 +318,7 @@ impl Booking<'_> {
         })
     }
 
-    pub fn output(&self, cmd: &mut Command) -> sys::Result<Output> {
+    pub fn output(&self, mut cmd: Command) -> sys::Result<Output> {
         let Some(scheduler) = self.scheduler else {
             return cmd.output();
         };
@@ -334,16 +335,15 @@ impl Booking<'_> {
                 .truncate(false)
                 .open(path)?;
             guard.lock_shared()?;
-            let child = cmd
-                .process_group(0)
+            cmd.process_group(0)
                 .stdin(Stdio::from(guard))
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
+                .stderr(Stdio::piped());
+            let child = signals::Tool::spawn(cmd)?;
             lease.groups.push(child.id());
             Ok(child)
         })?;
-        child.wait_with_output()
+        child.wait()
     }
 
     fn finish(&self, peak: Cost) -> sys::Result<()> {
