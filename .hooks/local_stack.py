@@ -562,7 +562,7 @@ def _has_flag(words: list[str], flag: str) -> bool:
     )
 
 
-def _flag_gap(script: str, command: str, flags: list[str]) -> str:
+def _flag_gap(script: str, command: str, flags: tuple[str, ...]) -> str:
     """Empty when every place that names the suite command carries each flag; else how the start script runs it."""
     runs = _suite_runs(script, command)
     if runs and all(_has_flag(words, flag) for words in runs for flag in flags):
@@ -589,7 +589,7 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
             "run `playwright test` with no other command"
         )
         return [why]
-    gap = _flag_gap(texts.get(SCRIPT, ""), suite.command, TRACE_FLAGS.split())
+    gap = _flag_gap(texts.get(SCRIPT, ""), suite.command, tuple(TRACE_FLAGS.split()))
     if not gap:
         return []
     why = (
@@ -601,7 +601,7 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
 
 
 def _report_findings(texts: dict[str, str], suite: Suite) -> list[str]:
-    gap = _flag_gap(texts.get(SCRIPT, ""), suite.command, [FLUTTER_REPORT])
+    gap = _flag_gap(texts.get(SCRIPT, ""), suite.command, (FLUTTER_REPORT,))
     if not gap:
         return []
     why = (
