@@ -13,13 +13,15 @@ rule:
             has:
               field: value
               kind: await_expression
-              not: {has: {pattern: $FIRST, stopBy: end}}
+              not: {has: {pattern: $FIRST, any: [{kind: identifier}, {kind: shorthand_property_identifier}], stopBy: end}}
     - all:
         - any:
             - all:
                 - any:
                     - pattern: const $A = await $X
+                    - pattern: const $$$PREVIOUS, $A = await $X
                     - pattern: "const $A: $TYPEA = await $X"
+                    - pattern: "const $$$PREVIOUS, $A: $TYPEA = await $X"
                 - precedes:
                     stopBy: &statement
                       not:

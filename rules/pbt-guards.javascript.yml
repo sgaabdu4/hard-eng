@@ -13,8 +13,8 @@ rule:
           inside:
             kind: call_expression
             any:
-              - regex: '^(?:fc\.(?:assert|configureGlobal|commands)|(?:test|it)(?:\.\w+)*\.prop)\s*\('
-              - regex: '^(?:\w+\.)?(?:assert|configureGlobal|commands)\s*\('
+              - regex: '^(?:[\w$]+\.)*(?:fc\.(?:assert|configureGlobal|commands)|(?:test|it)(?:\.\w+)*\.prop)\s*\('
+              - regex: '^(?:\w+\.)*(?:assert|configureGlobal|commands)\s*\('
                 inside:
                   stopBy: end
                   kind: program
@@ -29,6 +29,7 @@ rule:
           kind: variable_declarator
           all:
             - has: {field: name, pattern: $OPTIONS}
+            - not: {follows: {kind: variable_declarator, stopBy: end}}
             - inside:
                 stopBy: end
                 kind: program
@@ -36,6 +37,7 @@ rule:
                   stopBy: end
                   any:
                     - pattern: fc.assert($PROP, $OPTIONS)
+                    - pattern: $P.fc.assert($PROP, $OPTIONS)
                     - pattern: fc.configureGlobal($OPTIONS)
                     - pattern: fc.commands($CMDS, $OPTIONS)
 ---
