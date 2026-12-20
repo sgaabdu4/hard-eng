@@ -17,15 +17,15 @@ LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
 BLOCK = "Hard Eng: every failure of this run"
-GATE, FAULT, RULE, PROOF, SKIP = LABELS = (
+GATE, FAULT, RULE, PROOF, SKIP, JUDGE = LABELS = (
     "gate failed: ",
     "plan fault: ",
     "rule refusal: ",
     "regression proof failed: ",
     "plan test skipped: ",
+    "update judgement failed: ",
 )
 EDITS = "a gate changed pushed files"
-UPDATE = "the update judgement of this Hard Eng update failed; its findings are above"
 
 
 @dataclass
@@ -130,17 +130,27 @@ def _first(text: str) -> str:
     return (text.strip().splitlines() or [""])[0]
 
 
-def recap(gates: list[str], others: Others | None) -> str:
-    late, rules, red, skipped, edits = others or ([], [], [], [], False)
+def _block(gates: list[str], others: Others, judged: list[str]) -> list[str]:
+    late, rules, red, skipped, edits = others
     lines = [GATE + name for name in sorted(gates)]
     lines += [FAULT + _first(text) for text in late]
     lines += [RULE + _first(text) for text in rules]
     lines += [PROOF + _first(text) for text in red]
     lines += [SKIP + name for name in skipped]
     lines += [EDITS] if edits else []
-    lines = lines or [UPDATE]
-    print(f"{BLOCK} ({len(lines)}):")
-    print("\n".join(f"  {line}" for line in lines))
+    lines += [JUDGE + _first(text) for text in judged]
+    if lines:
+        print(f"{BLOCK} ({len(lines)}):")
+        print("\n".join(f"  {line}" for line in lines), flush=True)
+    return lines
+
+
+def raised(gates: list[str], late: list[str], rules: list[str], error: str) -> None:
+    _block(gates, (late, rules, [], [], False), [error])
+
+
+def recap(gates: list[str], others: Others | None) -> str:
+    lines = _block(gates, others or ([], [], [], [], False), [])
     where = f" in {', '.join(sorted(gates))}" if gates else ""
     more = len(lines) - len(gates)
     if more == 1:

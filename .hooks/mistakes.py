@@ -8,7 +8,7 @@ from pathlib import Path
 
 from plans import plan_files
 from requirement_registry import REQUIREMENT_ID, registry_entries
-from run_recap import BLOCK, EDITS, LABELS, UPDATE
+from run_recap import BLOCK, EDITS, LABELS
 
 USAGE = (
     "usage: hard-eng.py mistakes\n\n"
@@ -30,7 +30,7 @@ NOISE = re.compile(r"`[^`]*`|\b[0-9a-f]{7,}\b|\b\d+\b")
 SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 FORMATTER_PATH_LINES = ("would reformat:", "--- ", "+++ ")
 RECAP_LINE = re.compile(
-    "|".join(re.escape(start) for start in (BLOCK, *LABELS, EDITS, UPDATE)),
+    "|".join(re.escape(start) for start in (BLOCK, *LABELS, EDITS)),
     re.IGNORECASE,
 )
 
