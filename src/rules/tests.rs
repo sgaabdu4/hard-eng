@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn generated_sources_are_skipped_before_parsing() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let generated = Context {
+        generated: true,
+        ..Context::default()
+    };
+    for (file, source) in [
+        ("src/a.ts", "new Array(n).fill(false)"),
+        ("src/a.js", "new Array(n).fill(false)"),
+        ("src/a.py", "[False] * n"),
+    ] {
+        assert_eq!(engine.scan([(file, source)])?.len(), 1);
+        assert!(
+            engine
+                .scan_with_context([(file, source, generated)])?
+                .is_empty()
+        );
+    }
+    assert_eq!(engine.parses.get(), 3);
+    Ok(())
+}
+
+#[test]
 fn python_paths_and_imports_limit_hook_rules() -> Result<(), String> {
     for (scope, file, prefix, expected) in [
         ("owned-source", "src/a.py", "", true),

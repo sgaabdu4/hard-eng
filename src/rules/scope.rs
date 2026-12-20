@@ -66,6 +66,9 @@ fn theme(path: &str) -> bool {
 
 impl Scope {
     pub(super) fn reads(self, path: &str, context: Context) -> bool {
+        if context.generated {
+            return false;
+        }
         if self == Self::Production {
             return production(path);
         }
@@ -73,8 +76,7 @@ impl Scope {
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        if context.generated
-            || path.starts_with(".hooks/")
+        if path.starts_with(".hooks/")
             || path.starts_with(".agents/")
             || path.starts_with(".claude/")
         {
