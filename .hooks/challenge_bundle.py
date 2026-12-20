@@ -62,6 +62,7 @@ CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
+NAMES_SHARE = 2
 CUT_MARK = "\n[diff cut at "
 SHOWN_DIFF = "git diff " + " ".join(PRINTED_OPTIONS)
 DELTA_ROUND = "<delta round>"
@@ -485,7 +486,7 @@ def _rules_part(root: Path, plan_texts: list[tuple[str, str]]) -> str:
 def _cut_note(
     stat: str, kept: list[tuple[str, str]], room: int, span: tuple[str, str]
 ) -> str:
-    """The last line of a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out; the note's own bytes come out of the room."""
+    """The last line of a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out, or past its share of the room their count and the command that lists them; the note's own bytes come out of the room."""
     ends: list[tuple[str, int]] = []
     offset = len(stat.encode()) + 2 if stat else 0
     for name, body in kept:
@@ -497,10 +498,19 @@ def _cut_note(
             f"{CUT_MARK}{room} bytes; files it cuts or leaves out in "
             f"`{SHOWN_DIFF} {span[0][:12]} {span[1][:12]}`: {', '.join(names)}]"
         )
+        if len(note.encode()) > room // NAMES_SHARE:
+            return _counted_note(ends, room, span)
         found = [name for name, last in ends if last > room - len(note.encode())]
         if found == names:
             return note if names else ""
         names = found
+
+
+def _counted_note(ends: list[tuple[str, int]], room: int, span: tuple[str, str]) -> str:
+    listing = f"`{SHOWN_DIFF} --stat {span[0][:12]} {span[1][:12]}`"
+    note = f"{CUT_MARK}{room} bytes; it cuts or leaves out {{}} files; {listing} lists them]"
+    bound = room - len(note.format(len(ends)).encode())
+    return note.format(sum(last > bound for _, last in ends))
 
 
 def bundle_start(root: Path, point: str, last: str, revision: str) -> str:
@@ -725,6 +735,8 @@ def _open_diff_section(
     ).replace("\0", "\\0")
     if raw.strip():
         stat, chunks = diff_sections(raw)
+        if len(stat.encode()) > diff_room // NAMES_SHARE:
+            stat = stat.rpartition("\n")[2].strip()
         non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
         kept = non_plan or chunks
         combined = "\n\n".join(
