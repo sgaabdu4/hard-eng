@@ -154,6 +154,9 @@ def _audit(event, args):
                 if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
                     _opened.append(args[0].rsplit("/", 1)[0] + "/<probe>")
                     return
+                if frame and frame.f_code.co_name == "_write_atomic" and frame.f_globals.get("__name__") == "importlib._bootstrap_external" and args[2] & _posix.O_WRONLY:
+                    _opened.append((args[0],))
+                    return
             _opened.append(args[0])
         else:
             _opened.append(None)
@@ -209,6 +212,8 @@ def _flush(last=True):
                 out.write("unnamed\\n")
             elif isinstance(opened, bytes):
                 out.write(f"b {bytes.hex(opened)}\\n")
+            elif isinstance(opened, tuple):
+                out.write(f"w {str.encode(opened[0], 'utf-8', 'surrogatepass').hex()}\\n")
             else:
                 out.write(f"s {str.encode(opened, 'utf-8', 'surrogatepass').hex()}\\n")
     if last:
@@ -380,14 +385,17 @@ def read_counts(
             if line == "unnamed":
                 opened["unnamed", ""] += 1
                 continue
-            if line.startswith(("b ", "s ")):
+            if line.startswith(("b ", "s ", "w ")):
                 raw = bytes.fromhex(line[2:])
                 name = (
                     os.fsdecode(raw)
                     if line[0] == "b"
                     else raw.decode("utf-8", "surrogatepass")
                 )
-                opened[open_name(name, roots)] += 1
+                scope, name = open_name(name, roots)
+                if line[0] == "w":
+                    name = grouped_open_name(scope, name, writing=True)
+                opened[scope, name] += 1
                 continue
             for name, number in zip(COUNTS, line.split(), strict=True):
                 total[name] += int(number)

@@ -41,9 +41,7 @@ SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
     r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
 )
-HOOK_BYTECODE = re.compile(
-    r"^(/\.hooks/__pycache__/[^/]+\.cpython-[0-9]+\.pyc\.)[0-9]+$"
-)
+BYTECODE = re.compile(r"(/__pycache__/[^/]+\.cpython-[0-9]+\.pyc\.)[0-9]+$")
 TEMP_FOLDERS = (
     "hard-eng-entries-",
     "hard-eng-gitleaks-",
@@ -56,7 +54,7 @@ TEMP_FOLDERS = (
 )
 OPEN_GROUPS = {
     "": ((re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),),
-    "clone ": ((GATE_TIMES, r"\g<1><pid>"), (HOOK_BYTECODE, r"\g<1><id>")),
+    "clone ": ((GATE_TIMES, r"\g<1><pid>"),),
     "~": ((SETTINGS_ID, "<id>"),),
     "temp ": (
         (re.compile(r"^(/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"), r"\g<1><pid>"),
@@ -72,12 +70,14 @@ OPEN_GROUPS = {
 }
 
 
-def grouped_open_name(scope: str, name: str) -> str:
+def grouped_open_name(scope: str, name: str, *, writing: bool = False) -> str:
+    if writing and scope == "clone ":
+        return BYTECODE.sub(r"\g<1><id>", name)
     if scope == "temp " and (copy := PUSH_COPY.match(name)):
         rest = name[copy.end() :]
         if rest.startswith("/project/"):
             rest = "/project" + grouped_open_name(
-                "clone ", rest.removeprefix("/project")
+                "clone ", rest.removeprefix("/project"), writing=writing
             )
         return copy[1] + "<id>" + rest
     for pattern, replacement in OPEN_GROUPS.get(scope, ()):
