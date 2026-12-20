@@ -9,6 +9,7 @@ import challenge_carry
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
+from test_challenge_carry import carries, carries_as_a_same_change_rebase
 from test_challenge_delta import review_now
 
 FIRST = "src/a.py:3 `must fix` the list is read while it is empty\nVERDICT: findings"
@@ -390,16 +391,19 @@ def rebased_onto_base_files(
 
 @pytest.mark.parametrize("last", [FIRST, "VERDICT: clean"], ids=["findings", "clean"])
 def test_a_rebase_onto_base_files_hunts_no_base_line(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: str
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    last: str,
 ) -> None:
     rebased_onto_base_files(branch, tmp_path, monkeypatch, last)
-    head = git(branch, "rev-parse", "HEAD")
-    found = challenge_carry.carried(branch, head)
     if last != FIRST:
-        assert found["outcome"] == "clean"
-        assert found["carried_reason"] == "same-change-rebase"
+        assert carries(branch, monkeypatch, capsys)
+        carries_as_a_same_change_rebase(branch)
         return
-    assert found == {}
+    head = git(branch, "rev-parse", "HEAD")
+    assert challenge_carry.carried(branch, head) == {}
     output = (
         "base_code.py:2 `must fix` the base reads a missing name\n"
         ".hooks/challenge_host.py:1 `must fix` the host value is wrong\n"
