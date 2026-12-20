@@ -1,5 +1,6 @@
 """Why a reviewer run failed: its kind of failure, and a stop for a reviewer that printed a quota error and then went quiet."""
 
+import json
 import time
 
 FAILURE_WORDS = (
@@ -28,6 +29,35 @@ def failure_kind(outcome: str, reviewer: str) -> str | None:
         (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
         None,
     )
+
+
+def failure_text(out: str, err: str) -> str:
+    """The error of a failed reviewer run: the last error row of a JSON stream on stdout, else the last line of text there, else the last stderr line that is no warning."""
+    lines = out.strip().splitlines()
+    if lines[:1] and lines[0].startswith("{"):
+        lines = list(map(_row_error, lines))
+    found = [line.strip() for line in lines if line.strip()] or [
+        line.strip()
+        for line in err.splitlines()
+        if line.strip() and not line.strip().lower().startswith("warning")
+    ]
+    return found[-1] if found else "no error output"
+
+
+def _row_error(line: str) -> str:
+    """The error that one JSON row of a reviewer's stream states: a Codex `error` object or a Claude `result` row marked as an error."""
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return ""
+    if not isinstance(row, dict):
+        return ""
+    error = row.get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return error["message"]
+    if row.get("type") == "result" and row.get("is_error") is True:
+        return str(row.get("result") or "")
+    return ""
 
 
 class QuietQuota:

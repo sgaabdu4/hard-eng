@@ -634,7 +634,7 @@ def review(
         else nullcontext(str(root))
     )
     from challenge_bundle import CUT_MARK, checked_verdict
-    from challenge_quiet import WATCH_SECONDS, QuietQuota
+    from challenge_quiet import WATCH_SECONDS, QuietQuota, failure_text
 
     quiet, started = QuietQuota(), time.monotonic()
     try:
@@ -665,8 +665,7 @@ def review(
     if result is None:
         return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", "", []
     if result.returncode != 0 or quiet.stopped:
-        last = result.stderr.strip().rpartition("\n")[2]
-        reason = quiet.reason() or last or "no error output"
+        reason = quiet.reason() or failure_text(result.stdout, result.stderr)
         return f"not done: {reviewer} exited {result.returncode}: {reason}", "", []
     outcome, closing = checked_verdict(
         root, reviewer, (revision, branch), CUT_MARK in prompt, result.stdout, common

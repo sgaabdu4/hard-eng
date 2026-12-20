@@ -209,16 +209,6 @@ def folder_proof(
     return times, session, answer
 
 
-def failure_message(stream: str) -> str:
-    """The message of the last `error` object in a JSON stream; Codex writes its limit text there, not to stderr."""
-    for row in reversed(rows(stream)):
-        error = row.get("error")
-        message = error.get("message") if isinstance(error, dict) else None
-        if isinstance(message, str) and message:
-            return message
-    return ""
-
-
 def run_reviewer(
     reviewer: str, folder: Path, prompt: str, root: Path | None = None
 ) -> tuple[subprocess.CompletedProcess[str] | None, str, bool]:
@@ -241,9 +231,9 @@ def run_reviewer(
     except subprocess.TimeoutExpired:
         return None, f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", True
     if result.returncode:
-        reason = failure_message(result.stdout) or (
-            result.stderr.strip().rpartition("\n")[2] or "no error output"
-        )
+        from challenge_quiet import failure_text
+
+        reason = failure_text(result.stdout, result.stderr)
         return None, f"not done: {reviewer} exited {result.returncode}: {reason}", True
     return result, "", False
 
