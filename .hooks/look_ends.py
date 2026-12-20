@@ -39,9 +39,11 @@ DELTA_NOTE = (
     "Report each item of a measured kind that these pictures show. For a [judgement] "
     "item, report again an earlier point that is still shown, under the same rule and "
     "with its element written exactly as before. Unlike other later reads, this read may "
-    "add a new item: except under a measured rule that you judge, a new [judgement] item "
-    "only when one of these lines makes the image fail; quote that line in double quotes "
-    "in the item. Judge new `Design system` faults on these images against these lines; "
+    "add a new item. Under {measured}, a new [judgement] item needs no quote when you "
+    "judge that rule. Under any other rule, add a new [judgement] item only when one of "
+    "these lines makes the image fail; quote that line in double quotes, at least "
+    "{least} characters, in the item. Judge new `Design system` faults on these images "
+    "against these lines; "
     "Pass only when no image fails that rule, also by an earlier point still shown, "
     "never N/A. Code does not count such a new [judgement] item on them that quotes none "
     "of these lines; an item of a measured kind still counts."
@@ -252,7 +254,12 @@ class Ends:
             groups.setdefault(self.delta[name], []).append(name)
         for delta, names in groups.items():
             lines = "\n".join(f"{file}: {line}" for file, line in delta.lines)
-            text += DELTA_NOTE.format(names=", ".join(names), lines=lines)
+            text += DELTA_NOTE.format(
+                names=", ".join(names),
+                lines=lines,
+                measured=" or ".join(sorted(reviewer_measured_names())),
+                least=CITE_MIN,
+            )
         if self.untouched:
             text += UNTOUCHED_NOTE.format(names=", ".join(sorted(self.untouched)))
         if text and unmeasured:
