@@ -45,6 +45,30 @@ fn evidence_of(record: &hard_eng::record::Record) -> Result<&Path, Box<dyn Error
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn verify_reports_that_booking_is_off_and_still_runs_tests() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-unbooked")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = repo.run("verify")?;
+    let errors = text(&out.stderr);
+    assert!(out.status.success(), "{errors}");
+    assert!(
+        errors
+            .lines()
+            .any(|line| line == "memory booking is off on this platform"),
+        "{errors}"
+    );
+    assert!(!repo.xdg.join("hard-eng/bookings").try_exists()?);
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert!(!junit_ran_files(evidence_of(record)?)?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn the_stated_change_runs_exactly_the_expected_test_files_and_writes_one_record()
 -> Result<(), Box<dyn Error>> {

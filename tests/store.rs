@@ -2515,6 +2515,8 @@ fn a_probe_setting_that_cannot_be_named_keeps_coverage_out_of_the_store() -> Fin
     Ok(())
 }
 
+const BOOKING_OFF: &str = "memory booking is off on this platform";
+
 #[test]
 fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
     let repo = ready("booking-units")?;
@@ -2530,17 +2532,22 @@ fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
     let result = repo.run("verify")?;
     assert!(result.status.success(), "{}", say(&result));
     let output = text(&result.stderr);
-    let line = output
-        .lines()
-        .find(|s| s.contains("starts, js-test "))
-        .ok_or("no booking")?;
-    assert!(
-        line.contains("1 worker(s)") && line.contains("per worker 0"),
-        "{line}"
-    );
+    if cfg!(target_os = "macos") {
+        assert!(output.lines().any(|line| line == BOOKING_OFF), "{output}");
+    } else {
+        let line = output
+            .lines()
+            .find(|s| s.contains("starts, js-test "))
+            .ok_or("no booking")?;
+        assert!(
+            line.contains("1 worker(s)") && line.contains("per worker 0"),
+            "{line}"
+        );
+    }
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn lint_and_format_keep_their_own_peaks_across_changed_file_lists() -> Fine {
     let repo = ready("booking-lint-format")?;
@@ -2591,26 +2598,42 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
         let first = repo.run(cmd)?;
         assert!(first.status.success(), "{}", say(&first));
         let cold = text(&first.stderr);
-        for job in names {
-            assert!(
-                cold.contains(&format!("memory booking: starts, {job} ")),
-                "{cold}"
-            );
+        if cfg!(target_os = "macos") {
+            assert!(cold.lines().any(|line| line == BOOKING_OFF), "{cold}");
+            assert!(!path.try_exists()?);
+        } else {
+            for job in names {
+                assert!(
+                    cold.contains(&format!("memory booking: starts, {job} ")),
+                    "{cold}"
+                );
+            }
+            assert_eq!(cold.matches("1 worker(s)").count(), names.len(), "{cold}");
+            let saved = fs::read(&path)?;
+            let value: serde_json::Value = serde_json::from_slice(&saved)?;
+            assert_eq!(value["leases"], serde_json::json!({}));
+            fs::write(&path, "broken")?;
         }
-        assert_eq!(cold.matches("1 worker(s)").count(), names.len(), "{cold}");
-        let saved = fs::read(&path)?;
-        let value: serde_json::Value = serde_json::from_slice(&saved)?;
-        assert_eq!(value["leases"], serde_json::json!({}));
-        fs::write(&path, "broken")?;
         let warm = repo.run(cmd)?;
         assert!(warm.status.success(), "{}", say(&warm));
         assert!(!say(&warm).contains("memory booking:"), "{}", say(&warm));
-        assert_eq!(fs::read(&path)?, b"broken");
+        if cfg!(target_os = "macos") {
+            assert!(!say(&warm).contains(BOOKING_OFF), "{}", say(&warm));
+            assert!(!path.try_exists()?);
+        } else {
+            assert_eq!(fs::read(&path)?, b"broken");
+        }
         let ci = repo.run_with_env(cmd, &[("CI", "true")])?;
         assert!(ci.status.success(), "{}", say(&ci));
-        assert!(say(&ci).contains("repaired the damaged table"));
-        for job in names {
-            assert!(say(&ci).contains(&format!("memory booking: starts, {job} ")));
+        if cfg!(target_os = "macos") {
+            let log = text(&ci.stderr);
+            assert!(log.lines().any(|line| line == BOOKING_OFF), "{log}");
+            assert!(!path.try_exists()?);
+        } else {
+            assert!(say(&ci).contains("repaired the damaged table"));
+            for job in names {
+                assert!(say(&ci).contains(&format!("memory booking: starts, {job} ")));
+            }
         }
     }
     Ok(())
