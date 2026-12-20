@@ -383,6 +383,47 @@ def test_a_zone_rerun_that_collects_no_test_says_so(
     assert "passed at TZ" not in out
 
 
+ENDED_BEHIND_UTC = (
+    "import os\nimport signal\n\n\ndef test_ends() -> None:\n"
+    "    if os.environ.get('TZ') == 'Etc/GMT+12':\n"
+    "        os.killpg(0, signal.SIGKILL)\n"
+)
+
+
+def four_gib() -> int:
+    return 4 * 1024**3
+
+
+def eight_cpus() -> int:
+    return 8
+
+
+def test_a_killed_rerun_behind_utc_names_the_signal_and_its_cap_not_the_clock(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_schedule
+    import process_group
+    from zone_rerun import rerun_behind_utc
+
+    group, check = zone_project(runner, monkeypatch, ENDED_BEHIND_UTC)
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.setenv(
+        "PATH", f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setattr(gate_schedule, "available_memory_bytes", four_gib)
+    monkeypatch.setattr(os, "cpu_count", eight_cpus)
+    ran = ["pytest", "-n", "auto", "-p", "no:cacheprovider", "--junitxml=j.xml"]
+    with pytest.raises(ValueError, match="did not finish") as ended:
+        rerun_behind_utc(tmp_path, group, check, ran, (120, "HEAD"))
+    assert str(ended.value) == (
+        "the rerun of ./tests at TZ=Etc/GMT+12 (UTC-12) did not finish. This gate was "
+        "ended by SIGKILL (signal 9) (exit -9). The gate ran with at most 2 pytest "
+        "workers, as the available memory allowed."
+    )
+    assert "local date" not in str(ended.value)
+    assert getattr(process_group.TRACKING, "cap", None) is None
+
+
 def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import SOURCE
 from gate_config import Gate, Group
 from project_files import SANDBOX_UV_TOOLS
 
@@ -220,7 +221,7 @@ def test_cleanup_looks_where_pytest_names_its_folder(
 
 
 GIB = 1024**3
-AUTO = ["uv", "run", "pytest", "-n", "auto"]
+AUTO = ["uv", "run", "--no-sync", "pytest", "-n", "auto"]
 CHILD_RUNS = """
 import subprocess
 import sys
@@ -235,6 +236,10 @@ def test_a_child_pytest_with_no_xdist_runs(tmp_path):
 """
 
 
+def eight_cpus() -> int:
+    return 8
+
+
 @pytest.fixture
 def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     import process_group
@@ -242,6 +247,10 @@ def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch
     for name in ("PYTEST_ADDOPTS", "PYTEST_XDIST_AUTO_NUM_WORKERS", SANDBOX_UV_TOOLS):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PYTHON_CPU_COUNT", "4")
+    monkeypatch.setenv(
+        "PATH", f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setattr(os, "cpu_count", eight_cpus)
     monkeypatch.setattr(process_group.TRACKING, "cap", None, raising=False)
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
     return monkeypatch
@@ -290,7 +299,7 @@ def real_workers(
         return memory
 
     monkeypatch.setattr(gate_schedule, "available_memory_bytes", memory_read)
-    command = [sys.executable, "-m", "pytest", "-n", "auto", "-p", "no:cacheprovider"]
+    command = ["pytest", "-n", "auto", "-p", "no:cacheprovider"]
     with tempfile.TemporaryFile(mode="w+") as log:
         result = gitleaks_scan.run_gate_command("tests", command, folder, 120, log, log)
         log.seek(0)
@@ -303,13 +312,13 @@ def test_a_tests_gate_on_a_small_machine_starts_pytest_with_the_cap_its_memory_b
     tmp_path: Path, plain: pytest.MonkeyPatch
 ) -> None:
     started, environments, reads = gate_words(plain, tmp_path, 6 * GIB)
-    assert started == [["uv", "run", "pytest", "--maxprocesses=3", "-n", "auto"]]
+    assert started == [[*AUTO[:4], "--maxprocesses=3", "-n", "auto"]]
     assert reads == 1
     unknown = gate_words(plain, tmp_path, None)[1]
     same_environment = environments == unknown
     assert same_environment
-    caps = [gate_words(plain, tmp_path, size * GIB)[0][0][3] for size in (4, 16, 1)]
-    assert caps == ["--maxprocesses=2", "--maxprocesses=10", "--maxprocesses=1"]
+    caps = [gate_words(plain, tmp_path, size * GIB)[0][0][4] for size in (4, 1)]
+    assert caps == ["--maxprocesses=2", "--maxprocesses=1"]
 
 
 @pytest.mark.parametrize(
@@ -338,21 +347,17 @@ def test_each_spelling_of_an_automatic_worker_count_gets_the_cap(
 @pytest.mark.parametrize(
     ("role", "command", "variables", "memory", "reads"),
     [
-        ("lint", AUTO, {}, 6 * GIB, 0),
-        ("tests", ["tool", "-n", "auto"], {}, 6 * GIB, 0),
-        ("tests", ["pytest", "-n", "4"], {}, 6 * GIB, 0),
-        ("tests", ["pytest"], {}, 6 * GIB, 0),
-        ("tests", [*AUTO, "-n", "4"], {}, 6 * GIB, 0),
+        ("lint", AUTO, {}, 4 * GIB, 0),
         ("tests", AUTO, {}, None, 1),
-        ("tests", [*AUTO, "--maxprocesses=2"], {}, 6 * GIB, 0),
-        ("tests", [*AUTO, "--maxprocesses", "2"], {}, 6 * GIB, 0),
-        ("tests", AUTO, {"PYTEST_ADDOPTS": "--maxprocesses=2"}, 6 * GIB, 0),
-        ("tests", AUTO, {"PYTEST_XDIST_AUTO_NUM_WORKERS": "2"}, 6 * GIB, 0),
-        ("tests", [*AUTO, "-c", "other.ini"], {}, 6 * GIB, 0),
-        ("tests", AUTO, {"PYTEST_ADDOPTS": "--config-file=other.ini"}, 6 * GIB, 0),
+        ("tests", AUTO, {}, 16 * GIB, 1),
+        ("tests", [*AUTO[:3], "--directory", "app", *AUTO[3:]], {}, 4 * GIB, 1),
+        ("tests", [*AUTO, "-o", "cache_dir=x"], {}, 4 * GIB, 1),
+        ("tests", [*AUTO, "-c", "other.ini"], {}, 4 * GIB, 1),
+        ("tests", AUTO, {"PYTEST_ADDOPTS": "-p no:cacheprovider"}, 4 * GIB, 1),
+        ("tests", AUTO, {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4"}, 4 * GIB, 1),
     ],
 )
-def test_a_gate_that_the_cap_does_not_fit_keeps_its_command(
+def test_one_case_for_each_line_of_the_closed_rule_keeps_the_command(
     tmp_path: Path,
     plain: pytest.MonkeyPatch,
     role: str,
@@ -361,24 +366,91 @@ def test_a_gate_that_the_cap_does_not_fit_keeps_its_command(
     memory: int | None,
     reads: int,
 ) -> None:
+    import shard_discovery
+
+    settings: list[Path] = []
+
+    def settings_read(
+        directory: Path, paths: list[Path]
+    ) -> tuple[Path, str, dict[str, object]]:
+        settings.append(directory)
+        return directory, "", {}
+
+    plain.setattr(shard_discovery, "pytest_config_for_paths", settings_read)
     for name, value in variables.items():
         plain.setenv(name, value)
     started, _, memory_reads = gate_words(plain, tmp_path, memory, (role, command))
     assert started == [command]
-    assert memory_reads == reads
-    for name in variables:
-        plain.delenv(name)
-    plain.setenv("PYTEST_ADDOPTS", "-p no:cacheprovider")
-    capped, kept, _ = gate_words(plain, tmp_path, 6 * GIB)
-    words = kept[0].get("PYTEST_ADDOPTS")
-    assert (capped[0][3], words) == ("--maxprocesses=3", "-p no:cacheprovider")
+    assert (memory_reads, settings) == (reads, [])
 
 
-def test_a_project_whose_settings_cap_the_workers_keeps_its_command(
+def test_a_settings_file_beside_the_test_paths_that_caps_the_workers_keeps_the_command(
     tmp_path: Path, plain: pytest.MonkeyPatch
 ) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "pytest.ini").write_text(
+        "[pytest]\naddopts = --maxprocesses=1\n"
+    )
+    command = ["pytest", "-n", "auto", "tests"]
+    assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
     (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --maxprocesses=1\n")
-    assert gate_words(plain, tmp_path, 6 * GIB)[0] == [AUTO]
+    assert gate_words(plain, tmp_path, 4 * GIB)[0] == [AUTO]
+    (tmp_path / "pytest.ini").unlink()
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "b" / "pytest.ini").write_text("[pytest]\naddopts = --maxprocesses=1\n")
+    command = ["pytest", "-n", "auto", "a", "b"]
+    assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
+
+
+def test_an_override_of_the_worker_limit_keeps_the_command(
+    tmp_path: Path, plain: pytest.MonkeyPatch
+) -> None:
+    command = [*AUTO, "-o", "addopts=--maxprocesses=1"]
+    assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
+    for value in ("--maxprocesses=1", "-o addopts=--maxprocesses=1"):
+        plain.setenv("PYTEST_ADDOPTS", value)
+        assert gate_words(plain, tmp_path, 4 * GIB)[0] == [AUTO]
+
+
+def test_a_launcher_that_sets_the_worker_variables_keeps_the_command(
+    tmp_path: Path, plain: pytest.MonkeyPatch
+) -> None:
+    for setting in (
+        "PYTEST_ADDOPTS=--maxprocesses=1",
+        "PYTEST_XDIST_AUTO_NUM_WORKERS=4",
+    ):
+        command = ["env", setting, "pytest", "-n", "auto"]
+        assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
+
+
+def test_the_launchers_that_hard_eng_writes_get_the_cap(
+    tmp_path: Path, plain: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from python_setup import parallel_pytest, python_gate_command
+
+    def tests_gate(path: Path) -> list[str]:
+        gates = json.loads(path.read_text())["packages"]
+        return next(
+            c["command"] for g in gates for c in g["checks"] if c.get("role") == "tests"
+        )
+
+    template = tests_gate(SOURCE / ".agents/skills/he/templates/hard-eng.python.json")
+    commands = [tests_gate(SOURCE / "hard-eng.gates.json")]
+    for manager in ("uv", "poetry"):
+        gate: Gate = {
+            "name": "tests",
+            "role": "tests",
+            "command": python_gate_command(template, manager),
+        }
+        parallel_pytest({"path": ".", "language": "python", "checks": [gate]})
+        commands.append(gate["command"])
+    for command in commands:
+        start = len(command) - command[::-1].index("pytest")
+        capped = [*command[:start], "--maxprocesses=2", *command[start:]]
+        assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [capped]
 
 
 def test_a_real_tests_gate_with_a_cap_of_two_starts_two_workers_and_its_children_run(
@@ -403,15 +475,15 @@ def test_a_shard_run_gets_the_cap_right_after_its_pytest_word(
     tmp_path: Path, plain: pytest.MonkeyPatch
 ) -> None:
     shard = [*AUTO, "--cov-fail-under=0", "--", "tests/test_a.py"]
-    started = gate_words(plain, tmp_path, 6 * GIB, ("tests", shard))[0]
-    assert started == [["uv", "run", "pytest", "--maxprocesses=3", *shard[3:]]]
+    started = gate_words(plain, tmp_path, 4 * GIB, ("tests", shard))[0]
+    assert started == [[*AUTO[:4], "--maxprocesses=2", *shard[4:]]]
     rerun = [*AUTO, "--junitxml=rerun.xml", "tests/test_a.py"]
-    behind = gate_words(plain, tmp_path, 6 * GIB, ("tests-behind-utc", rerun))[0]
-    assert behind == [["uv", "run", "pytest", "--maxprocesses=3", *rerun[3:]]]
-    budget = gate_words(plain, tmp_path, 6 * GIB, space=GIB)[0][0]
-    assert budget[:6] == ["uv", "run", "pytest", "--maxprocesses=3", "-n", "auto"]
-    assert budget[6].startswith("--basetemp=")
-    assert len(budget) == 7
+    behind = gate_words(plain, tmp_path, 4 * GIB, ("tests-behind-utc", rerun))[0]
+    assert behind == [[*AUTO[:4], "--maxprocesses=2", *rerun[4:]]]
+    budget = gate_words(plain, tmp_path, 4 * GIB, space=GIB)[0][0]
+    assert budget[:7] == [*AUTO[:4], "--maxprocesses=2", "-n", "auto"]
+    assert budget[7].startswith("--basetemp=")
+    assert len(budget) == 8
 
 
 def test_a_killed_tests_gate_names_its_cap_in_the_signal_note(
