@@ -26,6 +26,7 @@ Single source: Keep the event count and path record in the same audit branch. Us
 
 Blockers: None
 Authority: Local plan, code, tests and commits. Delivery remains with the maintainer.
+Decision: Two base copies can agree on their lowest rate and leave no room for variation. The sampler reads row measures variation across more runs. Use the larger of its noise per base scan and the gap between the two base rates.
 
 ## Acceptance + steps
 
@@ -39,8 +40,8 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 - [x] Regression: The counter reports raw sampler reads and scans separately. The strict file-open row counts a read of the same stat path outside the sampler. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_a_stat_open_outside_the_sampler_still_fails_the_strict_count` on `hook_work.py`.
 - [x] Logic: The repaired pre-push entry gives a verdict with equal file-open counts in five real comparisons of the same hook tree. → N/A — fixtures cannot prove repeatability of real pre-push runs on the machine. controls/equal-1.log through controls/equal-5.log each give a positive count verdict with five counted samples per side and no CPU phase.
 - [x] Logic: A hook with one additional open still gives a negative count verdict in three real comparisons. → N/A — fixtures cannot prove the real hook outcome. controls/positive-1.log through controls/positive-3.log each show one more source-file open on head and a negative count verdict.
-- [x] Logic: Only numeric process stat paths under /proc count as sampler reads. Judge the displayed reads per scan against base plus the gap between base and control rates. A side with zero scans counts its reads in full, normally zero. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan`.
-- [x] Logic: The sampler verdict uses the minimum in each printed row. A lower displayed head rate gives no warning even when the pooled head rate is higher. → `tests/test_hook_work_names.py::test_sampler_verdict_uses_the_counts_in_the_table`.
+- [x] Logic: Only numeric process stat paths under /proc count as sampler reads. The rate uses the minimum in each printed row. A side with zero scans counts its reads in full, normally zero. A lower displayed head rate gives no warning even when the pooled head rate is higher. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count`, `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan` and `tests/test_hook_work_names.py::test_sampler_verdict_uses_the_counts_in_the_table`.
+- [ ] Logic: Head may exceed the base rate by the larger of the gap between base and control rates and the read noise divided by the base scan count. Use one as the divisor for zero scans. → `tests/test_hook_work_names.py::test_sampler_rate_allows_the_larger_measured_spread`.
 - [x] Logic: The command refuses fewer than one timed pass in one line. → `tests/test_hook_work_outcomes.py::test_zero_timed_passes_give_one_line_of_help`.
 - [x] Logic: A linked home and its real path both display as home. → `tests/test_hook_work_names.py::test_open_diagnostics_mask_a_linked_home_and_its_target`.
 - [x] Logic: File-open paths remain visible when imports disagree, a pre-push fails or counted or timed runs end differently. → `tests/test_hook_work_outcomes.py::test_two_copies_of_the_base_that_disagree_give_no_verdict`, `tests/test_hook_work_outcomes.py::test_refused_pre_push_still_names_control_opens` and `tests/test_hook_work_outcomes.py::test_unlike_endings_still_name_head_opens`.
