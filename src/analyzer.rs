@@ -111,12 +111,11 @@ fn packages(root: &Path) -> Result<Packages, String> {
                 .map_err(|e| e.to_string())?,
             None => base,
         };
-        if !library
-            .to_file_path()
-            .is_ok_and(|path| path.starts_with(&dir) && !path.starts_with(dir.join(".git")))
-        {
+        let library = library.to_file_path().map_err(|_| CONFIG)?;
+        if !library.starts_with(&dir) || library.starts_with(dir.join(".git")) {
             return Err(format!("package library outside {}", git::shown(&dir)));
         }
+        let library = Url::from_directory_path(library).map_err(|_| CONFIG)?;
         if libraries.insert(name.to_owned(), library).is_some() {
             return Err(format!("duplicate package {name}"));
         }
@@ -187,6 +186,7 @@ impl Packages {
 
 fn directives(
     entry: &Path,
+    app: &Path,
     packages: &Packages,
     seen: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
@@ -194,6 +194,22 @@ fn directives(
     while let Some(file) = pending.pop() {
         if !seen.insert(file.clone()) {
             continue;
+        }
+        for dir in file.ancestors().skip(1) {
+            if dir == app || packages.roots.contains(dir) {
+                break;
+            }
+            for name in [CONFIG, "pubspec.yaml"] {
+                let marker = dir.join(name);
+                if !matches!(fs::symlink_metadata(&marker),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+                {
+                    return Err(format!(
+                        "{} is under a nested package at {}",
+                        git::shown(&file),
+                        git::shown(&marker)
+                    ));
+                }
+            }
         }
         let unknown = || format!("cannot read Dart directives in {}", git::shown(&file));
         let source = fs::read_to_string(&file).map_err(|_| unknown())?;
@@ -342,7 +358,7 @@ pub(crate) fn run(
         let mut seen = BTreeSet::new();
         let after = |file: &Path, packages: &Packages| {
             if store.is_some() && refusal.is_none() {
-                refusal = directives(file, packages, &mut seen).err();
+                refusal = directives(file, &root, packages, &mut seen).err();
             }
         };
         if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {

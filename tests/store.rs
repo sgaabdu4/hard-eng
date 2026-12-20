@@ -2749,6 +2749,26 @@ echo '{"version":1,"diagnostics":[]}'
             fs::remove_dir_all(&repo.records)?;
         }
     }
+    write(&app, "lib/main.dart", "import 'package:app/other.inc';")?;
+    write(&app, "other.inc", "int value=1;")?;
+    write(
+        &app,
+        "lib/other.inc",
+        "export '../../../home/outside.dart';",
+    )?;
+    write(
+        &app,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib"}]}"#,
+    )?;
+    let out = check()?;
+    assert!(
+        out.status.success() && say(&out).contains("lib/other.inc"),
+        "{}",
+        say(&out)
+    );
+    fs::remove_dir_all(&repo.records)?;
+    fs::remove_file(app.join("lib/other.inc"))?;
     write(&app, "lib/main.dart", "analyzer: {}")?;
     for _ in 0..2 {
         let out = check()?;
@@ -2763,6 +2783,87 @@ echo '{"version":1,"diagnostics":[]}'
             Evidence::ToolReport { .. }
         ));
         fs::remove_dir_all(&repo.records)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_nested_package_cannot_reuse_the_apps_analysis_after_its_own_dependency_changes() -> Fine {
+    let repo = ws::repo("analyzer-nested", false)?;
+    let home = repo.root.with_file_name("home");
+    let sdk = home.join("flutter/bin/cache/dart-sdk");
+    write(&sdk, "version", "3.14.2")?;
+    write(
+        &sdk,
+        "bin/dart",
+        r#"#!/bin/sh
+if grep -q 'int raw()' "$HOME/dep2/lib/dep.dart"; then
+    echo '{"version":1,"diagnostics":[]}'
+else
+    echo '{"version":1,"diagnostics":[{"code":"undefined_function"}]}'
+    exit 1
+fi
+"#,
+    )?;
+    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let app = repo.root.join("app");
+    let config = ".dart_tool/package_config.json";
+    let list = |name: &str, dep: &str| -> Result<String, Box<dyn Error>> {
+        let uri = url::Url::from_directory_path(home.join(dep)).map_err(|_| "dependency URI")?;
+        Ok(serde_json::json!({"configVersion":2,"packages":[
+            {"name":name,"rootUri":"../","packageUri":"lib/"},
+            {"name":"dep","rootUri":uri.as_str(),"packageUri":"lib/"}
+        ]})
+        .to_string())
+    };
+    let tool = app.join("tool");
+    write(&home, "dep1/lib/dep.dart", "int raw() => 1;")?;
+    write(&app, "pubspec.yaml", "name: app\n")?;
+    write(&app, config, &list("app", "dep1")?)?;
+    write(
+        &tool,
+        "bin/t.dart",
+        "import 'package:dep/dep.dart'; int t() => raw();",
+    )?;
+    let path = std::env::join_paths([sdk.join("bin"), PathBuf::from("/usr/bin")])?;
+    let check = || {
+        ws::program()
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&repo.records)
+            .current_dir(&app)
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .env("PATH", &path)
+            .output()
+    };
+    for (manifest, resolved) in [(true, true), (false, true), (true, false)] {
+        if manifest {
+            write(&tool, "pubspec.yaml", "name: tool\n")?;
+        }
+        if resolved {
+            write(&tool, config, &list("tool", "dep2")?)?;
+        }
+        for (source, pass) in [("int raw() => 1;", true), ("int other() => 1;", false)] {
+            write(&home, "dep2/lib/dep.dart", source)?;
+            let out = check()?;
+            assert_eq!(out.status.success(), pass, "{}", say(&out));
+            assert!(
+                say(&out).contains("nested package") && say(&out).contains("tool/bin/t.dart"),
+                "{}",
+                say(&out)
+            );
+            assert!(matches!(
+                record_of(&repo, "dart-analyze")?.evidence,
+                Evidence::ToolReport { .. }
+            ));
+            fs::remove_dir_all(&repo.records)?;
+        }
+        if manifest {
+            fs::remove_file(tool.join("pubspec.yaml"))?;
+        }
+        if resolved {
+            fs::remove_file(tool.join(config))?;
+        }
     }
     Ok(())
 }
