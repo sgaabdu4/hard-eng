@@ -682,7 +682,8 @@ def test_a_branch_made_from_the_base_with_no_review_gets_a_round(
 def test_a_reset_onto_a_plain_findings_record_gets_a_round(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    found = reviewed(branch, "findings")
+    finding = "extra.py:1 `must fix` the value is wrong\nVERDICT: findings"
+    found = reviewed(branch, "findings", finding)
     git(branch, "switch", "-q", "-c", "side")
     git(branch, "branch", "-f", "feature", "main")
     git(branch, "branch", "-f", "feature", found)
