@@ -69,7 +69,11 @@ rule:
                     - kind: decorated_definition
                       all:
                         - has: {kind: decorator, regex: '^@(tenacity\.|backoff\.)?(retry|on_exception|on_predicate)\b'}
-                        - has: &use {kind: identifier, pattern: $CLIENT, stopBy: end}
+                        - has: &use
+                            kind: identifier
+                            pattern: $CLIENT
+                            not: {inside: {kind: attribute, field: attribute}}
+                            stopBy: end
                     - kind: for_statement
                       all:
                         - has: {field: right, regex: '^(tenacity\.)?(Async)?Retrying\('}

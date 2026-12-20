@@ -17,6 +17,7 @@ rule:
                 stopBy: end
                 has:
                   kind: import_statement
+                  stopBy: end
                   has:
                     kind: aliased_import
                     regex: '^functools\s+as\s+'
@@ -34,6 +35,7 @@ rule:
             stopBy: end
             has:
               kind: import_from_statement
+              stopBy: end
               regex: '^from\s+functools\s+import'
               has:
                 field: name

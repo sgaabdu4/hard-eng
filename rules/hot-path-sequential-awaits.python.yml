@@ -4,10 +4,10 @@ syntax: groups
 rule:
   all:
     - kind: expression_statement
-    - has: {pattern: '$A = await $X'}
+    - has: {kind: assignment, all: [{has: {field: left, pattern: $A}}, {has: {field: right, kind: await}}]}
     - precedes:
         kind: expression_statement
-        has: {pattern: '$B = await $Y'}
+        has: {kind: assignment, all: [{has: {field: left, pattern: $B}}, {has: {field: right, kind: await}}]}
         not:
           has:
             kind: await
@@ -15,9 +15,9 @@ rule:
             has: {pattern: $A, stopBy: end}
     - not:
         all:
-          - has: {pattern: '$A = await $OWNER.$M($$$)'}
+          - has: {kind: assignment, has: {field: right, pattern: 'await $OWNER.$M($$$)'}}
           - precedes:
-              has: {pattern: '$B = await $OWNER.$N($$$)'}
+              has: {kind: assignment, has: {field: right, pattern: 'await $OWNER.$N($$$)'}}
           - has:
               kind: attribute
               stopBy: end
