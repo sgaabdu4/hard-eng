@@ -1,0 +1,177 @@
+id: ui-screen-styling
+language: Dart
+scope: screen
+oncePerLine: STYLE
+rule:
+  any:
+    - any: [{kind: const_object_expression}, {kind: new_expression}]
+      has:
+        kind: type
+        pattern: $STYLE
+        regex: '^(?:Padding|BoxDecoration|BoxShadow|TextStyle|Border\.(?:all|fromBorderSide|symmetric)|(?:EdgeInsets|BorderRadius)\.\w+)$'
+    - kind: call_expression
+      has:
+        field: function
+        pattern: $STYLE
+        regex: '^(?:Padding|BoxDecoration|BoxShadow|TextStyle|Border\.(?:all|fromBorderSide|symmetric))$'
+    - kind: member_expression
+      pattern: $STYLE
+      regex: '^(?:EdgeInsets|BorderRadius)\.\w+$'
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        Padding();
+        TextStyle();
+      }
+    path: embedded/ui/ui-screen-styling-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        BoxDecoration();
+      }
+    path: embedded/ui/ui-screen-styling-bad-1.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        BoxShadow();
+      }
+    path: embedded/ui/ui-screen-styling-bad-2.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        EdgeInsets.all(4);
+      }
+    path: embedded/ui/ui-screen-styling-bad-3.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        BorderRadius.circular(8);
+      }
+    path: embedded/ui/ui-screen-styling-bad-4.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Border.all();
+      }
+    path: embedded/ui/ui-screen-styling-bad-5.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Border.fromBorderSide(side);
+      }
+    path: embedded/ui/ui-screen-styling-bad-6.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Border.symmetric();
+      }
+    path: embedded/ui/ui-screen-styling-bad-7.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Padding();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const EdgeInsets.all(1);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const BoxDecoration();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const TextStyle();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const BorderRadius.all(radius);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Padding(); TextStyle();
+      }
+    path: embedded/ui/view.dart
+    lines: [2, 2]
+  - source: |-
+      Future<void> f() async {
+        new Padding();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Border.all();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const BoxShadow();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const EdgeInsets.symmetric();
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      void f() { Padding(); Padding(); }
+    path: embedded/ui/view.dart
+    lines: [1]
+  - source: |-
+      void f() { Padding(); const Padding(); TextStyle(); }
+    path: embedded/ui/view.dart
+    lines: [1, 1]
+  - source: |-
+      void f() { EdgeInsets.all(1); EdgeInsets.all(2); }
+    path: embedded/ui/view.dart
+    lines: [1]
+  - source: |-
+      void f() { const EdgeInsets.all(1); const EdgeInsets.only(top: 2); }
+    path: embedded/ui/view.dart
+    lines: [1, 1]
+  - source: |-
+      void f() { Border.all(); new Border.all(); }
+    path: embedded/ui/view.dart
+    lines: [1]
+good:
+  - source: |-
+      Future<void> f() async {
+        Title();
+      }
+    path: embedded/ui/ui-screen-styling-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async {
+        CustomPadding();
+      }
+    path: embedded/ui/ui-screen-styling-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        Border();
+      }
+    path: embedded/ui/ui-screen-styling-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        // TextStyle()
+      }
+    path: embedded/ui/ui-screen-styling-near-2.dart
+  - source: |-
+      Future<void> f() async {
+        const SizedBox();
+      }
+    path: embedded/ui/view.dart
