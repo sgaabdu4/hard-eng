@@ -1,14 +1,41 @@
 use super::from_str;
 use serde_json::Value;
 
-pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str), String> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scope {
+    Production,
+    Web,
+    Colour,
+    Jsx,
+    Library,
+    Base,
+    Screen,
+    Typed,
+    Loading,
+}
+
+pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope), String> {
     let (yaml, examples) = text
         .split_once("\n---\n")
         .ok_or("missing --- before examples")?;
-    let config: Value = from_str(yaml).map_err(|e| e.to_string())?;
+    let mut config: Value = from_str(yaml).map_err(|e| e.to_string())?;
+    let scope = match config.as_object_mut().and_then(|o| o.remove("scope")) {
+        None => Scope::Production,
+        Some(value) => match value.as_str() {
+            Some("web") => Scope::Web,
+            Some("colour") => Scope::Colour,
+            Some("jsx") => Scope::Jsx,
+            Some("library") => Scope::Library,
+            Some("base") => Scope::Base,
+            Some("screen") => Scope::Screen,
+            Some("typed") => Scope::Typed,
+            Some("loading") => Scope::Loading,
+            _ => return Err(format!("unknown scope {value}")),
+        },
+    };
     keys(
         &config,
-        &["id", "language", "rule", "constraints", "constants"],
+        &["id", "language", "rule", "constraints", "constants", "when"],
     )?;
     let id = config["id"].as_str().ok_or("missing rule id")?;
     if id.is_empty() || id.contains(['.', '/', '\\']) || id.contains(char::is_whitespace) {
@@ -54,7 +81,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str), Stri
     for bad in samples["bad"].as_array().ok_or("expected bad examples")? {
         keys(bad, &["source", "lines"])?;
     }
-    Ok((config, examples))
+    Ok((config, examples, scope))
 }
 
 fn keys(value: &Value, supported: &[&str]) -> Result<(), String> {

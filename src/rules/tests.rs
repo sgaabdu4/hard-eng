@@ -1,6 +1,144 @@
 use super::*;
 
 #[test]
+fn path_conditions_apply_only_to_the_branch_that_captured_a_node() -> Result<(), String> {
+    let yaml = SAMPLE.replace(
+        "  pattern: bad()",
+        "  any:\n    - all: [{pattern: 'bad()'}, {pattern: '$HIT'}]\n    - pattern: 'other()'\nwhen:\n  HIT: {folders: [lower, leaf]}",
+    );
+    let engine = Engine::load(&[(NAME, &yaml)])?;
+    for (file, count) in [
+        ("a/leaf/x.ts", 2),
+        ("lower/sub/y.ts", 2),
+        ("lowercase/z.ts", 1),
+    ] {
+        assert_eq!(engine.scan([(file, "bad();other()")])?.len(), count);
+    }
+    refused(&yaml.replace("HIT:", "UNKNOWN:"), "UNKNOWN");
+    let suffix = yaml.replace("folders: [lower, leaf]", "exceptStemSuffix: button");
+    let scoped = Engine::load(&[(NAME, &suffix)])?;
+    for (file, count) in [("SaveButton.tsx", 1), ("ButtonGroup.tsx", 2)] {
+        assert_eq!(scoped.scan([(file, "bad();other()")])?.len(), count);
+    }
+    refused(&yaml.replace("folders:", "folder:"), "folder");
+    Ok(())
+}
+
+#[test]
+fn scope_uses_membership_theme_and_rendering_context() -> Result<(), String> {
+    let ui = Context {
+        ui: true,
+        ..Context::default()
+    };
+    let library = Context {
+        library: true,
+        ..ui
+    };
+    let generated = Context {
+        generated: true,
+        ..ui
+    };
+    let code = "bad()";
+    for (scope, path, context, source, expected) in [
+        ("screen", "src/x.tsx", ui, code, true),
+        ("screen", "src/x.tsx", Context::default(), code, false),
+        ("screen", "src/x.tsx", library, code, false),
+        ("screen", "src/x.tsx", generated, code, false),
+        ("screen", "app/a/route.ts", ui, code, false),
+        ("screen", "pages/api/a.ts", ui, code, false),
+        (
+            "screen",
+            "a.ts",
+            ui,
+            "const s = '<!doctype html>'; bad()",
+            false,
+        ),
+        (
+            "screen",
+            "a.tsx",
+            ui,
+            "import {ImageResponse} from 'next/og'; new ImageResponse(); bad()",
+            false,
+        ),
+        (
+            "base",
+            "a.tsx",
+            ui,
+            "import {Document} from '@react-pdf/renderer'; use(Document); bad()",
+            false,
+        ),
+        (
+            "base",
+            "a.tsx",
+            ui,
+            "import {Html} from '@react-email/components'; use(Html); bad()",
+            false,
+        ),
+        (
+            "base",
+            "a.tsx",
+            ui,
+            "import {Html} from '@react-email/components'; bad()",
+            true,
+        ),
+        ("base", "a.tsx", library, code, false),
+        ("base", "app/a/route.ts", ui, code, true),
+        ("typed", "ui/Theme.ts", library, code, false),
+        ("typed", "ui/Theme.tsx", library, code, true),
+        ("colour", "ui/MyTokens.tsx", ui, code, false),
+        ("colour", "src/palettes/x.ts", ui, code, false),
+        ("colour", "src/tailwind.config.ts", ui, code, false),
+        ("colour", "src/Colourful.ts", ui, code, true),
+        ("jsx", "src/x.ts", ui, code, false),
+        ("jsx", "src/x.tsx", ui, code, true),
+        ("loading", "src/x.ts", ui, code, false),
+        ("loading", "src/x.tsx", library, code, true),
+        (
+            "library",
+            "ui/atoms/X.tsx",
+            library,
+            "export const X=bad()",
+            true,
+        ),
+        (
+            "library",
+            "ui/atoms/X.stories.tsx",
+            library,
+            "export const X=bad()",
+            false,
+        ),
+        ("library", "ui/atoms/X.tsx", library, code, false),
+    ] {
+        let yaml = SAMPLE.replace("rule:", &format!("scope: {scope}\nrule:"));
+        let engine = Engine::load(&[(NAME, &yaml)])?;
+        let hits = engine.scan_with_context([(path, source, context)])?;
+        assert_eq!(!hits.is_empty(), expected, "{scope} {path} {source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ui_scope_selects_owned_web_files_without_changing_production_rules() -> Result<(), String> {
+    let web = SAMPLE.replace("rule:", "scope: web\nrule:");
+    let engine = Engine::load(&[(NAME, &web)])?;
+    for path in [
+        "src/a.mts",
+        "tests/a.ts",
+        ".hooks/a.ts",
+        ".agents/a.ts",
+        ".claude/a.ts",
+        "src/test_a.ts",
+        "src/a_test.ts",
+        "src/a.spec.tsx",
+    ] {
+        assert!(engine.scan([(path, "bad()")])?.is_empty(), "{path}");
+    }
+    assert_eq!(engine.scan([("src/a.ts", "bad()")])?.len(), 1);
+    refused(&web.replace("scope: web", "scope: wrong"), "wrong");
+    Ok(())
+}
+
+#[test]
 fn constants_fold_only_literal_expressions_and_same_file_const_literals() -> Result<(), String> {
     let numbers = r#"id: first
 language: TypeScript
@@ -195,7 +333,7 @@ fn every_rule_in_the_folder_runs_its_examples() -> Result<(), String> {
         .map(|e| e.map(|e| e.file_name()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    names.retain(|name| name != "README.md" && name != "CANDIDATES.md");
+    names.retain(|name| name != "README.md" && name != "CANDIDATES.md" && name != "LIMITS.md");
     names.sort();
     assert_eq!(
         names,
@@ -279,6 +417,9 @@ fn missing_ids_and_malformed_names_are_refused() {
 
 #[test]
 fn duplicate_rule_id_and_language_never_double_the_findings() -> Result<(), String> {
+    let scoped = SAMPLE.replace("rule:", "scope: jsx\nrule:");
+    let duplicate = Engine::load(&[(NAME, &scoped), (NAME, &scoped)]);
+    assert!(duplicate.err().is_some_and(|e| e.contains("duplicate")));
     let js = SAMPLE.replace("TypeScript", "JavaScript");
     let engine = Engine::load(&[(NAME, SAMPLE), ("first.javascript.yml", &js)])?;
     assert_eq!(

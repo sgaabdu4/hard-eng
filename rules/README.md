@@ -2,10 +2,10 @@
 
 Add one file for each rule and language in this folder. Name it
 `<id>.typescript.yml` or `<id>.javascript.yml`. The build embeds every rule.
-Only README.md and CANDIDATES.md are documentation.
+Only README.md, CANDIDATES.md and LIMITS.md are documentation.
 TypeScript rules also run on TSX, and JavaScript rules also run on JSX.
 
-Use `id`, `language`, `rule` and optional `constraints` and `constants` at the top level.
+Use `id`, `language`, `rule` and optional `constraints`, `constants`, `scope` and `when` at the top level.
 The build rejects unsupported keys, including keys inside relations.
 Findings use the rule's `id`.
 Use a line containing only `---` before the examples. Each list must have
@@ -30,6 +30,39 @@ near: ['bad(1)']
 ```
 
 Run `cargo test --lib rules` to check all the examples.
+
+## File scope
+
+Omit `scope` for the default production filter. For UI rules, the caller
+passes repository-relative paths and a `Context` per file to
+`Engine::scan_with_context`. Set `ui` and `library` from the respective
+path lists, `generated` for generated sources and `pdf_part` or `image_part`
+for parts identified through imports from other files. The convenience
+`scan` method assumes all five flags are false. Neither method reads files.
+
+UI scopes exclude tool directories, tests and generated files. TypeScript
+UI examples run as TSX so they can include tags. All scopes below start
+with JS, JSX, TS and TSX.
+
+| Scope | Further selection |
+| --- | --- |
+| web | All four extensions |
+| colour | Outside theme and token paths |
+| jsx | JSX and TSX outside theme and token paths |
+| library | Exported library parts outside stories |
+| base | UI outside the library, PDF and email |
+| screen | UI outside the library, tokens, PDF, email, images, routes and standalone HTML |
+| typed | UI outside tokens and PDF |
+| loading | UI except plain TS |
+
+The screen and typed scopes treat theme files as tokens only in plain JS and TS.
+
+Use `when: {TARGET: {folders: [lower, leaf]}}` to restrict a branch
+that binds `$TARGET` to files under either folder. The names are whole
+path segments, matched without case. Branches without that capture still
+apply. Use `exceptStemSuffix: button` to skip one branch in files whose
+stem ends in Button, regardless of case. UI snippets exercise patterns independently of file selection.
+Run the scope tests to check selection with paths and project context.
 
 Use `constants: {DELAY: {below: 17}}` to require a numeric capture below
 17. Use `constants: {VALUE: {unlessText: {characters: 20, words: 2}}}`

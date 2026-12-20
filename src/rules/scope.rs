@@ -1,0 +1,217 @@
+use super::{Scope, Tree, production};
+use std::{cell::OnceCell, path::Path};
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Condition {
+    Folders(Vec<String>),
+    ExceptStemSuffix(String),
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Context {
+    pub ui: bool,
+    pub library: bool,
+    pub generated: bool,
+    pub pdf_part: bool,
+    pub image_part: bool,
+}
+
+fn test(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or_default();
+    parts.any(|part| {
+        matches!(
+            part,
+            "test" | "tests" | "integration_test" | "test_driver" | "__tests__"
+        )
+    }) || name.starts_with("test_")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name
+            .rsplit_once('.')
+            .is_some_and(|(stem, _)| stem.ends_with("_test"))
+}
+
+fn theme(path: &str) -> bool {
+    let word = |s: &str| {
+        matches!(
+            s.to_ascii_lowercase().trim_end_matches('s'),
+            "theme" | "token" | "color" | "colour" | "palette"
+        )
+    };
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    name.starts_with("tailwind.config.")
+        || dir.split('/').any(word)
+        || stem.split('+').any(|part| {
+            let tail = part
+                .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                .find(|s| !s.is_empty())
+                .unwrap_or_default();
+            word(tail)
+                || tail
+                    .char_indices()
+                    .any(|(i, c)| c.is_ascii_uppercase() && tail.get(i..).is_some_and(word))
+        })
+}
+
+impl Scope {
+    pub(super) fn reads(self, path: &str, context: Context) -> bool {
+        if self == Self::Production {
+            return production(path);
+        }
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if context.generated
+            || test(path)
+            || path.starts_with(".hooks/")
+            || path.starts_with(".agents/")
+            || path.starts_with(".claude/")
+            || !matches!(ext, "js" | "jsx" | "ts" | "tsx")
+        {
+            return false;
+        }
+        let token = matches!(ext, "js" | "ts") && theme(path);
+        match self {
+            Self::Production | Self::Web => true,
+            Self::Colour => !theme(path),
+            Self::Jsx => matches!(ext, "jsx" | "tsx") && !theme(path),
+            Self::Library => context.library && !path.contains(".stories."),
+            Self::Base => context.ui && !context.library,
+            Self::Screen => context.ui && !context.library && !token,
+            Self::Typed => context.ui && !token,
+            Self::Loading => context.ui && ext != "ts",
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum Exemption {
+    Pdf,
+    Email,
+    Other,
+}
+
+pub(super) struct Facts<'a> {
+    file: &'a str,
+    tree: &'a Tree,
+    context: Context,
+    exemption: OnceCell<Option<Exemption>>,
+}
+
+impl<'a> Facts<'a> {
+    pub(super) fn allows(&self, condition: &Condition) -> bool {
+        match condition {
+            Condition::ExceptStemSuffix(suffix) => !Path::new(self.file)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|stem| {
+                    stem.to_ascii_lowercase()
+                        .ends_with(&suffix.to_ascii_lowercase())
+                }),
+            Condition::Folders(names) => self
+                .file
+                .rsplit('/')
+                .skip(1)
+                .any(|dir| names.iter().any(|name| dir.eq_ignore_ascii_case(name))),
+        }
+    }
+
+    pub(super) fn new(file: &'a str, tree: &'a Tree, context: Context) -> Self {
+        Self {
+            file,
+            tree,
+            context,
+            exemption: OnceCell::new(),
+        }
+    }
+
+    pub(super) fn accepts(&self, scope: Scope) -> bool {
+        let exemption = || self.exemption.get_or_init(|| self.exemption());
+        match scope {
+            Scope::Base => !matches!(exemption(), Some(Exemption::Email | Exemption::Pdf)),
+            Scope::Screen => exemption().is_none(),
+            Scope::Typed => !matches!(exemption(), Some(Exemption::Pdf)),
+            Scope::Library => self.tree.root().children().any(|n| {
+                if n.kind() != "export_statement" {
+                    return false;
+                }
+                let Some(decl) = n.field("declaration") else {
+                    return false;
+                };
+                let name = decl
+                    .field("name")
+                    .or_else(|| decl.children().find_map(|c| c.field("name")));
+                name.is_some_and(|id| {
+                    !self.file.ends_with('x')
+                        || id.text().starts_with(|c: char| c.is_ascii_uppercase())
+                })
+            }),
+            _ => true,
+        }
+    }
+
+    fn exemption(&self) -> Option<Exemption> {
+        if self.context.pdf_part {
+            return Some(Exemption::Pdf);
+        }
+        let root = self.tree.root();
+        let mut found = None;
+        for import in root
+            .children()
+            .filter(|n| n.kind() == "import_statement" && !n.text().starts_with("import type "))
+        {
+            let Some(module) = import.field("source") else {
+                continue;
+            };
+            let raw = module.text();
+            let path = raw.trim_matches(['\'', '"']);
+            let kind = match path.split('/').next()? {
+                "pdf-lib" | "jspdf" | "pdfmake" => Exemption::Pdf,
+                "@react-pdf" if path.starts_with("@react-pdf/renderer") => Exemption::Pdf,
+                "@react-email" | "mjml" => Exemption::Email,
+                _ if matches!(path, "next/og" | "@vercel/og")
+                    && root.text().contains("ImageResponse") =>
+                {
+                    Exemption::Other
+                }
+                _ => continue,
+            };
+            let used = import.dfs().any(|id| {
+                id.kind() == "identifier"
+                    && !id.parent().is_some_and(|p| {
+                        p.field("alias").is_some_and(|a| a.range() != id.range())
+                            || p.text().starts_with("type ")
+                    })
+                    && root.dfs().any(|n| {
+                        n.kind() == "identifier"
+                            && !import.range().contains(&n.range().start)
+                            && n.text() == id.text()
+                    })
+            });
+            if used {
+                if kind == Exemption::Pdf {
+                    return Some(kind);
+                }
+                if kind == Exemption::Email || found.is_none() {
+                    found = Some(kind)
+                }
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+        let path = format!("/{}", self.file);
+        let script = path.ends_with(".ts") || path.ends_with(".js");
+        (self.context.image_part
+            || (script
+                && (path.contains("/pages/api/")
+                    || (path.contains("/app/")
+                        && (path.ends_with("/route.ts") || path.ends_with("/route.js")))
+                    || root.text().to_ascii_lowercase().contains("<!doctype html"))))
+        .then_some(Exemption::Other)
+    }
+}

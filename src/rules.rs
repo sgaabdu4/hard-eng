@@ -6,10 +6,16 @@ use serde::Deserialize;
 
 mod constants;
 mod schema;
+mod scope;
+
+use schema::Scope;
+pub use scope::Context;
 
 const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
 struct Rule {
+    scope: Scope,
+    when: std::collections::BTreeMap<String, scope::Condition>,
     config: RuleConfig<Language>,
     constants: std::collections::BTreeMap<String, constants::Condition>,
 }
@@ -57,14 +63,33 @@ impl Engine {
         &self,
         files: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<Vec<Location>, String> {
+        self.scan_with_context(
+            files
+                .into_iter()
+                .map(|(path, text)| (path, text, Context::default())),
+        )
+    }
+
+    pub fn scan_with_context<'a>(
+        &self,
+        files: impl IntoIterator<Item = (&'a str, &'a str, Context)>,
+    ) -> Result<Vec<Location>, String> {
         let mut hits = Vec::new();
-        for (file, source) in files {
+        for (file, source, context) in files {
             let Some(lang) = language(file) else { continue };
+            let rules = self
+                .rules
+                .iter()
+                .filter(|r| r.config.language == lang && r.scope.reads(file, context));
+            if rules.clone().next().is_none() {
+                continue;
+            }
             #[cfg(test)]
             self.parses.set(self.parses.get() + 1);
             let tree = parse(lang, source).map_err(|e| format!("{file}: {e}"))?;
-            for rule in self.rules.iter().filter(|r| r.config.language == lang) {
-                for line in lines(&tree, rule)? {
+            let facts = scope::Facts::new(file, &tree, context);
+            for rule in rules.filter(|r| facts.accepts(r.scope)) {
+                for line in lines(&tree, rule, Some(&facts))? {
                     hits.push(Location {
                         file: file.to_owned(),
                         line: Some(line),
@@ -78,7 +103,14 @@ impl Engine {
 }
 
 fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> {
-    let (mut yaml, examples) = schema::documents(name, text)?;
+    let (mut yaml, examples, scope) = schema::documents(name, text)?;
+    let when = yaml
+        .as_object_mut()
+        .and_then(|obj| obj.remove("when"))
+        .map(serde_json::from_value::<std::collections::BTreeMap<String, scope::Condition>>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
     let constants = yaml
         .as_object_mut()
         .and_then(|obj| obj.remove("constants"))
@@ -89,10 +121,12 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
     let mut config: SerializableRuleConfig<Language> =
         serde_json::from_value(yaml).map_err(|e| e.to_string())?;
     let examples: Examples = from_str(examples).map_err(|e| e.to_string())?;
-    if rules
-        .iter()
-        .any(|rule| rule.config.id == config.id && rule.config.language == config.language)
-    {
+    if rules.iter().any(|rule| {
+        rule.config.id == config.id
+            && (rule.config.language == config.language
+                || (config.language == Language::TypeScript
+                    && rule.config.language == Language::Tsx))
+    }) {
         return Err(format!(
             "duplicate rule {} for {}",
             config.id, config.language
@@ -103,19 +137,31 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
         languages.push(Language::Tsx);
     }
     for lang in languages {
+        if lang == Language::TypeScript && matches!(scope, Scope::Jsx | Scope::Loading) {
+            continue;
+        }
         config.language = lang;
         let compiled = RuleConfig::try_from(config.clone(), &GlobalRules::default())
             .map_err(|e| format!("{e:?}"))?;
+        for var in when.keys() {
+            if !compiled.matcher.defined_vars().contains(var.as_str()) {
+                return Err(format!("unbound scope capture {var}"));
+            }
+        }
         for var in constants.keys() {
             if !compiled.matcher.defined_vars().contains(var.as_str()) {
                 return Err(format!("unbound constant capture {var}"));
             }
         }
         let rule = Rule {
+            scope,
+            when: when.clone(),
             config: compiled,
             constants: constants.clone(),
         };
-        examples.check(&rule).map_err(|e| format!("{lang}: {e}"))?;
+        if lang != Language::TypeScript || scope == Scope::Production {
+            examples.check(&rule).map_err(|e| format!("{lang}: {e}"))?;
+        }
         rules.push(rule);
     }
     Ok(())
@@ -143,7 +189,7 @@ impl Examples {
 
 fn check_example(rule: &Rule, kind: &str, source: &str, expected: &[u32]) -> Result<(), String> {
     let tree = parse(rule.config.language, source).map_err(|e| format!("{kind}: {e}"))?;
-    let actual = lines(&tree, rule)?;
+    let actual = lines(&tree, rule, None)?;
     if actual != expected {
         return Err(format!(
             "{kind}: expected lines {expected:?}, got {actual:?} for {source}"
@@ -160,9 +206,16 @@ fn parse(lang: Language, source: &str) -> Result<Tree, String> {
     Ok(Tree::doc(doc))
 }
 
-fn lines(tree: &Tree, rule: &Rule) -> Result<Vec<u32>, String> {
+fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<Vec<u32>, String> {
     tree.root()
         .find_all(&rule.config.matcher)
+        .filter(|m| {
+            facts.is_none_or(|file| {
+                rule.when.iter().all(|(name, condition)| {
+                    m.get_env().get_match(name).is_none() || file.allows(condition)
+                })
+            })
+        })
         .filter(|m| {
             rule.constants.iter().all(|(name, condition)| {
                 m.get_env()
@@ -174,8 +227,8 @@ fn lines(tree: &Tree, rule: &Rule) -> Result<Vec<u32>, String> {
         .collect()
 }
 
-fn language(path: &str) -> Option<Language> {
-    if path.split('/').any(|part| {
+fn production(path: &str) -> bool {
+    !path.split('/').any(|part| {
         matches!(
             part,
             ".agents"
@@ -192,9 +245,10 @@ fn language(path: &str) -> Option<Language> {
             || part.ends_with("_test.py")
             || part.ends_with("_test.dart")
             || part.ends_with("Tests.swift")
-    }) {
-        return None;
-    }
+    })
+}
+
+fn language(path: &str) -> Option<Language> {
     match std::path::Path::new(path).extension()?.to_str()? {
         "ts" | "mts" | "cts" => Some(Language::TypeScript),
         "tsx" => Some(Language::Tsx),
