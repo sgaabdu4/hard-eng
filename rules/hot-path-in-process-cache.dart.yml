@@ -1,0 +1,48 @@
+id: hot-path-in-process-cache
+language: Dart
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^(?:Async(?:Cache|Memoizer)(?:\s*<[^()]+>)?|AsyncCache\s*\.\s*ephemeral)$'
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        AsyncCache(ttl);
+        AsyncMemoizer<int>();
+      }
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        AsyncCache<String>(ttl);
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        AsyncCache.ephemeral();
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        AsyncMemoizer();
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      read();
+    }
+near:
+  - |-
+    Future<void> f() async {
+      Cache(ttl);
+    }
+  - |-
+    Future<void> f() async {
+      x.AsyncCache(ttl);
+    }
+  - |-
+    Future<void> f() async {
+      AsyncCache.other();
+    }
