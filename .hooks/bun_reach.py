@@ -48,7 +48,9 @@ def without_store_bun(path: str) -> str:
     """The check's own PATH keeps its Bun; only a tests gate gets the store's."""
     folder = pinned_bun()[1].resolve()
     entries = path.split(os.pathsep)
-    return os.pathsep.join(entry for entry in entries if Path(entry).resolve() != folder)
+    return os.pathsep.join(
+        entry for entry in entries if Path(entry).resolve() != folder
+    )
 
 
 def tests_bun_path(role: object, command: list[str], path: str) -> str:
@@ -62,7 +64,9 @@ def tests_bun_path(role: object, command: list[str], path: str) -> str:
     found = "none"
     if bun is not None:
         version = [bun, "--version"]
-        answer = subprocess.run(version, capture_output=True, text=True, timeout=30)
+        answer = subprocess.run(
+            version, capture_output=True, text=True, timeout=30, check=False
+        )
         found = answer.stdout.strip() or "none"
     raise ValueError(MISSING_PIN.format(pin=pin, found=found))
 

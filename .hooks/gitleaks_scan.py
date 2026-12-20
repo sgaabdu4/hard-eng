@@ -405,7 +405,9 @@ ROLE_ENVIRONMENT = {
 }
 
 
-def with_pinned_bun(role: object, command: list[str], environment: dict[str, str]) -> None:
+def with_pinned_bun(
+    role: object, command: list[str], environment: dict[str, str]
+) -> None:
     if command and Path(command[0]).name.startswith("bun"):
         from bun_reach import tests_bun_path
 
