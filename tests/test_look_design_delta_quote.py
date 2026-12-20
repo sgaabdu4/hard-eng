@@ -1,13 +1,25 @@
 """In a design-delta read, a quote of an added or changed line in the opening words of a Fail line is the design's words, never the reviewer's own claim, under every rule; the item text is checked in full, as on develop."""
 
+import hashlib
+import shutil
 from pathlib import Path
 
 import pytest
-from test_look import good_answer, install_agent, look_project, make_images, run_look
+from conftest import commit, git
+from test_look import (
+    good_answer,
+    install_agent,
+    look_project,
+    make_images,
+    prompt_text,
+    run_look,
+)
 from test_look_design_delta import (
     DELTA,
+    DELTA_NOTE,
     PLACE,
     add_line,
+    answer,
     captured,
     clean_round,
     designed,
@@ -156,3 +168,140 @@ def test_two_quotes_before_the_first_item_count_for_both_items_of_the_line(
     assert record["outcome"] == "findings"
     assert first in fail_line(record, "Craft")
     assert second in fail_line(record, "Craft")
+
+
+SHOWN = [
+    (
+        'Alignment: Fail — "Cards sit 16px apart": image-1.png: card [judgement] sits wrong Fix: change it.',
+        "Alignment: Fail — image-1.png: card [judgement] sits wrong Fix: change it.",
+    ),
+    (
+        'Craft: Fail — "Use 16px body text" "Paint every error in #d32f2f": '
+        + "image-1.png: body text [judgement] looks off; image-2.png: error [judgement] looks off Fix: change it.",
+        "Craft: Fail — image-1.png: body text [judgement] looks off; image-2.png: error [judgement] looks off Fix: change it.",
+    ),
+    (
+        'Alignment: Fail — The chip breaks "Chips sit 16px from the top": image-1.png: chip [judgement] sits low Fix: change it.',
+        "Alignment: Fail — The chip breaks: image-1.png: chip [judgement] sits low Fix: change it.",
+    ),
+    (
+        'Alignment: Fail — Both cards: image-1.png: card [judgement] breaks "Cards sit 16px apart" Fix: change it.',
+        'Alignment: Fail — Both cards: image-1.png: card [judgement] breaks "Cards sit 16px apart" Fix: change it.',
+    ),
+    (
+        'Design system: Fail — "Brand navy on every header bar": image-1.png: header [judgement] is grey Fix: change it.',
+        'Design system: Fail — "Brand navy on every header bar": image-1.png: header [judgement] is grey Fix: change it.',
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"), SHOWN, ids=["one", "two", "words", "none", "design-system"]
+)
+def test_an_earlier_line_is_shown_without_the_quotes_of_its_opening_words(
+    stored: str, shown: str
+) -> None:
+    import look_records
+
+    assert look_records.shown_line(stored) == shown
+
+
+POINT = "image-1.png: status chip [judgement] sits wrong"
+LINES = {
+    "size": "Every card shows its status chip 16px from the top right.",
+    "ratio": "Every status chip keeps a 4.5:1 contrast on its card.",
+    "colour": "Every status chip is painted in #d32f2f on its card.",
+}
+
+
+def later_read(project: Path, read: str) -> None:
+    from test_look_ends import branch_off
+
+    if read == "delta":
+        add_line(project, line="Buttons use the brand radius.")
+        return
+    if read == "full":
+        branch_off(project)
+        git(project, "checkout", "-q", "-b", "feature")
+    (project / "later.txt").write_text(f"{read}\n")
+    commit(project, "later")
+
+
+def shown_point(tmp_path: Path, project: Path, images: list[Path]) -> str:
+    copy = tmp_path / "copy"
+    shutil.copytree(project, copy)
+    moved = [copy / image.relative_to(project) for image in images]
+    prompt = next_round(tmp_path, copy, moved, {})[1]
+    return next(line for line in prompt.splitlines() if line.startswith("R1: "))
+
+
+def repeated(
+    tmp_path: Path, project: Path, line: str, read: str
+) -> tuple[Path, dict[str, object], str]:
+    """A design-delta read counts the point with the line quoted in its opening words; a later read shows it, and the reviewer repeats the shown line word for word."""
+    import look
+
+    images = clean_round(tmp_path, project, count=1)
+    add_line(project, line=line)
+    point = f'"{line.rstrip(".")}": {POINT}'
+    assert (
+        next_round(tmp_path, project, images, {"Alignment": point})[0]["outcome"]
+        == "findings"
+    )
+    head = git(project, "rev-parse", "HEAD").strip()
+    digests = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
+    earlier = look.record_path(project, head, digests)
+    later_read(project, read)
+    shown = shown_point(tmp_path, project, images)
+    body = shown.removeprefix("R1: Alignment: Fail — ").rpartition(" Fix: change it.")[
+        0
+    ]
+    assert (
+        shown == f"R1: Alignment: Fail — {body} Fix: change it. (frames: image-1.png)"
+    )
+    still = "Recheck R1: still shown. image-1.png: status chip"
+    log = install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": body}, still))
+    record = run_look(project, "claude", images)
+    prompt = prompt_text(log)
+    assert shown in prompt
+    closing = "These images already had their open read on this branch: image-1.png"
+    assert (DELTA_NOTE in prompt, closing in prompt) == {
+        "delta": (True, False),
+        "closing": (False, True),
+        "full": (False, False),
+    }[read]
+    return earlier, record, shown
+
+
+@pytest.mark.parametrize(
+    ("value", "read"),
+    [
+        ("size", "closing"),
+        ("ratio", "closing"),
+        ("colour", "closing"),
+        ("size", "full"),
+        ("size", "delta"),
+    ],
+)
+def test_an_earlier_point_repeated_as_shown_counts_as_the_same_point(
+    tmp_path: Path, project: Path, value: str, read: str
+) -> None:
+    record = repeated(tmp_path, project, LINES[value], read)[1]
+    assert record["outcome"] == "findings"
+    assert POINT in fail_line(record, "Alignment")
+    assert not_counted(record) == []
+
+
+def test_the_earlier_record_and_its_look_block_keep_the_quote(
+    tmp_path: Path, project: Path
+) -> None:
+    import json
+
+    import look
+
+    earlier, _, shown = repeated(tmp_path, project, LINES["size"], "closing")
+    stored = json.loads(earlier.read_text())
+    quoted = f'"{LINES["size"].rstrip(".")}": {POINT}'
+    assert quoted in fail_line(stored, "Alignment")
+    assert quoted in look.block_text(stored)
+    assert '"' not in shown
