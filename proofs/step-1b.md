@@ -7,7 +7,7 @@ The evidence covers Linux. Each row distinguishes the production job from an iso
 | File graph, machine store, booking table and report reader work together | Not proven | The file graph is for inspection. It keeps the package selection and can add packages. No stored job is narrowed by the file graph. |
 | The machine store shares passing results | Proven | The round 6 repair run of `cargo test --locked --test store second_worktree` passed all four cases. Five TypeScript jobs restored reports. In the pure Dart trial the first worktree stored a pass and the second hit twice. |
 | The booking table admits work and recovers leases | Proven | In the two-worktree Linux sweep with a 1,536 MiB ceiling, 15 of 19 arrivals waited. Five parents were killed and no lease remained. The observer caught a short reservation and a missing lease removal. |
-| A no-change run starts no tool and ends under 0.1 s | Not proven | The real copy had no warm Bun starts. Flutter had no warm Dart start. The target held at 5,000 installed files and failed at 50,000 and 200,000. Git still runs. |
+| A no-change run starts no tool and ends under 0.1 s | Not proven | The real copy had no warm Bun starts. Flutter had no warm Dart start. The 100 ms target held at 5,000 files with four workers. At 50,000 files three of 20 runs exceeded it. Git still runs. |
 | Two worktrees of one tree share each stored job result | Proven | Five TypeScript jobs and the pure Dart control hit across worktrees. The generated Flutter app also hit in a linked worktree using the same external packages. |
 | A job kind excluded from storage stays uncached | Proven | The switch-off scan ran on a warm store. Four invalid analyzer reports each ran twice without a hit. |
 | A shared package test hit supplies its coverage file to changed-line cover | Proven | For both covered and uncovered edits the restored LCOV bytes and the coverage verdict matched the forced run. |
@@ -30,11 +30,11 @@ The evidence covers Linux. Each row distinguishes the production job from an iso
 
 Each size had 20 warm runs with an aged digest index. The walk still visits the installed tree and compares file metadata before reusing a digest. The measurements give no cutoff between the sampled sizes.
 
-| Installed files | Median ms | Worst ms | Above 100 ms | Median walk ms |
-|---:|---:|---:|---:|---:|
-| 5,000 | 18.281 | 19.660 | 0 | 9.028 |
-| 50,000 | 100.075 | 102.119 | 11 | 86.431 |
-| 200,000 | 380.655 | 471.544 | 20 | 360.390 |
+| Workers | Installed files | Median ms | Worst ms | Above 100 ms | Median walk ms |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 5,000 | 19.150 | 21.469 | 0 | 8.126 |
+| 4 | 50,000 | 88.799 | 133.223 | 3 | 72.748 |
+| 4 | 200,000 | 325.397 | 508.420 | 20 | 293.909 |
 
 ## Offline Flutter trial
 

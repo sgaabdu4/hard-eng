@@ -59,6 +59,8 @@ struct Entry {
 #[derive(Serialize, Deserialize, Default)]
 struct Index {
     written: i64,
+    prefix: String,
+    digest: String,
     entries: Vec<Entry>,
 }
 
@@ -192,7 +194,8 @@ impl Disk {
             .unwrap_or_default();
         let mut current = Index {
             written,
-            entries: Vec::new(),
+            prefix: text_of(prefix)?.to_owned(),
+            ..Index::default()
         };
         walk(root, prefix, "", &mut current.entries)?;
         for entry in &current.entries {
@@ -202,29 +205,33 @@ impl Disk {
         let empty = Index::default();
         let prior = old.as_ref().unwrap_or(&empty);
         let reread = hash_files(root, prior, &mut current.entries)?;
-        let changed = old.as_ref().and_then(|last| current.changed(last));
-        if let Some(path) = path
-            && (reread || current.entries != prior.entries)
+        let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
+        let mut changed = None;
+        if let Some(last) = old.as_ref()
+            && !reread
+            && last.prefix == current.prefix
+            && last.entries == current.entries
         {
-            current.save(&path);
-        }
-        let mut body = format!("project {:?}\n", text_of(prefix)?);
-        let mut files = 0;
-        for entry in current.entries {
-            if entry.stat.is_some() {
-                files += 1;
+            current.digest.clone_from(&last.digest);
+        } else {
+            changed = old.as_ref().and_then(|last| current.changed(last));
+            let mut body = format!("project {:?}\n", current.prefix);
+            for entry in &current.entries {
+                body.push_str(&format!(
+                    "{:?} {:?} {:?}\n",
+                    entry.path,
+                    entry.mode(),
+                    entry.value
+                ));
             }
-            body.push_str(&format!(
-                "{:?} {:?} {:?}\n",
-                entry.path,
-                entry.mode(),
-                entry.value
-            ));
+            current.digest = sha256_hex(body.as_bytes());
+            if let Some(path) = path {
+                current.save(&path);
+            }
         }
-        let digest = sha256_hex(body.as_bytes());
         eprintln!("disk walk: {} us", started.elapsed().as_micros());
         Ok(Self {
-            digest,
+            digest: current.digest,
             files,
             changed,
         })
@@ -321,6 +328,37 @@ mod tests {
     use super::{Entry, Index, Stat, fs};
 
     #[test]
+    fn the_cached_tree_digest_follows_the_project_prefix_and_every_entry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("tree-digest")?;
+        let root = folder.path().join("root");
+        fs::create_dir_all(root.join("one"))?;
+        fs::create_dir_all(root.join("two"))?;
+        let file = root.join("one/source");
+        fs::write(&file, "old")?;
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let store = super::Store::new(folder.path().join("store"));
+        let digest = |prefix: &str, cache| {
+            super::Disk::scan(&root, std::path::Path::new(prefix), cache, |_| Ok(()))
+                .map(|d| d.digest)
+                .map_err(|e| e.0)
+        };
+        let first = digest("one", Some(&store))?;
+        let saved = fs::read(store.stats(&root))?;
+        let index: serde_json::Value = serde_json::from_slice(&saved[64..])?;
+        assert_eq!(index["digest"], first);
+        assert_eq!(digest("one", Some(&store))?, first);
+        let other = digest("two", Some(&store))?;
+        assert_ne!(other, first);
+        assert_eq!(other, digest("two", None)?);
+        fs::write(&file, "new")?;
+        let changed = digest("two", Some(&store))?;
+        assert_ne!(changed, other);
+        assert_eq!(changed, digest("two", None)?);
+        Ok(())
+    }
+
+    #[test]
     fn an_aged_digest_is_reused_only_with_every_matching_field()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = crate::work::TempFolder::create("digest")?;
@@ -342,6 +380,7 @@ mod tests {
         let mut index = Index {
             written,
             entries: vec![file],
+            ..Index::default()
         };
         let read = |index: &Index| entry().hash(root, index, 0).map_err(|e| e.0);
         assert!(!read(&index)?);
