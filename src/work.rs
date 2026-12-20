@@ -310,7 +310,7 @@ fn refuse_other_bunfigs(
     Ok(())
 }
 
-fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
+pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
     for cause in pick.causes() {
         match cause {
             Cause::UnsupportedWorkspacePattern { side, pattern } => {

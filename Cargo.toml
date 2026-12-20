@@ -31,6 +31,10 @@ sha2 = "0.11.3"
 similar = { version = "3.3.0", default-features = false, features = ["text"] }
 tar = { version = "0.4.47", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+tree-sitter = "0.27.3"
+tree-sitter-dart = "0.3.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-typescript = "0.23.2"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
 url = { version = "2.5.9", default-features = false, features = ["std"] }
 yaml_serde = "0.10.7"

@@ -1,3 +1,5 @@
+mod impact;
+pub(crate) use impact::impact;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,6 +25,9 @@ pub enum Reason {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cause {
+    UnknownInput {
+        path: String,
+    },
     UnownedFile {
         path: String,
     },

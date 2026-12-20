@@ -1,0 +1,363 @@
+use super::{Cause, manifest_dependencies, owner, packages, pick_with};
+use crate::git::{self, DetachedCheckout, TreeHasher};
+use crate::project::Project;
+use crate::verify;
+use crate::work::{self, CheckError};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+use tree_sitter::{Node, Parser};
+
+type Paths = BTreeSet<String>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Language {
+    Script,
+    Python,
+    Dart,
+}
+
+fn language(path: &str) -> Option<Language> {
+    match path.rsplit_once('.')?.1 {
+        "ts" | "tsx" | "js" | "jsx" | "mts" | "cts" | "mjs" | "cjs" => Some(Language::Script),
+        "py" => Some(Language::Python),
+        "dart" => Some(Language::Dart),
+        _ => None,
+    }
+}
+
+fn test(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    verify::is_test_file(path)
+        || name.ends_with("_test.dart")
+        || name.ends_with("_test.py")
+        || name.starts_with("test_") && name.ends_with(".py")
+}
+
+fn local(dir: &Path, spec: &str) -> Option<String> {
+    let mut target = dir.to_path_buf();
+    for part in Path::new(spec).components() {
+        match part {
+            Component::Normal(name) => target.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if target.pop() => {}
+            _ => return None,
+        }
+    }
+    target.into_os_string().into_string().ok()
+}
+
+struct Resolver<'a> {
+    files: &'a Paths,
+    external: BTreeMap<String, Paths>,
+    workspace: BTreeMap<String, String>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(root: &Path, files: &'a Paths) -> Self {
+        let dirs = packages(root);
+        let workspace: BTreeMap<_, _> = dirs
+            .iter()
+            .filter_map(|dir| Some((manifest_dependencies(root, dir)?.0?, dir.clone())))
+            .collect();
+        let mut external = BTreeMap::new();
+        for dir in dirs {
+            if let Some((_, deps)) = manifest_dependencies(root, &dir) {
+                let declared = deps
+                    .into_iter()
+                    .map(|d| d.name)
+                    .filter(|d| !workspace.contains_key(d))
+                    .collect();
+                external.insert(dir, declared);
+            }
+        }
+        let workspace = workspace
+            .into_iter()
+            .filter_map(|(name, dir)| {
+                let manifest = super::read_json(root, &format!("{dir}/package.json"))?;
+                let exports = &manifest["exports"];
+                let entry = exports.as_str().or_else(|| exports["."].as_str())?;
+                let path = local(Path::new(&dir), entry.strip_prefix("./")?)?;
+                (Path::new(&path).starts_with(&dir) && files.contains(&path))
+                    .then_some((name, path))
+            })
+            .collect();
+        Self {
+            files,
+            external,
+            workspace,
+        }
+    }
+
+    fn script(&self, file: &str, spec: &str, found: &mut Paths) -> Option<()> {
+        if spec.starts_with("node:") || spec.starts_with("bun:") || spec == "bun" {
+            return Some(());
+        }
+        if let Some(path) = self.workspace.get(spec) {
+            found.insert(path.clone());
+            return Some(());
+        }
+        if !spec.starts_with('.') {
+            let dir = owner(self.external.keys(), file)?;
+            return self.external[dir]
+                .iter()
+                .any(|name| {
+                    spec == name
+                        || spec
+                            .strip_prefix(name)
+                            .is_some_and(|part| part.starts_with('/'))
+                })
+                .then_some(());
+        }
+        let path = local(Path::new(file).parent()?, spec)?;
+        let stem = path.strip_suffix(".js").unwrap_or(&path);
+        let mut matches = Paths::new();
+        if self.files.contains(&path) {
+            matches.insert(path.clone());
+        }
+        for ext in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"] {
+            for candidate in [format!("{stem}.{ext}"), format!("{path}/index.{ext}")] {
+                if self.files.contains(&candidate) {
+                    matches.insert(candidate);
+                }
+            }
+        }
+        if matches.is_empty() {
+            return None;
+        }
+        found.extend(matches);
+        Some(())
+    }
+
+    fn python(&self, file: &str, module: &str, items: &[&str], found: &mut Paths) -> Option<()> {
+        let name = module.trim_start_matches('.');
+        let levels = module.len() - name.len();
+        let mut dir = PathBuf::new();
+        if levels > 0 {
+            dir = Path::new(file).parent()?.to_owned();
+            for _ in 1..levels {
+                if !dir.pop() {
+                    return None;
+                }
+            }
+        }
+        let path = local(&dir, &name.replace('.', "/"))?;
+        let mut matched = false;
+        for stem in
+            std::iter::once(path.clone()).chain(items.iter().map(|item| format!("{path}/{item}")))
+        {
+            for candidate in [format!("{stem}.py"), format!("{stem}/__init__.py")] {
+                if self.files.contains(&candidate) {
+                    found.insert(candidate);
+                    matched = true;
+                }
+            }
+        }
+        for parent in Path::new(&path).ancestors().skip(1) {
+            let init = parent
+                .join("__init__.py")
+                .into_os_string()
+                .into_string()
+                .ok()?;
+            if self.files.contains(&init) {
+                found.insert(init);
+            }
+        }
+        matched.then_some(())
+    }
+
+    fn imports(&self, file: &str, source: &str, kind: Language) -> Option<Paths> {
+        let grammar = match kind {
+            Language::Python => tree_sitter_python::LANGUAGE,
+            Language::Dart => tree_sitter_dart::LANGUAGE,
+            Language::Script if file.ends_with("sx") => tree_sitter_typescript::LANGUAGE_TSX,
+            Language::Script => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        };
+        let mut parser = Parser::new();
+        parser.set_language(&grammar.into()).ok()?;
+        let tree = parser.parse(source, None)?;
+        if tree.root_node().has_error() {
+            return None;
+        }
+        let mut found = Paths::new();
+        let mut cursor = tree.walk();
+        let text = |node: Node<'_>| source.get(node.byte_range());
+        loop {
+            let node = cursor.node();
+            match (kind, node.kind()) {
+                (Language::Script, "import_statement" | "export_statement") => {
+                    if let Some(value) = node.child_by_field_name("source") {
+                        self.script(file, literal(text(value)?)?, &mut found)?;
+                    } else if node.kind() == "import_statement" {
+                        return None;
+                    }
+                }
+                (Language::Script, "call_expression") => {
+                    let call = text(node.child_by_field_name("function")?)?;
+                    if matches!(call, "require" | "import" | "require.resolve") {
+                        let arg = node.child_by_field_name("arguments")?.named_child(0)?;
+                        self.script(file, literal(text(arg)?)?, &mut found)?;
+                    }
+                }
+                (Language::Dart, "uri") => {
+                    let uri = literal(text(node)?)?;
+                    if !uri.starts_with("dart:") {
+                        let path = local(Path::new(file).parent()?, uri)?;
+                        if !self.files.contains(&path) {
+                            return None;
+                        }
+                        found.insert(path);
+                    }
+                }
+                (Language::Python, "import_from_statement") => {
+                    let module = text(node.child_by_field_name("module_name")?)?;
+                    let mut items = Vec::new();
+                    for child in node.children_by_field_name("name", &mut node.walk()) {
+                        items.push(text(child.child_by_field_name("name").unwrap_or(child))?);
+                    }
+                    self.python(file, module, &items, &mut found)?;
+                }
+                (Language::Python, "import_statement") => {
+                    for child in node.children_by_field_name("name", &mut node.walk()) {
+                        self.python(
+                            file,
+                            text(child.child_by_field_name("name").unwrap_or(child))?,
+                            &[],
+                            &mut found,
+                        )?;
+                    }
+                }
+                (Language::Python, "call")
+                    if matches!(
+                        text(node.child_by_field_name("function")?)?,
+                        "__import__" | "importlib.import_module"
+                    ) =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
+            if !cursor.goto_first_child() {
+                while !cursor.goto_next_sibling() {
+                    if !cursor.goto_parent() {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn literal(text: &str) -> Option<&str> {
+    let quote = text.chars().next()?;
+    let value = text.strip_prefix(quote)?.strip_suffix(quote)?;
+    (matches!(quote, '\'' | '"') && !value.contains([quote, '\\', '$'])).then_some(value)
+}
+
+#[derive(Default)]
+struct Edges {
+    imports: BTreeSet<(String, String)>,
+    unknown: Paths,
+}
+
+impl Edges {
+    fn read(root: &Path, files: &Paths, languages: &BTreeSet<Language>) -> Self {
+        let resolver = Resolver::new(root, files);
+        let mut edges = Self::default();
+        for file in files {
+            let Some(kind) = language(file).filter(|kind| languages.contains(kind)) else {
+                continue;
+            };
+            let imports = git::read_project_file(root, file)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|source| resolver.imports(file, &source, kind));
+            if let Some(found) = imports {
+                edges
+                    .imports
+                    .extend(found.into_iter().map(|target| (file.clone(), target)));
+            } else {
+                edges.unknown.insert(file.clone());
+            }
+        }
+        edges
+    }
+}
+
+fn affected(before: &Edges, after: &Edges, mut changed: Paths) -> Paths {
+    let mut consumers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (from, to) in before.imports.union(&after.imports) {
+        consumers.entry(to).or_default().push(from);
+    }
+    for (_, target) in before.imports.difference(&after.imports) {
+        changed.insert(target.clone());
+    }
+    let mut pending: Vec<_> = changed.iter().cloned().collect();
+    while let Some(file) = pending.pop() {
+        for &consumer in consumers.get(file.as_str()).into_iter().flatten() {
+            if changed.insert(consumer.to_owned()) {
+                pending.push(consumer.to_owned());
+            }
+        }
+    }
+    changed
+}
+
+pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
+    let root = root.canonicalize().map_err(work::io)?;
+    let base = git::resolve(&root, base)?;
+    let hasher = TreeHasher::new(&root);
+    let tree = hasher.hash()?;
+    let changed: Paths = git::changes(&root, &base)?
+        .into_iter()
+        .map(|change| change.path)
+        .collect();
+    let dir = git::temp_dir().join(format!(
+        "hard-eng-impact-{}-{}",
+        std::process::id(),
+        work::unique()
+    ));
+    let checkout = DetachedCheckout::new(&root, &dir, &base)?;
+    let old = checkout.path().join(git::prefix(&root)?);
+    let base_files: Paths = git::files_at(&root, &base, ".")?.into_iter().collect();
+    let head_files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();
+    let languages = changed.iter().filter_map(|path| language(path)).collect();
+    let before = Edges::read(&old, &base_files, &languages);
+    let after = Edges::read(&root, &head_files, &languages);
+    let unknown: Paths = before
+        .unknown
+        .union(&after.unknown)
+        .cloned()
+        .chain(changed.iter().filter(|p| language(p).is_none()).cloned())
+        .collect();
+    let mut files = affected(&before, &after, changed);
+    let causes = unknown
+        .iter()
+        .map(|path| Cause::UnknownInput { path: path.clone() })
+        .collect();
+    let pick = pick_with(
+        &old,
+        &root,
+        &[],
+        &files.iter().cloned().collect::<Vec<_>>(),
+        causes,
+    );
+    work::refuse_unsure(&pick)?;
+    if pick.is_all() {
+        files.extend(base_files.union(&head_files).cloned());
+    }
+    let tests: Vec<_> = files.iter().filter(|p| test(p)).collect();
+    let project = Project::read(&root).map_err(|error| CheckError(error.to_string()))?;
+    let units: Paths = project
+        .units_for(&pick)
+        .iter()
+        .map(|unit| unit.name.clone())
+        .collect();
+    if hasher.hash()? != tree {
+        return Err(CheckError(
+            "the project changed while reading imports".into(),
+        ));
+    }
+    Ok(
+        json!({"files":files,"tests":tests,"packages":pick.packages(),"removed":pick.removed(),"units":units,"unresolved":unknown,"all":pick.is_all()}),
+    )
+}

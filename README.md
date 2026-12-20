@@ -122,6 +122,10 @@ In a standalone app with a regular `pubspec.yaml` and no `package.json`, run `ha
 
 `hard-eng units --base <commit>` prints, as JSON, the deploy units of `hard-eng.json` that the change reaches: a unit whose path is a picked package. A widened pick gives every unit. The command chooses only and deploys nothing.
 
+`hard-eng impact --base <commit>` reports the file graph for a workspace with a deploy map. It reads imports at the base and in the working tree, follows consumers on both sides, and includes the old target of a removed import. The JSON lists files, tests, packages, removed packages and deploy unit names. The `all` field marks a widened pick. The `unresolved` list names files where the graph could not establish the inputs. An unreadable package graph can also widen the pick or stop the command. This command runs no project code. It leaves the full package jobs and their store keys unchanged.
+
+The graph parses TypeScript, TSX, JavaScript, Python and Dart with Tree-sitter. It follows local paths, simple workspace exports and Python package initializers. A missing local target, a computed import, an unsupported export or a non-source edit widens the pick. Python packages and Dart libraries in this trial use the same workspace ownership map. Arbitrary runtime reads, generated imports and custom module loaders are outside the trial. The graph does not authorize a partial test result for the store.
+
 ## The merge decision
 
 `hard-eng decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]` says whether a pull request may merge. It prints `allow` and exits 0, or prints one line for each refusal, each starting with a reason word, and exits 1. It changes nothing on the host.
