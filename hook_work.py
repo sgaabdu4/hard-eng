@@ -149,12 +149,18 @@ def _audit(event, args):
             return
         _state["opens"] += 1
         if args and isinstance(args[0], (str, bytes)):
-            if len(args) > 1 and args[1] is None and isinstance(args[0], str):
+            if len(args) > 2 and isinstance(args[0], str) and args[2] & (_posix.O_WRONLY | _posix.O_RDWR):
                 frame = sys._getframe().f_back
-                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
+                while frame and frame.f_code.co_name in ("open", "write_bytes"):
+                    frame = frame.f_back
+                writer = (frame.f_globals.get("__name__"), frame.f_code.co_name) if frame else None
+                if writer == ("tempfile", "_get_default_tempdir"):
                     _opened.append(args[0].rsplit("/", 1)[0] + "/<probe>")
                     return
-                if frame and frame.f_code.co_name == "_write_atomic" and frame.f_globals.get("__name__") == "importlib._bootstrap_external" and args[2] & _posix.O_WRONLY:
+                if (frame and frame.f_code is _atomic_write) or writer in (
+                    ("_pytest.assertion.rewrite", "_write_pyc"),
+                    ("_pytest.cacheprovider", "_make_cachedir"),
+                ):
                     _opened.append((args[0],))
                     return
             _opened.append(args[0])
@@ -222,6 +228,7 @@ def _flush(last=True):
 
 _chain()
 _posix = sys.modules["posix"]
+_atomic_write = sys.modules["_frozen_importlib_external"]._write_atomic.__code__
 if b"HOOK_WORK_OUT" in _posix.environ:
     open(_posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(_posix.getpid()) + ".live", "w").close()
     import atexit

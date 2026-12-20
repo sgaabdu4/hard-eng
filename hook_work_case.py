@@ -41,7 +41,21 @@ SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
     r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
 )
-BYTECODE = re.compile(r"(/__pycache__/[^/]+\.cpython-[0-9]+\.pyc\.)[0-9]+$")
+CACHE_WRITES = (
+    (re.compile(r"(/__pycache__/[^/]+\.cpython-[0-9]+\.pyc\.)[0-9]+$"), r"\g<1><id>"),
+    (
+        re.compile(
+            r"(/__pycache__/[^/]+\.cpython-[0-9]+-pytest-[0-9]+\.[0-9]+\.[0-9]+\.pyc\.)[0-9]+$"
+        ),
+        r"\g<1><pid>",
+    ),
+    (
+        re.compile(
+            r"(/pytest-cache-files-)[a-z0-9_]{8}(?=/(?:README\.md|\.gitignore|CACHEDIR\.TAG)$)"
+        ),
+        r"\g<1><id>",
+    ),
+)
 TEMP_FOLDERS = (
     "hard-eng-entries-",
     "hard-eng-gitleaks-",
@@ -57,6 +71,13 @@ OPEN_GROUPS = {
     "clone ": ((GATE_TIMES, r"\g<1><pid>"),),
     "~": ((SETTINGS_ID, "<id>"),),
     "temp ": (
+        (re.compile(r"^(/pytest-of-[^/]+/pytest-)[0-9]+(?=/|$)"), r"\g<1><id>"),
+        (
+            re.compile(
+                r"^(/pytest-of-[^/]+/garbage-)[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            ),
+            r"\g<1><id>",
+        ),
         (re.compile(r"^(/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"), r"\g<1><pid>"),
         (re.compile(r"^(/[^/]+\.pyc\.)[0-9]+$"), r"\g<1><id>"),
         (SETTINGS_ID, "<id>"),
@@ -71,8 +92,6 @@ OPEN_GROUPS = {
 
 
 def grouped_open_name(scope: str, name: str, *, writing: bool = False) -> str:
-    if writing and scope == "clone ":
-        return BYTECODE.sub(r"\g<1><id>", name)
     if scope == "temp " and (copy := PUSH_COPY.match(name)):
         rest = name[copy.end() :]
         if rest.startswith("/project/"):
@@ -80,7 +99,10 @@ def grouped_open_name(scope: str, name: str, *, writing: bool = False) -> str:
                 "clone ", rest.removeprefix("/project"), writing=writing
             )
         return copy[1] + "<id>" + rest
-    for pattern, replacement in OPEN_GROUPS.get(scope, ()):
+    rules = (
+        CACHE_WRITES if writing and scope == "clone " else OPEN_GROUPS.get(scope, ())
+    )
+    for pattern, replacement in rules:
         name = pattern.sub(replacement, name)
     return name
 
