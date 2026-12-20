@@ -17,7 +17,7 @@ def test_history_scan_covers_only_commits_a_known_base_lacks(
     base = git(repository, "rev-parse", "HEAD")
     full = ["gitleaks", "git", ".", "--log-opts=--all", "--report-path", "r.sarif"]
     named = gitleaks_scan.new_commits_command(full, "HEAD")
-    assert gitleaks_scan.history_range(named, repository) == [
+    assert gitleaks_scan.history_range("secrets-history", named, repository) == [
         *full[:3],
         f"--log-opts={base}..HEAD",
         *full[4:],
@@ -27,7 +27,10 @@ def test_history_scan_covers_only_commits_a_known_base_lacks(
     assert gitleaks_scan.new_commits_command(full, None) == pushable
     for unknown in (None, "0" * 40, "missing-reference", "--all"):
         command = gitleaks_scan.new_commits_command(full, unknown)
-        assert gitleaks_scan.history_range(command, repository) == pushable
+        assert (
+            gitleaks_scan.history_range("secrets-history", command, repository)
+            == pushable
+        )
     assert capsys.readouterr().out == WIDE * 4
     custom = [*full[:3], "--log-opts=main..HEAD"]
     assert gitleaks_scan.new_commits_command(custom, "HEAD") == custom

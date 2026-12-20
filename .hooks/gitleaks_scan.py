@@ -359,8 +359,10 @@ def new_commits_command(command: list[str], base: str | None) -> list[str]:
     ]
 
 
-def history_range(command: list[str], repository: Path) -> list[str]:
-    """Resolve the base of a history scan as it starts, and print the range it reads."""
+def history_range(role: object, command: list[str], repository: Path) -> list[str]:
+    """Resolve the base of a history scan as it starts, and print the range it reads; other gates run as they are."""
+    if role != "secrets-history":
+        return command
     at = next(
         (
             index
@@ -415,8 +417,7 @@ def run_gate_command(
     """Run ordinary gates directly and point current-file scans at a snapshot; a tests gate with a `space` budget keeps pytest's temporary folders in its own folder and measures them once."""
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
-    if role == "secrets-history":
-        command = history_range(command, directory)
+    command = history_range(role, command, directory)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
     if command[:1] == ["uvx"] or SANDBOX_UV_TOOLS in environment:
         from tool_setup import command_uv_env
