@@ -426,3 +426,31 @@ def test_the_prompt_and_look_md_give_the_quote_place_in_the_same_words() -> None
     look_md = SOURCE / ".agents/skills/he-ship/references/look.md"
     assert QUOTE_PLACE == PLACE
     assert PLACE in look_md.read_text()
+
+
+@pytest.mark.parametrize("cited_first", [True, False], ids=["cited-first", "plain"])
+def test_equal_items_on_two_fail_lines_count_as_one_point_when_one_line_quotes(
+    tmp_path: Path, project: Path, cited_first: bool
+) -> None:
+    images = clean_round(tmp_path, project, count=1)
+    add_line(project, line=TWO["plain"][0])
+    quote = TWO["plain"][0].rstrip(".")
+    card = "image-1.png: card [judgement] looks off"
+    caption = "image-1.png: caption [judgement] looks off"
+    cited = f'- Craft: Fail — "{quote}": {card} Fix: add the chip.'
+    plain = f"- Craft: Fail — {card}; {caption} Fix: remove the shadow."
+    lines = [cited, plain] if cited_first else [plain, cited]
+    install_agent(tmp_path, "claude", 1, with_lines("Craft", lines))
+    record = run_look(project, "claude", images)
+    fixes = (
+        "add the chip; remove the shadow"
+        if cited_first
+        else "remove the shadow; add the chip"
+    )
+    assert record["outcome"] == "findings"
+    assert fail_line(record, "Craft") == (
+        f'Craft: Fail — "{quote}": {card}; {card} Fix: {fixes}'
+    )
+    assert [(e["rule"], e["item"], e["reason"]) for e in not_counted(record)] == [
+        ("Craft", caption, DELTA)
+    ]
