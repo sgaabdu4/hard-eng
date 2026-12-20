@@ -505,7 +505,7 @@ def _cut_note(
 
 
 def _counted_note(ends: list[tuple[str, int]], room: int, span: tuple[str, str]) -> str:
-    listing = f"`{SHOWN_DIFF} --stat {span[0][:12]} {span[1][:12]}`"
+    listing = f"`{SHOWN_DIFF} --name-only {span[0][:12]} {span[1][:12]}`"
     note = f"{CUT_MARK}{room} bytes; it cuts or leaves out {{}} files; {listing} lists them]"
     bound = room - len(note.format(len(ends)).encode())
     return note.format(sum(last > bound for _, last in ends))

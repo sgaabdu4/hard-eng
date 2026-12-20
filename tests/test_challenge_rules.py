@@ -381,7 +381,7 @@ def test_the_cut_note_of_a_change_with_thousands_of_files_gives_their_count_and_
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "main", "HEAD")
     note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
-    listing = f"`{challenge_bundle.SHOWN_DIFF} --stat {point[:12]} {head[:12]}`"
+    listing = f"`{challenge_bundle.SHOWN_DIFF} --name-only {point[:12]} {head[:12]}`"
     form = r"\[diff cut at \d+ bytes; it cuts or leaves out (\d+) files; "
     found = re.fullmatch(form + re.escape(listing) + r" lists them\]", note)
     assert found, note
@@ -423,7 +423,7 @@ def test_a_cut_note_with_too_many_names_for_its_share_gives_the_count_and_the_co
     note = challenge_bundle._cut_note("", kept, 20_000, span)
     room = 20_000 - len(note.encode())
     count = sum(100 * (index + 1) > room for index in range(5000))
-    listing = f"`{challenge_bundle.SHOWN_DIFF} --stat {'a' * 12} {'b' * 12}`"
+    listing = f"`{challenge_bundle.SHOWN_DIFF} --name-only {'a' * 12} {'b' * 12}`"
     assert note == (
         f"{challenge_bundle.CUT_MARK}20000 bytes; it cuts or leaves out {count} "
         f"files; {listing} lists them]"
