@@ -1,0 +1,73 @@
+id: hot-path-json-column
+language: rust
+rule:
+  any: [{kind: string_literal}, {kind: raw_string_literal}]
+  all:
+    - any:
+        - regex: '(?i)\bjsonb\b'
+          not: {regex: '(?i)(?:::|\breturns\b)\s*jsonb\b|\bas\s+jsonb\s*\)'}
+        - regex: '->>|#>>'
+          any:
+            - not: {regex: '(?i)\bauth\s*\.\s*jwt\s*\(|\braw_(?:user|app)_meta_data\b'}
+            - regex: '(?i)(?:^|[,(]|\bselect\s+)\s*(?:\w+\.)?\w+\s*(?:->>|#>>)'
+              not: {regex: '(?i)^\s*(?:r#*)?"\s*select\s+raw_(?:user|app)_meta_data\s*(?:->>|#>>)[^,]*"'}
+  not:
+    inside:
+      any: [{kind: mod_item}, {kind: function_item}]
+      stopBy: end
+      follows:
+        kind: attribute_item
+        regex: '^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
+        stopBy: {not: {any: [{kind: attribute_item}, {kind: line_comment}, {kind: block_comment}]}}
+---
+bad:
+  - source: |-
+      fn check() {
+        let a = "jsonb";
+        let b = "doc->>key";
+      }
+    lines: [2, 3]
+  - source: |-
+      fn check() {
+        let a = "doc#>>key";
+      }
+    lines: [2]
+  - source: |-
+      fn check() {
+        let a = "SELECT auth.jwt()->>'a', data->>'b'";
+      }
+    lines: [2]
+  - source: |-
+      fn check() {
+        let s = "CREATE DOMAIN x AS jsonb";
+      }
+    lines: [2]
+good:
+  - |-
+    fn check() {
+      let a = "json";
+    }
+near:
+  - |-
+    fn check() {
+      let a = "SELECT auth.jwt()->>'sub'";
+    }
+  - |-
+    fn check() {
+      let a = "SELECT raw_user_meta_data->>'name'";
+    }
+  - |-
+    fn check() {
+      let a = "SELECT '{}'::jsonb";
+    }
+  - |-
+    fn check() {
+      let a = "SELECT CAST('{}' AS jsonb)";
+    }
+  - |-
+    fn check() {
+      let a = "jsonbag";
+    }
+  - |-
+    #[cfg(test)]
+    mod tests { fn sample() { let s = "jsonb"; } }

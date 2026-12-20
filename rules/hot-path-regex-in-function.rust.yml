@@ -1,0 +1,106 @@
+id: hot-path-regex-in-function
+language: rust
+rule:
+  kind: call_expression
+  inside: {kind: function_item, stopBy: end}
+  any:
+    - has: {kind: scoped_identifier, regex: '^(?:regex::(?:bytes::)?)?Regex(?:Builder)?::new$'}
+      all:
+        - has:
+            kind: arguments
+            has: {any: [{kind: string_literal}, {kind: raw_string_literal}]}
+    - has: {kind: scoped_identifier, regex: '^(?:regex::)?RegexSet::new$'}
+      all:
+        - has:
+            kind: arguments
+            has:
+              any:
+                - &literals
+                  kind: array_expression
+                  has: &literal {any: [{kind: string_literal}, {kind: raw_string_literal}]}
+                  not:
+                    has:
+                      not:
+                        any: [*literal, {kind: line_comment}, {kind: block_comment}, {regex: '^[\[\],]$'}]
+                - kind: reference_expression
+                  has: *literals
+  all:
+    - not: {inside: {kind: static_item, stopBy: end}}
+    - not:
+        inside:
+          kind: call_expression
+          stopBy: end
+          has: {kind: field_expression, regex: '\.get_or_init$'}
+          not:
+            all:
+              - has: {kind: field_expression, has: {kind: identifier, pattern: $LOCK}}
+              - inside:
+                  kind: function_item
+                  stopBy: end
+                  has:
+                    kind: let_declaration
+                    stopBy: end
+                    has: {field: pattern, pattern: $LOCK}
+                    regex: '=\s*(?:\(\s*)*OnceLock(?:::\s*<[^;]+>)?::(?:new|default)\s*\('
+  not:
+    inside:
+      any: [{kind: mod_item}, {kind: function_item}]
+      stopBy: end
+      follows:
+        kind: attribute_item
+        regex: '^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
+        stopBy: {not: {any: [{kind: attribute_item}, {kind: line_comment}, {kind: block_comment}]}}
+---
+bad:
+  - source: |-
+      fn check() {
+        let a = Regex::new("abc");
+        let b = regex::bytes::RegexBuilder::new(r"x");
+      }
+    lines: [2, 3]
+  - source: |-
+      fn check() {
+        let a = RegexSet::new(["a", "b"]);
+      }
+    lines: [2]
+  - source: |-
+      fn check() {
+        let a = regex::RegexSet::new(&[r"a+", "b"]);
+      }
+    lines: [2]
+  - source: |-
+      fn check() {
+        let r = LazyLock::new(|| Regex::new("x"));
+      }
+    lines: [2]
+  - source: |-
+      fn check() {
+        let once = OnceLock::new();
+        let r = once.get_or_init(|| Regex::new("x"));
+      }
+    lines: [3]
+good:
+  - |-
+    fn check() {
+      let x = known.is_match(text);
+    }
+near:
+  - |-
+    fn check() {
+      let r = Regex::new(pattern);
+    }
+  - |-
+    fn check() {
+      let r = RegexSet::new(["a", pattern]);
+    }
+  - |-
+    fn check() {
+      static R: LazyLock<Regex> = LazyLock::new(|| Regex::new("x").unwrap());
+    }
+  - |-
+    fn check() {
+      let r = SHARED.get_or_init(|| Regex::new("x"));
+    }
+  - |-
+    #[cfg(test)]
+    mod tests { fn sample() { let r = Regex::new("a"); } }
