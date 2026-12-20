@@ -937,13 +937,15 @@ def plan_tests(root: Path, base: str | None) -> set[str]:
     return names
 
 
-def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) -> bool:
+def plan_skips(
+    root: Path, base: str | None, groups: list[Group], since: float
+) -> list[str]:
     from reports import skipped_tests
 
     skipped = sorted(plan_tests(root, base) & skipped_tests(root, groups, since))
     if skipped:
         print("FAIL plan acceptance tests were skipped: " + ", ".join(skipped))
-    return bool(skipped)
+    return skipped
 
 
 MAX_PR_COMMITS = 100

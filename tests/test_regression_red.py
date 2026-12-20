@@ -712,7 +712,7 @@ def _stub_finish_check(
     monkeypatch.setattr(process_group, "save_installed", noop)
     monkeypatch.setattr(process_group, "ci_duties", nope)
     monkeypatch.setattr(process_group, "record_pass", noop)
-    monkeypatch.setattr(change_size, "plan_skips", nope)
+    monkeypatch.setattr(change_size, "plan_skips", lambda *_a, **_k: list[str]())
     monkeypatch.setattr(plans, "report_stage", noop)
     if repro_refused is not None:
 

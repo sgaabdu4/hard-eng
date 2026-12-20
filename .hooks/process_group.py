@@ -516,7 +516,7 @@ def finish_check(
     root: Path,
     base: str | None,
     state: tuple[tuple[str, str, float] | None, frozenset[str], float, bool],
-    outcome: tuple[bool, str | None, list[str], Sequence[str], Sequence[str]],
+    outcome: tuple[bool, str | None, list[str], list[str], list[str]],
     scope: tuple[bool, bool, str | None, str | None, "list[Group]"],
 ) -> bool:
     """Finish post-gate bookkeeping, emit CI repro details and stage status, and write any pass record."""
@@ -527,17 +527,19 @@ def finish_check(
     failed, plan_stage, failed_gates, late, rules = outcome
     quick, static, shard, gate, groups = scope
     save_installed(lock, installed, root, allow_new=not gate)
+    skipped, red = list[str](), list[str]()
     if verify_plan and not late:
-        failed |= change_size.plan_skips(root, base, groups, int(started))
+        skipped = change_size.plan_skips(root, base, groups, int(started))
         if not (quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
             from regression_red import check_regressions as _red
 
-            failed |= _red(root, base, groups, failed_gates, shard, started)
-    failed |= not quick and ci_duties(root, base)
+            red = _red(root, base, groups, failed_gates, shard, started)
+    others = (late, rules, red, skipped, not quick and ci_duties(root, base))
+    failed |= any(others[2:])
     if failed:
         ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
     ran = sum(len(group["checks"]) for group in groups)
-    plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
+    plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran, others)
     record_pass(lock, root, start, failed, groups)
     return failed
 

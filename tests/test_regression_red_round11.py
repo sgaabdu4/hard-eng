@@ -265,9 +265,7 @@ def test_r11_pytest_config_root_isolation_and_no_duplicate_state_key(
         project_files.KEPT["references"][
             ("regression_targets", str(repository), base)
         ] = []
-        assert (
-            regression_red.check_regressions(repository, base, [grp], [], None) is False
-        )
+        assert regression_red.check_regressions(repository, base, [grp], [], None) == []
     assert key_calls == []
 
 

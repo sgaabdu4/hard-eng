@@ -957,24 +957,24 @@ def check_regressions(
     failed_gates: Sequence[str],
     shard: str | None,
     since: float | None = None,
-) -> bool:
+) -> list[str]:
     """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
     if shard == "merge" or STOPPED.is_set():
-        return False
+        return []
     cut = 2 if os.environ.get("CI") or is_ci_env() else 4
     if any(arg.startswith(NARROW_FLAGS[:cut]) for arg in sys.argv[1:]):
-        return False
+        return []
     point = base or judged_point(root)
     cands, order_err = _full_order_candidates(root, point)
     if order_err is not None:
         print(f"FAIL {order_err}", flush=True)
-        return True
+        return [order_err]
     tally = run_recap.Tally()
     if _lockfile_failed(groups, set(failed_gates)):
         for cand in cands or []:
             tally.owe(run_recap.LOCKFILE, cand)
         tally.report(0)
-        return False
+        return []
     problems = regression_red_problems(
         root,
         point,
@@ -987,4 +987,4 @@ def check_regressions(
         tally=tally,
     )
     tally.report(len(problems))
-    return bool(problems)
+    return problems

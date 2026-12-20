@@ -15,6 +15,8 @@ NO_HEAD = "the report of its tests gate holds no passing result for it from this
 PASSES = "a check in which it passes proves it"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 Candidate = tuple[str, str, str, frozenset[str], str]
+Others = tuple[list[str], list[str], list[str], list[str], bool]
+UPDATE = "the update judgement of this Hard Eng update failed; its findings are above"
 
 
 @dataclass
@@ -69,4 +71,30 @@ def blocked(why: str, group: Group, gate: Gate) -> str:
     return (
         f"its tests gate {key} starts no test runner that Hard Eng can run on the "
         "code before the fix"
+    )
+
+
+def _first(text: str) -> str:
+    return (text.strip().splitlines() or [""])[0]
+
+
+def recap(gates: list[str], others: Others | None) -> str:
+    late, rules, red, skipped, edits = others or ([], [], [], [], False)
+    lines = [f"gate failed: {name}" for name in sorted(gates)]
+    lines += [f"plan fault: {_first(text)}" for text in late]
+    lines += [f"rule refusal: {_first(text)}" for text in rules]
+    lines += [f"regression proof failed: {_first(text)}" for text in red]
+    lines += [f"plan test skipped: {name}" for name in skipped]
+    lines += ["a gate changed pushed files"] if edits else []
+    lines = lines or [UPDATE]
+    print(f"Hard Eng: every failure of this run ({len(lines)}):")
+    print("\n".join(f"  {line}" for line in lines))
+    where = f" in {', '.join(sorted(gates))}" if gates else ""
+    more = len(lines) - len(gates)
+    if more == 1:
+        return f"{where}; 1 failure that is not a gate is listed above"
+    return (
+        f"{where}; {more} failures that are not gates are listed above"
+        if more
+        else where
     )
