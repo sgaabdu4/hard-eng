@@ -104,7 +104,7 @@ Evidence: Pending.
 E2E: N/A — no user journey; the tests drive `challenge` in fixture repositories.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call is added; empty and carried cases start no reviewer.
-Retro: Pending.
+Retro: Escaped-bug step at its smallest scope: both faults were on develop, and the prevention is the five Regression tests above, which fail on the tree before their fix. No rule or check is added here. Seen on the way: a Regression row that names no fix file by path gets no replay and no order verdict, and no check says so; the coordinator has the report.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
