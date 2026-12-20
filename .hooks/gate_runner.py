@@ -652,6 +652,13 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
+def mark_part(shard: str | None, proven: bool) -> None:
+    if shard:
+        from shards import mark_shard
+
+        mark_shard(ROOT, shard, proven)
+
+
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -690,10 +697,7 @@ def check(
         elif not gate and proven_elsewhere(
             base, quick, languages if judging_job(shard) else None, full
         ):
-            if shard:
-                from shards import mark_shard
-
-                mark_shard(ROOT, shard, True)
+            mark_part(shard, True)
             return 0
         with gate_times.check_lock(ROOT) as lock:
             installed = process_group.read_installed(lock, ROOT)
@@ -765,10 +769,7 @@ def check(
                 (failed, plan_stage, FAILED_GATES, late, rules[1]),
                 (quick, static, shard, gate, groups),
             )
-            if shard:
-                from shards import mark_shard
-
-                mark_shard(ROOT, shard, False)
+            mark_part(shard, False)
             return int(failed)
     except Exception as error:
         process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
