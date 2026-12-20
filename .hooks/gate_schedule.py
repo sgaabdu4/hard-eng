@@ -6,7 +6,7 @@ import posixpath
 import re
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TextIO, override
@@ -57,7 +57,17 @@ QUICK_ROLES = frozenset(
     }
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
-CI_LEAVES = threading.Event()
+
+
+class CiLeaves(threading.Event):
+    owed: tuple[str, ...] = ()
+
+    def owe(self, names: Iterable[str]) -> tuple[str, ...]:
+        self.owed = tuple(dict.fromkeys(names))
+        return self.owed
+
+
+CI_LEAVES = CiLeaves()
 
 
 class NoCoverage(threading.Event):

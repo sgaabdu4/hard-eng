@@ -139,10 +139,10 @@ def quick_groups(
 def leave_to_ci(groups: list[Group]) -> list[Group]:
     """The groups without the gates that CI runs; one printed line names those gates."""
     kept, left = leave_out(groups, lambda _, gate: left_to_ci(gate))
-    if left:
+    if owed := CI_LEAVES.owe(gate["name"] for _, gate in left):
         print(
             "Hard Eng: the full check is left to CI. These gates did not run here: "
-            f"{', '.join(dict.fromkeys(gate['name'] for _, gate in left))}. CI runs them on the PR. "
+            f"{', '.join(owed)}. CI runs them on the PR. "
             "Use --full to run them here.",
             flush=True,
         )

@@ -153,6 +153,7 @@ def test_a_commit_that_changes_no_screen_keeps_the_clean_look_of_the_head_before
 ) -> None:
     from test_look_carry import clean_look_then_new_head
 
+    git(look_project, "switch", "-q", "-c", "feature")
     _, old, new = clean_look_then_new_head(tmp_path, look_project)
     assert old != new
     passing_code_gates(monkeypatch)

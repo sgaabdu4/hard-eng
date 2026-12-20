@@ -299,6 +299,7 @@ def request_for(
                 "root": str(root),
                 "start": point[0],
                 "covers": point[1],
+                "based": based,
                 "host": host,
                 "asker": session_marks(),
             }
@@ -330,7 +331,7 @@ def reviews_here(root: Path, revision: str) -> bool:
 
 
 def own_request(root: Path, revision: str, base: str | None) -> dict[str, object]:
-    """This session's request for this revision, open or refused, when it asks with no `--base`; it answers before an older review of the revision does."""
+    """This session's request for this revision, open or refused, when it asks with no `--base`; a request made with `--base` answers before an older review of the revision does."""
     path = request_file(root, revision)
     mine = [asked for other, asked in own_requests(root) if other == path]
     return mine[0] if mine and base is None else {}
@@ -371,6 +372,23 @@ def at_branch_point(root: Path, base: str | None) -> bool:
     return base is None or (point is not None and covered_point(root, base)[0] == point)
 
 
+def nothing_to_review(root: Path) -> bool:
+    """Print the one answer for a clean checkout whose head holds the tree of its branch point with no join since, and say whether it was printed."""
+    if (point := default_branch_point(root)) is None:
+        return False
+    trees = f"{point}^{{tree}}", "HEAD^{tree}", "HEAD"
+    start, tree, head = git_text(root, "rev-parse", *trees).splitlines()
+    if start != tree or git_text(root, *STATUS):
+        return False
+    if git_text(root, "rev-list", "--min-parents=2", f"{point}..HEAD"):
+        return False
+    print(
+        f"Independent review at {head}: nothing to review: the branch has no change "
+        f"past its branch point {point[:12]}; no review runs and no record is written."
+    )
+    return True
+
+
 def ask(root: Path, base: str | None, host: str | None) -> int:
     current = host_for(host)
     if at_branch_point(root, base):
@@ -378,8 +396,13 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
     revision = git_text(root, "rev-parse", "HEAD")
     if reviews_here(root, revision):
         raise refusal("this session reviews this revision, so it asks for no review")
+    if nothing_to_review(root):
+        return 0
     mine = own_request(root, revision, base)
-    if base is None and not mine and shown(root, revision):
+    fresh = not mine or mine.get("based") is False
+    if base is None and fresh and shown(root, revision):
+        if mine:
+            request_file(root, revision).unlink()
         return 0
     point = asked_point(mine) if mine else covered_point(root, base, revision)
     if problem := not_ready(root, base, point):
@@ -571,11 +594,14 @@ def host_review(
         revision = git_text(root, "rev-parse", "HEAD")
         if reviews_here(root, revision):
             raise refusal("this session reviews this revision, so it starts no review")
+        if nothing_to_review(root):
+            return 0
+        whole = at_branch_point(root, base)
         checked = False
         for path, asked in own_requests(root):
             checked |= asked.get("revision") == revision and not asked.get("closed")
             path.unlink()
-        if at_branch_point(root, base) and shown(root, revision):
+        if whole and shown(root, revision):
             return 0
         if git_text(root, "status", "--porcelain", "--untracked-files=no"):
             print(

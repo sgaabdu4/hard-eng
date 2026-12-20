@@ -749,7 +749,9 @@ class Tidy:
         with suppress(FileNotFoundError):
             if not self.forced and not idle(stamp.stat().st_mtime):
                 return False
-        count = tidy_worktrees(self.root, self.tip, self.worktree_pr_merged)
+        count = tidy_worktrees(
+            self.root, self.tip, self.worktree_pr_merged, self.session
+        )
         if count:
             self.removed["worktrees"] += count
         stamp.touch()
@@ -763,8 +765,8 @@ class Tidy:
         prune_shared_caches(keep_checkouts=staying, sweep_namespaces=not swept)
 
 
-def tidy(root: Path, forced: bool = False) -> None:
-    """Remove merged idle worktrees and branches and idle cargo build folders. One item that fails is kept and the next goes on; a failure for the whole repository stops it."""
+def tidy(root: Path, forced: bool = False, session: Path | None = None) -> None:
+    """Remove merged idle worktrees and branches and idle cargo build folders, never the `session` checkout (default `root`). One item that fails is kept and the next goes on; a failure for the whole repository stops it."""
     from update_runner import LOG_FILE, RESULT_FILE, TIDY_LOG, exclusive
 
     removed: Counter[str] = Counter()
@@ -777,6 +779,7 @@ def tidy(root: Path, forced: bool = False) -> None:
         try:
             opened = Tidy.open(root, removed)
             opened.forced = forced
+            opened.session = (session or root).resolve()
             opened.run()
         except ITEM_ERRORS as error:
             note(

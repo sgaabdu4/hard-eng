@@ -42,7 +42,7 @@ def on_main(branch: Path, files: dict[str, str], message: str) -> None:
     git(branch, "checkout", "-q", "feature")
 
 
-def reviewed(branch: Path, outcome: str = "clean") -> str:
+def reviewed(branch: Path, outcome: str = "clean", output: str = REVIEW) -> str:
     """A rule file that links one file, a big change, and a finished review of it; the head that was reviewed."""
     on_main(
         branch,
@@ -57,7 +57,7 @@ def reviewed(branch: Path, outcome: str = "clean") -> str:
     big(branch)
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", (outcome, REVIEW), closing=[])
+    challenge.save(branch, (head, point), "codex", (outcome, output), closing=[])
     return head
 
 

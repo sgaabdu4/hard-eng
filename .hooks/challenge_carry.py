@@ -14,6 +14,7 @@ from urllib.parse import unquote
 from challenge import (
     FINDING_START,
     branch_reflog,
+    common_dir,
     git_text,
     store,
     unanswered_findings,
@@ -173,11 +174,17 @@ def last_completed_review(
     root: Path, revision: str, *, once: bool = False
 ) -> tuple[str, dict[str, str]]:
     """The newest completed review of this branch since it was made, as its commit and record; empty when none exists, or when it counts for its run only and `once` is not asked."""
-    for commit, made in branch_reflog(root):
-        if made:
+    common: Path | None = None
+    for index, (commit, made) in enumerate(branch_reflog(root)):
+        if made and not index:
             break
-        done = store(root, commit).with_suffix(".json")
+        common = common or common_dir(root)
+        done = store(root, commit, common=common).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
+        if made and not (
+            record.get("carried_from") or record.get("revision") == commit
+        ):
+            break
         if record and not record["outcome"].startswith("not done"):
             if commit == revision or (record.get("once") and not once):
                 return "", {}

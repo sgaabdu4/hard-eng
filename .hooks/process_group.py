@@ -177,7 +177,7 @@ def stop_groups() -> None:
                 os.killpg(group, signal.SIGKILL)
 
 
-def stopped_note(code: int) -> str:
+def stopped_note(code: int, cap: int | None = None) -> str:
     """The text for a gate ended by a stop or signal; a normal exit returns empty."""
     if code < 0 and STOPPED.is_set():
         cause = f" by {signal.Signals(STOP_SIGNAL[0]).name}" if STOP_SIGNAL else ""
@@ -192,7 +192,11 @@ def stopped_note(code: int) -> str:
         label = f"{signal.Signals(sig).name} (signal {sig})"
     except ValueError:
         label = f"signal {sig}"
-    return f"\nThis gate was ended by {label} (exit {code})."
+    note = f"\nThis gate was ended by {label} (exit {code})."
+    if cap is None:
+        return note
+    workers = "worker" if cap == 1 else "workers"
+    return f"{note} The gate ran with at most {cap} pytest {workers}, as the available memory allowed."
 
 
 def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
@@ -238,7 +242,8 @@ def gate_status_line(
     elapsed, timeout = timing
     tests, command, report_path = run_info
     failed = code != 0 and not unfixed
-    stop = stopped_note(code)
+    cap = vars(TRACKING).pop("cap", None)
+    stop = stopped_note(code, cap if tests else None)
     hint = stop or parallel_hint(code, tests, command, report_path)
     return (
         f"{'FAIL' if failed else 'PASS'} {gate['name']} "
@@ -626,14 +631,6 @@ def ci_repro_note(
         f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {CHECK_CMD}{tail}",
         flush=True,
     )
-
-
-def complete_log(log: TextIO) -> bool:
-    try:
-        judge_scanner_log("semgrep", log, 0)
-    except ValueError:
-        return False
-    return True
 
 
 GENERATED_FILES_NOTE = (

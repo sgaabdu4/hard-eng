@@ -178,9 +178,15 @@ def _moves_pytest_config(args: list[str]) -> bool:
 
 def pytest_positional_indexes(args: list[str], directory: Path) -> set[int]:
     """Indexes in pytest arguments that are positional test paths, not values of a preceding option."""
+    return pytest_word_indexes(args, directory)[0]
+
+
+def pytest_word_indexes(args: list[str], directory: Path) -> tuple[set[int], set[int]]:
+    """Indexes of the positional words in pytest arguments: those that name a test path, and those that do not."""
     from shards import named_path
 
     found: set[int] = set()
+    rejected: set[int] = set()
     skip = False
     after_end = False
     for index, word in enumerate(args):
@@ -198,9 +204,8 @@ def pytest_positional_indexes(args: list[str], directory: Path) -> set[int]:
                 and not args[index + 1].startswith("-")
             )
             continue
-        if named_path(directory, [word]):
-            found.add(index)
-    return found
+        (found if named_path(directory, [word]) else rejected).add(index)
+    return found, rejected
 
 
 def pytest_selection(
@@ -426,6 +431,13 @@ def rerun_behind_utc(
         )
         return
     sys.stdout.write(f"OUTPUT {name} at TZ={ZONE}\n{text}\n")
+    if result.returncode < 0:
+        from process_group import TRACKING, stopped_note
+
+        note = stopped_note(result.returncode, vars(TRACKING).pop("cap", None))
+        raise ValueError(
+            f"the rerun of {name} at TZ={ZONE} (UTC-12) did not finish. {note.strip()}"
+        )
     raise ValueError(
         f"changed tests passed at UTC+14 and fail at TZ={ZONE} (UTC-12), so they read the local date or time: "
         f"{', '.join(files)}. Pin the clock and the zone in the test, or use UTC "

@@ -873,9 +873,8 @@ def test_quick_check_runs_no_ui_proof(
 
 
 def plan_proof_kinds() -> dict[str, set[str]]:
-    """The kinds that the plan's gate table gives each Usability rule, read from its rows."""
-    plan = (FIXTURES.parents[2] / "features/ui-quality-enforcement/PLAN.md").read_text()
-    table = plan.split("### What the gate enforces")[1].split("### Coverage")[0]
+    """The kinds that the gate table of the UI quality change gives each Usability rule, read from its rows."""
+    table = (FIXTURES / "proof-kinds.md").read_text()
     kinds: dict[str, set[str]] = {name: set() for name, _ in usability_rules()}
     for line in table.splitlines():
         cells = [cell.strip() for cell in line.strip("|").split("|")]
