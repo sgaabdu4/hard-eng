@@ -21,6 +21,8 @@ rule:
             any:
               - has:
                   kind: variable_declarator
+                  stopBy: &boundary
+                    any: [{kind: arrow_function}, {kind: function_expression}, {kind: function_declaration}]
                   all:
                     - has:
                         field: name
@@ -30,6 +32,7 @@ rule:
                         regex: &fetch '^(?:await\s+)?(?:[\w$]+\.)*fetch\w*\s*\('
               - has:
                   kind: assignment_expression
+                  stopBy: *boundary
                   all:
                     - has:
                         field: left
@@ -54,6 +57,9 @@ rule:
                   regex: *fetch
 ---
 bad:
+  - source: |-
+      async function f(){let res; try { res = await fetch(url); } catch(e) { throw e; } if (!res.ok) return null;}
+    lines: [1]
   - source: 'const r = await fetch(url); if (!r.ok) return; if (r.status >= 400) break;'
     lines: [1, 1]
   - source: 'fetch(url).then(async (r) => { if (!r.ok) return null; })'

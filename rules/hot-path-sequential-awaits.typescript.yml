@@ -4,17 +4,25 @@ rule:
   all:
     - any:
         - all:
-            - pattern: const $A = await $X
+            - any:
+                - pattern: const $A = await $X
+                - pattern: "const $A: $TYPEA = await $X"
             - precedes:
                 stopBy: &statement
                   not:
                     kind: comment
-                pattern: const $B = await $Y
+                any:
+                  - pattern: const $B = await $Y
+                  - pattern: "const $B: $TYPEB = await $Y"
         - all:
-            - pattern: let $A = await $X
+            - any:
+                - pattern: let $A = await $X
+                - pattern: "let $A: $TYPEA = await $X"
             - precedes:
                 stopBy: *statement
-                pattern: let $B = await $Y
+                any:
+                  - pattern: let $B = await $Y
+                  - pattern: "let $B: $TYPEB = await $Y"
     - not:
         precedes:
           stopBy: *statement
@@ -56,6 +64,10 @@ constraints:
     kind: identifier
 ---
 bad:
+  - source: |-
+      const a: number = await one(); const b: number = await two();
+      let x: number = await three(); let y: number = await four();
+    lines: [1, 2]
   - source: |-
       const a = await one();
       const b = await two();

@@ -6,6 +6,8 @@ rule:
       any:
         - pattern: new Set($ARG)
         - pattern: new Map($ARG)
+        - pattern: new Set<$$$T>($ARG)
+        - pattern: new Map<$$$T>($ARG)
     - any:
         - all:
             - inside:
@@ -30,9 +32,7 @@ rule:
                       - *constructor
                       - has:
                           stopBy: end
-                          any:
-                            - pattern: new Set($ARG)
-                            - pattern: new Map($ARG)
+                          all: [*constructor]
         - inside:
             field: body
             stopBy: end
@@ -94,6 +94,10 @@ constraints:
     kind: identifier
 ---
 bad:
+  - source: |-
+      for (const x of xs) { const seen = new Set<string>(ids); use(seen, x); }
+      for (const x of xs) { const m = new Map<string, number>(pairs); use(m, x); }
+    lines: [1, 2]
   - source: 'for (const x of xs) { new Set(keys); new Map(entries) }'
     lines: [1, 1]
   - source: 'for (let x of xs) { new Map(entries) }'
