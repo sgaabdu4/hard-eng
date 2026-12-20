@@ -385,6 +385,17 @@ def test_a_project_with_no_readable_debt_record_gets_the_present_steps(
     assert move_steps_of(released) == MOVE
 
 
+def test_a_project_with_no_release_base_ref_gets_the_present_steps(
+    released: Path,
+) -> None:
+    """#1428: with no `origin/<release>` the debt check cannot judge the PR, so the steps name no cut."""
+    project = task_branch(
+        released, Record(TWENTY_FIVE, {}, [(25, 0)]), Record(TWENTY_FIVE, {}, [(25, 1)])
+    )
+    git(project, "update-ref", "-d", "refs/remotes/origin/main")
+    assert move_steps_of(project) == MOVE
+
+
 @pytest.mark.parametrize(
     ("base", "task", "asked", "steps"),
     [
