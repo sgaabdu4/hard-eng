@@ -5,8 +5,8 @@ use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, Stamp, Summary, io};
-use crate::{booking, jobs};
-use std::collections::BTreeSet;
+use crate::{booking, jobs, tools};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use url::Url;
@@ -19,7 +19,71 @@ pub(crate) fn app(root: &Path) -> bool {
     git::is_project_file(root, "pubspec.yaml") && !root.join("package.json").exists()
 }
 
-fn packages(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+fn sdk_root(binary: &Path, flutter: bool) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if !executable(binary) {
+        return None;
+    }
+    let binary = binary.canonicalize().ok()?;
+    let bin = binary.parent()?;
+    let root = if flutter {
+        bin.join("cache/dart-sdk").canonicalize().ok()?
+    } else {
+        bin.parent()?.to_owned()
+    };
+    (root.join("version").is_file()
+        && executable(&root.join("bin/dart"))
+        && (flutter || binary == root.join("bin/dart")))
+    .then_some(root)
+}
+
+fn dart_sdk(root: &Path) -> Result<PathBuf, CheckError> {
+    let bad = |error: tools::ToolsError| CheckError(error.to_string());
+    let lock = match fs::read_to_string(root.join("tools.lock.json")) {
+        Ok(text) => tools::parse_lock(&text).map_err(bad)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tools::embedded_lock().map_err(bad)?
+        }
+        Err(e) => return Err(io(e)),
+    };
+    for tool in ["dart", "flutter"] {
+        if lock.tools.contains_key(tool) {
+            let platform =
+                tools::platform().ok_or_else(|| CheckError("unsupported SDK platform".into()))?;
+            let binary = tools::binary_path(
+                &lock,
+                tool,
+                platform,
+                &tools::data_dir_from_env().map_err(bad)?,
+            )
+            .map_err(bad)?;
+            return sdk_root(&binary, tool == "flutter")
+                .ok_or_else(|| CheckError(format!("no Dart SDK in the {tool} pin")));
+        }
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for tool in ["flutter", "dart"] {
+        if let Some(sdk) = std::env::split_paths(&path)
+            .find_map(|dir| sdk_root(&dir.join(tool), tool == "flutter"))
+        {
+            return Ok(sdk);
+        }
+    }
+    Err(CheckError(
+        "Dart SDK unavailable. Put flutter or dart on PATH.".into(),
+    ))
+}
+
+struct Packages {
+    roots: BTreeSet<PathBuf>,
+    libraries: BTreeMap<String, Url>,
+}
+
+fn packages(root: &Path) -> Result<Packages, String> {
     let bytes = git::read_project_file(root, CONFIG).ok_or(CONFIG)?;
     let config: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if config["configVersion"] != 2 {
@@ -27,6 +91,7 @@ fn packages(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     }
     let base = Url::from_file_path(root.join(CONFIG)).map_err(|_| CONFIG)?;
     let mut paths = BTreeSet::new();
+    let mut libraries = BTreeMap::new();
     for entry in config["packages"].as_array().ok_or("no package list")? {
         let uri = base
             .join(entry["rootUri"].as_str().ok_or("missing package root")?)
@@ -38,64 +103,107 @@ fn packages(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                 git::shown(&dir)
             ));
         }
-        if let Some(value) = entry.get("packageUri") {
-            let base = Url::from_directory_path(&dir).map_err(|_| CONFIG)?;
-            let library = base
+        let name = entry["name"].as_str().ok_or("missing package name")?;
+        let base = Url::from_directory_path(&dir).map_err(|_| CONFIG)?;
+        let library = match entry.get("packageUri") {
+            Some(value) => base
                 .join(value.as_str().ok_or(CONFIG)?)
-                .map_err(|e| e.to_string())?;
-            if !library
-                .to_file_path()
-                .is_ok_and(|path| path.starts_with(&dir) && !path.starts_with(dir.join(".git")))
-            {
-                return Err(format!("package library outside {}", git::shown(&dir)));
-            }
+                .map_err(|e| e.to_string())?,
+            None => base,
+        };
+        if !library
+            .to_file_path()
+            .is_ok_and(|path| path.starts_with(&dir) && !path.starts_with(dir.join(".git")))
+        {
+            return Err(format!("package library outside {}", git::shown(&dir)));
+        }
+        if libraries.insert(name.to_owned(), library).is_some() {
+            return Err(format!("duplicate package {name}"));
         }
         paths.insert(dir);
     }
     if !paths.contains(root) {
         return Err("package config omits the app".into());
     }
-    Ok(paths)
+    Ok(Packages {
+        roots: paths,
+        libraries,
+    })
 }
 
-fn options(root: &Path, path: &Path) -> Result<(), Unnamed> {
-    if !path.ends_with("analysis_options.yaml") {
-        return Ok(());
+impl Packages {
+    fn resolve(&self, file: &Path, uri: &str) -> Option<PathBuf> {
+        let url = if let Some(spec) = uri.strip_prefix("package:") {
+            let (name, path) = spec.split_once('/')?;
+            self.libraries.get(name)?.join(path).ok()?
+        } else {
+            Url::from_file_path(file).ok()?.join(uri).ok()?
+        };
+        let path = url.to_file_path().ok()?;
+        (!path
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+            && self
+                .roots
+                .iter()
+                .any(|root| path.starts_with(root) && !path.starts_with(root.join(".git"))))
+        .then_some(path)
     }
-    let error = || Unnamed(format!("unsupported settings in {}", git::shown(path)));
-    let bytes = fs::read(root.join(path)).map_err(|_| error())?;
-    let settings: serde_json::Value = yaml_serde::from_slice(&bytes).map_err(|_| error())?;
-    if settings.get("include").is_some()
-        || settings.get("plugins").is_some()
-        || settings["analyzer"].get("plugins").is_some()
-        || settings.get("<<").is_some()
-    {
-        return Err(error());
+
+    fn options(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<(), Unnamed> {
+        let error = || Unnamed(format!("unsupported settings in {}", git::shown(path)));
+        if !chain.insert(path.to_owned()) {
+            return Err(error());
+        }
+        let bytes = fs::read(path).map_err(|_| error())?;
+        let settings: serde_json::Value = yaml_serde::from_slice(&bytes).map_err(|_| error())?;
+        if settings.get("plugins").is_some()
+            || settings["analyzer"].get("plugins").is_some()
+            || settings["analyzer"].get("<<").is_some()
+            || settings.get("<<").is_some()
+        {
+            return Err(error());
+        }
+        if let Some(include) = settings.get("include") {
+            for value in include
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(include))
+            {
+                let uri = value.as_str().ok_or_else(error)?;
+                let target = self
+                    .resolve(path, uri)
+                    .filter(|p| p.is_file() && p.canonicalize().as_ref().ok() == Some(p))
+                    .ok_or_else(|| {
+                        Unnamed(format!("unresolved include {uri} in {}", git::shown(path)))
+                    })?;
+                self.options(&target, chain)?;
+            }
+        }
+        chain.remove(path);
+        Ok(())
     }
-    Ok(())
 }
 
-fn directives(file: &Path, roots: &BTreeSet<PathBuf>) -> Result<(), String> {
-    let unknown = || format!("cannot read Dart directives in {}", git::shown(file));
-    let source = fs::read_to_string(file).map_err(|_| unknown())?;
-    let base = Url::from_file_path(file).map_err(|_| unknown())?;
-    for uri in crate::graph::dart_uris(&source).ok_or_else(unknown)? {
-        if uri.starts_with("dart:") || uri.starts_with("package:") {
+fn directives(
+    entry: &Path,
+    packages: &Packages,
+    seen: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    let mut pending = vec![entry.to_owned()];
+    while let Some(file) = pending.pop() {
+        if !seen.insert(file.clone()) {
             continue;
         }
-        let target = base.join(uri).ok().and_then(|url| url.to_file_path().ok());
-        if !target.is_some_and(|path| {
-            !path
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-                && roots
-                    .iter()
-                    .any(|root| path.starts_with(root) && !path.starts_with(root.join(".git")))
-        }) {
-            return Err(format!(
-                "{} uses {uri} outside analyzer inputs",
-                git::shown(file)
-            ));
+        let unknown = || format!("cannot read Dart directives in {}", git::shown(&file));
+        let source = fs::read_to_string(&file).map_err(|_| unknown())?;
+        for uri in crate::graph::dart_uris(&source).ok_or_else(unknown)? {
+            if !uri.starts_with("dart:") {
+                let target = packages.resolve(&file, uri).ok_or_else(|| {
+                    format!("{} uses {uri} outside analyzer inputs", git::shown(&file))
+                })?;
+                pending.push(target);
+            }
         }
     }
     Ok(())
@@ -111,10 +219,11 @@ struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
-    fn key(&self, mut inspect: impl FnMut(&Path, &BTreeSet<PathBuf>)) -> Result<String, String> {
+    fn key(&self, mut inspect: impl FnMut(&Path, &Packages)) -> Result<String, String> {
         let top = git::repository(self.root).map_err(|e| e.0)?;
         let prefix = self.root.strip_prefix(&top).map_err(|e| e.to_string())?;
-        let mut roots = packages(self.root)?;
+        let mut packages = packages(self.root)?;
+        let roots = &mut packages.roots;
         for parent in top.ancestors().skip(1) {
             let path = parent.join("analysis_options.yaml");
             if !matches!(fs::symlink_metadata(&path),Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -135,12 +244,14 @@ impl Inputs<'_> {
             self.base.into(),
             self.tree.into(),
             git::shown(prefix),
+            sha256_hex(&fs::read(self.sdk.join("version")).map_err(|e| e.to_string())?),
             format!("{FLAGS:?}"),
         ];
         for name in work::KEPT_ENV {
             inputs.push(format!("{name} {:?}", std::env::var_os(name)));
         }
         roots.insert(top.clone());
+        let roots = &packages.roots;
         for dir in std::iter::once(&top).chain(roots.iter().filter(|dir| *dir != &top)) {
             if self.records.starts_with(dir)
                 || self.store.is_some_and(|s| s.stats(dir).starts_with(dir))
@@ -152,9 +263,20 @@ impl Inputs<'_> {
             }
             inputs.push(
                 Disk::directory(dir, self.store, |path| {
-                    options(dir, path)?;
-                    if dir != self.sdk && path.extension().is_some_and(|ext| ext == "dart") {
-                        inspect(&dir.join(path), &roots);
+                    if dir == &top
+                        && path.ends_with("analysis_options.yaml")
+                        && (path.starts_with(prefix)
+                            || path
+                                .parent()
+                                .is_some_and(|parent| prefix.starts_with(parent)))
+                    {
+                        packages.options(&dir.join(path), &mut BTreeSet::new())?;
+                    }
+                    if dir == &top
+                        && path.starts_with(prefix)
+                        && path.extension().is_some_and(|ext| ext == "dart")
+                    {
+                        inspect(&dir.join(path), &packages);
                     }
                     Ok(())
                 })
@@ -180,11 +302,7 @@ pub(crate) fn run(
             lines: vec!["hard-eng check: pass, no file changed".into()],
         });
     }
-    let sdk = std::env::home_dir()
-        .ok_or_else(|| CheckError("no home directory".into()))?
-        .join("flutter/bin/cache/dart-sdk")
-        .canonicalize()
-        .map_err(|e| CheckError(format!("Dart SDK unavailable: {e}")))?;
+    let sdk = dart_sdk(&root)?;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);
@@ -221,9 +339,10 @@ pub(crate) fn run(
         fs::write(&evidence, &output.stdout).map_err(io)?;
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
         let mut refusal = None;
-        let after = |file: &Path, roots: &BTreeSet<PathBuf>| {
+        let mut seen = BTreeSet::new();
+        let after = |file: &Path, packages: &Packages| {
             if store.is_some() && refusal.is_none() {
-                refusal = directives(file, roots).err();
+                refusal = directives(file, packages, &mut seen).err();
             }
         };
         if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
