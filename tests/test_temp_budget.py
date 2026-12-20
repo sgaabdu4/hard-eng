@@ -500,6 +500,8 @@ def test_a_real_tests_gate_on_a_large_machine_starts_the_same_workers_as_with_no
 def test_a_shard_run_gets_the_cap_right_after_its_pytest_word(
     tmp_path: Path, plain: pytest.MonkeyPatch
 ) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a():\n    assert True\n")
     shard = [*AUTO, "--cov-fail-under=0", "--", "tests/test_a.py"]
     started = gate_words(plain, tmp_path, 4 * GIB, ("tests", shard))[0]
     assert started == [[*AUTO[:4], "--maxprocesses=2", *shard[4:]]]

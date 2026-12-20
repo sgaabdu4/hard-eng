@@ -97,16 +97,17 @@ def read_in_full(
         override_given,
         pytest_config_for_paths,
     )
-    from zone_rerun import _moves_pytest_config, pytest_positional_indexes
+    from zone_rerun import _moves_pytest_config, pytest_word_indexes
 
-    if _moves_pytest_config(arguments) or any(
-        override_given(arguments, index) for index in range(len(arguments))
+    found, rejected = pytest_word_indexes(arguments, directory)
+    if (
+        rejected
+        or _moves_pytest_config(arguments)
+        or any(word.startswith("--maxprocesses") for word in arguments)
+        or any(override_given(arguments, index) for index in range(len(arguments)))
     ):
         return False
-    paths = [
-        directory / arguments[index].split("::")[0]
-        for index in sorted(pytest_positional_indexes(arguments, directory))
-    ]
+    paths = [directory / arguments[index].split("::")[0] for index in sorted(found)]
     _, name, table = pytest_config_for_paths(directory, paths)
     if not name and len(paths) > 1:
         # pytest then takes the first settings file that each named path finds.
@@ -115,9 +116,7 @@ def read_in_full(
         settings = _addopts_from_table(table)
     except ValueError:
         return False
-    return not any(
-        word.startswith("--maxprocesses") for word in [*arguments, *settings]
-    )
+    return not any(word.startswith("--maxprocesses") for word in settings)
 
 
 def capped_command(

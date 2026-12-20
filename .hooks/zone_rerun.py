@@ -178,9 +178,15 @@ def _moves_pytest_config(args: list[str]) -> bool:
 
 def pytest_positional_indexes(args: list[str], directory: Path) -> set[int]:
     """Indexes in pytest arguments that are positional test paths, not values of a preceding option."""
+    return pytest_word_indexes(args, directory)[0]
+
+
+def pytest_word_indexes(args: list[str], directory: Path) -> tuple[set[int], set[int]]:
+    """Indexes of the positional words in pytest arguments: those that name a test path, and those that do not."""
     from shards import named_path
 
     found: set[int] = set()
+    rejected: set[int] = set()
     skip = False
     after_end = False
     for index, word in enumerate(args):
@@ -198,9 +204,8 @@ def pytest_positional_indexes(args: list[str], directory: Path) -> set[int]:
                 and not args[index + 1].startswith("-")
             )
             continue
-        if named_path(directory, [word]):
-            found.add(index)
-    return found
+        (found if named_path(directory, [word]) else rejected).add(index)
+    return found, rejected
 
 
 def pytest_selection(
