@@ -364,7 +364,8 @@ def _group_executables(root: Path, groups: list[Group]) -> tuple[set[str], set[s
 def required_native_packages(root: Path, groups: list[Group]) -> list[str]:
     _, executables = _group_executables(root, groups)
     executables.discard("uv")
-    return sorted(package_spec(name) for name in executables & PACKAGES.keys())
+    native = sorted(package_spec(name) for name in executables & PACKAGES.keys())
+    return native + bun_tests_batch(groups)
 
 
 def provision_tools(
@@ -386,12 +387,13 @@ def provision_tools(
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
     selected += (bun := bun_tests_batch(groups))
+    before = os.environ["PATH"]
     if selected and offline is not None:
         provision_batch(selected, timeout, offline=offline)
     elif selected:
         provision_batch(selected, timeout)
     if bun:
-        os.environ["PATH"] = without_store_bun(os.environ["PATH"])
+        os.environ["PATH"] = without_store_bun(os.environ["PATH"], before)
     if targets is not None:
         from sandbox_uv_cache import warm_gate_tools
 
