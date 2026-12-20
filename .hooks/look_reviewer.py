@@ -289,8 +289,12 @@ def run_first_reviewer(
             note_reviewer_failure(common, root, reviewer, problem)
         skipped.append(problem)
     reviewer, fresh = attempts[-1]
-    result, problem, _ = run_reviewer(reviewer, folder, prompt, root)
-    if result is not None and not opened_any(reviewer, result, folder):
+    result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
+    blind = result is not None and not opened_any(reviewer, result, folder)
+    if (blind or failed) and root is not None and common is not None:
+        note = f"not done: {reviewer} opened no pictures" if blind else problem
+        note_reviewer_failure(common, root, reviewer, note)
+    if blind:
         return reviewer, fresh, None, NO_VERDICT, skipped
     return reviewer, fresh, result, problem, skipped
 
