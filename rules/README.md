@@ -1,10 +1,13 @@
 # Syntax rules
 
 Add one file for each rule and language in this folder. Name it
-`<id>.typescript.yml` or `<id>.javascript.yml`. The build embeds every file.
+`<id>.typescript.yml` or `<id>.javascript.yml`. The build embeds every rule.
+Only README.md and CANDIDATES.md are documentation.
 TypeScript rules also run on TSX, and JavaScript rules also run on JSX.
 
-Start with an ast-grep YAML rule. Its `id` is the name reported in findings.
+Use only `id`, `language`, `rule` and optional `constraints` at the top level.
+The build rejects unsupported keys, including keys inside relations.
+Findings use the rule's `id`.
 Use a line containing only `---` before the examples. Each list must have
 at least one example. A bad example gives the exact lines to report, counting
 from one. Repeat a line number for two matches on that line. Include a case

@@ -12,9 +12,11 @@ rule:
             any:
               - regex: &excluded '(?i)exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b'
               - regex: '(?i)\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
-        - regex: '(?i)^["''`]\s*select\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+        - regex: '(?i)^[^*]*\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
           not:
-            regex: '(?i)^[^*]*\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
+            any:
+              - regex: '(?i)^[^*]*(?:exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b)'
+              - regex: '(?i)^[^*]*\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
         - regex: '(?is)\*\s*from\b.*\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
           not:
             any:
@@ -94,6 +96,8 @@ bad:
   - source: |
       db.raw("select * from t union select * from unnest(items)")
     lines: [1]
+  - source: 'const q = "with a as (select 1) select * from t where exists (select 1 from a)"'
+    lines: [1]
 good:
   - 'db.raw("select id from t")'
   - 'db.from(t).select("id, name")'
@@ -145,3 +149,4 @@ near:
   - 'db.raw("select count(*) from t union select * from unnest(items)")'
   - 'db.from(t).select("*", {"head": true})'
   - 'db.raw("select * from jsonb_each(v) where a * b = 1")'
+  - 'const q = "select id from t where exists (select 1) union select * from u"'

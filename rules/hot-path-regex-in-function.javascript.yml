@@ -11,6 +11,8 @@ rule:
     - pattern: new RegExp($TEXT, $FLAGS)
     - pattern: RegExp($TEXT)
     - pattern: RegExp($TEXT, $FLAGS)
+    - pattern: RegExp?.($TEXT)
+    - pattern: RegExp?.($TEXT, $FLAGS)
   inside:
     stopBy: end
     any:
@@ -22,10 +24,19 @@ rule:
       - kind: method_definition
 constraints:
   TEXT:
-    kind: string
+    any:
+      - kind: string
+      - kind: parenthesized_expression
+        has:
+          kind: string
   FLAGS:
-    kind: string
-    regex: '^["''][dimsuv]*["'']$'
+    any:
+      - kind: string
+        regex: &flags '^["''][dimsuv]*["'']$'
+      - kind: parenthesized_expression
+        has:
+          kind: string
+          regex: *flags
 ---
 bad:
   - source: |
@@ -45,6 +56,12 @@ bad:
       function run(x = /abc/) {}
       function test() { return new RegExp("x", "") }
     lines: [1, 2, 3, 4]
+  - source: 'function f() { return new RegExp(("x")) }'
+    lines: [1]
+  - source: 'function f() { return RegExp?.("x") }'
+    lines: [1]
+  - source: 'function f() { return new RegExp(("x"), ("i")) }'
+    lines: [1]
 good:
   - 'const shared = /x/i; const other = new RegExp("x")'
   - 'function f(s) { return s / 2 / 3 }'
@@ -59,3 +76,6 @@ near:
   - 'function f(flags) { return RegExp("x", flags) }'
   - 'function f() { return other.RegExp("x") }'
   - 'function f() { return RegExp(`x`) }'
+  - 'function f(x) { return new RegExp((x)) }'
+  - 'function f() { return new RegExp(("x"), ("g")) }'
+  - 'function f() { return new RegExp(("x"+other)) }'
