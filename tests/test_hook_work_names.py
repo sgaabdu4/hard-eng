@@ -1,3 +1,4 @@
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -157,6 +158,57 @@ def test_tracked_plan_folders_keep_separate_open_counts(
         "    clone '/features/hard-eng-ci-coverage/PLAN.md': base 0, head 1, control 0",
         "    clone '/features/hard-eng-ci-workflow/PLAN.md': base 0, head 1, control 0",
     ]
+
+
+def test_pre_push_names_only_the_extra_tracked_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
+    case = case_repository(tmp_path)
+    for word in ("workflow", "coverage"):
+        plan = case / "features" / f"hard-eng-ci-{word}" / "PLAN.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text(word)
+    commit(case, "add two plans to the push")
+    body = """if 'pre-push' in os.sys.argv:
+        from ship_actions import snapshot
+        with snapshot(Path.cwd(), 'HEAD', os.environ.copy(), prepare=False) as project:
+            workflow = project / 'features/hard-eng-ci-workflow/PLAN.md'
+            workflow.read_text()
+            (project / 'features/hard-eng-ci-coverage/PLAN.md').read_text()"""
+    source, base, head = hooks_repository(
+        tmp_path, body + "\n            workflow.read_text()", base_body=body
+    )
+    lines = run_command(capsys, source, case, base, head, "--entry", "pre-push")
+    path = f"/hard-eng-pushes-{os.getuid()}/hard-eng-push-<id>/project/features/hard-eng-ci-workflow/PLAN.md"
+    assert [line for line in lines if line.startswith("    ")] == [
+        f"    temp {path!r}: base 1, head 2, control 1"
+    ]
+
+
+def test_measure_ignores_the_callers_gate_store(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = tmp_path / "gate-store"
+    store.mkdir()
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(store))
+    monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
+    body = """if 'pre-push' in os.sys.argv:
+        from gate_times import record_gate_time
+        record_gate_time(Path.cwd(), 'test', 1.0)"""
+    source, base, head = hooks_repository(
+        tmp_path, body + "\n        open('marker.txt').close()", base_body=body
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "pre-push"
+    )
+    paths = [line for line in lines if line.startswith("    ")]
+    env = hook_work.environment(source, None, tmp_path)
+    assert (paths, list(store.iterdir()), "HARD_ENG_GATE_STORE" in env) == (
+        ["    'marker.txt': base 0, head 1, control 0"],
+        [],
+        False,
+    )
 
 
 def test_groups_temporary_bytecode_settings_and_directory_probes(
