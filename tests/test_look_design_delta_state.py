@@ -71,3 +71,28 @@ def test_one_file_name_in_two_folders_keeps_its_design_delta_read_in_any_order(
     )
     assert record["outcome"] == "findings"
     assert counted in fail_line(record, "Alignment")
+
+
+def test_a_skipped_picture_beside_a_carried_rename_keeps_the_next_rename_counted(
+    tmp_path: Path, project: Path
+) -> None:
+    import ui_measure
+    from test_look_rename import KEPT, NEW, design, first_read, move, new_item
+
+    image = first_read(tmp_path, project)
+    design(project, KEPT)
+    image = move(image, project, "s-390.png")
+    skipped = image.with_name("comp.png")
+    skipped.write_bytes(PNG + b"comp")
+    findings: list[dict[str, object]] = [{"rule": "text-size", "at": "Hint"}]
+    ui_measure.write_record(
+        project, skipped, 1280, findings, "/leads", measured=MEASURED
+    )
+    entries = run_look(project, "codex", [image, skipped])["images"]
+    assert isinstance(entries, list) and "carried_from" in entries[0]
+    design(project, KEPT, NEW)
+    image = move(image, project, "t-390.png")
+    install_agent(tmp_path, "claude", 1, new_item(NEW.rstrip(".")))
+    record = run_look(project, "codex", [image])
+    assert record["outcome"] == "findings"
+    assert f'"{NEW.rstrip(".")}"' in fail_line(record, "Design system")
