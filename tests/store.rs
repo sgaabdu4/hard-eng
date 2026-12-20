@@ -3020,6 +3020,8 @@ cat "$HOME/answer"
     for body in [
         "include: ../../../outside.yaml",
         "plugins: [custom]",
+        "defaults: &defaults {include: missing.yaml}\n<<: *defaults",
+        "defaults: &defaults {plugins: [custom]}\nanalyzer:\n  <<: *defaults",
         "include: package:extra/missing.yaml",
         "include: analysis_options.yaml",
     ] {
@@ -3027,7 +3029,11 @@ cat "$HOME/answer"
         for _ in 0..2 {
             let out = run()?;
             assert!(out.status.success(), "{}", say(&out));
-            assert!(say(&out).contains("analysis_options.yaml"), "{}", say(&out));
+            assert!(
+                say(&out).contains("analysis_options.yaml"),
+                "{body}: {}",
+                say(&out)
+            );
             assert!(matches!(
                 record_of(&repo, "dart-analyze")?.evidence,
                 Evidence::ToolReport { .. }
@@ -3068,6 +3074,6 @@ cat "$HOME/answer"
             fs::remove_dir_all(records)?;
         }
     }
-    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 26);
+    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 30);
     Ok(())
 }
