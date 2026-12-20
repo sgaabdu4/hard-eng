@@ -18,8 +18,8 @@ import pytest
 import update
 import update_pr
 from conftest import add_origin, commit, default_policy, git
-from gate_config import Gate, Group
 from release_history import StaleRelease
+from test_debt import record_lint
 from test_debt_schedule import (
     COPIES,
     MARKER,
@@ -125,10 +125,7 @@ def test_a_new_record_beside_other_commits_is_refused(
     before = (project / debt.DEBT_FILE).read_text() if mark else None
     (project / "a.py").write_text("x = 1\n")
     commit(project, "a change with a new lint finding")
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
-    output = {"./lint": "a.py:1:1: F1 bad\n"}
-    assert debt.record(project, [group], {"./lint"}, output) == 1
+    assert record_lint(project, "a.py:1:1: F1 bad\n") == 1
     assert "holds the Hard Eng update alone" in capsys.readouterr().out
     path = project / debt.DEBT_FILE
     assert (path.read_text() if path.exists() else None) == before

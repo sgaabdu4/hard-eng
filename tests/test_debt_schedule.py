@@ -16,6 +16,7 @@ from comments import validate_suppressions
 from conftest import commit, default_policy, git, lint_gated, pin_ruff
 from deliver import deliver
 from gate_config import SOURCE_FILE, Gate, Group
+from test_debt import record_lint
 from whole_project import validate_whole_project
 
 OLD = "a" * 40
@@ -607,10 +608,7 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
-    output = {"./lint": "a.py:1:1: F1 bad\n"}
-    assert debt.record(project, [group], {"./lint"}, output) == 0
+    assert record_lint(project, "a.py:1:1: F1 bad\n") == 0
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert record.gates == {"./lint": {"a.py:N:N: FN bad": 1}}
     assert (record.schedules, record.lines()) == ([(3, 0)], 3)
