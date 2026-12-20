@@ -1,6 +1,7 @@
 """The regression proofs that a check owes, and the recap of every failure of a failed check (#1634)."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from gate_config import Gate, Group
 from gate_schedule import CI_LEAVES
@@ -30,17 +31,42 @@ UPDATE = "the update judgement of this Hard Eng update failed; its findings are 
 @dataclass
 class Tally:
     owed: dict[str, dict[tuple[str, str, str], str]] = field(default_factory=dict)
+    elsewhere: dict[int, set[tuple[str, str, str]]] = field(default_factory=dict)
     ran: int = 0
 
     def owe(self, reason: str, cand: Candidate) -> None:
         path, _, node, _, fix = cand
         self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{node}"
 
+    def missing(
+        self,
+        root: Path,
+        owners: list[tuple[Group, Gate]],
+        cand: Candidate,
+        shard: str | None,
+    ) -> None:
+        path, _, node, _, fix = cand
+        if part := other_shard(root, *owners[0], path, shard):
+            self.elsewhere.setdefault(int(part), set()).add((path, node, fix))
+        else:
+            self.owe(no_head(owners), cand)
+
     def report(self, failed: int) -> None:
         for reason, names in self.owed.items():
             shown = ", ".join(f"`{name}`" for name in names.values())
             print(f"Hard Eng: regression proof owed: {reason}: {shown}.", flush=True)
-        owed = len({key for names in self.owed.values() for key in names})
+        for part, keys in sorted(self.elsewhere.items()):
+            tests = f"{len(keys)} tests run" if len(keys) > 1 else "1 test runs"
+            them = "them" if len(keys) > 1 else "it"
+            print(
+                f"Hard Eng: regression proof owed: {tests} in shard {part}; that job "
+                f"proves {them}.",
+                flush=True,
+            )
+        owed = len(
+            {key for names in self.owed.values() for key in names}
+            | {key for keys in self.elsewhere.values() for key in keys}
+        )
         if self.ran or owed:
             print(
                 f"Hard Eng: regression proofs: {self.ran - failed} proved, "
@@ -63,6 +89,19 @@ def no_head(owners: list[tuple[Group, Gate]]) -> str:
     return f"the {held} no passing result for it from this check"
 
 
+def other_shard(
+    root: Path, group: Group, gate: Gate, path: str, shard: str | None
+) -> str | None:
+    from shards import ASSIGNED
+
+    base, parts = ASSIGNED.get((str(root), group["path"], gate["name"]), (root, {}))
+    target, home = (root / path).resolve(), base.resolve()
+    if not target.is_relative_to(home):
+        return None
+    part = parts.get(target.relative_to(home).as_posix())
+    return part if part != shard else None
+
+
 def no_parent(fix: str) -> str:
     return f"its fix commit {fix[:12]} has no parent commit"
 
@@ -70,15 +109,10 @@ def no_parent(fix: str) -> str:
 def blocked(why: str, group: Group, gate: Gate) -> str:
     key = gate_key(group, gate, None)
     language = group.get("language")
-    part = gate.get("part")
     if why == "language" and language:
         return f"Hard Eng has no run before the fix for {language} tests of {key}"
     if why == "language":
         return f"the group of its tests gate {key} names no language"
-    if why == "shard" and part:
-        return f"its tests gate {key} runs in shard {part}; the job of shard {part} proves it"
-    if why == "shard":
-        return f"its tests gate {key} does not run in this shard job"
     if why == "install":
         return (
             f"the install or code generation of {group['path']} failed in this check; "

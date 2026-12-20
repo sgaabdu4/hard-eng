@@ -203,16 +203,10 @@ def _gate_block(
     group: Group,
     gate: Gate,
     failed: set[str],
-    shard: str | None,
     installs: Mapping[str, bool] | None,
 ) -> str | None:
     if group.get("language") not in SUPPORTED_LANGUAGES:
         return "language"
-    part = gate.get("part")
-    if shard == "merge" or (shard == "rest" and part):
-        return "shard"
-    if shard is not None and shard != "rest" and part != shard:
-        return "shard"
     if installs is not None and installs.get(install_key(group)) is False:
         return "install"
     if gate_key(group, gate, None) in failed:
@@ -256,7 +250,7 @@ def _targets(
     tally = tally or run_recap.Tally()
     executed = _all_test_groups(groups)
     failed = set(failed_gates)
-    blocks = [_gate_block(root, g, gt, failed, shard, installs) for g, gt in executed]
+    blocks = [_gate_block(root, g, gt, failed, installs) for g, gt in executed]
     eligible = [pair for pair, why in zip(executed, blocks, strict=True) if not why]
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
@@ -272,7 +266,7 @@ def _targets(
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
         if (chosen := _pick_owner(root, owners, path, node, since)) is None:
-            tally.owe(run_recap.no_head(owners), cand)
+            tally.missing(root, owners, cand, shard)
             continue
         if (pre_fix := _parent_commit(root, fix_sha)) is None:
             tally.owe(run_recap.no_parent(fix_sha), cand)
