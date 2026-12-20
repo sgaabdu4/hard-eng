@@ -139,9 +139,13 @@ def test_an_added_design_line_counts_only_an_item_that_quotes_it(
         "only when no image fails that rule, also by an earlier point still shown, "
         "never N/A." in prompt
     )
+    from look_answer import CITE_MIN, reviewer_measured_names
+
     assert (
-        "except under a measured rule that you judge, a new [judgement] item only "
-        "when one of these lines makes the image fail" in prompt
+        f"Under {' or '.join(sorted(reviewer_measured_names()))}, a new [judgement] "
+        "item needs no quote when you judge that rule. Under any other rule, add a new "
+        "[judgement] item only when one of these lines makes the image fail; quote that "
+        f"line in double quotes, at least {CITE_MIN} characters, in the item." in prompt
     )
     assert "Code does not count such a new [judgement] item" in prompt
     assert record["outcome"] == "findings"
@@ -732,6 +736,23 @@ def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     record = run_look(project, "claude", images)
     assert not log.exists()
     assert record["outcome"] == "clean"
+
+
+def test_a_rule_put_back_after_a_carry_counts_its_quoted_failure_again(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project, count=1)
+    add_line(project)
+    counted = item(1, "status chip", ADDED)
+    record, _ = next_round(tmp_path, project, images, {"Alignment": counted})
+    assert record["outcome"] == "findings"
+    edit(project, "DESIGN.md", f"{ADDED}\n", "")
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "clean"
+    add_line(project)
+    record, _ = next_round(tmp_path, project, images, {"Alignment": counted})
+    assert record["outcome"] == "findings"
+    assert counted in fail_line(record, "Alignment")
 
 
 def old_item_round(tmp_path: Path, project: Path) -> list[Path]:
