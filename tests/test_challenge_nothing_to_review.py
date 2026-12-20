@@ -19,12 +19,13 @@ def answered(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     marks: dict[str, str],
+    base: str | None = None,
 ) -> tuple[int, str, Mock]:
     local = Mock(return_value=0)
     monkeypatch.setattr(challenge_host, "challenge", local)
     session(monkeypatch, marks)
     capsys.readouterr()
-    code = challenge_host.host_review(branch, None, None, PLAIN)
+    code = challenge_host.host_review(branch, base, None, PLAIN)
     return code, capsys.readouterr().out, local
 
 
@@ -33,12 +34,13 @@ def gets_the_one_line(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     marks: dict[str, str],
+    base: str | None = None,
 ) -> None:
     """The whole output is the one line, the code is 0, no review starts, and no record and no request file is written."""
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "rev-parse", "main")
     before = sorted(challenge.store(branch, head).parent.glob("*"))
-    code, shown, local = answered(branch, monkeypatch, capsys, marks)
+    code, shown, local = answered(branch, monkeypatch, capsys, marks, base)
     assert shown == (
         f"Independent review at {head}: nothing to review: the branch has no change "
         f"past its branch point {point[:12]}; no review runs and no record is written.\n"
@@ -49,8 +51,8 @@ def gets_the_one_line(
     assert challenge_host.requests(branch) == []
 
 
-def added_and_reverted(branch: Path) -> None:
-    """A clean review of a branch that only adds a plan, then a commit that removes the plan again."""
+def added_and_reverted(branch: Path) -> str:
+    """A clean review of a branch that only adds a plan, then a commit that removes the plan again; the reviewed commit."""
     (branch / "features/task").mkdir(parents=True)
     (branch / "features/task/PLAN.md").write_text("# Task\n")
     added = commit(branch, "plan")
@@ -58,6 +60,7 @@ def added_and_reverted(branch: Path) -> None:
     challenge.save(branch, (added, point), "codex", ("clean", REVIEW), closing=[])
     git(branch, "rm", "-q", "features/task/PLAN.md")
     commit(branch, "revert the plan")
+    return added
 
 
 def test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_asking_route(
@@ -72,6 +75,20 @@ def test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_local_rout
 ) -> None:
     added_and_reverted(branch)
     gets_the_one_line(branch, monkeypatch, capsys, {})
+
+
+@ROUTES
+@pytest.mark.parametrize("named", [True, False], ids=["reviewed-commit", "unknown"])
+def test_an_added_and_reverted_change_gets_the_one_line_answer_for_any_base(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    marks: dict[str, str],
+    named: bool,
+) -> None:
+    added = added_and_reverted(branch)
+    base = added if named else "no-such-base"
+    gets_the_one_line(branch, monkeypatch, capsys, marks, base)
 
 
 @ROUTES
