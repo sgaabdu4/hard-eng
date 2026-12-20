@@ -437,6 +437,37 @@ def test_signin_waits_for_a_form_free_redirect(
     assert "signed" in role.read_text()
 
 
+@pytest.mark.parametrize("style", ["visibility:hidden", "opacity:0"])
+def test_signin_ignores_a_closed_dialog_at_the_login_address(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    style: str,
+) -> None:
+    get = app.Site.do_GET
+
+    def home(handler: app.Site) -> None:
+        if handler.path == "/login" and "fixture=signed" in handler.headers.get(
+            "Cookie", ""
+        ):
+            handler.reply(
+                200,
+                f'<p>Home</p><div role="dialog" aria-hidden="true" style="{style}">{app.LOGIN}</div>',
+            )
+        else:
+            get(handler)
+
+    monkeypatch.setattr(app.Site, "do_GET", home)
+    app.login_page(
+        tmp_path, 'document.cookie = "fixture=signed; Path=/";' + app.move_to("/login")
+    )
+    assert app.signin(browser, tmp_path) == 0
+    assert json.loads(role.read_text())["cookies"]
+    assert "the saved sign-in check cannot tell" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("fragment", "encrypted"),
     [("", False), ("#/home", False), ("", True)],
