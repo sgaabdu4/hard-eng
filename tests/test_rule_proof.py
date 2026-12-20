@@ -50,7 +50,13 @@ class Proof(unittest.TestCase):
             gate = root / 'gate.sh'
             gate.write_text('#!/bin/sh\nenv\n')
             gate.chmod(0o755)
-            env.update(GIT_WORK_TREE=str(root), GIT_COMMON_DIR=str(root / '.git'), BASE_SHA='keep')
+            names = subprocess.check_output(['git', 'rev-parse', '--local-env-vars'],
+                                            cwd=root, env=env, text=True).splitlines()
+            for name in names:
+                env.setdefault(name, '')
+            env.update(GIT_WORK_TREE=str(root), GIT_COMMON_DIR=str(root / '.git'),
+                       GIT_OBJECT_DIRECTORY=str(root / '.git/objects'), GIT_CONFIG_COUNT='0',
+                       BASE_SHA='keep')
             output = subprocess.check_output([proof.ROOT / '.githooks/pre-push'], cwd=cwd, env=env,
                                              text=True)
             self.assertIn('BASE_SHA=keep', output.splitlines())

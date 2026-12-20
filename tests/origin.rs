@@ -182,6 +182,13 @@ fn a_started_tool_sees_no_variable_of_the_host() -> Result<(), Box<dyn Error>> {
         }
         return Ok(());
     }
+    let root = scratch::scratch("origin-git-env")?;
+    let git_vars = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+    ];
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
@@ -193,16 +200,24 @@ fn a_started_tool_sees_no_variable_of_the_host() -> Result<(), Box<dyn Error>> {
         .env("GITHUB_ACTIONS", "true")
         .env("GITHUB_TOKEN", "secret")
         .env("RUNNER_OS", "Linux")
+        .envs(git_vars.map(|name| (name, &root)))
         .output()?;
     assert!(out.status.success(), "{}", text(&out.stderr));
     let report = text(&out.stdout);
     let lines: Vec<&str> = report.lines().collect();
     assert!(lines.contains(&"self:GITHUB_ACTIONS"), "{report}");
     assert!(lines.contains(&"self:GITHUB_TOKEN"), "{report}");
+    for name in git_vars {
+        assert!(report.contains(&format!("self:{name}\n")), "{report}");
+    }
     assert!(lines.contains(&"tool:PATH"), "{report}");
     let leaked: Vec<&&str> = lines
         .iter()
-        .filter(|line| line.starts_with("tool:GITHUB_") || line.starts_with("tool:RUNNER_"))
+        .filter(|line| {
+            line.starts_with("tool:GITHUB_")
+                || line.starts_with("tool:RUNNER_")
+                || line.starts_with("tool:GIT_")
+        })
         .collect();
     assert!(leaked.is_empty(), "{leaked:?}");
     Ok(())
