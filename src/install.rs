@@ -11,6 +11,11 @@ const BODY: &str = include_str!("../text/block.md");
 const OVERRIDE_BODY: &str =
     "Read and follow [shared instructions](AGENTS.md) before repository work.\n";
 const AGAIN: &str = "then run hard-eng install again.";
+const CLAUDE_POINTERS: [(&str, &str); 3] = [
+    ("CLAUDE.md", "@AGENTS.md"),
+    (".claude/CLAUDE.md", "@../AGENTS.md"),
+    ("CLAUDE.local.md", "@AGENTS.md"),
+];
 
 pub fn marked_block() -> String {
     format!("{START}\n{BODY}{END}\n")
@@ -63,6 +68,9 @@ pub fn install(root: &Path) -> Result<Outcome, InstallError> {
             "run hard-eng install in the project's root folder, or pass it with --root <dir>."
                 .into(),
         ));
+    }
+    for (name, pointer) in CLAUDE_POINTERS {
+        claude_pointer(root, name, pointer)?;
     }
     let mut changes = Vec::new();
     let agents = read(root, "AGENTS.md")?;
@@ -132,6 +140,24 @@ fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallEr
         ));
     }
     Ok(Some(found))
+}
+
+fn claude_pointer(root: &Path, name: &str, pointer: &str) -> Result<(), InstallError> {
+    if plain_file(root, name)?.is_none() {
+        return Ok(());
+    }
+    let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
+    if bytes.trim_ascii() == pointer.as_bytes() {
+        return Ok(());
+    }
+    Err(InstallError::new(
+        format!(
+            "{name} holds other text than the one line {pointer}, so Claude Code reads it in place of AGENTS.md."
+        ),
+        format!(
+            "move its rules into AGENTS.md, leave only the line {pointer} in {name} or remove it, {AGAIN}"
+        ),
+    ))
 }
 
 fn read(root: &Path, name: &str) -> Result<Option<Existing>, InstallError> {
