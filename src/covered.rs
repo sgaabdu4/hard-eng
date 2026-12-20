@@ -5,7 +5,7 @@ use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::tsc;
 use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -144,30 +144,35 @@ pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
 fn listed_lines(
     root: &Path,
     parts: &[(String, PathBuf)],
+    expected: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
-    let mut listed: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
+    let mut reports = Vec::new();
     for (folder, lcov) in parts {
-        if matches!(fs::symlink_metadata(lcov), Err(error) if error.kind() == ErrorKind::NotFound) {
+        if matches!(fs::symlink_metadata(lcov),Err(e) if e.kind()==ErrorKind::NotFound) {
             continue;
         }
-        let records = report::lcov_files(lcov)
-            .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
-        for record in records {
-            let name = match Path::new(&record.file).strip_prefix(root) {
-                Ok(relative) => git::path_text(relative)
-                    .map_err(|error| error.to_string())?
-                    .to_owned(),
-                Err(_) => match project_path(folder, &record.file) {
-                    Some(name) => name,
-                    None => continue,
-                },
-            };
-            if record.lines.is_empty() {
-                continue;
-            }
-            let slot = listed.entry(name).or_default();
+        let bytes =
+            fs::read(lcov).map_err(|e| format!("the coverage report cannot be read: {e}"))?;
+        reports.push((folder.as_str(), bytes));
+    }
+    let parts = reports
+        .iter()
+        .map(|(folder, bytes)| (*folder, bytes.as_slice()));
+    let (records, missing) = match report::lcov_files(root, parts, expected) {
+        Ok(records) => (records, BTreeSet::new()),
+        Err(report::LcovError::Missing { files, records }) => (records, files),
+        Err(report::LcovError::Invalid(why)) => {
+            return Err(format!("the coverage report cannot be trusted: {why}"));
+        }
+    };
+    let mut listed: BTreeMap<_, BTreeMap<u32, u64>> = expected
+        .difference(&missing)
+        .map(|path| (path.clone(), BTreeMap::new()))
+        .collect();
+    for record in records {
+        if let Some(slot) = record.project_path.as_ref().and_then(|p| listed.get_mut(p)) {
             for (number, hits) in record.lines {
-                let known = slot.entry(number).or_insert(0);
+                let known = slot.entry(number).or_default();
                 *known = known.saturating_add(hits);
             }
         }
@@ -202,7 +207,7 @@ pub fn job(
     bun: &work::Tool,
     dir: &Path,
     source: &Source,
-) -> Result<Job, CheckError> {
+) -> Result<(Job, BTreeSet<String>), CheckError> {
     booking::run(
         &loaded.root,
         jobs::COVERED,
@@ -217,27 +222,31 @@ fn judge(
     dir: &Path,
     source: &Source,
     lease: &Booking<'_>,
-) -> Result<Job, CheckError> {
+) -> Result<(Job, BTreeSet<String>), CheckError> {
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
     let evidence = dir.join(crate::store::COVERAGE);
+    let mut required: BTreeSet<_> = files.into_iter().collect();
     if changed.is_empty() {
         fs::write(&evidence, "no changed source line in a picked package\n").map_err(io)?;
-        return Ok(Job {
-            name: jobs::COVERED,
-            outcome: Outcome::Pass,
-            skipped: true,
-            evidence,
-            inputs,
-        });
+        return Ok((
+            Job {
+                name: jobs::COVERED,
+                outcome: Outcome::Pass,
+                skipped: true,
+                evidence,
+                inputs,
+            },
+            required,
+        ));
     }
     let listed = match source {
         Source::NoRun => Ok(BTreeMap::new()),
         Source::NotProven(why) => Err(format!(
             "the test run is not proven, so no line is judged: {why}"
         )),
-        Source::Report(parts) => listed_lines(&loaded.root, parts),
+        Source::Report(parts) => listed_lines(&loaded.root, parts, &required),
     };
     let outcome = match listed {
         Err(why) => {
@@ -272,7 +281,9 @@ fn judge(
                     (None, Some(repair)) => {
                         findings.push(finding(&item.file, 1, &format!("{NOT_LOADED} ({repair})")))
                     }
-                    (None, None) if has_no_code(lease, bun, &loaded.root, &item.file)? => {}
+                    (None, None) if has_no_code(lease, bun, &loaded.root, &item.file)? => {
+                        required.remove(&item.file);
+                    }
                     (None, None) => {
                         let first = item.lines.first().copied().unwrap_or(1);
                         findings.push(finding(&item.file, first, NOT_LOADED));
@@ -285,13 +296,16 @@ fn judge(
             read_evidence(&evidence)
         }
     };
-    Ok(Job {
-        name: jobs::COVERED,
-        outcome,
-        skipped: false,
-        evidence,
-        inputs,
-    })
+    Ok((
+        Job {
+            name: jobs::COVERED,
+            outcome,
+            skipped: false,
+            evidence,
+            inputs,
+        },
+        required,
+    ))
 }
 
 pub fn read_evidence(evidence: &Path) -> Outcome {

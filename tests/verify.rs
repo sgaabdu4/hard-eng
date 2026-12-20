@@ -647,7 +647,7 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
     {
         let dir = scratch(&format!("covered-empty-record-{number}"))?;
         fs::write(dir.join("lcov.info"), lcov)?;
-        let job = covered::job(
+        let (job, _) = covered::job(
             &loaded,
             &PathBuf::from(bun.trim()).into(),
             &dir,
@@ -1107,7 +1107,7 @@ fn a_coverage_file_that_exists_and_is_cut_off_or_empty_stays_invalid_and_a_missi
         if let Some(body) = lcov {
             fs::write(dir.join("lcov.info"), body)?;
         }
-        let job = covered::job(
+        let (job, _) = covered::job(
             &loaded,
             &PathBuf::from(bun.trim()).into(),
             &dir,
@@ -1211,18 +1211,21 @@ fn a_package_with_its_own_bunfig_inside_another_package_is_refused_by_name()
 }
 
 #[test]
-fn a_test_file_counts_as_run_only_when_its_own_start_reported_it() {
-    let set = |names: &[&str]| -> BTreeSet<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
+fn a_test_file_counts_as_run_only_when_its_own_start_reported_it() -> Result<(), Box<dyn Error>> {
+    use hard_eng::report::{Format, read};
+    let file = scratch("junit-start")?.join("report.xml");
+    let format = Format::Junit {
+        folder: "a".into(),
+        needed: BTreeSet::from(["a/x.test.ts".into()]),
     };
-    let starts = [
-        (set(&["a/x.test.ts"]), set(&[])),
-        (set(&["b/y.test.ts"]), set(&["a/x.test.ts", "b/y.test.ts"])),
-    ];
-    assert_eq!(hard_eng::verify::unreported(&starts), set(&["a/x.test.ts"]));
-    assert!(
-        hard_eng::verify::unreported(&[(set(&["a/x.test.ts"]), set(&["a/x.test.ts"]))]).is_empty()
-    );
+    for (path, valid) in [("x.test.ts", true), ("../b/x.test.ts", false)] {
+        fs::write(
+            &file,
+            format!(r#"<testsuite tests="1"><testcase name="x" file="{path}"/></testsuite>"#),
+        )?;
+        assert_eq!(read(&format, Some(0), &file) == Judged::Pass, valid);
+    }
+    Ok(())
 }
 
 #[test]

@@ -33,9 +33,10 @@ pub struct JsonSpec {
 pub enum Format {
     Sarif,
     DartAnalyzer,
-    Junit { needed: Vec<String> },
-    Lcov,
-    LcovFiles(Vec<String>),
+    Junit {
+        folder: String,
+        needed: BTreeSet<String>,
+    },
     Json(JsonSpec),
     BunFmt(usize),
     BunLint(usize),
@@ -68,9 +69,7 @@ pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
     read_with(exit_code, path, |text| match format {
         Format::Sarif => parse_sarif(text),
         Format::DartAnalyzer => parse_analyzer(text),
-        Format::Junit { needed } => parse_junit(&read_junit(text)?, needed),
-        Format::Lcov => parse_lcov(text, None),
-        Format::LcovFiles(files) => parse_lcov(text, Some(files)),
+        Format::Junit { folder, needed } => parse_junit(&read_junit(text)?, folder, needed),
         Format::Json(spec) => parse_json(text, spec),
         Format::BunFmt(expected) => parse_format(text, *expected),
         Format::BunLint(expected) => parse_lint(text, *expected),
@@ -182,45 +181,56 @@ fn sarif_location(result: &Value) -> Option<Location> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LcovFile {
     pub file: String,
+    pub(crate) project_path: Option<String>,
     pub lines: Vec<(u32, u64)>,
 }
 
-pub fn lcov_files(path: &Path) -> Result<Vec<LcovFile>, String> {
-    let text =
-        fs::read_to_string(path).map_err(|error| format!("the report cannot be read: {error}"))?;
-    if text.trim().is_empty() {
-        return Err("the report is empty".into());
-    }
-    read_lcov(&text)
+#[derive(Debug)]
+pub enum LcovError {
+    Invalid(String),
+    Missing {
+        files: BTreeSet<String>,
+        records: Vec<LcovFile>,
+    },
 }
 
-fn parse_lcov(text: &str, expected: Option<&[String]>) -> Result<Parsed, String> {
-    let mut parsed = Parsed {
-        count: 0,
-        locations: Vec::new(),
-    };
-    let records = read_lcov(text)?;
-    if let Some(files) = expected
-        && !records.iter().map(|r| &r.file).eq(files)
-    {
-        return Err("the coverage sources differ from the expected files".into());
-    }
-    for record in records {
-        for (number, hits) in &record.lines {
-            if *hits == 0 {
-                parsed.count += 1;
-                parsed.locations.push(Location {
-                    file: record.file.clone(),
-                    line: Some(*number),
-                    rule: None,
-                });
+pub fn lcov_files<'a>(
+    root: &Path,
+    parts: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    expected: &BTreeSet<String>,
+) -> Result<Vec<LcovFile>, LcovError> {
+    let mut missing = expected.clone();
+    let mut records = Vec::new();
+    for (folder, bytes) in parts {
+        let text = std::str::from_utf8(bytes).map_err(|e| LcovError::Invalid(e.to_string()))?;
+        for mut record in read_lcov(text).map_err(LcovError::Invalid)? {
+            let name = Path::new(&record.file)
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::to_str)
+                .map(str::to_owned)
+                .or_else(|| crate::covered::project_path(folder, &record.file));
+            if !record.lines.is_empty()
+                && let Some(path) = &name
+            {
+                missing.remove(path);
             }
+            record.project_path = name;
+            record.file = crate::covered::in_folder(folder, &record.file);
+            records.push(record);
         }
     }
-    Ok(parsed)
+    if missing.is_empty() {
+        Ok(records)
+    } else {
+        Err(LcovError::Missing {
+            files: missing,
+            records,
+        })
+    }
 }
 
-pub(crate) fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
+fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
     const KNOWN: [&str; 10] = [
         "TN:", "FN:", "FNDA:", "FNF:", "FNH:", "BRDA:", "BRF:", "BRH:", "VER:", "FNL:",
     ];
@@ -254,6 +264,7 @@ pub(crate) fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
             }
             files.push(LcovFile {
                 file: record.file,
+                project_path: None,
                 lines: record.lines,
             });
         } else if let Some(file) = line.strip_prefix("SF:") {
@@ -592,7 +603,6 @@ struct Suite {
 #[derive(Default)]
 struct Case {
     name: String,
-    classname: String,
     file: Option<String>,
     line: Option<u32>,
     failed: bool,
@@ -675,7 +685,6 @@ impl JunitState {
                         .filter(|name| !name.trim().is_empty())
                         .ok_or("a case has no name")?
                         .clone(),
-                    classname: attrs.get("classname").cloned().unwrap_or_default(),
                     file: attrs.get("file").cloned(),
                     line: attrs
                         .get("line")
@@ -751,28 +760,6 @@ pub fn junit_ran_files(path: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-pub fn junit_run(code: Option<i32>, path: &Path) -> (Outcome, Vec<Location>, BTreeSet<String>) {
-    let mut cases = Vec::new();
-    let outcome = read_with(code, path, |text| {
-        cases = read_junit(text)?;
-        parse_junit(&cases, &[])
-    });
-    let mut skipped = Vec::new();
-    let mut ran = BTreeSet::new();
-    for case in cases {
-        if case.skipped {
-            skipped.push(Location {
-                file: case.file.unwrap_or_default(),
-                line: case.line,
-                rule: Some(format!("skipped test: {}", case.name)),
-            });
-        } else if let Some(file) = case.file {
-            ran.insert(file);
-        }
-    }
-    (outcome, skipped, ran)
-}
-
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     let mut reader = Reader::from_str(text);
     let mut state = JunitState {
@@ -809,31 +796,37 @@ fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     Ok(state.cases)
 }
 
-fn parse_junit(cases: &[Case], needed: &[String]) -> Result<Parsed, String> {
-    for name in needed {
-        let mut matching = cases.iter().filter(|case| {
-            case.name == *name || format!("{}.{}", case.classname, case.name) == *name
-        });
-        let first = matching
-            .next()
-            .ok_or_else(|| format!("the needed test {name} is not in the report"))?;
-        if first.skipped || matching.next().is_some() {
-            return Err(format!("the needed test {name} was skipped or repeated"));
-        }
-    }
+fn parse_junit(cases: &[Case], folder: &str, needed: &BTreeSet<String>) -> Result<Parsed, String> {
+    let mut missing = needed.clone();
     let mut parsed = Parsed {
         count: 0,
         locations: Vec::new(),
     };
-    for case in cases.iter().filter(|case| case.failed || case.errored) {
-        parsed.count += 1;
-        if let Some(file) = &case.file {
-            parsed.locations.push(Location {
-                file: file.clone(),
-                line: case.line,
-                rule: None,
-            });
+    for case in cases {
+        if !case.skipped
+            && let Some(path) = case
+                .file
+                .as_ref()
+                .and_then(|f| crate::covered::project_path(folder, f))
+        {
+            missing.remove(&path);
         }
+        if case.skipped || case.failed || case.errored {
+            parsed.count += 1;
+            if let Some(file) = &case.file {
+                parsed.locations.push(Location {
+                    file: crate::covered::in_folder(folder, file),
+                    line: case.line,
+                    rule: case.skipped.then(|| format!("skipped test: {}", case.name)),
+                });
+            }
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "no test ran in these files: {}",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        ));
     }
     Ok(parsed)
 }

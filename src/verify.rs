@@ -1,5 +1,5 @@
 use crate::booking::{self, Booking};
-use crate::covered::{self, Source, in_folder};
+use crate::covered::{self, Source};
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
@@ -185,7 +185,7 @@ pub fn run_as(
         _ => None,
     };
     let before = coverage_key();
-    let (covered, coverage_hit) = reuse.coverage(
+    let (covered, coverage_hit, required) = reuse.coverage(
         &loaded,
         &options.tools.bun,
         &dir,
@@ -221,6 +221,7 @@ pub fn run_as(
         ran.as_ref(),
         &tested.outcome,
         save_coverage.then_some(&covered),
+        &required,
     );
     let stamp = Stamp {
         writer: &writer,
@@ -391,7 +392,7 @@ impl Reuse {
         dir: &Path,
         source: &Source,
         key: Option<&str>,
-    ) -> Result<(Job, bool), CheckError> {
+    ) -> Result<(Job, bool, BTreeSet<String>), CheckError> {
         if self.hit
             && let (Some(store), Some(key)) = (&self.store, key)
             && let Lookup::Coverage(bytes) = store.lookup(key)
@@ -409,14 +410,15 @@ impl Reuse {
                         inputs: key.to_owned(),
                     },
                     true,
+                    BTreeSet::new(),
                 ));
             }
         }
-        let mut job = covered::job(loaded, bun, dir, source)?;
+        let (mut job, required) = covered::job(loaded, bun, dir, source)?;
         if let Some(key) = key {
             job.inputs = key.to_owned();
         }
-        Ok((job, false))
+        Ok((job, false, required))
     }
 
     fn obtain(
@@ -467,6 +469,7 @@ impl Reuse {
         ran: Option<&Ran>,
         outcome: &Outcome,
         coverage: Option<&Job>,
+        required: &BTreeSet<String>,
     ) -> Option<String> {
         let named = self.named.as_ref()?;
         if self.ci {
@@ -500,7 +503,7 @@ impl Reuse {
         let (Some(ran), Outcome::Pass) = (ran, outcome) else {
             return refused("the test job did not pass");
         };
-        match save(store, &named.key, ran, loaded) {
+        match save(store, &named.key, ran, loaded, required) {
             Ok(Saved::Stored) => finish(format!("result store: {miss}, stored, key {}", named.key)),
             Ok(Saved::Refused(why)) => {
                 self.refused = true;
@@ -511,17 +514,28 @@ impl Reuse {
     }
 }
 
-fn named_sources(loaded: &work::Loaded, folder: &str, bytes: &[u8]) -> Result<(), String> {
-    let invalid = || "R4: cannot verify lcov.info".to_owned();
-    let top = git::repository(&loaded.root).map_err(|_| invalid())?;
-    let files = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|s| report::read_lcov(s).ok())
-        .ok_or_else(invalid)?;
-    let cwd = loaded.root.join(folder);
+fn named_sources(
+    loaded: &work::Loaded,
+    ran: &Ran,
+    outputs: &[Output],
+    required: &BTreeSet<String>,
+) -> Result<(), String> {
+    let top = git::repository(&loaded.root).map_err(|e| e.to_string())?;
+    let parts = ran
+        .starts
+        .iter()
+        .zip(outputs)
+        .filter_map(|(start, output)| Some((start.folder.as_str(), output.lcov.as_deref()?)));
+    let files = report::lcov_files(&loaded.root, parts, required).map_err(|e| match e {
+        report::LcovError::Invalid(why) => format!("R4: cannot verify lcov.info: {why}"),
+        report::LcovError::Missing { files, .. } => {
+            format!("R4: missing coverage sources: {files:?}")
+        }
+    })?;
     for source in files {
         let outside = || format!("R4: source {:?} is outside the test key", source.file);
-        let file = cwd
+        let file = loaded
+            .root
             .join(&source.file)
             .canonicalize()
             .map_err(|_| outside())?;
@@ -532,7 +546,13 @@ fn named_sources(loaded: &work::Loaded, folder: &str, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Saved, CheckError> {
+fn save(
+    store: &Store,
+    key: &str,
+    ran: &Ran,
+    loaded: &work::Loaded,
+    required: &BTreeSet<String>,
+) -> Result<Saved, CheckError> {
     let needle = loaded.root.as_os_str().as_encoded_bytes();
     let mut outputs = Vec::new();
     for start in &ran.starts {
@@ -551,12 +571,10 @@ fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Sa
                 "an output holds the checkout path".to_owned(),
             ));
         }
-        if let Some(bytes) = &lcov
-            && let Err(why) = named_sources(loaded, &start.folder, bytes)
-        {
-            return Ok(Saved::Refused(why));
-        }
         outputs.push(Output { code, junit, lcov });
+    }
+    if let Err(why) = named_sources(loaded, ran, &outputs, required) {
+        return Ok(Saved::Refused(why));
     }
     store.save(key, &outputs)?;
     Ok(Saved::Stored)
@@ -708,13 +726,6 @@ fn run_tests(
     Ok(Ran { starts })
 }
 
-pub fn unreported(starts: &[(BTreeSet<String>, BTreeSet<String>)]) -> BTreeSet<String> {
-    starts
-        .iter()
-        .flat_map(|(expected, reported)| expected.difference(reported).cloned())
-        .collect()
-}
-
 fn test_job(
     loaded: &work::Loaded,
     dir: &Path,
@@ -763,42 +774,17 @@ fn test_job(
         });
     };
     let mut outcome = Outcome::Pass;
-    let mut reports: Vec<(BTreeSet<String>, BTreeSet<String>)> = Vec::new();
-    let mut invalid: Vec<String> = Vec::new();
+    let mut invalid = Vec::new();
     for start in &ran.starts {
-        let (mut part, skipped, reported) = report::junit_run(start.code, &start.junit);
-        if let Outcome::Findings { count, locations } = part {
-            part = Outcome::Findings {
-                count,
-                locations: locations
-                    .into_iter()
-                    .map(|place| Location {
-                        file: in_folder(&start.folder, &place.file),
-                        ..place
-                    })
-                    .collect(),
-            };
-        }
+        let format = report::Format::Junit {
+            folder: start.folder.clone(),
+            needed: start.expected.clone(),
+        };
+        let part = report::read(&format, start.code, &start.junit);
         if let Outcome::Invalid(why) = &part {
             invalid.push(format!("{why} (start in {})", label(&start.folder)));
-            reports.push((start.expected.clone(), BTreeSet::new()));
             continue;
         }
-        part = with_places(
-            part,
-            skipped
-                .into_iter()
-                .map(|place| Location {
-                    file: in_folder(&start.folder, &place.file),
-                    ..place
-                })
-                .collect(),
-        );
-        let reported = reported
-            .iter()
-            .filter_map(|file| covered::project_path(&start.folder, file))
-            .collect();
-        reports.push((start.expected.clone(), reported));
         outcome = match (outcome, part) {
             (Outcome::Pass, other) | (other, Outcome::Pass) => other,
             (
@@ -822,19 +808,6 @@ fn test_job(
     }
     if !invalid.is_empty() {
         outcome = Outcome::Invalid(invalid.join("; "));
-    }
-    if !matches!(outcome, Outcome::Findings { .. }) {
-        let missing = unreported(&reports);
-        if !missing.is_empty() {
-            outcome = Outcome::Invalid(format!(
-                "no test ran in these files: {}",
-                missing
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
     }
     let evidence = evidence_of(dir, ran)?;
     Ok(Job {

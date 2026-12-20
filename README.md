@@ -94,7 +94,7 @@ For a booked tool, the parent forwards interrupt, terminate and hangup signals t
 
 ## Reading reports
 
-The report reader checks SARIF, JUnit, LCOV and JSON. The strict test options can require named JUnit cases and a complete LCOV source sequence. Those options are exercised by the reader tests. The job callers do not pass those lists. The production JUnit path reports skips and checks the run separately. The LCOV path checks individual records but cannot detect a cut between complete records from the stream alone.
+Each test start supplies its discovered files to the JUnit reader. A case name cannot stand in for the file path. The LCOV reader checks the combined reports against changed sources, including when the program stores the test result. A missing record needs proof from Bun that the file has no executable code. The coverage job reads JSON evidence. The public SARIF reader has no production job yet.
 
 ## Result store
 

@@ -630,12 +630,28 @@ fn a_job_with_two_starts_is_stored_and_restored_whole() -> Fine {
         "\nexport const touched = 1;\n",
     )?;
     change(&first)?;
-    let cold = say(&first.run("verify")?);
+    let missing = failed(&first)?;
+    assert!(
+        missing.contains("packages/app-two/src/index.ts:3 no test loads this file")
+            && entries(&first).is_empty(),
+        "{missing}"
+    );
+    first.append(
+        "packages/app-two/src/words.test.ts",
+        "\nimport { touched } from \"./index\";\ntest(\"entry point\", () => expect(touched).toBe(1));\n",
+    )?;
+    let cold = passed(&first)?;
     assert!(note(&cold).starts_with("miss, stored"), "{cold}");
     let second = second_worktree(&first, "store-two-starts-two")?;
-    let warm = say(&second.run("verify")?);
+    let warm = passed(&second)?;
     assert!(note(&warm).starts_with("hit"), "{warm}");
     assert!(records_dir(&second)?.join("js-test.1.junit.xml").is_file());
+    for file in ["js-test.coverage/lcov.info", "js-test.1.coverage/lcov.info"] {
+        assert_eq!(
+            fs::read(records_dir(&second)?.join(file))?,
+            fs::read(records_dir(&first)?.join(file))?
+        );
+    }
     assert_eq!(
         fs::read(records_dir(&second)?.join("js-test.evidence.txt"))?,
         fs::read(records_dir(&first)?.join("js-test.evidence.txt"))?
@@ -2212,6 +2228,47 @@ fn coverage_misses_on_a_changed_setting() -> Fine {
     let repo = warm_coverage("cover-config")?;
     repo.append("packages/shared/tsconfig.json", "\n")?;
     coverage_miss(&repo, &covered_hit(&repo)?)
+}
+
+#[test]
+fn a_complete_lcov_record_cannot_hide_a_missing_changed_source() -> Fine {
+    let repo = ready("cover-between-records")?;
+    change(&repo)?;
+    let stub = scratch("cover-cut-stub")?.join("bun");
+    let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+    fs::write(
+        &stub,
+        format!(
+            r#"#!/bin/sh
+set -eu
+'{}' "$@"
+for arg in "$@"; do
+    case "$arg" in
+        --coverage-dir=*) printf 'SF:packages/shared/src/list.ts\nDA:1,1\nend_of_record\n' > "${{arg#--coverage-dir=}}/lcov.info" ;;
+    esac
+done
+"#,
+            real.trim()
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let options = hard_eng::verify::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::verify::Tools {
+            bun: stub.into(),
+            store: Some(repo.store()),
+        },
+    };
+    let run = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
+    let output = run.lines.join("\n");
+    assert!(
+        !run.passed && output.contains("no test loads this file"),
+        "{output}"
+    );
+    assert!(entries(&repo).is_empty(), "{output}");
+    Ok(())
 }
 
 #[test]

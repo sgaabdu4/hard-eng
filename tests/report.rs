@@ -139,14 +139,22 @@ fn a_crash_or_a_failed_exit_with_a_clean_report_is_invalid() -> Result<(), Box<d
 }
 
 const JUNIT_CLEAN: &str = r#"<?xml version="1.0"?>
-<testsuites><testsuite name="s" tests="2" failures="0" errors="0" skipped="0"><testcase classname="a.B" name="one"/><testcase classname="a.B" name="two"/></testsuite></testsuites>"#;
-const JUNIT_FAILING: &str = r#"<testsuites><testsuite name="s" tests="3" failures="1" errors="1" skipped="0"><testcase classname="a.B" name="one"/><testcase classname="a.B" name="two" file="src/a.ts" line="7"><failure message="no"/></testcase><testcase classname="a.B" name="three"><error message="boom"/></testcase></testsuite></testsuites>"#;
-const JUNIT_SKIPPED: &str = r#"<testsuites><testsuite name="s" tests="2" failures="0" errors="0" skipped="1"><testcase classname="a.B" name="one"/><testcase classname="a.B" name="two"><skipped/></testcase></testsuite></testsuites>"#;
+<testsuites><testsuite name="s" tests="2" failures="0" errors="0" skipped="0"><testcase classname="a.B" file="one" name="one"/><testcase classname="a.B" file="two" name="two"/></testsuite></testsuites>"#;
+const JUNIT_FAILING: &str = r#"<testsuites><testsuite name="s" tests="3" failures="1" errors="1" skipped="0"><testcase classname="a.B" file="one" name="one"/><testcase classname="a.B" name="two" file="src/a.ts" line="7"><failure message="no"/></testcase><testcase classname="a.B" name="three"><error message="boom"/></testcase></testsuite></testsuites>"#;
+const JUNIT_SKIPPED: &str = r#"<testsuites><testsuite name="s" tests="2" failures="0" errors="0" skipped="1"><testcase classname="a.B" file="one" name="one"/><testcase classname="a.B" file="two" name="two"><skipped/></testcase></testsuite></testsuites>"#;
 
 fn junit(needed: &[&str]) -> Format {
     Format::Junit {
+        folder: String::new(),
         needed: needed.iter().map(|name| (*name).to_owned()).collect(),
     }
+}
+
+#[test]
+fn junit_case_names_cannot_stand_in_for_discovered_files() -> Result<(), Box<dyn Error>> {
+    let report =
+        r#"<testsuite tests="1"><testcase name="two.test.ts" file="one.test.ts"/></testsuite>"#;
+    invalid_with_exit_zero("junit-file", &junit(&["two.test.ts"]), Some(report))
 }
 
 #[test]
@@ -198,7 +206,7 @@ const JUNIT_NESTED: &str = r#"<testsuites tests="3" failures="0" skipped="1"><te
 #[test]
 fn junit_totals_on_every_level_count_the_cases_below_them() -> Result<(), Box<dyn Error>> {
     let result = outcome("junit-nested", &junit(&[]), Some(0), Some(JUNIT_NESTED))?;
-    assert_eq!(result, Outcome::Pass);
+    assert!(matches!(result, Outcome::Findings { count: 1, .. }));
 
     let declared_failure = r#"<testsuites tests="2" failures="1"><testsuite tests="1"><testcase file="a.test.ts" name="ok"/></testsuite></testsuites>"#;
     invalid_with_exit_zero("junit-root-totals", &junit(&[]), Some(declared_failure))?;
@@ -251,17 +259,16 @@ fn junit_report_with_no_test_case_is_invalid_even_with_exit_zero() -> Result<(),
 }
 
 #[test]
-fn junit_needed_name_that_two_cases_share_is_invalid_when_one_is_skipped()
--> Result<(), Box<dyn Error>> {
-    let shared = r#"<testsuites><testsuite name="s" tests="2" skipped="1"><testcase classname="a.B" name="one"/><testcase classname="c.D" name="one"><skipped/></testcase></testsuite></testsuites>"#;
-    invalid_with_exit_zero("junit-shared-name", &junit(&["one"]), Some(shared))?;
+fn junit_two_cases_with_one_name_cannot_hide_a_skipped_file() -> Result<(), Box<dyn Error>> {
+    let shared = r#"<testsuites><testsuite name="s" tests="2" skipped="1"><testcase file="a.ts" name="one"/><testcase file="b.ts" name="one"><skipped/></testcase></testsuite></testsuites>"#;
+    invalid_with_exit_zero("junit-shared-name", &junit(&["a.ts", "b.ts"]), Some(shared))?;
     let result = outcome(
         "junit-shared-qualified",
-        &junit(&["a.B.one"]),
+        &junit(&["a.ts"]),
         Some(0),
         Some(shared),
     )?;
-    assert_eq!(result, Outcome::Pass);
+    assert!(matches!(result, Outcome::Findings { count: 1, .. }));
     Ok(())
 }
 
@@ -273,20 +280,17 @@ fn junit_needed_test_that_is_skipped_or_absent_is_invalid() -> Result<(), Box<dy
         Some(JUNIT_SKIPPED),
     )?;
     invalid_with_exit_zero("junit-needed-absent", &junit(&["three"]), Some(JUNIT_CLEAN))?;
-    let result = outcome(
-        "junit-skip-ok",
-        &junit(&["one"]),
-        Some(0),
-        Some(JUNIT_SKIPPED),
-    )?;
-    assert_eq!(result, Outcome::Pass);
-    let by_class = outcome(
-        "junit-needed-class",
-        &junit(&["a.B.two"]),
-        Some(0),
-        Some(JUNIT_CLEAN),
-    )?;
-    assert_eq!(by_class, Outcome::Pass);
+    let result = outcome("junit-skip", &junit(&["one"]), Some(0), Some(JUNIT_SKIPPED))?;
+    assert!(matches!(result, Outcome::Findings { count: 1, .. }));
+    assert_eq!(
+        outcome(
+            "junit-needed-file",
+            &junit(&["two"]),
+            Some(0),
+            Some(JUNIT_CLEAN)
+        )?,
+        Outcome::Pass
+    );
     Ok(())
 }
 
@@ -296,65 +300,76 @@ const LCOV_UNCOVERED: &str = "TN:\nSF:src/a.ts\nDA:1,1\nDA:2,0\nDA:3,0\nLF:3\nLH
 
 #[test]
 fn lcov_whole_report_with_no_finding_is_a_pass() -> Result<(), Box<dyn Error>> {
-    let result = outcome("lcov-pass", &Format::Lcov, Some(0), Some(LCOV_CLEAN))?;
-    assert_eq!(result, Outcome::Pass);
+    let records = lcov_records(Some(LCOV_CLEAN), &["src/a.ts"]).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(records[0].lines, [(1, 1), (2, 3)]);
     Ok(())
+}
+
+fn lcov_records(
+    text: Option<&str>,
+    expected: &[&str],
+) -> Result<Vec<hard_eng::report::LcovFile>, hard_eng::report::LcovError> {
+    let names = expected.iter().map(|name| (*name).to_owned()).collect();
+    hard_eng::report::lcov_files(
+        std::path::Path::new("/"),
+        text.into_iter().map(|s| ("", s.as_bytes())),
+        &names,
+    )
 }
 
 #[test]
 fn lcov_uncovered_lines_are_the_findings() -> Result<(), Box<dyn Error>> {
-    for exit in [0, 1] {
-        let result = outcome(
-            "lcov-findings",
-            &Format::Lcov,
-            Some(exit),
-            Some(LCOV_UNCOVERED),
-        )?;
-        assert_eq!(
-            result,
-            Outcome::Findings {
-                count: 2,
-                locations: vec![at("src/a.ts", 2), at("src/a.ts", 3)]
-            }
+    let records = lcov_records(Some(LCOV_UNCOVERED), &["src/a.ts", "src/b.ts"])
+        .map_err(|e| format!("{e:?}"))?;
+    let uncovered: Vec<_> = records
+        .iter()
+        .flat_map(|r| {
+            r.lines
+                .iter()
+                .filter(|(_, hits)| *hits == 0)
+                .map(|(line, _)| at(&r.file, *line))
+        })
+        .collect();
+    assert_eq!(uncovered, [at("src/a.ts", 2), at("src/a.ts", 3)]);
+    Ok(())
+}
+
+#[test]
+fn lcov_partial_reports_are_invalid_even_with_exit_zero() {
+    let in_a_line = LCOV_CLEAN.replace("DA:2,3\nLF:2\nLH:2\nend_of_record\n", "DA:2,");
+    for text in [
+        half(LCOV_CLEAN),
+        half(LCOV_UNCOVERED),
+        in_a_line.as_str(),
+        LCOV_CLEAN,
+    ] {
+        assert!(
+            lcov_records(Some(text), &["src/a.ts", "src/b.ts"]).is_err(),
+            "{text}"
         );
     }
-    Ok(())
 }
 
 #[test]
-fn lcov_partial_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
-    let in_a_line = LCOV_CLEAN.replace("DA:2,3\nLF:2\nLH:2\nend_of_record\n", "DA:2,");
-    invalid_with_exit_zero("lcov-partial", &Format::Lcov, Some(half(LCOV_CLEAN)))?;
-    invalid_with_exit_zero(
-        "lcov-partial-two",
-        &Format::Lcov,
-        Some(half(LCOV_UNCOVERED)),
-    )?;
-    invalid_with_exit_zero("lcov-partial-line", &Format::Lcov, Some(in_a_line.as_str()))?;
-    Ok(())
-}
-
-#[test]
-fn lcov_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
+fn lcov_bad_reports_are_invalid_even_with_exit_zero() {
     let no_end = LCOV_CLEAN.replace("end_of_record\n", "");
     let second_without_end = format!("{LCOV_CLEAN}SF:src/b.ts\nDA:1,1\n");
     let wrong_found = LCOV_CLEAN.replace("LF:2", "LF:5");
     let wrong_hit = LCOV_CLEAN.replace("LH:2", "LH:1");
     let bad_da = LCOV_CLEAN.replace("DA:2,3", "DA:two,3");
-    invalid_with_exit_zero("lcov-missing", &Format::Lcov, None)?;
-    invalid_with_exit_zero("lcov-malformed", &Format::Lcov, Some("not a report\n"))?;
-    invalid_with_exit_zero("lcov-no-end", &Format::Lcov, Some(no_end.as_str()))?;
-    invalid_with_exit_zero(
-        "lcov-second-no-end",
-        &Format::Lcov,
-        Some(second_without_end.as_str()),
-    )?;
-    invalid_with_exit_zero("lcov-found", &Format::Lcov, Some(wrong_found.as_str()))?;
-    invalid_with_exit_zero("lcov-hit", &Format::Lcov, Some(wrong_hit.as_str()))?;
-    invalid_with_exit_zero("lcov-bad-da", &Format::Lcov, Some(bad_da.as_str()))?;
-    invalid_with_exit_zero("lcov-only-header", &Format::Lcov, Some("TN:\n"))?;
-    invalid_with_exit_zero("lcov-empty", &Format::Lcov, Some(""))?;
-    Ok(())
+    for text in [
+        "not a report\n",
+        &no_end,
+        &second_without_end,
+        &wrong_found,
+        &wrong_hit,
+        &bad_da,
+        "TN:\n",
+        "",
+    ] {
+        assert!(lcov_records(Some(text), &["src/a.ts"]).is_err(), "{text}");
+    }
+    assert!(lcov_records(None, &["src/a.ts"]).is_err());
 }
 
 fn json_format() -> Format {
@@ -794,10 +809,10 @@ fn field_faults(text: &str, paths: &[&str]) -> Result<Vec<String>, Box<dyn Error
 #[test]
 fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error>> {
     let sarif = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"tool"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}"#;
-    let junit_text = r#"<testsuite tests="2" errors="0" failures="0" skipped="0"><testcase name="one" line="1"/><testcase name="two" line="2"/></testsuite>"#;
+    let junit_text = r#"<testsuite tests="2" errors="0" failures="0" skipped="0"><testcase name="one" file="a.test.ts" line="1"/><testcase name="two" file="b.test.ts" line="2"/></testsuite>"#;
     let lcov =
         "SF:a.ts\nDA:1,1\nLF:1\nLH:1\nend_of_record\nSF:b.ts\nDA:2,1\nLF:1\nLH:1\nend_of_record";
-    let json = r#"{"scanned":2,"findings":[{"file":"a","line":1,"rule":"x"},{"file":"b","line":2,"rule":"y"}]}"#;
+    let json = r#"{"changed_lines":2,"findings":[{"file":"a","line":1,"rule":"x"},{"file":"b","line":2,"rule":"y"}]}"#;
     let mut xml_faults = Vec::new();
     for attr in ["tests=\"2\"", "name=\"one\"", "name=\"two\""] {
         xml_faults.push(junit_text.replace(attr, ""));
@@ -805,9 +820,9 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
     for attr in ["tests", "errors", "failures", "skipped", "line"] {
         xml_faults.push(junit_text.replace(&format!("{attr}=\""), &format!("{attr}=\"x")));
     }
-    for name in ["one", "two"] {
+    for (name, file) in [("one", "a.test.ts"), ("two", "b.test.ts")] {
         let case = format!(
-            "<testcase name=\"{name}\" line=\"{}\"/>",
+            "<testcase name=\"{name}\" file=\"{file}\" line=\"{}\"/>",
             if name == "one" { 1 } else { 2 }
         );
         xml_faults.push(
@@ -819,7 +834,7 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
             junit_text
                 .replace(
                     &case,
-                    &format!("<testcase name=\"{name}\"><skipped/></testcase>"),
+                    &format!("<testcase name=\"{name}\" file=\"{file}\"><skipped/></testcase>"),
                 )
                 .replace("skipped=\"0\"", "skipped=\"1\""),
         );
@@ -827,7 +842,9 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
             junit_text
                 .replace(
                     &case,
-                    &format!("{case}<testcase name=\"{name}\"><failure/></testcase>"),
+                    &format!(
+                        "<testcase name=\"{name}\"/><testcase name=\"{name}\"><failure/></testcase>"
+                    ),
                 )
                 .replace("tests=\"2\"", "tests=\"3\"")
                 .replace("failures=\"0\"", "failures=\"1\""),
@@ -861,9 +878,10 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
     ] {
         line_faults.push(lcov.replacen("DA:1,1", bad, 1));
     }
+    type Reader = fn(&std::path::Path) -> Outcome;
     let reports = [
         (
-            Format::Sarif,
+            (|path: &std::path::Path| read(&Format::Sarif, Some(0), path)) as Reader,
             sarif,
             field_faults(
                 sarif,
@@ -878,19 +896,29 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
                 ],
             )?,
         ),
-        (junit(&["one", "two"]), junit_text, xml_faults),
         (
-            Format::LcovFiles(vec!["a.ts".into(), "b.ts".into()]),
+            |path| read(&junit(&["a.test.ts", "b.test.ts"]), Some(0), path),
+            junit_text,
+            xml_faults,
+        ),
+        (
+            |path| match lcov_records(
+                std::fs::read_to_string(path).ok().as_deref(),
+                &["a.ts", "b.ts"],
+            ) {
+                Ok(_) => Outcome::Pass,
+                Err(e) => Outcome::Invalid(format!("{e:?}")),
+            },
             lcov,
             line_faults,
         ),
         (
-            places_format(),
+            hard_eng::covered::read_evidence,
             json,
             field_faults(
                 json,
                 &[
-                    "/scanned",
+                    "/changed_lines",
                     "/findings",
                     "/findings/0/file",
                     "/findings/0/line",
@@ -904,13 +932,13 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
     ];
     let path = scratch("report-sweep")?.join("report");
     let mut accepted = Vec::new();
-    for (index, (format, source, faults)) in reports.iter().enumerate() {
+    for (index, (reader, source, faults)) in reports.iter().enumerate() {
         if path.exists() {
             std::fs::remove_file(&path)?;
         }
-        assert!(is_invalid(&read(format, Some(0), &path)));
+        assert!(is_invalid(&reader(&path)));
         std::fs::write(&path, source)?;
-        let whole = read(format, Some(0), &path);
+        let whole = reader(&path);
         if index == 3 {
             assert!(matches!(whole, Outcome::Findings { count: 2, .. }));
         } else {
@@ -932,7 +960,7 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
         );
         for input in broken {
             std::fs::write(&path, &input)?;
-            if !is_invalid(&read(format, Some(0), &path)) {
+            if !is_invalid(&reader(&path)) {
                 accepted.push((index, input));
             }
         }

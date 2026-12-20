@@ -9,7 +9,7 @@
 ## Limits
 
 - The inspection graph keeps whole package jobs. A runtime reader of another package must declare that dependency. An imported file can also be read through a worker, preload or file operation that leaves no import edge.
-- The report tests can require named JUnit cases and a complete sequence of LCOV sources. The production readers do not receive those lists. A strict reader test alone cannot establish that a job received a complete report.
+- The production readers require a run for each discovered test file and coverage records for changed sources with code. They cannot detect an omitted case inside a file when all declared counts still match, or an omitted record for an unchanged source. SARIF has no production consumer.
 
 - A new test can use more memory than any previous run. Its tree can pass its reservation before the next sample. The sampler waits 2 ms between reads. Scheduling, reading process data and writing the table can delay a correction, and a short peak between reads can go unseen.
 
