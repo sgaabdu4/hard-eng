@@ -249,14 +249,18 @@ def test_a_bunx_tests_gate_stops_when_the_store_has_no_bunx(
 def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
     tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import json
+    import shlex
     import shutil
     import subprocess
 
     stand_in(store, "pinned")
     (store / "bunx").unlink()
-    with pytest.raises(ValueError) as stop:
-        run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
-    shutil.rmtree(str(stop.value).split("`")[1])
+    offline = tmp_path / "mise"
+    offline.write_text(
+        f"#!/bin/sh\necho {shlex.quote(json.dumps({'PATH': str(store)}))}\n"
+    )
+    offline.chmod(0o755)
     calls: list[list[str]] = []
 
     def mise(
@@ -271,9 +275,18 @@ def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
         return subprocess.CompletedProcess(arguments, 0, '{"PATH": ""}', "")
 
     monkeypatch.setattr(tool_setup, "run_mise", mise)
-    environment = {"PATH": os.environ["PATH"], "MISE_DATA_DIR": str(store.parents[3])}
     batch = [f"bun@{BUN}"]
-    tool_setup._install_and_export(batch, tmp_path, environment, tmp_path / "mise", 30)
+
+    def full_check() -> None:
+        data = {"PATH": os.environ["PATH"], "MISE_DATA_DIR": str(store.parents[3])}
+        tool_setup._install_and_export(batch, tmp_path, data, offline, 30)
+
+    full_check()
+    assert calls == []
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
+    shutil.rmtree(str(stop.value).split("`")[1])
+    full_check()
     assert calls[0] == ["install", *batch]
 
 
