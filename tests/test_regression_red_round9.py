@@ -462,10 +462,8 @@ def test_r9_python_quoted_sep_sourced_env_toplevel_cfg_override_dir_and_env_u(
     q_built = regression_commands.build_run(
         root, work, py_g, quoted_gate, "app/tests/test_a.py", "test_x", "test_x"
     )
-    assert (
-        q_built is not None
-        and "python -c 'import fixtures; fixtures.seed()'" in q_built[0][2]
-    )
+    assert q_built is not None
+    assert "python -c 'import fixtures; fixtures.seed()'" in q_built[0][2]
 
     src_gate = cast(
         Gate,
@@ -499,7 +497,8 @@ def test_r9_python_quoted_sep_sourced_env_toplevel_cfg_override_dir_and_env_u(
     t_built = regression_commands.build_run(
         root, work, app_g, top_gate, "app/tests/test_a.py", "test_x", "test_x"
     )
-    assert t_built is not None and "-p pytester" in t_built[0][2]
+    assert t_built is not None
+    assert "-p pytester" in t_built[0][2]
 
     ov_gate = cast(
         Gate,
@@ -527,7 +526,8 @@ def test_r9_python_quoted_sep_sourced_env_toplevel_cfg_override_dir_and_env_u(
     d_built = regression_commands.build_run(
         root, work, py_g, dir_gate, "app/tests/test_a.py", "test_x", "test_x"
     )
-    assert d_built is not None and d_built[0][-1] == "tests/test_a.py::test_x"
+    assert d_built is not None
+    assert d_built[0][-1] == "tests/test_a.py::test_x"
 
     monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "live.settings")
     unset_gate = cast(
@@ -541,4 +541,6 @@ def test_r9_python_quoted_sep_sourced_env_toplevel_cfg_override_dir_and_env_u(
     u_built = regression_commands.build_run(
         root, work, py_g, unset_gate, "app/tests/test_a.py", "test_x", "test_x"
     )
-    assert u_built is not None and "DJANGO_SETTINGS_MODULE" not in u_built[1]
+    assert u_built is not None
+    settings = u_built[1].get("DJANGO_SETTINGS_MODULE")
+    assert settings is None

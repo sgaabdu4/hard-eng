@@ -265,15 +265,15 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
         dir_idx = cmd.index("--directory")
         assert cmd[dir_idx + 1 : dir_idx + 4] == [cwd, "--no-project", "--no-config"]
         assert "-I" in cmd
-        for blocked in (
+        blocked = (
             "PYTHONPATH",
             "PYTHONSTARTUP",
             "UV_CONFIG_FILE",
             "UV_WORKING_DIR",
             "UV_PROJECT",
             "UV_PROJECT_ENVIRONMENT",
-        ):
-            assert blocked not in env
+        )
+        assert [name for name in blocked if name in env] == []
         cwd_resolved = Path(cwd).resolve()
         assert cwd_resolved != root_resolved and not cwd_resolved.is_relative_to(
             root_resolved
@@ -361,7 +361,9 @@ def test_dart_pubspec_blocks_alias_paths_and_checkout_config_env(
             mp.setenv(key, val)
         env = dart_pubspec._worker_env(root_resolved, root_id)
         assert env["UV_CACHE_DIR"] == str(ext_cache.resolve())
-        assert "APPDATA" not in env and "USERPROFILE" not in env and "HOME" not in env
+        assert [
+            name for name in ("APPDATA", "USERPROFILE", "HOME") if name in env
+        ] == []
 
 
 def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
@@ -408,7 +410,7 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     assert list(repo_tmp.iterdir()) == [] and not dart_pubspec._is_under_dir(
         Path(cwd0).resolve(), root_resolved, root_id
     )
-    assert "TMPDIR" not in env0 and "HOME" not in env0 and "UV_CONFIG_FILE" not in env0
+    assert [name for name in ("TMPDIR", "HOME", "UV_CONFIG_FILE") if name in env0] == []
     assert (
         "--no-config" in cmd0
         and cmd0[cmd0.index("--config-file") + 1] == str(ext_uv_toml.resolve())

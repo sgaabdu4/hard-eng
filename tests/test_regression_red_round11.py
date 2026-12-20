@@ -455,7 +455,8 @@ def test_r11_uv_offline_multiline_bun_cd_path_dart_defaults_and_swift(
     ml_built = regression_commands.build_run(
         root, work, py_g, ml_gate, "tests/test_a.py", "test_x", "test_x"
     )
-    assert ml_built is not None and ml_built[0][0] == "sh"
+    assert ml_built is not None
+    assert ml_built[0][0] == "sh"
     assert "set -e pytest" not in ml_built[0][2]
 
     bun_cd_gate = cast(
@@ -502,10 +503,8 @@ def test_r11_uv_offline_multiline_bun_cd_path_dart_defaults_and_swift(
     dart_built = regression_commands.build_run(
         root, work, dart_g, dart_def_gate, "dart_app/test/a_test.dart", "ok", "ok"
     )
-    assert (
-        dart_built is not None
-        and "--dart-define-from-file=test/ci.json" in dart_built[0]
-    )
+    assert dart_built is not None
+    assert "--dart-define-from-file=test/ci.json" in dart_built[0]
 
     sw_gate = cast(
         Gate,

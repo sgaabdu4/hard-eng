@@ -304,11 +304,8 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
     ef_built = regression_commands.build_run(
         root, work, py_g, env_file_gate, "tests/t.py", "test_x", "test_x"
     )
-    assert (
-        ef_built is not None
-        and ef_built[0][0] == "sh"
-        and ". ./tests/test.env" in ef_built[0][2]
-    )
+    assert ef_built is not None
+    assert ef_built[0][0] == "sh" and ". ./tests/test.env" in ef_built[0][2]
 
     cfg_cd_gate = cast(
         Gate,
@@ -328,7 +325,8 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
     cfg_cd_built = regression_commands.build_run(
         root, work, py_g, cfg_cd_gate, "app/tests/unit/t.py", "test_x", "test_x"
     )
-    assert cfg_cd_built is not None and "-p pytester" in cfg_cd_built[0][2]
+    assert cfg_cd_built is not None
+    assert "-p pytester" in cfg_cd_built[0][2]
 
     addopts_gate = cast(
         Gate,
@@ -359,11 +357,8 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
     ds_built = regression_commands.build_run(
         root, work, py_g, ds_gate, "app/tests/unit/t.py", "test_x", "test_x"
     )
-    assert (
-        ds_built is not None
-        and "--ds" in ds_built[0]
-        and "project.settings.test" in ds_built[0]
-    )
+    assert ds_built is not None
+    assert "--ds" in ds_built[0] and "project.settings.test" in ds_built[0]
 
     uv_proj_gate = cast(
         Gate,
@@ -376,9 +371,8 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
     uv_built = regression_commands.build_run(
         root, work, py_g, uv_proj_gate, "app/tests/unit/t.py", "test_x", "test_x"
     )
-    assert uv_built is not None and uv_built[1]["UV_PROJECT_ENVIRONMENT"] == str(
-        (root / "app/.venv").resolve()
-    )
+    assert uv_built is not None
+    assert uv_built[1]["UV_PROJECT_ENVIRONMENT"] == str((root / "app/.venv").resolve())
 
     env_u_gate = cast(
         Gate,
@@ -391,11 +385,8 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
     eu_built = regression_commands.build_run(
         root, work, py_g, env_u_gate, "tests/t.py", "test_x", "test_x"
     )
-    assert (
-        eu_built is not None
-        and "_he_py" in eu_built[0][2]
-        and "-u PYTHONHOME" in eu_built[0][2]
-    )
+    assert eu_built is not None
+    assert "_he_py" in eu_built[0][2] and "-u PYTHONHOME" in eu_built[0][2]
 
     u_pwd = cast(
         Gate,
@@ -465,10 +456,8 @@ def test_r8_bun_dart_swift_extension_pkg_path_xcode_groups_and_symlink_pbx(
     web_built = regression_commands.build_run(
         root, work, js_g, web_gt, "web/tests/a.test.ts", "t", "t"
     )
-    assert (
-        web_built is not None
-        and f"{(work / 'web').resolve()}/tests/setup.ts" in web_built[0]
-    )
+    assert web_built is not None
+    assert f"{(work / 'web').resolve()}/tests/setup.ts" in web_built[0]
 
     sh_bun = cast(
         Gate,
@@ -492,9 +481,8 @@ def test_r8_bun_dart_swift_extension_pkg_path_xcode_groups_and_symlink_pbx(
     dart_built = regression_commands.build_run(
         root, work, dart_g, dart_gt, "dart_app/test/a_test.dart", "t", "t"
     )
-    assert (
-        dart_built is not None and dart_built[1].get("API_URL") == "http://127.0.0.1:9"
-    )
+    assert dart_built is not None
+    assert dart_built[1]["API_URL"] == "http://127.0.0.1:9"
 
     (work / "mono/Packages/Cart/Package.swift").write_text(
         'let package = Package(name: "Cart", targets: [.testTarget(name: "CartTests")])\n'

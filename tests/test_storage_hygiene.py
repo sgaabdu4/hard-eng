@@ -177,8 +177,10 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     [launched] = starts
     assert not uses_shared_cache or "--cache-dir" in launched
     assert ("--offline" in launched) == (network_disabled and "CI" not in settings)
-    assert os.environ.get("UV_OFFLINE") == offline_before
-    assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
+    assert (os.environ.get("UV_OFFLINE"), os.environ.get("UV_CACHE_DIR")) == (
+        offline_before,
+        settings.get("UV_CACHE_DIR"),
+    )
     if uses_shared_cache:
         from sandbox_uv_cache import prepare_sandbox_uv_cache
 
@@ -189,16 +191,18 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         assert (cache / artifact.relative_to(normal)).read_text() == "cached package"
         assert not (cache / git_head.relative_to(normal)).exists()
         prepare_sandbox_uv_cache(workspace, bootstrap=False)
-        gate_env = tool_setup.command_uv_env(["uv", "run"], directory=workspace)
+        gate_env = tool_setup.command_uv_env(["uv", "run"], directory=workspace) or {}
         gate_cache = cache.with_name("uv")
-        assert gate_env and gate_env["UV_CACHE_DIR"] == str(gate_cache)
+        assert gate_env["UV_CACHE_DIR"] == str(gate_cache)
         assert not gate_cache.exists()
         assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
         second = tmp_path / "second-project"
         os.environ.update(gate_env)
         options = prepare_sandbox_uv_cache(second)
         assert Path(options[-1]).is_relative_to(second)
-        assert not {"UV_CACHE_DIR", "UV_TOOL_DIR"} & os.environ.keys()
+        assert [
+            name for name in ("UV_CACHE_DIR", "UV_TOOL_DIR") if name in os.environ
+        ] == []
     else:
         assert not (workspace / ".hard-eng" / "sandbox-uv-cache").exists()
 
@@ -308,7 +312,7 @@ def test_snapshot_dart_analyze_uses_temporary_cache(
     with ship_actions.snapshot(root, revision, environment) as checkout:
         cache = environment.get(tool_setup.DART_CACHE)
         assert cache is not None
-        assert environment.get("ANALYZER_STATE_LOCATION_OVERRIDE") == cache
+        assert environment["ANALYZER_STATE_LOCATION_OVERRIDE"] == cache
         assert Path(cache).parent == checkout.parent
         monkeypatch.setenv(tool_setup.DART_CACHE, cache)
         assert tool_setup.managed_command(["dart", "analyze", "--fatal-infos"]) == [

@@ -303,7 +303,8 @@ def test_native_tools_install_before_reading_environment(
         calls.append(command)
         assert "MISE_NPM_PACKAGE_MANAGER=bun" in command
         environment = kwargs["env"]
-        assert isinstance(environment, dict)
+        if not isinstance(environment, dict):
+            pytest.fail(f"the run got a {type(environment).__name__}, not a dict")
         if "install" in command:
             assert environment["MISE_FETCH_REMOTE_VERSIONS_CACHE"] == "0s"
             warning = (

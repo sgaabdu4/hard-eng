@@ -804,7 +804,8 @@ def test_tool_setup_repairs_oserror_binary_and_quick_mode_broken_aqua(
     launchers = storage / tool_setup.LAUNCHER_FOLDER
     mise = launchers / TOOL_VERSIONS["mise"] / tool_setup.MISE_BINARY
     state, _, env = _fake_mise_env(tmp_path, mise, data, monkeypatch)
-    assert not tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    used = tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    assert not used
 
     tool_setup._install_and_export(
         [spec], storage, dict(env), mise, 30, try_offline=False
@@ -816,7 +817,8 @@ def test_tool_setup_repairs_oserror_binary_and_quick_mode_broken_aqua(
     (state / "log").unlink()
     binary.chmod(0o644)
     monkeypatch.setenv("PATH", env["PATH"])
-    assert not tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    used = tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    assert not used
     tool_setup._install_and_export(
         [spec], storage, dict(env), mise, 30, try_offline=False
     )
