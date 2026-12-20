@@ -799,7 +799,7 @@ def untouched_head(root: Path, base: str, head: str) -> bool:
 
     after = read(root, "after")
     shown = [("frame", str(after["image"]), str(after["sha256"]))]
-    ends = ends_of(root, head, base, shown, [], Pictures.read(root), base)
+    ends = ends_of(root, head, shown, [], Pictures.read(root), base, set(), {})
     return "frame" in ends.untouched
 
 

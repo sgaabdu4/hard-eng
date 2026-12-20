@@ -303,24 +303,14 @@ def test_the_update_capture_decides_the_measured_item_on_an_untouched_picture(
         {**shared, "image": "after.png", "commit": head, "measured": LEFT},
     ]
     if older:
+        prior = RIGHT if matching else LEFT
         captures.append(
-            {
-                **shared,
-                "image": "old.png",
-                "commit": start,
-                "measured": RIGHT if matching else LEFT,
-            }
+            {**shared, "image": "old.png", "commit": start, "measured": prior}
         )
     frame = "image-1.png"
-    ends = look_ends.ends_of(
-        project,
-        head,
-        start,
-        [(frame, "after.png", digest)],
-        [],
-        look_pictures.Pictures(captures),
-        start,
-    )
+    pictures = [(frame, "after.png", digest)]
+    known = look_pictures.Pictures(captures)
+    ends = look_ends.ends_of(project, head, pictures, [], known, start, set(), {})
     assert ends.untouched == {frame}
     assert ends.measured == {frame: (LEFT, facts)}
     assert (

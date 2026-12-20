@@ -292,7 +292,7 @@ def test_picture_identity_before_ranking_base_captures(tmp_path: Path) -> None:
             if reverse:
                 records.reverse()
             ends = ends_of(
-                root, head, base, pictures, [], Pictures([*records, own]), base
+                root, head, pictures, [], Pictures([*records, own]), base, set(), {}
             )
             untouched = bool(expected_pictures(pair, measured=False))
             sources = expected_pictures(pair, measured=True) if untouched else set()
