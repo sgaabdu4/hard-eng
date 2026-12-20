@@ -171,7 +171,8 @@ def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
     def batch(selected: list[str], timeout: float) -> None:
         del timeout
         batches.append(selected)
-        os.environ["PATH"] = f"{store}{os.pathsep}{os.environ['PATH']}"
+        if f"bun@{BUN}" in selected:
+            os.environ["PATH"] = f"{store}{os.pathsep}{os.environ['PATH']}"
 
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])

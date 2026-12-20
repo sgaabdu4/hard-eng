@@ -44,13 +44,21 @@ def bun_tests_batch(groups: Iterable["Group"]) -> list[str]:
     return [f"bun@{pinned_bun()[0]}"]
 
 
-def without_store_bun(path: str) -> str:
-    """The check's own PATH keeps its Bun; only a tests gate gets the store's."""
+def without_store_bun(path: str, before: str) -> str:
+    """The check's own PATH keeps its Bun; only a tests gate gets the store's. Only the copies that the tool batch added go."""
     folder = pinned_bun()[1].resolve()
     entries = path.split(os.pathsep)
-    return os.pathsep.join(
-        entry for entry in entries if Path(entry).resolve() != folder
+    store = [Path(entry).resolve() == folder for entry in entries]
+    added = sum(store) - sum(
+        Path(entry).resolve() == folder for entry in before.split(os.pathsep)
     )
+    kept = []
+    for entry, ours in zip(entries, store, strict=True):
+        if ours and added > 0:
+            added -= 1
+            continue
+        kept.append(entry)
+    return os.pathsep.join(kept)
 
 
 def tests_bun_path(role: object, command: list[str], path: str) -> str:
