@@ -51,15 +51,23 @@ fn interrupted_hash_removes_its_copy() -> Result<(), Box<dyn Error>> {
         TreeHasher::new(Path::new(&root)).hash()?;
         return Ok(());
     }
-    for signal in ["TERM", "INT"] {
-        interrupt_hash(signal)?;
+    for signal in ["TERM", "INT", "HUP"] {
+        interrupt_hash(signal, false)?;
     }
     Ok(())
 }
 
 #[test]
 fn next_hash_removes_dead_copies_only() -> Result<(), Box<dyn Error>> {
-    interrupt_hash("KILL")
+    interrupt_hash("KILL", false)
+}
+
+#[test]
+fn inherited_ignored_signals_stay_ignored_during_a_hash() -> Result<(), Box<dyn Error>> {
+    for signal in ["HUP", "INT"] {
+        interrupt_hash(signal, true)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -95,8 +103,8 @@ fn a_locked_index_from_another_pid_namespace_survives_cleanup() -> Result<(), Bo
     Ok(())
 }
 
-fn interrupt_hash(signal: &str) -> Result<(), Box<dyn Error>> {
-    let dir = scratch::scratch(&format!("hash-{signal}"))?;
+fn interrupt_hash(signal: &str, ignored: bool) -> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch(&format!("hash-{signal}-{ignored}"))?;
     let root = dir.join("repo");
     fs::create_dir(&root)?;
     fs::write(root.join("file"), "content")?;
@@ -115,6 +123,10 @@ fn interrupt_hash(signal: &str) -> Result<(), Box<dyn Error>> {
             r#"#!/bin/sh
 if test -f "$GIT_INDEX_FILE"; then
     echo "$GIT_INDEX_FILE" > ../seen
+    if {ignored}; then
+        kill -{signal} "$PPID"
+        PATH=${{PATH#*:}} exec git "$@"
+    fi
     : > "$GIT_INDEX_FILE.lock"
     kill -{signal} "$PPID"
     test "{signal}" = KILL && exit 1
@@ -125,7 +137,15 @@ PATH=${{PATH#*:}} exec git "$@"
         ),
     )?;
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
-    let mut run = std::process::Command::new(std::env::current_exe()?);
+    let mut run = if ignored {
+        let mut shell = std::process::Command::new("sh");
+        shell
+            .args(["-c", "trap '' HUP INT; exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe()?);
+        shell
+    } else {
+        std::process::Command::new(std::env::current_exe()?)
+    };
     run.args(["--exact", "interrupted_hash_removes_its_copy"])
         .env("HASH_TEST_ROOT", &root)
         .env("TMPDIR", &dir);
@@ -133,7 +153,15 @@ PATH=${{PATH#*:}} exec git "$@"
     let out = run
         .env("PATH", format!("{}:{path}", hard_eng::git::shown(&dir)))
         .output()?;
-    assert!(out.status.signal().is_some(), "{out:?}");
+    if ignored {
+        assert!(
+            out.status.success(),
+            "ignored {signal} interrupted the hash: {:?}",
+            out.status
+        );
+    } else {
+        assert!(out.status.signal().is_some(), "{out:?}");
+    }
     let name = fs::read_to_string(dir.join("seen"))?;
     let index = Path::new(name.trim_end());
     let lock = index.with_added_extension("lock");
