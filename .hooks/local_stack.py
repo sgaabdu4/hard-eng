@@ -526,10 +526,10 @@ def one_playwright_run(script: str) -> bool:
     )
 
 
-def _suite_runs(script: str, command: str) -> list[list[str]]:
-    """The words after each place where the start script names the suite command as whole words, up to the next such place or the line end; no shell grammar is read."""
+def _suite_runs(script: str, command: str) -> list[str]:
+    """The text after each place where the start script names the suite command as whole words, up to the next such place or the line end, with each run of whitespace made one space; no shell grammar is read."""
     target = " ".join(command.split())
-    runs: list[list[str]] = []
+    runs: list[str] = []
     for line in script.replace("\\\n", " ").splitlines():
         text = " ".join(line.split())
         ends: list[tuple[int, int]] = []
@@ -543,9 +543,7 @@ def _suite_runs(script: str, command: str) -> list[list[str]]:
                 ends.append((at, end))
             at = text.find(target, at + 1)
         for (_, end), (start, _) in zip(ends, [*ends[1:], (len(text), 0)]):
-            runs.append(
-                [word.strip("\"'`();&|{}<>") for word in text[end:start].split()]
-            )
+            runs.append(text[end:start])
     return runs
 
 
@@ -553,19 +551,35 @@ def _name_character(character: str) -> bool:
     return character.isalnum() or character == "_"
 
 
-def _has_flag(words: list[str], flag: str) -> bool:
-    from itertools import pairwise
-
+def _has_flag(run: str, flag: str) -> bool:
+    """The run holds the flag name, then `=` or a space, at most one quote, then the exact value, and nothing after it that could continue the value."""
     name, _, value = flag.partition("=")
-    return flag in words or any(
-        word == name and after == value for word, after in pairwise(words)
+    at = run.find(name)
+    while at >= 0:
+        before = run[at - 1 : at]
+        if not (_name_character(before) or before == "-") and _value_follows(
+            run[at + len(name) :], value
+        ):
+            return True
+        at = run.find(name, at + 1)
+    return False
+
+
+def _value_follows(rest: str, value: str) -> bool:
+    if rest[:1] not in {"=", " "}:
+        return False
+    rest = rest[1:]
+    rest = rest[1:] if rest[:1] in {'"', "'"} else rest
+    after = rest[len(value) : len(value) + 1]
+    return rest.startswith(value) and not (
+        _name_character(after) or after in {".", "-", "/", ":"}
     )
 
 
 def _flag_gap(script: str, command: str, flags: tuple[str, ...]) -> str:
     """Empty when every place that names the suite command carries each flag; else how the start script runs it."""
     runs = _suite_runs(script, command)
-    if runs and all(_has_flag(words, flag) for words in runs for flag in flags):
+    if runs and all(_has_flag(run, flag) for run in runs for flag in flags):
         return ""
     return f"runs `{command}` without" if runs else f"does not run `{command}` with"
 
