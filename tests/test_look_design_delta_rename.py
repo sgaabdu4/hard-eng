@@ -54,12 +54,12 @@ def test_a_renamed_picture_gets_the_design_delta_read_of_its_kept_name(
 
 
 def carried_chain(
-    home: Path, project: Path, last: str
+    home: Path, project: Path, last: str, first: str = "r-390.png"
 ) -> tuple[dict[str, object], list[str], str]:
-    """r-390.png read clean, a removed design line holds it back as s-390.png, then an added line and the name `last`; the record, rule lines and prompt of that third run."""
+    """`first` read clean, a removed design line holds it back as s-390.png, then an added line and the name `last`; the record, rule lines and prompt of that third run."""
     from test_look_rename import KEPT, NEW, capture, design, first_read, move, new_item
 
-    image = first_read(home, project)
+    image = first_read(home, project, name=first)
     design(project, KEPT)
     image = move(image, project, "s-390.png")
     held = run_look(project, "codex", [image])
@@ -83,12 +83,13 @@ def carried_chain(
     )
 
 
+@pytest.mark.parametrize("first", ["r-390.png", "order summary-390.png"])
 def test_a_rename_after_a_carried_rename_counts_a_quoted_new_item(
-    tmp_path: Path, project: Path
+    tmp_path: Path, project: Path, first: str
 ) -> None:
     from test_look_rename import NEW
 
-    record, rules, _ = carried_chain(tmp_path, project, "t-390.png")
+    record, rules, _ = carried_chain(tmp_path, project, "t-390.png", first)
     assert record["outcome"] == "findings"
     (line,) = [rule for rule in rules if rule.startswith("Design system:")]
     assert f'"{NEW.rstrip(".")}"' in line
