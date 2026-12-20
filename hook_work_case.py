@@ -41,6 +41,9 @@ SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
     r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
 )
+HOOK_BYTECODE = re.compile(
+    r"^(/\.hooks/__pycache__/[^/]+\.cpython-[0-9]+\.pyc\.)[0-9]+$"
+)
 TEMP_FOLDERS = (
     "hard-eng-entries-",
     "hard-eng-gitleaks-",
@@ -53,7 +56,7 @@ TEMP_FOLDERS = (
 )
 OPEN_GROUPS = {
     "": ((re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),),
-    "clone ": ((GATE_TIMES, r"\g<1><pid>"),),
+    "clone ": ((GATE_TIMES, r"\g<1><pid>"), (HOOK_BYTECODE, r"\g<1><id>")),
     "~": ((SETTINGS_ID, "<id>"),),
     "temp ": (
         (re.compile(r"^(/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"), r"\g<1><pid>"),
