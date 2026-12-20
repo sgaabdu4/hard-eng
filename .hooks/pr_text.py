@@ -264,6 +264,7 @@ def _at(value: JsonValue, *keys: str) -> JsonValue:
 
 def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
     """Name what the text of a pull request lacks, as GitHub gives it; None when it passes. CI, `pr-text` and `ship` all call this."""
+    from closing_words import pull_closing_problems
     from shipping import ShippingError, load_policy
     from update_runner import UPDATE_BRANCH
 
@@ -283,7 +284,7 @@ def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
     if policy is not None and _at(pull, "base", "ref") != policy["base"]:
         return None
     body = str(pull.get("body") or "")
-    problems = body_problems(body)
+    problems = body_problems(body) + pull_closing_problems(pull, body, root)
     if (
         policy is not None
         and policy["ui_paths"]
@@ -317,7 +318,10 @@ def ready_problem(pull: _PullRequest, root: Path, number: int) -> str | None:
             "base": {
                 "ref": pull.base_ref,
                 "sha": pull.base_sha,
-                "repo": {"full_name": pull.base_repository},
+                "repo": {
+                    "full_name": pull.base_repository,
+                    "default_branch": pull.default_branch,
+                },
             },
             "body": pull.body,
         },
@@ -674,7 +678,10 @@ def local_body_problems(
 def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
     body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
     pictures = None if body_file == "-" else Path(body_file).resolve().parent
+    from closing_words import local_closing_problems
+
     problems = local_body_problems(root, body, base, pictures)
+    problems += local_closing_problems(root, body, base)
     if problems:
         joined = "\n".join(problems)
         print(f"Hard Eng: {joined}", file=sys.stderr)
