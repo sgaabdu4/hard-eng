@@ -1,0 +1,99 @@
+id: hot-path-url-parse-in-loop
+language: Python
+rule:
+  all:
+    - any:
+        - pattern: urlparse($ARG)
+        - pattern: urlsplit($ARG)
+        - pattern: urllib.parse.urlparse($ARG)
+        - pattern: urllib.parse.urlsplit($ARG)
+    - any:
+        - has: {field: function, kind: attribute}
+        - inside:
+            kind: module
+            stopBy: end
+            has:
+              kind: import_from_statement
+              regex: '^from\s+urllib\.parse\s+import\b'
+              stopBy: end
+    - inside:
+        stopBy:
+          any: &loops
+            - kind: for_statement
+            - kind: list_comprehension
+            - kind: set_comprehension
+            - kind: dictionary_comprehension
+            - kind: generator_expression
+        any:
+          - kind: for_statement
+            all:
+              - has: {field: left, pattern: $ITEM}
+              - not:
+                  any:
+                    - &binding
+                      has: {field: left, pattern: $ARG}
+                    - &unpack
+                      has: {field: left, has: {pattern: $ARG, stopBy: end}}
+                    - &iter
+                      has: {field: right, has: {pattern: $ARG, stopBy: end}}
+                    - has:
+                        field: body
+                        has:
+                          kind: assignment
+                          all:
+                            - has:
+                                field: left
+                                any: [{pattern: $ARG}, {has: {pattern: $ARG, stopBy: end}}]
+                            - has: {field: right, any: [{pattern: $ITEM}, {not: {kind: identifier}}]}
+                          stopBy: end
+          - all:
+              - any: *loops
+              - has: {kind: for_in_clause}
+              - not:
+                  has:
+                    kind: for_in_clause
+                    any: [*binding, *unpack, *iter]
+constraints:
+  ARG: {any: [{kind: identifier}, {kind: string}]}
+---
+bad:
+  - source: |-
+      from urllib.parse import urlparse, urlsplit
+      for x in xs:
+          print(urlparse(base))
+          print(urlsplit(base))
+    lines: [3, 4]
+  - source: |-
+      from urllib.parse import urlparse
+      hosts = [urlparse(base).netloc for x in xs]
+    lines: [2]
+good:
+  - |-
+    from urllib.parse import urlparse
+    host = urlparse(base).netloc
+near:
+  - |-
+    from urllib.parse import urlparse
+    for x in xs: urlparse(x)
+  - |-
+    from urllib.parse import urlparse
+    for a, b in pairs: urlparse(b)
+  - |-
+    from urllib.parse import urlparse
+    for x in xs:
+        href = x.strip()
+        urlparse(href)
+  - |-
+    from urllib.parse import urlparse
+    for x in urlparse(base).path: print(x)
+  - |-
+    from urllib.parse import urlparse
+    hosts = [urlparse(x) for x in xs]
+  - |-
+    from urllib.parse import urlparse
+    for x in xs:
+        copy = x
+        urlparse(copy)
+  - |-
+    def urlparse(x): return x
+    for x in xs: urlparse(base)

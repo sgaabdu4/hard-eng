@@ -1,0 +1,53 @@
+id: hot-path-set-in-loop
+language: Python
+rule:
+  all:
+    - any: [{pattern: 'set($ARG)'}, {pattern: 'frozenset($ARG)'}]
+    - has:
+        field: arguments
+        has:
+          any:
+            - kind: identifier
+              pattern: $BASE
+            - kind: attribute
+              has: {field: object, kind: identifier, pattern: $BASE}
+    - inside:
+        kind: for_statement
+        stopBy: {kind: for_statement}
+        not:
+          any:
+            - has: {field: right, has: {pattern: $BASE, stopBy: end}}
+            - has: {field: left, pattern: $BASE}
+            - has: {field: left, has: {pattern: $BASE, stopBy: end}}
+            - has:
+                field: body
+                has:
+                  kind: assignment
+                  has: {field: left, pattern: $BASE}
+                  stopBy: end
+---
+bad:
+  - source: |-
+      for x in xs:
+          print(set(allowed))
+          print(frozenset(keys))
+    lines: [2, 3]
+  - source: |-
+      for a, b in pairs:
+          print(set(active))
+    lines: [2]
+  - source: 'for x in xs: print(set(config.keys))'
+    lines: [1]
+good:
+  - |-
+    allowed = set(keys)
+    for x in xs: print(x in allowed)
+near:
+  - 'for x in xs: print(set(x.tags))'
+  - 'for a, b in pairs: print(set(b))'
+  - |-
+    for x in xs:
+        tags = x.tags
+        print(set(tags))
+  - 'for x in set(keys): print(x)'
+  - 'for x in xs: print(set())'
