@@ -243,7 +243,19 @@ impl<'a> Bindings<'a> {
                     if python { Scope::Python } else { Scope::Block },
                     None,
                 ),
-                "function_signature" => bind("parameters", Scope::Parameter, None),
+                "function_signature" => {
+                    bind("parameters", Scope::Parameter, None);
+                    if n.lang() == &Language::Dart
+                        && let Some(owner) = n.ancestors().find(function)
+                        && matches!(
+                            owner.kind().as_ref(),
+                            "local_function_declaration" | "method_declaration"
+                        )
+                        && let Some(name) = n.field("name")
+                    {
+                        map.add(&owner, name, Scope::Block, None);
+                    }
+                }
                 _ if function(&n) => {
                     bind("parameter", Scope::Parameter, None);
                     bind("parameters", Scope::Parameter, None);

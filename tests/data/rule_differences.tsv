@@ -1998,6 +1998,8 @@ hot-path-regex-in-function	dart	error	around	engine	partial	1	07b4c1f3065ea382c3
 hot-path-regex-in-function	dart	error	around	reference	partial	1	0b1420ef9bd3b3672d077469ced619337eaa8f3e662c10979e6cac1d40dc13a8	reference reports inside an unread range	ruled	2026-12-20 round 4
 hot-path-regex-in-function	dart	error	file-wide	engine	partial	1	077a5c29ca422dec0e961c7de1ae414b0db8d9ec37df2b8153caf4e5b5fc43ba	intact subtree in a partial file	ruled	2026-12-20 round 3
 hot-path-regex-in-function	dart	error	file-wide	engine	partial	1	4d22aeca8acdd9026c78eb75581162352d54ade36076b34fe233f2464f524722	intact subtree in a partial file	ruled	2026-12-20 round 3
+hot-path-regex-in-function	dart	syntax	review flow case hidden by local function	both	whole	1	a9dc4b071043a61b346fab6c577bfd8f6a71ac882b8bfb26d87609846f3e0b7f	Dart, a local function or a class method hides an outer string of the same name.	ruled	2026-12-20 rules follow-ups
+hot-path-regex-in-function	dart	syntax	review flow case hidden by method	both	whole	1	522154fe16226ba540e7088776d2b6453c358446c3870d3dc05e700c17c9f6b3	Dart, a local function or a class method hides an outer string of the same name.	ruled	2026-12-20 rules follow-ups
 hot-path-regex-in-function	dart	syntax	regex ext	engine	whole	1	5077f2266e86a1efff0f51989d7a98f50b02cd21f7061cbf88a5c770658170ff	arrow regex	ruled	2026-12-20 round 3
 hot-path-regex-in-function	dart	syntax	regex getter	engine	whole	1	db2a9ea7f8d1cfbeae6f5bb9ae7028e4ea51e72dcd2a971294bc92911933ac83	arrow regex	ruled	2026-12-20 round 3
 hot-path-regex-in-function	dart	syntax	regex method	engine	whole	1	b43109ee7cc67af82fc132d831900797558467d4003db0bbfd321de5ec7b44bd	arrow regex	ruled	2026-12-20 round 3

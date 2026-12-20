@@ -88,6 +88,12 @@ cannot be arithmetic or a cast through `unknown`. Direct call arguments
 can fold arithmetic. Following stops at depth 64 for web values, 12 for
 Python patterns and 8 for Dart patterns.
 
+The ruling of 20 December 2026 covers “Dart, a local function or a
+class method hides an outer string of the same name.” The reference
+follows the outer string on line 2. The engine stops at the declaration
+in the block or class and reports only the outer use on line 3.
+Passing the function to `RegExp` on line 2 does not compile.
+
 The lists below apply to identifiers inside recognised syntax only.
 Each grammar includes the shared row. An occurrence outside the listed
 positions and plain writes counts as a write of an unknown value.
@@ -113,7 +119,7 @@ In TypeScript and TSX, `export = d` and `export as namespace d` have
 the same syntax tree. The identifier under `export_statement` has no
 field name, so the engine counts it as a write and stops following
 `d`. The ruling of 20 December 2026 records this known miss against
-the reference for follow-up alongside Dart function names (R2).
+the reference for follow-up.
 The reviewer found `export =` in 48 of 48,004 real files. None used
 the exported name as a delay.
 

@@ -14,7 +14,7 @@ DATA = ROOT / 'tests/data'
 PIN = '17f491410ad328a3c7bd9417f4b59a7dc2f0033b'
 HOOKS = '2cfce1b7896d11d6d7b3abb5cd72e3fc94c8b83fc1d685f5268952d46fd1b4fc'
 CORE = '81584fd307d8bc16dd4e57a53772d6e7f783ff525c5b06db145ba2b080af56ee'
-RULINGS = '3605a86cbcad5a737ec3a51027cc8add48a7f492430c46b55376c4ca9dd64759'
+RULINGS = '4841c0ac95518534d5a10a4ae5656dd437e7cc9bdf6f785c6e2ceb90c8f960e2'
 
 
 def digest(value):
@@ -49,7 +49,10 @@ def compare(items, rows, rulings):
             raise ValueError('invalid difference row')
         if not counts[sha] or counts[sha] != int(count):
             raise ValueError(f'stale difference {sha}')
-        if status == 'ruled' and ruling in ('2026-12-20 round 3', '2026-12-20 round 4', '2026-12-20 round 5'):
+        if status == 'ruled' and ruling in (
+            '2026-12-20 round 3', '2026-12-20 round 4', '2026-12-20 round 5',
+            '2026-12-20 rules follow-ups',
+        ):
             approved.append(row)
         elif status != 'proposed' or ruling != '-':
             raise ValueError('invalid ruling')
