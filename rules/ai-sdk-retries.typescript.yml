@@ -45,7 +45,7 @@ rule:
                               all:
                                 - has: &source
                                     field: source
-                                    regex: '^["''](openai|@anthropic-ai/sdk)["'']$'
+                                    regex: '^["''](@{ai_retries.JS_CLIENT_MODULES})["'']$'
                                 - has:
                                     kind: import_clause
                                     any:
@@ -87,7 +87,7 @@ rule:
                         - has:
                             field: constructor
                             pattern: $NS.$TYPE
-                            regex: '\.(OpenAI|AzureOpenAI|Anthropic)$'
+                            regex: '\.(@{ai_retries.JS_CLIENT_CLASSES})$'
                         - inside:
                             kind: program
                             stopBy: end
@@ -129,7 +129,7 @@ rule:
                       all:
                         - has:
                             field: source
-                            regex: '^["''](p-retry|async-retry)["'']$'
+                            regex: '^["''](@{ai_retries.JS_RETRY_MODULES})["'']$'
                         - has:
                             kind: import_clause
                             has:

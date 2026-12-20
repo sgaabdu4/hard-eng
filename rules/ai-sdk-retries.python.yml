@@ -2,6 +2,7 @@ id: ai-sdk-retries
 language: Python
 scope: owned-source
 syntax: groups
+requiresImport: '^(?:from|import)\s+(?:@{ai_retries.PY_CLIENT_MODULES})\b'
 imports:
   CTOR: [openai.OpenAI, openai.AsyncOpenAI, openai.AzureOpenAI, openai.AsyncAzureOpenAI,
          anthropic.Anthropic, anthropic.AsyncAnthropic, anthropic.AnthropicBedrock, anthropic.AnthropicVertex]
@@ -13,13 +14,6 @@ rule:
         field: right
         has: {field: left, kind: identifier, pattern: $CLIENT}
     - has: {field: function, pattern: $CTOR}
-    - inside:
-        kind: module
-        stopBy: end
-        has:
-          any: [{kind: import_statement}, {kind: import_from_statement}]
-          regex: '^(?:from|import)\s+(?:openai|anthropic)\b'
-          stopBy: end
     - not:
         has:
           field: arguments
@@ -36,7 +30,7 @@ rule:
           - all:
               - has:
                   any: [{kind: import_statement}, {kind: import_from_statement}]
-                  regex: '^(from|import)\s+(tenacity|backoff)\b'
+                  regex: '^(from|import)\s+(@{ai_retries.PY_RETRY_MODULES})\b'
                   stopBy: end
               - has:
                   stopBy: end

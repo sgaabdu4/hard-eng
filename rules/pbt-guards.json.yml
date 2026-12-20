@@ -1,28 +1,21 @@
 id: pbt-guards
 language: json
 scope: json
-rule:
-  any:
-    - kind: string_content
-      any:
-        - regex: '\b(?:HYPOTHESIS_MAX_EXAMPLES|PROPTEST_CASES)\s*=\s*["'']?0*[0-4](?:[^\d.]|$)'
-        - regex: '--no-(?:unwinding-assertions|assertion-reach-checks|overflow-checks|memory-safety-checks)\b'
-        - regex: '--(?:per[_-](?:condition|path)[_-]timeout(?:\s*=\s*|\s+)0+(?:\.0+)?|max[_-]iterations(?:\s*=\s*|\s+)0*[01])(?:[^\d.]|$)'
-        - regex: '(?i)\bquint\s+(?:(?:run|verify|test|compile|typecheck)\b[^;|&\n]*)?--max-(?:samples|steps)(?:\s*=\s*|\s+)0*[01](?:[^\d.]|$)'
-    - all:
-        - kind: string
-        - inside: {kind: array}
-        - any:
-            - regex: '^"--per[_-](?:condition|path)[_-]timeout"$'
-              precedes: {stopBy: {kind: string}, kind: string, regex: '^"0+(?:\.0+)?"$'}
-            - all:
-                - any:
-                    - regex: '^"--max[_-]iterations"$'
-                    - regex: '^"--max-(?:samples|steps)"$'
-                      follows: {stopBy: end, kind: string, regex: '(?i)(?:^"|/)quint"$'}
-                - precedes: {stopBy: {kind: string}, kind: string, regex: '^"0*[01]"$'}
+tokens: config
+rule: {kind: document}
 ---
 bad:
+  - source: |-
+      {
+        "cmd": [
+          "quint",
+          "run",
+          "--max-samples",
+          "1"
+        ]
+      }
+    path: src/cmd.json
+    lines: [5]
   - source: |-
       {"command": "check --no-overflow-checks"}
     path: src/pbt-guards-bad-0.json

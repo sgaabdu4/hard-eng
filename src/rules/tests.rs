@@ -1,6 +1,164 @@
 use super::*;
 
 #[test]
+fn later_calls_keep_their_lines_after_a_damaged_initializer() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (id, path, text, want) in [
+        (
+            "hot-path-serial-helper",
+            "src/example.ts",
+            "const broken = ;\nawait mapLimit<T>(items,1,op)",
+            vec![2],
+        ),
+        (
+            "hot-path-next-frame",
+            "src/example.js",
+            "const broken = ;\nasync function load() { const { setTimeout } = require('node:timers/promises'); setTimeout() }",
+            vec![2],
+        ),
+        (
+            "pbt-guards",
+            "src/example.py",
+            "broken = )\nimport hypothesis\nmax_examples=1",
+            vec![3],
+        ),
+    ] {
+        let (hits, partial) = engine.scan([(path, text)])?.into_parts();
+        let lines: Vec<_> = hits
+            .into_iter()
+            .filter(|hit| hit.rule.as_deref() == Some(id))
+            .filter_map(|hit| hit.line)
+            .collect();
+        assert_eq!(lines, want, "{path} {partial:?}");
+        assert_eq!(partial.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn partial_record_is_rendered_once_per_path() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let bad = ("ui/item.js", "const broken = ;");
+    let scan = engine.scan([bad, bad])?;
+    assert_eq!(scan.partial_files.len(), 1);
+    assert_eq!(
+        scan.partial_files[0].to_string(),
+        "ui/item.js not fully read (line 1, columns 1 to 16)"
+    );
+    Ok(())
+}
+
+#[test]
+fn hook_line_numbers_include_record_separators() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let result = engine.scan_with_context([(
+        "ui/a.js",
+        "const sep = '\u{1e}\u{85}'; const color = '#123456';",
+        Context {
+            ui: true,
+            ..Context::default()
+        },
+    )])?;
+    let lines: Vec<_> = result
+        .findings
+        .iter()
+        .filter(|hit| hit.rule.as_deref() == Some("ui-typed-values"))
+        .map(|hit| hit.line)
+        .collect();
+    assert_eq!(lines, [Some(3)]);
+    Ok(())
+}
+
+#[test]
+fn long_script_lines_keep_their_ui_findings() -> Result<(), String> {
+    let source = format!(
+        "const list = \"{}\"; const a = 'bg-red-500'; const b = '#a12';",
+        "'aa-bb',".repeat(40_000)
+    );
+    let engine = Engine::embedded()?;
+    let start = std::time::Instant::now();
+    let result = engine.scan_with_context([(
+        "ui/a.js",
+        source.as_str(),
+        Context {
+            ui: true,
+            ..Context::default()
+        },
+    )])?;
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(
+        result
+            .findings
+            .iter()
+            .filter(|hit| hit.rule.as_deref() == Some("ui-typed-values"))
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn unread_types_cover_the_declaration_and_preserve_later_calls() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for declaration in [
+        "export interface Box<out T> {\n  tag: 'jsonb'\n}",
+        "interface Box<in T> {\n  tag: 'jsonb'\n}",
+        "type Box<T> = import('x').Item<\n  'jsonb', T\n>;",
+    ] {
+        let source = format!("{declaration}\njsonb('ok');");
+        for path in ["ui/t.ts", "ui/t.mts", "ui/t.cts", "ui/t.tsx"] {
+            let result = engine.scan([(path, source.as_str())])?;
+            assert!(
+                result
+                    .partial_files
+                    .iter()
+                    .any(|p| p.ranges.iter().any(|r| r.lines == (1..=3))),
+                "{path} {declaration} {:?}",
+                result.partial_files
+            );
+            assert_eq!(
+                result.findings.iter().map(|h| h.line).collect::<Vec<_>>(),
+                [Some(4)]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unread_ambient_and_export_types_cover_their_body() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for source in [
+        "declare module 'm' {\n global { interface C { tag: 'jsonb' } }\n}",
+        "export type *\n as Group\n from 'jsonb';",
+        "export default function (): {\n tag: 'jsonb';\n};",
+        "declare module '*' with { type: 'text' } {\n export default 'jsonb';\n}",
+    ] {
+        let result = engine.scan([("src/t.ts", source)])?;
+        assert!(
+            result
+                .partial_files
+                .iter()
+                .any(|p| p.ranges.iter().any(|r| r.lines == (1..=3))),
+            "{source} {:?}",
+            result.partial_files
+        );
+        assert!(result.findings.is_empty(), "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn theme_scope_requires_a_listed_word() {
+    let context = Context {
+        ui: true,
+        ..Context::default()
+    };
+    assert!(Scope::Typed.reads("ui/colorss/a.ts", context));
+    assert!(!Scope::Typed.reads("ui/colors/a.ts", context));
+}
+
+#[test]
 fn source_suffixes_limit_json_rules() -> Result<(), String> {
     for (scope, included, excluded) in [
         ("json", "src/config.json", "src/labels.arb"),
@@ -81,13 +239,19 @@ Future<void> f(Db db) async {
         assert_eq!(report.partial_files.len(), 1);
         let partial = &report.partial_files[0];
         assert_eq!(partial.file, file);
-        assert!(
-            partial
-                .ranges
-                .iter()
-                .any(|span| span.contains(&if line == 0 { 4 } else { 5 })),
-            "{partial:?}"
-        );
+        assert!(!partial.ranges.is_empty());
+        if line != 0 {
+            let mark = match rule {
+                "real-clock-tests" => "Date.now()",
+                "fixed-waits-tests" => "page.waitForTimeout",
+                _ => "if (!res.ok)",
+            };
+            let pos = source.find(mark).ok_or("missing call")?;
+            assert!(
+                !partial.ranges.iter().any(|span| span.bytes.contains(&pos)),
+                "{partial:?}"
+            );
+        }
         let got: Vec<_> = report
             .findings
             .iter()
@@ -866,6 +1030,11 @@ fn refused(text: &str, cause: &str) {
 #[test]
 fn bad_rule_files_name_the_file_and_cause() {
     for (old, new, cause) in [
+        (
+            "pattern: bad()",
+            "regex: '@{ui_library.UNKNOWN}'",
+            "unknown hook table",
+        ),
         ("id: first", "id: wrong", "wrong"),
         ("rule:", "typo: yes\nrule:", "typo"),
         ("pattern:", "patern:", "patern"),

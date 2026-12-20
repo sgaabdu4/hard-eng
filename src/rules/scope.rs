@@ -1,4 +1,4 @@
-use super::{Scope, Tree, production};
+use super::{Scope, Tree, production, tokens};
 use std::{cell::OnceCell, path::Path};
 
 #[derive(Clone, serde::Deserialize)]
@@ -42,12 +42,7 @@ fn e2e(path: &str) -> bool {
 }
 
 fn theme(path: &str) -> bool {
-    let word = |s: &str| {
-        matches!(
-            s.to_ascii_lowercase().trim_end_matches('s'),
-            "theme" | "token" | "color" | "colour" | "palette"
-        )
-    };
+    let word = |s: &str| tokens::any_name("ui_rules.THEME_WORDS", |w| s.eq_ignore_ascii_case(w));
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
     name.starts_with("tailwind.config.")
@@ -137,11 +132,13 @@ enum Exemption {
 }
 
 pub(super) struct Facts<'a> {
+    pub(super) unread: Vec<super::UnreadRange>,
     file: &'a str,
     tree: &'a Tree,
     context: Context,
     exemption: OnceCell<Option<Exemption>>,
     imports: OnceCell<super::imports::Imports>,
+    bindings: OnceCell<super::flow::Bindings<'a>>,
     ui_test: OnceCell<bool>,
 }
 
@@ -149,11 +146,16 @@ impl<'a> Facts<'a> {
     pub(super) fn resolves(
         &self,
         node: &ast_grep_core::Node<'_, super::View>,
-        targets: &[String],
+        targets: &super::imports::Targets,
     ) -> bool {
         self.imports
             .get_or_init(|| super::imports::Imports::read(self.tree))
-            .matches(node, targets)
+            .matches(
+                node,
+                targets.names(),
+                matches!(targets, super::imports::Targets::Module { .. }),
+                Some((&self.bindings, self.tree)),
+            )
     }
 
     pub(super) fn allows(&self, condition: &Condition) -> bool {
@@ -185,10 +187,16 @@ impl<'a> Facts<'a> {
     pub(super) fn new(file: &'a str, tree: &'a Tree, context: Context) -> Self {
         Self {
             file,
+            unread: if tree.root().get_inner_node().damaged() {
+                super::unread(tree, &super::partial::damaged_types(tree))
+            } else {
+                Vec::new()
+            },
             tree,
             context,
             exemption: OnceCell::new(),
             imports: OnceCell::new(),
+            bindings: OnceCell::new(),
             ui_test: OnceCell::new(),
         }
     }
@@ -259,8 +267,7 @@ impl<'a> Facts<'a> {
             if self.file.ends_with(".dart") {
                 let source = self.tree.root().text();
                 return e2e(self.file)
-                    || source.contains("package:flutter_test/")
-                    || source.contains("package:integration_test/");
+                    || tokens::any_name("real_clock.DART_UI_HINTS", |hint| source.contains(hint));
             }
             if self.tree.root().kind() == "module" {
                 return e2e(self.file)
@@ -272,41 +279,16 @@ impl<'a> Facts<'a> {
                         };
                         module.is_some_and(|m| {
                             let name = m.field("name").unwrap_or(m);
-                            matches!(
-                                name.text().split('.').next(),
-                                Some("playwright" | "selenium" | "appium")
-                            )
+                            tokens::any_name("real_clock.PYTHON_UI_HINTS", |hint| {
+                                name.text().split('.').next() == Some(hint)
+                            })
                         })
                     });
             }
             e2e(self.file)
                 || self.file.ends_with(".jsx")
                 || self.file.ends_with(".tsx")
-                || self.imports(|module| {
-                    module.starts_with("@testing-library/")
-                        || module.starts_with("@vue/")
-                        || module == "@playwright/test"
-                        || module.starts_with("@playwright/test/")
-                        || matches!(
-                            module.split('/').next(),
-                            Some(
-                                "playwright"
-                                    | "puppeteer"
-                                    | "cypress"
-                                    | "react"
-                                    | "react-dom"
-                                    | "react-native"
-                                    | "vue"
-                                    | "svelte"
-                                    | "solid-js"
-                                    | "enzyme"
-                                    | "jsdom"
-                                    | "happy-dom"
-                                    | "webdriverio"
-                                    | "detox"
-                            )
-                        )
-                })
+                || self.imports(tokens::ui_library)
         })
     }
 
@@ -367,7 +349,11 @@ impl<'a> Facts<'a> {
                 && (path.contains("/pages/api/")
                     || (path.contains("/app/")
                         && (path.ends_with("/route.ts") || path.ends_with("/route.js")))
-                    || root.text().to_ascii_lowercase().contains("<!doctype html"))))
+                    || (root.text().to_ascii_lowercase().contains("<!doctype html")
+                        && root.dfs().any(|n| {
+                            matches!(n.kind().as_ref(), "string_fragment" | "jsx_text")
+                                && n.text().to_ascii_lowercase().contains("<!doctype html")
+                        })))))
         .then_some(Exemption::Other)
     }
 }

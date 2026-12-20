@@ -1,6 +1,7 @@
 id: positional-selectors
 language: Dart
 scope: test-or-e2e
+tokens: selector
 rule:
   kind: call_expression
   any:
@@ -23,6 +24,11 @@ rule:
 oncePerLine: true
 ---
 bad:
+  - source: |-
+      void f(){ tester.tapAt(
+        Offset(x, y)); }
+    path: test/a_test.dart
+    lines: [2]
   - source: |-
       Future<void> f() async {
         tester.tapAt(const Offset(10, 20));

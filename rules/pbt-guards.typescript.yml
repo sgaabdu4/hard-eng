@@ -3,7 +3,8 @@ language: TypeScript
 scope: owned
 syntax: operands
 imports:
-  ASSERT: [fast-check.assert, fast-check.commands, fast-check.configureGlobal]
+  ASSERT:
+    module: [fast-check.assert, fast-check.commands, fast-check.configureGlobal, "@fast-check/vitest.assert", "@fast-check/vitest.commands", "@fast-check/vitest.configureGlobal"]
 rule:
   kind: pair
   regex: '^(?:numRuns\s*:\s*0*[0-4]|endOnFailure\s*:\s*true|(?:interruptAfterTimeLimit|skipAllAfterTimeLimit)\s*:\s*0+|maxCommands\s*:\s*0*[01])(?:\s+(?:as|satisfies)\s+[\w.]+)*$'
@@ -15,8 +16,8 @@ rule:
           inside:
             kind: call_expression
             any:
-              - regex: '^(?:[\w$]+\.)*(?:fc\.(?:assert|configureGlobal|commands)|(?:test|it)(?:\.\w+)*\.prop)\s*\('
-              - regex: '^(?:\w+\.)*(?:assert|configureGlobal|commands)\s*\('
+              - regex: '^(?:[\w$]+\.)*(?:fc\.(?:@{pbt_guards.JS_FC_DIRECT_NAMES})|(?:test|it)(?:\.\w+)*\.prop)\s*\('
+              - regex: '^(?:\w+\.)*(?:@{pbt_guards.JS_FC_DIRECT_NAMES})\s*\('
                 inside:
                   stopBy: end
                   kind: program

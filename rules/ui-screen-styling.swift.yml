@@ -2,6 +2,7 @@ id: ui-screen-styling
 language: swift
 scope: screen
 oncePerLine: STYLE
+tokens: swiftStyle
 rule:
   kind: call_expression
   has:

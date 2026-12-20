@@ -8,17 +8,32 @@ rule:
       has:
         kind: type
         pattern: $STYLE
-        regex: '^(?:Padding|BoxDecoration|BoxShadow|TextStyle|Border\.(?:all|fromBorderSide|symmetric)|(?:EdgeInsets|BorderRadius)\.\w+)$'
+        regex: '^(?:\w+\.)?(?:Padding|BoxDecoration|BoxShadow|TextStyle|Border\.(?:all|fromBorderSide|symmetric)|(?:EdgeInsets|BorderRadius)\.\w+)$'
     - kind: call_expression
       has:
         field: function
         pattern: $STYLE
-        regex: '^(?:Padding|BoxDecoration|BoxShadow|TextStyle|Border\.(?:all|fromBorderSide|symmetric))$'
+        regex: '^(?:\w+\.)?(?:Padding|BoxDecoration|BoxShadow|TextStyle|Border\.(?:all|fromBorderSide|symmetric))$'
+    - kind: constructor_tearoff
+      pattern: $STYLE
+      regex: '^(?:\w+\.)?(?:Padding|BoxDecoration|BoxShadow|TextStyle)\.new$'
     - kind: member_expression
       pattern: $STYLE
       regex: '^(?:EdgeInsets|BorderRadius)\.\w+$'
 ---
 bad:
+  - source: |-
+      void f(){ ui.TextStyle(); }
+    path: ui/a.dart
+    lines: [1]
+  - source: |-
+      void f(){ xs.map(EdgeInsets.all); }
+    path: ui/a.dart
+    lines: [1]
+  - source: |-
+      void f(){ xs.map(TextStyle.new); }
+    path: ui/a.dart
+    lines: [1]
   - source: |-
       Future<void> f() async {
         Padding();
@@ -155,6 +170,18 @@ good:
       }
     path: embedded/ui/ui-screen-styling-good-0.dart
 near:
+  - source: |-
+      void f(){ log("BoxDecoration()"); }
+    path: ui/a.dart
+  - source: |-
+      class TextStyle { const TextStyle(); }
+    path: ui/a.dart
+  - source: |-
+      abstract class A { const factory A.all(double v) = EdgeInsets.all; }
+    path: ui/a.dart
+  - source: |-
+      void f(Object x){ if (x case BoxDecoration()) return; }
+    path: ui/a.dart
   - source: |-
       Future<void> f() async {
         CustomPadding();

@@ -4,7 +4,7 @@ use ast_grep_language::SupportLang as Lang;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
 
-type Site = (String, String, String, String, String, String, Vec<u32>);
+pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
 pub(super) type Case = (String, String, String, String, String);
 
 fn paths(source: &str, suffixes: &str) -> Result<Vec<String>, String> {
@@ -90,7 +90,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
     let mut matrix = BTreeMap::new();
     for line in table.lines().skip(1) {
         let cells = line.split('\t').collect::<Vec<_>>();
-        if cells.len() != 7
+        if cells.len() != 8
             || cells.iter().any(|x| x.trim().is_empty())
             || matrix.insert(cells[0], cells[1..].to_vec()).is_some()
         {
@@ -103,6 +103,17 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     let mut output = Vec::new();
+    for (id, _, path, kind, site, text, _) in &sites {
+        if site.starts_with("review flow case ") {
+            output.push((
+                id.clone(),
+                path.clone(),
+                kind.clone(),
+                site.clone(),
+                text.clone(),
+            ));
+        }
+    }
     for entry in fs::read_dir("rules").map_err(|e| e.to_string())? {
         let file = entry.map_err(|e| e.to_string())?.path();
         if file.extension().is_none_or(|ext| ext != "yml") {
@@ -126,41 +137,23 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
             let cols = matrix
                 .remove(key.as_str())
                 .ok_or_else(|| format!("missing dimensions for {key}"))?;
-            if cols[4] != "before,around,after,file-wide"
-                || cols[5]
-                    != if lang == Lang::Json {
-                        "string"
-                    } else {
-                        "comment"
-                    }
-                || cols[2]
-                    != match lang {
-                        Lang::Yaml | Lang::Json => "mapping",
-                        Lang::Css => "selector",
-                        _ => "wrapper",
-                    }
-                || cols[3]
-                    != match lang {
-                        Lang::TypeScript | Lang::Tsx => "group,optional,type",
-                        Lang::JavaScript => "group,optional",
-                        Lang::Python => "group,f-string",
-                        Lang::Dart => "new,typed,arrow,string",
-                        Lang::Swift => "binding,optional,call",
-                        Lang::Rust => "binding,raw,call",
-                        Lang::Yaml => "quote,sequence",
-                        Lang::Css => "selector,spacing",
-                        Lang::Bash => "quote,block",
-                        Lang::Json => "compact,sorted",
-                        Lang::Html => "quote,element",
-                    }
-            {
-                return Err(format!("unknown dimension in {key}"));
-            }
-            let mut covered = [false; 6];
-            let mut bind = std::collections::BTreeSet::new();
+            let mut generated: [std::collections::BTreeSet<String>; 7] =
+                std::array::from_fn(|_| Default::default());
             let mut add = |path: &str, col: usize, site: &str, s: String| {
-                if let Some(cell) = covered.get_mut(col) {
-                    *cell = true;
+                let column = if col == 6 {
+                    3
+                } else if col == 7 {
+                    6
+                } else {
+                    col
+                };
+                let selector = match col {
+                    0 => path.rsplit('.').next().unwrap_or_default(),
+                    _ => site,
+                };
+                generated[column].insert(selector.to_string());
+                if !cols[column].split(',').any(|v| v == selector) {
+                    return;
                 }
                 output.push((
                     id.to_owned(),
@@ -173,6 +166,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                         "error",
                         "literal",
                         "edit",
+                        "span",
                     ][col]
                         .to_owned(),
                     site.to_owned(),
@@ -183,11 +177,12 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                 if row != id || l != &language {
                     continue;
                 }
+                if site.starts_with("review flow case ") {
+                    continue;
+                }
                 let column = match k.as_str() {
-                    "binding" => {
-                        bind.insert(site.as_str());
-                        1
-                    }
+                    "binding" => 1,
+                    "span" if s.lines().count() > 1 => 7,
                     "enclosing" => 2,
                     "syntax" => 3,
                     "error" => 4,
@@ -206,6 +201,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
             } else {
                 "src"
             };
+            let mut split = false;
             for group in ["bad", "good", "near"] {
                 let mut count = 0;
                 for sample in e[group].as_array().ok_or("example list")? {
@@ -227,6 +223,17 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                             continue;
                         }
                         return Err(format!("invalid {group} in {key}"));
+                    }
+                    if !split && group == "bad" {
+                        for (offset, _) in s.match_indices(['(', '[', '{', ',']) {
+                            let mut code = s.to_owned();
+                            code.insert(offset + 1, '\n');
+                            if valid(lang, &code) {
+                                add(path, 7, "line break", code);
+                                split = true;
+                                break;
+                            }
+                        }
                     }
                     match lang {
                         Lang::TypeScript | Lang::Tsx | Lang::JavaScript | Lang::Python => {
@@ -302,16 +309,14 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                     return Err(format!("no {group} for {key}"));
                 }
             }
-            if let Some(reason) = cols[1].strip_prefix("not applicable, ") {
-                if reason.is_empty() || !bind.is_empty() {
-                    return Err(format!("invalid binding exemption for {key}"));
+            for (index, (names, chosen)) in generated.iter().zip(&cols).enumerate() {
+                if let Some(reason) = chosen.strip_prefix("not applicable, ") {
+                    if reason.trim().is_empty() || !names.is_empty() {
+                        return Err(format!("invalid exemption for {key} {index}"));
+                    }
+                } else if chosen.split(',').any(|name| !names.contains(name)) || names.is_empty() {
+                    return Err(format!("missing selected variant for {key} {index}"));
                 }
-                covered[1] = true;
-            } else if cols[1].split(',').any(|name| !bind.contains(name)) {
-                return Err(format!("missing binding variant for {key}"));
-            }
-            if covered.contains(&false) {
-                return Err(format!("empty dimension for {key}: {covered:?}"));
             }
         }
     }

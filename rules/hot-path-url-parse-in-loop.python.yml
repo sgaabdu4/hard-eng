@@ -34,7 +34,14 @@ rule:
                             - has:
                                 field: left
                                 any: [{pattern: $ARG}, {has: {pattern: $ARG, stopBy: end}}]
-                            - has: {field: right, any: [{pattern: $ITEM}, {not: {kind: identifier}}]}
+                            - has:
+                                field: right
+                                any:
+                                  - pattern: $ITEM
+                                  - has:
+                                      pattern: $ITEM
+                                      not: {inside: {kind: attribute, field: attribute}}
+                                      stopBy: end
                           stopBy: end
           - all:
               - any: *loops

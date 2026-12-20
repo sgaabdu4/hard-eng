@@ -1,29 +1,90 @@
 use super::{Tree, View};
-use std::ops::Range;
+use std::{cell::OnceCell, collections::BTreeMap, ops::Range};
 type Node<'a> = ast_grep_core::Node<'a, View>;
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Targets {
+    Scoped(Vec<String>),
+    Module { module: Vec<String> },
+}
+
+impl Targets {
+    pub(super) fn names(&self) -> &[String] {
+        match self {
+            Self::Scoped(names) | Self::Module { module: names } => names,
+        }
+    }
+}
+
 struct Binding {
-    local: String,
+    id: usize,
+    static_import: bool,
     target: Option<String>,
     region: Range<usize>,
+    class: Option<Range<usize>>,
 }
 
 #[derive(Default)]
-pub(super) struct Imports(Vec<Binding>);
+pub(super) struct Imports(BTreeMap<String, Vec<Binding>>);
+
+fn python_class(n: &Node) -> Option<Range<usize>> {
+    n.ancestors()
+        .find(|p| {
+            matches!(
+                p.kind().as_ref(),
+                "class_definition" | "function_definition"
+            )
+        })
+        .filter(|p| p.kind() == "class_definition")
+        .map(|p| p.range())
+}
 
 impl Imports {
     pub(super) fn read(tree: &Tree) -> Self {
         let mut names = Self::default();
-        let root = tree.root();
+        let grouped = Tree::doc(tree.root().get_doc().with(super::Syntax::Groups));
+        let root = grouped.root();
         let python = root.kind() == "module";
         for node in root.dfs() {
             match node.kind().as_ref() {
                 "import_statement" | "import_from_statement" if python => names.python(&node),
                 "import_statement" => names.web(&node),
                 "import_specification" => names.dart(&node),
-                "assignment" if python => {
-                    if let Some(left) = node.field("left") {
-                        names.shadow(&node, &left, node.range().start);
+                "use_as_clause" => names.rust(&node),
+                "variable_declarator" => names.require(&node),
+                "as_pattern_target" if python => {
+                    for name in node.children().filter(|c| c.is_named()) {
+                        names.shadow(&node, &name, node.range().end);
+                    }
+                }
+                "assignment" | "for_statement" if python => {
+                    if let Some(left) = node.field("left")
+                        && node
+                            .field("right")
+                            .is_none_or(|rhs| rhs.text() != left.text())
+                    {
+                        if node.kind() == "assignment"
+                            && left.kind() == "identifier"
+                            && !node.ancestors().any(|p| {
+                                matches!(
+                                    p.kind().as_ref(),
+                                    "function_definition" | "class_definition"
+                                )
+                            })
+                            && let Some(right) = node.field("right").filter(|n| n.kind() == "call")
+                            && let Some(callee) = right.field("function")
+                            && names.matches(&callee, &["functools.lru_cache".into()], false, None)
+                        {
+                            names.record(
+                                &node,
+                                &left.text(),
+                                Some("functools.lru_cache".into()),
+                                node.range().end,
+                            );
+                        } else {
+                            names.shadow(&node, &left, node.range().start);
+                        }
                     }
                 }
                 "function_definition" if python => {
@@ -51,14 +112,27 @@ impl Imports {
             .find(|a| {
                 matches!(
                     a.kind().as_ref(),
-                    "function_definition" | "module" | "program" | "source_file"
-                )
+                    "function_definition"
+                        | "module"
+                        | "program"
+                        | "source_file"
+                        | "class_definition"
+                ) || (matches!(a.kind().as_ref(), "statement_block" | "switch_body")
+                    && (n.kind() == "import_statement"
+                        || (n.kind() == "variable_declarator"
+                            && n.parent()
+                                .is_some_and(|p| p.kind() == "lexical_declaration"))))
+                    || (target.is_none()
+                        && (matches!(a.kind().as_ref(), "if_statement" | "case_clause")
+                            || (a.kind() == "except_clause" && n.kind() == "assignment")))
             })
             .map_or(usize::MAX, |a| a.range().end);
-        self.0.push(Binding {
-            local: local.into(),
+        self.0.entry(local.into()).or_default().push(Binding {
+            id: n.node_id(),
+            static_import: n.kind() == "import_statement",
             target,
             region: start..end,
+            class: python_class(n),
         });
     }
     fn shadow(&mut self, n: &Node, left: &Node, start: usize) {
@@ -120,6 +194,65 @@ impl Imports {
             }
         }
     }
+    fn rust(&mut self, n: &Node) {
+        let (Some(alias), Some(path)) = (n.field("alias"), n.field("path")) else {
+            return;
+        };
+        let mut target = path.text().into_owned();
+        for list in n.ancestors().filter(|a| a.kind() == "scoped_use_list") {
+            if let Some(prefix) = list.field("path") {
+                target = format!("{}::{target}", prefix.text());
+            }
+        }
+        self.record(
+            n,
+            &alias.text(),
+            Some(target.trim_start_matches("::").replace("::", ".")),
+            0,
+        );
+    }
+    fn require(&mut self, n: &Node) {
+        let (Some(names), Some(call)) = (n.field("name"), n.field("value")) else {
+            return;
+        };
+        let mut call = call;
+        while call.kind() == "as_expression" {
+            let Some(inner) = call.child(0) else { return };
+            call = inner;
+        }
+        if names.kind() != "object_pattern"
+            || call.kind() != "call_expression"
+            || !call
+                .field("function")
+                .is_some_and(|f| f.text() == "require")
+        {
+            return;
+        }
+        let Some(raw) = call.field("arguments").and_then(|a| {
+            a.children()
+                .find(|c| c.is_named() && c.kind() != "comment")
+                .and_then(|mut arg| {
+                    while arg.kind() == "as_expression" {
+                        arg = arg.child(0)?;
+                    }
+                    matches!(arg.kind().as_ref(), "string" | "template_string").then_some(arg)
+                })
+        }) else {
+            return;
+        };
+        let src = raw.text();
+        let package = src.trim_matches(['\'', '"', '`']);
+        for spec in names.children().filter(|s| s.kind() == "pair_pattern") {
+            if let (Some(key), Some(value)) = (spec.field("key"), spec.field("value")) {
+                self.record(
+                    n,
+                    &value.text(),
+                    Some(format!("{package}.{}", key.text())),
+                    n.range().end,
+                );
+            }
+        }
+    }
     fn dart(&mut self, n: &Node) {
         if let (Some(uri), Some(alias)) = (n.field("uri"), n.field("alias")) {
             self.record(
@@ -130,9 +263,16 @@ impl Imports {
             );
         }
     }
-    pub(super) fn matches(&self, n: &Node, targets: &[String]) -> bool {
+    pub(super) fn matches<'a>(
+        &self,
+        n: &Node,
+        targets: &[String],
+        module: bool,
+        flow: Option<(&OnceCell<super::flow::Bindings<'a>>, &'a Tree)>,
+    ) -> bool {
         let raw = n.text();
         let name = raw.split_whitespace().collect::<String>();
+        let name = name.trim_start_matches("::").replace("::", ".");
         let (head, tail) = name
             .split_once('.')
             .map_or((name.as_str(), ""), |(a, b)| (a, b));
@@ -143,27 +283,54 @@ impl Imports {
                         .is_some_and(|suffix| s.rsplit('.').next() == Some(suffix))
             })
         };
-        let active = || {
+        let class = OnceCell::new();
+        let pos = n.range().start;
+        let active = |key: &str| {
             self.0
-                .iter()
+                .get(key)
+                .into_iter()
+                .flatten()
                 .rev()
-                .filter(|b| b.region.contains(&n.range().start))
+                .filter(|b| {
+                    b.region.contains(&pos) || (module && b.static_import && b.region.start <= pos)
+                })
+                .filter(|b| b.class.is_none() || &b.class == class.get_or_init(|| python_class(n)))
         };
-        if let Some(binding) = active().find(|b| b.local == head) {
-            return binding.target.as_ref().is_some_and(|s| {
+        let matches = |binding: &Binding| {
+            binding.target.as_ref().is_some_and(|s| {
+                if tail == "Colors" && targets.iter().any(|t| t == "Colors") {
+                    return !s.starts_with("dart:");
+                }
                 if tail.is_empty() {
                     accepts(s)
                 } else {
                     accepts(&format!("{s}.{tail}"))
                 }
-            });
+            })
+        };
+        if n.lang() == &super::Language::Python
+            && !module
+            && let Some((cache, tree)) = flow
+            && let Some(bindings) = self.0.get(head)
+            && bindings.len() > 1
+            && bindings.iter().any(matches)
+            && let Some(answer) = cache
+                .get_or_init(|| super::flow::Bindings::read(&tree.root()))
+                .reaches(n, head, |id| {
+                    bindings.iter().any(|b| b.id == id && matches(b))
+                })
+        {
+            return answer;
         }
-        accepts(&name)
-            || active().any(|b| {
-                b.local == "*"
-                    && b.target
-                        .as_ref()
-                        .is_some_and(|m| accepts(&format!("{m}.{name}")))
+        if let Some(binding) = active(head).next() {
+            return matches(binding);
+        }
+        (tail == "Colors" && targets.iter().any(|t| t == "Colors"))
+            || accepts(&name)
+            || active("*").any(|b| {
+                b.target
+                    .as_ref()
+                    .is_some_and(|m| accepts(&format!("{m}.{name}")))
             })
     }
 }

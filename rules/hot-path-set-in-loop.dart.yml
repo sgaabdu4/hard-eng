@@ -1,12 +1,12 @@
 id: hot-path-set-in-loop
 language: Dart
 rule:
-  any:
-    - kind: call_expression
-      has: {field: function, regex: '(?:\.\s*toSet|^Set\s*\.\s*(?:of|from))$'}
-    - kind: constructor_invocation
-      regex: '^Set\s*<[^>]+>\s*\.\s*(?:of|from)\s*\('
   all:
+    - any:
+        - kind: call_expression
+          has: {field: function, regex: '(?:\.\s*toSet|^Set\s*\.\s*(?:of|from))$'}
+        - kind: constructor_invocation
+          regex: '^Set\s*<[^>]+>\s*\.\s*(?:of|from)\s*\('
     - inside:
         field: body
         kind: for_statement
@@ -23,6 +23,7 @@ rule:
     - not:
         has:
           stopBy: end
+          not: &property {inside: {kind: member_expression, field: property}}
           kind: identifier
           any:
             - pattern: $ITEM
@@ -41,11 +42,13 @@ rule:
                       all:
                         - has:
                             stopBy: end
-                            kind: identifier
+                            not: *property
                             any:
                               - pattern: $ITEM
+                                any: &variable [{kind: identifier}, {kind: identifier_dollar_escaped}]
                               - all:
                                   - pattern: $BASE
+                                  - kind: identifier
                                   - inside:
                                       kind: block
                                       stopBy: {kind: for_statement}
@@ -55,9 +58,15 @@ rule:
                                           kind: initialized_variable_declaration
                                           has: {kind: identifier, pattern: $BASE}
                                           all:
-                                            - has: {kind: identifier, pattern: $ITEM, stopBy: end}
+                                            - has: {any: *variable, pattern: $ITEM, stopBy: end, not: *property}
 ---
 bad:
+  - source: |-
+      void f(){ for (final x in xs) { use(x, defaults.toSet()); } }
+    lines: [1]
+  - source: |-
+      void f(){ for (final x in xs) { other.x.toSet(); } }
+    lines: [1]
   - source: |-
       Future<void> f() async {
         for (final x in xs) {
@@ -77,6 +86,10 @@ good:
       final s = ids.toSet();
     }
 near:
+  - |-
+      void f(){ for (final x in xs) { (x.value as List).cast<String>().toSet(); } }
+  - |-
+      void f(){ for (final x in xs) { final a=x.value; final b=a.items; b.map((v) => v.id).toSet(); } }
   - |-
     Future<void> f() async {
       for (final x in xs) { x.toSet(); }

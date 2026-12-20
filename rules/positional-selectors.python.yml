@@ -1,6 +1,7 @@
 id: positional-selectors
 language: Python
 scope: test-or-e2e
+tokens: selector
 rule:
   any:
     - all:
@@ -44,6 +45,10 @@ constraints:
       - regex: '(xpath=|\.?//).*\[\s*(\d+|last\s*\(\s*\))\s*\]'
 ---
 bad:
+  - source: |-
+      page.locator(
+        "li:nth-child(2)")
+    lines: [2]
   - source: |-
       page.locator("li:nth-child(2)")
       page.mouse.click(10, 20)

@@ -10,7 +10,7 @@ rule:
       not:
         inside:
           stopBy: end
-          regex: '^(?:aria-[\w-]+|ariaLabel|semanticsLabel|semanticLabel)\s*[=:]|^(?:console|logger)\.\w+\('
+          regex: '^throw\b|^(?:aria-[\w-]+|ariaLabel|semanticsLabel|semanticLabel)\s*[=:]|^(?:console|logger)\.\w+\('
     - pattern: $BRANCH
       any:
         - kind: ternary_expression
@@ -100,6 +100,9 @@ good:
   - source: 'const a=loading ? <RowSkeleton/> : <List/>'
     path: ui/screens/View.tsx
 near:
+  - source: |-
+      throw new Error(`Loading failed: ${why}`);
+    path: ui/view.tsx
   - source: |-
       const x=loading && <Spinner/>
     path: ui/screens/SaveButton.tsx

@@ -1,14 +1,18 @@
 id: hot-path-url-parse-in-loop
 language: rust
+imports:
+  URL: [Url, url.Url]
 rule:
   kind: call_expression
-  regex: '^(?:url::)?Url::parse\s*\('
-  has: {kind: scoped_identifier, regex: '^(?:url::)?Url::parse$'}
-  inside:
-    kind: block
-    stopBy: {kind: for_expression}
-    inside: {kind: for_expression}
   all:
+    - has:
+        kind: scoped_identifier
+        regex: '::parse$'
+        has: {field: path, pattern: $URL}
+    - inside:
+        kind: block
+        stopBy: {kind: for_expression}
+        inside: {kind: for_expression}
     - not:
         has:
           kind: identifier

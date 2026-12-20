@@ -2,8 +2,8 @@ id: hot-path-url-parse-in-loop
 language: Dart
 rule:
   kind: call_expression
-  has: {field: function, regex: '^Uri\s*\.\s*(?:tryParse|parse)$'}
   all:
+    - has: {field: function, regex: '^Uri\s*\.\s*(?:tryParse|parse)$'}
     - inside:
         field: body
         kind: for_statement
@@ -20,11 +20,13 @@ rule:
     - not:
         has:
           stopBy: end
-          kind: identifier
+          not: &property {inside: {kind: member_expression, field: property}}
           any:
             - pattern: $ITEM
+              any: [{kind: identifier}, {kind: identifier_dollar_escaped}]
             - all:
                 - pattern: $LOCAL
+                - any: [{kind: identifier}, {kind: identifier_dollar_escaped}]
                 - inside:
                     kind: block
                     stopBy: {kind: for_statement}
@@ -38,11 +40,13 @@ rule:
                       all:
                         - has:
                             stopBy: end
-                            kind: identifier
+                            not: *property
                             any:
                               - pattern: $ITEM
+                                any: &variable [{kind: identifier}, {kind: identifier_dollar_escaped}]
                               - all:
                                   - pattern: $BASE
+                                  - kind: identifier
                                   - inside:
                                       kind: block
                                       stopBy: {kind: for_statement}
@@ -52,7 +56,7 @@ rule:
                                           kind: initialized_variable_declaration
                                           has: {kind: identifier, pattern: $BASE}
                                           all:
-                                            - has: {kind: identifier, pattern: $ITEM, stopBy: end}
+                                            - has: {any: *variable, pattern: $ITEM, stopBy: end, not: *property}
 ---
 bad:
   - source: |-
@@ -74,6 +78,8 @@ good:
       Uri.parse(base);
     }
 near:
+  - |-
+      void f(){ for(final x in xs){ final path='file/$x.txt'; Uri.parse(path); } }
   - |-
     Future<void> f() async {
       for (final x in xs) { Uri.parse(x); }

@@ -34,7 +34,7 @@ rule:
                 has:
                   kind: block_mapping_pair
                   stopBy: {kind: block_mapping_pair}
-                  regex: '(?s)^path\s*:.*ms-playwright'
+                  regex: '(?s)^path\s*:.*@{ci_cache.BROWSER_CACHE}'
 ---
 bad:
   - source: |-

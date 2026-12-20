@@ -2,6 +2,7 @@ id: ui-typed-values
 language: swift
 scope: typed
 oncePerLine: true
+tokens: swiftColour
 rule:
   any:
     - kind: call_expression
@@ -9,11 +10,11 @@ rule:
     - kind: playground_literal
       regex: '^#colorLiteral\('
     - kind: navigation_expression
-      regex: '^(?:UI|NS)?Color\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)$'
+      regex: '^(?:UI|NS)?Color\.(?:@{ui_whole.SYSTEM_COLOURS})$'
     - kind: call_expression
       has: {kind: navigation_expression, regex: '\.(?:foregroundColor|foregroundStyle|background|tint|fill|stroke|accentColor|border|shadow)$'}
       all:
-        - has: {kind: call_suffix, regex: '^\(\s*\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\b'}
+        - has: {kind: call_suffix, regex: '^\(\s*\.(?:@{ui_whole.SYSTEM_COLOURS})\b'}
 ---
 bad:
   - source: |-

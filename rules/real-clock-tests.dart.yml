@@ -9,6 +9,10 @@ rule:
 ---
 bad:
   - source: |-
+      void f(){ log('${DateTime.now()}'); }
+    path: test/view_test.dart
+    lines: [1]
+  - source: |-
       Future<void> f() async {
         DateTime.now();
         DateTime.timestamp();
@@ -60,6 +64,12 @@ good:
       }
     path: embedded/test/real-clock-tests-good-0.dart
 near:
+  - source: |-
+      void f(){ log('DateTime.now()'); }
+    path: test/view_test.dart
+  - source: |-
+      void f(){ log(r'${DateTime.now()}'); }
+    path: test/view_test.dart
   - source: |-
       Future<void> f() async {
         // DateTime.now()

@@ -1,5 +1,7 @@
 id: hot-path-regex-in-function
 language: Dart
+constants:
+  PATTERN: dartPattern
 rule:
   any:
     - kind: call_expression
@@ -10,9 +12,8 @@ rule:
     - has:
         field: arguments
         has:
-          kind: string_literal
+          pattern: $PATTERN
           follows: {regex: '^\($'}
-          not: {has: {kind: template_substitution, stopBy: end}}
     - inside: {any: [{kind: function_body}, {kind: function_expression_body}], stopBy: end}
 ---
 bad:

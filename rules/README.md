@@ -23,7 +23,16 @@ the pinned tests parsed successfully. Dialect-specific syntax may
 produce a partial parse. JSONC needs another grammar. The JSON grammar
 reported two errors on the example with comments and trailing commas.
 
-Use `id`, `language`, `rule` and optional `constraints`, `constants`, `imports`, `scope` and `when` at the top level.
+Use `id`, `language` and `rule` at the top level. Optional fields include
+`constraints`, `constants`, `imports`, `scope`, `when`, `syntax`, `tokens`,
+`through`, `unreadContext`, `requiresImport`, `requiresText`, `fileRule` and `oncePerLine`.
+A `fileRule` gives a capture name and a rule on the syntax tree root.
+Only matches with that capture need the root rule. The reader evaluates
+it once per file for that rule.
+The `requiresImport` pattern checks import statements once per file
+before running a rule that needs an imported module.
+`requiresText` skips the rule when its regex is absent from the source.
+Use it only for text required by every alternative, including aliases.
 The build rejects unsupported keys, including keys inside relations.
 Findings use the rule's `id`.
 Use a line containing only `---` before the examples. Each list must have
@@ -54,6 +63,70 @@ line. A capture name such as `oncePerLine: READ` keeps one match per
 distinct captured text on each line. Matches without that capture
 remain separate. By default the result contains every matching node.
 
+Use `through: SECOND` to skip overlapping matches up to the end of the
+captured second statement. For a multi-line match, `tokens` selects a
+reader that locates the reported token within the matched node. For
+example, `tokens: config` locates each configuration flag on its own
+line. Without a reader the finding starts at the matched node.
+
+The reference run checks the names, patterns and flags in
+`src/rules/hook_tables.json` against the hooks at `17f491410`.
+In a rule regex, `@{ui_library.BASE_ELEMENTS}` inserts the escaped
+names as alternatives. Token readers also use the stored patterns
+directly. In `proptest!` the reader parses each `proptest_config`
+argument as a Rust expression and applies the same matcher as in a
+function body. Calls and struct literals can report. A constant name
+alone does not. Only the argument gets an extra parse. Conditional
+attributes are checked at `#` tokens, including in macro definitions.
+The reader does not expand macros.
+
+On web screens the style rule reads quoted strings and templates.
+It splits a class list on whitespace. A word with a dash or colon must
+match the pinned utility pattern. Other utility words must be in the
+bare utility list. A dot before a letter outside bracketed values
+excludes host names in stored class lists.
+In a class attribute or a call to `cn`, `clsx`, `classNames` or
+`twMerge`, one utility counts even beside a template substitution
+or an unrecognised token. Elsewhere the remaining words must be
+simple class names. Two utilities count, or
+one with a variant prefix or a size on a sized property. A list with
+custom names needs at least two utilities and a scale or prefix.
+Type positions and property keys are excluded. A literal `className`
+in a recognised element factory call follows the JSX attribute test.
+The comparison checks the same value as a JSX attribute with the
+pinned screen hook.
+
+The style and base element rules read HTML strings assigned directly
+to `innerHTML` or `outerHTML`, passed to `document.write` or as the
+second argument of `insertAdjacentHTML`, or used as the `__html`
+value in `dangerouslySetInnerHTML`. They also recognise tagged
+`html` templates. A stored fragment can contain a style attribute,
+a base tag with attributes, a self-closing tag or a pair of tags.
+A bare tag name mentioned in a message does not count by itself.
+
+The web drag rule checks the case-sensitive marks from the hook
+before reporting a line. It recognises move events in registrations,
+comparisons, switch labels and event records. Stored script templates
+can contain event constructors. A removal alone is exempt. A
+registration on the same line as a removal still counts once.
+The screen rule checks nonempty style objects and strings on declarations
+as well as assignments. An empty object or empty string is exempt.
+
+In JavaScript and TypeScript the URL rule follows names in arguments
+back through assignments inside the loop. A counter used as an index,
+a key passed to a lookup, a destructured item and a callback parameter
+can all make the URL change on each pass. Only a function declaration
+with no reference outside its body can be ignored as an unused writer.
+A reference anywhere else in the file counts, even after the URL call.
+The walk tracks visited names and scopes so cycles terminate.
+
+In Dart loops the set and URL rules look for the item in the call,
+or in a local initializer or assignment in the loop block, following
+one more local initializer. A property name or a use in another
+argument of the surrounding statement does not establish dependence.
+Without a matching use the rule reports the call. This is a syntax
+check and cannot resolve arbitrary data flow or shadowing.
+
 ## Matching expressions
 
 The optional `syntax` field selects a view of the same parse tree.
@@ -66,29 +139,44 @@ location of the inner expression. Scope checks use the original tree.
 ## Imported names
 
 Use `imports` to map a capture to its canonical targets. Import facts
-are read once per file on first use. Python recognises dotted imports,
+are read once per file on first use. The `module` form of a target list
+checks earlier static imports throughout the module, as the guard hook
+does even for an import written inside a block. The ordinary form
+limits those bindings to the enclosing block.
+Python recognises dotted imports,
 aliases, imported members and submodules, renamed members and stars.
-Assignment, parameter and function bindings mask earlier imports from
-their declaration through the enclosing function or module. A later
-binding replaces the earlier one. There is no flow analysis, export
-index or attempt to interpret dynamic imports.
+An unconditional local binding can mask an import within its enclosing
+class, function or module. A conditional reassignment can leave the
+earlier import active. An explicit binding takes precedence over a
+star import even when the star comes later. For repeated Python bindings
+the resolver joins alternatives. One path from the import to the use
+suffices. A module name read in a function uses the module's final
+bindings and writes declared global. An earlier class binding hides an
+import at a decorator in that class. Assigning `None` creates no cache.
+The resolver does not follow re-exports or evaluate dynamic imports.
 
 The Python consumers are `ai-sdk-retries` and the `hot-path-` checks for
 `in-process-cache`, `json-column`, `regex-in-function`, `serial-helper`,
 `url-parse-in-loop` and `whole-rows`. A target beginning with `*.`
 matches the final name in any module. The other Python hooks test
 literal spellings, module contents or test context. JavaScript and
-TypeScript check renamed assertions in `pbt-guards`. Dart checks
-prefixed palettes for `ui-typed-values` and `ui-colour-literal`.
+TypeScript check renamed assertions in `pbt-guards`, renamed JSON
+columns and promise timer aliases. A destructured lexical binding
+from `require` ends at its enclosing block. A template without any
+substitution can name a promise timer module. Rust recognises renamed
+and grouped imports for regex and URL
+constructors. Dart checks prefixed palettes for `ui-typed-values` and
+`ui-colour-literal`. A package can re-export a palette, so a prefix
+whose package cannot be resolved locally still counts.
 No resolver reads another file.
 
 ## Syntax variants
 
 `cargo test --test rule_variants` generates single-site edits of the
 bad, good and near examples. Each rule and grammar has a row in
-`tests/data/rule_matrix.tsv`. Its six columns select paths, bindings,
-enclosing sites, syntax, parse errors and quoted or commented code.
-A binding exemption must state why the target does not need imports.
+`tests/data/rule_matrix.tsv`. The columns select path suffixes, bindings,
+enclosing sites, syntax, parse errors, literals and multi-line sites.
+Each selector must generate a case. An empty dimension needs a reason.
 `tests/data/rule_sites.jsonl` supplies import and review cases. The
 other cases come from the embedded examples, including located
 examples for each folder and suffix. The generator checks parsing.
@@ -106,30 +194,46 @@ It does not check types. JSX examples in plain TypeScript test recovery.
 
 To repeat the comparison, use Semgrep 1.187.0, Python with PyYAML and
 a clone containing the pinned commit `17f491410`. The script extracts
-its rules and hooks in a temporary directory. The external tools only
-run during regeneration.
+its rules and hooks in a temporary directory. Set SEMGREP_CORE_BIN to
+the absolute path of the pinned semgrep-core binary. The gate uses
+Python 3 with its standard library. Regeneration and the separate
+reference job run the hooks and Semgrep.
 
 ```sh
 out=$(mktemp -d)
 RULE_VARIANTS="$out/engine" cargo test --test rule_variants
 python3 -B tests/rule_reference.py "$out/engine" "$out/reference" "$out/differences" \
-  --snapshot "$out/expected.json"
+  --semgrep-core "$SEMGREP_CORE_BIN" --snapshot "$out/rule_variants.json"
 ```
 
 The reference and differences are JSON lines. Each record identifies
 the rule, path, dimension, edited site, source and reported lines.
-The engine also reports partial parses. The closed list in
+The engine also records unread byte ranges and whether the path is
+selected for that rule. The closed list in
 `tests/data/rule_differences.tsv` records rule, grammar group, edit,
 site, direction, parse state, count, a digest of the exact inputs and
-both sets of locations, and a verdict. A new site or changed result
-invalidates the group. Review differences against `CANDIDATES.md`
-before changing that list. A pending verdict records the current
-behaviour without approving a change to what blocks.
+both sets of locations, a reason, status and ruling. Only ruled rows
+with a recorded review count as classified. Proposed and unknown rows
+fail the sweep. A stale row or a changed set of rulings also fails.
 
-The gate checks a digest for each rule and extension over the ordered
-records including source, all repeated findings and partial state.
-Refresh `tests/data/rule_variants.json` from the reviewed snapshot
-only after the comparison has no unclassified differences.
+The manifest and its adjacent gzip file store the input and tool
+digests and the two ordered outputs. The gate compares the current
+engine with each stored answer, including duplicates and partial
+state, then compares the two sides again. Keep both files together.
+Review the full texts and results before updating the ruling receipt.
+Regenerating the snapshots does not grant approval.
+
+In a pull request the gate compares the reference answers against the
+merge base of `BASE_SHA` and HEAD. For local work set `BASE_SHA` to
+the intended base commit. Without it, the gate checks edits against HEAD.
+An unchanged rule ID, path, source and reference pin must keep the same
+answer, even if both columns were regenerated. The gate lists new and
+removed cases in `target/rule-changes` or `RULE_CHANGES`. A source edit
+removes one case and adds another. The reference job replays those
+cases only. A new pin or a missing base snapshot requires a full replay.
+An older snapshot without case keys can be compared in order only if
+the complete input digest matches. Retire the reference job, the
+merge-base comparison and the reference answers together.
 
 ## File scope
 
@@ -201,21 +305,40 @@ Use `constants: {DELAY: {below: 17}}` to require a numeric capture below
 to exclude text meeting both minimums. Each key names a capture without
 the dollar sign. A branch without that capture has no value test.
 
-The engine folds arithmetic on number literals and joins of string literals.
-A name may refer to a visible `const` or an unreassigned `let` with a literal
-initializer in this file. Calls, reassigned bindings, imports and expressions with names stay
-unknown. An unknown value fails the numeric test and cannot exclude a hit.
+Direct calls can fold arithmetic on numbers and join string literals.
+A JavaScript numeric initializer must be a literal token or another
+known name. Python patterns can join known strings and interpolate
+known values. Dart patterns include known interpolations and conditional
+expressions with two known alternatives.
+
+For timer delays and regex patterns a local read needs at least one
+known value and every reaching value must satisfy the rule. A path
+with no binding contributes no value. A move event needs only one
+matching path. The walk joins branch arms, follows loop updates back to
+the start until the values settle, follows switch fall-through and
+starts handlers with the values from before and within the try body.
+Exits stop the current path. A write after a straight-line use cannot
+reach it. A loop can carry that write back to the use.
+
+An outer name, including a local written by a nested function, needs
+exactly one write for timers and patterns. For move events one matching
+write suffices. An update, capture, parameter, import or deletion counts
+as a write with an unknown value. Only a plain assignment or declaration
+can supply a known value.
 
 ## Coverage after the grammar additions
 
 The inventory records the original readiness classification. Of its
-258 language and check pairs, 95 are now implemented, including the
+258 language and check pairs, 95 have rule files, including the
 42 prior pairs, 19 Dart pairs and 34 more pairs in 30 rule files.
 Each CSS rule serves three extensions. Of the rest, 17 are ready by
 input requirements but lack a suitable grammar, 124 await inputs or
 scheduling and 22 are skipped. The remaining ready kinds are Astro,
 Dockerfile, dotenv, INI, JSONC, Just, Make, Prisma, Procfile, SQL,
-Svelte, TOML and Vue.
+Svelte, TOML and Vue. This inventory counts files and scopes.
+Evidence for a rule also requires comparison on real source files.
+A grammar with no real findings provides no evidence for the positive
+cases of its checks.
 
 ## Scanner size
 

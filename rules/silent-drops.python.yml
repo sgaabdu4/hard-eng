@@ -40,8 +40,8 @@ rule:
 constraints:
   R: {kind: identifier}
   STATUS: {regex: '^(status_code|status)$'}
-  CLIENT: {regex: '(?i)(requests|httpx|aiohttp|session|client|http)$'}
-  VERB: {regex: '^(get|post|put|patch|delete|head|request|send)$'}
+  CLIENT: {regex: '(?i)@{silent_drops.PY_HTTP_CLIENT}'}
+  VERB: {regex: '^(@{silent_drops.PY_HTTP_VERBS})$'}
 ---
 bad:
   - source: |-

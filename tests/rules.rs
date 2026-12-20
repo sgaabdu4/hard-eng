@@ -1,6 +1,98 @@
 use hard_eng::rules::Engine;
 
 #[test]
+fn an_annotation_alone_does_not_make_a_pattern_constant() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (initial, branch, expected) in [
+        (" = 'ab'", "b'ab'", true),
+        (" = 'ab'", "get_pattern()", false),
+        ("", "b'ab'", false),
+    ] {
+        let source = format!(
+            "import re\ndef f(s):\n    pattern: str | bytes{initial}\n    if binary:\n        pattern = {branch}\n    return re.search(pattern,s)"
+        );
+        let (hits, partial) = engine
+            .scan([("src/view.py", source.as_str())])?
+            .into_parts();
+        assert!(partial.is_empty());
+        let actual = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some("hot-path-regex-in-function"))
+            .filter_map(|h| h.line)
+            .collect::<Vec<_>>();
+        assert_eq!(actual, if expected { vec![6] } else { vec![] }, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn handlers_join_literal_values_and_unbound_paths() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let mut errors = Vec::new();
+    for (handler, expected) in [
+        ("pass", true),
+        ("head = b'other'", true),
+        ("head = other", false),
+        ("return", true),
+        ("raise", true),
+    ] {
+        let source = format!(
+            "import re\ndef f(s):\n    try:\n        head = b'abc'\n    except Exception:\n        {handler}\n    tail = b'def'\n    re.match(head + tail, s)\n    re.compile(head)"
+        );
+        let (hits, partial) = engine
+            .scan([("src/view.py", source.as_str())])?
+            .into_parts();
+        assert!(partial.is_empty());
+        let actual = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some("hot-path-regex-in-function"))
+            .filter_map(|h| h.line)
+            .collect::<Vec<_>>();
+        if actual != if expected { vec![8, 9] } else { vec![] } {
+            errors.push((handler, actual));
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+    Ok(())
+}
+
+#[test]
+fn promise_timer_alias_requires_a_literal_in_scope() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for path in ["src/testcase.js", "src/testcase.ts", "src/testcase.tsx"] {
+        for (text, count) in [
+            (
+                r#"const {setTimeout: sleep} = require("node:timers/promises"); sleep(0)"#,
+                1,
+            ),
+            (
+                "const {setTimeout: sleep} = require(`node:timers/promises`); sleep(0); sleep(0)",
+                1,
+            ),
+            (
+                "const {setTimeout: sleep} = require(`node:${path}`); sleep(0)",
+                0,
+            ),
+            (
+                "if (ready) {const {setTimeout: sleep} = require(`node:timers/promises`)} sleep(0)",
+                0,
+            ),
+        ] {
+            let (hits, partial) = engine.scan([(path, text)])?.into_parts();
+            assert!(partial.is_empty());
+            assert_eq!(
+                hits.iter()
+                    .filter(|h| h.rule.as_deref() == Some("hot-path-next-frame"))
+                    .count(),
+                count,
+                "{path} {text}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn long_loop_bodies_still_report_the_parse_line() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for n in [100, 101] {

@@ -1,5 +1,7 @@
 id: hot-path-json-column
 language: TypeScript
+imports:
+  COLUMN: [jsonb, drizzle-orm/pg-core.jsonb]
 rule:
   any:
     - kind: call_expression
@@ -7,7 +9,7 @@ rule:
         field: function
         any:
           - kind: identifier
-            regex: '^jsonb$'
+            pattern: $COLUMN
           - kind: member_expression
             has:
               field: property

@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 import yaml
+from rule_proof import CORE, HOOKS, PIN, files_digest, snapshot, verdicts
 
 
 PERFORMANCE = {
@@ -49,7 +50,7 @@ DART.update({'whole-row-sql-dart': 'whole-rows', 'whole-row-query-dart': 'whole-
              'next-frame-call-dart': 'next-frame'})
 
 
-def performance(semgrep, configs, aliases, paths):
+def performance(semgrep, configs, aliases, paths, broken_rust):
     config = Path('rules.json').resolve()
     selected = [rule for rule in configs if rule['id'] in aliases]
     if {rule['id'] for rule in selected} != set(aliases):
@@ -68,6 +69,10 @@ def performance(semgrep, configs, aliases, paths):
             raise ValueError('unexpected reference version or file set')
         for error in report['errors']:
             kind = error['type']
+            if (kind == 'Other syntax error' and error.get('path') in broken_rust
+                    and error.get('message', '').endswith('Common.Impossible')):
+                print('Semgrep refused malformed Rust input', error['path'])
+                continue
             if kind != 'Syntax error' and not (isinstance(kind, list) and kind[0] == 'PartialParsing'):
                 raise ValueError(error)
         for hit in report['results']:
@@ -93,7 +98,7 @@ def hook(row, path, text):
 
     texts = {path: text}
     lines = list(enumerate(text.splitlines(), 1))
-    ui = ['ui/*']
+    ui = ['ui/*', '*/ui/*']
     library = ['ui/lib/*']
     if path.endswith('.dart') and row in ('fixed-waits-tests', 'real-clock-tests', 'positional-selectors'):
         if not (real_clock.is_test_path(Path(path)) or real_clock.is_e2e_test(path)):
@@ -120,7 +125,8 @@ def hook(row, path, text):
         starts = {k.value: k.start_mark.line + 1 for k, _ in jobs.value}
         return [starts[re.search(r' job (\S+) caches ', msg)[1]] for msg in messages]
     elif row == 'ui-screen-styling' and path.endswith(('.swift', '.dart')):
-        hits = ui_atomic.native_screen_style_findings(texts, [path], [])
+        judged = ui_whole.judged_names(Path('.'), texts, ui)
+        hits = ui_atomic.native_screen_style_findings(texts, judged, library)
     elif row == 'ui-typed-values' and path.endswith('.swift'):
         hits = ui_whole.native_findings(path, ui_whole.code_lines(text))
     elif row == 'ui-loading-states' and path.endswith('.arb'):
@@ -147,7 +153,7 @@ def hook(row, path, text):
     elif row in ('ui-transition-all', 'ui-colour-literal', 'ui-duplicate-react-key'):
         offered = [(i, s) for i, s in lines if comments.ui_candidate(path, s)]
         if row == 'ui-duplicate-react-key':
-            hits = ui_audit_rules.duplicate_sibling_keys(path, text, {i for i, _ in offered})
+            hits = [] if ui_rules.is_theme_path(path) else ui_audit_rules.duplicate_sibling_keys(path, text, {i for i, _ in offered})
         else:
             hits = [h for h in ui_rules.line_findings(path, offered)
                     if ('a transition on' in h) == (row == 'ui-transition-all')]
@@ -158,14 +164,16 @@ def hook(row, path, text):
         hits = ui_drag.drag_findings(Path('.'), {path: marks}) if marks else []
     elif row == 'ui-loading-states':
         hits = ui_loading.loading_findings(texts, [path], ui)
-    elif row == 'ui-screen-styling':
-        hits = ui_atomic.screen_style_findings(texts, [path], library, set(), set())
+    elif row in ('ui-screen-styling', 'ui-disclosure-part'):
+        tokens = {path} if ui_whole.token_file(path, text) else set()
+        kind = ui_whole.exemption(path, text, ui_whole.pdf_scripts(texts), ui_whole.image_parts(texts))
+        check = (ui_atomic.screen_style_findings if row == 'ui-screen-styling'
+                 else ui_atomic.disclosure_findings)
+        hits = check(texts, [path], library, tokens, {path} if kind else set())
     elif row in ('ui-typed-values', 'ui-base-elements-in-library'):
         raw = ui_whole.file_findings(path, text, library, ui_whole.defined_colours(texts),
                                      ui_whole.token_values(texts, ui), set())
         hits = [h for h in raw if ('a base element' in h) == (row == 'ui-base-elements-in-library')]
-    elif row == 'ui-disclosure-part':
-        return [i for i, _ in ui_atomic.disclosure_hits(text)]
     elif row == 'ui-atomic-layers':
         for layer, name in [('molecules', 'Card'), ('organisms', 'Panel'), ('templates', 'Page')]:
             texts[f'ui/lib/{layer}/{name}.tsx'] = f'export function {name}(){{}}'
@@ -182,43 +190,10 @@ def hook(row, path, text):
 
 
 
-def site_key(item):
-    row, filename, dimension, site, _, actual, partial, expected = item
-    suffix = Path(filename).suffix[1:]
-    if suffix in ('js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs'):
-        suffix = 'web'
-    elif suffix in ('cts', 'mts'):
-        suffix = 'ts-module'
-    elif suffix == 'pyi':
-        suffix = 'py'
-    side = 'both' if actual and expected else 'engine' if actual else 'reference'
-    return row, suffix, dimension, site, side, 'partial' if partial else 'whole'
-
-
-def site_digest(items):
-    # Include the entire edited source and both ordered lists, including duplicates.
-    return hashlib.sha256(json.dumps(items, separators=(',', ':')).encode()).hexdigest()
-
-
-def verdicts(differences):
-    groups = defaultdict(list)
-    for item in differences:
-        groups[site_key(item)].append(item)
-    reviewed = {}
-    for line in Path(__file__).with_name('data').joinpath('rule_differences.tsv').read_text().splitlines()[1:]:
-        *key, count, digest, reason = line.split('\t')
-        if len(key) != 6 or not reason.strip() or tuple(key) in reviewed:
-            raise ValueError(line)
-        reviewed[tuple(key)] = (int(count), digest, reason)
-    for key, items in sorted(groups.items()):
-        checked = reviewed.get(key)
-        reason = checked[2] if checked and checked[:2] == (len(items), site_digest(items)) else None
-        for item in items:
-            yield item, reason
-
-
 def sweep(args, reference):
     sys.path.insert(0, str(reference / '.hooks'))
+    from rule_tables import check_tables
+    check_tables()
     configs = yaml.safe_load((reference / '.agents/skills/he/semgrep/performance.yaml').read_text())['rules']
     raw = list(args.input)
     records = [json.loads(line) for line in raw]
@@ -235,31 +210,40 @@ def sweep(args, reference):
             path.write_text(rest[2])
         paths.append(str(path))
     sem = {}
+    broken_rust = {p for p, record in zip(paths, records, strict=True)
+                   if p.endswith('.rs') and record[2] == 'error' and record[6]}
     for ends, aliases in [(('.js', '.jsx', '.ts', '.tsx', '.mts', '.cts', '.cjs', '.mjs'), JS),
                           (('.py', '.pyi'), PYTHON), (('.dart',), DART),
                           (('.rs',), RUST), (('.swift',), SWIFT)]:
         selected = [p for p, (row, *_) in zip(paths, records)
                     if row.startswith('hot-path-') and p.endswith(ends)]
         if selected:
-            sem.update(performance(args.semgrep, configs, aliases, selected))
-    hashes = defaultdict(hashlib.sha256)
+            sem.update(performance(args.semgrep, configs, aliases, selected, broken_rust))
+    references = []
     differences = []
     for path, record, line in zip(paths, records, raw, strict=True):
-        row, name, dimension, site, text, actual, partial = record
+        row, name, dimension, site, text, actual, *_ = record
         if row.startswith('hot-path-'):
             expected = sem.get((row, path), [])
         else:
             try:
                 expected = hook(row, name, text)
             except (SyntaxError, yaml.YAMLError, ValueError, AttributeError) as error:
-                if dimension != 'error' and not isinstance(error, SyntaxError):
+                if dimension not in ('error', 'damage') and not isinstance(error, SyntaxError):
                     raise
                 expected = []
         expected = sorted(expected)
         print(json.dumps([*record[:5], expected]), file=args.reference)
         if actual != expected:
-            differences.append([*record, expected])
-        hashes[row + Path(name).suffix].update(line.encode())
+            differences.append([*record[:6], bool(record[6]), expected])
+        references.append([*record[:5], expected])
+    if args.check_reference:
+        for item in differences:
+            print(json.dumps(item), file=args.differences)
+        print('checked', len(records), 'reference answers, mismatches', len(differences))
+        return int(bool(differences))
+    if args.snapshot:
+        snapshot(args.snapshot, records, references)
     classes = Counter()
     for item, reason in verdicts(differences):
         print(json.dumps([*item, reason]), file=args.differences)
@@ -270,8 +254,6 @@ def sweep(args, reference):
     print('comparisons', len(records), 'exact', len(records) - len(differences), 'different', len(differences))
     if classes[None]:
         return 1
-    if args.snapshot:
-        args.snapshot.write_text(json.dumps({k: v.hexdigest() for k, v in hashes.items()}, sort_keys=True, indent=2) + '\n')
     return 0
 
 
@@ -282,6 +264,8 @@ if __name__ == '__main__':
     parser.add_argument('differences', type=argparse.FileType('w'))
     parser.add_argument('--semgrep', default='semgrep')
     parser.add_argument('--snapshot', type=Path)
+    parser.add_argument('--check-reference', action='store_true')
+    parser.add_argument('--semgrep-core', type=Path, required=True)
     args = parser.parse_args()
     if args.snapshot:
         args.snapshot = args.snapshot.resolve()
@@ -289,8 +273,13 @@ if __name__ == '__main__':
         root = Path(folder)
         pinned = root / 'pinned'
         pinned.mkdir()
-        archive = subprocess.check_output(['git', 'archive', '17f491410', '.hooks',
+        archive = subprocess.check_output(['git', 'archive', PIN, '.hooks',
                                            '.agents/skills/he/semgrep/performance.yaml'])
         subprocess.run(['tar', '-xf', '-', '-C', pinned], input=archive, check=True)
+        if files_digest(pinned, (p for p in pinned.rglob('*') if p.is_file())) != HOOKS:
+            raise ValueError('reference input digest mismatch')
+        if hashlib.sha256(args.semgrep_core.read_bytes()).hexdigest() != CORE:
+            raise ValueError('reference binary digest mismatch')
+        os.environ['SEMGREP_CORE_BIN'] = str(args.semgrep_core.resolve())
         os.chdir(root)
         sys.exit(sweep(args, pinned))

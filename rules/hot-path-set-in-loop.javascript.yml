@@ -48,6 +48,7 @@ rule:
                 - kind: function_expression
             any:
               - pattern: $I
+                not: {kind: property_identifier}
               - all:
                   - kind: identifier
                   - pattern: $LOCAL
@@ -70,6 +71,7 @@ rule:
                                   - &uses
                                     has:
                                       pattern: $I
+                                      not: {kind: property_identifier}
                                       stopBy: *function
                                   - all:
                                       - inside:

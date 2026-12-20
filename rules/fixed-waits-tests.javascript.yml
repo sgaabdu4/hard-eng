@@ -1,6 +1,7 @@
 id: fixed-waits-tests
 language: JavaScript
 scope: test-or-e2e
+unreadContext: '\b(?:for|while)\s*\('
 rule:
   kind: call_expression
   any:

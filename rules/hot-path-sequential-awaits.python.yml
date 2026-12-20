@@ -12,7 +12,7 @@ rule:
           has:
             kind: await
             stopBy: end
-            has: {pattern: $A, stopBy: end}
+            has: {pattern: $A, stopBy: end, not: {inside: {kind: attribute, field: attribute}}}
     - not:
         all:
           - has: {kind: assignment, has: {field: right, pattern: 'await $OWNER.$M($$$)'}}

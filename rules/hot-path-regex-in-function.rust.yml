@@ -1,15 +1,36 @@
 id: hot-path-regex-in-function
 language: rust
+imports:
+  REGEX: [Regex, RegexBuilder, regex.Regex, regex.RegexBuilder, regex.bytes.Regex, regex.bytes.RegexBuilder]
+  SET: [RegexSet, regex.RegexSet]
 rule:
   kind: call_expression
   inside: {kind: function_item, stopBy: end}
   any:
-    - has: {kind: scoped_identifier, regex: '^(?:regex::(?:bytes::)?)?Regex(?:Builder)?::new$'}
+    - has:
+        kind: scoped_identifier
+        regex: '::new$'
+        has: {field: path, pattern: $REGEX}
       all:
         - has:
             kind: arguments
-            has: {any: [{kind: string_literal}, {kind: raw_string_literal}]}
-    - has: {kind: scoped_identifier, regex: '^(?:regex::)?RegexSet::new$'}
+            has:
+              any:
+                - &string {any: [{kind: string_literal}, {kind: raw_string_literal}]}
+                - kind: identifier
+                  pattern: $PAT
+                  inside:
+                    any: [{kind: source_file}, {kind: block}, {kind: declaration_list}]
+                    stopBy: end
+                    has:
+                      kind: const_item
+                      has: {field: name, pattern: $PAT}
+                      all:
+                        - has: {field: value, all: [*string]}
+    - has:
+        kind: scoped_identifier
+        regex: '::new$'
+        has: {field: path, pattern: $SET}
       all:
         - has:
             kind: arguments
@@ -53,6 +74,9 @@ rule:
 ---
 bad:
   - source: |-
+      const PAT: &str = r"abc"; fn f(){ run(|| Regex::new(PAT)); }
+    lines: [1]
+  - source: |-
       fn check() {
         let a = Regex::new("abc");
         let b = regex::bytes::RegexBuilder::new(r"x");
@@ -85,6 +109,8 @@ good:
       let x = known.is_match(text);
     }
 near:
+  - |-
+      const PAT: &str = r"abc"; fn f(){ run(|| Regex::new(other)); }
   - |-
     fn check() {
       let r = Regex::new(pattern);

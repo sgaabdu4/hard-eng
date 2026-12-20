@@ -55,6 +55,10 @@ impl Doc for View {
 pub(super) struct Expression<'a>(Raw<'a>, Syntax);
 
 impl<'a> Expression<'a> {
+    pub(super) fn damaged(self) -> bool {
+        self.0.has_error()
+    }
+
     pub(super) fn asserted(self) -> bool {
         self.0.parent().is_some_and(|n| n.kind() == "as_expression")
     }

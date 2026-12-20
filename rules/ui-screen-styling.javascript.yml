@@ -2,6 +2,7 @@ id: ui-screen-styling
 language: JavaScript
 scope: screen
 syntax: operands
+tokens: webStyle
 rule:
   any:
     - kind: import_statement
@@ -9,27 +10,88 @@ rule:
         field: source
         regex: '\.(css|scss|less)["'']$'
     - pattern: require($FILE)
+    - kind: variable_declarator
+      has: {field: name, kind: identifier, regex: '^style$'}
+      all:
+        - has:
+            field: value
+            any: &style
+              - kind: object
+                has: {any: [{kind: pair}, {kind: spread_element}, {kind: shorthand_property_identifier}]}
+              - any: [{kind: string}, {kind: template_string}]
+                regex: '^[\s\S]{3,}$'
+    - kind: assignment_expression
+      has: {field: left, kind: identifier, regex: '^style$'}
+      all:
+        - has:
+            field: right
+            any: *style
     - kind: property_identifier
       regex: '^style$'
       inside: {regex: '^style\s*='}
-    - kind: string_fragment
-      regex: '(?:^|\s)(?:[\w-]+:)*-?(?:(?:p[xytrblse]?|m[xytrblse]?|space-[xy]|gap(?:-[xy])?|inset(?:-[xy])?|top|right|bottom|left|w|h|min-[wh]|max-[wh]|size|basis|bg|text|font|leading|tracking|rounded|border|shadow|ring|outline|divide|opacity|overflow|z|flex|grid|grid-cols|grid-rows|(?:col|row)-(?:span|start|end)|items|justify|self|place|order|grow|shrink|cursor|transition|duration|ease|scale|translate|rotate|fill|stroke|from|via|to|whitespace|break|select|pointer-events|aspect|object|align)-[\w/.\[\]()%-]+|rounded|border|shadow|ring|outline|flex|inline-flex|grid|inline-grid|grow|shrink|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|static|transition|truncate|sr-only)(?:\s|$)'
-      any:
-        - inside: {stopBy: end, regex: '^class(Name)?\s*='}
-        - inside: {stopBy: end, kind: call_expression, regex: '(^|\.)(cn|clsx|classNames|twMerge)\s*(?:<[^>]+>)?(?:\?\.)?\s*\('}
-        - regex: '(?:^|\s)[\w-]+:\S|^-?(?:p[xytrblse]?|m[xytrblse]?|gap|space|w|h|size|min|max|text|bg|rounded|border|shadow|font|leading|tracking|opacity|inset|translate|scale|rotate|basis|grid|ring|outline|duration|aspect)-(?:.*[\d\[]|(?:xs|sm|base|md|lg|xl|full|screen|auto|none|px|min|max|fit)$)'
-          inside:
-            stopBy: end
-            any: [{kind: variable_declarator}, {kind: pair}, {kind: return_statement}]
-          not:
-            inside:
-              stopBy: end
-              kind: arguments
+    - any: [{kind: string}, {kind: template_string}]
 constraints:
   FILE:
     regex: '\.(css|scss|less)["'']$'
 ---
 bad:
+  - source: |-
+      (0, x.jsx)("div",{className:`pt-3`})
+    lines: [1]
+  - source: |-
+      <div className={clsx("flex", isGrid && "grid")} />;
+    lines: [1]
+  - source: |-
+      const warning = '<input style="color:red"/>';
+    lines: [1]
+  - source: 'style = {width: 10};'
+    lines: [1]
+  - source: |-
+      return `<div style="display:none"></div>`;
+    lines: [1]
+  - source: |-
+      const fragment = ' style="';
+    lines: [1]
+  - source: |-
+      <div className="[&:nth-child(3)]:px-2 bg-black/[0.5]" />;
+    lines: [1]
+  - source: |-
+      <div className={`p-4 ${classes}`} />;
+    lines: [1]
+  - source: |-
+      <div className="text-[#555] bg-white" />;
+    lines: [1]
+  - source: |-
+      /* <!doctype html> */
+      el.innerHTML = `<div style="color:red">${msg}</div>`;
+    lines: [2]
+  - source: |-
+      el.innerHTML = '<input style="color:red"/>';
+    lines: [1]
+  - source: |-
+      el.outerHTML = `<input style="color:red"/>`;
+    lines: [1]
+  - source: |-
+      el.insertAdjacentHTML('beforeend', '<input style="color:red"/>');
+    lines: [1]
+  - source: |-
+      document.write('<input style="color:red"/>');
+    lines: [1]
+  - source: |-
+      const x=<div dangerouslySetInnerHTML={{__html:'<input style="color:red"/>'}}/>;
+    lines: [1]
+  - source: |-
+      const card = 'p-4 rounded'; use(card);
+    lines: [1]
+  - source: |-
+      const styles = { card: 'p-4 rounded' }; use(styles.card);
+    lines: [1]
+  - source: |-
+      const list = ['block flex','inline flex','block grid','inline grid'];
+    lines: [1, 1, 1, 1]
+  - source: |-
+      const value = 'me-4 p-1.5';
+    lines: [1]
   - source: |-
       import "./a.css";
       const x=<Box className="p-4" style={s}/>
@@ -43,6 +105,17 @@ bad:
 good:
   - 'const x=<Box tone="quiet"/>'
 near:
+  - 'createElement("div", { className: "container" })'
+  - |-
+    const value = {name:`internal:text`};
+  - |-
+    let name; name = `blur`;
+  - |-
+    if (kind === `internal:text`) send({name:`internal:text`});
+  - 'style = {};'
+  - 'const warning = "Use style={{x: 1}}";'
+  - |-
+    const host = 'me-central-1.example.org';
   - |-
     const title = "Step 2: set a fixed budget";
     const s="Visibility: hidden";

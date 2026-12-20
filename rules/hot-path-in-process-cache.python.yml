@@ -1,5 +1,6 @@
 id: hot-path-in-process-cache
 language: Python
+requiresText: 'cachetools|functools'
 syntax: groups
 imports:
   CACHE: [functools.cache, functools.lru_cache, functools.cached_property]
@@ -15,8 +16,54 @@ rule:
         - any:
             - inside: {kind: call, field: function}
             - inside: {kind: decorator}
+            - inside: {kind: argument_list}
+            - inside: {kind: tuple}
+            - inside: {kind: type, stopBy: end}
+            - inside: {kind: assignment, field: right}
 ---
 bad:
+  - source: |-
+      try:
+          async def nested():
+              from functools import cache as memo
+      except ImportError:
+          from functools import lru_cache
+          memo = (lru_cache(maxsize=None))
+      wrapped = memo(fn)
+    lines: [6, 7]
+  - source: |-
+      try:
+          async def nested():
+              from functools import cache as memo
+      except ImportError:
+          from functools import lru_cache
+          memo = lru_cache(maxsize=None)
+      wrapped = memo(fn)
+    lines: [6, 7]
+  - source: |-
+      try:
+          from functools import cache as memo
+      except ImportError:
+          from functools import lru_cache
+          memo = lru_cache(maxsize=None)
+      wrapped = memo(fn)
+    lines: [5, 6]
+  - source: |-
+      from functools import cached_property
+      if isinstance(value, cached_property): pass
+    lines: [2]
+  - source: |-
+      if cond:
+          from functools import cache
+      else:
+          from functools import lru_cache as cache
+      @cache
+      def f(): pass
+    lines: [5]
+  - source: |-
+      from functools import lru_cache
+      name = lru_cache
+    lines: [2]
   - source: |-
       from functools import *
       @lru_cache(maxsize=None)

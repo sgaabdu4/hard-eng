@@ -1,5 +1,6 @@
 id: hot-path-json-column
 language: Python
+requiresText: '(?i)jsonb|->>|#>>|JSONField|sqlalchemy|django'
 imports:
   JSON: [sqlalchemy.JSON, sqlalchemy.dialects.postgresql.JSONB]
   FIELD: [django.db.models.JSONField]

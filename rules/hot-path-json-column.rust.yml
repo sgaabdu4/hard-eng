@@ -1,5 +1,6 @@
 id: hot-path-json-column
 language: rust
+unreadContext: '#\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))'
 rule:
   any: [{kind: string_literal}, {kind: raw_string_literal}]
   all:

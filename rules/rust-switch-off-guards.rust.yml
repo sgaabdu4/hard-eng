@@ -1,29 +1,49 @@
 id: rust-switch-off-guards
 language: rust
 scope: owned
+tokens: macroAttributes
 rule:
-  any: [{kind: attribute_item}, {kind: inner_attribute_item}]
-  has:
-    kind: attribute
-    any:
-      - has: {kind: identifier, regex: '^cfg_attr$'}
-        all:
-          - has:
-              stopBy: end
-              kind: identifier
-              any:
-                - regex: '^ignore$'
-                - regex: '^(allow|expect)$'
-                  precedes: {kind: token_tree, regex: '^\('}
-      - has: {kind: identifier, regex: '^cfg(?:_attr)?$'}
-        all:
-          - has:
-              kind: identifier
-              regex: '^not$'
-              stopBy: end
-              precedes: {kind: token_tree, regex: '^\(\s*clippy\s*\)$'}
+  any:
+    - kind: token_tree
+      inside: {any: [{kind: macro_invocation}, {kind: macro_rule}]}
+    - any: [{kind: attribute_item}, {kind: inner_attribute_item}]
+      has:
+        kind: attribute
+        any:
+          - has: {kind: identifier, regex: '^cfg_attr$'}
+            all:
+              - has:
+                  stopBy: end
+                  kind: identifier
+                  any:
+                    - regex: '^ignore$'
+                    - regex: '^(allow|expect)$'
+                      precedes: {kind: token_tree, regex: '^\('}
+          - has: {kind: identifier, regex: '^cfg(?:_attr)?$'}
+            all:
+              - has:
+                  kind: identifier
+                  regex: '^not$'
+                  stopBy: end
+                  precedes: {kind: token_tree, regex: '^\(\s*clippy\s*\)$'}
 ---
 bad:
+  - source: |-
+      macro_rules! tests { () => {
+        #[cfg_attr(flag = "a", ignore)] fn f() {}
+      } }
+    path: src/a.rs
+    lines: [2]
+  - source: |-
+      proptest! { #[cfg_attr(flag, ignore)] fn check() {} }
+    path: src/a.rs
+    lines: [1]
+  - source: |-
+      wrap! { #[cfg_attr(
+        all(a, b), allow(dead_code)
+      )] fn check() {} }
+    path: src/a.rs
+    lines: [1]
   - source: |-
       #[cfg_attr(test, allow(dead_code))]
       fn f() {}
@@ -60,6 +80,18 @@ good:
       fn f() {}
     path: src/rust-switch-off-guards-good-0.rs
 near:
+  - source: |-
+      wrap! { #![cfg_attr(flag = "a", doc = "example,ignore")] }
+    path: src/a.rs
+  - source: |-
+      wrap! { #[cfg_attr(flag, /* ignore */ derive(Clone))] }
+    path: src/a.rs
+  - source: |-
+      wrap! { /* #[cfg_attr(flag, ignore)] */ }
+    path: src/a.rs
+  - source: |-
+      wrap! { log("#[cfg_attr(flag, ignore)]"); }
+    path: src/a.rs
   - source: |-
       #[cfg_attr(test, derive(Clone))]
       struct Item;

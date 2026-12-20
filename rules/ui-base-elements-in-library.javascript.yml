@@ -2,10 +2,13 @@ id: ui-base-elements-in-library
 language: JavaScript
 scope: base
 syntax: operands
+tokens: webBase
 rule:
   any:
+    - any: [{kind: string}, {kind: template_string}]
+      regex: '<'
     - kind: identifier
-      regex: '^(button|input|select|textarea|dialog)$'
+      regex: '^(@{ui_library.BASE_ELEMENTS})$'
       inside:
         regex: '^<[a-z]'
         field: name
@@ -18,9 +21,42 @@ rule:
         - pattern: $LIB.createElement($TAG, $$$)
 constraints:
   TAG:
-    regex: '^["''](button|input|select|textarea|dialog)["'']$'
+    regex: '^["''](@{ui_library.BASE_ELEMENTS})["'']$'
 ---
 bad:
+  - source: |-
+      const tag=page.html`<input>`;
+    lines: [1]
+  - source: |-
+      out.push('<input type="hidden"');
+    lines: [1]
+  - source: |-
+      const tag='<input css '+value
+    lines: [1]
+  - source: |-
+      const tag='<button>send</button>'
+    lines: [1]
+  - source: |-
+      const tag=html`<input>`
+    lines: [1]
+  - source: |-
+      const fragment = '<input style="color:red"/>';
+    lines: [1]
+  - source: |-
+      el.innerHTML = '<input style="color:red"/>';
+    lines: [1]
+  - source: |-
+      el.outerHTML = `<input style="color:red"/>`;
+    lines: [1]
+  - source: |-
+      el.insertAdjacentHTML('beforeend', '<input style="color:red"/>');
+    lines: [1]
+  - source: |-
+      document.write('<input style="color:red"/>');
+    lines: [1]
+  - source: |-
+      const x=<div dangerouslySetInnerHTML={{__html:'<input style="color:red"/>'}}/>;
+    lines: [1]
   - source: 'const a = <button><input/></button>'
     lines: [1, 1]
   - source: |-
@@ -35,6 +71,8 @@ bad:
 good:
   - 'const a=<Button/>'
 near:
+  - |-
+    const msg = "Use <input>, <textarea> or <select>.";
   - 'createElement(Component, props)'
   - 'const a=<buttonGroup/>'
   - 'const a = "<button>"'

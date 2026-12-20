@@ -18,9 +18,12 @@ jobs:
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      replay: ${{ steps.cases.outputs.replay }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
@@ -30,7 +33,49 @@ jobs:
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
       - name: Gate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RULE_CHANGES: ${{ runner.temp }}/rule-changes
         run: ./gate.sh
+      - name: List changed reference cases
+        id: cases
+        if: github.event_name == 'pull_request'
+        run: |
+          cd "$RUNNER_TEMP/rule-changes"
+          wc -l requests removed
+          cat requests removed > replay
+          if test -s replay; then echo 'replay=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.cases.outputs.replay == 'true'
+        with:
+          name: rule-cases
+          path: ${{ runner.temp }}/rule-changes/
+          if-no-files-found: error
+          retention-days: 1
+
+  reference:
+    needs: gate
+    if: needs.gate.outputs.replay == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rule-cases
+          path: ${{ runner.temp }}/rule-changes
+      - name: Check changed answers against the pinned reference
+        run: |
+          venv="$RUNNER_TEMP/reference"
+          cases="$RUNNER_TEMP/rule-changes"
+          python3.12 -m venv "$venv"
+          "$venv/bin/python" -m pip install semgrep==1.187.0 pyyaml==6.0.5
+          core=$(find "$venv/lib" -name semgrep-core -type f)
+          "$venv/bin/python" -B tests/rule_reference.py "$cases/replay" "$cases/results" "$cases/delta" \
+            --semgrep "$venv/bin/semgrep" --semgrep-core "$core" --check-reference
 
   project:
     if: github.event_name == 'pull_request'

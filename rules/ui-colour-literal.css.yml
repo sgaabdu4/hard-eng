@@ -2,13 +2,9 @@ id: ui-colour-literal
 language: css
 scope: colour
 oncePerLine: true
+tokens: colour
 rule:
-  all:
-    - any: [{kind: string_value}, {kind: plain_value}]
-    - any:
-        - regex: '-\[#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})(?:[^\w]|$)'
-        - regex: '-\[(?:rgba?|hsla?|oklch)\('
-          not: {regex: '-\[(?:rgba?|hsla?|oklch)\(\s*var\('}
+  any: [{kind: postcss_statement}, {kind: string_value}, {kind: plain_value}]
 ---
 bad:
   - source: |-

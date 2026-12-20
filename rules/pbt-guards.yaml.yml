@@ -1,17 +1,8 @@
 id: pbt-guards
 language: yaml
 scope: owned
-rule:
-  any:
-    - any: [{kind: block_mapping_pair}, {kind: flow_pair}]
-      regex: '^(?:HYPOTHESIS_MAX_EXAMPLES|PROPTEST_CASES)\s*:\s*["'']?0*[0-4]["'']?\s*$'
-    - all:
-        - any: [{kind: string_scalar}, {kind: single_quote_scalar}, {kind: double_quote_scalar}, {kind: block_scalar}]
-        - any:
-            - regex: '\b(?:HYPOTHESIS_MAX_EXAMPLES|PROPTEST_CASES)\s*=\s*["'']?0*[0-4](?:[^\d.]|$)'
-            - regex: '--no-(?:unwinding-assertions|assertion-reach-checks|overflow-checks|memory-safety-checks)\b'
-            - regex: '--(?:per[_-](?:condition|path)[_-]timeout(?:\s*=\s*|\s+)0+(?:\.0+)?|max[_-]iterations(?:\s*=\s*|\s+)0*[01])(?:[^\d.]|$)'
-            - regex: '(?i)\bquint\s+(?:(?:run|verify|test|compile|typecheck)\b[^;|&\n]*)?--max-(?:samples|steps)(?:\s*=\s*|\s+)0*[01](?:[^\d.]|$)'
+tokens: config
+rule: {any: [{kind: stream}, {kind: ERROR}]}
 ---
 bad:
   - source: |-

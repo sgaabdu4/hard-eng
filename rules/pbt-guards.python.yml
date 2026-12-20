@@ -11,7 +11,7 @@ rule:
         - any:
             - regex: '^stateful_step_count\s*=\s*0*[01]$'
             - regex: '^suppress_health_check\s*=\s*((list|tuple|set|frozenset)\s*\(\s*HealthCheck\s*\)|HealthCheck\s*\.\s*all\s*\(\s*\)|[\[({]\s*\*\s*HealthCheck\s*,?\s*[\])}])$'
-            - regex: '^max_examples\s*=\s*0*[0-4]$'
+            - regex: '^max_examples\s*=\s*(?:0[xX])?0*[0-4]$'
               any:
                 - &settings
                   inside:
@@ -22,8 +22,13 @@ rule:
                     kind: module
                     stopBy: end
                     has:
-                      any: [{kind: import_statement}, {kind: import_from_statement}]
-                      regex: '\bhypothesis\b'
+                      stopBy: end
+                      any:
+                        - any: [{kind: import_statement}, {kind: import_from_statement}]
+                          regex: '\bhypothesis\b'
+                        - kind: assignment
+                          has: {kind: ERROR}
+                          regex: '(?m)^\s*import\s+hypothesis\b'
             - all:
                 - *settings
                 - regex: '^phases\s*='
@@ -37,6 +42,16 @@ rule:
                           - not: {regex: '(!=|not\s+in|-)\s*\{?\s*Phase\.(generate|shrink)\b'}
 ---
 bad:
+  - source: |-
+      if ready: import hypothesis
+      max_examples = 1
+    lines: [2]
+  - source: |-
+      import hypothesis
+      max_examples=1
+      max_examples=0x1
+      max_examples = 1  # note
+    lines: [2, 3, 4]
   - source: |-
       settings(max_examples=4)
       settings(stateful_step_count=1)
@@ -52,6 +67,12 @@ bad:
 good:
   - settings(max_examples=5, stateful_step_count=2)
 near:
+  - |-
+    import hypothesis
+    max_examples = 1_000
+    max_examples = 1_000_000_000
+    max_examples = 10
+    max_examples = 1e3
   - settings(phases=[Phase.generate, Phase.shrink])
   - settings(suppress_health_check=[HealthCheck.too_slow])
   - other(max_examples=2)

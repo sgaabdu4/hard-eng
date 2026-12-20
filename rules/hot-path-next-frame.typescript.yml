@@ -1,6 +1,8 @@
 id: hot-path-next-frame
 language: TypeScript
 syntax: values
+oncePerLine: ALIAS
+unreadContext: '\btimers/promises\b'
 rule:
   any:
     - pattern: process.nextTick($$$)
@@ -88,45 +90,27 @@ rule:
                     field: function
                     pattern: setTimeout
                 - inside: *promise
-            - inside:
-                any: [{kind: program}, {kind: statement_block}]
-                stopBy: end
-                has:
-                  any:
-                    - kind: import_statement
-                      all:
-                        - has: *module
-                        - has:
-                            kind: import_specifier
-                            stopBy: end
-                            all:
-                              - has:
-                                  field: name
-                                  regex: '^setTimeout$'
-                              - has:
-                                  field: alias
-                                  pattern: $TIMER
-                    - kind: lexical_declaration
-                      has:
-                        kind: variable_declarator
-                        all:
-                          - has: *require
-                          - has:
-                              field: name
-                              kind: object_pattern
-                              has:
-                                kind: pair_pattern
-                                all:
-                                  - has:
-                                      field: key
-                                      regex: '^setTimeout$'
-                                  - has:
-                                      field: value
-                                      pattern: $TIMER
+            - has:
+                field: function
+                pattern: $ALIAS
+imports:
+  ALIAS: [timers/promises.setTimeout, node:timers/promises.setTimeout]
 constants:
   DELAY: {below: 17}
 ---
 bad:
+  - source: 'const {setTimeout: sleep} = require(`node:timers/promises`); sleep(0)'
+    lines: [1]
+  - source: |-
+      function f(){if (ready) { var delay=12; } setTimeout(run, delay)}
+    lines: [1]
+  - source: 'function f(){var delay=0; setTimeout(run, delay); delay+=10}'
+    lines: [1]
+  - source: |-
+      function f(){let delay=0; setTimeout(run, delay); delay+=10}
+    lines: [1]
+  - source: 'function f(){var delay=12; setTimeout(run, delay)}'
+    lines: [1]
   - source: |-
       async function load() { const { setTimeout } = require("node:timers/promises"); setTimeout() }
     lines: [1]
@@ -271,6 +255,11 @@ good:
   - 'setTimeout(run, 500)'
   - 'await Promise.all(tasks)'
 near:
+  - 'function a(){const {setTimeout: sleep} = require("node:timers/promises");} function b(){sleep(0)}'
+  - |-
+    function f(){let delay=0; function retry(){setTimeout(run, delay); delay+=10}}
+  - |-
+    function f(){if (ready) { let delay=0; } setTimeout(run, delay); delay+=10}
   - |-
     async function load() { const { setTimeout } = require("node:timers/promises"); setTimeout(17) }
   - |-

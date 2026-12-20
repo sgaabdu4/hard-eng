@@ -1,11 +1,16 @@
 id: pbt-guards
 language: rust
 scope: owned
+tokens: macroCases
 rule:
   any:
+    - kind: token_tree
+      inside:
+        kind: macro_invocation
+        has: {field: macro, regex: '^proptest$'}
     - kind: call_expression
       any:
-        - regex: '\b(?:ProptestConfig|test_runner\s*::\s*Config)\s*::\s*with_cases\s*\(\s*0*[0-4](?:_?u(?:32|size))?\s*\)$'
+        - regex: &weakCases '\b(?:ProptestConfig|test_runner\s*::\s*Config)\s*::\s*with_cases\s*\(\s*0*[0-4](?:_?u(?:32|size))?\s*\)$'
         - regex: '^Config\s*::\s*with_cases\s*\(\s*0*[0-4](?:_?u(?:32|size))?\s*\)$'
           inside: &proptest
             kind: source_file
@@ -17,6 +22,14 @@ rule:
             stopBy: end
             has: {kind: identifier, regex: '^QuickCheck$', stopBy: end}
         - regex: '\bkani\s*::\s*assume\s*\(\s*false\s*\)$'
+    # The reference also records the shorter Config::with_cases in this call.
+    - kind: scoped_identifier
+      regex: '\btest_runner\s*::\s*Config\s*::\s*with_cases$'
+      inside:
+        kind: call_expression
+        field: function
+        regex: *weakCases
+        inside: *proptest
     - kind: field_initializer
       regex: '^(?:cases\s*:\s*0*[0-4]|max_shrink_(?:iters|time)\s*:\s*0+)(?:_?u(?:32|size))?$'
       inside:

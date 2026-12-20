@@ -3,6 +3,17 @@ language: TypeScript
 scope: screen
 rule:
   any:
+    - kind: pair
+      has: {field: key, regex: '^["'']aria-expanded["'']$'}
+      inside:
+        kind: object
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              regex: '(?:^|\.)(?:jsx|jsxs|jsxDEV|createElement|h)\)?$'
     - kind: identifier
       regex: '^details$'
       inside: {field: name, regex: '^<details\b'}
@@ -20,6 +31,18 @@ rule:
 ---
 bad:
   - source: |-
+      jsx("button", {"aria-expanded": open})
+    lines: [1]
+  - source: |-
+      createElement("button", {"aria-expanded": open})
+    lines: [1]
+  - source: |-
+      h("button", {"aria-expanded": open})
+    lines: [1]
+  - source: |-
+      (0,x.jsx)("button",{"aria-expanded":open})
+    lines: [1]
+  - source: |-
       const el=<><details/>
       <details>more</details></>
     lines: [1, 2]
@@ -30,6 +53,10 @@ bad:
 good:
   - 'const x=<Disclosure/>'
 near:
+  - |-
+    const value = {"aria-expanded": true};
+  - |-
+    x.setAttribute("aria-expanded", "true");
   - 'const x=<Toggle aria-expanded={on} aria-haspopup="menu"><Chevron/></Toggle>'
   - 'const x=<Toggle role="combobox" aria-expanded={on}>▾</Toggle>'
   - 'const x=<Toggle aria-expanded={on}>more</Toggle>'

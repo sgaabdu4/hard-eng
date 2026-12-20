@@ -1,33 +1,99 @@
 id: hot-path-set-in-loop
 language: Python
 syntax: groups
+oncePerLine: true
 rule:
   all:
-    - any: [{pattern: 'set($ARG)'}, {pattern: 'frozenset($ARG)'}]
-    - has:
-        field: arguments
-        has:
-          any:
-            - kind: identifier
-              pattern: $BASE
-            - kind: attribute
-              has: {field: object, kind: identifier, pattern: $BASE, stopBy: {not: {kind: attribute}}}
+    - any:
+        - pattern: 'set($ARG)'
+        - pattern: 'frozenset($ARG)'
+        - kind: call
+          has: {field: function, regex: '^(?:set|frozenset)$'}
+          all:
+            - has: {field: arguments, kind: generator_expression}
     - inside:
         kind: for_statement
+        field: body
         stopBy: {kind: for_statement}
-        not:
-          any:
-            - has: {field: right, has: {pattern: $BASE, stopBy: end}}
-            - has: {field: left, pattern: $BASE}
-            - has: {field: left, has: {pattern: $BASE, stopBy: end}}
-            - has:
-                field: body
-                has:
-                  kind: assignment
-                  has: {field: left, pattern: $BASE}
-                  stopBy: end
+    - not:
+        has:
+          field: arguments
+          has:
+            kind: identifier
+            pattern: $BASE
+            stopBy: end
+            not: {inside: {kind: attribute, field: attribute}}
+            inside:
+              kind: for_statement
+              stopBy: {kind: for_statement}
+              any:
+                - has: {field: left, pattern: $BASE}
+                - has: {field: left, has: {pattern: $BASE, stopBy: end}}
+                - has:
+                    field: body
+                    has:
+                      stopBy: end
+                      any:
+                        - kind: assignment
+                          has:
+                            field: left
+                            any:
+                              - pattern: $BASE
+                              - any: [{kind: pattern_list}, {kind: tuple_pattern}, {kind: list_pattern}]
+                                has: {pattern: $BASE, stopBy: end}
+                          all:
+                            - has:
+                                field: right
+                                any:
+                                  - kind: identifier
+                                  - kind: call
+                                  - has: {kind: identifier, stopBy: end}
+                        - kind: subscript
+                          has: {field: value, pattern: $BASE}
+                          inside: {kind: delete_statement}
+                        - all:
+                            - inside:
+                                kind: for_statement
+                                stopBy: {kind: for_statement}
+                                has:
+                                  field: body
+                                  has:
+                                    stopBy: end
+                                    kind: assignment
+                                    has: {field: left, pattern: $BASE}
+                            - any:
+                                - kind: subscript
+                                  has: {field: value, pattern: $BASE}
+                                  inside: {field: left, any: [{kind: assignment}, {kind: augmented_assignment}]}
+                                - kind: attribute
+                                  has: {field: object, pattern: $BASE}
+                                  inside: {kind: call, field: function}
+                                - kind: argument_list
+                                  has: {pattern: $BASE}
+                                  inside:
+                                    kind: call
+                                    not:
+                                      has: {field: function, regex: '^(?:set|frozenset)$'}
 ---
 bad:
+  - source: |-
+      for x in xs: use(set(data), set(more))
+    lines: [1]
+  - source: |-
+      data = ("a", "b")
+      for item in items:
+          fixed = ["a", "b"]
+          x, y = ("a", "b")
+          use(set(data), set(fixed), set(x))
+    lines: [5]
+  - source: |-
+      for x in xs:
+          use(set(data[0]))
+          use(set(data.keys()))
+          use(set([1, 2]))
+          use(set(v.id for v in data))
+          use(set([v for v in data]))
+    lines: [2, 3, 4, 5, 6]
   - source: |-
       for x in xs:
           print(set(allowed))
@@ -44,6 +110,71 @@ good:
     allowed = set(keys)
     for x in xs: print(x in allowed)
 near:
+  - |-
+    for item in items:
+        fixed = ["a"]
+        fixed.append(item)
+        use(set(fixed))
+  - |-
+    for item in items:
+        fixed = ["a"]
+        use(set(fixed))
+        update(fixed)
+  - |-
+    for i in range(len(data)):
+        use(set(data))
+        del data[i]
+  - |-
+    for item in items:
+        use(frozenset(active))
+        following = set(item)
+        active = following
+  - |-
+    for item in items:
+        data = item["values"]
+        first = data[0]
+        name = first.name or ""
+        use(set(name))
+  - |-
+    for item in items:
+        data = [seed]
+        use(set(data))
+        data.extend(item)
+  - |-
+    for item in items:
+        data = [first]
+        data.append(item)
+        use(set(data[1:]))
+  - |-
+    for item in items:
+        data = {}
+        for key in item:
+            data[key] = item[key]
+        use(set(data.values()))
+  - |-
+    for line in lines:
+        if header is None:
+            header = line
+            columns = (*left, "field", *right)
+            use(set(columns))
+  - |-
+    for item in items:
+        _, keys = read()
+        use(set(keys))
+  - |-
+    for item in items:
+        use(set(active))
+        following = []
+        for i in indices:
+            following.append(i)
+        start, active = current, following
+  - |-
+    for x in xs:
+        use(set(active))
+        a, active = x
+  - 'for x in xs: use(set(data[x]))'
+  - 'for x in xs: use(set(v.id for v in x))'
+  - 'for x in xs: use(set([x.id]))'
   - 'for x in xs: print(set(x.tags))'
   - 'for a, b in pairs: print(set(b))'
   - |-

@@ -1,0 +1,501 @@
+{
+  "ai_retries.JS_CLIENT_CLASSES": [
+    "Anthropic",
+    "AzureOpenAI",
+    "OpenAI"
+  ],
+  "ai_retries.JS_CLIENT_MODULES": {
+    "@anthropic-ai/sdk": [
+      "Anthropic"
+    ],
+    "openai": [
+      "AzureOpenAI",
+      "OpenAI"
+    ]
+  },
+  "ai_retries.JS_RETRY_MODULES": [
+    "async-retry",
+    "p-retry"
+  ],
+  "ai_retries.PY_CLIENT_MODULES": {
+    "anthropic": [
+      "Anthropic",
+      "AnthropicBedrock",
+      "AnthropicVertex",
+      "AsyncAnthropic"
+    ],
+    "openai": [
+      "AsyncAzureOpenAI",
+      "AsyncOpenAI",
+      "AzureOpenAI",
+      "OpenAI"
+    ]
+  },
+  "ai_retries.PY_RETRY_MODULES": {
+    "backoff": [
+      "on_exception",
+      "on_predicate"
+    ],
+    "tenacity": [
+      "AsyncRetrying",
+      "Retrying",
+      "retry"
+    ]
+  },
+  "ci_cache.BROWSER_CACHE": "ms-playwright",
+  "ci_secret_upload.AFTER_FAILURE": {
+    "always()": true,
+    "cancelled()": false,
+    "failure()": true,
+    "success()": false
+  },
+  "ci_secret_upload.ALL_SECRETS": {
+    "flags": 34,
+    "pattern": "toJSON\\(\\s*secrets\\s*\\)"
+  },
+  "ci_secret_upload.BROWSER_OUTPUT": [
+    "test-results",
+    "playwright-report",
+    "blob-report",
+    "traces",
+    "trace.zip",
+    "screenshots",
+    "videos"
+  ],
+  "ci_secret_upload.SECRET_READ": {
+    "flags": 34,
+    "pattern": "\\bsecrets\\.([A-Za-z_][\\w-]*)|\\bsecrets\\[\\s*['\\\"]([^'\\\"]+)['\\\"]\\s*\\]|\\bsecrets\\s*(\\[)"
+  },
+  "comments.DRAG_MARKS": [
+    "pointermove",
+    "PointerMove",
+    "mousemove",
+    "MouseMove",
+    "touchmove",
+    "TouchMove",
+    "touch-action",
+    "touchAction",
+    "touch-none",
+    "scroll-behavior",
+    "scrollBehavior",
+    "scroll-smooth",
+    "DragUpdate",
+    "onPanUpdate",
+    "MoveUpdate",
+    "DragTarget",
+    "raggable",
+    "NodeRef",
+    "useSortable",
+    "useSensors(",
+    "cdkDrag",
+    "dndzone",
+    "Reorderable",
+    "<input",
+    "<textarea",
+    "Input",
+    "TextField",
+    "TextArea",
+    "Textarea",
+    "TextFormField(",
+    "ontenteditable",
+    "ontentEditable"
+  ],
+  "e2e_writes.UI_STEP": {
+    "flags": 32,
+    "pattern": "\\bpage\\s*\\."
+  },
+  "pbt_guards.CONFIG_WEAK": {
+    "flags": 32,
+    "pattern": "\\bHYPOTHESIS_MAX_EXAMPLES\\s*(?:=|:)\\s*[\\\"']?0*[0-4][\\\"']?(?![\\d.])|\\bPROPTEST_CASES\\s*(?:=|:)\\s*[\\\"']?0*[0-4][\\\"']?(?![\\d.])|--no-(?:unwinding-assertions|assertion-reach-checks|overflow-checks|memory-safety-checks)\\b|--per[_-](?:condition|path)[_-]timeout(?:\\s*=\\s*|\\s+|[\\\"']\\s*,\\s*[\\\"'])0+(?:\\.0+)?(?![\\d.])|--max[_-]iterations(?:\\s*=\\s*|\\s+|[\\\"']\\s*,\\s*[\\\"'])0*[01](?![\\d.])"
+  },
+  "pbt_guards.DART_WEAK": {
+    "flags": 32,
+    "pattern": "\\bnumRuns\\s*:\\s*0*[0-4](?![\\d.])|\\bmaxExamples\\s*:\\s*0*[0-4](?![\\d.])|\\bshrink\\s*:\\s*false\\b|\\bmaxShrinks\\s*:\\s*0+(?![\\d.])"
+  },
+  "pbt_guards.HASH_COMMENT_LINE": {
+    "flags": 40,
+    "pattern": "(?m)^[ \\t]*#[^\\n]*"
+  },
+  "pbt_guards.JS_FC_DIRECT_NAMES": [
+    "assert",
+    "commands",
+    "configureGlobal"
+  ],
+  "pbt_guards.JS_FC_WEAK": {
+    "flags": 32,
+    "pattern": "\\bnumRuns\\s*:\\s*0*[0-4](?![\\d.])|\\bendOnFailure\\s*:\\s*true\\b|\\binterruptAfterTimeLimit\\s*:\\s*0+(?![\\d.])|\\bskipAllAfterTimeLimit\\s*:\\s*0+(?![\\d.])|\\bmaxCommands\\s*:\\s*0*[01](?![\\d.])"
+  },
+  "pbt_guards.PY_MAX_EXAMPLES": {
+    "flags": 32,
+    "pattern": "\\bmax_examples\\s*=\\s*0*[0-4](?![\\d.])"
+  },
+  "pbt_guards.PY_PHASE_EXCLUDE": {
+    "flags": 32,
+    "pattern": "(?:!=|\\bnot\\s+in\\b|-)\\s*\\{?\\s*Phase\\s*\\.\\s*(?:generate|shrink)\\b"
+  },
+  "pbt_guards.PY_STATEFUL_STEPS": {
+    "flags": 32,
+    "pattern": "\\bstateful_step_count\\s*=\\s*0*[01](?![\\d.])"
+  },
+  "pbt_guards.QUINT_CLI_OFF": {
+    "flags": 32,
+    "pattern": "--max-(?:samples|steps)(?:\\s*=\\s*|\\s+|[\\\"']\\s*,\\s*[\\\"'])0*[01](?![\\d.])"
+  },
+  "pbt_guards.QUINT_CMD_WORD": {
+    "flags": 34,
+    "pattern": "(?:^|[\\s\\\"'(=])(?:\\S*/)?quint(?=\\s+(?:run|verify|typecheck|test|compile)\\b|\\s+-)"
+  },
+  "pbt_guards.RS_KANI_ASSUME_FALSE": {
+    "flags": 32,
+    "pattern": "\\bkani\\s*::\\s*assume\\s*\\(\\s*false\\s*\\)"
+  },
+  "pbt_guards.RS_KANI_UNWIND": {
+    "flags": 32,
+    "pattern": "#\\s*\\[\\s*kani\\s*::\\s*unwind\\s*\\(\\s*0*[01]\\s*\\)\\s*\\]"
+  },
+  "pbt_guards.RS_STRUCT_WEAK": {
+    "flags": 32,
+    "pattern": "\\bcases\\s*:\\s*0*[0-4](?:_?u(?:32|size))?(?![\\d.])|\\bmax_shrink_iters\\s*:\\s*0+(?:_?u(?:32|size))?(?![\\d.])|\\bmax_shrink_time\\s*:\\s*0+(?:_?u(?:32|size))?(?![\\d.])"
+  },
+  "pbt_guards.RS_WITH_CASES": {
+    "flags": 32,
+    "pattern": "\\b(?:ProptestConfig|(?:proptest\\s*::\\s*)?test_runner\\s*::\\s*Config)\\s*::\\s*with_cases\\s*\\(\\s*0*[0-4](?:_?u(?:32|size))?\\s*\\)"
+  },
+  "python_dead_code_ast.DYNAMIC_ATTR_CALLS": [
+    "delattr",
+    "getattr",
+    "hasattr",
+    "setattr"
+  ],
+  "real_clock.DART_UI_HINTS": [
+    "package:flutter_test/",
+    "package:integration_test/"
+  ],
+  "real_clock.PLAYWRIGHT_WAITS": [
+    "waitForTimeout",
+    "wait_for_timeout"
+  ],
+  "real_clock.PYTHON_UI_HINTS": [
+    "playwright",
+    "selenium",
+    "appium"
+  ],
+  "real_clock.SELECTOR_CALL_HINTS": [
+    "locator",
+    "frameLocator",
+    "querySelector",
+    "query_selector",
+    "waitForSelector",
+    "wait_for_selector",
+    "find_element",
+    "findElement",
+    "By.css",
+    "By.xpath",
+    "By.className",
+    "cy",
+    "closest",
+    "matches",
+    ".find",
+    ".click",
+    ".hover",
+    "document.evaluate"
+  ],
+  "real_clock.UI_LIBRARY": {
+    "flags": 32,
+    "pattern": "['\"](?:@testing-library/[\\w.-]+|@playwright/test|playwright|puppeteer|cypress|react(?:-dom|-native)?|vue|@vue/[\\w.-]+|svelte|solid-js|enzyme|jsdom|happy-dom|webdriverio|detox)['\"/]"
+  },
+  "rust_switch_offs.RUST_CFG_ATTR": {
+    "flags": 32,
+    "pattern": "#\\s*!?\\s*\\[\\s*cfg_attr\\s*\\([^\\]]*?\\b(?:(?:allow|expect)\\s*\\(|ignore\\b)|#\\s*!?\\s*\\[\\s*cfg(?:_attr)?\\s*\\([^\\]]*?\\bnot\\s*\\(\\s*clippy\\s*\\)"
+  },
+  "silent_drops.PY_FAILED_STATUS": {
+    "200": [
+      "NotEq"
+    ],
+    "399": [
+      "Gt"
+    ],
+    "400": [
+      "GtE"
+    ]
+  },
+  "silent_drops.PY_HTTP_CLIENT": {
+    "flags": 34,
+    "pattern": "(?:requests|httpx|aiohttp|session|client|http)$"
+  },
+  "silent_drops.PY_HTTP_VERBS": [
+    "delete",
+    "get",
+    "head",
+    "patch",
+    "post",
+    "put",
+    "request",
+    "send"
+  ],
+  "ui_atomic.DART_SCREEN_STYLE": {
+    "flags": 32,
+    "pattern": "\\b(?:Padding|BoxDecoration|BoxShadow|TextStyle)\\s*\\(|\\b(?:EdgeInsets|BorderRadius)\\.\\w+|\\bBorder\\.(?:all|fromBorderSide|symmetric)\\s*\\("
+  },
+  "ui_atomic.DETAILS_TAG": {
+    "flags": 32,
+    "pattern": "<details(?![\\w-])"
+  },
+  "ui_atomic.EXPANDED": {
+    "flags": 32,
+    "pattern": "(?<![\\w-])aria-expanded(?![\\w:-])"
+  },
+  "ui_atomic.LAYERS": [
+    "atom",
+    "molecule",
+    "organism",
+    "template"
+  ],
+  "ui_atomic.ROOT_TAG": {
+    "flags": 32,
+    "pattern": "<(button|input|select|textarea|dialog|a|table|form)\\b"
+  },
+  "ui_atomic.STYLE_PROP": {
+    "flags": 32,
+    "pattern": "\\bstyle\\s*=\\s*(?:\\{\\{?|\\s*['\"])"
+  },
+  "ui_atomic.SWIFT_SCREEN_STYLE": {
+    "flags": 32,
+    "pattern": "\\.(?:padding|cornerRadius|shadow|foregroundColor|foregroundStyle|background|border)\\s*\\(|\\.clipShape\\(\\s*RoundedRectangle\\s*\\(|\\.font\\(\\s*\\.(?:system|custom)\\s*\\("
+  },
+  "ui_atomic.TW_UTILITY": {
+    "flags": 32,
+    "pattern": "^(?:[\\w-]+:)*-?(?:p[xytrblse]?|m[xytrblse]?|space-[xy]|gap(?:-[xy])?|inset(?:-[xy])?|top|right|bottom|left|w|h|min-[wh]|max-[wh]|size|basis|bg|text|font|leading|tracking|rounded|border|shadow|ring|outline|divide|opacity|overflow|z|flex|inline-flex|grid|inline-grid|col|row|grid-cols|grid-rows|items|justify|self|place|order|grow|shrink|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|static|cursor|transition|duration|ease|scale|translate|rotate|fill|stroke|from|via|to|truncate|whitespace|break|select|pointer-events|sr-only|aspect|object|align)(?:$|-[\\w/.[\\]()%-]+$)"
+  },
+  "ui_drag.FLUTTER_FIELD": {
+    "flags": 32,
+    "pattern": "\\b(?:TextField|TextFormField|CupertinoTextField)\\("
+  },
+  "ui_drag.FLUTTER_PACKAGES": [
+    "flutter_reorderable_grid_view",
+    "reorderable_grid",
+    "reorderable_grid_view",
+    "animated_reorderable_list",
+    "super_drag_and_drop"
+  ],
+  "ui_drag.WEB_FIELD": {
+    "flags": 32,
+    "pattern": "<(?:(?:input|(?:[A-Z]\\w*)?Input)\\b(?![^>]*type=[\\\"'](?:checkbox|radio|hidden|file|range)[\\\"'])|textarea\\b|(?:[A-Z]\\w*)?(?:TextField|TextArea|Textarea)\\b)|(?i:contenteditable)"
+  },
+  "ui_drag.WEB_LIBRARIES": [
+    "@angular/cdk",
+    "@atlaskit/pragmatic-drag-and-drop",
+    "@formkit/drag-and-drop",
+    "@hello-pangea/dnd",
+    "@react-aria/dnd",
+    "@shopify/draggable",
+    "react-aria",
+    "react-aria-components",
+    "sortablejs",
+    "svelte-dnd-action",
+    "vue-draggable-plus"
+  ],
+  "ui_library.BASE_ELEMENT": {
+    "flags": 32,
+    "pattern": "<(button|input|select|textarea|dialog)\\b|createElement\\(\\s*(['\\\"])(button|input|select|textarea|dialog)\\2"
+  },
+  "ui_library.BASE_ELEMENTS": [
+    "button",
+    "input",
+    "select",
+    "textarea",
+    "dialog"
+  ],
+  "ui_loading.BUSY_WORD": {
+    "flags": 34,
+    "pattern": "(?i)spin|progress|loader|loading"
+  },
+  "ui_loading.DART_FRAME": {
+    "flags": 32,
+    "pattern": "\\b(Scaffold|AppBar|SliverAppBar|NavigationBar)\\s*\\("
+  },
+  "ui_loading.DART_LOADING": {
+    "flags": 32,
+    "pattern": "\\bAsyncLoading\\s*\\(\\s*\\)\\s*=>|\\b(case)\\s+AsyncLoading\\s*\\(\\s*\\)\\s*:|\\bloading\\s*:\\s*\\(\\s*\\)\\s*=>"
+  },
+  "ui_loading.LOADING_TEXT": {
+    "flags": 32,
+    "pattern": "^\\s*Loading\\b|\\b[Ll]oading(?:\\.\\.\\.|…|&hellip;)\\s*$"
+  },
+  "ui_loading.LOADING_WORD": {
+    "flags": 32,
+    "pattern": "[Ll]oading|[Pp]ending|ConnectionState|AsyncLoading"
+  },
+  "ui_loading.WEB_FRAME": {
+    "flags": 32,
+    "pattern": "<(header|nav|h1)\\b"
+  },
+  "ui_raw.APPLY": {
+    "flags": 32,
+    "pattern": "@apply\\b"
+  },
+  "ui_raw.ARBITRARY_COLOUR": {
+    "flags": 32,
+    "pattern": "(?<![\\w-])(?:[\\w-]+:)*-?[a-z-]+-\\[(?:#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\\w-])|(?:rgba?|hsla?|oklch)\\((?!\\s*var\\())[^\\]\\s\\\"'`]*\\]"
+  },
+  "ui_raw.ARBITRARY_LENGTH": {
+    "flags": 32,
+    "pattern": "(?<![\\w-])(?:[\\w-]+:)*-?(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy]|inset(?:-[xy])?|top|right|bottom|left|w|h|min-w|max-w|min-h|max-h|size|basis|rounded(?:-[a-z]{1,2})?|text)-\\[(?![^\\]]*var\\()([^\\]\\s\\\"'`]*-?\\d*\\.?\\d+(?:px|rem|em|pt)[^\\]\\s\\\"'`]*)\\]"
+  },
+  "ui_raw.ATTRIBUTE_COLOUR": {
+    "flags": 32,
+    "pattern": "\\b(?:fill|stroke|stop-color|flood-color|color|bgcolor)\\s*=\\s*[\\\"'](#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\\w-]))[\\\"']"
+  },
+  "ui_raw.BARE_NUMBER": {
+    "flags": 32,
+    "pattern": "\\s*['\\\"]?((?:[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*))['\\\"]?\\s*,?\\s*"
+  },
+  "ui_raw.BRACKET_GROUP": {
+    "flags": 32,
+    "pattern": "\\[[^\\]\\s]*\\]"
+  },
+  "ui_raw.CAMEL": {
+    "flags": 32,
+    "pattern": "(?<=[a-z])(?=[A-Z])"
+  },
+  "ui_raw.COLOUR_FUNCTION": {
+    "flags": 32,
+    "pattern": "\\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\\((?!\\s*var\\()[^()]*(?:\\([^()]*\\)[^()]*)*\\)?"
+  },
+  "ui_raw.COLOUR_NAME_ANY": {
+    "flags": 34,
+    "pattern": "(?<![\\w-])(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)(?![\\w-])"
+  },
+  "ui_raw.COLOUR_PROPERTY": {
+    "flags": 32,
+    "pattern": "--[\\w-]+|(?:background|border|outline|column-rule)(?:-[a-z]+)*|color|fill|stroke|[a-z]+-color|box-shadow|text-shadow|text-decoration|filter"
+  },
+  "ui_raw.DECLARATION": {
+    "flags": 32,
+    "pattern": "(?<![\\w(-])(--[\\w-]+|[A-Za-z][\\w-]*)\\s*:\\s*((?:(?!,\\s*[\\\"']?[A-Za-z][\\w-]*[\\\"']?\\s*:)[^;{}\\]])*)"
+  },
+  "ui_raw.DIGIT": {
+    "flags": 32,
+    "pattern": "\\d"
+  },
+  "ui_raw.HEX_VALUE": {
+    "flags": 32,
+    "pattern": "(?<!url\\()(?<!url\\(\\\")(?<!url\\(')(?<![\\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\\w-])"
+  },
+  "ui_raw.IDENTIFIER": {
+    "flags": 32,
+    "pattern": "[A-Za-z_$][\\w$]*"
+  },
+  "ui_raw.LENGTH": {
+    "flags": 32,
+    "pattern": "(?<![\\w.#-])(?:[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*)(?:px|rem|em|pt)\\b"
+  },
+  "ui_raw.LENGTH_PROPERTY": {
+    "flags": 32,
+    "pattern": "(?:padding|margin|inset|border(?:-[a-z]+)?-radius|gap|row-gap|column-gap|top|right|bottom|left|width|height|min-width|max-width|min-height|max-height|font-size|flex-basis)(?:-[a-z]+)*"
+  },
+  "ui_raw.NOT_A_COLOUR": {
+    "flags": 34,
+    "pattern": "(?:href|id|to|for|htmlfor|name|key|target|from|path|anchor|xlink:href|data-[\\w-]+|aria-[\\w-]+)\\s*[=:]\\s*$|\\(\\s*$"
+  },
+  "ui_raw.NOT_A_WORD": {
+    "flags": 34,
+    "pattern": "(?:url|var)\\([^)]*\\)"
+  },
+  "ui_raw.PALETTE_CLASS": {
+    "flags": 32,
+    "pattern": "(?<![\\w-])(?:[\\w-]+:)*(?:text|bg|border(?:-[xytrblse])?|ring|fill|stroke|outline|from|via|to|divide|placeholder|accent|caret|decoration)-((?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\\d{2,3}|white|black)(?:/\\d+)?(?![\\w-])"
+  },
+  "ui_raw.QUOTED_HEX": {
+    "flags": 32,
+    "pattern": "(?P<before>[\\w:.(-]*\\s*[=:(]?\\s*)(?P<quote>[\\\"'`])(?P<hex>#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\\w-]))(?P=quote)"
+  },
+  "ui_raw.QUOTED_TEXT": {
+    "flags": 32,
+    "pattern": "([\\\"'`])((?:(?!\\1).)*)(?:\\1|$)"
+  },
+  "ui_raw.SCRIPT_SUFFIXES": [
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".mts",
+    ".cts"
+  ],
+  "ui_raw.STYLE_ATTRIBUTE": {
+    "flags": 32,
+    "pattern": "style=\\{"
+  },
+  "ui_raw.STYLE_OPEN": {
+    "flags": 32,
+    "pattern": "style=\\{\\{|\\b\\w*[Ss]tyles?\\s*[=:]\\s*\\{|\\b(?:sx|css)\\s*[=:]\\s*\\{+|StyleSheet\\.create\\(\\s*\\{"
+  },
+  "ui_raw.STYLE_SUFFIXES": [
+    ".css",
+    ".scss",
+    ".less"
+  ],
+  "ui_raw.USED_STYLE_OBJECT": {
+    "flags": 32,
+    "pattern": "\\b(?:const|let|var)\\s+(?:VARIABLE)\\b[^=\\n]*=\\s*\\{"
+  },
+  "ui_rules.DART_COLOUR": {
+    "flags": 32,
+    "pattern": "\\bColor\\(\\s*0x|\\bColor\\.from(?:ARGB|RGBO)?\\(|\\bColors\\.(?!transparent\\b)[A-Za-z]"
+  },
+  "ui_rules.SWIFT_COLOUR": {
+    "flags": 32,
+    "pattern": "\\b(?:UI|NS)?Color\\((?:\\.(?:sRGB|sRGBLinear|displayP3)\\s*,\\s*)?red:|#colorLiteral\\("
+  },
+  "ui_rules.TAILWIND_COLOUR": {
+    "flags": 32,
+    "pattern": "-\\[(?:#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F\\w])|(?:rgba?|hsla?|oklch)\\((?!\\s*var\\())"
+  },
+  "ui_rules.THEME_WORDS": [
+    "color",
+    "colors",
+    "colour",
+    "colours",
+    "palette",
+    "palettes",
+    "theme",
+    "themes",
+    "token",
+    "tokens"
+  ],
+  "ui_rules.TRANSITION_CLASS": {
+    "flags": 32,
+    "pattern": "(?<![\\w-])transition-all(?![\\w-])"
+  },
+  "ui_rules.TRANSITION_STYLE": {
+    "flags": 32,
+    "pattern": "(?<!\\w)transition(?:-property|Property)?[\\\"']?\\s*:\\s*[\\\"'`]?(?:[^;\\\"'`,]*,\\s*)?all(?![\\w-])"
+  },
+  "ui_whole.BARE_UTILITY": {
+    "flags": 32,
+    "pattern": "flex|grid|block|inline|hidden|relative|absolute|fixed|sticky|static|grow|shrink|truncate|border|rounded|shadow|ring|outline|transition|italic|underline|overline|uppercase|lowercase|capitalize|contents|table|container|visible|invisible|isolate|antialiased|grayscale|invert|blur"
+  },
+  "ui_whole.CLASS_WORD": {
+    "flags": 32,
+    "pattern": "[a-z_][a-z0-9_-]*"
+  },
+  "ui_whole.DART_RAW": {
+    "flags": 32,
+    "pattern": "\\bColor\\(\\s*0x|\\bColor\\.from(?:ARGB|RGBO)?\\(|\\bColors\\.(?!transparent\\b)[A-Za-z]|\\bColor(?:\\.new)?\\(\\s*0[xX]"
+  },
+  "ui_whole.SCALE": {
+    "flags": 32,
+    "pattern": "[\\d[]|-(?:xs|sm|base|md|lg|\\d?xl|full|screen|auto|none|px|min|max|fit)$"
+  },
+  "ui_whole.SIZED": {
+    "flags": 32,
+    "pattern": "-?(?:p[xytrblse]?|m[xytrblse]?|gap|space|w|h|size|min|max|text|bg|rounded|border|shadow|font|leading|tracking|opacity|inset|translate|scale|rotate|basis|grid|ring|outline|duration|aspect)-"
+  },
+  "ui_whole.SWIFT_RAW": {
+    "flags": 32,
+    "pattern": "\\b(?:UI|NS)?Color\\((?:\\.(?:sRGB|sRGBLinear|displayP3)\\s*,\\s*)?red:|#colorLiteral\\(|\\b(?:UI|NS)?Color\\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\\b|\\.(?:foregroundColor|foregroundStyle|background|tint|fill|stroke|accentColor|border|shadow)\\(\\s*\\.(?:red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white)\\b"
+  },
+  "ui_whole.SYSTEM_COLOURS": "red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white"
+}

@@ -1,6 +1,10 @@
 id: hot-path-bool-array
 language: Dart
 rule:
+  not:
+    has:
+      field: arguments
+      has: {kind: named_argument, regex: '^growable\s*:\s*true$'}
   any:
     - kind: constructor_invocation
       regex: '^List\s*<\s*bool\s*>\s*\.\s*filled\s*\('
@@ -14,6 +18,8 @@ rule:
               follows: {regex: '^,$'}
 ---
 bad:
+  - source: "void f() { List.filled(n, false, growable: false); }"
+    lines: [1]
   - source: |-
       Future<void> f() async {
         List<bool>.filled(n, value);
@@ -31,6 +37,8 @@ good:
       Uint8List(n);
     }
 near:
+  - "void f() { List.filled(n, false, growable: true); }"
+  - "void f() { List<bool>.filled(n, true, growable: true); }"
   - |-
     Future<void> f() async {
       List.filled(n, value);

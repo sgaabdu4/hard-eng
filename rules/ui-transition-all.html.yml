@@ -2,12 +2,9 @@ id: ui-transition-all
 language: html
 scope: web
 oncePerLine: true
+tokens: transition
 rule:
-  all:
-    - any: [{kind: attribute_value}, {kind: raw_text}]
-    - any:
-        - regex: '(?:^|[^\w-])transition-all(?:[^\w-]|$)'
-        - regex: '\btransition(?:-property|Property)?\s*:\s*(?:[^;,]*,\s*)?all(?:[^\w-]|$)'
+  any: [{kind: attribute_value}, {kind: raw_text}]
 ---
 bad:
   - source: |-

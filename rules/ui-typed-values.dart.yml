@@ -7,7 +7,7 @@ imports:
 rule:
   any:
     - any: [{kind: call_expression}, {kind: const_object_expression}, {kind: new_expression}, {kind: constructor_invocation}]
-      regex: '^(?:(?:const|new)\s+)?Color(?:(?:\.new)?\(\s*0[xX]|\.from(?:ARGB|RGBO)?\()'
+      regex: '^(?:(?:const|new)\s+)?(?:[a-zA-Z_$][\w$]*\.)?Color(?:(?:\.new)?\(\s*0[xX]|\.from(?:ARGB|RGBO)?\()'
     - kind: member_expression
       any:
         - has:
@@ -19,6 +19,11 @@ rule:
       not: {regex: '\.transparent$'}
 ---
 bad:
+  - source: |-
+      import 'other.dart' as material;
+      final a = material.Colors.red;
+    path: ui/swatch.dart
+    lines: [2]
   - source: |-
       final faded = Colors.transparent.withOpacity(0.5);
     path: ui/screens/view.dart
@@ -85,7 +90,7 @@ good:
     path: embedded/ui/ui-typed-values-good-0.dart
 near:
   - source: |-
-      import 'other.dart' as material;
+      import 'dart:core' as material;
       final a = material.Colors.red;
     path: ui/swatch.dart
   - source: |-

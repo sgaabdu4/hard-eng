@@ -1,5 +1,6 @@
 id: hot-path-whole-rows
 language: rust
+unreadContext: '#\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))'
 rule:
   any: [{kind: string_literal}, {kind: raw_string_literal}]
   regex: '(?i)\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'

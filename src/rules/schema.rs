@@ -63,8 +63,14 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             "constants",
             "when",
             "imports",
+            "requiresImport",
+            "requiresText",
+            "fileRule",
             "syntax",
             "oncePerLine",
+            "tokens",
+            "through",
+            "unreadContext",
         ],
     )?;
     let id = config["id"].as_str().ok_or("missing rule id")?;
@@ -94,6 +100,10 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
         return Err(format!("expected filename {expected}"));
     }
     matcher(&config["rule"], None)?;
+    if let Some(guard) = config.get("fileRule") {
+        keys(guard, &["capture", "rule"])?;
+        matcher(&guard["rule"], None)?;
+    }
     if let Some(constraints) = config.get("constraints") {
         for rule in constraints
             .as_object()
@@ -109,6 +119,12 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             .ok_or("expected a constants mapping")?
             .values()
         {
+            if matches!(
+                condition.as_str(),
+                Some("dartPattern" | "pythonPattern" | "moveEvent" | "loopIndependent")
+            ) {
+                continue;
+            }
             keys(condition, &["below", "unlessText"])?;
             if let Some(text) = condition.get("unlessText") {
                 keys(text, &["characters", "words"])?;

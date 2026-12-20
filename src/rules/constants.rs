@@ -1,4 +1,7 @@
-use super::View;
+use super::{
+    View,
+    flow::{Bindings, Paths},
+};
 use serde::Deserialize;
 
 type Node<'a> = ast_grep_core::Node<'a, View>;
@@ -6,6 +9,10 @@ type Node<'a> = ast_grep_core::Node<'a, View>;
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Condition {
+    DartPattern,
+    PythonPattern,
+    MoveEvent,
+    LoopIndependent,
     Below(f64),
     UnlessText { characters: usize, words: usize },
 }
@@ -16,22 +23,114 @@ enum Literal {
 }
 
 impl Condition {
-    pub(super) fn accepts(&self, node: &Node) -> bool {
-        let value = if node.kind() == "identifier" {
-            initializer(node)
-                .filter(|v| !v.get_inner_node().asserted())
-                .and_then(|v| literal(&v))
-        } else {
+    pub(super) fn accepts<'a>(
+        &self,
+        node: &Node<'a>,
+        names: &std::cell::LazyCell<Bindings<'a>, impl FnOnce() -> Bindings<'a>>,
+    ) -> bool {
+        if matches!(self, Self::LoopIndependent) {
+            return super::flow::independent(node);
+        }
+        self.check(node, names, 0)
+    }
+
+    fn check<'a>(&self, node: &Node<'a>, names: &Bindings<'a>, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        if matches!(self, Self::DartPattern) {
+            return dart_pattern(node, names, depth);
+        }
+        if matches!(self, Self::PythonPattern) {
+            return python_pattern(node, names, depth, false);
+        }
+        if node.kind() == "identifier" {
+            let paths = if matches!(self, Self::MoveEvent) {
+                Paths::Any
+            } else {
+                Paths::Every
+            };
+            return names
+                .literal(node, paths, |v| self.check(v, names, depth + 1))
+                .is_some();
+        }
+        let value = if depth == 0 {
             fold(node, 0)
+        } else if !matches!(self, Self::MoveEvent) && node.get_inner_node().asserted() {
+            None
+        } else {
+            literal(node)
         };
         match (self, value) {
+            (Self::MoveEvent, Some(Literal::Text(name))) => matches!(
+                name.to_ascii_lowercase().as_str(),
+                "mousemove" | "pointermove" | "touchmove"
+            ),
             (Self::Below(limit), Some(Literal::Number(n))) => n < *limit,
-            (Self::Below(_), _) => false,
+            (
+                Self::Below(_)
+                | Self::MoveEvent
+                | Self::DartPattern
+                | Self::PythonPattern
+                | Self::LoopIndependent,
+                _,
+            ) => false,
             (Self::UnlessText { characters, words }, Some(Literal::Text(s))) => {
                 s.chars().count() < *characters || s.split_whitespace().count() < *words
             }
             (Self::UnlessText { .. }, _) => true,
         }
+    }
+}
+
+fn python_pattern<'a>(
+    node: &Node<'a>,
+    names: &Bindings<'a>,
+    depth: usize,
+    interpolated: bool,
+) -> bool {
+    if depth > 12 {
+        return false;
+    }
+    let known = |n: Node<'a>| python_pattern(&n, names, depth + 1, interpolated);
+    let mut parts = node.children().filter(|n| n.is_named() && !n.is_extra());
+    match node.kind().as_ref() {
+        "integer" => interpolated,
+        "string" => parts.filter(|n| n.kind() == "interpolation").all(|n| {
+            n.field("expression")
+                .is_some_and(|part| python_pattern(&part, names, depth + 1, true))
+        }),
+        "concatenated_string" => parts.all(known),
+        "binary_operator" => {
+            node.field("operator").is_some_and(|n| n.text() == "+") && parts.all(known)
+        }
+        "conditional_expression" => {
+            parts.next().is_some_and(known) && parts.nth(1).is_some_and(known)
+        }
+        "identifier" => names
+            .literal(node, Paths::Every, |n| known(n.clone()))
+            .is_some(),
+        _ => false,
+    }
+}
+
+fn dart_pattern<'a>(node: &Node<'a>, names: &Bindings<'a>, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let known = |v: Node<'a>| dart_pattern(&v, names, depth + 1);
+    match node.kind().as_ref() {
+        "string_literal" => node
+            .dfs()
+            .filter(|c| c.kind() == "template_substitution")
+            .all(|s| s.children().find(|c| c.is_named()).is_some_and(known)),
+        "conditional_expression" => ["consequence", "alternative"]
+            .iter()
+            .all(|k| node.field(k).is_some_and(known)),
+        "identifier" | "identifier_dollar_escaped" => names
+            .literal(node, Paths::Every, |n| known(n.clone()))
+            .is_some(),
+        _ => false,
     }
 }
 
@@ -111,104 +210,4 @@ fn fold(n: &Node, depth: usize) -> Option<Literal> {
         }
         _ => literal(n),
     }
-}
-
-fn binds(pattern: &Node, name: &str) -> bool {
-    pattern.dfs().any(|n| {
-        matches!(
-            n.kind().as_ref(),
-            "identifier" | "shorthand_property_identifier_pattern"
-        ) && n.text() == name
-    })
-}
-
-fn initializer<'a>(node: &Node<'a>) -> Option<Node<'a>> {
-    let name = node.text();
-    let mut preceding = None;
-    for scope in node.ancestors() {
-        match scope.kind().as_ref() {
-            "program" | "statement_block" | "for_statement" | "switch_case" | "switch_default" => {}
-            "for_in_statement"
-            | "catch_clause"
-            | "arrow_function"
-            | "function_expression"
-            | "function_declaration"
-            | "method_definition"
-            | "generator_function"
-            | "generator_function_declaration" => {
-                if ["left", "parameter", "parameters", "name"]
-                    .iter()
-                    .any(|field| scope.field(field).is_some_and(|p| binds(&p, &name)))
-                {
-                    return None;
-                }
-                continue;
-            }
-            _ => continue,
-        }
-        for statement in scope.children() {
-            if statement.range().end <= node.range().start
-                && matches!(
-                    statement.kind().as_ref(),
-                    "try_statement" | "if_statement" | "switch_statement"
-                )
-                && let Some(binding) = statement.dfs().find(|b| {
-                    b.kind() == "variable_declarator"
-                        && b.field("name").is_some_and(|id| id.text() == name)
-                        && !b
-                            .ancestors()
-                            .take_while(|p| p.range() != statement.range())
-                            .any(|p| {
-                                matches!(
-                                    p.kind().as_ref(),
-                                    "function_declaration"
-                                        | "function_expression"
-                                        | "arrow_function"
-                                        | "method_definition"
-                                )
-                            })
-                })
-            {
-                preceding = binding.field("value");
-            }
-            let declaration = statement.field("declaration").unwrap_or(statement);
-            if !matches!(
-                declaration.kind().as_ref(),
-                "lexical_declaration" | "variable_declaration"
-            ) {
-                if declaration.field("name").is_some_and(|n| n.text() == name) {
-                    return None;
-                }
-                continue;
-            }
-            for binding in declaration
-                .children()
-                .filter(|c| c.kind() == "variable_declarator")
-            {
-                let pattern = binding.field("name")?;
-                if binds(&pattern, &name) {
-                    let keyword = declaration.child(0)?;
-                    let unchanged = keyword.kind() == "const"
-                        || (keyword.kind() == "let"
-                            && binding.range().end < node.range().start
-                            && !scope.dfs().any(|n| {
-                                matches!(
-                                    n.kind().as_ref(),
-                                    "assignment_expression"
-                                        | "augmented_assignment_expression"
-                                        | "update_expression"
-                                ) && n
-                                    .field("left")
-                                    .or_else(|| n.field("argument"))
-                                    .is_some_and(|p| binds(&p, &name))
-                            }));
-                    if pattern.kind() == "identifier" && unchanged {
-                        return binding.field("value");
-                    }
-                    return None;
-                }
-            }
-        }
-    }
-    preceding
 }

@@ -1,6 +1,7 @@
 id: fixed-waits-tests
 language: Dart
 scope: test-or-e2e
+unreadContext: '\b(?:for|while)\s*\('
 rule:
   any: [{kind: call_expression}, {kind: constructor_invocation}]
   pattern: $WAIT

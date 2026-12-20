@@ -1,15 +1,8 @@
 id: pbt-guards
 language: bash
 scope: owned
-rule:
-  any:
-    - kind: variable_assignment
-      regex: '^(?:HYPOTHESIS_MAX_EXAMPLES|PROPTEST_CASES)=["'']?0*[0-4]["'']?$'
-    - kind: command
-      any:
-        - regex: '--no-(?:unwinding-assertions|assertion-reach-checks|overflow-checks|memory-safety-checks)\b'
-        - regex: '--(?:per[_-](?:condition|path)[_-]timeout(?:\s*=\s*|\s+)0+(?:\.0+)?|max[_-]iterations(?:\s*=\s*|\s+)0*[01])(?:[^\d.]|$)'
-        - regex: '(?i)\bquint\s+(?:(?:run|verify|test|compile|typecheck)\b[^;|&\n]*)?--max-(?:samples|steps)(?:\s*=\s*|\s+)0*[01](?:[^\d.]|$)'
+tokens: config
+rule: {kind: program}
 ---
 bad:
   - source: |-

@@ -1,5 +1,6 @@
 id: hot-path-sequential-awaits
 language: Dart
+through: SECOND
 rule:
   kind: local_variable_declaration
   has:
@@ -8,12 +9,12 @@ rule:
     has: {kind: identifier, pattern: $FIRST}
   precedes:
     kind: local_variable_declaration
+    pattern: $SECOND
     regex: '=\s*await\b'
     not:
       has: {kind: identifier, pattern: $FIRST, stopBy: end}
   not:
     any:
-      - follows: {kind: local_variable_declaration, regex: '=\s*await\b'}
       - all:
           - has:
               kind: call_expression
