@@ -58,6 +58,158 @@ impl Repo {
     }
 }
 
+fn assert_fresh_failure(repo: &Repo) -> Fine {
+    let second = repo.run("verify")?;
+    let saved = repo.records(&["js-test", "changed-lines-covered"])?;
+    if repo.store().exists() {
+        fs::remove_dir_all(repo.store())?;
+    }
+    fs::remove_dir_all(&repo.records)?;
+    let clean = repo.run("verify")?;
+    assert_eq!(clean.status.code(), Some(1), "{}", say(&clean));
+    assert!(!findings(&say(&clean)).is_empty(), "{}", say(&clean));
+    assert_eq!(
+        second.status.code(),
+        clean.status.code(),
+        "{}",
+        say(&second)
+    );
+    assert_eq!(findings(&say(&second)), findings(&say(&clean)));
+    assert_eq!(saved.len(), 2);
+    for record in saved.values() {
+        assert!(matches!(record.evidence, Evidence::ToolReport { .. }));
+    }
+    Ok(())
+}
+
+fn value_test(repo: &Repo, import: &str) -> Fine {
+    write(
+        &repo.root,
+        READER,
+        &format!(
+            "import {{ expect, test }} from 'bun:test';\nimport {{ value }} from '{import}';\ntest('value', () => expect(value).toBe(1));\n"
+        ),
+    )?;
+    change(repo)
+}
+
+fn external_dependency(name: &str, spec: &str) -> Fine {
+    use std::os::unix::fs::MetadataExt;
+
+    let repo = ws::repo(name, false)?;
+    let home = repo.root.with_file_name("home");
+    let ext = repo.root.with_file_name("ext");
+    write(
+        &ext,
+        "package.json",
+        r#"{"name":"ext","version":"1.0.0","type":"module","main":"index.ts"}"#,
+    )?;
+    write(&ext, "index.ts", "export const value = 1;\n")?;
+    let links = home.join(".bun/install/global/node_modules");
+    fs::create_dir_all(&links)?;
+    std::os::unix::fs::symlink(&ext, links.join("ext"))?;
+    repo.edit("package.json", |s| {
+        s.replace(r#""@types/bun": "1.4.5""#, &format!(r#""ext": "{spec}""#))
+    })?;
+    fs::remove_file(repo.root.join("bun.lock"))?;
+    let path = hard_eng(&repo.root, &["tools", "path", "bun"])?;
+    let install = Command::new(text(&path.stdout).trim())
+        .args(["install", "--ignore-scripts"])
+        .env("HOME", home)
+        .current_dir(&repo.root)
+        .output()?;
+    assert!(install.status.success(), "{}", say(&install));
+    let installed = repo.root.join("node_modules/ext/index.ts");
+    let source = ext.join("index.ts");
+    assert_eq!(
+        fs::metadata(&installed)?.ino(),
+        fs::metadata(&source)?.ino()
+    );
+    value_test(&repo, "ext")?;
+    let first = passed(&repo)?;
+    if spec == "link:ext" {
+        write(&ext, "next", "export const value = 2;\n")?;
+        fs::rename(ext.join("next"), source)?;
+    } else {
+        write(&ext, "index.ts", "export const value = 2;\n")?;
+    }
+    assert_eq!(fs::read_to_string(installed)?, "export const value = 2;\n");
+    assert_fresh_failure(&repo)?;
+    assert!(first.contains("ext") && !first.contains(spec), "{first}");
+    Ok(())
+}
+
+#[test]
+fn a_root_link_dependency_cannot_reuse_a_pass() -> Fine {
+    external_dependency("store-link-dep", "link:ext")
+}
+
+#[test]
+fn a_root_file_dependency_cannot_reuse_a_pass() -> Fine {
+    external_dependency("store-file-dep", "file:../ext")
+}
+
+#[test]
+fn only_local_workspaces_and_integrity_pinned_registry_dependencies_allow_storage() -> Fine {
+    let repo = ready("store-dependency-kinds")?;
+    change(&repo)?;
+    let lock = fs::read_to_string(repo.root.join("bun.lock"))?;
+    for dir in ["", "packages/shared"] {
+        let manifest = repo.root.join(dir).join("package.json");
+        let original = fs::read_to_string(&manifest)?;
+        for (name, spec, allowed) in [
+            ("@types/bun", "1.4.5", true),
+            ("@fixture/app-two", "workspace:*", true),
+            ("ext", "link:ext", false),
+            ("ext", "file:./local", false),
+            ("ext", "file:../ext", false),
+            ("ext", "../ext", false),
+            ("ext", "git+https://example.invalid/pkg", false),
+            ("ext", "https://example.invalid/pkg.tgz", false),
+            ("@fixture/app-two", "workspace:../../../ext", false),
+            ("ext", "unknown:private", false),
+        ] {
+            let mut package: serde_json::Value = serde_json::from_str(&original)?;
+            package["devDependencies"][name] = spec.into();
+            fs::write(&manifest, package.to_string())?;
+            let mut locked = hard_eng::jsonc::parse(&lock).ok_or("lock")?;
+            locked["workspaces"][dir]["devDependencies"][name] = spec.into();
+            fs::write(repo.root.join("bun.lock"), locked.to_string())?;
+            let first = passed(&repo)?;
+            let second = passed(&repo)?;
+            assert_eq!(
+                note(&second).starts_with("hit"),
+                allowed,
+                "{dir} {spec}: {first} {second}"
+            );
+            if !allowed {
+                let why = fs::read_to_string(records_dir(&repo)?.join("result-store.txt"))?;
+                assert!(why.contains(name) && !why.contains(spec), "{why}");
+                assert_eq!(why.lines().count(), 1);
+            }
+            fs::remove_dir_all(&repo.records)?;
+        }
+        fs::write(manifest, original)?;
+    }
+    let mut unpinned = hard_eng::jsonc::parse(&lock).ok_or("lock")?;
+    unpinned["packages"]["@types/bun"][3] = "".into();
+    fs::write(repo.root.join("bun.lock"), unpinned.to_string())?;
+    for command in ["verify", "check"] {
+        for _ in 0..2 {
+            let out = repo.run(command)?;
+            assert!(say(&out).contains("@types/bun"), "{}", say(&out));
+            for record in repo
+                .records(&["js-test", "js-format", "js-lint", "js-types"])?
+                .values()
+            {
+                assert!(matches!(record.evidence, Evidence::ToolReport { .. }));
+            }
+            fs::remove_dir_all(&repo.records)?;
+        }
+    }
+    Ok(())
+}
+
 fn entries(repo: &Repo) -> Vec<String> {
     let Ok(listing) = fs::read_dir(repo.store()) else {
         return Vec::new();

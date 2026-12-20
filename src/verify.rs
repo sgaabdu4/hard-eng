@@ -227,6 +227,11 @@ pub fn run_as(
         base: &loaded.base,
         changes: &loaded.changes,
     };
+    if matches!(reuse.named, Some(Err(_)))
+        && let Some(reason) = &note
+    {
+        fs::write(dir.join("result-store.txt"), reason).map_err(io)?;
+    }
     let finished = [tested, covered];
     for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
         if hit {

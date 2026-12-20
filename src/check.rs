@@ -258,6 +258,13 @@ pub fn run_as(
             crate::git::shown(&context.dir)
         ));
     }
+    if store.is_some()
+        && let Err(key::Unnamed(why)) = key::dependencies(&context.root, &context.head_packages)
+    {
+        let note = format!("result store: not used ({why})");
+        fs::write(context.dir.join("result-store.txt"), &note).map_err(io)?;
+        lines.push(note);
+    }
     Ok(Summary { passed, lines })
 }
 

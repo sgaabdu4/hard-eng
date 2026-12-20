@@ -332,20 +332,13 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
     let mut by_name: BTreeMap<String, String> = BTreeMap::new();
     for dir in dirs {
         let manifest_path = join(&dir, "package.json");
-        let mut name = dir.clone();
-        let mut deps = Vec::new();
-        match read_json(root, &manifest_path) {
-            None => state.problems.push(unreadable(side, &manifest_path)),
-            Some(manifest) => {
-                match manifest.get("name").and_then(Value::as_str) {
-                    Some(found) => name = found.to_owned(),
-                    None => state.problems.push(unreadable(side, &manifest_path)),
-                }
-                if !collect_deps(&manifest, &mut deps) {
-                    state.problems.push(unreadable(side, &manifest_path));
-                }
+        let (name, deps) = match manifest_dependencies(root, &dir) {
+            Some((Some(name), deps)) => (name, deps),
+            _ => {
+                state.problems.push(unreadable(side, &manifest_path));
+                (dir.clone(), Vec::new())
             }
-        }
+        };
         if by_name.insert(name.clone(), dir.clone()).is_some() {
             state.problems.push(Cause::DuplicateName {
                 side,
@@ -385,9 +378,23 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
     state
 }
 
-struct Dependency {
-    name: String,
-    spec: String,
+pub(crate) struct Dependency {
+    pub section: &'static str,
+    pub name: String,
+    pub spec: String,
+}
+
+pub(crate) fn manifest_dependencies(
+    root: &Path,
+    dir: &str,
+) -> Option<(Option<String>, Vec<Dependency>)> {
+    let manifest = read_json(root, &join(dir, "package.json"))?;
+    let mut deps = Vec::new();
+    let name = manifest
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    collect_deps(&manifest, &mut deps).then_some((name, deps))
 }
 
 fn path_in_spec(spec: &str) -> Option<&str> {
@@ -440,6 +447,7 @@ fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
                 for (name, version) in object {
                     match version.as_str() {
                         Some(text) => out.push(Dependency {
+                            section,
                             name: name.clone(),
                             spec: text.to_owned(),
                         }),

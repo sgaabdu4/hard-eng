@@ -80,6 +80,93 @@ fn text_of(path: &Path) -> Result<&str, Unnamed> {
     git::path_text(path).map_err(|error| unnamed(error.0))
 }
 
+fn version(text: &str) -> bool {
+    text.split('.').count() == 3
+        && text
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn registry_pin(lock: &Value, dir: &str, dep: &graph::Dependency) -> bool {
+    let spec = &dep.spec;
+    if !(spec == "*" || version(spec.strip_prefix(['^', '~']).unwrap_or(spec)))
+        || lock["workspaces"][dir][dep.section][&dep.name].as_str() != Some(spec)
+    {
+        return false;
+    }
+    let packages = &lock["packages"];
+    let parent = lock["workspaces"][dir]["name"].as_str();
+    let entry = parent
+        .filter(|_| !dir.is_empty())
+        .and_then(|name| packages.get(format!("{name}/{}", dep.name)))
+        .unwrap_or(&packages[&dep.name]);
+    let Some(pin) = entry.as_array() else {
+        return false;
+    };
+    let [
+        Value::String(package),
+        Value::String(registry),
+        Value::Object(_),
+        Value::String(hash),
+    ] = pin.as_slice()
+    else {
+        return false;
+    };
+    registry.is_empty()
+        && package
+            .strip_prefix(&dep.name)
+            .and_then(|s| s.strip_prefix('@'))
+            .is_some_and(|pinned| version(pinned) && (!version(spec) || spec == pinned))
+        && hash
+            .strip_prefix("sha512-")
+            .and_then(|s| s.strip_suffix("=="))
+            .is_some_and(|digest| {
+                digest.len() == 86
+                    && digest
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+            })
+}
+
+pub(crate) fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<(), Unnamed> {
+    let lock = git::read_project_file(root, "bun.lock")
+        .and_then(|bytes| jsonc::parse(std::str::from_utf8(&bytes).ok()?))
+        .unwrap_or(Value::Null);
+    let mut local = BTreeSet::new();
+    let mut manifests = Vec::new();
+    for dir in std::iter::once("").chain(packages.iter().map(String::as_str)) {
+        let (name, deps) = graph::manifest_dependencies(root, dir).ok_or_else(|| {
+            unnamed(format!(
+                "cannot read dependencies in {}",
+                join(dir, "package.json")
+            ))
+        })?;
+        if !dir.is_empty()
+            && let Some(name) = name
+        {
+            local.insert(name);
+        }
+        manifests.push((dir, deps));
+    }
+    for (dir, deps) in manifests {
+        for dep in deps {
+            let workspace = local.contains(&dep.name)
+                && dep.spec.strip_prefix("workspace:").is_some_and(|range| {
+                    matches!(range, "*" | "^" | "~")
+                        || version(range.strip_prefix(['^', '~']).unwrap_or(range))
+                });
+            if !workspace && !registry_pin(&lock, dir, &dep) {
+                return Err(unnamed(format!(
+                    "dependency {:?} in {} has no proven registry pin or local workspace",
+                    dep.name,
+                    join(dir, "package.json")
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub struct Snapshot {
     text: Text,
     packages: BTreeSet<String>,
@@ -103,10 +190,11 @@ pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
     };
     header(inputs, &mut text);
     above_root(inputs.root)?;
+    let packages = graph::packages(inputs.root);
+    dependencies(inputs.root, &packages)?;
     let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
         unnamed("the package graph cannot name the packages that the tests depend on")
     })?;
-    let packages = graph::packages(inputs.root);
     if inputs
         .left_out
         .iter()
@@ -196,6 +284,7 @@ pub fn check(
     text.line(&["base", inputs.base]);
     let root = inputs.root;
     above_root(root)?;
+    dependencies(root, inputs.packages)?;
     let mut dirs = BTreeSet::from([String::new()]);
     for path in inputs.files {
         text.line(&["path", path]);
