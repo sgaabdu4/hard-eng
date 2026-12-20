@@ -41,21 +41,27 @@ WIDE = (
     "Secret history scan covers every remote branch, every tag and HEAD, as no base "
     "resolved; `check --base <remote default branch>` scans only this branch's commits.\n"
 )
+EVERY_REF = "Secret history scan covers every commit of every ref.\n"
+HISTORY = ["gitleaks", "git", ".", "--redact=100", "--no-banner", "--log-opts=--all"]
 KEY = "AKIA" + "IOSFODNN7EXAMPLQ\n"
 
 
-def history_project(root: Path, files: dict[str, str]) -> Path:
-    """A repository on `main` whose gates hold the shared secret gates, with `files` in one commit."""
+def history_project(
+    root: Path, files: dict[str, str], packages: list[dict[str, object]] | None = None
+) -> Path:
+    """A repository on `main` whose gates hold the shared secret gates and `packages`, with `files` in one commit."""
     from conftest import secrets_gates
 
     project = root / "project"
     init(project)
     (project / ".gitignore").write_text("coverage/\n")
     (project / "hard-eng.gates.json").write_text(
-        json.dumps({"packages": [], "shared": secrets_gates()})
+        json.dumps({"packages": packages or [], "shared": secrets_gates()})
     )
     for name, text in files.items():
         (project / name).write_text(text)
+    for package in packages or []:
+        (project / str(package["path"]) / "coverage").mkdir(parents=True)
     commit(project, "base history")
     git(project, "branch", "-M", "main")
     (project / "coverage").mkdir()
@@ -131,6 +137,43 @@ def test_a_first_push_to_an_empty_remote_scans_the_whole_history(
     assert base is None
     capsys.readouterr()
     assert run_history(project, base, capsys) == (["old.txt"], "", WIDE)
+
+
+def test_a_package_history_scan_names_every_ref_beside_the_shared_scan_range(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1455: every history scan that runs prints one range line; a package scan keeps every commit of every ref, beside the shared scan of the commits its base lacks, on the commit-only push path."""
+    from gitleaks_entries import ensure_gitleaks
+
+    ensure_gitleaks(900)
+    report = "coverage/package-history.sarif"
+    package = {
+        "name": "package-history",
+        "role": "secrets-history",
+        "command": [*HISTORY, "--report-format", "sarif", "--report-path", report],
+        "report": {"type": "gitleaks", "path": report},
+    }
+    project = history_project(
+        tmp_path, {}, [{"path": "packages/sub", "checks": [package]}]
+    )
+    base = git(project, "rev-parse", "HEAD")
+    capsys.readouterr()
+    groups = gitleaks_scan.secret_history_groups(project, base)
+    commands = {}
+    with (tmp_path / "history.log").open("w+") as log:
+        for group in groups:
+            [gate] = group["checks"]
+            done = gitleaks_scan.run_gate_command(
+                "secrets-history",
+                gate["command"],
+                project / group["path"],
+                300,
+                log,
+                log,
+            )
+            commands[group["path"]] = done.args
+    assert capsys.readouterr().out == EVERY_REF + f"{SINCE}{base[:7]}.\n"
+    assert "--log-opts=--all" in commands["packages/sub"]
 
 
 def test_a_quick_check_with_a_base_prints_no_history_range(
