@@ -62,6 +62,39 @@ fn next_hash_removes_dead_copies_only() -> Result<(), Box<dyn Error>> {
     interrupt_hash("KILL")
 }
 
+#[test]
+fn a_locked_index_from_another_pid_namespace_survives_cleanup() -> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch("foreign-index")?;
+    let root = dir.join("repo");
+    fs::create_dir(&root)?;
+    assert!(
+        hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(["init", "-q"])
+            .status()?
+            .success()
+    );
+    let index = dir.join("hard-eng-index-999999999-123");
+    let pending = index.with_added_extension("lock");
+    let guard = index.with_added_extension("guard");
+    let owner = fs::File::create_new(&guard)?;
+    owner.try_lock()?;
+    fs::write(&index, "index")?;
+    fs::write(&pending, "pending")?;
+    let mut run = std::process::Command::new(std::env::current_exe()?);
+    run.args(["--exact", "interrupted_hash_removes_its_copy"])
+        .env("HASH_TEST_ROOT", &root)
+        .env("TMPDIR", &dir);
+    assert!(run.output()?.status.success());
+    assert!(
+        index.exists() && pending.exists() && guard.exists(),
+        "removed a locked copy"
+    );
+    drop(owner);
+    assert!(run.output()?.status.success());
+    assert!(!index.exists() && !pending.exists() && !guard.exists());
+    Ok(())
+}
+
 fn interrupt_hash(signal: &str) -> Result<(), Box<dyn Error>> {
     let dir = scratch::scratch(&format!("hash-{signal}"))?;
     let root = dir.join("repo");
