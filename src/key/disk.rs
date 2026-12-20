@@ -334,6 +334,66 @@ fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Resu
 mod tests {
     use super::{Entry, Index, Stat, fs};
 
+    fn check_aged_tree_edit(
+        edit: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::store::Lookup;
+        use std::os::unix::fs::symlink;
+
+        let folder = crate::work::TempFolder::create("aged-tree")?;
+        let root = folder.path().join("node_modules");
+        fs::create_dir(&root)?;
+        for name in ["one", "two", "extra"] {
+            let path = root.join(name);
+            fs::write(&path, name)?;
+            fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH)?;
+        }
+        symlink("one", root.join("current"))?;
+        let store = super::Store::new(folder.path().join("store"));
+        let digest = |cache| super::Disk::directory(&root, cache, |_| Ok(())).map_err(|e| e.0);
+        let first = digest(Some(&store))?;
+        store.save_report(&first, b"pass")?;
+        let path = store.stats(&root);
+        let mut index = Index::load(&path).ok_or("missing index")?;
+        // Setting mtime updates ctime, so move the index clock past both.
+        index.written += 2;
+        index.save(&path);
+        assert_eq!(
+            store.lookup(&digest(Some(&store))?),
+            Lookup::Report(b"pass".to_vec())
+        );
+        assert_eq!(
+            Index::load(&path).ok_or("missing index")?.written,
+            index.written
+        );
+
+        edit(&root)?;
+        let next = digest(Some(&store))?;
+        assert_ne!(next, first);
+        assert_eq!(next, digest(None)?);
+        assert_eq!(store.lookup(&next), Lookup::Miss);
+        Ok(())
+    }
+
+    #[test]
+    fn aged_tree_misses_after_file_removal() -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit(|root| fs::remove_file(root.join("extra")))
+    }
+
+    #[test]
+    fn aged_tree_misses_after_adding_an_empty_folder() -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit(|root| fs::create_dir(root.join("empty")))
+    }
+
+    #[test]
+    fn aged_tree_misses_after_retargeting_a_link() -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit(|root| {
+            let link = root.join("current");
+            fs::remove_file(&link)?;
+            std::os::unix::fs::symlink("two", link)
+        })
+    }
+
     #[test]
     fn the_cached_tree_digest_follows_the_project_prefix_and_every_entry()
     -> Result<(), Box<dyn std::error::Error>> {
