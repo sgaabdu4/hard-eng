@@ -159,6 +159,9 @@ class Defaults:
 
 
 Scope = tuple[Path, list[Group], Group, Gate]
+Judged = tuple[Path, Gate, list[str], str]
+LIMIT_ROLES = {"lint", "complexity"}
+LIMIT_LINES = ("limit lines",)
 
 
 ANNOTATION_SET = "ANN,TID251,RUF017,ASYNC210"
@@ -194,6 +197,7 @@ def ruff_tasks(
     scope: Scope,
     defaults: Defaults,
     timeout: float,
+    record: list[Judged] | None = None,
 ) -> list[Task]:
     root, every, group, gate = scope
     directory = root / group["path"]
@@ -213,6 +217,7 @@ def ruff_tasks(
             (tuple(prefix), arguments[1:], directory, gate, timeout),
             (children, roots),
             defaults.ruff(tuple(prefix), gate.get("role")),
+            record if gate.get("role") in LIMIT_ROLES else None,
         )
     ]
     if launcher[:2] == ["uv", "run"]:
@@ -277,18 +282,19 @@ def ruff_gate_hits(
     run: tuple[tuple[str, ...], list[str], Path, Gate, float],
     scope: tuple[frozenset[str], frozenset[Path]],
     baseline: Future[str],
+    record: list[Judged] | None = None,
 ) -> list[str]:
     children, roots = scope
     prefix, arguments, directory, gate, timeout = run
     checked = shown(list(prefix), arguments, directory, timeout)
     options = option_words(arguments)
-    judged: list[Judged] = keep("references", RUFF_SETTINGS, list)
     hits: list[str] = []
     for sample in governing_samples(directory, checked) or [None]:
         settings = printed(
             list(prefix), [*options, *([sample] if sample else [])], directory, timeout
         )
-        judged.append((gate, arguments, directory, settings))
+        if record is not None:
+            record.append((directory, gate, arguments, settings))
         hits += [
             hit
             for hit in ruff_hits(
@@ -454,10 +460,12 @@ def validate_resolved(
     every: list[Group] | None = None,
     only: Gate | None = None,
     defer_gate_judges: bool = False,
+    asked: tuple[object, ...] = (),
 ) -> None:
     """Run in the full check after the tools are installed; the Stop hook never runs it. `groups` are judged, `every` names all groups, so a parent knows its children."""
     every = groups if every is None else every
     defer = defer_gate_judges and only is None
+    record: list[Judged] | None = [] if limit_run(asked) else None
     with ThreadPoolExecutor(max_workers=8) as pool:
         defaults = Defaults(pool, root, timeout)
         tasks = [
@@ -466,7 +474,7 @@ def validate_resolved(
             for gate in group["checks"]
             if only is None or gate is only
             for task in (
-                *ruff_tasks((root, every, group, gate), defaults, timeout),
+                *ruff_tasks((root, every, group, gate), defaults, timeout, record),
                 *(
                     ()
                     if defer
@@ -485,6 +493,8 @@ def validate_resolved(
             "HE-NO-SWITCH-OFF: The settings that Ruff, Fallow and Dart Decimate print switch a check off, raise a limit or drop files:\n"
             + "\n".join(f"  {line}" for line in dict.fromkeys(refused))
         )
+    if record is not None and (lines := limit_lines(root, groups, record)):
+        keep("references", LIMIT_LINES, lambda: lines)
 
 
 def judge_before_run(
@@ -501,13 +511,15 @@ def judge_before_run(
         validate_resolved(root, [group], timeout, groups, gate)
 
 
-RUFF_SETTINGS = ("ruff settings",)
 RUFF_LIMITS = (
     ("lint.mccabe.max-complexity", "linter.mccabe.max_complexity", "C901"),
     ("lint.pylint.max-branches", "linter.pylint.max_branches", "PLR0912"),
     ("lint.pylint.max-statements", "linter.pylint.max_statements", "PLR0915"),
 )
-Judged = tuple[Gate, list[str], Path, str]
+
+
+def limit_run(asked: tuple[object, ...]) -> bool:
+    return asked[:1] == ("Ready",) and not any(asked[1:])
 
 
 def selects(arguments: list[str], code: str) -> bool:
@@ -531,14 +543,14 @@ def ruff_values(arguments: list[str], settings: str) -> tuple[str, ...]:
     )
 
 
-def ruff_lines(groups: list[Group]) -> list[str]:
-    judged: list[Judged] = keep("references", RUFF_SETTINGS, list)
+def ruff_lines(root: Path, groups: list[Group], record: list[Judged]) -> list[str]:
     sets: dict[tuple[str, ...], list[str]] = {}
-    for gate in (gate for group in groups for gate in group["checks"]):
-        for owner, arguments, directory, settings in judged:
+    pairs = [(group, gate) for group in groups for gate in group["checks"]]
+    for group, gate in pairs:
+        for directory, owner, arguments, settings in record:
             if (
                 owner is gate
-                and gate.get("role") in {"lint", "complexity"}
+                and directory == root / group["path"]
                 and (values := ruff_values(arguments, settings))
             ):
                 names = sets.setdefault(values, [])
@@ -580,10 +592,5 @@ def kind_lines(root: Path, groups: list[Group]) -> list[str]:
     return [line for line, judged in lines.items() if judged]
 
 
-def limit_lines(root: Path, groups: list[Group]) -> list[str]:
-    return [*ruff_lines(groups), *kind_lines(root, groups)]
-
-
-def print_limits(root: Path, groups: list[Group], failed: bool) -> None:
-    for line in [] if failed else limit_lines(root, groups):
-        print(line)
+def limit_lines(root: Path, groups: list[Group], record: list[Judged]) -> list[str]:
+    return [*ruff_lines(root, groups, record), *kind_lines(root, groups)]
