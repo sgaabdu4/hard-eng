@@ -514,6 +514,7 @@ def _body_problem(
     guarded: bool = False,
 ) -> str | None:
     """The text rules, and CI's screen check when the project names screen paths and this checkout holds the PR head and its base; CI runs that check on every other PR."""
+    from closing_words import unsent_closing
     from pr_text import body_problems, local_body_problems
 
     known = None
@@ -528,7 +529,8 @@ def _body_problem(
     ):
         problems = local_body_problems(checkout, body, known, pictures, guarded=guarded)
     else:
-        problems = body_problems(body)
+        closing = unsent_closing(checkout, base) if checkout else None
+        problems = body_problems(body, closing)
     return (
         f"{'\n'.join(problems)}\nFix the body, then run the command again."
         if problems
