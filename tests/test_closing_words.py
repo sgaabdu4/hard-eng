@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import pr_create_check
 import pytest
 import shipping
 from closing_words import closing_problems
@@ -24,6 +25,8 @@ def _closing_problems(
     subprocess.run(
         ["git", "symbolic-ref", "refs/remotes/origin/HEAD", ref], cwd=root, check=True
     )
+    if base != "main":
+        subprocess.run(["git", "branch", base], cwd=root, check=True)
     repo = {"full_name": "acme/widget", "default_branch": "main"}
     event = tmp_path / "event.json"
     head = {"ref": "task", "sha": "c" * 40, "repo": {"full_name": "acme/widget"}}
@@ -52,7 +55,7 @@ def _closing_problems(
     file = tmp_path / "body.md"
     file.write_text(body)
     capsys.readouterr()
-    code = pr_text_command(root, body_file=str(file))
+    code = pr_text_command(root, body_file=str(file), base=base)
     local = capsys.readouterr().err if code else ""
     found = [event_problem(str(event), root), ready_problem(request, root, 1), local]
     return [problem or "" for problem in found]
@@ -161,3 +164,57 @@ def test_a_closing_word_is_refused_anywhere_in_the_body(body: str) -> None:
     """The check reads the raw body, not Markdown; a quoted example writes `#N`, not a real issue number."""
     (problem,) = closing_problems(body, "develop", lambda: "main")
     assert "Refs #12" in problem
+
+
+def _unsent_problems(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    base: str,
+    ui_paths: list[str] | None = None,
+    origin: str = "https://github.com/acme/widget.git",
+) -> list[str]:
+    """What the `pr-text` command, the create hook and the host create tool say about one body that is not sent yet, into `base`, where the default branch is main."""
+    root = _project(tmp_path, ui_paths=ui_paths)
+    subprocess.run(["git", "branch", "develop"], cwd=root, check=True)
+    subprocess.run(["git", "remote", "set-url", "origin", origin], cwd=root, check=True)
+    ref = "refs/remotes/origin/main"
+    subprocess.run(
+        ["git", "symbolic-ref", "refs/remotes/origin/HEAD", ref], cwd=root, check=True
+    )
+    body = f"{_VALID}Closes #12\n"
+    file = tmp_path / "body.md"
+    file.write_text(body)
+    capsys.readouterr()
+    code = pr_text_command(root, body_file=str(file), base=base)
+    command = capsys.readouterr().err if code else ""
+    hook = pr_create_check.pr_write_problem(
+        f"gh pr create --title T --base {base} --body-file {file}", str(root), root
+    )
+    tool = pr_create_check.pr_tool_problem(
+        "mcp__t3-code__pull_request_create",
+        {"title": "T", "body": body, "base": base},
+        root,
+        str(root),
+    )
+    return [command, hook or "", tool or ""]
+
+
+@pytest.mark.parametrize("ui_paths", [None, ["src/**"]], ids=["no-screens", "screens"])
+def test_every_path_for_an_unsent_body_gives_the_same_closing_word_result(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ui_paths: list[str] | None
+) -> None:
+    """The command, the create hook and the host create tool refuse the closing word into develop and pass it into main, with or without screen paths."""
+    (tmp_path / "develop").mkdir()
+    (tmp_path / "main").mkdir()
+    into = _unsent_problems(tmp_path / "develop", capsys, "develop", ui_paths)
+    assert all("Refs #12" in problem for problem in into), into
+    assert _unsent_problems(tmp_path / "main", capsys, "main", ui_paths) == [""] * 3
+
+
+def test_a_gitlab_body_keeps_its_closing_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The rule is GitHub's; a GitLab merge request with a closing word into develop passes the local command."""
+    gitlab = "https://gitlab.com/acme/widget.git"
+    problems = _unsent_problems(tmp_path, capsys, "develop", origin=gitlab)
+    assert "Refs #12" not in problems[0]
