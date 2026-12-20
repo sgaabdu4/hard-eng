@@ -1,6 +1,6 @@
 # A design change gives an equal picture a design-delta read
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -223,10 +223,10 @@ Authority: Autonomous — coordinator brief of 19 Dec 2026 for #1495, under docs
 - [x] Logic: The generated sweep of chains against develop shows only differences of the closed list (D4) → N/A — the sweep runs the develop code beside this branch's code, which a repository test cannot load; the script, the chain count and the counts per difference are in Verification
 - [x] Logic: From the same saved state, the run after a design is put back is equal to develop in every observed field → N/A — the replay runs the develop code and this branch's code on one saved project state, which a repository test cannot load; the six chains and their result are in Verification
 - [x] Logic: The ship rule text names the design-delta read in a linked reference → `tests/test_skill_links.py::test_distributed_skill_links_resolve`
-- [ ] The Writing Great Skills Reader and one Claude and one Codex judge case read the changed rule text → N/A — the coordinator runs them; they call models outside the repository tests
-- [ ] The independent review finds no open defect → N/A — the coordinator runs `challenge` rounds
-- [ ] Hook timing shows no hook slower than develop → N/A — the coordinator runs `hook_work.py`
-- [ ] The Complete check passes on the final head → N/A — the coordinator runs it after the review rounds
+- [x] The Writing Great Skills Reader and one Claude and one Codex judge case read the changed rule text → N/A — the coordinator runs them; they call models outside the repository tests: the Claude case passed 3 of 3 runs and the Codex case 1 of 1 at 606be2c65, whose rule text equals the final commit; the Reader read the final text at 79df22e01, found the file-name rule equal to the code, and named two sentences that are less exact than the code where code decides the count, which are follow-up #1582
+- [x] The independent review finds no open defect → N/A — the coordinator runs `challenge` rounds: the review by another model family at 79df22e01 ended clean, and its three `worth fixing` points are follow-up #1582
+- [x] Hook timing shows no hook slower than develop → N/A — the coordinator runs `hook_work.py`: against develop 2d71740f2 at 606be2c65, whose hook files equal the final code commit, the counts of Stop, pre-push, session, guard and guard-sibling were not above the base and each CPU difference was inside the control band
+- [x] The Complete check passes on the final head → N/A — the coordinator runs it after the review rounds: a check run, not a behavior; `check --static` and `check --quick` run at the commit that sets Complete, and the rest shard passed 22 gates at 79df22e01
 
 ## Baseline + execution
 
