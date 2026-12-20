@@ -4,11 +4,15 @@ use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
 use ast_grep_language::SupportLang as Language;
 use serde::Deserialize;
 
+mod constants;
 mod schema;
 
 const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
-type Rule = RuleConfig<Language>;
+struct Rule {
+    config: RuleConfig<Language>,
+    constants: std::collections::BTreeMap<String, constants::Condition>,
+}
 type Tree = AstGrep<StrDoc<Language>>;
 
 #[derive(Deserialize)]
@@ -59,12 +63,12 @@ impl Engine {
             #[cfg(test)]
             self.parses.set(self.parses.get() + 1);
             let tree = parse(lang, source).map_err(|e| format!("{file}: {e}"))?;
-            for rule in self.rules.iter().filter(|r| r.language == lang) {
+            for rule in self.rules.iter().filter(|r| r.config.language == lang) {
                 for line in lines(&tree, rule)? {
                     hits.push(Location {
                         file: file.to_owned(),
                         line: Some(line),
-                        rule: Some(rule.id.clone()),
+                        rule: Some(rule.config.id.clone()),
                     });
                 }
             }
@@ -74,12 +78,20 @@ impl Engine {
 }
 
 fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> {
-    let (yaml, examples) = schema::documents(name, text)?;
-    let mut config: SerializableRuleConfig<Language> = from_str(yaml).map_err(|e| e.to_string())?;
+    let (mut yaml, examples) = schema::documents(name, text)?;
+    let constants = yaml
+        .as_object_mut()
+        .and_then(|obj| obj.remove("constants"))
+        .map(serde_json::from_value::<std::collections::BTreeMap<String, constants::Condition>>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let mut config: SerializableRuleConfig<Language> =
+        serde_json::from_value(yaml).map_err(|e| e.to_string())?;
     let examples: Examples = from_str(examples).map_err(|e| e.to_string())?;
     if rules
         .iter()
-        .any(|rule| rule.id == config.id && rule.language == config.language)
+        .any(|rule| rule.config.id == config.id && rule.config.language == config.language)
     {
         return Err(format!(
             "duplicate rule {} for {}",
@@ -92,8 +104,17 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
     }
     for lang in languages {
         config.language = lang;
-        let rule = Rule::try_from(config.clone(), &GlobalRules::default())
+        let compiled = RuleConfig::try_from(config.clone(), &GlobalRules::default())
             .map_err(|e| format!("{e:?}"))?;
+        for var in constants.keys() {
+            if !compiled.matcher.defined_vars().contains(var.as_str()) {
+                return Err(format!("unbound constant capture {var}"));
+            }
+        }
+        let rule = Rule {
+            config: compiled,
+            constants: constants.clone(),
+        };
         examples.check(&rule).map_err(|e| format!("{lang}: {e}"))?;
         rules.push(rule);
     }
@@ -121,7 +142,7 @@ impl Examples {
 }
 
 fn check_example(rule: &Rule, kind: &str, source: &str, expected: &[u32]) -> Result<(), String> {
-    let tree = parse(rule.language, source).map_err(|e| format!("{kind}: {e}"))?;
+    let tree = parse(rule.config.language, source).map_err(|e| format!("{kind}: {e}"))?;
     let actual = lines(&tree, rule)?;
     if actual != expected {
         return Err(format!(
@@ -141,7 +162,14 @@ fn parse(lang: Language, source: &str) -> Result<Tree, String> {
 
 fn lines(tree: &Tree, rule: &Rule) -> Result<Vec<u32>, String> {
     tree.root()
-        .find_all(&rule.matcher)
+        .find_all(&rule.config.matcher)
+        .filter(|m| {
+            rule.constants.iter().all(|(name, condition)| {
+                m.get_env()
+                    .get_match(name)
+                    .is_none_or(|node| condition.accepts(node))
+            })
+        })
         .map(|m| u32::try_from(m.start_pos().line() + 1).map_err(|e| e.to_string()))
         .collect()
 }

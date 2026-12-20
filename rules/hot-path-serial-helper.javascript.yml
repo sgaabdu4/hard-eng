@@ -1,0 +1,179 @@
+id: hot-path-serial-helper
+language: JavaScript
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        any:
+          - kind: identifier
+            regex: '^mapLimit$'
+          - kind: member_expression
+            has:
+              field: property
+              regex: '^mapLimit$'
+    - has:
+        kind: arguments
+        any:
+          - has:
+              kind: object
+              all:
+                - has:
+                    kind: pair
+                    all:
+                      - has:
+                          field: key
+                          regex: &option '^["'']?(width|limit|concurrency|maxConcurrency|max_concurrency)["'']?$'
+                      - has:
+                          field: value
+                          regex: &one '^\(*\s*(?:1(?:\.0*)?(?:[eE][+-]?0+)?|0[xX]0*1)\s*(?:as\s+[\w.]+\s*)?\)*$'
+                - not:
+                    has:
+                      kind: spread_element
+                - not:
+                    has:
+                      kind: pair
+                      all:
+                        - has: &key
+                            field: key
+                            regex: *option
+                            any:
+                              - kind: property_identifier
+                                pattern: $KEY
+                              - kind: string
+                                has:
+                                  kind: string_fragment
+                                  pattern: $KEY
+                        - precedes:
+                            kind: pair
+                            stopBy: end
+                            has: *key
+          - all:
+              - any:
+                  - pattern:
+                      context: fn($ITEMS, $BOUND)
+                      selector: arguments
+                  - pattern:
+                      context: fn($ITEMS, $BOUND, $$$REST)
+                      selector: arguments
+              - not:
+                  has:
+                    kind: object
+                    has:
+                      any:
+                        - kind: pair
+                          has:
+                            field: key
+                            regex: *option
+                        - kind: shorthand_property_identifier
+                          regex: *option
+constraints:
+  BOUND:
+    regex: *one
+---
+bad:
+  - source: 'mapLimit(xs, 1, run); mapLimit(xs, run, {width: 1})'
+    lines: [1, 1]
+  - source: 'jobs.mapLimit(xs, 1, run); jobs.mapLimit(xs, run, {width: 1})'
+    lines: [1, 1]
+  - source: 'mapLimit(xs, {width: 1}, run)'
+    lines: [1]
+  - source: 'mapLimit(xs, {limit: 1}, run)'
+    lines: [1]
+  - source: 'mapLimit(xs, {concurrency: 1}, run)'
+    lines: [1]
+  - source: 'mapLimit(xs, {maxConcurrency: 1}, run)'
+    lines: [1]
+  - source: 'mapLimit(xs, {max_concurrency: 1}, run)'
+    lines: [1]
+  - source: 'mapLimit({ ...base }, run, { concurrency: 1, meta: { ...opts } })'
+    lines: [1]
+  - source: |-
+      await
+        mapLimit(items,1,op)
+    lines: [2]
+  - source: 'mapLimit(items, 1)'
+    lines: [1]
+  - source: 'mapLimit(xs, op, {"width":1})'
+    lines: [1]
+  - source: 'mapLimit(xs,op,{width:1,limit:3})'
+    lines: [1]
+  - source: 'mapLimit(xs,op,{width:1,limit:1})'
+    lines: [1]
+  - source: 'jobs?.mapLimit(xs,1,op)'
+    lines: [1]
+  - source: 'mapLimit(xs, (1), op)'
+    lines: [1]
+  - source: 'mapLimit(xs, 1.0, op)'
+    lines: [1]
+  - source: 'mapLimit(xs, 0x1, op)'
+    lines: [1]
+  - source: 'mapLimit(xs,1,run,{width:1})'
+    lines: [1]
+  - source: 'mapLimit(xs,1,run,{other:2})'
+    lines: [1]
+  - source: 'mapLimit(xs,run,{width:1}, {limit:4,limit:4})'
+    lines: [1]
+  - source: 'mapLimit(xs,1,run,{width:1}, {limit:1})'
+    lines: [1]
+  - source: 'mapLimit(xs,run,{width:1, ...base}, {limit:1})'
+    lines: [1]
+  - source: 'mapLimit(xs,1,run,{width:1,limit:4})'
+    lines: [1]
+  - source: 'mapLimit(xs, 1e0, run)'
+    lines: [1]
+good:
+  - 'mapLimit(xs, 4, run)'
+near:
+  - 'mapLimit(xs, 1, run, {width: 4})'
+  - 'mapLimit(xs, run, {width: 1, width: 4})'
+  - 'mapLimit(xs, 1, run, {limit: 4})'
+  - 'mapLimit(xs, run, {limit: 1, limit: 4})'
+  - 'mapLimit(xs, 1, run, {concurrency: 4})'
+  - 'mapLimit(xs, run, {concurrency: 1, concurrency: 4})'
+  - 'mapLimit(xs, 1, run, {maxConcurrency: 4})'
+  - 'mapLimit(xs, run, {maxConcurrency: 1, maxConcurrency: 4})'
+  - 'mapLimit(xs, 1, run, {max_concurrency: 4})'
+  - 'mapLimit(xs, run, {max_concurrency: 1, max_concurrency: 4})'
+  - 'mapLimit(xs, run, { ...opts, width: 1 })'
+  - 'mapLimit(xs, run, {width: 1, ...opts})'
+  - 'jobs.mapLimit(xs, 1, run, {width: 4})'
+  - 'jobs.mapLimit(xs, run, {width: 1, width: 4})'
+  - 'jobs.mapLimit(xs, 1, run, {limit: 4})'
+  - 'jobs.mapLimit(xs, run, {limit: 1, limit: 4})'
+  - 'jobs.mapLimit(xs, 1, run, {concurrency: 4})'
+  - 'jobs.mapLimit(xs, run, {concurrency: 1, concurrency: 4})'
+  - 'jobs.mapLimit(xs, 1, run, {maxConcurrency: 4})'
+  - 'jobs.mapLimit(xs, run, {maxConcurrency: 1, maxConcurrency: 4})'
+  - 'jobs.mapLimit(xs, 1, run, {max_concurrency: 4})'
+  - 'jobs.mapLimit(xs, run, {max_concurrency: 1, max_concurrency: 4})'
+  - 'jobs.mapLimit(xs, run, { ...opts, width: 1 })'
+  - 'jobs.mapLimit(xs, run, {width: 1, ...opts})'
+  - 'mapLimit(xs, run, 1)'
+  - 'mapLimit(xs, cap, run)'
+  - 'mapLimit(xs, Math.min(1, cap), run)'
+  - 'mapLimit(xs, run, { width: 4 })'
+  - 'mapLimit(xs, run, {width: 4, width: 1})'
+  - 'mapLimits(xs, 1, run)'
+  - 'mapLimit(xs, op, {width:1,limit:4,limit:3})'
+  - 'mapLimit(xs,1,op,{width})'
+  - 'mapLimit(xs,1,run,{width:1,...opt})'
+  - 'mapLimit(xs,run,{width:1,"width":2})'
+  - 'mapLimit(xs,1,run,{"width":4})'
+  - 'mapLimit(xs,1,run, {width:2,width:1})'
+  - 'mapLimit(xs,run,{width:1,limit:2,limit:1})'
+  - 'mapLimit(xs, 0b1, run)'
+  - 'mapLimit(xs, 0o1, run)'
+  - 'mapLimit(xs, 0x2, run)'
+  - 'mapLimit(xs, 0b10, run)'
+  - 'mapLimit(xs, 0o2, run)'
+  - 'mapLimit(xs, 1.1, run)'
+  - 'mapLimit(xs, "1", run)'
+  - 'mapLimit(xs, 1n, run)'
+  - 'mapLimit(xs, 1 + 0, run)'
+  - 'mapLimit(xs, run, {width: 1.1})'
+  - 'mapLimit(xs, run, {width: 0x2})'
+  - 'mapLimit(xs, run, {width: "1"})'
+  - 'mapLimit(xs, 1e1, run)'
+  - 'mapLimit(xs, 1.01, run)'
+  - 'mapLimit(xs, 0x10, run)'

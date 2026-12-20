@@ -1,12 +1,15 @@
 use super::from_str;
 use serde_json::Value;
 
-pub fn documents<'a>(name: &str, text: &'a str) -> Result<(&'a str, &'a str), String> {
+pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str), String> {
     let (yaml, examples) = text
         .split_once("\n---\n")
         .ok_or("missing --- before examples")?;
     let config: Value = from_str(yaml).map_err(|e| e.to_string())?;
-    keys(&config, &["id", "language", "rule", "constraints"])?;
+    keys(
+        &config,
+        &["id", "language", "rule", "constraints", "constants"],
+    )?;
     let id = config["id"].as_str().ok_or("missing rule id")?;
     if id.is_empty() || id.contains(['.', '/', '\\']) || id.contains(char::is_whitespace) {
         return Err(format!("invalid rule id {id:?}"));
@@ -34,12 +37,24 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(&'a str, &'a str), St
             matcher(rule, None)?;
         }
     }
+    if let Some(constants) = config.get("constants") {
+        for condition in constants
+            .as_object()
+            .ok_or("expected a constants mapping")?
+            .values()
+        {
+            keys(condition, &["below", "unlessText"])?;
+            if let Some(text) = condition.get("unlessText") {
+                keys(text, &["characters", "words"])?;
+            }
+        }
+    }
     let samples: Value = from_str(examples).map_err(|e| e.to_string())?;
     keys(&samples, &["bad", "good", "near"])?;
     for bad in samples["bad"].as_array().ok_or("expected bad examples")? {
         keys(bad, &["source", "lines"])?;
     }
-    Ok((yaml, examples))
+    Ok((config, examples))
 }
 
 fn keys(value: &Value, supported: &[&str]) -> Result<(), String> {

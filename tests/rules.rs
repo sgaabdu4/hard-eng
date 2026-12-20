@@ -9,6 +9,10 @@ fn annotated(id: &str) -> Option<&'static str> {
         "set-built-in-loop-javascript" => Some("hot-path-set-in-loop"),
         "sequential-awaits-javascript" => Some("hot-path-sequential-awaits"),
         "json-column-javascript" => Some("hot-path-json-column"),
+        "serial-bounded-helper-javascript" | "serial-bounded-helper-javascript-options" => {
+            Some("hot-path-serial-helper")
+        }
+        "next-frame-call-javascript" => Some("hot-path-next-frame"),
         _ => None,
     }
 }
@@ -29,6 +33,58 @@ fn exact_annotated_lines_from_17f491410() -> Result<(), String> {
         (
             "variant_javascript_ordered_nested_pairs.js",
             include_str!("fixtures/rules/hot-path/variant_javascript_ordered_nested_pairs.js.txt"),
+        ),
+        (
+            "r10_c1_javascript.js",
+            include_str!("fixtures/rules/hot-path/r10_c1_javascript.js.txt"),
+        ),
+        (
+            "r10_c1_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r10_c1_typescript.ts.txt"),
+        ),
+        (
+            "r11_c1_javascript.js",
+            include_str!("fixtures/rules/hot-path/r11_c1_javascript.js.txt"),
+        ),
+        (
+            "r11_c1_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r11_c1_typescript.ts.txt"),
+        ),
+        (
+            "r12_generic_controls.ts",
+            include_str!("fixtures/rules/hot-path/r12_generic_controls.ts.txt"),
+        ),
+        (
+            "r13_visible_javascript.js",
+            include_str!("fixtures/rules/hot-path/r13_visible_javascript.js.txt"),
+        ),
+        (
+            "r13_visible_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r13_visible_typescript.ts.txt"),
+        ),
+        (
+            "r14_immutable_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r14_immutable_typescript.ts.txt"),
+        ),
+        (
+            "timers.js",
+            include_str!("fixtures/rules/hot-path/timers.js.txt"),
+        ),
+        (
+            "timers.ts",
+            include_str!("fixtures/rules/hot-path/timers.ts.txt"),
+        ),
+        (
+            "timers_promises.js",
+            include_str!("fixtures/rules/hot-path/timers_promises.js.txt"),
+        ),
+        (
+            "timers_promises.ts",
+            include_str!("fixtures/rules/hot-path/timers_promises.ts.txt"),
+        ),
+        (
+            "timers_promises_alias.ts",
+            include_str!("fixtures/rules/hot-path/timers_promises_alias.ts.txt"),
         ),
     ] {
         let mut expected = Vec::new();

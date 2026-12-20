@@ -1,5 +1,69 @@
 use super::*;
 
+#[test]
+fn constants_fold_only_literal_expressions_and_same_file_const_literals() -> Result<(), String> {
+    let numbers = r#"id: first
+language: TypeScript
+rule:
+  pattern: check($VALUE)
+constants:
+  VALUE: {below: 17}
+---
+bad:
+  - source: 'check(8 + 8); check(2 ** 4); check(-1); check((32 / 2)); check(19 % 4)'
+    lines: [1, 1, 1, 1, 1]
+  - source: 'const n = 0x10; function f() { check(n); check(3 * 6 - 2) }'
+    lines: [1, 1]
+good: ['check(8 + 9)', 'check(1 / 0)', 'check("1")']
+near:
+  - 'let n = 1; check(n)'
+  - 'const n = 1; function f(n: number) { check(n) }'
+  - 'const n = 1; { const n = 40; check(n) }'
+  - 'const n = 1; { check(n); let n = 1 }'
+  - 'const n = 8 + 8; check(n)'
+  - 'const n = read(); check(n)'
+  - 'const n = 1; check(n + 1)'
+  - 'const n = 1; { const {n} = obj; check(n) }'
+  - 'const n = 1; for (let n of xs) check(n)'
+  - 'const n = 1; try {} catch (n) { check(n) }'
+"#;
+    let engine = Engine::load(&[(NAME, numbers)])?;
+    let hits = engine.scan([
+        ("a.ts", "const wait = 1; check(wait)"),
+        ("b.ts", "check(wait)"),
+    ])?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].file, "a.ts");
+    assert_eq!(engine.parses.get(), 2);
+    refused(&numbers.replace("below:", "belwo:"), "belwo");
+    refused(&numbers.replace("VALUE:", "TYPO:"), "TYPO");
+    Ok(())
+}
+
+#[test]
+fn text_constants_count_characters_and_words_after_joining() -> Result<(), String> {
+    let text = r#"id: first
+language: TypeScript
+rule:
+  pattern: check($VALUE)
+constants:
+  VALUE: {unlessText: {characters: 20, words: 2}}
+---
+bad:
+  - source: 'check("123456789 " + "123456789"); check("12345678901234567890")'
+    lines: [1, 1]
+  - source: 'check("é23456789 123456789"); check(read())'
+    lines: [1, 1]
+good:
+  - 'check("123456789 " + "1234567890")'
+  - 'function f() { check(why) } const why = "Each step uses the previous result";'
+near: ['check("123456789 " + ("12345" + "67890"))']
+"#;
+    Engine::load(&[(NAME, text)])?;
+    refused(&text.replace("words:", "wrods:"), "wrods");
+    Ok(())
+}
+
 const NAME: &str = "first.typescript.yml";
 const SAMPLE: &str = "id: first
 language: TypeScript
