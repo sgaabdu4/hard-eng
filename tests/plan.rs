@@ -1026,6 +1026,7 @@ fn an_untracked_changed_file_that_cannot_be_read_is_refused_by_name() -> Result<
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_path_that_is_not_valid_utf8_is_refused_by_its_escaped_bytes_in_every_plan_command()
 -> Result<(), Box<dyn Error>> {
@@ -1647,6 +1648,7 @@ fn a_settings_file_that_git_is_told_to_read_decides_the_folder_trust_and_a_comma
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advised_command_runs()
 -> Result<(), Box<dyn Error>> {

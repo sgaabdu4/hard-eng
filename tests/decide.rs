@@ -1121,6 +1121,7 @@ fn the_decision_downloads_one_artifact_for_each_host_job_and_no_more() -> Result
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_temp_folder_that_is_not_valid_utf8_is_refused_by_its_bytes_before_a_folder_is_made()
 -> Result<(), Box<dyn Error>> {
