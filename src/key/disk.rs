@@ -315,7 +315,53 @@ fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::Stat;
+    use super::{Entry, Index, Stat, fs};
+
+    #[test]
+    fn an_aged_digest_is_reused_only_with_every_matching_field()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("digest")?;
+        let root = folder.path();
+        let path = root.join("file");
+        fs::write(&path, b"one")?;
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let written = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs()
+            .try_into()?;
+        let entry = || Entry {
+            path: "file".into(),
+            stat: None,
+            value: String::new(),
+        };
+        let mut file = entry();
+        file.hash(root, &Index::default(), 0).map_err(|e| e.0)?;
+        let mut index = Index {
+            written,
+            entries: vec![file],
+        };
+        let read = |index: &Index| entry().hash(root, index, 0).map_err(|e| e.0);
+        assert!(!read(&index)?);
+        for field in 0..6 {
+            let mut changed = Stat::read(&path).map_err(|e| e.0)?;
+            match field {
+                0 => changed.size += 1,
+                1 => changed.mode ^= 1,
+                2 => changed.ctime.1 ^= 1,
+                3 => changed.mtime.1 ^= 1,
+                4 => changed.inode ^= 1,
+                _ => changed.device ^= 1,
+            }
+            index.entries[0].stat = Some(changed);
+            assert!(read(&index)?, "field {field}");
+        }
+        let stat = Stat::read(&path).map_err(|e| e.0)?;
+        index.written = stat.ctime.0 + 1;
+        index.entries[0].stat = Some(stat);
+        assert!(read(&index)?);
+        Ok(())
+    }
+
     #[test]
     fn both_times_must_precede_the_full_clock_grain() {
         let mut file = Stat {

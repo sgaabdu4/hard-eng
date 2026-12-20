@@ -212,8 +212,10 @@ fn indirect_and_stale_local_packages_cannot_reuse_a_pass() -> Fine {
 fn every_job_sees_installed_bytes_even_with_restored_mtime() -> Fine {
     let repo = ready("installed-bytes")?;
     let path = "node_modules/.bun/bun-types@1.4.5/node_modules/bun-types/probe.js";
+    assert!(!repo.root.join(path).try_exists()?);
     write(&repo.root, path, "export const value = 1;")?;
     change(&repo)?;
+    std::thread::sleep(std::time::Duration::from_millis(2100));
     let jobs = [
         "js-test",
         "changed-lines-covered",
@@ -238,8 +240,13 @@ fn every_job_sees_installed_bytes_even_with_restored_mtime() -> Fine {
         if step == 1 {
             let file = repo.root.join(path);
             let mtime = fs::metadata(&file)?.modified()?;
+            assert_eq!(
+                std::os::unix::fs::MetadataExt::nlink(&fs::metadata(&file)?),
+                1
+            );
             fs::write(&file, "export const value = 2;")?;
             fs::File::open(file)?.set_modified(mtime)?;
+            std::thread::sleep(std::time::Duration::from_millis(2100));
         }
         fs::remove_dir_all(&repo.records)?;
     }
@@ -2513,8 +2520,10 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
 fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
     let repo = ready("damaged-stat")?;
     let path = "node_modules/extra/index.js";
+    assert!(!repo.root.join(path).try_exists()?);
     write(&repo.root, path, "export const value = 1;")?;
     value_test(&repo, "../../../node_modules/extra/index.js")?;
+    std::thread::sleep(std::time::Duration::from_millis(2100));
     assert!(passed(&repo)?.contains("miss, stored"));
     assert!(passed(&repo)?.contains("result store: hit"));
     let file = fs::read_dir(repo.xdg.join("hard-eng/install-stat"))?
