@@ -162,6 +162,7 @@ Scope = tuple[Path, list[Group], Group, Gate]
 Judged = tuple[Path, Gate, list[str], str]
 LIMIT_ROLES = {"lint", "complexity"}
 LIMIT_LINES = ("limit lines",)
+LIMIT_RUN = ("Ready", None, None)
 
 
 ANNOTATION_SET = "ANN,TID251,RUF017,ASYNC210"
@@ -217,7 +218,7 @@ def ruff_tasks(
             (tuple(prefix), arguments[1:], directory, gate, timeout),
             (children, roots),
             defaults.ruff(tuple(prefix), gate.get("role")),
-            record if gate.get("role") in LIMIT_ROLES else None,
+            record if record is not None and gate.get("role") in LIMIT_ROLES else None,
         )
     ]
     if launcher[:2] == ["uv", "run"]:
@@ -465,7 +466,7 @@ def validate_resolved(
     """Run in the full check after the tools are installed; the Stop hook never runs it. `groups` are judged, `every` names all groups, so a parent knows its children."""
     every = groups if every is None else every
     defer = defer_gate_judges and only is None
-    record: list[Judged] | None = [] if limit_run(asked) else None
+    record: list[Judged] | None = [] if asked == LIMIT_RUN else None
     with ThreadPoolExecutor(max_workers=8) as pool:
         defaults = Defaults(pool, root, timeout)
         tasks = [
@@ -516,10 +517,6 @@ RUFF_LIMITS = (
     ("lint.pylint.max-branches", "linter.pylint.max_branches", "PLR0912"),
     ("lint.pylint.max-statements", "linter.pylint.max_statements", "PLR0915"),
 )
-
-
-def limit_run(asked: tuple[object, ...]) -> bool:
-    return asked[:1] == ("Ready",) and not any(asked[1:])
 
 
 def selects(arguments: list[str], code: str) -> bool:
