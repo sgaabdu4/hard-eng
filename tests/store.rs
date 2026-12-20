@@ -616,6 +616,21 @@ fn a_passing_second_worktree_gets_the_same_pass_from_a_hit() -> Fine {
 }
 
 #[test]
+fn records_refuse_to_choose_between_two_trees() -> Fine {
+    let repo = ready("store-two-trees")?;
+    change(&repo)?;
+    passed(&repo)?;
+    assert_eq!(record_of(&repo, "js-test")?.result, Outcome::Success);
+    repo.append(MONEY, "export const another = 2;\n")?;
+    passed(&repo)?;
+    assert!(
+        repo.records(&["js-test"]).is_err(),
+        "read a job from an arbitrary tree"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_job_with_two_starts_is_stored_and_restored_whole() -> Fine {
     let first = ready("store-two-starts")?;
     let folder = first.root.join("packages/app-two");
