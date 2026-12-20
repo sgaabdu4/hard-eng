@@ -25,13 +25,13 @@ Authority: Autonomous — the coordinator's brief names the five issues, their o
 
 ## Acceptance + steps
 
-- [ ] Regression: 1416, "the refusal text names the three ways out in that order; the refusal itself is unchanged for a token edit and for a prose edit" → `tests/test_design_edit.py::test_the_design_md_refusal_names_dropping_the_edit_first` fails before the fix in `.hooks/plan_coverage.py` and `.agents/skills/he/references/ui-source.md`; the reference line says the same in the fewest words.
-- [ ] Regression: 1395, "Or its refusal says: describe the rule in words until the update lands" → `tests/test_requirements.py::test_an_unknown_hard_eng_id_names_describing_the_rule_in_words` fails before the fix in `.hooks/requirement_registry.py`; an unknown project rule ID gets no such hint.
-- [ ] Regression: 1398, "pr-text refuses a closing word ... before an issue number when the PR base is not the default branch. The refusal names Refs #N." → `tests/test_closing_words.py::test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused` fails before the fix in `.hooks/pr_text.py` and `.hooks/closing_words.py`.
-- [ ] 1398 near misses pass with no finding: the closing word in a code span, a closing word with no issue number, a reference line, a closing line into the default branch → `tests/test_closing_words.py::test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes`
-- [ ] Regression: 1464, "After ship --stage merge, print one fact: run later steps from the main checkout" → `tests/test_merge_landing.py::test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkout` fails before the fix in `.hooks/ship_actions.py`; no line after the ready stage or after a failed merge.
-- [ ] Regression: 1471, "The printed Flutter update step also refreshes iOS resolution" → `tests/test_freshness_steps.py::test_the_flutter_update_step_refreshes_the_ios_lock_files_only_with_an_ios_folder` fails before the fix in `.hooks/freshness.py`; a project with no iOS folder keeps today's text.
-- [ ] 1471: the local bump command still reads the Flutter steps → `tests/test_dependency_bump.py::test_the_bump_reads_the_flutter_step_with_the_ios_refresh`
+- [x] Regression: 1416, "the refusal text names the three ways out in that order; the refusal itself is unchanged for a token edit and for a prose edit" → `tests/test_design_edit.py::test_the_design_md_refusal_names_dropping_the_edit_first` fails before the fix in `.hooks/plan_coverage.py` and `.agents/skills/he/references/ui-source.md`; the reference line says the same in the fewest words.
+- [x] Regression: 1395, "Or its refusal says: describe the rule in words until the update lands" → `tests/test_requirements.py::test_an_unknown_hard_eng_id_names_describing_the_rule_in_words` fails before the fix in `.hooks/requirement_registry.py`; an unknown project rule ID gets no such hint.
+- [x] Regression: 1398, "pr-text refuses a closing word ... before an issue number when the PR base is not the default branch. The refusal names Refs #N." → `tests/test_closing_words.py::test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused` fails before the fix in `.hooks/pr_text.py` and `.hooks/closing_words.py`.
+- [x] 1398 near misses pass with no finding: the closing word in a code span, a closing word with no issue number, a reference line, a closing line into the default branch → `tests/test_closing_words.py::test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes`
+- [x] Regression: 1464, "After ship --stage merge, print one fact: run later steps from the main checkout" → `tests/test_merge_landing.py::test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkout` fails before the fix in `.hooks/ship_actions.py`; no line after the ready stage or after a failed merge.
+- [x] Regression: 1471, "The printed Flutter update step also refreshes iOS resolution" → `tests/test_freshness_steps.py::test_the_flutter_update_step_refreshes_the_ios_lock_files_only_with_an_ios_folder` fails before the fix in `.hooks/freshness.py`; a project with no iOS folder keeps today's text.
+- [x] 1471: the local bump command still reads the Flutter steps → `tests/test_dependency_bump.py::test_the_bump_reads_the_flutter_step_with_the_ios_refresh`
 
 ## Baseline + execution
 
@@ -50,7 +50,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: Pending — focused tests per fix, then static and quick checks.
+Evidence: Each red test failed on the code before its fix and passes after it. Focused runs: 240, 391 and 623 passed, plus 28 after the test moves. `check --base origin/develop --static` and `--quick`: every gate passed; each exits 1 only because the plan is Ready, not Complete. Commit order check: no problem. Not checked: a real iOS resolve on a Mac; the rest shard; hook timing (`hook_work.py`).
 E2E: N/A — each change is a printed line of a command, proved by the tests above.
 Real service: N/A — no service is called; a real iOS resolve needs a Mac and is not checked.
 AI calls: N/A — no AI call.
