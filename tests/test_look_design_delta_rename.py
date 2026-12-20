@@ -93,9 +93,10 @@ def test_a_rename_after_a_carried_rename_reads_as_its_kept_name(
         home = tmp_path / last.partition("-")[0]
         home.mkdir()
         record, prompt = carried_chain(home, look_project(home, monkeypatch), last)
-        ends.append((record["outcome"], record["rules"], prompt))
+        fails = [rule for rule in record["rules"] if ": Fail" in rule]
+        ends.append((record["outcome"], fails, record.get("not_counted"), prompt))
     kept, renamed = ends
-    assert DELTA_NOTE in kept[2]
+    assert DELTA_NOTE in kept[3] and kept[1]
     assert renamed == kept
 
 
