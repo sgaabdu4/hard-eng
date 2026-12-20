@@ -938,7 +938,7 @@ def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
 
 
 def carried(root: Path, revision: str, *, covers: str | None = None) -> dict[str, str]:
-    """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, or a history rewrite with an equal tree, or settle answered findings in code; a review that counts for its run only carries across plan/docs-only commits alone."""
+    """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, a same-change rebase whose delta round has nothing to read, or a history rewrite with an equal tree, or settle answered findings in code; a review that counts for its run only carries across plan/docs-only commits alone."""
     from challenge_tree import review_cover, review_tree
 
     head, record = last_completed_review(root, revision, once=True)
