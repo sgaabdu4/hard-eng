@@ -1,4 +1,4 @@
-"""Stops a reviewer that printed a quota error and then went quiet."""
+"""Why a reviewer run failed: its kind of failure, and a stop for a reviewer that printed a quota error and then went quiet."""
 
 import time
 
@@ -13,6 +13,21 @@ FAILURE_WORDS = (
 QUIET_SECONDS = 60
 WATCH_SECONDS = 5
 QUOTA_WORDS = FAILURE_WORDS[0][1]
+
+
+def failure_kind(outcome: str, reviewer: str) -> str | None:
+    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
+    text = outcome.lower()
+    if text.startswith(f"not done: {reviewer} timed out"):
+        return "timeout"
+    if text == f"not done: {reviewer} opened no pictures":
+        return "no pictures"
+    if not text.startswith(f"not done: {reviewer} exited "):
+        return None
+    return next(
+        (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
+        None,
+    )
 
 
 class QuietQuota:
