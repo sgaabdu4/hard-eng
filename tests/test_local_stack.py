@@ -546,4 +546,13 @@ SHELL_FORMS = [
     (f"exec bun run test:e2e:ui {FLAGS}", True),
     ('bun run test:e2e --trace=retain-on-failure --output="test-results"', False),
     ("bun run test:e2e --trace=retain-on-failure --output=test-results>e2e.log", False),
+    (f"exec {RUN} --trace=retain-on-failure --output='test-results'", False),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results-old", True),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results/sub", True),
+    (f"exec {RUN} --trace=retain-on-failure --no-output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure x--output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure ---output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure --output=./test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure", True),
+    (f"exec {RUN} --output=test-results", True),
 ]
