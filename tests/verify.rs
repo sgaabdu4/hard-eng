@@ -168,6 +168,42 @@ fn a_changed_function_that_no_test_reaches_is_refused_with_its_lines() -> Result
 }
 
 #[test]
+fn verification_keeps_the_callers_data_folder_free_of_test_results() -> Result<(), Box<dyn Error>> {
+    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join("verify-caller/xdg");
+    if std::env::var_os("XDG_DATA_HOME").as_deref() == Some(data.as_os_str()) {
+        let repo = ready("verify-child")?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        let out = hard_eng(&repo.root, &["verify", "--base", &repo.base])?;
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        fs::write(data.join("ran"), "")?;
+        return Ok(());
+    }
+    let data = data::data_with("verify-caller", &["bun"])?;
+    let out = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "verification_keeps_the_callers_data_folder_free_of_test_results",
+        ])
+        .env("XDG_DATA_HOME", &data)
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(data.join("ran").exists());
+    let names = fs::read_dir(data.join("hard-eng"))?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    assert_eq!(names, BTreeSet::from(["tools".into()]));
+    Ok(())
+}
+
+#[test]
 fn only_the_changed_lines_count_when_the_file_has_other_uncovered_lines()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("covered-old-gap")?;
