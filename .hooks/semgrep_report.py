@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from typing import TypedDict
+from typing import TextIO, TypedDict
 
 from gate_config import nonproduction_source
 from generated_marks import generated_sources
@@ -363,3 +363,13 @@ def merge_retry(path: Path, first: str, left: set[str], clear: bool) -> None:
         path.write_text(first)
         return
     path.write_text(json.dumps(report))
+
+
+def complete_log(log: TextIO) -> bool:
+    from process_group import judge_scanner_log
+
+    try:
+        judge_scanner_log("semgrep", log, 0)
+    except ValueError:
+        return False
+    return True
