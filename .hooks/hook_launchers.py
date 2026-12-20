@@ -20,28 +20,32 @@ if [ -x "$original" ]; then
 fi
 python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push < "$input"
 """
-HUSKY_CHAINED_LAUNCHER = CHAINED_LAUNCHER.replace(
-    'if [ -x "$original" ]; then\n  "$original" "$@"',
-    'if [ -f "$original" ]; then\n  sh -e "$original" "$@"',
-)
-OLD_WORKTREE_LAUNCHER = """#!/usr/bin/env sh
+
+
+def husky_form(launcher: str, hook: str) -> str:
+    return launcher.replace(
+        f'if [ -x "{hook}" ]; then\n  "{hook}" "$@"',
+        f'if [ -f "{hook}" ]; then\n  sh -e "{hook}" "$@"',
+    )
+
+
+HUSKY_CHAINED_LAUNCHER = husky_form(CHAINED_LAUNCHER, "$original")
+RUN_PROJECT_HOOK = """#!/usr/bin/env sh
 if [ -x "$0.project" ]; then
   "$0.project" "$@" || exit $?
 fi
-case "$1" in ""|*[!0]*) exit 0 ;; esac
-common=$(git rev-parse --path-format=absolute --git-common-dir)
+"""
+PREPARE_WORKTREE = """common=$(git rev-parse --path-format=absolute --git-common-dir)
 case "$common" in */.git) runner="${common%/.git}/.hooks/ship_actions.py" ;; *) exit 0 ;; esac
 [ ! -f "$runner" ] || python3 "$runner" "$(git rev-parse --show-toplevel)" || echo "Hard Eng could not prepare this worktree." >&2
 """
-OLD_HUSKY_WORKTREE_LAUNCHER = OLD_WORKTREE_LAUNCHER.replace(
-    'if [ -x "$0.project" ]; then\n  "$0.project" "$@"',
-    'if [ -f "$0.project" ]; then\n  sh -e "$0.project" "$@"',
+OLD_WORKTREE_LAUNCHER = (
+    RUN_PROJECT_HOOK + 'case "$1" in ""|*[!0]*) exit 0 ;; esac\n' + PREPARE_WORKTREE
 )
-WORKTREE_LAUNCHER = """#!/usr/bin/env sh
-if [ -x "$0.project" ]; then
-  "$0.project" "$@" || exit $?
-fi
-case "${0##*/}" in
+OLD_HUSKY_WORKTREE_LAUNCHER = husky_form(OLD_WORKTREE_LAUNCHER, "$0.project")
+WORKTREE_LAUNCHER = (
+    RUN_PROJECT_HOOK
+    + """case "${0##*/}" in
 post-merge) old=ORIG_HEAD ;;
 post-rewrite) [ "$1" = rebase ] || exit 0; old=ORIG_HEAD ;;
 *) case "$1" in ""|*[!0]*) [ "$3" = 1 ] || exit 0; old=$1 ;; *) old= ;; esac ;;
@@ -53,14 +57,10 @@ if [ -n "$old" ]; then
   [ ! -f .hooks/submodules.py ] || python3 .hooks/submodules.py "$old" HEAD
   exit 0
 fi
-common=$(git rev-parse --path-format=absolute --git-common-dir)
-case "$common" in */.git) runner="${common%/.git}/.hooks/ship_actions.py" ;; *) exit 0 ;; esac
-[ ! -f "$runner" ] || python3 "$runner" "$(git rev-parse --show-toplevel)" || echo "Hard Eng could not prepare this worktree." >&2
 """
-HUSKY_WORKTREE_LAUNCHER = WORKTREE_LAUNCHER.replace(
-    'if [ -x "$0.project" ]; then\n  "$0.project" "$@"',
-    'if [ -f "$0.project" ]; then\n  sh -e "$0.project" "$@"',
+    + PREPARE_WORKTREE
 )
+HUSKY_WORKTREE_LAUNCHER = husky_form(WORKTREE_LAUNCHER, "$0.project")
 LAUNCHERS = {
     PYTHON_LAUNCHER,
     SHELL_LAUNCHER,
