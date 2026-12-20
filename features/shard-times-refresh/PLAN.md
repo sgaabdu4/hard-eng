@@ -1,6 +1,6 @@
 # Refresh the CI test times
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -33,9 +33,9 @@ Authority: Autonomous — the builder brief authorizes local commits and checks.
 
 ## Acceptance + steps
 
-- [ ] Logic: The splitter reads the committed weights and splits the discovered files with them (brief, item 4) → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly`.
-- [ ] Logic: All 567 files have measured weights from CI run 50560752758 (#1556, suggestion 1). Each of the 12 shards carries 1,185 worker seconds, against 867 to 1,534 before → N/A — the reports are outside the repository. Use `discover_test_files`, `measured_seconds`, `shard_weights` and `split` on those reports and record both splits in `measure.log`.
-- [ ] Logic: The refresh changes only the weights (brief, items 2 and 3) → N/A — inspect the plan and data commits in order. The data file must have an empty diff against `856c45106`.
+- [x] Logic: The splitter reads the committed weights and splits the discovered files with them (brief, item 4) → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly`.
+- [x] Logic: All 567 files have measured weights from CI run 50560752758 (#1556, suggestion 1). Each of the 12 shards carries 1,185 worker seconds, against 867 to 1,534 before → N/A — the reports are outside the repository. Use `discover_test_files`, `measured_seconds`, `shard_weights` and `split` on those reports and record both splits in `measure.log`.
+- [x] Logic: The refresh changes only the weights (brief, items 2 and 3) → N/A — inspect the plan and data commits in order. The data file must have an empty diff against `856c45106`.
 
 ## Baseline + execution
 
@@ -53,8 +53,9 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Logs stay outside the repository. For CI run 50560752758, `discover_test_files`, `measured_seconds`, `shard_weights` and `split` gave 567 measured weights, none scaled by size and 1,185 worker seconds per shard, rounded (`measure.log`). All 12 original file lists matched CI (`assignments.log`). The two test files passed all 84 tests (`focused.log`), including every hit for `shard-times` and `shard_weights` below. Branch checks and review remain.
+Result: Passed
+Evidence: Logs stay outside the repository. For CI run 50560752758, `discover_test_files`, `measured_seconds`, `shard_weights` and `split` gave 567 measured weights, none scaled by size and 1,185 worker seconds per shard, rounded (`measure.log`). All 12 original file lists matched CI (`assignments.log`). The two test files passed all 84 tests (`focused.log`), including every hit for `shard-times` and `shard_weights` below. Static, quick and rest passed at `c510d4993`. The coordinator ran the row 1 test again (1 passed), replayed both splits from the reports with the same numbers, and read an empty data diff against `856c45106`. The independent review by Codex was clean at `c510d4993`. The branch was then rebased onto develop `9a4ed53f6`, which adds `tests/test_look_rename.py` and `tests/test_look_rename_cases.py`. These two files have no measured weight and scale by size until the next refresh. On the reports of that tree's CI run 50567829543, the split with these weights gave 988 to 1,344 worker seconds per shard, against 987 to 1,654 with the old weights.
+Hook work: measured at `c510d4993` against develop `f79c2ebe0` with `hook_work.py --base origin/develop`: stop, pre-push, session, guard and guard-sibling each gave counts head <= base yes and CPU difference inside the control band yes.
 
 - `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly`
 - `tests/test_shard_workflow.py::test_shard_weights_balance_by_committed_times_and_scale_unknown_files`
