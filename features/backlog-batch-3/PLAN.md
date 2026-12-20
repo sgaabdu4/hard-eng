@@ -9,7 +9,7 @@ Journeys: N/A — Hard Eng has no app screens; each change is a printed line of 
 
 ## Sources + coverage
 
-Sources: issue 1416, read in full; issue 1395, read in full; issue 1398, read in full; issue 1464, read in full; issue 1471, read in full; the coordinator's brief for batch 3 of 20 Dec 2026 with the standing rules of the batch 1 brief, read in full; the coordinator's send-back on 1471 of 20 Dec 2026, read in full; the coordinator's ruling on the second reader of 20 Dec 2026, read in full
+Sources: issue 1416, read in full; issue 1395, read in full; issue 1398, read in full; issue 1464, read in full; issue 1471, read in full; the coordinator's brief for batch 3 of 20 Dec 2026 with the standing rules of the batch 1 brief, read in full; the coordinator's send-back on 1471 of 20 Dec 2026, read in full; the coordinator's ruling on the second reader of 20 Dec 2026, read in full; the review of round 1 at `60681fe9b` and the coordinator's ruling on it of 20 Dec 2026, read in full
 Reviewer: A second reader read only the sources and this plan at `0ac405c15`. It found: no coverage rows (the Sources line said the brief was the only source); no row for the copy step of 1464 or for the reason in its line; no row for any case, for the nine closing words of 1398 or for the closed list of what may follow one; no proof that the 1416 reference had room and that no rule text was cut; 1395 marked done while the plan path of its reproduction stays open; no record whether a call reads the prepared update's rule list; no proof named for the token and prose edits of 1416; two acceptance lines that no source states. Each is repaired in the rows below; the two lines stay, each with its source.
 Deliverables: None
 
@@ -23,6 +23,13 @@ Deliverables: None
 - 1398 the nine closing words, in any case: In scope — each of the nine closing words of the issue, in lower, upper and mixed case
 - 1398 what may follow a closing word, as a closed list: In scope — only an optional colon, then spaces or tabs, then
 - 1398 near misses: In scope — near misses pass with no finding
+- Round 1 ruling A, the check reads the raw body, code and comments too: In scope — is refused anywhere in the raw body
+- Round 1 ruling A, a code span between the word and the reference passes: In scope — a code span between the word and the reference
+- Round 1 ruling A, a quoted example with a real issue number is refused: In scope — a quoted example with a real issue number is refused
+- Round 1 ruling B, one closing word result on every path for a body not sent yet: In scope — give one closing word result
+- Round 1 ruling B, GitHub only: In scope — a GitLab body keeps its closing word
+- Round 1 ruling B, the policy is not loaded twice: In scope — loads no policy for it
+- Round 1 ruling C, every failure kind of the iOS step: In scope — a nonzero exit, the time limit and a start failure
 - 1398 a PR into the default branch keeps its closing lines: In scope — a closing line into the default branch
 - 1398 repository that merges by squash: In scope — the rule is the same in every repository
 - 1398 suggestions 2 and 3, a release step that collects reference lines and checks each issue is closed: Proposal — put off, because the brief names only the refusal for 1398 ("pr-text must refuse a closing word ... and name `Refs #N` as the form to use"); yes — user, standing authority of 2026-11-11 (the builder decides and does not wait), applied in the coordinator ruling of 20 Dec 2026
@@ -60,13 +67,16 @@ Authority: Autonomous — the coordinator's brief names the five issues, their o
 - [x] Regression: 1398, pr-text refuses a closing word before an issue reference when the PR base is not the default branch, and names the reference form → `tests/test_closing_words.py::test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused` fails before the fix in `.hooks/pr_text.py` and `.hooks/closing_words.py`
 - [x] 1398: each of the nine closing words of the issue, in lower, upper and mixed case, is refused → `tests/test_closing_words.py::test_each_closing_word_of_github_is_refused_in_any_case`
 - [x] 1398: after a closing word, the rule reads only an optional colon, then spaces or tabs, then an issue number or an owner/repo issue number; each of these is refused → `tests/test_closing_words.py::test_what_may_follow_a_closing_word_is_refused`; a dash, a word, a reference with no digit, two colons and no space each pass → `tests/test_closing_words.py::test_a_thing_just_outside_the_closed_list_passes`
-- [x] 1398 near misses pass with no finding: the closing word in a code span, a closing word with no issue number, a reference line, a closing line into the default branch → `tests/test_closing_words.py::test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes`
+- [x] 1398 near misses pass with no finding: a closing word with no issue number, a reference line, a closing line into the default branch → `tests/test_closing_words.py::test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes`
+- [x] Round 1 ruling A: a closing word before an issue reference is refused anywhere in the raw body, in a code span, a code fence, a comment, a code span over two lines and after a quoted comment opener; it failed before its fix commit → `tests/test_closing_words.py::test_a_closing_word_is_refused_anywhere_in_the_body`; a code span between the word and the reference passes → `tests/test_closing_words.py::test_a_thing_just_outside_the_closed_list_passes`; a quoted example with a real issue number is refused, a stated limit under Risks + recovery
+- [x] Round 1 ruling B: the `pr-text` command, the create hook and the host create tool give one closing word result for one body and base, with and without screen paths; the check sits once, in the shared body rules, and loads no policy for it; it failed before its fix commit → `tests/test_closing_words.py::test_every_path_for_an_unsent_body_gives_the_same_closing_word_result`; a GitLab body keeps its closing word → `tests/test_closing_words.py::test_a_gitlab_body_keeps_its_closing_word`
 - [x] 1398 limit: in a repository that merges by squash, the rule is the same in every repository (coordinator ruling of 20 Dec 2026) → N/A — a stated limit under Risks + recovery, with no code
 - [x] Regression: 1464, after a passed merge stage, one line that gives the reason and the copy step, printed once, and nothing after the ready stage or a failed merge → `tests/test_merge_landing.py::test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkout` fails before the fix in `.hooks/ship_actions.py`; it asserts the whole line
 - [x] Regression: 1471, The printed Flutter update step also refreshes iOS resolution, and a project with no iOS folder keeps today's text → `tests/test_freshness_steps.py::test_the_flutter_update_step_refreshes_the_ios_lock_files_only_with_an_ios_folder` fails before the fix in `.hooks/freshness.py`; a real iOS resolve on a Mac is not checked
 - [x] 1471: the local bump command still reads the Flutter steps; off a Mac it still runs the pub upgrade, as before the iOS step (source: the coordinator's send-back on 1471) → `tests/test_dependency_bump.py::test_the_bump_reads_the_flutter_step_with_the_ios_refresh`
 - [x] Regression: 1471 repair, off a Mac the bump runs the pub upgrade, passes, and its steps file holds one line that says the iOS lock files are not refreshed and names the Mac command → `tests/test_dependency_bump.py::test_off_a_mac_the_bump_runs_the_update_and_lists_the_ios_step_for_a_mac` fails before the fix in `.hooks/dependency_bump.py`
 - [x] Regression: 1471 repair, on a Mac a failed iOS refresh keeps the listed pub upgrade, names the failure for a person and fails the job → `tests/test_dependency_bump.py::test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure` fails before the fix in `.hooks/dependency_bump.py`
+- [x] Round 1 ruling C: a nonzero exit, the time limit and a start failure of the iOS step each keep the listed upgrade, write the steps file, name the step for a person and fail the job; every other command runs as before; the time limit and start rows failed before their fix commit → `tests/test_dependency_bump.py::test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure`
 - [ ] Hook paths: the fixes of 1416, 1395 and 1471 touch code that a hook runs; they add no process start, and 1471 adds one folder check only when a Flutter package is stale → N/A — the coordinator times hook work
 
 ## Baseline + execution
@@ -78,6 +88,10 @@ Execution: One builder, issues in the brief's order: a red test commit, then a f
 ## Risks + recovery
 
 The closing words rule can refuse a pull request body that passed before. Recovery: write the reference form, or revert the fix commit.
+
+Limit: the check reads the raw body, so a quoted example with a real issue number is refused, also inside code or a comment. Way out: write the example without a real issue number, for example `#N`.
+
+Limit: with no named base, a body that is not sent yet goes into the default branch, as the GitHub CLI reads it; a base set in the git config key that the CLI also reads is not read. In the create hook, a head branch that is in no checkout here gets the text rules only.
 
 Limit: in a repository that merges by squash, the PR text can become the commit message, and a closing word there closes the issue when that commit reaches the default branch. The rule still refuses a closing word in a PR into another base, the same in every repository; the release PR's closing lines close the issue instead. No code handles this case.
 
