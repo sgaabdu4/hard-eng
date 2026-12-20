@@ -175,7 +175,9 @@ def last_completed_review(
 ) -> tuple[str, dict[str, str]]:
     """The newest completed review of this branch since it was made, as its commit and record; empty when none exists, or when it counts for its run only and `once` is not asked."""
     common: Path | None = None
-    for commit, made in branch_reflog(root):
+    for index, (commit, made) in enumerate(branch_reflog(root)):
+        if made and not index:
+            break
         common = common or common_dir(root)
         done = store(root, commit, common=common).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
