@@ -218,6 +218,19 @@ def without_cites(line: str, design: str, cited: Cited | None = None) -> str:
     )
 
 
+def without_opening_quotes(line: str) -> str:
+    """The earlier line as a later read shows it: each double-quoted part of its opening words, before its first item, is taken out, since only the design-delta read that stored it let a quote stand there. The text after the first item stays whole, and a Design system line keeps its quotes, which cite the design text."""
+    first = ITEM_START.search(line)
+    if first is None or split_rule_line(line)[0] == "Design system":
+        return line
+    start, dash, opening = line[: first.start()].partition(" — ")
+    if not dash or not QUOTE.search(opening):
+        return line
+    words = " ".join(QUOTE.sub("", opening).split()).replace(" :", ":")
+    kept = f"{words} " if words.strip(":;, ") else ""
+    return f"{start}{dash}{kept}{line[first.start() :]}"
+
+
 def _quoted_in_item(lines: list[str], cited: Cited) -> bool:
     """Whether a Fail line quotes an added or changed line of an item's image inside that item, where the item checks read it as the reviewer's own words."""
     items = [
