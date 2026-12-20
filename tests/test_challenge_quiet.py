@@ -14,7 +14,7 @@ import look_repair
 import look_reviewer
 import pytest
 from conftest import SEAL, fake_cli, git, gone
-from test_challenge import big, record_of
+from test_challenge import big, git_only_path, record_of
 
 QUOTA_THEN_QUIET = """#!{python}
 import subprocess, sys, time
@@ -182,13 +182,7 @@ def only_installed(
     """Only `reviewers` are installed agent programs; the folder for the pictures."""
     for name in {"claude", "codex", "agy"} - set(reviewers):
         (tmp_path / "bin" / name).unlink(missing_ok=True)
-    paths = [
-        tmp_path / "bin",
-        SEAL,
-        Path(sys.executable).parent,
-        Path("/usr/bin"),
-        Path("/bin"),
-    ]
+    paths = [tmp_path / "bin", SEAL, git_only_path(tmp_path)]
     monkeypatch.setenv("PATH", os.pathsep.join(map(str, paths)))
     folder = tmp_path / "work"
     folder.mkdir()
