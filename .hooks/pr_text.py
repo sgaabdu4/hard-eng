@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from closing_words import Closing, closing_problems, pull_closing, unsent_closing
 from gate_config import JsonObject, JsonValue
 from project_files import GIT_LISTING
 from source_scan import split_outside
@@ -214,7 +215,7 @@ def _label_problems(body: str) -> list[str]:
     return list(dict.fromkeys(found_problems))
 
 
-def body_problems(body: str) -> list[str]:
+def body_problems(body: str, closing: Closing | None = None) -> list[str]:
     """List every failing PR body rule in one pass; empty when it passes."""
     problems: list[str] = []
     opening = next((line for line in body.splitlines() if line.strip()), "")
@@ -245,6 +246,7 @@ def body_problems(body: str) -> list[str]:
             "or `Not checked: None — <reason>`"
         )
     problems.extend(_size_problems(body))
+    problems.extend(closing_problems(body, *closing) if closing else [])
     return problems
 
 
@@ -264,7 +266,6 @@ def _at(value: JsonValue, *keys: str) -> JsonValue:
 
 def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
     """Name what the text of a pull request lacks, as GitHub gives it; None when it passes. CI, `pr-text` and `ship` all call this."""
-    from closing_words import pull_closing_problems
     from shipping import ShippingError, load_policy
     from update_runner import UPDATE_BRANCH
 
@@ -284,7 +285,7 @@ def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
     if policy is not None and _at(pull, "base", "ref") != policy["base"]:
         return None
     body = str(pull.get("body") or "")
-    problems = body_problems(body) + pull_closing_problems(pull, body, root)
+    problems = body_problems(body, pull_closing(pull, root))
     if (
         policy is not None
         and policy["ui_paths"]
@@ -619,7 +620,7 @@ def local_body_problems(
     """What CI's text and screen checks find in a body that is not sent yet; a local picture path counts when it exists under `pictures`."""
     from shipping import ShippingError
 
-    problems = body_problems(body)
+    problems = body_problems(body, unsent_closing(root, base))
     try:
         policy = load_pr_policy(root, guarded=guarded)
     except ShippingError as error:
@@ -678,10 +679,7 @@ def local_body_problems(
 def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
     body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
     pictures = None if body_file == "-" else Path(body_file).resolve().parent
-    from closing_words import local_closing_problems
-
     problems = local_body_problems(root, body, base, pictures)
-    problems += local_closing_problems(root, body, base)
     if problems:
         joined = "\n".join(problems)
         print(f"Hard Eng: {joined}", file=sys.stderr)

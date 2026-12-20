@@ -6,6 +6,8 @@ from pathlib import Path
 
 from gate_config import JsonObject
 
+type Closing = tuple[str, Callable[[], str]]
+
 CLOSING = re.compile(
     r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)\b",
     re.IGNORECASE,
@@ -30,13 +32,12 @@ def closing_problems(body: str, base: str, default: Callable[[], str]) -> list[s
     ]
 
 
-def pull_closing_problems(pull: JsonObject, body: str, root: Path) -> list[str]:
-    """The closing word problems of a pull request as GitHub gives it; its own record names the default branch, else this clone does."""
+def pull_closing(pull: JsonObject, root: Path) -> Closing:
+    """The base and default branch of a pull request as GitHub gives it; its own record names the default branch, else this clone does."""
     from forge import release_branch
     from pr_text import _at
 
-    return closing_problems(
-        body,
+    return (
         str(_at(pull, "base", "ref") or ""),
         lambda: (
             str(_at(pull, "base", "repo", "default_branch") or "")
@@ -45,16 +46,12 @@ def pull_closing_problems(pull: JsonObject, body: str, root: Path) -> list[str]:
     )
 
 
-def local_closing_problems(root: Path, body: str, base: str | None) -> list[str]:
-    """The closing word problems of a body that is not sent yet: the pull request goes into `base`, else into the shipping base."""
-    from forge import release_branch
-    from pr_text import load_pr_policy
-    from shipping import ShippingError
+def unsent_closing(root: Path, base: str | None) -> Closing:
+    """The base and default branch of a body that is not sent yet: no named base is the default branch, as the GitHub CLI reads it; off GitHub there is no default branch, so the rule passes."""
 
-    if base is None:
-        try:
-            policy = load_pr_policy(root, guarded=False)
-        except ShippingError:
-            policy = None
-        base = policy["base"] if policy else ""
-    return closing_problems(body, base, lambda: release_branch(root))
+    def default() -> str:
+        from forge import detect_forge, release_branch
+
+        return "" if detect_forge(root) == "gitlab" else release_branch(root)
+
+    return base or "", default
