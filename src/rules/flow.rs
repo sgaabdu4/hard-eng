@@ -590,7 +590,14 @@ fn known_position(id: &Node, target: bool) -> bool {
             }
             "if_statement" | "while_statement" | "do_statement" => !direct || field("condition"),
             "pair_pattern" => !direct || field("key"),
-            "export_statement" => !direct || field("value"),
+            "export_statement" => {
+                !direct
+                    || field("value")
+                    || (matches!(id.lang(), Language::TypeScript | Language::Tsx)
+                        && parent
+                            .children()
+                            .any(|token| matches!(token.kind().as_ref(), "=" | "namespace")))
+            }
             "map_element" | "throw_expression" => {
                 id.lang() == &Language::Dart
                     && parent

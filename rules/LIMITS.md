@@ -104,7 +104,7 @@ The grammar can represent a non-variable name as its own token kind.
 | --- | --- | --- |
 | Shared | Declaration values, assignment right sides, operands, conditions, calls and arguments, receivers, indices, grouping, collection values, expression statements, returns, interpolation and awaited expressions | Member names after a dot, labels, type names and import sources |
 | JavaScript and JSX | Initializers and increments in loop headers, iteration sources, constructor calls, arrow bodies, sequences, ternaries, spread, computed keys in subscripts, shorthand properties, export values and JSX expressions | Uncomputed property keys, binding keys in pairs, import names before an alias and export aliases |
-| TypeScript and TSX | Web reads, with export values limited to `export { d }`, `export default d` and `export { d as e }`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names plus type annotations |
+| TypeScript and TSX | Web reads, including `export { d }`, `export default d`, `export { d as e }` and `export = d`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names, type annotations and the namespace name in `export as namespace d` |
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
 | Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. List values and map values are reads. A set entry and a map key count as writes. | Named argument labels and signature names |
 
@@ -115,11 +115,10 @@ the local `d`. If the only write is `let d = 0`, the engine reports
 20 December 2026 allows this engine-only finding because the local
 delay has one literal value.
 
-In TypeScript and TSX, `export = d` and `export as namespace d` have
-the same syntax tree. The identifier under `export_statement` has no
-field name, so the engine counts it as a write and stops following
-`d`. The ruling of 20 December 2026 records this known miss against
-the reference for follow-up.
+In TypeScript and TSX, `export = d` reads the local value.
+The name in `export as namespace d` belongs to a separate namespace.
+Neither writes the local `d`. The `=` and `namespace` tokens distinguish
+these forms even though the identifier has no field name.
 The reviewer found `export =` in 48 of 48,004 real files. None used
 the exported name as a delay.
 
