@@ -1,0 +1,45 @@
+id: hot-path-bool-array
+language: Dart
+rule:
+  any:
+    - kind: constructor_invocation
+      regex: '^List\s*<\s*bool\s*>\s*\.\s*filled\s*\('
+    - kind: call_expression
+      has: {field: function, regex: '^List\s*\.\s*filled$'}
+      all:
+        - has:
+            field: arguments
+            has:
+              any: [{kind: 'true'}, {kind: 'false'}]
+              follows: {regex: '^,$'}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        List<bool>.filled(n, value);
+        List.filled(n, false);
+      }
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        List.filled(n, true);
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      Uint8List(n);
+    }
+near:
+  - |-
+    Future<void> f() async {
+      List.filled(n, value);
+    }
+  - |-
+    Future<void> f() async {
+      List<int>.filled(n, 0);
+    }
+  - |-
+    Future<void> f() async {
+      List<bool>.empty();
+    }

@@ -1,0 +1,42 @@
+id: hot-path-regex-in-function
+language: Dart
+rule:
+  kind: call_expression
+  has: {field: function, regex: '^RegExp$'}
+  all:
+    - has:
+        field: arguments
+        has:
+          kind: string_literal
+          follows: {regex: '^\($'}
+          not: {has: {kind: template_substitution, stopBy: end}}
+    - inside: {kind: function_body, stopBy: end}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        RegExp('a');
+        RegExp(r'b');
+      }
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        final test = () => RegExp('a', caseSensitive: false);
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      final x = word.hasMatch(text);
+    }
+near:
+  - |-
+    Future<void> f() async {
+      RegExp(name);
+    }
+  - |-
+    final a = RegExp('a');
+  - |-
+    Future<void> f() async {
+      RegExp('a$varName');
+    }

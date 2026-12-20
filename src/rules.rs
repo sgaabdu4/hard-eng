@@ -344,6 +344,7 @@ fn language(path: &str) -> Option<Language> {
         "tsx" => Some(Language::Tsx),
         "js" | "jsx" | "mjs" | "cjs" => Some(Language::JavaScript),
         "py" | "pyi" => Some(Language::Python),
+        "dart" => Some(Language::Dart),
         _ => None,
     }
 }

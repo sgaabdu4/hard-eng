@@ -70,7 +70,8 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
         "typescript" | "ts" => "typescript",
         "javascript" | "js" | "jsx" => "javascript",
         "python" => "python",
-        _ => return Err("expected TypeScript, JavaScript or Python".into()),
+        "dart" => "dart",
+        _ => return Err("expected TypeScript, JavaScript, Python or Dart".into()),
     };
     let expected = format!("{id}.{suffix}.yml");
     if name != expected {

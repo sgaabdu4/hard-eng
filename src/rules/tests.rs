@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn dart_rules_share_a_tree_and_read_their_own_scopes() -> Result<(), String> {
+    let yaml = r#"id: first
+language: Dart
+rule: {kind: identifier, regex: '^bad$'}
+---
+bad:
+  - source: 'void run() { bad(); }'
+    lines: [1]
+good: ['void run() { ok(); }']
+near: ['void run() { badger(); }']
+"#;
+    let second = yaml
+        .replace("first", "second")
+        .replace("rule:", "scope: owned-source\nrule:");
+    let engine = Engine::load(&[("first.dart.yml", yaml), ("second.dart.yml", &second)])?;
+    let code = "void run() { bad(); }";
+    let scan = engine.scan([
+        ("lib/x.dart", code),
+        ("test/x_test.dart", code),
+        ("lib/x.dart.txt", code),
+    ])?;
+    assert!(scan.partial_files.is_empty());
+    assert_eq!(scan.findings.len(), 2);
+    assert_eq!(engine.parses.get(), 1);
+    assert_eq!(
+        engine.scan([("lib/x.dart", "void run( {")])?.partial_files,
+        ["lib/x.dart"]
+    );
+    let ui = Context {
+        ui: true,
+        ..Context::default()
+    };
+    let library = Context {
+        library: true,
+        ..ui
+    };
+    for (scope, path, context, want) in [
+        ("colour", "lib/View.dart", ui, true),
+        ("colour", "lib/Theme.dart", ui, false),
+        ("typed", "lib/Palette.dart", ui, false),
+        ("typed", "lib/View.dart", ui, true),
+        ("screen", "lib/View.dart", ui, true),
+        ("screen", "lib/View.dart", library, false),
+        ("screen", "lib/View.dart", Context::default(), false),
+        (
+            "test-or-e2e",
+            "integration_test/a.dart",
+            Context::default(),
+            true,
+        ),
+        ("test", "lib/a_test.dart", Context::default(), true),
+    ] {
+        let file = yaml.replace("rule:", &format!("scope: {scope}\nrule:"));
+        let reader = Engine::load(&[("first.dart.yml", &file)])?;
+        let scan = reader.scan_with_context([(path, code, context)])?;
+        assert_eq!(!scan.findings.is_empty(), want, "{scope} {path}");
+    }
+    Ok(())
+}
+
+#[test]
 fn expression_wrappers_keep_the_inner_value_and_location() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for (file, source, rule) in [

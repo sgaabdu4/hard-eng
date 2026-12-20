@@ -82,10 +82,10 @@ impl Scope {
         {
             return false;
         }
-        let token = matches!(ext, "js" | "ts") && theme(path);
+        let token = matches!(ext, "js" | "ts" | "dart") && theme(path);
         match self {
             Self::Owned | Self::Journey => true,
-            Self::OwnedSource => ext == "py" && !test(path),
+            Self::OwnedSource => matches!(ext, "py" | "dart") && !test(path),
             Self::Module => {
                 ext == "py"
                     && !path.ends_with("/__init__.py")
@@ -94,7 +94,7 @@ impl Scope {
             }
             Self::Test => test(path),
             Self::TestOrE2e => test(path) || e2e(path),
-            _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx") => false,
+            _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx" | "dart") => false,
             Self::Production | Self::Web => true,
             Self::Colour => !theme(path),
             Self::Jsx => matches!(ext, "jsx" | "tsx") && !theme(path),
@@ -222,6 +222,12 @@ impl<'a> Facts<'a> {
 
     fn ui_test(&self) -> bool {
         *self.ui_test.get_or_init(|| {
+            if self.file.ends_with(".dart") {
+                let source = self.tree.root().text();
+                return e2e(self.file)
+                    || source.contains("package:flutter_test/")
+                    || source.contains("package:integration_test/");
+            }
             if self.tree.root().kind() == "module" {
                 return e2e(self.file)
                     || self.tree.root().dfs().any(|node| {
