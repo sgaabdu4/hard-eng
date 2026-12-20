@@ -1,0 +1,69 @@
+id: hot-path-sequential-awaits
+language: Dart
+rule:
+  kind: local_variable_declaration
+  has:
+    kind: initialized_variable_declaration
+    regex: '=\s*await\b'
+    has: {kind: identifier, pattern: $FIRST}
+  precedes:
+    kind: local_variable_declaration
+    regex: '=\s*await\b'
+    not:
+      has: {kind: identifier, pattern: $FIRST, stopBy: end}
+  not:
+    any:
+      - follows: {kind: local_variable_declaration, regex: '=\s*await\b'}
+      - all:
+          - has:
+              kind: call_expression
+              stopBy: end
+              has:
+                field: function
+                kind: member_expression
+                has:
+                  kind: identifier
+                  pattern: $OWNER
+                  regex: '(?:^|[._A-Z])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)'
+          - precedes:
+              has:
+                kind: member_expression
+                stopBy: end
+                has: {kind: identifier, pattern: $OWNER}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        final a = await f();
+        final b = await g();
+        final c = await h();
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        var a = await f();
+        var b = await g();
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      await Future.wait([f(),g()]);
+    }
+near:
+  - |-
+    Future<void> f() async {
+      final a = await f();
+      final b = await g(a);
+    }
+  - |-
+    Future<void> f() async {
+      final a = await session.f();
+      final b = await session.g();
+    }
+  - |-
+    Future<void> f() async {
+      final a = await f();
+      log(a);
+      final b = await g();
+    }
