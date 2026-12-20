@@ -4,13 +4,19 @@ rule:
   any:
     - kind: await_expression
       regex: '^await\s+null$'
-    - any: [{kind: call_expression}, {kind: constructor_invocation}]
+    - any: [{kind: call_expression}, {kind: constructor_invocation}, {kind: new_expression}]
       all:
         - any:
-            - regex: '^(?:scheduleMicrotask|Timer\s*\.\s*run|Future(?:\s*<[^()]*>)?(?:\s*\.\s*microtask)?)\s*\('
-            - regex: '^(?:Timer|Future(?:\s*<[^()]*>)?\s*\.\s*delayed)\s*\(\s*(?:const\s+)?Duration\s*(?:\.\s*zero|\(\s*(?:(?:milliseconds|microseconds)\s*:\s*(?:\d|1[0-6])\s*)?\))\s*[,)]'
+            - regex: '^(?:new\s+)?(?:scheduleMicrotask|Timer\s*\.\s*run|Future(?:\s*<[^()]*>)?(?:\s*\.\s*microtask)?)\s*\('
+            - regex: '^(?:new\s+)?(?:Timer|Future(?:\s*<[^()]*>)?\s*\.\s*delayed)\s*\(\s*(?:const\s+)?Duration\s*(?:\.\s*zero|\(\s*(?:(?:milliseconds|microseconds)\s*:\s*(?:\d|1[0-6])\s*)?\))\s*[,)]'
 ---
 bad:
+  - source: |-
+      void f() {
+        new Timer(Duration.zero, run);
+        new Future(run);
+      }
+    lines: [2, 3]
   - source: |-
       Future<void> f() async {
         Future(work);
@@ -68,6 +74,8 @@ good:
       await result;
     }
 near:
+  - |-
+    void f() { new Timer(Duration(seconds: 7), run); }
   - |-
     Future<void> f() async {
       Timer(Duration(milliseconds: 17), work);

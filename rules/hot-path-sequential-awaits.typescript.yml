@@ -1,6 +1,6 @@
 id: hot-path-sequential-awaits
 language: TypeScript
-syntax: groups
+syntax: values
 rule:
   any:
     - all:
@@ -9,6 +9,22 @@ rule:
             inside:
               kind: lexical_declaration
               inside: {kind: for_statement}
+        - not:
+            all:
+              - has:
+                  field: value
+                  pattern: await $S.$M($$$)
+                  has:
+                    kind: member_expression
+                    stopBy: end
+                    has:
+                      field: object
+                      pattern: $S
+                      regex: &ordered '(?:^|[._])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)|[a-z](?:S(?i:ession)|C(?i:onnection|onn|ursor|hannel)|T(?i:ransaction|rx|x)|R(?i:eadline|eader|l)|W(?i:riter|s)|S(?i:ocket)|D(?i:ialog)|L(?i:ock)|M(?i:utex)|Q(?i:ueue)|P(?i:age))(?:[^a-z]|$)'
+              - precedes:
+                  stopBy: {not: {regex: '^,$'}}
+                  kind: variable_declarator
+                  has: {field: value, pattern: 'await $S.$N($$$)'}
         - has: {field: name, kind: identifier, pattern: $FIRST}
         - has: {field: value, kind: await_expression}
         - precedes:
@@ -68,7 +84,7 @@ rule:
                       has:
                         field: object
                         pattern: $S
-                        regex: '(?:^|[._])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)|[a-z](?:S(?i:ession)|C(?i:onnection|onn|ursor|hannel)|T(?i:ransaction|rx|x)|R(?i:eadline|eader|l)|W(?i:riter|s)|S(?i:ocket)|D(?i:ialog)|L(?i:ock)|M(?i:utex)|Q(?i:ueue)|P(?i:age))(?:[^a-z]|$)'
+                        regex: *ordered
               - precedes:
                   stopBy: *statement
                   has:
@@ -113,6 +129,12 @@ bad:
 good:
   - 'const [a, b] = await Promise.all([one(), two()])'
 near:
+  - |-
+    const a = await activePage.get() as unknown; const b = await activePage.put();
+  - |-
+    const a = await activePage.get(); const b = await activePage.put?.();
+  - |-
+    const a = await activePage.get(), b = await activePage.put();
   - 'for (let a = await f(), b = await g(); a < b; a++) {}'
   - 'const a = await load(); const b = await next(a);'
   - 'const a = await load(); const b = await next(() => a);'

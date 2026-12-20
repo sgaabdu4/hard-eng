@@ -8,6 +8,7 @@ rule:
   inside:
     stopBy: end
     any:
+      - regex: '^(?:await\s+)?page\s*\.\s*request\s*\.'
       - follows: &step
           stopBy: end
           has:
@@ -21,6 +22,7 @@ rule:
           regex: '^(?:[\w$]+\.)*request\.(post|put|patch|delete)\('
     inside:
       kind: statement_block
+      stopBy: end
       inside:
         any: [{kind: arrow_function}, {kind: function_expression}]
         inside:
@@ -30,6 +32,14 @@ rule:
             regex: '(?:^|\.)test(?:\s*\.\s*only)?\s*\('
 ---
 bad:
+  - source: |-
+      import {test} from "@playwright/test";
+      test("check", async ({page}) => { if (ready) { await page.request.post("/"); } });
+    lines: [2]
+  - source: |-
+      import {test} from "@playwright/test";
+      test("check", async ({page}) => { await page.request.post("/"); });
+    lines: [2]
   - source: |-
       import {test} from "@playwright/test"; test("go",async ({page,request})=>{await Promise.all([page.waitForResponse("/"), request.post("/")]);})
     lines: [1]

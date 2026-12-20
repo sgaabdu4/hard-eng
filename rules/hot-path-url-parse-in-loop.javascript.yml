@@ -161,21 +161,25 @@ rule:
                                               kind: identifier
                                               pattern: $MID
                                               stopBy: end
-                                        - inside:
-                                            kind: lexical_declaration
-                                            any:
-                                              - regex: '^const\b'
-                                              - inside:
-                                                  kind: for_statement
-                                                  stopBy: end
-                                            follows:
-                                              pattern: const $MID = $VALUE
-                                              stopBy: end
-                                              has:
+                                        - any:
+                                            - follows: &prior
                                                 kind: variable_declarator
-                                                has:
-                                                  field: value
-                                                  any: *derived
+                                                stopBy: end
+                                                all:
+                                                  - has: {field: name, pattern: $MID}
+                                                  - has: {field: value, any: *derived}
+                                            - inside:
+                                                kind: lexical_declaration
+                                                stopBy: end
+                                                any:
+                                                  - regex: '^const\b'
+                                                  - inside: {kind: for_statement, stopBy: end}
+                                                  - inside: *destructured
+                                                follows:
+                                                  kind: lexical_declaration
+                                                  regex: '^const\b'
+                                                  stopBy: end
+                                                  has: *prior
 ---
 bad:
   - source: 'for (const x of xs) { new URL(base); URL.parse(base); }'
@@ -296,6 +300,10 @@ good:
   - 'const parsed = new URL(base); for (const x of xs) { use(parsed, x) }'
   - 'URL.parse(base)'
 near:
+  - |-
+    for (const x in xs) { const before=0, z = xs[x]; const y = z.url; URL.parse(y) }
+  - |-
+    for (const x in xs) { const z = xs[x], y = z.url; URL.parse(y) }
   - 'while (ready) { new URL(base) }'
   - 'for (const x of xs) { new URLPattern(base) }'
   - 'for (const x of xs) { parse(base) }'

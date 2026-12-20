@@ -69,6 +69,10 @@ when:
 ---
 bad:
   - source: |-
+      const x=loading && <Spinner/>
+    path: ui/screens/ButtonGroup.tsx
+    lines: [1]
+  - source: |-
       export const View = ({ isLoading }) => (!isLoading ? <List /> : <Spinner />);
     path: ui/screens/View.tsx
     lines: [1]
@@ -96,6 +100,9 @@ good:
   - source: 'const a=loading ? <RowSkeleton/> : <List/>'
     path: ui/screens/View.tsx
 near:
+  - source: |-
+      const x=loading && <Spinner/>
+    path: ui/screens/SaveButton.tsx
   - source: "const view = !isLoading ? <List/> : <Skeleton/>"
     path: ui/screens/View.tsx
   - source: 'const a=selected ? <Spinner/> : <List/>'

@@ -19,7 +19,17 @@ rule:
         stopBy: end
         any:
           - kind: call_expression
-            regex: '(?:^|\.)(?:useFakeTimers|setSystemTime|MockDate\.set|timekeeper\.(?:freeze|travel)|FakeTimers\.(?:withGlobal\([^)]*\)\s*\.\s*)?install)\s*\(|\bspyOn\s*\(\s*(?:(?:global|globalThis|window)\.)?Date\b|\bstubGlobal\s*\(\s*["'']Date["'']'
+            regex: '(?:^|\.)(?:useFakeTimers|setSystemTime|MockDate\.set|timekeeper\.(?:freeze|travel)|FakeTimers\??\.install)\s*(?:\?\.)?(?:<[^()]*>)?\s*\(|\bspyOn\s*\(\s*(?:(?:global|globalThis|window)\.)?Date\b|\bstubGlobal\s*\(\s*["'']Date["'']'
+          - kind: call_expression
+            has:
+              field: function
+              kind: member_expression
+              all:
+                - has: {field: property, regex: '^install$'}
+                - has:
+                    field: object
+                    kind: call_expression
+                    has: {field: function, regex: '(?:^|\.)FakeTimers\??\.withGlobal$'}
           - kind: new_expression
             regex: '^new\s+FakeTime\b'
 ---
@@ -37,6 +47,10 @@ bad:
 good:
   - 'const at=new Date(0)'
 near:
+  - |-
+    vi.useFakeTimers?.(); Date.now();
+  - |-
+    FakeTimers.withGlobal((globalThis)).install(); Date.now();
   - |-
     FakeTimers.withGlobal(globalThis).install(); Date.now();
   - 'vi.useFakeTimers(); Date.now()'

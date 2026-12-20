@@ -6,7 +6,7 @@ The build embeds every rule. Python rules read `.py` and `.pyi` files.
 Only README.md, CANDIDATES.md and LIMITS.md are documentation.
 TypeScript rules also run on TSX, and JavaScript rules also run on JSX.
 
-Use `id`, `language`, `rule` and optional `constraints`, `constants`, `scope` and `when` at the top level.
+Use `id`, `language`, `rule` and optional `constraints`, `constants`, `imports`, `scope` and `when` at the top level.
 The build rejects unsupported keys, including keys inside relations.
 Findings use the rule's `id`.
 Use a line containing only `---` before the examples. Each list must have
@@ -46,16 +46,36 @@ and optional-call punctuation. `operands` looks through groups, `as`
 and `satisfies` while retaining the call syntax. A match reports the
 location of the inner expression. Scope checks use the original tree.
 
+## Imported names
+
+Use `imports` to map a capture to its canonical targets. Import facts
+are read once per file on first use. Python recognises dotted imports,
+aliases, imported members and submodules, renamed members and stars.
+Assignment, parameter and function bindings mask earlier imports from
+their declaration through the enclosing function or module. A later
+binding replaces the earlier one. There is no flow analysis, export
+index or attempt to interpret dynamic imports.
+
+The Python consumers are `ai-sdk-retries` and the `hot-path-` checks for
+`in-process-cache`, `json-column`, `regex-in-function`, `serial-helper`,
+`url-parse-in-loop` and `whole-rows`. A target beginning with `*.`
+matches the final name in any module. The other Python hooks test
+literal spellings, module contents or test context. JavaScript and
+TypeScript check renamed assertions in `pbt-guards`. Dart checks
+prefixed palettes for `ui-typed-values` and `ui-colour-literal`.
+No resolver reads another file.
+
 ## Syntax variants
 
 `cargo test --test rule_variants` generates single-site edits of the
-bad and good examples for JavaScript, TypeScript and Python. It checks
-the originating rule's line numbers,
-including repeated findings, against the reviewed reference results.
-A path selects the grammar. The generator discards edits that the
-grammar rejects. It does not run a type checker or resolve names.
-Import statements with no applicable edit, empty
-modules and comments can contribute no variants.
+bad, good and near examples. Each rule and grammar has a row in
+`tests/data/rule_matrix.tsv`. Its six columns select paths, bindings,
+enclosing sites, syntax, parse errors and quoted or commented code.
+A binding exemption must state why the target does not need imports.
+`tests/data/rule_sites.jsonl` supplies import and review cases. The
+other cases come from the embedded examples, including located
+examples for each folder and suffix. The generator checks parsing.
+It does not check types. JSX examples in plain TypeScript test recovery.
 
 To repeat the comparison, use Semgrep 1.187.0, Python with PyYAML and
 a clone containing the pinned commit `17f491410`. The script extracts
@@ -70,13 +90,19 @@ python3 -B tests/rule_reference.py "$out/engine" "$out/reference" "$out/differen
 ```
 
 The reference and differences are JSON lines. Each record identifies
-the rule, path, edit, source and reported lines. A difference also
-includes the reference lines and the proposed exception, if any.
-The comparison fails for unclassified differences. Check every proposed
-exception against `CANDIDATES.md` before accepting the snapshot.
-The snapshot groups consecutive equal line lists with a repeat count,
-in reverse order so the test can pop them. Refresh
-`tests/data/rule_variants.json` only after checking the comparison.
+the rule, path, dimension, edited site, source and reported lines.
+The engine also reports partial parses. The closed list in
+`tests/data/rule_differences.tsv` records rule, grammar group, edit,
+site, direction, parse state, count, a digest of the exact inputs and
+both sets of locations, and a verdict. A new site or changed result
+invalidates the group. Review differences against `CANDIDATES.md`
+before changing that list. A pending verdict records the current
+behaviour without approving a change to what blocks.
+
+The gate checks a digest for each rule and extension over the ordered
+records including source, all repeated findings and partial state.
+Refresh `tests/data/rule_variants.json` from the reviewed snapshot
+only after the comparison has no unclassified differences.
 
 ## File scope
 
@@ -115,6 +141,9 @@ apply. Use `exceptStemSuffix: button` to skip one branch in files whose
 stem ends in Button, regardless of case. Every example of a rule with `when` needs a repository-relative `path`.
 Use `source` and `path` for passing cases and include `lines` for bad cases.
 The reader applies file selection and capture conditions to that path.
+Exercise each folder term with both a hit and a near miss. For an
+excluded stem suffix, use the term within a hit stem and at the end
+of a near-miss stem.
 Library examples supply library membership and UI examples supply UI membership.
 
 Test checks accept all eight JS and TS extensions. Use `test` for test

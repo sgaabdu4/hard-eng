@@ -1,14 +1,13 @@
-use ast_grep_config::from_str;
 use ast_grep_core::{AstGrep, Node, tree_sitter::StrDoc};
 use ast_grep_language::SupportLang as Lang;
 use hard_eng::rules::{Context, Engine};
-use serde_json::{Value, json};
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     ops::Range,
-    path::Path,
 };
 
 fn variants(source: &str, lang: Lang) -> Result<BTreeSet<(&'static str, String)>, String> {
@@ -340,166 +339,81 @@ fn variants(source: &str, lang: Lang) -> Result<BTreeSet<(&'static str, String)>
 #[path = "rule_variants/matrix.rs"]
 mod matrix;
 
+#[path = "rule_variants/forms.rs"]
+mod forms;
+
 #[test]
 fn every_rule_has_sweep_dimensions() -> Result<(), String> {
     let table = include_str!("data/rule_matrix.tsv");
     let sites = include_str!("data/rule_sites.jsonl");
-    let samples = matrix::cases(table, sites)?;
     assert!(matrix::cases(&table.lines().skip(2).collect::<Vec<_>>().join("\n"), sites).is_err());
     assert!(matrix::cases(&table.replacen("\twrapper\t", "\t\t", 1), sites).is_err());
-    assert!(!samples.is_empty());
-    println!("{} dimension cases", samples.len());
-    if let Some(path) = std::env::var_os("RULE_MATRIX") {
-        let engine = Engine::embedded()?;
-        let mut out = std::io::BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
-        for (id, path, dimension, site, text) in samples {
-            let context = Context {
-                ui: path.starts_with("ui/") || path.contains("/ui/"),
-                library: path.starts_with("ui/lib/"),
-                ..Context::default()
-            };
-            let (findings, partial) = engine
-                .scan_with_context([(path.as_str(), text.as_str(), context)])?
-                .into_parts();
-            let mut lines: Vec<_> = findings
-                .iter()
-                .filter(|h| h.rule.as_ref() == Some(&id))
-                .filter_map(|h| h.line)
-                .collect();
-            lines.sort_unstable();
-            writeln!(
-                out,
-                "{}",
-                json!([id, path, dimension, site, text, lines, !partial.is_empty()])
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        out.flush().map_err(|e| e.to_string())?;
-    }
     Ok(())
-}
-
-type Example = (String, Lang, String, String);
-
-fn examples() -> Result<Vec<Example>, String> {
-    let mut examples = Vec::new();
-    for entry in fs::read_dir("rules").map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.extension().is_none_or(|ext| ext != "yml") {
-            continue;
-        }
-        let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let (yaml, tests) = data.split_once("\n---\n").ok_or("missing samples")?;
-        let config: Value = from_str(yaml).map_err(|e| e.to_string())?;
-        let tests: Value = from_str(tests).map_err(|e| e.to_string())?;
-        let id = config["id"].as_str().ok_or("missing ID")?;
-        let scope = config["scope"].as_str().unwrap_or_default();
-        let languages = match config["language"].as_str() {
-            Some("JavaScript") => vec![Lang::JavaScript],
-            Some("TypeScript") if matches!(scope, "jsx" | "loading") => vec![Lang::Tsx],
-            Some("TypeScript") => vec![Lang::TypeScript, Lang::Tsx],
-            Some("Python") => vec![Lang::Python],
-            _ => continue,
-        };
-        for group in ["bad", "good"] {
-            for sample in tests[group].as_array().ok_or("expected examples")? {
-                let code = sample
-                    .as_str()
-                    .or_else(|| sample["source"].as_str())
-                    .ok_or("missing source")?;
-                for &lang in &languages {
-                    let doc = StrDoc::try_new(code, lang).map_err(|e| e.to_string())?;
-                    if doc.tree.root_node().has_error() {
-                        continue;
-                    }
-                    let dir = if id.starts_with("ui-") {
-                        "ui/screens"
-                    } else if matches!(scope, "test" | "test-or-e2e" | "journey") {
-                        "tests"
-                    } else {
-                        "src"
-                    };
-                    let mut file = Path::new(sample["path"].as_str().unwrap_or("")).to_path_buf();
-                    if file.as_os_str().is_empty() {
-                        file = Path::new(dir).join("View");
-                    }
-                    file.set_extension(match lang {
-                        Lang::Tsx => "tsx",
-                        Lang::TypeScript => "ts",
-                        Lang::Python => "py",
-                        _ if id.starts_with("ui-") => "jsx",
-                        _ => "js",
-                    });
-                    examples.push((
-                        id.to_owned(),
-                        lang,
-                        file.to_str().ok_or("non-UTF-8 path")?.to_owned(),
-                        code.to_owned(),
-                    ));
-                }
-            }
-        }
-    }
-    examples.sort_by_cached_key(|(id, _, path, src)| (id.clone(), path.clone(), src.clone()));
-    Ok(examples)
 }
 
 #[test]
 fn grammar_variants() -> Result<(), String> {
+    let table = include_str!("data/rule_matrix.tsv");
+    let sites = include_str!("data/rule_sites.jsonl");
+    let samples = matrix::cases(table, sites)?;
     let engine = Engine::embedded()?;
     let mut out = std::env::var_os("RULE_VARIANTS")
         .map(fs::File::create)
         .transpose()
-        .map_err(|e| e.to_string())?;
-    let mut total = 0;
-    type Runs = Vec<(usize, Vec<u32>)>;
-    let mut expected: BTreeMap<String, Runs> =
-        serde_json::from_str(include_str!("data/rule_variants.json")).map_err(|e| e.to_string())?;
-    let mut checked = 0;
+        .map_err(|e| e.to_string())?
+        .map(std::io::BufWriter::new);
     let mut forms = BTreeSet::new();
-    for (id, lang, path, source) in examples()? {
+    let mut hashes = BTreeMap::<String, Sha256>::new();
+    let mut expected: BTreeMap<String, String> =
+        serde_json::from_str(include_str!("data/rule_variants.json")).map_err(|e| e.to_string())?;
+    let total = samples.len();
+    for (id, path, dimension, site, text) in samples {
         let context = Context {
-            ui: path.starts_with("ui/"),
+            ui: path.starts_with("ui/") || path.contains("/ui/"),
             library: path.starts_with("ui/lib/"),
             ..Context::default()
         };
-        for (kind, text) in variants(&source, lang)? {
-            total += 1;
-            forms.insert(kind);
-            let (findings, partial) = engine
-                .scan_with_context([(path.as_str(), text.as_str(), context)])?
-                .into_parts();
-            assert!(partial.is_empty(), "{id} {path} {kind} {text}");
-            let mut lines: Vec<_> = findings
-                .into_iter()
-                .filter(|h| h.rule.as_ref() == Some(&id))
-                .filter_map(|h| h.line)
-                .collect();
-            lines.sort_unstable();
-            if let Some(file) = out.as_mut() {
-                writeln!(file, "{}", json!([id, path, kind, text, lines]))
-                    .map_err(|e| e.to_string())?;
-            } else {
-                let group = format!("{id} {path}");
-                let runs = expected
-                    .get_mut(&group)
-                    .ok_or_else(|| format!("no reference for {group}"))?;
-                let (remaining, want) = runs
-                    .last_mut()
-                    .ok_or_else(|| format!("extra variant for {group}"))?;
-                assert_eq!(&lines, want, "{group} {kind} {text}");
-                checked += 1;
-                *remaining -= 1;
-                if *remaining == 0 {
-                    runs.pop();
-                }
-            }
+        if dimension == "edit" {
+            forms.insert(site.clone());
+        }
+        let (findings, partial) = engine
+            .scan_with_context([(path.as_str(), text.as_str(), context)])?
+            .into_parts();
+        let mut lines = findings
+            .iter()
+            .filter(|h| h.rule.as_ref() == Some(&id))
+            .filter_map(|h| h.line)
+            .collect::<Vec<_>>();
+        lines.sort_unstable();
+        let record =
+            json!([id, path, dimension, site, text, lines, !partial.is_empty()]).to_string();
+        if let Some(file) = out.as_mut() {
+            writeln!(file, "{record}").map_err(|e| e.to_string())?;
+        } else {
+            let ext = path.rsplit('.').next().ok_or("missing extension")?;
+            let hash = hashes.entry(format!("{id}.{ext}")).or_default();
+            hash.update(record);
+            hash.update(b"\n");
         }
     }
-    if out.is_none() {
-        assert!(expected.values().all(Vec::is_empty), "missing variants");
-        assert_eq!(checked, total);
+    if let Some(file) = out.as_mut() {
+        file.flush().map_err(|e| e.to_string())?;
+    } else {
+        for (key, hash) in hashes {
+            let value = hash
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            assert_eq!(
+                expected.remove(&key),
+                Some(value),
+                "{key}: regenerate and review the reference comparison"
+            );
+        }
+        assert!(expected.is_empty(), "missing groups {expected:?}");
     }
+    let forms = forms.iter().map(String::as_str).collect::<BTreeSet<_>>();
     println!("{total} variants across {forms:?}");
     assert_eq!(
         forms,

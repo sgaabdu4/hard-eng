@@ -23,7 +23,7 @@ rule:
                     pattern: setTimeout
                 - not:
                     inside: &promise
-                      kind: program
+                      any: [{kind: program}, {kind: statement_block}]
                       stopBy: end
                       has:
                         any:
@@ -80,7 +80,7 @@ rule:
                     pattern: setTimeout
                 - inside: *promise
             - inside:
-                kind: program
+                any: [{kind: program}, {kind: statement_block}]
                 stopBy: end
                 has:
                   any:
@@ -118,6 +118,9 @@ constants:
   DELAY: {below: 17}
 ---
 bad:
+  - source: |-
+      async function load() { const { setTimeout } = require("node:timers/promises"); setTimeout() }
+    lines: [1]
   - source: |-
       setTimeout?.(run, 0)
     lines: [1]
@@ -256,6 +259,8 @@ good:
   - 'setTimeout(run, 500)'
   - 'await Promise.all(tasks)'
 near:
+  - |-
+    async function load() { const { setTimeout } = require("node:timers/promises"); setTimeout(17) }
   - |-
     const DELAY = 16;
     export function f(x) {

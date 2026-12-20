@@ -20,7 +20,7 @@ rule:
         - not:
             has:
               field: arguments
-              has: {kind: keyword_argument, regex: '^head\s*=\s*True$'}
+              has: {kind: keyword_argument, regex: '^head\s*=\s*(?:\(\s*)*True(?:\s*\))*$'}
     - pattern: $MODEL.objects.$OP($$$)
       not:
         inside:
@@ -57,6 +57,8 @@ bad:
 good:
   - q = "SELECT id FROM items"
 near:
+  - |-
+    rows = db.table("t").select("*", head=(True))
   - q = "SELECT count(*) FROM items"
   - q = "SELECT * FROM unnest(xs)"
   - q = "SELECT 1 WHERE EXISTS (SELECT * FROM t)"

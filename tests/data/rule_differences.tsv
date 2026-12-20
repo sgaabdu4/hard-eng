@@ -1,0 +1,467 @@
+rule	language	dimension	edit	side	parse	count	sha256	verdict
+ai-sdk-retries	py	binding	assignment	reference	whole	1	8c37e30a8f27f7f2e262cea91777a677727a25996b51b1291bc9a149e27715ee	rebound import
+ai-sdk-retries	py	binding	def	reference	whole	1	d7dc6dc35673e175140539c160e687139e0ed6cc817dd87be23604d1851062de	rebound import
+ai-sdk-retries	py	binding	star	engine	whole	1	58bb30956b4cf00c3bf917ebf559a89c77afd085ce16ab11fdea4e0923c495f6	wildcard import
+ai-sdk-retries	py	edit	declaration type	reference	whole	2	82f061ee4e2e5b139bd3e9037c49c23dac7c57aebd575bde1e4e42a5a7c78dae	rebound import
+ai-sdk-retries	py	edit	function	reference	whole	7	ad8d6c4d2f6c9df5d86c70ecab07a9e86c75fe700d9d84a5930befd566529196	function-local import used outside its scope / rebound import
+ai-sdk-retries	py	edit	if	reference	whole	5	661a7334d2a9e0e9b37fd8411235b0f53d6074bfb948d7d83c7f7e1c75989e5c	rebound import
+ai-sdk-retries	py	edit	parentheses	reference	whole	3	2bf366ca26aa4083f22c7a3cf04bc784c9897742aca480e64afc85ef44549aae	rebound import
+ai-sdk-retries	py	edit	switch	reference	whole	5	87e902fa84d99c282a421b4a1038c28898dccd16f438eee8d382595c7efe632e	rebound import
+ai-sdk-retries	py	edit	try	reference	whole	5	d825a1084dddfb2565af1f964f16cf4b8017c34a01fb3d4a9966831a31eb0ba9	rebound import
+ai-sdk-retries	py	enclosing	near	reference	whole	1	4b051eb196049753f8acbc94a0db6292429bb4dedb38389305c6eebc33dc1325	rebound import
+ai-sdk-retries	py	error	after	engine	partial	4	33d3ecb2809271b2ac460a124a57f39ef93f7b4aafcd4cd0fe009e5b5d0b2634	intact subtree in a partial file
+ai-sdk-retries	py	error	around	engine	partial	4	e16779c5b56269f3db6e3aaf9a4bfe686c15cc249b4bb5f03131c0cc38404734	intact subtree in a partial file
+ai-sdk-retries	py	error	before	engine	partial	3	fe61e52ddd632b5bd7c2117e09bb799e9d6a9b317f01878fdde89be272b0f728	intact subtree in a partial file
+ai-sdk-retries	py	error	file-wide	engine	partial	4	403cc52dcbf3d59a87b28b94e7872b99c16cabc740876523d36c434898b74d58	intact subtree in a partial file
+ai-sdk-retries	py	path	near	reference	whole	1	f5d53c02cb7dbf0e72a6a5d9ce48d125c33c716d758dc62c8e6e8a03fa4c3085	rebound import
+ai-sdk-retries	py	syntax	near	reference	whole	1	74be9eb46d2042bd22f475fa7dfb31a0b3baafc6368ba4bc32453e03dbd917a5	rebound import
+ai-sdk-retries	web	edit	cast	engine	whole	6	117b137e03f03b5410e505ac3dfe4acdc24f53800fa8e3ecc523e63c5d8a7152	grouping or erased type
+ai-sdk-retries	web	edit	declaration type	both	whole	4	af9eb9bb0b1f9f452340c76b295be40a1e1beeaabc2f183313aa3a9cfdbe4fce	grouping or erased type
+ai-sdk-retries	web	edit	declaration type	engine	whole	28	e5e4452e9164e1318f77611ed5ac96e36d3c097777c01a37fffb7f12294c7631	grouping or erased type
+ai-sdk-retries	web	edit	globalThis.	both	whole	6	a54d25aa75b8e4811812d8c39166e845db956f12e61bcb872962a3dcf5875d95	qualified binding
+ai-sdk-retries	web	edit	globalThis.	reference	whole	78	91e2415757fd1b432a6c401527e498b1ea0ed85a233a07a2759ea0f9f5332f5e	qualified binding
+ai-sdk-retries	web	edit	optional call	engine	whole	36	2883c58c44f64eaa28c1720924ec2dd74f1eb4cf13ef0d1b4db2dbffb3bff71d	optional call
+ai-sdk-retries	web	edit	optional member	both	whole	6	7724abf5b7754f6d906467ce4e542129f15786b273924def0a453fca749951d4	optional call
+ai-sdk-retries	web	edit	optional member	engine	whole	42	ae0c2b7a4cef248c80943da2e4d4ed99517a5d47ced37f25ca8d4d00d8ecadb2	optional call
+ai-sdk-retries	web	edit	page.	both	whole	6	36da6afa7f62bb16eaa161fe9d3d833f9283e6f70afed446a9b8210195e808f0	qualified binding
+ai-sdk-retries	web	edit	page.	reference	whole	78	f10e17f2c5367c81fc8ac42be41a8871d6014f33a85c1b02e19a1a994952748a	qualified binding
+ai-sdk-retries	web	edit	parentheses	both	whole	6	63b1a48c51210e5a182bfafa889e0788c2a7599c84a90a6d8fbe4891dd0e3511	grouping or erased type
+ai-sdk-retries	web	edit	parentheses	engine	whole	51	a3a3c2d07cf9fd450d124203036d034bb5709561b39053ab893ddfe9f64e96f8	grouping or erased type
+ai-sdk-retries	web	edit	satisfies	engine	whole	6	f2f539bca9feaac267a3369066a4f992f1be2eb985df213371ce71fb6a4c3844	grouping or erased type
+ai-sdk-retries	web	edit	this.	both	whole	6	43142572edce37640e48cb0197ab48c13093db298a86e6992273a7fc72e8d4c1	qualified binding
+ai-sdk-retries	web	edit	this.	reference	whole	78	bc38749bb20359036a141429bfd069f5b270d56d2d5f1b081ceb65cdf9593584	qualified binding
+ai-sdk-retries	web	edit	type argument	both	whole	4	f3401779b536b2326aa700a8a929229e8f80bdb0d203754c770405e1772a8744	grouping or erased type
+ai-sdk-retries	web	edit	type argument	engine	whole	52	8336e6b8986406d82e0218b80cf954c280cd2e2c6f509e2259a32fa55a0daeae	grouping or erased type
+ai-sdk-retries	web	edit	window.	both	whole	6	506cca2363856c65d3473c1ba153d19b5255f7d06f0ac1d38a9637028d79b331	qualified binding
+ai-sdk-retries	web	edit	window.	reference	whole	78	0e5a328a6d296f931a44d7dbedaff7545d13fc70d31f82d932f8a1c531fde530	qualified binding
+ai-sdk-retries	web	enclosing	bad	reference	whole	45	dbdcaa5fce2d51157d7b1222967bd406fb56da738989c56b6a9e5bc9039ba2ad	nested static import
+ai-sdk-retries	web	error	around	reference	partial	45	494b43b28e31a67794a9ee2689b30926d9d32e7bda38fc4af21708ad11b00ae6	reference reports inside an unread range
+ai-sdk-retries	web	error	file-wide	reference	partial	45	fac132ea0801cc389b6cd2ffd333cca11871b4a01af08f3c388f48673db2c2a3	reference reports inside an unread range
+e2e-writes-through-ui	web	edit	globalThis.	reference	whole	9	715edc1dc451a68092571cf4a6ca5c4517822c9e2100341cf659f2530ce1f520	qualified binding
+e2e-writes-through-ui	web	edit	optional call	engine	whole	3	1069ad58b4efa71a1d1314b63751117d7cd96c3ad2af3926a55bccf6aa36161e	optional call
+e2e-writes-through-ui	web	edit	optional member	engine	whole	9	431d9d80d2122d92105db709150714ae9d13228504196529101e6677f0e6e66f	optional call
+e2e-writes-through-ui	web	edit	page.	reference	whole	12	99bb98664546b427cfedf891da71110b5e5e3818937a9f5104e71a6c535de592	qualified binding
+e2e-writes-through-ui	web	edit	this.	reference	whole	9	dd9226d50921e2838164eab062b384922c46491d6b5ab61190299379a28d2950	qualified binding
+e2e-writes-through-ui	web	edit	type argument	engine	whole	2	4be505ef3031311550cf4e8921cc97095852d0c467e20447dbb462c55b1aa303	grouping or erased type
+e2e-writes-through-ui	web	edit	window.	reference	whole	9	d0e6816005592fa5a0064e1ebed20e5d0b43589d3d8dcbcab9a491deb53b7bb9	qualified binding
+e2e-writes-through-ui	web	error	around	reference	partial	15	857fe4b9b1efbf62eb7274c8e0e0a1a85b8705037d7bf313b662a3d27b7e3308	reference reports inside an unread range
+e2e-writes-through-ui	web	error	file-wide	reference	partial	18	05056f4c2104e39699d304f31470c096efbab19649dea5343b090c5963fa8d03	reference reports inside an unread range
+fixed-waits-tests	dart	error	around	engine	partial	2	6cc35e8208a6e7d7cad2c98b9d4ce07b5e58f45ee5f52d9c25b633c7aadc38b8	intact subtree in a partial file
+fixed-waits-tests	dart	error	around	reference	partial	11	2312e3d2f2c0bcf5d5ecf06e96dcf832a4308c3004ee2ecc406a857f93354ca7	reference reports inside an unread range
+fixed-waits-tests	dart	error	file-wide	engine	partial	3	c7cc6817b65a6ef7a82d43743e5014230989fc7110597e77057d7baeb953338c	intact subtree in a partial file
+fixed-waits-tests	dart	error	file-wide	reference	partial	12	560dca766773ca1dc68ad0b43a35948e52b334519ef259d564868020012c86a5	reference reports inside an unread range
+fixed-waits-tests	py	error	before	reference	partial	1	a622a539d1e31e8001bd79cb591734b46a541b0f70f9b70a8eb96e6b0bbea41a	reference reports inside an unread range
+fixed-waits-tests	web	edit	block arrow	engine	whole	5	7cbf32e64cda2ff4cca8c76eb30ef82a143a7b7bbd8bf7b07d193562b5985a80	arrow return
+fixed-waits-tests	web	edit	cast	engine	whole	6	732d74713a4de1be5adf10675997da7cbfdb60371258e8e42bc505c2f574f6af	grouping or erased type
+fixed-waits-tests	web	edit	parentheses	engine	whole	12	ee8c151f37351f14d8aecde206ac7e6abd2e7f9ab790c71fc49b93aaaec03ae3	grouping or erased type
+fixed-waits-tests	web	edit	satisfies	engine	whole	6	b8e037a8f08fcdc1cbe3073742131d6151fc7c66f410064f1a3dfb0786894166	grouping or erased type
+fixed-waits-tests	web	error	around	reference	partial	7	eb11fb3092ddea4a7f95667e9a9d451be346e104344a70b842fbb7131dee62ea	reference reports inside an unread range
+fixed-waits-tests	web	error	file-wide	both	partial	3	c1b22bdd5db78cdcaf852a94639d8126c3d4fb7f1ce8842999ad7a30c10c5e84	different recovery boundaries
+fixed-waits-tests	web	error	file-wide	engine	partial	1	85f0c7e88cb8947199e45fa9db096d6ff987e8bd525042bbc3891a34c9e52461	intact subtree in a partial file
+fixed-waits-tests	web	error	file-wide	reference	partial	7	285fa42a8b87078e9d2324acc6a02b253d136b29e456770412e19c0730a99e18	reference reports inside an unread range
+hot-path-bool-array	dart	enclosing	bad	both	whole	1	917dc985db90b6c91a973e1fe2c46cdd96af949d4f60d5585f57b4d97c89f0be	explicit Boolean list type
+hot-path-bool-array	dart	error	after	both	partial	1	06cdc2b6cdf606eba02f4c89ddbdea58ad858080be86004c92f5ffd368d5eea6	different recovery boundaries
+hot-path-bool-array	dart	error	before	both	partial	1	7283d8fe7a11375de6ad56aa2c4b0bc71daeaa5f3f049cbd778ed8eb9363bdc5	different recovery boundaries
+hot-path-bool-array	dart	path	bad	both	whole	1	38fb069a40c6d5da892e17ffd0f7a8ab4c46a593d1d4c3ef639e7830caa536ec	explicit Boolean list type
+hot-path-bool-array	dart	syntax	bad	both	whole	1	15042c1ccc322bac7a652ffed61d09cb610f4ab4650cb5ce13759b4f48cfb360	explicit Boolean list type
+hot-path-bool-array	dart	syntax	bool growable	engine	whole	1	b784887ecec968044ec7d7c70b6075f8da3e09250e1890c406c542b226cf790e	waiting for a ruling - growable Boolean list
+hot-path-bool-array	py	error	around	engine	partial	1	86576065a4b3ae17dfa670db1e10074a76f3725da8594d98e7e50710032cb132	intact subtree in a partial file
+hot-path-bool-array	py	error	file-wide	engine	partial	1	73e9268ce07d054e13d6ae4fd4a9d53fa446086118d378c6c83c930e831bd35d	intact subtree in a partial file
+hot-path-bool-array	swift	error	around	engine	partial	2	316b6362b6f79703e2997828d4e0b72ccd9e4bb0c6cf852c0d2e88c7f0adc36a	intact subtree in a partial file
+hot-path-bool-array	ts-module	path	bad	engine	whole	24	38194524a956512415525ed0112241ba7d25b451e0a6b7464b4334d47c44d987	TypeScript module extension
+hot-path-bool-array	web	error	around	engine	partial	29	6ec9535f722ad45a02717f3f5f4f7200b1042e646c4754dd2b54d9d7d4cb82f6	intact subtree in a partial file
+hot-path-bool-array	web	error	file-wide	engine	partial	13	a482b8d290d11dba1fa34157d3c2a02fb8d831338c856f7a2a8bbbd555f62b30	intact subtree in a partial file
+hot-path-in-process-cache	dart	error	around	both	partial	1	9e0380687f28728cfdc4949e2fb66eccd3cdd2d71a59c4736cca2ff3e43ebf22	different recovery boundaries
+hot-path-in-process-cache	dart	error	file-wide	engine	partial	1	3bc311227094b4e17c3d4b95e932c4a644d599f6748bbd4ce64028c2ce44cf6a	intact subtree in a partial file
+hot-path-in-process-cache	py	binding	assignment	reference	whole	6	c765d29259b1842847549a792597ae9613470d7881f5c5fa0712541695dee0fa	rebound import
+hot-path-in-process-cache	py	binding	def	reference	whole	6	9c6532278e5cb4e941ec2109b58a5a2174e3d9f436c7ddc57f277f9168726cce	rebound import
+hot-path-in-process-cache	py	edit	function	reference	whole	3	dfbcebeca3fe3384bff827da7b13c40e15d1bec0e9e17de5c3240db671bfe54d	function-local import used outside its scope
+hot-path-in-process-cache	py	edit	if	engine	whole	1	b7d72b2c1a71a4c9498a14ed0b52e2f78e3aaebd437806afab54c3314e84d1bd	conditional wildcard import at module scope
+hot-path-in-process-cache	py	edit	switch	engine	whole	1	3bffc29c607bb276993ec2901ad718f29d858fd3ef472eaf999eaddcfee8f0fa	conditional wildcard import at module scope
+hot-path-in-process-cache	py	edit	try	engine	whole	1	04318e7eeaaf5ebd9235418824b641c5508fd7bbc210db335b20b83903f05421	conditional wildcard import at module scope
+hot-path-in-process-cache	py	enclosing	bad	engine	whole	1	6f4cd1394aa87df09a181db1891961491529deb6132329c5515f879939e2a116	wildcard import
+hot-path-in-process-cache	py	error	around	both	partial	1	9938e1b23e07b411e7811f37f7422410d1c12240f9828ddc356670918e66bbbe	different recovery boundaries
+hot-path-in-process-cache	py	error	around	engine	partial	5	dab68b430e25a564fcb0811a4ede166c4d9b919bd8f1d6e000ef79d6617e0628	intact subtree in a partial file
+hot-path-in-process-cache	swift	error	around	engine	partial	1	3847291b36b7def6695e259bf7e85352df55bb85f0e8ff170723ebd67ad38896	intact subtree in a partial file
+hot-path-in-process-cache	ts-module	binding	alias	engine	whole	2	63fa0e3296c0d549993fc80959639df486d34aea5f032e4a88b2d6c47e093ab1	TypeScript module extension
+hot-path-in-process-cache	ts-module	binding	member	engine	whole	2	17292ccc4a77c6d8fa720852e6247da61c5fee4a8c678f1d09a38721873d32cd	TypeScript module extension
+hot-path-in-process-cache	ts-module	binding	namespace	engine	whole	2	6b89351ccd1457d8016226c6794747fc260bb87fa5d861aad1964f588ec4c414	TypeScript module extension
+hot-path-in-process-cache	ts-module	binding	rename	engine	whole	2	294c80818dd5fc0309e2995e7150537fe8aa9ba4ddc4a029dcafef37692587e6	TypeScript module extension
+hot-path-in-process-cache	ts-module	path	bad	engine	whole	14	a8aa1bfdd4aa3006a60916d95463989821c02cfe315fcebf9b697a6e10ebff17	TypeScript module extension
+hot-path-in-process-cache	web	error	around	engine	partial	8	8cd40ac47f6231d265b0bff2a3f612f0eeee5423f71972c47a1cf3804c7ef57e	intact subtree in a partial file
+hot-path-in-process-cache	web	error	file-wide	engine	partial	8	c39a34154c5597bc4a0b3f149298320d35d64256586e7f966a0b4c236e4b24a4	intact subtree in a partial file
+hot-path-json-column	dart	enclosing	near	reference	whole	1	bb66765563207adc8418e724f3475c43a2b60e9478d8f6c5e0643712d0186ea1	comment read as code
+hot-path-json-column	dart	error	after	reference	partial	1	beda8d7013a922fad3804a9eebcc840388ce9b93a18db73701be10d11c2bf9f3	reference reports inside an unread range
+hot-path-json-column	dart	error	around	reference	partial	1	22844a81024ec4a715f952f829baa71656876aa01855904b469e0c28cabf3c22	reference reports inside an unread range
+hot-path-json-column	dart	error	before	reference	partial	1	5aae1cd74ce861b557631208aba6812cd5c5cd9701d6c22507f7d9532865a145	reference reports inside an unread range
+hot-path-json-column	dart	error	file-wide	engine	partial	2	a43cdfbf717dd40cb9f176b16fd385f2051157c076df159bd46e49d341c29c10	intact subtree in a partial file
+hot-path-json-column	dart	path	near	reference	whole	1	b184f6ca944338cf4393f1630675fa9c74780abed0d53809845e2de904123615	comment read as code
+hot-path-json-column	dart	syntax	json comment before	engine	whole	1	5fb8eafa8a80f22df59529d6efabac79011482dd7687ac96539d270471ff1864	waiting for a ruling - code after a block comment
+hot-path-json-column	dart	syntax	json triple	engine	whole	1	c7e14722bf3118396ed6183036f90ca12f898c593ac05be0586a645c2996d5ba	waiting for a ruling - triple-quoted value
+hot-path-json-column	dart	syntax	near	reference	whole	1	16a0274032a5696164d412c1084b428bf222878c4323d93d314562d482d397aa	comment read as code
+hot-path-json-column	dart	syntax	string	reference	whole	1	cb8dec8d0f78b8d718d565e08d59d8f2e4f0a73630b64881bbfc75f476e1c768	comment read as code
+hot-path-json-column	py	binding	assignment	reference	whole	6	45ba03356bc46f72cde0c6df8a34cc780ddbf79d4b0c99c75a3d857a6c8ce588	rebound import
+hot-path-json-column	py	binding	def	reference	whole	6	c149b986885b90572379014047a79150b885b2dc602bfe43e8b38004bbaf12d8	rebound import
+hot-path-json-column	py	edit	function	reference	whole	4	f793d9e6bb3ba5daf8ac6d7e51ad382eeca8533682076e5779e8176f96a28d3f	function-local import used outside its scope
+hot-path-json-column	py	error	around	engine	partial	6	45a4cbc3ed56dad412ff2367dda2deed510e4b6747b3636fc67d09307ed28001	intact subtree in a partial file
+hot-path-json-column	py	error	file-wide	engine	partial	1	875fd9ae1ef56a61cefddf1deb83f4665d6f8a8293d53655a81215a3cc8ef149	intact subtree in a partial file
+hot-path-json-column	rs	enclosing	near	reference	whole	1	d02bc67c9230d605d895c5ba30aa60b0609195492d60a3e64f80db37a2cd4085	nested test module
+hot-path-json-column	rs	error	around	engine	partial	5	192b31132a5c1c9950eedaad6e34fffcbba5831e4eaa1af25fb1d97167a5df23	intact subtree in a partial file
+hot-path-json-column	swift	error	around	engine	partial	2	eed7578f786de159cc4ec0abf57696ece85d09c9a41fe41ecdec93f170736cdf	intact subtree in a partial file
+hot-path-json-column	ts-module	path	bad	engine	whole	28	03571b33440853ef2ac91a607e8f2e0b649c7910777c9fd2fbd3ee481d7b7ca6	TypeScript module extension
+hot-path-json-column	web	error	around	both	partial	3	febf092bde1b126a478692e09ec7c4a2778fd85a2a3637eb4db50f3462b8ee47	different recovery boundaries
+hot-path-json-column	web	error	around	engine	partial	38	59c380645757f239f19a746cac56b73e626ea6a28d3d59948f7179bf0e403303	intact subtree in a partial file
+hot-path-json-column	web	error	file-wide	engine	partial	30	7fdda414b4c55eacab34a0402cbcce35e6611f862d71f03550a14031b32cc0b7	intact subtree in a partial file
+hot-path-next-frame	ts-module	path	bad	engine	whole	136	c86e29b681952d3e16ee96470365dca78df581f80f1bae4b8934abfbcad8649d	TypeScript module extension
+hot-path-next-frame	web	edit	if	engine	whole	3	eab3373cc9eef2f9ca8af02276a0c1309e4dfc7be20ca095ece39951e60bbe10	block-local delay
+hot-path-next-frame	web	edit	switch	engine	whole	3	8b62ab3af65c431a3db315c6d6a62a2294e6ab8abb1aade70f682a8f094ed05f	block-local delay
+hot-path-next-frame	web	edit	try	engine	whole	3	2b3e693b0b1e17af6c1e91a8629b9a62751f45cb3caf63722213bcac0a619cca	block-local delay
+hot-path-next-frame	web	error	around	both	partial	3	fc60b02a70424f494e913696911b149ed61d042363231b1ed496996e698375ca	different recovery boundaries
+hot-path-next-frame	web	error	around	engine	partial	205	1896bb6dcd56b2e64420c77949c754ed47663aec4c901299d40bd51995ab68c0	intact subtree in a partial file
+hot-path-next-frame	web	error	file-wide	engine	partial	45	393b298572451769efd3628ad2cf5bc3df3a8790bdf86e4e0cbf257847a0252c	intact subtree in a partial file
+hot-path-next-frame	web	error	file-wide	reference	partial	2	7f2cbcd8bb354d121b9e994b9e24f62a976c0250d901953964ceaa485dc5f065	reference reports inside an unread range
+hot-path-regex-in-function	dart	error	around	engine	partial	1	07b4c1f3065ea382c33ceabc45b7399c14cd956de5fba429cbe7b70c4265faa8	intact subtree in a partial file
+hot-path-regex-in-function	dart	error	file-wide	engine	partial	2	66931086331a5a80cf775e13462967eec6ce8b356987dfb52937b8835d0231e2	intact subtree in a partial file
+hot-path-regex-in-function	dart	syntax	regex ext	engine	whole	1	5077f2266e86a1efff0f51989d7a98f50b02cd21f7061cbf88a5c770658170ff	waiting for a ruling - arrow regex
+hot-path-regex-in-function	dart	syntax	regex getter	engine	whole	1	db2a9ea7f8d1cfbeae6f5bb9ae7028e4ea51e72dcd2a971294bc92911933ac83	waiting for a ruling - arrow regex
+hot-path-regex-in-function	dart	syntax	regex method	engine	whole	1	b43109ee7cc67af82fc132d831900797558467d4003db0bbfd321de5ec7b44bd	waiting for a ruling - arrow regex
+hot-path-regex-in-function	py	binding	assignment	reference	whole	4	26eb76fc1cc4ce5dc5ed56f0579a23c75eda8b63325ebafe32a24df7b606fe52	rebound import
+hot-path-regex-in-function	py	binding	def	reference	whole	4	066b90559f6124f496e214cca79cfdbe47c204f556e9e13d0667b56b3aef30e6	rebound import
+hot-path-regex-in-function	py	binding	star	engine	whole	4	9a0ce56ceeadcad8e6679124ff392b8bab0a6424bd431b3a3d80cd771a2160d5	wildcard import
+hot-path-regex-in-function	py	edit	function	reference	whole	6	c10f505e9cf426819da6c7103f591c4acde51c089f365b48b2d1632123623264	function-local import used outside its scope / rebound import
+hot-path-regex-in-function	py	edit	if	reference	whole	6	89dac1035b4b47c50f792adb149ad5913ba53859d19456cc0a7c21968cf07a50	rebound import
+hot-path-regex-in-function	py	edit	parentheses	reference	whole	6	3a013f1a16e6a4097a40214e717d5c0d79b7407ebccc972b9b94e9683a19f4cc	rebound import
+hot-path-regex-in-function	py	edit	switch	reference	whole	6	5abd7ecd009f90b938ae1012045d1c8fcee0be13eca95f8681add2890e28d20b	rebound import
+hot-path-regex-in-function	py	edit	try	reference	whole	6	38ae7402e330e31c45afadf1247f2b8e9a9ff154b2c9a2934578191848ecaf13	rebound import
+hot-path-regex-in-function	py	enclosing	near	reference	whole	2	bee6287e857b0b977011e05238cb3c82418c1a256bb4df92edaec076b00c8dd8	rebound import
+hot-path-regex-in-function	py	error	after	reference	partial	2	df92fc0f1afc5d8c9d4d2e649ce06bf0c496fbb166cd1028fef84beb14aa6f57	reference reports inside an unread range
+hot-path-regex-in-function	py	error	around	engine	partial	2	8434c213ba8ff478bf0eb1e2b30e37a902562e27b2639bd945291a8ec0c6f279	intact subtree in a partial file
+hot-path-regex-in-function	py	error	before	reference	partial	2	7a3f57a0389f439e18126ad3bd5cf3ce6b87361af31ddb262813647d2e6f3a7f	reference reports inside an unread range
+hot-path-regex-in-function	py	error	file-wide	reference	partial	2	1bfa331908705849d03f9ad176c8707f387ad3ccdfb2f22a26a5fb6ea1cd1469	reference reports inside an unread range
+hot-path-regex-in-function	py	path	near	reference	whole	4	fe4c1f988ad1ec8a548a7979bb37927d5443a549d67f1255c944d1992719caac	rebound import
+hot-path-regex-in-function	py	syntax	f-string	reference	whole	2	291e979b6ef1a020db814eafa6326041b9d4abc06f01100b9f5051a0de8f9b34	rebound import
+hot-path-regex-in-function	py	syntax	near	reference	whole	2	f57d45ba3983330af32ea6351067b2939bf1a4291feff4042d348b929196915f	rebound import
+hot-path-regex-in-function	rs	enclosing	near	reference	whole	1	2266883b2168a03c78b5e83799bcfeb8c4a684134c869af3960f3771217b017e	nested test module
+hot-path-regex-in-function	rs	syntax	format	engine	whole	1	0447e8aa2a52597e43893367797934ccded2a57dd90b33106e6aac7db71e27bf	local lock in match arm
+hot-path-regex-in-function	ts-module	path	bad	engine	whole	14	2230a939a951db3762ef2eaf5b0669e474801b625d3ec019be76999f674a86f0	TypeScript module extension
+hot-path-regex-in-function	web	error	around	engine	partial	20	9f2445ddced7f12cd9e8526e1413a40e65e0297ce07e3bb89305080be3429f71	intact subtree in a partial file
+hot-path-regex-in-function	web	error	file-wide	engine	partial	20	f059810547bc81bd7f0786ea0a3ca844af45b2c1f618830c590aabf74118af7d	intact subtree in a partial file
+hot-path-sequential-awaits	dart	error	around	reference	partial	2	6127dcb5a9beb164cb2cb6ad841e24ee7595c6640b687e14a3a79a1b99df5d76	reference reports inside an unread range
+hot-path-sequential-awaits	dart	syntax	seq late	engine	whole	1	e8efe7a4f39e96e211dd368e16554703d8b782cc48b785abeeef7a069e5ebd85	waiting for a ruling - invalid late await
+hot-path-sequential-awaits	dart	syntax	seq nullable	engine	whole	1	9952e786e0e34ca95d7930ef01c83ac7a5256561f9f8cf5aaed6f31d3040bbfb	waiting for a ruling - typed await
+hot-path-sequential-awaits	dart	syntax	seq typed	engine	whole	1	bdc955eb06c0ca955031953c545860c5225de29fec4cd782803ac52a3c40931c	waiting for a ruling - typed await
+hot-path-sequential-awaits	dart	syntax	typed	both	whole	1	0441deb1c95f198c60f7a99979fa53bde91df475fa71b977ffaa0e30f420d4c4	waiting for a ruling - typed await
+hot-path-sequential-awaits	py	edit	page.	reference	whole	1	648a4e40e5d172f91ced765cbeb2cc2a1b312beee350d85566a5985b6d771087	qualified loop or await binding
+hot-path-sequential-awaits	py	edit	self.	reference	whole	1	83b4d404e2cf6b8749d3e9e44b66524f660e2cb79cfa93f3804908eee075b5ed	qualified loop or await binding
+hot-path-sequential-awaits	py	error	before	engine	partial	1	20aa1f80c661507500e33bf3b723af6ca93d5563c80c1f317db4615608a0c29d	intact subtree in a partial file
+hot-path-sequential-awaits	swift	error	around	engine	partial	2	35723be652c0c631846b2a11d52748eb0649d21b76a16a7c9b9346474beebc55	intact subtree in a partial file
+hot-path-sequential-awaits	ts-module	path	bad	engine	whole	18	ce55d8d603fc7c08db51bca0f08d9228ba923ebb412997274bbfe14f9c0b3bd6	TypeScript module extension
+hot-path-sequential-awaits	web	edit	merge declarations	engine	whole	6	9fccc286a8791eff46a3e207762560dce222c8fe108ff267ea322076b580840b	destructured independent await
+hot-path-sequential-awaits	web	error	around	both	partial	1	d7b1aec678f792c86fdbdba51fdaabb7e3f3b695bdf56c80bf185cd0a8488e0f	different recovery boundaries
+hot-path-sequential-awaits	web	error	around	engine	partial	6	297c2db8d62026bdb07ba1230eea82368dace57e80369f6cd9e5dbf00150a39f	intact subtree in a partial file
+hot-path-serial-helper	py	binding	assignment	reference	whole	2	da6e072a63398e423213f6e74f6d29989e4a9776d2be42b61db7350a7a24f126	rebound import
+hot-path-serial-helper	py	binding	def	reference	whole	2	74179ccd0b37497409f7af3460004b36aa092b313d779dd2c39eb4ef043dc8d6	rebound import
+hot-path-serial-helper	py	edit	function	reference	whole	1	58b3d25ccd76580daf07b91cefaf9e86bd041db8e8c5a176b6cb296aef209971	function-local import used outside its scope
+hot-path-serial-helper	py	error	around	engine	partial	2	265cb46743570ddd4c10d909d8368323d816494c8cf714869aa6aff753dac254	intact subtree in a partial file
+hot-path-serial-helper	py	error	file-wide	engine	partial	2	0d85d34405d3009a01c49ca8467ba55062b5f69a445d69b434716e2ce5b84f64	intact subtree in a partial file
+hot-path-serial-helper	swift	error	around	engine	partial	7	45dfb61e52a6c495ef3971322b310a72d2bcdc41fca53efda57c966041dd7360	intact subtree in a partial file
+hot-path-serial-helper	ts-module	path	bad	engine	whole	64	53856ce0ce37300fb902c03455829bba46df011b51a2d6951c0509381e3c9ad8	TypeScript module extension
+hot-path-serial-helper	web	error	around	both	partial	10	0559f81e648a5e3a6a270d528deaecb7464e69179525a40cdbeaa77f4f3b2b32	different recovery boundaries
+hot-path-serial-helper	web	error	around	engine	partial	78	518d3bba411e842dc84e02bf01c6f728355d133680a93f7967b3e4dcc467031d	intact subtree in a partial file
+hot-path-serial-helper	web	error	file-wide	engine	partial	11	42c8af999bf7c1ba43ec021196a64c906630723ab4ba476e4f743073ee0d51bd	intact subtree in a partial file
+hot-path-set-in-loop	py	error	around	engine	partial	3	c784285ac40828715db8f7c74f1f0a40edd1bfba24f4610f69312007f513c9df	intact subtree in a partial file
+hot-path-set-in-loop	rs	error	around	engine	partial	2	72b8f2da3c2fee1224983a8f7480da44e01be7413309bbbef6598d376d442530	intact subtree in a partial file
+hot-path-set-in-loop	swift	error	around	engine	partial	1	3fc0f865098ce7a0f1dc6a0348b472be94adbf19b47e1b9d748bb0d2fe97ec17	intact subtree in a partial file
+hot-path-set-in-loop	swift	syntax	format	reference	whole	1	54aa3291646b12f98e7fff8b00309454052fb325b0eb03e64d6ea564e7def40d	mutable alias of loop item
+hot-path-set-in-loop	ts-module	path	bad	engine	whole	14	b8c419cc7d08823e21d96a8bd72db74e0f25a92b80d9876b910603e34818de14	TypeScript module extension
+hot-path-set-in-loop	web	edit	cast	reference	whole	10	76854e43b948d6b29180c878973dd6c8d4808b4f6c928ffcd2540f3e4a74a768	loop alias declaration form
+hot-path-set-in-loop	web	edit	function	engine	whole	81	9d3c37d7a37d132d12341c338bd76278910973adaeebaf37372128127c8c2e97	loop alias moved out of scope
+hot-path-set-in-loop	web	edit	globalThis.	reference	whole	39	73d5373ba8e42525399740f17702b8537533bf7b7a4c563b1378dd8d95267674	qualified loop or await binding
+hot-path-set-in-loop	web	edit	if	engine	whole	81	ad0c2b01c885c4265505aa74ff622987d8b23e7e8890ae7a93bd7c95067a4c11	loop alias moved out of scope
+hot-path-set-in-loop	web	edit	let	reference	whole	3	0c12ae4d27688b65b2f6df4b3080b4b1179540a74917422c45ef4174d8c288b6	loop alias declaration form
+hot-path-set-in-loop	web	edit	page.	reference	whole	39	8bc8f2423ed4328349e9564e6ee479624952baa67919a978ca0d4726d49fb3e3	qualified loop or await binding
+hot-path-set-in-loop	web	edit	switch	engine	whole	81	899e5ce76e457e8cb29225df7a53cf97a0aadaf312ae208e1d8405468347da6d	loop alias moved out of scope
+hot-path-set-in-loop	web	edit	this.	reference	whole	39	ffe56da27fc8acea07f429f03dac9228a5d46d478d49df80d04f005be45e17e4	qualified loop or await binding
+hot-path-set-in-loop	web	edit	try	engine	whole	81	a8bd2f01d10c030d5d36e10fe2f66f4a10d94f901b0d6ec6c994ae51fd6f6937	loop alias moved out of scope
+hot-path-set-in-loop	web	edit	window.	reference	whole	39	9542db1949c0817bb7e89e941eb792cb327765f371718bd5ba88af9172bf3759	qualified loop or await binding
+hot-path-set-in-loop	web	error	around	engine	partial	6	79ed9ca20ff9a7f4c0310ce00c254c39f4f4d9a2f8747c623829180b8a4a3e1a	intact subtree in a partial file
+hot-path-url-parse-in-loop	py	binding	assignment	reference	whole	4	1909559a367cec8da9cf92e7a51a4dfe9612451f1dfb0b504c92836f0a609f81	rebound import
+hot-path-url-parse-in-loop	py	binding	def	reference	whole	4	d424f2b0632abcc26683e412394e971fce8892488a81213741d7af80f344f23d	rebound import
+hot-path-url-parse-in-loop	py	edit	function	reference	whole	5	c6b3f6b75fb9a945545ed192e44f00030f620acecd418fab1acae828d04ac2a4	function-local import used outside its scope
+hot-path-url-parse-in-loop	py	edit	page.	reference	whole	1	e956e4c3995470424849c648c714a269373e7dc0a08df1209ace5b77c927eabd	qualified loop or await binding
+hot-path-url-parse-in-loop	py	edit	self.	reference	whole	1	cb9343e2e0b2ef6b45a4ffa1a4cf3083f7e92fbe5610df0573f3cb2dc776caeb	qualified loop or await binding
+hot-path-url-parse-in-loop	py	error	around	engine	partial	5	a2df3cf4d0654490ab290bc2786b4e37b1e35c30a6cbe54da15fd5fe8f0b27af	intact subtree in a partial file
+hot-path-url-parse-in-loop	rs	error	around	engine	partial	1	c35930c84ebbd835ecd7d51dd4c474f9d6c327d696ae927e7e0f932d44038576	intact subtree in a partial file
+hot-path-url-parse-in-loop	swift	error	around	engine	partial	1	2088e1288b0cfc48173f76c083c18da361b7a8da57509efe29941b30f22af68e	intact subtree in a partial file
+hot-path-url-parse-in-loop	ts-module	path	bad	engine	whole	82	f7c62341b7318b69b1b8cce56834760a72ceec40b733c7f8c8404988329c90d6	TypeScript module extension
+hot-path-url-parse-in-loop	web	edit	declaration list	reference	whole	72	ec91203299acdbc97231f75d979b0cc2757b73d5a7f93c1395df9bf473fbb154	loop alias declaration form
+hot-path-url-parse-in-loop	web	edit	declaration type	reference	whole	48	13b05c8fce2f46f396a4ae5ebae3e7a77e9f44ee04754188ef3011f80ee0618c	loop alias declaration form
+hot-path-url-parse-in-loop	web	edit	function	engine	whole	240	349593c21583d528b8999fb13cece7edfb6a9d81159d4966028a236e1a7a15eb	loop alias moved out of scope
+hot-path-url-parse-in-loop	web	edit	globalThis.	engine	whole	18	c4842afaee9905af6d7f2bce6650a006d7408f199be3d4e7258bf1fc64168b66	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	globalThis.	reference	whole	54	03f2868a175c081d4e0bbc949c738c68c54e29a01ce945964b1aa0ed5f9faa3f	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	if	engine	whole	240	911b45d4e0535878070ff3e5edc7fba88b0f49e8a22fcf976ef49c7b3200835e	loop alias moved out of scope
+hot-path-url-parse-in-loop	web	edit	let	engine	whole	30	871c19f6d167c9047f5d079e9730eadd4ac0f69b0283e2ee356033ecd4e54cb6	loop alias declaration form
+hot-path-url-parse-in-loop	web	edit	let	reference	whole	12	c9e1acc505a9d1f6dcfd1d475a4be341a6cf95ea51a88e91a09041aecc74c256	loop alias declaration form
+hot-path-url-parse-in-loop	web	edit	merge declarations	reference	whole	24	f995b1e01590bed9560ea1265416fb49f78a17ef97bcee9981d898cb0b44f151	loop alias declaration form
+hot-path-url-parse-in-loop	web	edit	page.	engine	whole	18	858f124eb192f9ec7af91c25af03e94e837152aedb8af50a868c77eaa4af4ede	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	page.	reference	whole	54	58298365bb5d6766b50425b79b586ccffa48dcaa05d772c490d70c4ba18ed1cd	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	switch	engine	whole	240	450cfb099e9fae0c1b4a338b16c0b2da021d9551ae64858eb47d5eaed26c5097	loop alias moved out of scope
+hot-path-url-parse-in-loop	web	edit	this.	engine	whole	18	686ac146eb2ffcf67d004b4cd740726fe9b432bb7a0351e08ea8dc2babf04a20	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	this.	reference	whole	54	b028309cf8b10c805680164529ab7429e87d0243bd89483ce1a5f0c09bb40415	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	try	engine	whole	240	69f7ebf286aecbda375c5d26086effe209bd3e6db7d99d4267a2558ecbad35fa	loop alias moved out of scope
+hot-path-url-parse-in-loop	web	edit	window.	engine	whole	18	b839555f1d704a80c301eb3e4fbc16c6783575f59e2bc74f3891c1b8dc015605	qualified loop or await binding
+hot-path-url-parse-in-loop	web	edit	window.	reference	whole	54	92a02a76af6f5cf1cdb43bb70a6e522d7461d01015132bff22464f9f38cceb7c	qualified loop or await binding
+hot-path-url-parse-in-loop	web	error	around	engine	partial	79	9f4509183d03a3f0878e4534a3f970a48d9f17d83232a323dbe4fbb45242a39f	intact subtree in a partial file
+hot-path-url-parse-in-loop	web	error	around	reference	partial	32	54f58a44c6a39762d543aced443b61d2503f75ff6316ec908e0ba22e90c94055	reference reports inside an unread range
+hot-path-url-parse-in-loop	web	error	file-wide	engine	partial	57	90925a63b984730d86c60ac0752f79b23d889ee5dd4a6d5cf5fbf425259af4ec	intact subtree in a partial file
+hot-path-url-parse-in-loop	web	error	file-wide	reference	partial	48	28423aa1a98da63727f37cbe31325492ca9315445872d83c02354de0a65a67db	reference reports inside an unread range
+hot-path-whole-rows	dart	enclosing	near	reference	whole	1	22cc0f671ef5175861161529cb31cffb6056fbbe01063d738bf89ad34b803d88	comment read as code
+hot-path-whole-rows	dart	error	after	reference	partial	1	6ba18bbf8b8b3823b24683765006ba62cde9ff43e0bebd1a7cbd314e1b34f796	reference reports inside an unread range
+hot-path-whole-rows	dart	error	around	reference	partial	1	73f33336c3c5482a57ae6e1fcb9192a29896a6c58ceb2e4e1efa04a62a8bcbf2	reference reports inside an unread range
+hot-path-whole-rows	dart	error	before	reference	partial	1	a429f5640c1cafc8c360c562e010850b9fad8ec58f9c3f3f4e35d2b778760b3a	reference reports inside an unread range
+hot-path-whole-rows	dart	error	file-wide	engine	partial	2	fd65267ed44e525ac0a1a4482e633daf50b10e5024d138f857da78befce17478	intact subtree in a partial file
+hot-path-whole-rows	dart	error	file-wide	reference	partial	1	5ce434ab19d38170877b695359a874c6e0aff273744f22b5ec281fdf73c01dd8	reference reports inside an unread range
+hot-path-whole-rows	dart	path	near	reference	whole	1	2468e978ea023c46ce675450c99e309936a8b94adc6aa73ddbaaf374a45bd148	comment read as code
+hot-path-whole-rows	dart	syntax	near	reference	whole	1	057e6f7389b533594235570cbd3c1a8d34dbaf35acf60e3c9c59a95e5c1e44ff	comment read as code
+hot-path-whole-rows	dart	syntax	sql comment before	engine	whole	1	8c7115b3e1f8680c1fb35f19bd313cd0139c6e116de00f6ce7f76790619a3a7f	waiting for a ruling - code after a block comment
+hot-path-whole-rows	dart	syntax	sql triple	engine	whole	1	6cb10efc84e8a4ef5e8ad7bee1d068ae3a596fc6b19c56925fde259b4bc37f6d	waiting for a ruling - triple-quoted value
+hot-path-whole-rows	dart	syntax	string	reference	whole	1	197f177785e0a42ef2713f4be1eef0b7c766d3e598cf1fc9cb45f0cc674e6ba7	comment read as code
+hot-path-whole-rows	py	binding	assignment	reference	whole	2	12270a3b2151ef932a93efe46d61a9ed58b868dee39988c3a5e5cd3242d3cb1e	rebound import
+hot-path-whole-rows	py	binding	def	reference	whole	2	928e3258a873d30f86bac7bb12dd8913f5a23d953b8b6ffae15cabece8da7990	rebound import
+hot-path-whole-rows	py	edit	function	reference	whole	1	494cfb544baecf035255acf58b751be0a668e77760b2a22c12b5458bfc9ff7f8	function-local import used outside its scope
+hot-path-whole-rows	py	error	around	engine	partial	3	edf877919f5805742a8a9475d766cbe1b858aa233844343e13f01553454f69e4	intact subtree in a partial file
+hot-path-whole-rows	py	error	file-wide	engine	partial	3	09266fb3aaacff64ac923afa4f9ad57adc51bf243ef37d76bd55edf455ce2a0a	intact subtree in a partial file
+hot-path-whole-rows	rs	enclosing	near	reference	whole	1	749bb4edf298ac88695c97ab2bbde42ad010c953ef169c979634530dd014fcf8	nested test module
+hot-path-whole-rows	rs	error	around	engine	partial	2	ce641a18f27fab15a0379991cda6335be5d01bc620427c08012f0fb43dcb4150	intact subtree in a partial file
+hot-path-whole-rows	swift	error	around	engine	partial	4	04342b99b92e6938637ee35a7e1449b373b6ea3282941cf4dc7a44c70bc376a6	intact subtree in a partial file
+hot-path-whole-rows	ts-module	path	bad	engine	whole	16	6e8b92da65a2a8aeedc0afac9e1e941ce6e0d726b79889fb6961173a056972f3	TypeScript module extension
+hot-path-whole-rows	web	error	around	engine	partial	21	80f1b6b7109d1b3e80fb152e6a1fa8f50ab4ee9895ab0c50139fff91f9600070	intact subtree in a partial file
+hot-path-whole-rows	web	error	file-wide	engine	partial	15	db3e203b303008a91a43420a9c74fbe1d0daf4690e28d68d55f56bec716499d7	intact subtree in a partial file
+pbt-guards	dart	error	around	reference	partial	10	e29aa28c5bac4762fec31b14697201e547f05bb2378cf2ef88580c98e929b389	reference reports inside an unread range
+pbt-guards	dart	error	file-wide	reference	partial	10	88ca33d69f280ded440fbd5dacce862e9f5874b668e056beef7b326983f64f26	reference reports inside an unread range
+pbt-guards	py	error	around	both	partial	1	3e87b3caf4d16c7667306481076e8a6212513db3fce1c70fc0454530918fefff	different recovery boundaries
+pbt-guards	py	error	file-wide	both	partial	2	bb00594d37ee11a144fc4f2ba0aaff729a7057a9f37c2f511b25d75963b875c3	different recovery boundaries
+pbt-guards	web	edit	optional call	engine	whole	3	0df893ed542e43d11ca4c0a385f952841775f38efd24bd0ab9050b9d05f86214	optional assertion through a renamed import
+pbt-guards	web	edit	parentheses	engine	whole	6	c7717beecfdaad4ac858d6c5a3548facf968b9da65b08051fb797af0a006fd33	grouping or erased type
+pbt-guards	web	edit	type argument	engine	whole	2	f8ad5eeb21c94a261534e963debc2a56b93c1477a4e1a7020e2173f3cc28ca8d	grouping or erased type
+pbt-guards	web	error	around	reference	partial	8	c30cd3f0e01a191ec7b370e55f5729cb31aa4478ae3f93fa66668089adaee01e	reference reports inside an unread range
+pbt-guards	web	error	file-wide	reference	partial	14	fbb63bcd90fd90bc38f78b6e7fe5a1c1ebe30491150850a91b787c8cf39fcefd	reference reports inside an unread range
+pbt-guards	yaml	error	around	reference	partial	11	341f946dc8921764b9075bcc9faadf198e26349e469d301a6085c5acaab4c559	reference reports inside an unread range
+pbt-guards	yaml	error	before	reference	partial	11	5b73720904097be6ba07a6f0f0df1f3361c21d30ecc24f1b918036f1a81acf66	reference reports inside an unread range
+positional-selectors	dart	error	around	reference	partial	9	aa08bef07159cc175797843ba914302154868ef179c48513e2e836b462a2baa1	reference reports inside an unread range
+positional-selectors	dart	error	file-wide	reference	partial	9	6a5300afe4115f295e35dd98f027fca754c8e41290cc72f07414b1b2755c8555	reference reports inside an unread range
+positional-selectors	py	error	around	both	partial	2	a4f44e384f5e70434b3ebb53b36e5698f86749fb794d373fcb6df222d564c97a	different recovery boundaries
+positional-selectors	py	error	file-wide	both	partial	2	c092e100ce6ea0ebc1e5791bc197558d6f7e8b40ab37c69985d80c57d1917deb	different recovery boundaries
+positional-selectors	ts-module	path	bad	engine	whole	2	8bcc2b2c8b2a0bcedd10be7bcb1406d1c271600fcb96cdb90d794a6722329ff2	locator index
+positional-selectors	web	edit	cast	engine	whole	6	abe0192c70063f62894a00c3599aedf9a9695c63a90a7f41fc0f5c609a0c9db3	locator index
+positional-selectors	web	edit	function	engine	whole	3	1021084afc168d27a9e51b1218725dc7eaa48f4f9362eca62569e047e6721cea	locator index
+positional-selectors	web	edit	globalThis.	engine	whole	3	cc6217dfed7c1e733702fd251515bfd0f6e16d6227c7a1f3823b2c88f69ab473	locator index
+positional-selectors	web	edit	if	engine	whole	3	0f5f7201d75f559ee31806d14e32d294238311d469543f15ed44e5c6802bc713	locator index
+positional-selectors	web	edit	optional member	engine	whole	3	1f1c97c4d14e7b6869e83761ae6a9ea89779d4d21041ac7aacf18fb6d1b3964a	locator index
+positional-selectors	web	edit	page.	engine	whole	3	d6cb9a31462b72beb0891eb21bada93c3584de49e4ef470e980b21e2bde34a26	locator index
+positional-selectors	web	edit	parentheses	both	whole	6	0bc47abf38ae6348868603510c6a77cdd27c693cc5834592c52725961878e2d9	grouping or erased type
+positional-selectors	web	edit	parentheses	engine	whole	12	116259d6576390c40114be8d50caedcf0b14a7da8d53d6b442e3c35084daec68	grouping or erased type / locator index
+positional-selectors	web	edit	satisfies	engine	whole	6	d5aa91fcb7aba1992ffb01391781e97e6c532820cedca897554d3c13b6f4ab35	locator index
+positional-selectors	web	edit	switch	engine	whole	3	fd9028d8779ca4a39a143b64d95d24cf9ac3f67c18ce4935761393b1d8e23987	locator index
+positional-selectors	web	edit	template	engine	whole	3	09cbfa97ef4af48dce2e14dbf44f072d577d6e02bc5ec05c917faf737357083a	locator index
+positional-selectors	web	edit	this.	engine	whole	3	2f7caec0fa7b14f59d14ef967374251277f01b21f455801d2aed945ba070652b	locator index
+positional-selectors	web	edit	try	engine	whole	3	753b44627d26390244b0b465cc035a4509a908c1b460e8ba702ab758e41c8924	locator index
+positional-selectors	web	edit	window.	engine	whole	3	f782173539198fac15fe1e75acb92ef9eae74895835e89fc04de4f6f0f161d51	locator index
+positional-selectors	web	enclosing	bad	engine	whole	3	8d6071281b7454932a7745f7492326670ae062fa2e7c3f79e3b2a151ce7a66b2	locator index
+positional-selectors	web	error	after	engine	partial	3	72ab7be8e52598eabd5c0ae87516f93e67a55f23fd1327621a443a8020adf597	intact subtree in a partial file
+positional-selectors	web	error	around	engine	partial	3	d9ce25979db54ddb16848bbd5ff04bb42653be96684f10636da3a6fdb67699ab	intact subtree in a partial file
+positional-selectors	web	error	before	engine	partial	3	22f5cc375c809ffe0388b6b5b30e7fed9f905d25443a848854b22a125c79b768	intact subtree in a partial file
+positional-selectors	web	error	file-wide	reference	partial	3	50464d5168b5acd563d319a53b3c109cbf981a30e887365de8fc01cce60c2a0d	reference reports inside an unread range
+positional-selectors	web	path	bad	engine	whole	6	e0ac94a2e657d0950777df871cbf3966646bd4b7951bec6829cf73b956a88692	locator index
+positional-selectors	web	syntax	bad	engine	whole	3	ed9b75082d1db66a8387096119f919d28be1a006c29173b4b69f19e8a6c7108f	locator index
+real-clock-tests	dart	error	around	reference	partial	5	72cee84ccbeda5076e7dc677dba3efdb76f5d7f1e58a132ea0f9fbf361128241	reference reports inside an unread range
+real-clock-tests	dart	error	file-wide	reference	partial	7	a4dad06a9bd74e8c5a812f2dca8d8670d600891e74d2b19cc31ffad9933f99a5	reference reports inside an unread range
+real-clock-tests	web	error	file-wide	reference	partial	3	a87b63958cd2b75897c492c57db803a1be5e0611ccf901516d520875d78fbb14	reference reports inside an unread range
+rust-switch-off-guards	rs	error	around	reference	partial	1	2532bff39f4632226ef0513935b7c6bbc83f55a0231707d90ce99d910c47e588	reference reports inside an unread range
+silent-drops	dart	error	around	reference	partial	10	650fe9e9ba91e19cdb48e569365878457ecc2e820f8798a1394a1558c6e1aa0f	reference reports inside an unread range
+silent-drops	dart	error	file-wide	reference	partial	10	0195448b3f605f5eda02bba423da04d338bbfb26df24bca56ad44115ab84e291	reference reports inside an unread range
+silent-drops	py	error	after	engine	partial	2	25a984cacba3a8a56fdee91af51d8675ca05b600e70cc5d07eeb64b3ade0183e	intact subtree in a partial file
+silent-drops	py	error	around	engine	partial	1	5afdb70fcd50b33792b154b68e4e8d7d56f18aa6b54998f4a4dffebf4f50e706	intact subtree in a partial file
+silent-drops	py	error	before	engine	partial	2	a28f0938a21321093cf4635cafc8850e9c270abe7ea946947b7f3f8ecddf1778	intact subtree in a partial file
+silent-drops	py	error	file-wide	engine	partial	2	0ee75b772eb1e45622ded10ec776984f3e0a959d28190c2bb694bd446e5c3a02	intact subtree in a partial file
+silent-drops	web	edit	declaration type	engine	whole	42	b6ad18506017dd4118fd5131b7e2ac4569404b57ea08a41ec42442e47d2fde30	grouping or erased type
+silent-drops	web	edit	optional call	engine	whole	3	f4e7e1c5e1d130cbdd764bc6398d89be2f2382858870e622d809bc56e1eb1ef8	optional call
+silent-drops	web	edit	type argument	engine	whole	2	4f323e336687972c226bc92febca70e4e24778264c3a1b8b3802ca2e08248de9	grouping or erased type
+silent-drops	web	error	around	reference	partial	40	1fd883fc5481913fd2d765941df40fd6528a0fef42129dead6a942808c4b7483	reference reports inside an unread range
+silent-drops	web	error	file-wide	reference	partial	63	2c22657750681e5a9112f1412c3e5cb86865e88164901bf212cc8873ca27376f	reference reports inside an unread range
+ui-atomic-layers	web	enclosing	bad	reference	whole	21	1b1ba24acabef8fe94ab8a85abe7a59edaf0d8ab21ebc3687f73dc89f0b35943	nested static import
+ui-atomic-layers	web	error	around	both	partial	12	c0bc98d8926006e816b95a13f7f3c05eb93c6ad05f5442f362b59854ca8cf1eb	different recovery boundaries
+ui-atomic-layers	web	error	around	reference	partial	9	97f22a77406acddb852c283348135c8243304498fb055f4616ae9bba155b3e3f	reference reports inside an unread range
+ui-atomic-layers	web	error	file-wide	reference	partial	21	03716c61335258dac140b411e74bc5ae2a337c305b6640069ab1972c5c4413cf	reference reports inside an unread range
+ui-base-elements-in-library	web	edit	cast	reference	whole	2	4613d0d39aff78aea0181926900104fe8992bfae78aa3fbe986172e236a3c8d2	markup in a string
+ui-base-elements-in-library	web	edit	declaration list	reference	whole	3	4bc132f82cd37442c96ffcbaacdf89d2be2763ba292ed85594d4358f83976309	markup in a string
+ui-base-elements-in-library	web	edit	declaration type	reference	whole	2	3f8ddc12f29506c02f866b07337de1647e093e64b6a77236cd760bef9a9793a7	markup in a string
+ui-base-elements-in-library	web	edit	function	reference	whole	3	5609888fc1a50fd2c90ec1844f186f8048562fa80182fba435bbdefe632463eb	markup in a string
+ui-base-elements-in-library	web	edit	if	reference	whole	3	56064cd59c7c73063cae6bf3cd2254665eb9c5d38c8f8a67c1169e18c90c9160	markup in a string
+ui-base-elements-in-library	web	edit	let	reference	whole	3	959a701f771fff521cb2706f9a2025ba80a60b4ceb9cbc58e6317ab94f69ba21	markup in a string
+ui-base-elements-in-library	web	edit	parentheses	both	whole	6	296ac6a5dc8d0c25997bebbaafef95eafe31eeb0e2d6d88cc4b7d55c8fb492cb	grouping or erased type
+ui-base-elements-in-library	web	edit	parentheses	reference	whole	3	b17da39a59a904e204eca421ce36f61703946e06a851e877cdf2c863ae752277	markup in a string
+ui-base-elements-in-library	web	edit	satisfies	reference	whole	2	1f64802747c1dd324b5f64c9a48eeeada8cf0eb8c8587854e9c851fdb1fac2ff	markup in a string
+ui-base-elements-in-library	web	edit	switch	reference	whole	3	98b65d974034a031e3ebcc423d41a2cbe5c2093a3f74a2bebd2f996e332e2b08	markup in a string
+ui-base-elements-in-library	web	edit	template	reference	whole	3	80ffe1e41d34fb871fd194aa087b7df87288df72bf7e83fe8753b8fdb7265b76	markup in a string
+ui-base-elements-in-library	web	edit	try	reference	whole	3	1a332c99d875bab6b3710457fe0d22fc63721d56d879de74de9151b87ab3ebb1	markup in a string
+ui-base-elements-in-library	web	enclosing	near	reference	whole	3	315c4d075262efeb0d1bbfc7bf62e6568669da1b7d2edf5adecf98c2a2a2131a	markup in a string
+ui-base-elements-in-library	web	error	JSX in plain TypeScript	reference	partial	2	7f19c7b41e676545c550fff8348f132b4c1239c60565deb45c844f881b44b15e	reference reports inside an unread range
+ui-base-elements-in-library	web	error	after	reference	partial	3	c795b6c0b8d6a9f31225d6a8ce3101b6577dd8d1835d3b1714f7fa1ad6e59b8b	reference reports inside an unread range
+ui-base-elements-in-library	web	error	around	reference	partial	3	c4d6228da599b4e713d8fab281f67880588e7ae54489a9e35709df7f81a3c9b1	reference reports inside an unread range
+ui-base-elements-in-library	web	error	before	reference	partial	3	780aac00a67220b430cf2ec8b1819245c0fb26b09ac7a8bff78fb13ba0d3442e	reference reports inside an unread range
+ui-base-elements-in-library	web	error	file-wide	reference	partial	6	e5d70b6cba8d2b43756198d5f621e0f8e463951fea0b6699bad9f43327975053	reference reports inside an unread range
+ui-base-elements-in-library	web	path	near	reference	whole	4	9be158fd483a4aca5316c83af88bb6550028e768b6094c92a9fa223e96d37af7	markup in a string
+ui-base-elements-in-library	web	syntax	near	reference	whole	3	158b097f9fcec30bfaa0513b22df37b58c1bad6356b0cfe3e3a507b9a0df7e05	markup in a string
+ui-colour-literal	css	literal	bad	reference	whole	1	e011371495e57e02a7e3b0e0c5166bfa609162844c6916cb81533ba23cfd375f	comment read as code
+ui-colour-literal	dart	enclosing	bad	engine	whole	1	5ca24809e985fb4f2551c388ece2f159f981ff21bc800a9b1a295f1235b60f54	waiting for a ruling - modified transparent colour
+ui-colour-literal	dart	error	after	engine	partial	1	22ff710b568aa03bbdc71f682b84452ceb5d174caf6b8fdbf62ea318b449a80a	intact subtree in a partial file
+ui-colour-literal	dart	error	after	reference	partial	1	2eda7574d2d97f40373b084ae096acfc7b64bd5bb28c73fb196cf2fc568455dc	reference reports inside an unread range
+ui-colour-literal	dart	error	around	engine	partial	1	d1df031bc1ea7b78b97e0a7f64265b6898f1741b0e8d05661aa3cd20d02a99b0	intact subtree in a partial file
+ui-colour-literal	dart	error	around	reference	partial	8	e5975c305eb280a39bc7ef7209996bbdfc06b876188af8d8b5647098b91df31b	reference reports inside an unread range
+ui-colour-literal	dart	error	before	engine	partial	1	0580f28ddd03172c7b674307ef5a77e74400787c6bd94e69fa5501b0b3800aa9	intact subtree in a partial file
+ui-colour-literal	dart	error	before	reference	partial	2	b5db57d7bf260f1e3ac54cae4e20622754fe53dcd55313697ac000ad0945738e	reference reports inside an unread range
+ui-colour-literal	dart	error	file-wide	engine	partial	1	62ee6b48b3f22df1bba21de9a0f6881251dbb3a7179bcea8681497e455aef45e	intact subtree in a partial file
+ui-colour-literal	dart	error	file-wide	reference	partial	8	885226874c70ac0e6abc984ddeaa1f67dc2f8177f3006dbfd5a3e37e7650a10e	reference reports inside an unread range
+ui-colour-literal	dart	path	bad	engine	whole	1	5ae31a08458897d3dc903f3e34fae18ed7f5575fe0b625f4371c63d7ba96b50c	waiting for a ruling - modified transparent colour
+ui-colour-literal	dart	path	near	reference	whole	1	6a676878da13a9c4f090d2d340f33916360a11eaf7a6a837fff853a8b3333246	unrelated palette import
+ui-colour-literal	dart	syntax	bad	engine	whole	1	aebef283f97ba4f21305a61ae50fd424821c5fbe912807a7983c5fb10d985930	waiting for a ruling - modified transparent colour
+ui-colour-literal	dart	syntax	constructor or closure	both	whole	1	d20c8f9777136f046d95f16cc6086fd9d7a1aa3f3c12f6a2b840062d4d7a0cc3	waiting for a ruling - modified transparent colour
+ui-colour-literal	dart	syntax	near	reference	whole	1	264a8575b01c3d1c6dc561675fea0707319ca932b1566f2ea5a8c1199eca429d	unrelated palette import
+ui-colour-literal	dart	syntax	string	reference	whole	1	0ade80a8ee090ad750ca78cf60f7c46c3423037e3f7f461d2e754bb358454220	unrelated palette import
+ui-colour-literal	dart	syntax	typed	engine	whole	1	65054f551ea6d2d6a81bf651f1c7a1d2161c57da32e7e49f53a9c7b9f978317d	waiting for a ruling - modified transparent colour
+ui-colour-literal	dart	syntax	typed	reference	whole	1	7279aaaa25d3070bdec7783ae2070bf3e281050e711038637c0fed1ca0f9b35a	unrelated palette import
+ui-disclosure-part	web	edit	cast	reference	whole	2	856e7e359f7ef4663fcd3d9220f7d036fa6e929e05ddbb39e89f69bec46418f5	markup in a string
+ui-disclosure-part	web	edit	declaration list	reference	whole	3	07c75ad41e18569753730be17fdb8b86b66f8308d0692f8b52c2796bab182cd2	markup in a string
+ui-disclosure-part	web	edit	declaration type	reference	whole	2	29ffef57b09fa41e5bb79304071e98770a10a1e65688b372ac8d6ad668d3774e	markup in a string
+ui-disclosure-part	web	edit	function	reference	whole	3	f3c9445555ae24aa2064ee166a9a3797fdf962cc2269bbbee22a1d709a9c7aba	markup in a string
+ui-disclosure-part	web	edit	if	reference	whole	3	e613ebb90f21f184cb83bdf8f753c4c7dd26cb7c05a9795b3b7c93c18148ed65	markup in a string
+ui-disclosure-part	web	edit	let	reference	whole	3	b6620db8d41cf463266043332f3fb2282e05a432f3bbf691181c3c1b48e7ddc8	markup in a string
+ui-disclosure-part	web	edit	parentheses	reference	whole	3	466cc306254a1b02c40f5bfee895ec8f03b8376d121e00447e0724e10d668e10	markup in a string
+ui-disclosure-part	web	edit	satisfies	reference	whole	2	4fe467c8953932dd628e285735f241443df42d2e678663883ccca18cfb15e124	markup in a string
+ui-disclosure-part	web	edit	switch	reference	whole	3	c8134299369ff8631919b0d77272348bd0100e46b1d6dcdd1a83ba3acca99e6d	markup in a string
+ui-disclosure-part	web	edit	template	reference	whole	3	1570744f5aea9ad23ae600cb9d4dc6f75a64ee112f0fd3f74f57433cc5bfae1f	markup in a string
+ui-disclosure-part	web	edit	try	reference	whole	3	6e25bc0dbf349bd79961bb24d873547a28d5e2fb68d12143720c243fbf45cbf0	markup in a string
+ui-disclosure-part	web	enclosing	near	reference	whole	3	f4f1a80b8f6b6b5c95435f3238a0e082d30749eed6738b5b346235df811d80b9	markup in a string
+ui-disclosure-part	web	error	JSX in plain TypeScript	reference	partial	3	0cfe3dedaa087ad1c3daf76db2a01434983cbffccb3717dd43194af0485e6bbd	reference reports inside an unread range
+ui-disclosure-part	web	error	after	reference	partial	3	8664eb8cbea06ca7ddc1346b095a55cd46fb5ec41f01e7fcb003ef04915d19a3	reference reports inside an unread range
+ui-disclosure-part	web	error	around	reference	partial	3	3fb64873337e9607ac64f3fb5ca503abcae926dc22170ac4336e273f8f7a8177	reference reports inside an unread range
+ui-disclosure-part	web	error	before	reference	partial	3	ab22bd405f54595db58db50a088a97ff0c6e0cbae986626d93092ec951d370f3	reference reports inside an unread range
+ui-disclosure-part	web	error	file-wide	reference	partial	3	b8d5c9bee9c13851344d760d89b4c55cf5108134c6516b0958270ed67c674665	reference reports inside an unread range
+ui-disclosure-part	web	path	near	reference	whole	4	4447c81c856a6cee21a8cef2b1e4e3d758f508f3453e717aae0ae8015fb2c130	markup in a string
+ui-disclosure-part	web	syntax	near	reference	whole	3	754dc2de5eb16898c445fa3bba7e5d8a01f53c13263530b0472282f96e40068d	markup in a string
+ui-drag-source	web	edit	block arrow	reference	whole	6	2a672dda0eaf156d9da6b40395905abd337621d567813295b3f3ccbd0ac93739	drag library or excluded input
+ui-drag-source	web	edit	cast	reference	whole	25	9d28d17abbc951ca3c0f94b4cc9e24b20a4e45d741333277cd28b489a8c96fc2	drag library or excluded input
+ui-drag-source	web	edit	declaration list	reference	whole	10	b4a42cb13d57e0f20b6b6c68a4d588bd9376c739be8a7ea39eea64a423090007	drag library or excluded input
+ui-drag-source	web	edit	declaration type	reference	whole	5	0969afb5efffbce64251278e28b4fdbb495a24b98771c7c0f548d5a44decb064	drag library or excluded input
+ui-drag-source	web	edit	function	reference	whole	20	0cdd31402d01923cfabca9acd58c11d583cc0d3d719d24fbfe0aaafcf39dfc44	drag library or excluded input
+ui-drag-source	web	edit	globalThis.	reference	whole	12	47c66d4259877ff5819e93597ab67973ac8cfd6562b4bd5018381d2675fcd98c	drag library or excluded input
+ui-drag-source	web	edit	if	reference	whole	20	7987f9ac9b6ed5e864e43891732ede2dd644f220f023197e4a29c695f2aab9ee	drag library or excluded input
+ui-drag-source	web	edit	let	reference	whole	10	89254d03e4ce65279abbde6777110c5f3e4b4654ab45ee399bab0188394195c4	drag library or excluded input
+ui-drag-source	web	edit	optional call	reference	whole	12	438010cb31e99b01530f88c4adb43b3e701a7c3659582310efeb716c87f04034	drag library or excluded input
+ui-drag-source	web	edit	optional member	reference	whole	6	230973201724716ca662ab312b225edf2f06c775b1de352cfffaa33cf19718db	drag library or excluded input
+ui-drag-source	web	edit	page.	reference	whole	12	cfea88004263b46bc536b2d529a2df0d472865dd54cd711755f2c2b5a08bb58e	drag library or excluded input
+ui-drag-source	web	edit	parentheses	reference	whole	46	94fa0bc599bbabbf033410eb2b3b3764f2581f9c1ddbb7d5d58a2ba9f0cb0e23	drag library or excluded input
+ui-drag-source	web	edit	satisfies	reference	whole	25	f0ac1a2ce2270d29eb6eb6035d3ba83d06a5aca093990c205fb2532fe7360a84	drag library or excluded input
+ui-drag-source	web	edit	switch	reference	whole	20	5f05849c38a182448ad2024520f174e3252466e8dde8e2673c42b214c8f03c02	drag library or excluded input
+ui-drag-source	web	edit	template	reference	whole	2	1213527266666f73c2a4b7930d129a1d5e1f9f4ebb4a86f03d7c70f09f4f11cd	drag library or excluded input
+ui-drag-source	web	edit	this.	reference	whole	12	8d5826719082cad267f3c7621445d7a6baccf74aa5099ade7bf6ab8b3a2cafbe	drag library or excluded input
+ui-drag-source	web	edit	try	reference	whole	20	bffcb48edfe5fd4708a29e8f0d5c99b2e36cddaf29dcb8ea1b04ffe0ab11e248	drag library or excluded input
+ui-drag-source	web	edit	type argument	reference	whole	6	9c31fbc1b35b68bc5c420a5edc7805274c3fbead7581f1449f4df316b551c1f0	drag library or excluded input
+ui-drag-source	web	edit	window.	reference	whole	12	43caf0aec1d875d57fc601c0f50caf0739498f99fe77298447a99da0a150e345	drag library or excluded input
+ui-drag-source	web	enclosing	bad	engine	whole	1	22b0b52a533b6b1939cf05df3b1ca2595ec71cd92fd4c728cd867923ff820403	JSX field in ordinary script
+ui-drag-source	web	enclosing	near	reference	whole	7	adc7fea8c672d1bb53390201848b7d8543116d98f147065000d6c257c42fe648	drag library or excluded input
+ui-drag-source	web	error	JSX in plain TypeScript	reference	partial	9	2ecf40bcd7523ceb813cd15dd9c9f358522937a720de286ace831443e26e0c87	reference reports inside an unread range
+ui-drag-source	web	error	after	engine	partial	1	12c66b18d71a6ee8b682597fabb7537f7fa5b4fb8a3218b3707cad9a8dc1d769	intact subtree in a partial file
+ui-drag-source	web	error	after	reference	partial	7	558c0ef892feb7cf04a1397987b763abc7af0be14742f3899b071850d4d84282	reference reports inside an unread range
+ui-drag-source	web	error	around	engine	partial	1	52e5fa06d63d52c44942201a50e31cf13e16d68aa63664e6076b316ec8d7619c	intact subtree in a partial file
+ui-drag-source	web	error	around	reference	partial	2	ffdf2c1cb98d303b3d3d7c3e45ad728eae99923b44023817f3f80e6bc2e8a0d1	reference reports inside an unread range
+ui-drag-source	web	error	before	engine	partial	1	4d454de51e49c5325a64a8202ee52825cce5e3edffe573f454841b083921c601	intact subtree in a partial file
+ui-drag-source	web	error	before	reference	partial	7	a0281bd8d484283d6acc98b83aefd0eef201806949c6e78bc4b35081258b7b0b	reference reports inside an unread range
+ui-drag-source	web	error	file-wide	engine	partial	1	12ab6f486a735442b160d729e50ba82c93f15f2bf3d92ebc18fa2844510cf7af	intact subtree in a partial file
+ui-drag-source	web	error	file-wide	reference	partial	4	ba79b45c98e8dabb4b13abbac74ff63e964ee47d7e0f9e54afd424eabd56706d	reference reports inside an unread range
+ui-drag-source	web	path	bad	engine	whole	1	a8faf443177997efb44d779fd44e2625110e6b2e4bf1453f838708ab26edb171	JSX field in ordinary script
+ui-drag-source	web	path	near	reference	whole	11	3fd28bb025381d6adce508adb10f3225a8f8d53609fbf9ec17822b755b202b2b	drag library or excluded input
+ui-drag-source	web	syntax	bad	engine	whole	1	d4f964c19b983bbcee748109232fb7da399fd4e8d060a58f06ab4014807ab639	JSX field in ordinary script
+ui-drag-source	web	syntax	near	reference	whole	7	a203cbc5dbabbe2e8a8630bf91cd5567512b747db64d3ce5160ca5b6f4a98e62	drag library or excluded input
+ui-duplicate-react-key	web	edit	cast	engine	whole	8	17b2a5f9956cd1351f4e3bc3605019306756ed77eb2dd931cb22f0c595342bac	key spelling
+ui-duplicate-react-key	web	edit	cast	reference	whole	4	6a05fd79af22cefdfa83fc4f63c16336493db25582768c2960e2c9b3ce4ae239	dynamic sibling keys
+ui-duplicate-react-key	web	edit	declaration list	reference	whole	4	9cd66f66c61a9c75db3228e4e2d4abba3cc14256f116648bbb456c7465065719	dynamic sibling keys
+ui-duplicate-react-key	web	edit	declaration type	reference	whole	2	853650e76c32f140ac751528b0ae036ec59e21c3f80e19f297704a530ef32c42	dynamic sibling keys
+ui-duplicate-react-key	web	edit	function	reference	whole	4	a3a8912bf0b2c1f5057029ac5861373e8fa7180e3457578e0342b034e47d0223	dynamic sibling keys
+ui-duplicate-react-key	web	edit	if	reference	whole	4	1d4dffcdf68550bd868adffc433a2f29b8866ec5594edf2af1472f321e95c869	dynamic sibling keys
+ui-duplicate-react-key	web	edit	let	reference	whole	4	a1bf80ff7b6b3dbc6cac99603995db2ad5bcece3591c78e8a42895a75b523eb1	dynamic sibling keys
+ui-duplicate-react-key	web	edit	parentheses	engine	whole	16	ad44c671f399f43b26b3aacc2c7b6a484856d4b78a922760e3dfaf88bdaa140a	key spelling
+ui-duplicate-react-key	web	edit	parentheses	reference	whole	8	e889fc688edcb7312227861c67b2ea36c3554ec7ea719a46860bb42683ab490c	dynamic sibling keys
+ui-duplicate-react-key	web	edit	satisfies	engine	whole	8	054fcc1e963903d7c68e938212c1e2911c977b798a2dd56a0e9acb39bfc036fe	key spelling
+ui-duplicate-react-key	web	edit	satisfies	reference	whole	4	34ef9bd916e89cc8ffb6390c9137e926a751a601d005fafc120e871a3f51e88e	dynamic sibling keys
+ui-duplicate-react-key	web	edit	switch	reference	whole	4	619e93db58f797cfd90a3743c060d0f7f501f71c7c5221290c8d363216ba239d	dynamic sibling keys
+ui-duplicate-react-key	web	edit	try	reference	whole	4	0b479a54e4bc4958bfd23e5dde3a92830b7f6dd88e122468ded3d25125323fa3	dynamic sibling keys
+ui-duplicate-react-key	web	enclosing	near	reference	whole	4	d20a0be62a446d9e78f6e859b891f8829ad5d5fa4f0aa1dae0ebef2058269057	dynamic sibling keys
+ui-duplicate-react-key	web	error	after	reference	partial	4	0affe1e10d716b194d775bb2d8da9e97816394572ac5c2b7e99e1a087e1e6fc6	reference reports inside an unread range
+ui-duplicate-react-key	web	error	around	reference	partial	4	958fd0c9bd2af08189275b46514a85688e59fc022e055ae289843eb35cf3405c	reference reports inside an unread range
+ui-duplicate-react-key	web	error	before	reference	partial	4	dae1968ac64261ec470d1aa984b8256e47ba8487df659803beb7b6083c54f3f2	reference reports inside an unread range
+ui-duplicate-react-key	web	error	file-wide	reference	partial	4	f782538e517ff06e97113d0cb4fbb9fdde27f0eac7993b0cae40d662fb36e0b9	reference reports inside an unread range
+ui-duplicate-react-key	web	path	near	reference	whole	4	9b06d342b18d5f6df7b47884cea7ddc396191af6377e82ce93ea4b582bacada0	dynamic sibling keys
+ui-duplicate-react-key	web	syntax	near	reference	whole	4	e62274f5ab54bd8b3c79ff1620b84ebdc02471761801ca088e059fe7400287d9	dynamic sibling keys
+ui-loading-states	web	enclosing	bad	both	whole	8	5424e00dbe5845dee37d63ee3038be21dac5a2711f66dc2e728b3e6cda2ef41b	branch line versus enclosing line
+ui-loading-states	web	error	around	both	partial	8	3534483f26954d7f77e4ca189c27bfaed44357345e9713131816a823327e7ed9	different recovery boundaries
+ui-loading-states	web	error	before	both	partial	8	e9d69e02bbdef15e7a07f37fccd79262bf0dbe6ceeb5ea37c942ed478c57a23e	different recovery boundaries
+ui-loading-states	web	error	file-wide	both	partial	8	9f468bb3f8b515df37cec55beae0f42d5e41e7404d520203bdf0042b09bfa393	different recovery boundaries
+ui-loading-states	web	literal	bad	reference	whole	14	95dbea1cc52f8ab3d6c615b4f0329c5a4490bf6d102798f102316b52f946248f	comment read as code
+ui-loading-states	web	syntax	bad	both	whole	8	901fdd56c9b2ce6af1ad397983e7e4e5c1cf731b4fa70bd2bef8656ec9dcb192	branch line versus enclosing line
+ui-screen-styling	dart	error	around	reference	partial	23	c471e24dffdea18444d498f9fd0b3541e6d70a049d44f8fa6277e7e6f789dc35	reference reports inside an unread range
+ui-screen-styling	dart	error	file-wide	reference	partial	23	16652c9b5531c7a79fc0983b64761cba5643519b0c00fc88b248b0aa6e60bcf2	reference reports inside an unread range
+ui-screen-styling	web	edit	cast	reference	whole	1	e2f1455e5bde0811dbe31b4e0ef71273b790142e8ac3099808c10986e96ae76d	incomplete utility names
+ui-screen-styling	web	edit	declaration list	reference	whole	2	c8fa32d9393930d5208621a6cef1ea68305d96f1abc6cfaa3783ac892a0c080a	incomplete utility names
+ui-screen-styling	web	edit	declaration type	reference	whole	1	e2111a5517b3a55b6ee97f001967205b5138d86d2d050fe772d5880842c98f8e	incomplete utility names
+ui-screen-styling	web	edit	function	reference	whole	2	e9b3d0af329f409fbe22f331d9a05b297e344b0a4246adedfd8e97edc3c3c0b9	incomplete utility names
+ui-screen-styling	web	edit	if	reference	whole	2	480d882f4a6e21064f4930952b588f92aa93561af75ab36cb40c15fe8e8c4958	incomplete utility names
+ui-screen-styling	web	edit	let	reference	whole	2	c924801b98b8c3b82bd3d40b0ef48879241fc0d1a76aeb8ee462950e17356a21	incomplete utility names
+ui-screen-styling	web	edit	parentheses	engine	whole	6	b8cf50110a104c983b8f36822b1c728bd72329ce866cba03ee0a0883be1294c0	grouping or erased type
+ui-screen-styling	web	edit	parentheses	reference	whole	2	cc5c84d1cd436157b00bf6da4d725d31f44fd5de4e1bda369ecb21ac7069f930	incomplete utility names
+ui-screen-styling	web	edit	satisfies	reference	whole	1	34b7974090d1743b4bcb8d66b5cc76f84523c82eb6783b180b33d09963e110f7	incomplete utility names
+ui-screen-styling	web	edit	switch	reference	whole	2	cdac13447cf2d7b2cb8c6aea1aca52f2c8decf23139dc127a6441cc1cb67d29d	incomplete utility names
+ui-screen-styling	web	edit	template	reference	whole	2	432a29b75a45bf897db90a83d4ed6c2466e46745912a7236698142e3514dfff5	incomplete utility names
+ui-screen-styling	web	edit	try	reference	whole	2	cd237de3ff0e58d1cf2f0af326f9c9b0c0490abb683beb06048419812f58bc50	incomplete utility names
+ui-screen-styling	web	enclosing	near	reference	whole	2	30a91c57f66cfbe084075a092071e5bb8e0ea660db966eef96c1efe7c795a899	incomplete utility names
+ui-screen-styling	web	error	JSX in plain TypeScript	both	partial	1	215444cf2b65677f8cfc854234261c2edc7b97b7b949be8597a45d5898236d53	different recovery boundaries
+ui-screen-styling	web	error	JSX in plain TypeScript	reference	partial	1	8de2061ace654a513646454f762208cfeeb9b991b5038135ae19b555789edb67	reference reports inside an unread range
+ui-screen-styling	web	error	after	reference	partial	2	466f5cfce74b906faa5e582556b106d5d7468161f59d014fdc07254b3c7f48d9	reference reports inside an unread range
+ui-screen-styling	web	error	around	both	partial	2	9f6ab9100687bba513ed0b3c33010b2699a5912515c4dabcd243c0d1689839fd	different recovery boundaries
+ui-screen-styling	web	error	around	reference	partial	4	2a5658d2facf2b25b0591ab37d4574045d1bfce672717374b3c53dfbaf4e56ca	reference reports inside an unread range
+ui-screen-styling	web	error	before	reference	partial	2	57c24e0d0df1b64e2d8375b2c11e92cb5a6229e1951f39e3ec373b1bacad0426	reference reports inside an unread range
+ui-screen-styling	web	error	file-wide	both	partial	2	a00361dc98546403718faff2913485203f9fd9d7c8cc4119811b4c9960cf6bef	different recovery boundaries
+ui-screen-styling	web	error	file-wide	reference	partial	8	7462ff7b16fce8801304b576e1159b82adc241f5d331a5c8acf7961f54c94272	reference reports inside an unread range
+ui-screen-styling	web	path	near	reference	whole	3	3411b51d405341003fba0a4898a2eda1148a9ec568bcb0fcb3ae1df234835057	incomplete utility names
+ui-screen-styling	web	syntax	near	reference	whole	2	d75f58f5707c4b5c157bb052a201a2ea65b69529fe307368f2fb237325efab5b	incomplete utility names
+ui-transition-all	css	literal	bad	reference	whole	1	29d1393984f0f58c14702c627fd2574e6d5b17269ff60c2592bce5c8ce6c2045	comment read as code
+ui-transition-all	dart	error	around	reference	partial	2	5162a33ce07e4ade55ece56cd6e84b86920e3a445d06d7949ef474e14fe06ec7	reference reports inside an unread range
+ui-transition-all	dart	error	file-wide	reference	partial	2	8fc3e201b409809555bc48af5093ff6b841a38e9254f37c15a7839c4e112c697	reference reports inside an unread range
+ui-typed-values	dart	enclosing	bad	engine	whole	1	9dda5e160b50ee6f44a3910ab57831444bb2fa5de1121af92e67e8a5e1994221	waiting for a ruling - modified transparent colour
+ui-typed-values	dart	error	after	engine	partial	1	ca66662ed7e52c0b43f003dfe459d2ea390c2845c4ab0da167288996909c3125	intact subtree in a partial file
+ui-typed-values	dart	error	after	reference	partial	1	25cf796f97730f720ba0aac931285baf75c1941a98313d313a07b9cd93cba0a7	reference reports inside an unread range
+ui-typed-values	dart	error	around	engine	partial	1	27f30d4ced6f8d2b5ddea288692f189749e4a838d7f0cd9079026b29bbe2257c	intact subtree in a partial file
+ui-typed-values	dart	error	around	reference	partial	10	1edd5156b618e6f4859a2cd629d5491cc9567392b66dae0b9133e5b27b1f9664	reference reports inside an unread range
+ui-typed-values	dart	error	before	engine	partial	1	769fef181f86bb6d382a6de1139d87e1f6b95393179684783fce7892f576d76a	intact subtree in a partial file
+ui-typed-values	dart	error	before	reference	partial	2	c8618bf01866d4d70ed672fb3ccf63bd4cf5a2836efe43568b333c0b57bc94ef	reference reports inside an unread range
+ui-typed-values	dart	error	file-wide	engine	partial	1	888a542d7e3bbc7862672a86f31cef62640a203667179a1f652954fe83357bc8	intact subtree in a partial file
+ui-typed-values	dart	error	file-wide	reference	partial	10	c5cfce174aa08639979cb25685d5764f5952595591d45d8201f16ebfaab11b07	reference reports inside an unread range
+ui-typed-values	dart	path	bad	engine	whole	1	dffcfa13812591137d90ca32ff7ab4e1a6efc851a515b5154169b3556d9835f3	waiting for a ruling - modified transparent colour
+ui-typed-values	dart	path	near	reference	whole	1	399df1e6410db20aad575d6051a72d0b2f46056dce0968f9a60f177c8c4840ed	unrelated palette import
+ui-typed-values	dart	syntax	bad	engine	whole	1	790acab4e51900eb5e442443df6c92206a42d941be0d2adc54b153ec46ef7f70	waiting for a ruling - modified transparent colour
+ui-typed-values	dart	syntax	constructor or closure	both	whole	1	509f6d693ed41994bec00ddf6c8c193408ff80b24741fad938721442837a7486	waiting for a ruling - modified transparent colour
+ui-typed-values	dart	syntax	near	reference	whole	1	d823c76c02448564bee23465bc63ee368be9ad202b7d4e859a3693c44bb15a0c	unrelated palette import
+ui-typed-values	dart	syntax	string	reference	whole	1	87638f8a86cc300e433a033d80325e454dfb6e631a7eacaea9a6737922b03e67	unrelated palette import
+ui-typed-values	dart	syntax	typed	engine	whole	1	e0f37b6018738643884fab2083d66ae15820b788e81eb4afdbf5256b9f1319df	waiting for a ruling - modified transparent colour
+ui-typed-values	dart	syntax	typed	reference	whole	1	ea2ac6b6505f81b04fce5980a88846311e294993dfac1594afaca804400461de	unrelated palette import
+ui-typed-values	web	edit	cast	both	whole	2	ac4b78af3a4d3c71f21bb7daa75d80567eb28451d99954a1dd3e033920ee5bd2	grouping or erased type
+ui-typed-values	web	edit	parentheses	both	whole	6	d4d3e5e320c05736cabccc317806517ef79fbf48fbb6736c8f1274faf0629881	grouping or erased type
+ui-typed-values	web	edit	satisfies	both	whole	2	4abe475356dc2aab84eb6b51786d19f8b6746e4e7df181052a92554ffe043db7	grouping or erased type
+ui-typed-values	web	edit	template	engine	whole	2	f6f0d986b22c562152160f1ae01c072d2cd3e54671d1b1ef5c325b65c16245c1	static string
+ui-typed-values	web	error	JSX in plain TypeScript	reference	partial	2	d8ceac64eeebfe25d9e3e15f5675a625928b38bb352db52d9412a394e11666b0	reference reports inside an unread range
+ui-typed-values	web	error	around	both	partial	2	44319ebe2b3b60a8106dc3ef7f3c5e179cb7afc9fc700009a8cfd1a4883a9f60	different recovery boundaries
+ui-typed-values	web	error	file-wide	both	partial	3	f536cd4602817a43e1c135f31126660cc052f489400a6034484766dc8cddc2c9	different recovery boundaries
+workflow-cache-warnings	yaml	error	file-wide	engine	partial	3	5b242650e2aef7cd05988e9635ae713557b1eaa3e6fb64d083fdfea7a5e7ffbd	intact subtree in a partial file
+workflow-secret-upload	yaml	error	file-wide	engine	partial	10	e70844d190855a612e2d2198aaeb8f5a10547e6d58e87c31749beea906c250c4	intact subtree in a partial file
+workflow-secret-upload	yml	error	file-wide	engine	partial	1	e890c7701e4115147f811e0c8106c439aa4b4aa51cdd44c08d69196ff15b6b6a	intact subtree in a partial file

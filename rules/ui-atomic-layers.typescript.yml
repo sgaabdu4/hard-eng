@@ -18,6 +18,35 @@ when:
 ---
 bad:
   - source: |-
+      import "../templates/Page";
+      export function X(){}
+    path: ui/lib/organisms/View.tsx
+    lines: [1]
+  - source: |-
+      import "../templates/Page";
+      export function X(){}
+    path: ui/lib/organism/View.tsx
+    lines: [1]
+  - source: |-
+      import "../organisms/Panel";
+      import "../templates/Page";
+      export function X(){}
+    path: ui/lib/molecules/View.tsx
+    lines: [1, 2]
+  - source: |-
+      import "../organisms/Panel";
+      import "../templates/Page";
+      export function X(){}
+    path: ui/lib/molecule/View.tsx
+    lines: [1, 2]
+  - source: |-
+      import "../molecules/Card";
+      import "../organisms/Panel";
+      import "../templates/Page";
+      export function X(){}
+    path: ui/lib/atom/View.tsx
+    lines: [1, 2, 3]
+  - source: |-
       import {Panel} from "../organisms/Panel";
       import {Card} from "../molecules/Card";
       export const X = () => null
@@ -34,6 +63,26 @@ good:
       export function X(){}
     path: ui/lib/atoms/View.tsx
 near:
+  - source: |-
+      import "../atoms/Y";
+      export function X(){}
+    path: ui/lib/organisms/View.tsx
+  - source: |-
+      import "../atoms/Y";
+      export function X(){}
+    path: ui/lib/organism/View.tsx
+  - source: |-
+      import "../atoms/Y";
+      export function X(){}
+    path: ui/lib/molecules/View.tsx
+  - source: |-
+      import "../atoms/Y";
+      export function X(){}
+    path: ui/lib/molecule/View.tsx
+  - source: |-
+      import "../atoms/Y";
+      export function X(){}
+    path: ui/lib/atom/View.tsx
   - source: |-
       import "pkg/organisms/Box";
       export function X(){}

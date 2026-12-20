@@ -23,9 +23,51 @@ colours such as `Colors.red`. All 16 are true hits. A raw colour can
 violate both checks. The public starter sources produced no hits.
 The pinned revision has no production Dart application.
 
+## Scope and recovery review
+
+At `17f491410`, `.hooks/ui_whole.py` lines 243–264 and
+`.hooks/ui_raw.py` lines 111–149 and 235–256 check named colours
+and lengths with units in ordinary objects. Bare numeric sizes need
+style context. The style condition in `60bbdf4e6` protected
+`const box = {width: 10}`. It was too broad for the first two groups.
+The same applies to nested component options. The issue strings
+`"#1024"` and `"#100"` still satisfy the colour check.
+
+The comparison covers every rule file. Inspect the exact edit groups
+in `tests/data/rule_differences.tsv` before extending these decisions.
+Each group fixes the source, both line lists and parse state. The
+following limits explain why the original and current scopes differ.
+
+| Site or condition | Decision |
+| --- | --- |
+| Imported target | A rebound name or an import local to another function cannot establish the target. Stars include the known targets of the named module. An optional renamed assertion can still run. An unrelated prefix does not establish a palette. Static imports nested inside generated functions are invalid module syntax. |
+| UI tags and properties | Markup inside a string and incomplete utility names do not create elements or styles. Repeating a call as a key need not yield the same value. A loading branch reports its expression line even when the hook points to the enclosing line. |
+| Drag fields | The generated examples have no manifest. A called drag-library binding is visible locally. Checkbox fields stay excluded even in a constant template. A draggable text input is still a field in JSX parsed from a plain script. |
+| Loops and awaits | A property of another receiver is a distinct input. Moving an alias into a block or nested function removes it from the subsequent use. Grouped declarations, mutable aliases, annotations and destructuring can alter which aliases the matchers follow. The scanner follows the recorded syntax cases only. Independent awaits still run in sequence when the second declaration destructures its result. |
+| Timers and tests | The clock exemption follows a fake-clock installation through type arguments and grouping. A shadowed delay in an inner block does not replace the outer binding. A timer loaded in a statement block uses the promise overload. The first page request is a page use in the journey hook. Rust test modules stay excluded when nested. |
+| File and job selection | The engine reads the TypeScript module extensions even when the reference performance rules produce no findings there. The two workflow checks require a root jobs mapping. |
+| Incomplete files | The match must itself be intact. The reference can lose complete subtrees or report in an unread range. Both can recover at different boundaries. A comment is not executable even when a text hook reports it. See `LIMITS.md` for the caller checks still owed. |
+
+### Dart differences waiting for a ruling
+
+The 76 annotated files, 160 embedded files and seven starter files
+produced zero additional findings in each class below. Repeated
+mutations of one example are separate comparisons in the sweep.
+The existing explicit Boolean type exception above remains separate.
+
+| Check | Site | Assessment |
+| --- | --- | --- |
+| hot-path-sequential-awaits | Typed or nullable declaration | True sequential work. The reference matches the untyped spelling and can start one statement later. |
+| hot-path-sequential-awaits | Late local initializer | Invalid input. Dart 3.14.2 `dart analyze sample.dart` returned 3 with two `await_in_late_local_variable_initializer` errors. The syntax rule retains the match. |
+| hot-path-regex-in-function | Arrow method, getter or extension | True construction on every call. The reference misses these expression bodies. |
+| hot-path-whole-rows and hot-path-json-column | Triple-quoted literal | True query or column. The extra quote delimiters defeat the old string matcher. |
+| hot-path-whole-rows and hot-path-json-column | Code following a block comment | True operation after a closed comment. The old filter drops the whole line. |
+| hot-path-bool-array | Growable list | True Boolean list. The extra named argument is outside the reference shape. |
+| ui-colour-literal and ui-typed-values | Opacity on transparent | The expression creates a colour with explicit opacity. The old hook exempts the transparent prefix regardless of the rest of the expression. Plain transparent stays exempt. |
+
 ## Closed exceptions for the generated comparison
 
-Only the following disagreements are allowed. A wrapper in this table
+The original hook decisions below also apply to the listed sites. A wrapper in this table
 means one of the generated syntax changes with the same operands,
 receiver, bindings, branch and return value. Check the changed expression
 before assigning an exception. A different receiver, condition, scope

@@ -81,17 +81,23 @@ rule:
                                           kind: identifier
                                           pattern: $MID
                                           stopBy: *function
-                                      - inside:
-                                          kind: lexical_declaration
-                                          stopBy: end
-                                          follows:
-                                            pattern: const $MID = $SOURCE
-                                            stopBy: end
-                                            has:
+                                      - any:
+                                          - inside:
                                               kind: variable_declarator
-                                              has:
-                                                field: value
-                                                any: [*depends, *uses]
+                                              follows: &prior
+                                                kind: variable_declarator
+                                                stopBy: end
+                                                all:
+                                                  - has: {field: name, pattern: $MID}
+                                                  - has: {field: value, any: [*depends, *uses]}
+                                          - inside:
+                                              kind: lexical_declaration
+                                              stopBy: end
+                                              follows:
+                                                kind: lexical_declaration
+                                                regex: '^const\b'
+                                                stopBy: end
+                                                has: *prior
 constraints:
   I:
     kind: identifier
@@ -116,6 +122,10 @@ bad:
 good:
   - 'const keys = new Set(ids); for (const x of xs) { keys.has(x) }'
 near:
+  - |-
+    for (let i=0; i<xs.length; i++) { const before=0, row = xs[i]; const tags = row.tags; new Map(tags.slice()) }
+  - |-
+    for (let i=0; i<xs.length; i++) { const row = xs[i], tags = row.tags; new Map(tags.slice()) }
   - 'for (const x of xs) { new Set(x.tags) }'
   - 'for (const x of xs) { const tags = xs[x]; new Set(tags) }'
   - 'for (const x of xs) { let tags = x.tags; new Set(tags) }'

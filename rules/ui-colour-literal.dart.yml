@@ -9,10 +9,20 @@ rule:
     - any: [{kind: call_expression}, {kind: const_object_expression}, {kind: new_expression}]
       regex: '^(?:(?:const|new)\s+)?Color(?:\(\s*0x|\.from(?:ARGB|RGBO)?\()'
     - kind: member_expression
-      has: {field: object, pattern: $PALETTE}
+      any:
+        - has:
+            field: object
+            kind: member_expression
+            regex: '\.transparent$'
+            has: {field: object, pattern: $PALETTE}
+        - has: {field: object, pattern: $PALETTE}
       not: {regex: '\.transparent$'}
 ---
 bad:
+  - source: |-
+      final faded = Colors.transparent.withOpacity(0.5);
+    path: ui/screens/view.dart
+    lines: [1]
   - source: |-
       import 'package:flutter/material.dart' as material;
       final a = material.Colors.red;

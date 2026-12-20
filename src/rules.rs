@@ -298,6 +298,39 @@ impl Examples {
                 check_example(rule, kind, path, source, &[])?;
             }
         }
+        for condition in rule.when.values() {
+            let terms = match condition {
+                scope::Condition::Folders(terms) => terms.as_slice(),
+                scope::Condition::ExceptStemSuffix(term) => std::slice::from_ref(term),
+                _ => continue,
+            };
+            for term in terms {
+                let uses = |file: &str| match condition {
+                    scope::Condition::Folders(_) => file
+                        .rsplit('/')
+                        .skip(1)
+                        .any(|part| part.eq_ignore_ascii_case(term)),
+                    _ => std::path::Path::new(file)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|stem| {
+                            stem.to_ascii_lowercase()
+                                .contains(&term.to_ascii_lowercase())
+                        }),
+                };
+                if !self
+                    .bad
+                    .iter()
+                    .any(|bad| bad.path.as_deref().is_some_and(uses))
+                    || !self
+                        .near
+                        .iter()
+                        .any(|case| matches!(case,Passing::Located{path,..} if uses(path)))
+                {
+                    return Err(format!("path term {term} needs a bad and a near example"));
+                }
+            }
+        }
         Ok(())
     }
 }

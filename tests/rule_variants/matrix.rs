@@ -118,14 +118,47 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
             let cols = matrix
                 .remove(key.as_str())
                 .ok_or_else(|| format!("missing dimensions for {key}"))?;
+            if cols[4] != "before,around,after,file-wide"
+                || cols[5] != "comment"
+                || cols[2]
+                    != match lang {
+                        Lang::Yaml => "mapping",
+                        Lang::Css => "selector",
+                        _ => "wrapper",
+                    }
+                || cols[3]
+                    != match lang {
+                        Lang::TypeScript | Lang::Tsx => "group,optional,type",
+                        Lang::JavaScript => "group,optional",
+                        Lang::Python => "group,f-string",
+                        Lang::Dart => "new,typed,arrow,string",
+                        Lang::Swift => "binding,optional,call",
+                        Lang::Rust => "binding,raw,call",
+                        Lang::Yaml => "quote,sequence",
+                        Lang::Css => "selector,spacing",
+                    }
+            {
+                return Err(format!("unknown dimension in {key}"));
+            }
             let mut covered = [false; 6];
             let mut bind = std::collections::BTreeSet::new();
             let mut add = |path: &str, col: usize, site: &str, s: String| {
-                covered[col] = true;
+                if let Some(cell) = covered.get_mut(col) {
+                    *cell = true;
+                }
                 output.push((
                     id.to_owned(),
                     path.to_owned(),
-                    ["path", "binding", "enclosing", "syntax", "error", "literal"][col].to_owned(),
+                    [
+                        "path",
+                        "binding",
+                        "enclosing",
+                        "syntax",
+                        "error",
+                        "literal",
+                        "edit",
+                    ][col]
+                        .to_owned(),
                     site.to_owned(),
                     s,
                 ));
@@ -164,9 +197,6 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                         .as_str()
                         .or_else(|| sample["source"].as_str())
                         .ok_or("source")?;
-                    if !valid(lang, s) {
-                        continue;
-                    }
                     let default = format!("{folder}/View");
                     let p = sample["path"].as_str().unwrap_or(&default);
                     let names = paths(p, cols[0])?;
@@ -175,6 +205,36 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                     } else {
                         &names[0]
                     };
+                    if !valid(lang, s) {
+                        if lang == Lang::TypeScript && valid(Lang::Tsx, s) {
+                            add(path, 4, "JSX in plain TypeScript", s.to_owned());
+                            continue;
+                        }
+                        return Err(format!("invalid {group} in {key}"));
+                    }
+                    match lang {
+                        Lang::TypeScript | Lang::Tsx | Lang::JavaScript | Lang::Python => {
+                            let original = if lang == Lang::JavaScript && id.starts_with("ui-") {
+                                names
+                                    .iter()
+                                    .find(|n| n.ends_with(".jsx"))
+                                    .map_or(path, String::as_str)
+                            } else {
+                                path
+                            };
+                            for (edit, text) in super::variants(s, lang)? {
+                                add(original, 6, edit, text);
+                            }
+                        }
+                        Lang::Dart => (),
+                        _ => {
+                            for text in super::forms::edits(&language, s)? {
+                                if valid(lang, &text) {
+                                    add(path, 3, "format", text);
+                                }
+                            }
+                        }
+                    }
                     for name in &names {
                         add(name, 0, group, s.to_owned());
                     }
@@ -222,16 +282,8 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                     }
                     count += 1;
                 }
-                if count == 0 && group == "bad" {
-                    if key != "ui-disclosure-part.typescript" {
-                        return Err(format!("no hit for {key}"));
-                    }
-                    add(
-                        "ui/screens/View.ts",
-                        3,
-                        "tag in a string",
-                        "const x = \"<details/>\"".into(),
-                    );
+                if count == 0 && group != "good" && lang != Lang::TypeScript {
+                    return Err(format!("no {group} for {key}"));
                 }
             }
             if let Some(reason) = cols[1].strip_prefix("not applicable, ") {

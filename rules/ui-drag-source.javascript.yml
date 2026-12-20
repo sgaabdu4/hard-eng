@@ -18,7 +18,7 @@ rule:
       inside:
         field: name
         regex: '^<\w'
-        not: {regex: '\btype\s*=\s*["''](?:checkbox|radio|hidden|file|range)["'']'}
+        not: {regex: '\btype\s*=\s*\{?["''`](?:checkbox|radio|hidden|file|range)["''`]'}
         inside:
           stopBy: end
           regex: '^<[\w.]+\b[^>]*(?:\sdraggable\b|\bref=\{set\w*NodeRef\})[^>]*>[\s\S]*</'
@@ -99,6 +99,8 @@ bad:
 good:
   - 'useSensors(KeyboardSensor)'
 near:
+  - |-
+    const el=<div draggable><input type={`checkbox`}/></div>
   - 'const el=<div draggable={false}><input/></div>'
   - 'const el=<div draggable><input type="checkbox"/></div>'
   - 'const el=<div className="list handle touch-none"/>'

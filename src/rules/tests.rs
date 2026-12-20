@@ -293,6 +293,32 @@ fn pattern_errors_identify_the_rule_and_bad_pattern() {
 }
 
 #[test]
+fn every_path_term_needs_a_hit_and_a_near_miss() {
+    let mut accepted = Vec::new();
+    for (name, text, old, typo) in [
+        (
+            "ui-atomic-layers.typescript.yml",
+            include_str!("../../rules/ui-atomic-layers.typescript.yml"),
+            "molecules]",
+            "moleculez]",
+        ),
+        (
+            "fixed-waits-tests.dart.yml",
+            include_str!("../../rules/fixed-waits-tests.dart.yml"),
+            "e2e]",
+            "e2ee]",
+        ),
+    ] {
+        let changed = text.replacen(old, typo, 1);
+        assert_ne!(text, changed);
+        if Engine::load(&[(name, &changed)]).is_ok() {
+            accepted.push(typo);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
 fn example_paths_test_the_declared_folder_and_cannot_be_omitted() -> Result<(), String> {
     let name = "ui-atomic-layers.typescript.yml";
     let text = include_str!("../../rules/ui-atomic-layers.typescript.yml");
@@ -547,7 +573,7 @@ fn path_conditions_apply_only_to_the_branch_that_captured_a_node() -> Result<(),
         "  pattern: bad()",
         "  any:\n    - all: [{pattern: 'bad()'}, {pattern: '$HIT'}]\n    - pattern: 'other()'\nwhen:\n  HIT: {folders: [lower, leaf]}",
     );
-    let yaml = example_paths(&yaml, "lower/sample.ts");
+    let yaml = example_paths(&yaml, "lower/leaf/ButtonGroup.ts");
     let engine = Engine::load(&[(NAME, &yaml)])?;
     for (file, count) in [
         ("a/leaf/x.ts", 2),
@@ -561,6 +587,10 @@ fn path_conditions_apply_only_to_the_branch_that_captured_a_node() -> Result<(),
     }
     refused(&yaml.replace("HIT:", "UNKNOWN:"), "UNKNOWN");
     let suffix = yaml.replace("folders: [lower, leaf]", "exceptStemSuffix: button");
+    let suffix = suffix.replace(
+        "bad(1)', path: lower/leaf/ButtonGroup.ts",
+        "bad()', path: lower/leaf/SaveButton.ts",
+    );
     let scoped = Engine::load(&[(NAME, &suffix)])?;
     for (file, count) in [("SaveButton.tsx", 1), ("ButtonGroup.tsx", 2)] {
         assert_eq!(

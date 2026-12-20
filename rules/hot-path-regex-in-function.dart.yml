@@ -1,8 +1,11 @@
 id: hot-path-regex-in-function
 language: Dart
 rule:
-  kind: call_expression
-  has: {field: function, regex: '^RegExp$'}
+  any:
+    - kind: call_expression
+      has: {field: function, regex: '^RegExp$'}
+    - kind: new_expression
+      regex: '^new\s+RegExp\s*\('
   all:
     - has:
         field: arguments
@@ -10,9 +13,17 @@ rule:
           kind: string_literal
           follows: {regex: '^\($'}
           not: {has: {kind: template_substitution, stopBy: end}}
-    - inside: {kind: function_body, stopBy: end}
+    - inside: {any: [{kind: function_body}, {kind: function_expression_body}], stopBy: end}
 ---
 bad:
+  - source: |-
+      bool ok(String s) {
+        return new RegExp('a+').hasMatch(s);
+      }
+    lines: [2]
+  - source: |-
+      final check = (String s) => RegExp("x").hasMatch(s);
+    lines: [1]
   - source: |-
       Future<void> f() async {
         RegExp('a');
@@ -30,6 +41,8 @@ good:
       final x = word.hasMatch(text);
     }
 near:
+  - |-
+    final re = new RegExp("x");
   - |-
     Future<void> f() async {
       RegExp(name);
