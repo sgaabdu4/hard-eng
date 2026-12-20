@@ -480,7 +480,11 @@ fn record_of(repo: &Repo, job: &str) -> Result<Record, Box<dyn Error>> {
 
 fn records_dir(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
     let mut found = fs::read_dir(&repo.records)?;
-    Ok(found.next().ok_or("no records folder")??.path())
+    let dir = found.next().ok_or("no records folder")??.path();
+    if found.next().is_some() {
+        return Err("more than one records folder".into());
+    }
+    Ok(dir)
 }
 
 fn junit_of(repo: &Repo) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -636,6 +640,7 @@ fn a_job_with_two_starts_is_stored_and_restored_whole() -> Fine {
             && entries(&first).is_empty(),
         "{missing}"
     );
+    fs::remove_dir_all(&first.records)?;
     first.append(
         "packages/app-two/src/words.test.ts",
         "\nimport { touched } from \"./index\";\ntest(\"entry point\", () => expect(touched).toBe(1));\n",
