@@ -239,6 +239,10 @@ def test_measure_ignores_the_callers_gate_store(
         pytest.param("/hard-eng-gate-times.json.<pid>.tmp", id="gate_times.py:222"),
         pytest.param("/module.pyc.<id>", id="importlib/_bootstrap_external.py:205"),
         pytest.param(
+            "/hard-eng-pushes-42/hard-eng-push-<id>/project/.hooks/__pycache__/agent_hooks.cpython-314.pyc.<id>",
+            id="ship_actions.py:458+importlib/_bootstrap_external.py:307+205",
+        ),
+        pytest.param(
             "/hard-eng-pushes-42/hard-eng-push-<id>/project/.git/hard-eng/gate-cache/hard-eng-gate-times.json.<pid>.tmp",
             id="ship_actions.py:458+gate_times.py:222",
         ),
@@ -262,6 +266,8 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
         "/elsewhere/hard-eng-entries-abcdefgh/report",
         "/hard-eng-pushes-X/hard-eng-push-abcdefgh/project/report",
         "/elsewhere/module.pyc.12345",
+        "/elsewhere/__pycache__/agent_hooks.cpython-314.pyc.12345",
+        "/.hooks/__pycache__/tracked.pyc.12345",
         "/elsewhere/hard-eng-gate-times.json.123.tmp",
         "/tmpabcdefgh.unknown",
         "/semgrep-abcdefgh.unknown",
