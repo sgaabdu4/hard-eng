@@ -86,6 +86,15 @@ def carries(
     return code == 0
 
 
+def carries_as_a_same_change_rebase(branch: Path) -> None:
+    """After `carries` gave the clean result: no reviewer request was made, and the head carries only because its delta round has nothing to read."""
+    head = git(branch, "rev-parse", "HEAD")
+    assert challenge_host.requests(branch) == []
+    assert (
+        challenge_host.finished(branch, head)["carried_reason"] == "same-change-rebase"
+    )
+
+
 @pytest.fixture
 def carries_after(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -206,7 +215,7 @@ CONNECTED_SHAPES = [
 
 
 @pytest.mark.parametrize(("base_seed", "branch_files", "base_move"), CONNECTED_SHAPES)
-def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
+def test_a_rebase_onto_connected_code_or_config_carries_as_a_same_change_rebase(
     branch: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -215,7 +224,8 @@ def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
     base_move: dict[str, str],
 ) -> None:
     rebase_after_clean(branch, base_seed, branch_files, base_move)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 REVIEW_INPUT_NAMES = [
@@ -239,17 +249,19 @@ CI_HOOK_NAMES = [
 
 
 @pytest.mark.parametrize("name", REVIEW_INPUT_NAMES)
-def test_a_review_does_not_carry_when_the_base_changed_a_review_input(
-    carries_after: Callable[[dict[str, str]], bool], name: str
+def test_a_base_change_of_a_review_input_carries_as_a_same_change_rebase(
+    branch: Path, carries_after: Callable[[dict[str, str]], bool], name: str
 ) -> None:
-    assert not carries_after({name: "changed\n"})
+    assert carries_after({name: "changed\n"})
+    carries_as_a_same_change_rebase(branch)
 
 
 @pytest.mark.parametrize("name", CI_HOOK_NAMES)
-def test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file(
-    carries_after: Callable[[dict[str, str]], bool], name: str
+def test_a_base_change_of_a_ci_or_hook_file_carries_as_a_same_change_rebase(
+    branch: Path, carries_after: Callable[[dict[str, str]], bool], name: str
 ) -> None:
-    assert not carries_after({name: "changed\n"})
+    assert carries_after({name: "changed\n"})
+    carries_as_a_same_change_rebase(branch)
 
 
 def test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change(
@@ -347,11 +359,12 @@ def project_skill_moved(branch: Path) -> None:
     moved(branch, {OTHER: "b\n", PROJECT_SKILL: "mine\n"})
 
 
-def test_a_review_does_not_carry_when_the_base_gained_a_project_skill(
+def test_a_base_that_gained_a_project_skill_carries_as_a_same_change_rebase(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     project_skill_moved(branch)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 def pin_moved(branch: Path) -> None:
@@ -374,11 +387,12 @@ def pin_moved(branch: Path) -> None:
     moved(branch, {OTHER: "b\n"})
 
 
-def test_a_review_does_not_carry_when_the_base_moved_a_hidden_submodule_pin(
+def test_a_base_that_moved_a_hidden_submodule_pin_carries_as_a_same_change_rebase(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pin_moved(branch)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 def override_link_moved(branch: Path) -> None:
@@ -391,11 +405,12 @@ def override_link_moved(branch: Path) -> None:
     moved(branch, {ONLY_LINKED: "changed\n"})
 
 
-def test_a_review_does_not_carry_when_the_base_changed_a_file_that_only_the_override_links(
+def test_a_base_change_of_a_file_only_the_override_links_carries_as_a_same_change_rebase(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     override_link_moved(branch)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 def test_a_review_does_not_carry_after_a_newer_review_with_findings(
@@ -865,7 +880,7 @@ JS_RUST_FORMS = pytest.mark.parametrize(
 
 
 @JS_RUST_FORMS
-def test_a_rebase_does_not_carry_on_unresolved_js_or_rust_import_forms(
+def test_a_rebase_on_unresolved_js_or_rust_import_forms_carries_as_a_same_change_rebase(
     branch: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -873,7 +888,8 @@ def test_a_rebase_does_not_carry_on_unresolved_js_or_rust_import_forms(
 ) -> None:
     base_seed, branch_files, base_move = case
     rebase_after_clean(branch, base_seed, branch_files, base_move)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 def test_disjoint_js_with_declared_external_dep_and_root_rust_still_carry(

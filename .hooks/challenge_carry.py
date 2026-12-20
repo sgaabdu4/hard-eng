@@ -93,10 +93,12 @@ RUST_UNRESOLVED_RE = re.compile(
 )
 RUST_INLINE_USE_RE = re.compile(r"\b(crate|super)::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)")
 RUST_PATH_ROOT_RE = re.compile(r"\b([A-Za-z_]\w*)::")
+SAME_CHANGE = "same-change-rebase"
 CARRIED_MESSAGES = {
     "hard-eng-update": "the base gained only Hard Eng files.",
     "plan-only": "only plan or docs files changed.",
     "disjoint-rebase": "the branch change is unchanged and the base changes are disjoint.",
+    SAME_CHANGE: "the branch change is unchanged and the delta round has nothing to read.",
 }
 
 
@@ -911,7 +913,18 @@ def _carry_clean(
         rebased = start
     if reason := _base_carry_reason(root, old, point, rebased):
         return carry_to(root, record, revision, point, head, reason=reason)
-    return {}
+    return _carry_empty_delta(root, record, revision, point, head)
+
+
+def _carry_empty_delta(
+    root: Path, record: dict[str, str], revision: str, point: str, head: str
+) -> dict[str, str]:
+    """Carry a clean review of the same change when the delta round that would open has no line and no point to read."""
+    from challenge_bundle import DELTA_ROUND, review_closing
+
+    if review_closing(root, (revision, point), "clean") != [DELTA_ROUND]:
+        return {}
+    return carry_to(root, record, revision, point, head, reason=SAME_CHANGE)
 
 
 def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
