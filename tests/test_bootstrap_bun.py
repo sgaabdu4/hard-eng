@@ -223,3 +223,23 @@ def test_the_native_tool_list_names_the_pinned_bun_for_a_bun_tests_gate(
     ]
     group["checks"] = [lint]
     assert tool_setup.required_native_packages(tmp_path, [group]) == [biome]
+
+
+def test_a_path_qualified_bun_tests_gate_starts_the_store_executable(
+    tmp_path: Path, store: Path
+) -> None:
+    stand_in(store, "pinned")
+    stand_in(tmp_path / "node_modules" / ".bin", "project")
+    command = ["./node_modules/.bin/bun", "test"]
+    assert gate_output("tests", command, tmp_path) == "pinned"
+    assert gate_output("performance", command, tmp_path) == "project"
+
+
+def test_a_bunx_tests_gate_stops_when_the_store_has_no_bunx(
+    tmp_path: Path, store: Path
+) -> None:
+    stand_in(store, "pinned")
+    (store / "bunx").unlink()
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
+    assert f"the pinned Bun {BUN}" in str(stop.value)
