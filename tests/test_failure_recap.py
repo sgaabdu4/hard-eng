@@ -5,14 +5,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import change_size
+import debt
 import plans
 import process_group
 import pytest
 import regression_red
-from conftest import git
+from conftest import commit, git
+from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
 from test_regression_red import _python_group
 
 BLOCK = "Hard Eng: every failure of this run"
+TWO = "2 failures that are not gates are listed above"
 LINT = "./lint"
 PASSES = "passes on the code before the fix at `abc123456789`; it does not reproduce the bug."
 PROOFS = [f"`tests/test_a.py::test_x` {PASSES}", f"`tests/test_b.py::test_y` {PASSES}"]
@@ -31,6 +35,7 @@ def _finish(
     proofs: Sequence[str] = (),
     scope: tuple[bool, bool, str | None, str | None] = (False, False, None, None),
     push: str | None = None,
+    refused: tuple[Sequence[str], Sequence[str]] = ((), ()),
 ) -> list[str]:
     def red(*_args: object, **_kwargs: object) -> list[str]:
         return list(proofs)
@@ -56,10 +61,16 @@ def _finish(
             repo,
             base,
             (None, frozenset(), 0.0, True),
-            (bool(gates), "Complete", list(gates), [], []),
+            (
+                bool(gates or any(refused)),
+                "Complete",
+                list(gates),
+                list(refused[0]),
+                list(refused[1]),
+            ),
             (*scope, [_python_group()]),
         )
-    assert failed is bool(gates or proofs)
+    assert failed is bool(gates or proofs or any(refused))
     return capsys.readouterr().out.splitlines()
 
 
@@ -78,6 +89,45 @@ def test_a_failed_gate_and_two_failed_proofs_end_with_three_lines_and_the_count(
             f"Hard Eng: verification failed in {LINT}; 2 failures that are not gates "
             f"are listed above; {BLOCKED}"
         ),
+    ]
+
+
+def test_two_rule_refusals_are_two_entries_and_count_as_two(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    off, marker = "# no" + "qa", "TO" + "DO"
+    code = f"def total(x: int) -> int:\n    # {marker}: tax\n    return x  {off}: E501\n"
+    (repository / "a.py").write_text(code)
+    commit(repository, "change")
+    _, rules = debt.checked_rules(repository, base, False, False, None)
+    assert [(rule.split(":")[0], rule.splitlines()[1:]) for rule in rules] == [
+        ("HE-NO-SWITCH-OFF", [f"  a.py:3 holds '{off}'"]),
+        ("HE-COMMENT-LINES", [f"  a.py:2 holds a {marker} marker"]),
+    ]
+    out = _finish(repository, capsys, monkeypatch, [], refused=([], rules))
+    assert out[-4:] == [
+        f"{BLOCK} (2):",
+        *(f"  rule refusal: {rule.splitlines()[0]}" for rule in rules),
+        f"Hard Eng: verification failed; {TWO}; {BLOCKED}",
+    ]
+
+
+def test_two_plans_with_no_journeys_line_are_two_entries_and_count_as_two(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _plans_in_one_change(repository, monkeypatch, {n: (E2E_ROW, "") for n in "ab"})
+    _, late = change_size.deferred_stage(repository, "HEAD", "Ready", True, True)
+    assert late == [f"features/{name}/PLAN.md: {MISSING}" for name in "ab"]
+    out = _finish(repository, capsys, monkeypatch, [], refused=(late, []))
+    assert out[-4:] == [
+        f"{BLOCK} (2):",
+        *(f"  plan fault: {fault}" for fault in late),
+        f"Hard Eng: verification failed; {TWO}; {BLOCKED}",
     ]
 
 
