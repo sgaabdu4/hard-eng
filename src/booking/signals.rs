@@ -5,19 +5,37 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::process::{Command, Output};
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Output, Stdio};
 use std::sync::{LazyLock, Mutex};
 
-static GROUPS: Mutex<BTreeMap<i32, bool>> = Mutex::new(BTreeMap::new());
+struct Active {
+    groups: BTreeMap<i32, bool>,
+    hashes: usize,
+    pending: Option<i32>,
+}
+
+static ACTIVE: Mutex<Active> = Mutex::new(Active {
+    groups: BTreeMap::new(),
+    hashes: 0,
+    pending: None,
+});
+
+fn active() -> std::sync::MutexGuard<'static, Active> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     std::thread::Builder::new().spawn(move || {
         for number in signals.forever() {
-            let mut groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
-            if groups.is_empty() {
+            let mut state = active();
+            if state.hashes != 0 {
+                state.pending = Some(number);
+            } else if state.groups.is_empty() {
                 let _ = signal_hook::low_level::emulate_default_handler(number);
             }
-            for (&group, sent) in groups.iter_mut() {
+            for (&group, sent) in &mut state.groups {
                 let signal = if *sent {
                     Signal::SIGKILL
                 } else {
@@ -31,6 +49,44 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
     Ok(())
 });
 
+fn listen() -> io::Result<()> {
+    FORWARDING
+        .as_ref()
+        .map_err(|e| io::Error::other(e.to_string()))
+        .copied()
+}
+
+pub(crate) struct Hashing(());
+
+impl Hashing {
+    pub(crate) fn begin() -> io::Result<Self> {
+        listen()?;
+        active().hashes += 1;
+        Ok(Self(()))
+    }
+
+    pub(crate) fn output(mut command: Command) -> io::Result<Output> {
+        command
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        Tool::spawn(command)?.wait()
+    }
+}
+
+impl Drop for Hashing {
+    fn drop(&mut self) {
+        let mut state = active();
+        state.hashes -= 1;
+        if state.hashes == 0
+            && let Some(number) = state.pending.take()
+        {
+            let _ = signal_hook::low_level::emulate_default_handler(number);
+        }
+    }
+}
+
 pub(super) struct Tool {
     child: Option<Box<dyn ChildWrapper>>,
     group: i32,
@@ -38,10 +94,11 @@ pub(super) struct Tool {
 
 impl Tool {
     pub(super) fn spawn(command: Command) -> io::Result<Self> {
-        FORWARDING
-            .as_ref()
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let mut groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+        listen()?;
+        let mut state = active();
+        if state.pending.is_some() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let mut wrapped = CommandWrap::from(command);
         #[cfg(target_os = "linux")]
         wrapped.wrap(process_wrap::std::PropagateThreadDeath::new(
@@ -49,7 +106,7 @@ impl Tool {
         )?);
         let child = wrapped.spawn()?;
         let group = i32::try_from(child.id()).map_err(io::Error::other)?;
-        groups.insert(group, false);
+        state.groups.insert(group, false);
         Ok(Self {
             child: Some(child),
             group,
@@ -80,10 +137,7 @@ impl Tool {
         });
         let status = child.wait()?;
         self.child = None;
-        let cancelled = GROUPS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.group);
+        let cancelled = active().groups.remove(&self.group);
         if cancelled == Some(true) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -107,10 +161,7 @@ fn drain(mut pipe: impl Read) -> io::Result<Vec<u8>> {
 impl Drop for Tool {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            GROUPS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&self.group);
+            active().groups.remove(&self.group);
             let _ = killpg(Pid::from_raw(self.group), Signal::SIGKILL);
             let _ = child.wait();
         }

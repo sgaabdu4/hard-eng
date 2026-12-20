@@ -8,7 +8,7 @@
 
 ## Limits
 
-- Each tree hash removes its temporary Git index before returning, including on an ordinary error. A forced kill during the copy or Git commands can still leave that index or its lock in the temporary folder. Later checks do not scan for abandoned copies.
+- Each tree hash removes its temporary Git index and lock on return or error. On interrupt, hangup or termination the program forwards the signal to running Git commands and finishes cleanup before taking the default action. A forced kill can leave files behind. The first tree hash in the next process scans the same temporary folder once and removes matching regular files only when the owner PID is gone. A reused PID or an unreadable folder can delay cleanup. Removal is best effort.
 
 - Linux verification at 50,000 installed files varied with load. On eight CPUs the initial one-minute load averages across builds ranged from 6.91 to 13.44. Four workers at load 8.36 took 87.785 ms median and 123.168 ms worst. Eight workers at load 6.91 took 89.456 ms median and 119.458 ms worst. Both medians met 100 ms. In the interleaved repeat at load 15.32 to 14.86, four workers took 140.557 ms median and 167.199 ms worst. Eight took 104.212 ms median and 160.979 ms worst. Neither measure met 100 ms on that repeat. See [Linux timings](README.md#warm-verification-on-linux) for all sizes.
 

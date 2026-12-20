@@ -4,6 +4,7 @@ use hard_eng::git::{TreeHasher, temp_dir};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 
 fn copies() -> std::io::Result<Vec<String>> {
@@ -97,9 +98,9 @@ PATH=${{PATH#*:}} exec git "$@"
         .env("TMPDIR", &dir);
     let path = std::env::var("PATH")?;
     let out = run
-        .env("PATH", format!("{}:{path}", dir.display()))
+        .env("PATH", format!("{}:{path}", hard_eng::git::shown(&dir)))
         .output()?;
-    assert!(!out.status.success());
+    assert!(out.status.signal().is_some(), "{out:?}");
     let name = fs::read_to_string(dir.join("seen"))?;
     let index = Path::new(name.trim_end());
     let lock = index.with_added_extension("lock");
