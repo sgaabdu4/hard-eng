@@ -1,4 +1,5 @@
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. In the code that you change: fix faults at their cause, merge copies of that code, move code to its owner, one commit each.
+- `hard-eng install`: writes this block at the top of AGENTS.md. Run it again to update the block.
 - `hard-eng check --base <commit>`: the turn-end check: format, lint, types and added switch-offs. It runs no test.
 - `hard-eng verify --base <commit>`: runs the tests of the packages that the change reaches.
 - `hard-eng format --base <commit>`: writes the format of the files that `check` judges.

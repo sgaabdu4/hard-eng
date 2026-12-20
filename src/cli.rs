@@ -2,18 +2,19 @@ use crate::check;
 use crate::decide;
 use crate::decision::Decision;
 use crate::host::{self, Host, is_repo_name};
+use crate::install;
 use crate::jobs;
 use crate::project::Project;
 use crate::record::decimal;
 use crate::tools::{self, Https};
 use crate::verify;
 use crate::work;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | install [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
@@ -32,6 +33,8 @@ pub fn run(args: &[String]) -> ExitCode {
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
+        ["install"] => run_install("."),
+        ["install", "--root", dir] => run_install(dir),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -42,6 +45,19 @@ pub fn run(args: &[String]) -> ExitCode {
 fn finish(result: Result<(), tools::ToolsError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("hard-eng: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_install(root: &str) -> ExitCode {
+    match install::install(Path::new(root)) {
+        Ok(outcome) => {
+            println!("{outcome}");
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("hard-eng: {error}");
             ExitCode::FAILURE
