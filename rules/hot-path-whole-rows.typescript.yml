@@ -24,12 +24,16 @@ rule:
               - regex: *excluded
               - regex: '(?is)\*\s*from\b.*\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
     - pattern: $DB.from($T).select()
+    - pattern: $DB?.from($T).select()
+    - pattern: $DB?.select().from($T)
     - pattern: $DB.select().from($T)
     - any:
         - pattern: $DB.from($T).select($COLS as const)
         - pattern: $DB.from($T).select($COLS as const, $$$REST)
         - pattern: $DB.from($T).select($COLS as $TYPE)
         - pattern: $DB.from($T).select($COLS as $TYPE, $$$REST)
+        - pattern: $DB?.from($T).select($COLS)
+        - pattern: $DB?.from($T).select($COLS, $$$REST)
         - pattern: $DB.from($T).select($COLS)
         - pattern: $DB.from($T).select($COLS, $$$REST)
       not:
@@ -47,6 +51,8 @@ rule:
                     field: value
                     kind: "true"
     - pattern: $P.$M.$F()
+    - pattern: $P?.$M.$F()
+    - pattern: $P?.$M.$F($OPTIONS)
     - pattern: $P.$M.$F($OPTIONS as $TYPE)
     - pattern: $P.$M.$F($OPTIONS)
 constraints:

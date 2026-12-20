@@ -12,6 +12,8 @@ rule:
     - any:
         - pattern: createElement($TAG)
         - pattern: $LIB.createElement($TAG)
+        - pattern: $LIB?.createElement($TAG)
+        - pattern: $LIB?.createElement($TAG, $$$)
         - pattern: createElement($TAG, $$$)
         - pattern: $LIB.createElement($TAG, $$$)
 constraints:
