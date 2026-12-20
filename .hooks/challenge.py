@@ -754,8 +754,7 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
                 if candidate == current:
                     fresh = "; ".join(reasons)
                 break
-            if candidate != current:
-                note_reviewer_failure(common, root, candidate, outcome)
+            note_reviewer_failure(common, root, candidate, outcome)
             reasons.append(outcome.removeprefix("not done: "))
         else:
             reviewer = candidates[0]
