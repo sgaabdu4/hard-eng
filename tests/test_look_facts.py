@@ -709,22 +709,24 @@ def test_a_carried_image_does_not_hide_the_failing_image_that_shares_its_name(
     commit(project, "inputs")
     held, failing = make_images(project, 2)
     off = values(texts=[text_fact("Hint", 10.5, under=True)])
-    ui_measure.write_record(project, held, 1280, [], "/kpi", measured=values())
-    ui_measure.write_record(project, failing, 1280, [], "/kpi", measured=off)
+
+    def record_both() -> None:
+        ui_measure.write_record(project, held, 1280, [], "/kpi", measured=values())
+        ui_measure.write_record(project, failing, 1280, [], "/kpi", measured=off)
+
+    record_both()
     install_agent(tmp_path, "claude", 1, good_answer(1))
     assert run_look(project, "codex", [held])["outcome"] == "clean"
     assert run_look(project, "codex", [held])["outcome"] == "clean"
     next_head(project)
-    ui_measure.write_record(project, held, 1280, [], "/kpi", measured=values())
-    ui_measure.write_record(project, failing, 1280, [], "/kpi", measured=off)
+    record_both()
     install_agent(
         tmp_path, "claude", 1, answer_with("image-1.png: Hint [size] Fix: use ink")
     )
     assert run_look(project, "codex", [failing, held])["outcome"] == "findings"
     next_head(project)
     failing.write_bytes(failing.read_bytes() + b"x")
-    ui_measure.write_record(project, held, 1280, [], "/kpi", measured=values())
-    ui_measure.write_record(project, failing, 1280, [], "/kpi", measured=off)
+    record_both()
     install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "codex", [failing, held])
     assert record["outcome"] == "findings"
