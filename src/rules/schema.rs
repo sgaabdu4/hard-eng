@@ -12,6 +12,10 @@ pub enum Scope {
     Screen,
     Typed,
     Loading,
+    Test,
+    TestOrE2e,
+    Journey,
+    Owned,
 }
 
 pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope), String> {
@@ -30,6 +34,10 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             Some("screen") => Scope::Screen,
             Some("typed") => Scope::Typed,
             Some("loading") => Scope::Loading,
+            Some("test") => Scope::Test,
+            Some("test-or-e2e") => Scope::TestOrE2e,
+            Some("journey") => Scope::Journey,
+            Some("owned") => Scope::Owned,
             _ => return Err(format!("unknown scope {value}")),
         },
     };

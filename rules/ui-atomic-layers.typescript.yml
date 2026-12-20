@@ -1,0 +1,39 @@
+id: ui-atomic-layers
+language: TypeScript
+scope: library
+rule:
+  kind: string
+  inside: {kind: import_statement, field: source}
+  any:
+    - pattern: $MOLECULE
+      regex: '(?i)^["'']\.\.?/(?:[^"'']*/)?molecules?/'
+    - pattern: $ORGANISM
+      regex: '(?i)^["'']\.\.?/(?:[^"'']*/)?organisms?/'
+    - pattern: $TEMPLATE
+      regex: '(?i)^["'']\.\.?/(?:[^"'']*/)?templates?/'
+when:
+  MOLECULE: {folders: [atom, atoms]}
+  ORGANISM: {folders: [atom, atoms, molecule, molecules]}
+  TEMPLATE: {folders: [atom, atoms, molecule, molecules, organism, organisms]}
+---
+bad:
+  - source: |-
+      import {Panel} from "../organisms/Panel";
+      import {Card} from "../molecules/Card";
+      export const X = () => null
+    lines: [1, 2]
+  - source: |-
+      import "../templates/Page";
+      export function X(){}
+    lines: [1]
+good:
+  - |-
+    import "./Y";
+    export function X(){}
+near:
+  - |-
+    import "pkg/organisms/Box";
+    export function X(){}
+  - |-
+    import "../atoms/Y";
+    export function X(){}

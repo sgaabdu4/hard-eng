@@ -64,6 +64,15 @@ apply. Use `exceptStemSuffix: button` to skip one branch in files whose
 stem ends in Button, regardless of case. UI snippets exercise patterns independently of file selection.
 Run the scope tests to check selection with paths and project context.
 
+Test checks accept all eight JS and TS extensions. Use `test` for test
+names and folders, `test-or-e2e` to include the E2E suite, `owned` for
+helpers as well as tests, and `journey` for files importing
+`@playwright/test` anywhere in the tree. All four skip tool roots and
+generated sources. A branch restricted by `when: {WAIT: uiTest}` needs
+an E2E folder, JSX or TSX extension or UI library import. `uiSelector`
+also accepts Cypress files and calls. Test-or-E2E snippets run as a plain
+test path so UI-only examples must include their import.
+
 Use `constants: {DELAY: {below: 17}}` to require a numeric capture below
 17. Use `constants: {VALUE: {unlessText: {characters: 20, words: 2}}}`
 to exclude text meeting both minimums. Each key names a capture without

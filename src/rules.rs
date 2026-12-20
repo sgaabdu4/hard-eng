@@ -159,7 +159,12 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
             config: compiled,
             constants: constants.clone(),
         };
-        if lang != Language::TypeScript || scope == Scope::Production {
+        if lang != Language::TypeScript
+            || matches!(
+                scope,
+                Scope::Production | Scope::Owned | Scope::Test | Scope::Journey | Scope::TestOrE2e
+            )
+        {
             examples.check(&rule).map_err(|e| format!("{lang}: {e}"))?;
         }
         rules.push(rule);
@@ -189,7 +194,13 @@ impl Examples {
 
 fn check_example(rule: &Rule, kind: &str, source: &str, expected: &[u32]) -> Result<(), String> {
     let tree = parse(rule.config.language, source).map_err(|e| format!("{kind}: {e}"))?;
-    let actual = lines(&tree, rule, None)?;
+    let facts = matches!(rule.scope, Scope::TestOrE2e | Scope::Journey)
+        .then(|| scope::Facts::new("sample.test.ts", &tree, Context::default()));
+    let actual = if facts.as_ref().is_some_and(|file| !file.accepts(rule.scope)) {
+        Vec::new()
+    } else {
+        lines(&tree, rule, facts.as_ref())?
+    };
     if actual != expected {
         return Err(format!(
             "{kind}: expected lines {expected:?}, got {actual:?} for {source}"

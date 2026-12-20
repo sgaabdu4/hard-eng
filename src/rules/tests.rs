@@ -1,6 +1,85 @@
 use super::*;
 
 #[test]
+fn test_scope_uses_test_names_e2e_folders_and_imports() -> Result<(), String> {
+    for (scope, file, prefix, expected) in [
+        ("test", "src/a.ts", "", false),
+        ("test", "tests/a.ts", "", true),
+        ("test", "src/__tests__/x.mts", "", true),
+        ("test", "test_a.cts", "", true),
+        ("test", "x_test.ts", "", true),
+        ("test", "a.test.tsx", "", true),
+        ("test", "test_driver/a.ts", "", true),
+        ("test", "integration_test/a.ts", "", true),
+        ("test", "src/e2e/a.ts", "", false),
+        ("test-or-e2e", "src/e2e/a.ts", "", true),
+        ("test-or-e2e", "src/a.ts", "import 'react';", false),
+        ("test-or-e2e", ".hooks/test/x.ts", "", false),
+        ("owned", "src/a.ts", "", true),
+        ("owned", "x.spec.ts", "", true),
+        (
+            "journey",
+            "x.ts",
+            "import {test} from '@playwright/test';",
+            true,
+        ),
+        (
+            "journey",
+            "x.ts",
+            "const p=require('@playwright/test');",
+            true,
+        ),
+        ("journey", "x.ts", "import('@playwright/test');", true),
+        ("journey", "x.ts", "const p='@playwright/test';", false),
+        ("journey", "x.ts", "// import '@playwright/test';\n", false),
+    ] {
+        let yaml = SAMPLE
+            .replace("rule:", &format!("scope: {scope}\nrule:"))
+            .replace("source: bad()", "source: import '@playwright/test'; bad()");
+        let engine = Engine::load(&[(NAME, &yaml)])?;
+        let source = format!("{prefix}bad()");
+        assert_eq!(
+            !engine.scan([(file, source.as_str())])?.is_empty(),
+            expected,
+            "{file} {prefix}"
+        );
+        let generated = Context {
+            generated: true,
+            ..Context::default()
+        };
+        assert!(
+            engine
+                .scan_with_context([(file, source.as_str(), generated)])?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ui_operations_in_tests_share_import_and_path_checks() -> Result<(), String> {
+    let yaml = SAMPLE.replace("  pattern: bad()", "  all: [{pattern: 'bad()'}, {pattern: '$MATCH'}]\nscope: test-or-e2e\nwhen: {MATCH: uiTest}")
+        .replace("source: bad()", "source: import 'react'; bad()");
+    let engine = Engine::load(&[(NAME, &yaml)])?;
+    for (file, source, hit) in [
+        ("tests/x.ts", "bad()", false),
+        ("tests/x.tsx", "bad()", true),
+        ("e2e/x.ts", "bad()", true),
+        ("tests/x.ts", "import '@testing-library/dom';bad()", true),
+        ("tests/x.ts", "require('react');bad()", true),
+        ("tests/x.ts", "const s='react';bad()", false),
+        ("tests/x.ts", "import 'reactive';bad()", false),
+    ] {
+        assert_eq!(
+            !engine.scan([(file, source)])?.is_empty(),
+            hit,
+            "{file} {source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn path_conditions_apply_only_to_the_branch_that_captured_a_node() -> Result<(), String> {
     let yaml = SAMPLE.replace(
         "  pattern: bad()",

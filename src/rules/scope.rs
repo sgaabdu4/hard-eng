@@ -6,6 +6,8 @@ use std::{cell::OnceCell, path::Path};
 pub(super) enum Condition {
     Folders(Vec<String>),
     ExceptStemSuffix(String),
+    UiTest,
+    UiSelector,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -31,6 +33,12 @@ fn test(path: &str) -> bool {
         || name
             .rsplit_once('.')
             .is_some_and(|(stem, _)| stem.ends_with("_test"))
+}
+
+fn e2e(path: &str) -> bool {
+    path.rsplit('/')
+        .skip(1)
+        .any(|part| matches!(part, "e2e" | "integration_test" | "test_driver"))
 }
 
 fn theme(path: &str) -> bool {
@@ -66,16 +74,18 @@ impl Scope {
             .and_then(|s| s.to_str())
             .unwrap_or_default();
         if context.generated
-            || test(path)
             || path.starts_with(".hooks/")
             || path.starts_with(".agents/")
             || path.starts_with(".claude/")
-            || !matches!(ext, "js" | "jsx" | "ts" | "tsx")
         {
             return false;
         }
         let token = matches!(ext, "js" | "ts") && theme(path);
         match self {
+            Self::Owned | Self::Journey => true,
+            Self::Test => test(path),
+            Self::TestOrE2e => test(path) || e2e(path),
+            _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx") => false,
             Self::Production | Self::Web => true,
             Self::Colour => !theme(path),
             Self::Jsx => matches!(ext, "jsx" | "tsx") && !theme(path),
@@ -100,6 +110,7 @@ pub(super) struct Facts<'a> {
     tree: &'a Tree,
     context: Context,
     exemption: OnceCell<Option<Exemption>>,
+    ui_test: OnceCell<bool>,
 }
 
 impl<'a> Facts<'a> {
@@ -112,6 +123,15 @@ impl<'a> Facts<'a> {
                     stem.to_ascii_lowercase()
                         .ends_with(&suffix.to_ascii_lowercase())
                 }),
+            Condition::UiTest => self.ui_test(),
+            Condition::UiSelector => {
+                self.ui_test()
+                    || self.file.contains(".cy.")
+                    || self.tree.root().dfs().any(|n| {
+                        n.kind() == "member_expression"
+                            && n.field("object").is_some_and(|o| o.text() == "cy")
+                    })
+            }
             Condition::Folders(names) => self
                 .file
                 .rsplit('/')
@@ -126,12 +146,17 @@ impl<'a> Facts<'a> {
             tree,
             context,
             exemption: OnceCell::new(),
+            ui_test: OnceCell::new(),
         }
     }
 
     pub(super) fn accepts(&self, scope: Scope) -> bool {
         let exemption = || self.exemption.get_or_init(|| self.exemption());
         match scope {
+            Scope::Journey => {
+                self.tree.root().text().contains("@playwright/test")
+                    && self.imports(|s| s == "@playwright/test")
+            }
             Scope::Base => !matches!(exemption(), Some(Exemption::Email | Exemption::Pdf)),
             Scope::Screen => exemption().is_none(),
             Scope::Typed => !matches!(exemption(), Some(Exemption::Pdf)),
@@ -152,6 +177,58 @@ impl<'a> Facts<'a> {
             }),
             _ => true,
         }
+    }
+
+    fn imports(&self, matches: impl Fn(&str) -> bool) -> bool {
+        self.tree.root().dfs().any(|n| {
+            let source = match n.kind().as_ref() {
+                "import_statement" => n.field("source"),
+                "call_expression"
+                    if n.field("function")
+                        .is_some_and(|f| matches!(f.text().as_ref(), "require" | "import")) =>
+                {
+                    n.field("arguments")
+                        .and_then(|args| args.children().find(|c| c.is_named()))
+                }
+                _ => None,
+            };
+            source.is_some_and(|s| {
+                s.kind() == "string" && matches(s.text().trim_matches(['\'', '"']))
+            })
+        })
+    }
+
+    fn ui_test(&self) -> bool {
+        *self.ui_test.get_or_init(|| {
+            e2e(self.file)
+                || self.file.ends_with(".jsx")
+                || self.file.ends_with(".tsx")
+                || self.imports(|module| {
+                    module.starts_with("@testing-library/")
+                        || module.starts_with("@vue/")
+                        || module == "@playwright/test"
+                        || module.starts_with("@playwright/test/")
+                        || matches!(
+                            module.split('/').next(),
+                            Some(
+                                "playwright"
+                                    | "puppeteer"
+                                    | "cypress"
+                                    | "react"
+                                    | "react-dom"
+                                    | "react-native"
+                                    | "vue"
+                                    | "svelte"
+                                    | "solid-js"
+                                    | "enzyme"
+                                    | "jsdom"
+                                    | "happy-dom"
+                                    | "webdriverio"
+                                    | "detox"
+                            )
+                        )
+                })
+        })
     }
 
     fn exemption(&self) -> Option<Exemption> {
