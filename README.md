@@ -138,6 +138,8 @@ Before saving a pass, the job checks each source file under the app or an extern
 
 ### Warm verification on Linux
 
+Run 26 used `python3 26-workers.py parallel 2 4 8` with release build `909849b34`. It timed `hard-eng verify --base HEAD --records <folder>` in the generated fixture. The comparison with digest reuse alone used `python3 25-scale.py 26-scale-aggregate 26-aggregate` with `9ae776393`.
+
 Each installation aged past the full clock grain before the two empty-store runs. Each row shows 20 subsequent hits. Load is the one-minute system load average at the start of the first warm run on a machine with eight CPUs. CPU affinity limited the available cores for each trial. At 50,000 files the four- and eight-worker medians were below 100 ms at loads of 8.36 and 6.91. The worst run exceeded 100 ms at both loads. A first walk with empty filesystem caches was not measured.
 
 | Workers | Installed files | Median ms | Worst ms | Runs above 100 ms | Walk median ms | Worst walk ms | Walks above 100 ms | Load |
@@ -154,14 +156,14 @@ Each installation aged past the full clock grain before the two empty-store runs
 
 Three traces per row showed 19 Git starts and no Bun starts on a hit.
 
-A second trial used the same 50,000 files for all four builds at normal priority under the shared lock. Each of 20 rounds ran the four rows below in order. The first trial used nice level +15. The one-minute load average during the repeat went from 15.32 to 14.86 on eight CPUs. Every build exceeded 100 ms at both the median and the worst run.
+The repeat used `python3 26-interleave.py 26-repeat` on the same 50,000 files at normal priority under the shared lock. Each of 20 rounds ran the four rows below in order. The first trial used nice level +15. The one-minute load average during the repeat went from 15.32 to 14.86 on eight CPUs. Every configuration exceeded 100 ms at both the median and the worst run.
 
 | Build | Workers | Median ms | Worst ms | Runs above 100 ms | Walk median ms | Worst walk ms |
 |---|---:|---:|---:|---:|---:|---:|
-| Reuse the snapshot digest | 4 | 116.150 | 163.690 | 19 | 96.497 | 120.578 |
-| Read the index during the walk | 4 | 140.557 | 167.199 | 19 | 108.737 | 136.507 |
-| Read the index during the walk | 8 | 104.212 | 160.979 | 14 | 85.750 | 116.475 |
-| Rebuild the snapshot digest | 4 | 129.169 | 178.420 | 20 | 110.490 | 157.961 |
+| Reuse the snapshot digest (`9ae776393`) | 4 | 116.150 | 163.690 | 19 | 96.497 | 120.578 |
+| Read the index during the walk (`909849b34`) | 4 | 140.557 | 167.199 | 19 | 108.737 | 136.507 |
+| Read the index during the walk (`909849b34`) | 8 | 104.212 | 160.979 | 14 | 85.750 | 116.475 |
+| Rebuild the snapshot digest (`39010e99a`) | 4 | 129.169 | 178.420 | 20 | 110.490 | 157.961 |
 
 At 50,000 files the eight-worker median was 10.28% lower than with digest reuse alone in this repeat. Four workers were slower. The larger gain was at 200,000 files in the first trial. With digest reuse alone the median was 325.397 ms with four workers at load 8.05. Reading the index during the walk took 259.005 ms with four workers at load 7.47 and 248.237 ms with eight at load 6.54.
 

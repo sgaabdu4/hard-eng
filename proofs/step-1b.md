@@ -28,6 +28,8 @@ The evidence covers Linux. Each row distinguishes the production job from an iso
 
 ## Warm runs on Linux
 
+Run 26 used `python3 26-workers.py parallel 2 4 8` to time `hard-eng verify --base HEAD --records <folder>` from release build `909849b34`. The [repeat trial](../README.md#warm-verification-on-linux) lists the build for each configuration.
+
 Each size had 20 warm runs with an aged digest index. Load is the one-minute average on eight CPUs at the start of the first warm run. The walk still visits the installed tree and compares file metadata before reusing a digest. The measurements give no cutoff between the sampled sizes.
 
 | Workers | Installed files | Median ms | Worst ms | Above 100 ms | Median walk ms | Load |
@@ -57,9 +59,13 @@ A generated app used Flutter 3.50.2, Dart 3.14.2, a private package cache and a 
 
 A separate control enabled the plugin by path. The analyzer wrote a new entry point and manifest under its analysis cache, opened the plugin's own manifest and launched a separate `dart pub upgrade`. Offline resolution lacked a dependency. This trial did not establish plugin execution. The analyzer still returned an empty report with exit zero. Storage stays off for active plugins.
 
-The release build stored a clean report in 16.016 s (load not recorded). Across 20 hits the median was 43.628 ms and the worst was 57.703 ms (load not recorded). A separate process trace showed nine Git starts and no Dart start. A second worktree also hit. Changing app options, the last included YAML file, a path dependency source or the SDK version file caused separate misses. Each restoration hit again.
+Run 25 used `python3 25g-flutter-proof.py proof <binary>` to time `hard-eng check --base HEAD --records <folder>` from release build `56c776d6d`. This app found Flutter on PATH and had no SDK pin.
+
+The first run stored a clean report in 16.016 s (load not recorded). Across 20 hits the median was 43.628 ms and the worst was 57.703 ms (load not recorded). A separate process trace showed nine Git starts and no Dart start. A second worktree also hit. Changing app options, the last included YAML file, a path dependency source or the SDK version file caused separate misses. Each restoration hit again.
 
 ## Five historical changes
+
+Run 25 used `python3 25g-trace.py <batch> <case>` with Bun 1.5.0 for the timings. Cases 2, 15, 18, 19 and 39 correspond to the rows below in order. The static comparison used `python3 25g-compare.py <binary>` with release build `d96619a50`. The warm estimate below used `python3 25g-estimate.py` on those traces.
 
 The change numbers follow the [20-change comparison](impact-causes.md). All five use the same installed dependencies and fixed deployment map. On each base, a test belongs to the observed set if it opened a changed path, looked for a missing path later added, or was itself changed. New tests also belong. The extra column counts selected tests outside this set. They may still matter in another execution.
 
