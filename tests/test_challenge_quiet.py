@@ -10,6 +10,7 @@ from pathlib import Path
 import challenge
 import challenge_host
 import challenge_quiet
+import look_repair
 import look_reviewer
 import pytest
 from conftest import SEAL, fake_cli, git, gone
@@ -262,3 +263,15 @@ def test_each_failed_look_reviewer_attempt_is_delayed_the_last_one_too(
         "auth",
         "quota",
     )
+
+
+def test_a_failed_repair_run_of_a_look_reviewer_is_delayed(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_look_reviewer(tmp_path, "codex", FAILURES["quota"])
+    only_installed(tmp_path, monkeypatch, "codex")
+    refused = ("not done: the answer has no VERDICT line", [], {})
+    kept = look_repair.repaired("codex", branch, "Looks fine.", lambda _: refused)
+    assert kept == ("Looks fine.", refused)
+    assert challenge.delay_path(challenge.common_dir(branch)).is_file()
+    assert delay_kind(branch, "codex") == "quota"
