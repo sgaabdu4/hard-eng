@@ -1,5 +1,6 @@
 """The review ends in few rounds: the reviewer lists every fault and one mistake in several places once, asks what the outcome does not need, and the working session fixes every place and adds no machinery."""
 
+import re
 from pathlib import Path
 
 import challenge
@@ -370,6 +371,41 @@ def test_the_cut_note_of_a_change_with_many_files_names_every_cut_file(
     assert len(prompt.encode()) < challenge_bundle.PROMPT_LIMIT_BYTES
 
 
+def test_the_cut_note_of_a_change_with_thousands_of_files_gives_their_count_and_the_command(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for index in range(5000):
+        (branch / f"module_{index:04}.py").write_text(f"value = {index}\n")
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "main", "HEAD")
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    listing = f"`{challenge_bundle.SHOWN_DIFF} --stat {point[:12]} {head[:12]}`"
+    form = r"\[diff cut at \d+ bytes; it cuts or leaves out (\d+) files; "
+    found = re.fullmatch(form + re.escape(listing) + r" lists them\]", note)
+    assert found, note
+    assert 4000 < int(found[1]) < 5000
+    assert "diff --git a/module_0000.py b/module_0000.py" in prompt
+    assert len(prompt.encode()) < challenge_bundle.PROMPT_LIMIT_BYTES
+
+
+def test_a_cut_note_with_too_many_names_for_its_share_gives_the_count_and_the_command() -> (
+    None
+):
+    kept: list[tuple[str, str]] = [
+        (f"module_{index:04}.py", "x" * 100) for index in range(5000)
+    ]
+    span = ("a" * 40, "b" * 40)
+    note = challenge_bundle._cut_note("", kept, 20_000, span)
+    room = 20_000 - len(note.encode())
+    count = sum(100 * (index + 1) > room for index in range(5000))
+    listing = f"`{challenge_bundle.SHOWN_DIFF} --stat {'a' * 12} {'b' * 12}`"
+    assert note == (
+        f"{challenge_bundle.CUT_MARK}20000 bytes; it cuts or leaves out {count} "
+        f"files; {listing} lists them]"
+    )
+
+
 def cut_change(branch: Path) -> None:
     (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
 
@@ -530,3 +566,4 @@ def test_the_cited_rules_part_keeps_to_its_own_cap(branch: Path) -> None:
     assert len(rules.encode()) < challenge_bundle.RULES_BYTES
     assert f"{held[0]}: {REGISTRIES[HE]}" in rules
     assert cited.split("Prepared diff", 1)[1] == uncited.split("Prepared diff", 1)[1]
+
