@@ -285,3 +285,18 @@ def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
         assert asked(["check"]) == []
     finally:
         CI_LEAVES.clear()
+
+
+def test_the_added_paths_leave_out_the_store_bun(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    data = store.parents[3]
+    biome = data / "installs" / "npm-biomejs-biome" / "2.0.0" / "bin"
+    for folder in (biome, store):
+        folder.mkdir(parents=True, exist_ok=True)
+    before = os.environ["PATH"]
+    listed = json.dumps({"PATH": os.pathsep.join([str(biome), str(store), before])})
+    tool_setup.export_tool_paths(listed, data)
+    assert os.environ["PATH"] == os.pathsep.join([str(biome.resolve()), before])
