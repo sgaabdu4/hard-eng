@@ -147,8 +147,9 @@ def test_a_bun_tests_gate_stops_when_the_store_has_no_pinned_bun(
         run_gate_command("tests", ["bun", "test"], tmp_path, 30, None, sys.stderr)
     assert str(stop.value) == (
         f"The tests gate makes coverage only with the pinned Bun {BUN}, and the tool "
-        "store has none; PATH gives Bun 1.0.0. Run `python3 .hooks/hard-eng.py check` "
-        "once with a network connection to install the pinned tools."
+        "store has no bun of it; the gate's own bun is Bun 1.0.0. Run "
+        "`python3 .hooks/hard-eng.py check --full` once with a network connection to "
+        "install the pinned tools."
     )
 
 
