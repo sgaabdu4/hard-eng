@@ -938,6 +938,11 @@ def run(
             "merge uses admin rights once every other requirement passes."
         )
     print(f"PASS ship {stage}: {pr_url} at {shipment.merged_sha or shipment.head_sha}")
+    if stage == "merge":
+        print(
+            "Run later steps from the main checkout: a host app can remove the task "
+            "worktree after the merge. Copy out the ignored files you need first."
+        )
     return 0
 
 
