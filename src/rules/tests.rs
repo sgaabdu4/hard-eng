@@ -4,6 +4,13 @@ use super::*;
 fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
     for (language, extension, root, bad, good) in [
         (
+            "rust",
+            "rs",
+            "source_file",
+            r#"fn bad() {}"#,
+            r#"fn good() {}"#,
+        ),
+        (
             "swift",
             "swift",
             "source_file",

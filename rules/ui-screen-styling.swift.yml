@@ -1,0 +1,96 @@
+id: ui-screen-styling
+language: swift
+scope: screen
+oncePerLine: STYLE
+rule:
+  kind: call_expression
+  has:
+    kind: navigation_expression
+    has: {kind: navigation_suffix, pattern: $STYLE}
+  any:
+    - has: {kind: navigation_expression, regex: '\.(?:padding|cornerRadius|shadow|foregroundColor|foregroundStyle|background|border)$'}
+    - all:
+        - has: {kind: navigation_expression, regex: '\.clipShape$'}
+        - has: {kind: call_suffix, regex: '^\(\s*RoundedRectangle\s*\('}
+    - all:
+        - has: {kind: navigation_expression, regex: '\.font$'}
+        - has: {kind: call_suffix, regex: '^\(\s*\.(?:system|custom)\s*\('}
+---
+bad:
+  - source: |-
+      func check() async throws {
+        view.padding(4)
+        view.cornerRadius(8)
+      }
+    path: ui/ui-screen-styling-bad-0.swift
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        view.shadow(radius: 3)
+      }
+    path: ui/ui-screen-styling-bad-1.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.foregroundColor(.primary)
+      }
+    path: ui/ui-screen-styling-bad-2.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.foregroundStyle(.primary)
+      }
+    path: ui/ui-screen-styling-bad-3.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.background(content)
+      }
+    path: ui/ui-screen-styling-bad-4.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.border(line)
+      }
+    path: ui/ui-screen-styling-bad-5.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.clipShape(RoundedRectangle(cornerRadius: 3))
+      }
+    path: ui/ui-screen-styling-bad-6.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.font(.system(size: 12))
+      }
+    path: ui/ui-screen-styling-bad-7.swift
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        view.font(.custom("Body", size: 13))
+      }
+    path: ui/ui-screen-styling-bad-8.swift
+    lines: [2]
+good:
+  - source: |-
+      func check() async throws {
+        view.font(.body)
+      }
+    path: ui/ui-screen-styling-good-0.swift
+near:
+  - source: |-
+      func check() async throws {
+        view.clipShape(Circle())
+      }
+    path: ui/ui-screen-styling-near-0.swift
+  - source: |-
+      func check() async throws {
+        view.paddingValue(1)
+      }
+    path: ui/ui-screen-styling-near-1.swift
+  - source: |-
+      func check() async throws {
+        // view.padding(4)
+      }
+    path: ui/ui-screen-styling-near-2.swift
