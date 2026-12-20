@@ -495,6 +495,8 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "<div role=option tabindex=0>Filters</div>",
         "<div role=spinbutton tabindex=0>Filters</div>",
         "<label><input type=checkbox style='position:absolute;clip-path:inset(100%);width:1px;height:1px'>Filters</label>",
+        "<a href=/x>Filters</a>",
+        "<button><span>Filters</span></button>",
     ],
     ids=[
         "disclosure",
@@ -505,6 +507,8 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "listbox-option",
         "spinbutton",
         "implicit-label",
+        "link",
+        "nested-button-label",
     ],
 )
 def test_a_covered_control_still_counts_for_comparison(
@@ -513,8 +517,16 @@ def test_a_covered_control_still_counts_for_comparison(
     before, after = (
         bar_page(y).replace("<p>Recent activity</p>", control) for y in (800, 856)
     )
-    lines, _ = worse(tmp_path, site, browser, before, after)
-    assert keys(lines) == {"Filters"}
+    from ui_regress import view_of
+
+    lines, head = worse(tmp_path, site, browser, before, after)
+    assert {key.split(" (")[0] for key in keys(lines)} == {"Filters"}
+    facts = view_of(head)
+    assert facts is not None and facts.versioned_covers == set()
+    for height, count in ((2000, 0), (900, 1)):
+        page = bar_page(856, height=height).replace("<p>Recent activity</p>", control)
+        record = measure_page_text(tmp_path, site, browser, page, name=f"h{height}")
+        assert len(found(record, "covered-text")) == count
 
 
 def test_the_bar_can_clear_text_without_clearing_empty_padding(
