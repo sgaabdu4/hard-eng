@@ -438,7 +438,9 @@ def test_check_gate_preserves_base_for_secrets_history(
 
     [loaded] = seen_history_cmd
     assert "--log-opts=HEAD..HEAD" in loaded
-    assert f"--log-opts={head}..HEAD" in gitleaks_scan.history_range(loaded, tmp_path)
+    assert f"--log-opts={head}..HEAD" in gitleaks_scan.history_range(
+        "secrets-history", loaded, tmp_path
+    )
 
 
 def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
