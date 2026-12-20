@@ -1,3 +1,4 @@
+mod isolated;
 mod scratch;
 mod support;
 mod ws;
@@ -889,6 +890,9 @@ fn a_changed_install_link_is_a_miss() -> Fine {
 
 #[test]
 fn a_different_tool_binary_is_a_miss() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("store-other-tool")?;
     change(&repo)?;
     let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
@@ -1345,6 +1349,9 @@ fn a_hit_needs_no_tool_on_the_machine() -> Fine {
 
 #[test]
 fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("store-count")?;
     change(&repo)?;
     write(&repo.root, TYPES, "export type Id = number;\n")?;
@@ -1569,6 +1576,9 @@ fn pin_misses(
 
 #[test]
 fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     pin_misses(
         "store-verify-pin",
         &["js-test", "changed-lines-covered"],
@@ -1750,6 +1760,9 @@ fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
 
 #[test]
 fn a_check_input_edited_during_the_run_voids_the_snapshot() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("store-check-moved")?;
     repo.append(".gitignore", "\nlocal.json\n")?;
     write(
@@ -1790,6 +1803,9 @@ fn a_check_input_edited_during_the_run_voids_the_snapshot() -> Fine {
 
 #[test]
 fn a_new_bun_pin_misses_stored_checks() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     pin_misses("store-check-pin", CHECKED, |options| {
         hard_eng::check::run_as(options, Writer::DeveloperMachine {}, None)
     })
@@ -2249,6 +2265,9 @@ fn coverage_misses_on_a_changed_setting() -> Fine {
 
 #[test]
 fn a_complete_lcov_record_cannot_hide_a_missing_changed_source() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("cover-between-records")?;
     change(&repo)?;
     let stub = scratch("cover-cut-stub")?.join("bun");
@@ -2338,6 +2357,9 @@ fn lost_or_damaged_coverage_evidence_forces_another_run() -> Fine {
 
 #[test]
 fn a_probe_editing_an_ignored_input_voids_both_records_even_when_tests_hit() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("cover-mid-edit")?;
     repo.append(".gitignore", &format!("{IGNORED}\n"))?;
     change(&repo)?;
@@ -2697,7 +2719,7 @@ echo '{{"version":1,"diagnostics":[]}}'
     }}}}});
     write(&app, "tools.lock.json", &lock.to_string())?;
     let run = || {
-        ws::program()
+        ws::program()?
             .args(["check", "--base", &repo.base, "--records"])
             .arg(&repo.records)
             .current_dir(&app)
@@ -2754,7 +2776,7 @@ fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() 
     }}}}});
     write(&app, "tools.lock.json", &lock.to_string())?;
     let run = || {
-        ws::program()
+        ws::program()?
             .args(["check", "--base", &repo.base, "--records"])
             .arg(&repo.records)
             .current_dir(&app)
@@ -2835,7 +2857,7 @@ echo '{"version":1,"diagnostics":[]}'
     write(&app, "lib/local.dart", "int value=1;")?;
     write(&home, "outside.dart", "int value=1;")?;
     let check = || {
-        ws::program()
+        ws::program()?
             .args(["check", "--base", &repo.base, "--records"])
             .arg(&repo.records)
             .current_dir(&app)
@@ -3004,7 +3026,7 @@ fi
     )?;
     let path = std::env::join_paths([sdk.join("bin"), PathBuf::from("/usr/bin")])?;
     let check = || {
-        ws::program()
+        ws::program()?
             .args(["check", "--base", &repo.base, "--records"])
             .arg(&repo.records)
             .current_dir(&app)
@@ -3106,7 +3128,7 @@ cat "$HOME/answer"
     )?;
     let records = &repo.records;
     let run = || {
-        ws::program()
+        ws::program()?
             .args(["check", "--base", &repo.base, "--records"])
             .arg(records)
             .current_dir(&app)

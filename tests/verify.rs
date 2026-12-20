@@ -1,4 +1,5 @@
 mod data;
+mod isolated;
 mod scratch;
 mod ws;
 
@@ -454,6 +455,9 @@ fn a_widened_pick_runs_the_tests_of_every_package() -> Result<(), Box<dyn Error>
 #[test]
 fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_count()
 -> Result<(), Box<dyn Error>> {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("verify-stale")?;
     repo.append(
         "packages/shared/src/money.ts",
@@ -733,7 +737,7 @@ fn a_tool_that_a_test_replaces_is_refused_at_the_next_start_after_the_tests()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-swap")?;
     let xdg = data::data_with("verify-swap-data", &["bun"])?;
-    let found = ws::program()
+    let found = ws::program()?
         .args(["tools", "path", "bun"])
         .env("XDG_DATA_HOME", &xdg)
         .output()?;
@@ -778,7 +782,7 @@ fn a_tool_that_a_test_replaces_is_refused_at_the_next_start_after_the_tests()
 fn a_tool_that_a_probe_replaces_is_refused_at_the_next_probe() -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-probe-swap")?;
     let xdg = data::data_with("verify-probe-swap-data", &["bun"])?;
-    let found = ws::program()
+    let found = ws::program()?
         .args(["tools", "path", "bun"])
         .env("XDG_DATA_HOME", &xdg)
         .output()?;
@@ -974,7 +978,7 @@ fn a_relative_records_folder_is_made_absolute_before_a_start_in_a_package_folder
         .root
         .parent()
         .ok_or("the repository has no parent folder")?;
-    let out = ws::program()
+    let out = ws::program()?
         .args(["verify", "--base", &repo.base, "--root", "ws", "--records"])
         .arg("records")
         .current_dir(top)
@@ -997,7 +1001,7 @@ fn a_tool_that_the_first_start_replaces_is_refused_at_the_second_start()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-start-swap")?;
     let xdg = data::data_with("verify-start-swap-data", &["bun"])?;
-    let found = ws::program()
+    let found = ws::program()?
         .args(["tools", "path", "bun"])
         .env("XDG_DATA_HOME", &xdg)
         .output()?;
@@ -1570,7 +1574,7 @@ fn a_relative_temp_folder_is_made_absolute_for_git_and_for_every_start()
         .ok_or("the repository has no parent folder")?;
     fs::create_dir_all(top.join("temp"))?;
     for command in ["verify", "check"] {
-        let out = ws::program()
+        let out = ws::program()?
             .args([command, "--base", &repo.base, "--root", "ws", "--records"])
             .arg("records")
             .env("TMPDIR", "temp")
