@@ -20,7 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, matched_name, with_bytes
+from look_pictures import Pictures, carried, matched_name, with_bytes
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep, keeping
 
@@ -503,14 +503,7 @@ def earlier_findings(
     owned: dict[tuple[str, str], None] = {}
     current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
-    held = [
-        [
-            (item, known.entry(item))
-            for item in cast(list[dict[str, object]], record.get("images", []))
-            if "skipped" not in item
-        ]
-        for record in records
-    ]
+    held = known.held(records)
     decider = {name: known.best_match(pic, held) for name, pic in current.items()}
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
@@ -518,9 +511,9 @@ def earlier_findings(
         then = {
             str(item.get("name")): matched_name(picture, current)
             for item, picture in held[index]
-            if "carried_from" not in item
+            if not carried(item)
         }
-        decided = {name for name, at in decider.items() if at == index}
+        decided = {name for name, at in decider.items() if at and at[0] == index}
         names = [name for name in current if name in decided and name in then.values()]
         if not names:
             continue
