@@ -1,0 +1,92 @@
+"""A closing word before an issue reference acts only in a pull request into the default branch, so each PR text check names the reference form for another base."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import shipping
+from pr_text import event_problem, pr_text_command, ready_problem
+from test_pr_text import _VALID, _project
+
+
+def _closing_problems(
+    tmp_path: Path, body: str, base: str, capsys: pytest.CaptureFixture[str]
+) -> list[str]:
+    """What CI, `ship` and the local `pr-text --body-file` say about a body of a pull request into `base`, where the default branch is main."""
+    root = _project(tmp_path)
+    gates = root / "hard-eng.gates.json"
+    payload = json.loads(gates.read_text())
+    payload["shipping"]["base"] = base
+    gates.write_text(json.dumps(payload))
+    ref = "refs/remotes/origin/main"
+    subprocess.run(
+        ["git", "symbolic-ref", "refs/remotes/origin/HEAD", ref], cwd=root, check=True
+    )
+    repo = {"full_name": "acme/widget", "default_branch": "main"}
+    event = tmp_path / "event.json"
+    head = {"ref": "task", "sha": "c" * 40, "repo": {"full_name": "acme/widget"}}
+    pull = {"number": 1, "body": body, "user": {"login": "pat"}, "head": head}
+    event.write_text(
+        json.dumps({"pull_request": pull | {"base": {"ref": base, "repo": repo}}})
+    )
+    request = shipping._PullRequest(
+        "open",
+        False,
+        "task",
+        "c" * 40,
+        "acme/widget",
+        base,
+        "acme/widget",
+        body,
+        True,
+        "clean",
+        False,
+        None,
+        None,
+        1,
+        True,
+        default_branch="main",
+    )
+    file = tmp_path / "body.md"
+    file.write_text(body)
+    capsys.readouterr()
+    code = pr_text_command(root, body_file=str(file))
+    local = capsys.readouterr().err if code else ""
+    found = [event_problem(str(event), root), ready_problem(request, root, 1), local]
+    return [problem or "" for problem in found]
+
+
+@pytest.mark.parametrize(
+    ("line", "reference"),
+    [
+        ("Closes #12", "#12"),
+        ("- fixes: #7 and the rest", "#7"),
+        ("RESOLVED acme/widget#30", "acme/widget#30"),
+    ],
+)
+def test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str, reference: str
+) -> None:
+    """GitHub closes an issue from a closing word only when the pull request merges into the default branch, so each check names the reference form."""
+    problems = _closing_problems(tmp_path, f"{_VALID}{line}\n", "develop", capsys)
+    for problem in problems:
+        assert f"Refs {reference}" in problem
+        assert "default branch" in problem
+
+
+@pytest.mark.parametrize(
+    ("line", "base"),
+    [
+        ("A check now reads `Closes #12` as a closing line.", "develop"),
+        ("```\nCloses #12\n```", "develop"),
+        ("Closes the gap that the old check left.", "develop"),
+        ("Refs #12", "develop"),
+        ("Closes #12", "main"),
+    ],
+    ids=["code-span", "code-block", "no-number", "reference", "default-base"],
+)
+def test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str, base: str
+) -> None:
+    assert _closing_problems(tmp_path, f"{_VALID}{line}\n", base, capsys) == [""] * 3
