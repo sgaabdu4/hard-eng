@@ -309,6 +309,32 @@ def sampler_runs(*samples: tuple[int, int]) -> hook_work.Runs:
     ]
 
 
+@pytest.mark.parametrize(
+    ("head_reads", "control_scans", "expected"),
+    [
+        (27, 13, "yes"),
+        (30, 13, "yes"),
+        (31, 13, "no"),
+        (39, 13, "no"),
+        (39, 26, "yes"),
+        (40, 26, "no"),
+    ],
+)
+def test_sampler_rate_allows_the_larger_measured_spread(
+    head_reads: int, control_scans: int, expected: str
+) -> None:
+    counted = {
+        "base": sampler_runs((26, 13), (30, 14)),
+        "head": sampler_runs((head_reads, 13)),
+        "control": sampler_runs((26, control_scans)),
+    }
+    timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 1.0)], 0.0)
+    assert hook_work.noise(counted, "sampler reads") == 4
+    line = hook_work.verdict("pre-push", counted, timing, None)
+    assert f"counts head <= base: {expected}" in line
+    assert ("sampler reads per scan above the allowed spread" in line) == (expected == "no")
+
+
 def test_sampler_verdict_uses_the_counts_in_the_table(tmp_path: Path) -> None:
     counted = {
         "base": sampler_runs((27, 13)) * 5,
