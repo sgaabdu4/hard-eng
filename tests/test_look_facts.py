@@ -690,7 +690,7 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
         judged_rule_names(),
         {"image-1.png": held},
         "",
-        [],
+        {},
     )
     assert listed == []
     assert fails == []

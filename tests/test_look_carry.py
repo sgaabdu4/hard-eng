@@ -758,7 +758,7 @@ def earlier_texts(
     next_head(project)
     new_head = git(project, "rev-parse", "HEAD").strip()
     found, _, _ = look_ends.earlier_ends(
-        project, new_head, "", pairs, [rule], {}, "", []
+        project, new_head, "", pairs, [rule], {}, "", {}
     )
     return [text for _, text in found]
 
