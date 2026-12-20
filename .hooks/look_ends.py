@@ -281,6 +281,11 @@ def branch_reads(root: Path, head: str, point: str) -> list[dict[str, object]]:
     return [record for record in records if str(record["head"]) not in before]
 
 
+def carried(item: Mapping[str, object]) -> bool:
+    """Whether an image entry was carried from an earlier record (see `look_records.combined`), so the read it holds is that record's, under the name that read used; the rename history and the design-delta read both leave it out."""
+    return "carried_from" in item
+
+
 def read_entries(
     root: Path, head: str, point: str, records: list[dict[str, object]]
 ) -> tuple[list[list[dict[str, object]]], set[str]]:
@@ -292,7 +297,7 @@ def read_entries(
         entries = [
             item
             for item in cast(list[dict[str, object]], record.get("images", []))
-            if item.get("read") is True and "carried_from" not in item
+            if item.get("read") is True and not carried(item)
         ]
         if str(record["head"]) in before:
             base.update(str(item.get("file")) for item in entries)

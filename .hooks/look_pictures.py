@@ -348,8 +348,8 @@ def _covers(record: dict[str, object], item: dict[str, object], head: str) -> bo
 def _newest_reads(
     root: Path, head: str, point: str, digests: set[str]
 ) -> dict[str, Read]:
-    """The record and entry of the newest read on this branch of each of these digests; a newer entry that its run did not read, or skipped, or a record that holds the digest twice, leaves the digest with none."""
-    from look_ends import branch_reads
+    """The record and entry of the newest read on this branch of each of these digests; a newer entry that its run did not read, or skipped, or a record that holds the digest twice, leaves the digest with none. A carried entry is passed over, so the read that it carries decides, as in the rename history (see `look_ends.carried`)."""
+    from look_ends import branch_reads, carried
 
     found: dict[str, Read] = {}
     seen: set[str] = set()
@@ -358,7 +358,7 @@ def _newest_reads(
         held = [str(item.get("sha256")) for item in items]
         for item in items:
             digest = str(item.get("sha256"))
-            if digest in digests and digest not in seen:
+            if digest in digests and digest not in seen and not carried(item):
                 seen.add(digest)
                 if (
                     item.get("read") is True
