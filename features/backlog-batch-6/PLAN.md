@@ -1,6 +1,6 @@
 # Backlog batch 6: the process list keeps whole commands on any Python build
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -67,14 +67,14 @@ Authority: Autonomous — the coordinator's builder brief of 20 Dec 2026 authori
 - [x] Logic: the cause of each failure is in the builder's log: the four broker cases read `process_table`, and the race test reads `workers_running`, which cuts the same way (a test fault) → N/A — the builder's log of the five failures on 3.14, outside the repository
 - [x] Logic: the two test files pass on 3.12, 3.13 and 3.14, with no Python version pin; the worktree `.venv` stays unchanged and 3.12 and 3.14 run from scratch environments → N/A — the builder's runs of `tests/test_process_group.py` and `tests/test_update_race.py` on each version, with pass counts
 - [x] Logic: the fix prints no new line; the two `ps` calls that cut lines, `process_table` and `workers_running`, both pass `ww`; the same `ps` process starts as before, with `ww` added → `tests/test_process_group.py::test_the_process_table_keeps_whole_commands_when_columns_is_set`
-- [ ] Logic: `ps -Awwo` and `ps -axwwo` list whole commands on macOS → N/A — not checked by the builder; the coordinator checks the two commands on a Mac before the merge
+- [x] Logic: `ps -Awwo` and `ps -axwwo` list whole commands on macOS → N/A — a helper agent ran both commands on macOS 27 for the coordinator: each exits 0 with no error text (second-hand)
 - [x] Logic: the old stops still stop: a broker with no job is still stopped → `tests/test_process_group.py::test_stops_broker_without_a_job`
-- [ ] Logic: no new module, check, option or dependency; no suppression, skip marker, ignore comment, allowlist entry or baseline; no code comment; no project, client or person name and no local path; no old code removed; no assertion prints a mapping built from the process environment; no Python version pin; no test of this plan starts a browser → N/A — the static and quick checks and the coordinator's review of the diff
-- [ ] Logic: each fix commit follows its own test commit, after this plan, which the first commit holds alone after the plan check; each regression test failed on the unchanged code, and its failing output is in the builder's log; at most 16 commits; each changed file stays at or under 1,000 lines → N/A — the builder runs `plan_order.order_problem`, which must print `order: None`, and counts the lines of each changed file
-- [ ] Logic: the red proof prints `RED` for each regression test and ends `bad: 0` (brief) → N/A — the coordinator's red proof script, run by the builder
-- [ ] Logic: focused tests after each fix name their files, found by a search of `tests/` for the changed function; static and quick pass once at the end, each finding repaired in its own commit → N/A — the builder's logs
-- [ ] Logic: the builder does not push, open a PR, run `challenge` or the rest shard, or set the plan to Complete → N/A — the coordinator's review
-- [ ] Logic: the report names each fix that touches a hook path, and gives, for each issue, which faults are gone and which stay open, with "partly fixed" where a part stays open → N/A — the builder's final report to the coordinator
+- [x] Logic: no new module, check, option or dependency; no suppression, skip marker, ignore comment, allowlist entry or baseline; no code comment; no project, client or person name and no local path; no old code removed; no assertion prints a mapping built from the process environment; no Python version pin; no test of this plan starts a browser → N/A — the static and quick checks and the coordinator's review of the diff
+- [x] Logic: each fix commit follows its own test commit, after this plan, which the first commit holds alone after the plan check; each regression test failed on the unchanged code, and its failing output is in the builder's log; at most 16 commits; each changed file stays at or under 1,000 lines → N/A — the builder runs `plan_order.order_problem`, which must print `order: None`, and counts the lines of each changed file
+- [x] Logic: the red proof prints `RED` for each regression test and ends `bad: 0` (brief) → N/A — the coordinator's red proof script, run by the builder
+- [x] Logic: focused tests after each fix name their files, found by a search of `tests/` for the changed function; static and quick pass once at the end, each finding repaired in its own commit → N/A — the builder's logs
+- [x] Logic: the builder does not push, open a PR, run `challenge` or the rest shard, or set the plan to Complete → N/A — the coordinator's review
+- [x] Logic: the report names each fix that touches a hook path, and gives, for each issue, which faults are gone and which stay open, with "partly fixed" where a part stays open → N/A — the builder's final report to the coordinator
 
 ## Baseline + execution
 
@@ -84,7 +84,7 @@ Execution: One builder. A test commit that fails on the unchanged code, then a f
 
 ## Risks + recovery
 
-Not checked: `ps -Awwo` and `ps -axwwo` on macOS; the coordinator checks the two commands on a Mac before the merge. The test sets `COLUMNS=80` in the test process; a `ps` that ignores `COLUMNS` and cuts lines another way is not covered. Recovery: revert the fix commit.
+Not checked: the five tests on a macOS Python build with GNU readline; on macOS only the two `ps` commands ran (a helper agent, exit 0 each). The test sets `COLUMNS=80` in the test process; a `ps` that ignores `COLUMNS` and cuts lines another way is not covered. Recovery: revert the fix commit.
 
 ## ux_reference
 
@@ -92,12 +92,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Builder's focused runs on this machine. The new test failed on the unchanged code on Python 3.13 (the listed command was cut at 80 columns); after the fix `tests/test_process_group.py` and `tests/test_update_race.py` gave 52 passed on Python 3.12.16 and 52 passed on Python 3.14.4 (5 failed and 46 passed there before), and with `tests/test_stop_checks.py` and `tests/test_agent_hooks.py` 206 passed on Python 3.13, before and after the rebuild on develop `b4ac9f884`. Static, quick, the commit order and the red proof on the rebuilt branch: in the builder's report.
+Result: Passed
+Evidence: Coordinator runs at the reviewed commit b18b3bc2f on develop b4ac9f884: the static, quick and rest checks passed 5, 7 and 22 gates with exit 0; the commit order check printed `order: None`; the red proof printed 1 `RED` and `bad: 0`; round 1 of the independent review (Codex, a host session) was clean; `hook_work.py` against develop gave equal counts and CPU inside the control band for stop, pre-push, session, guard and guard-sibling. Builder's focused runs on this machine. The new test failed on the unchanged code on Python 3.13 (the listed command was cut at 80 columns); after the fix `tests/test_process_group.py` and `tests/test_update_race.py` gave 52 passed on Python 3.12.16 and 52 passed on Python 3.14.4 (5 failed and 46 passed there before), and with `tests/test_stop_checks.py` and `tests/test_agent_hooks.py` 206 passed on Python 3.13, before and after the rebuild on develop `b4ac9f884`. Static, quick, the commit order and the red proof on the rebuilt branch: in the builder's report.
 E2E: N/A — no user journey; each fix is proved by its unit or fixture test.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
 Retro: An escaped fault from develop, now caught by a test that failed there, at the tests gate that should have caught it: the process table cut each command at the `COLUMNS` width (`tests/test_process_group.py::test_the_process_table_keeps_whole_commands_when_columns_is_set`). The escaped-bug step asks for a case at that gate before the fix, and nothing more here; no new rule text and no new check.
 
 Delivery target: Merge
-Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
+Delivery: Pending — required remote proof.
