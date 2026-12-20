@@ -7,7 +7,6 @@ from pathlib import Path
 import pr_create_check
 import pytest
 import shipping
-from closing_words import closing_problems
 from pr_text import event_problem, pr_text_command, ready_problem
 from test_pr_text import _VALID, _project
 
@@ -108,10 +107,17 @@ WORDS = [
 CASES = ["CLOSES", "Fixes", "rEsOlVeD"]
 
 
+def _rule_problems(body: str) -> list[str]:
+    """The rule module is read at call time, so this file loads on the code before that module."""
+    from closing_words import closing_problems
+
+    return closing_problems(body, "develop", lambda: "main")
+
+
 @pytest.mark.parametrize("word", WORDS + CASES)
 def test_each_closing_word_of_github_is_refused_in_any_case(word: str) -> None:
     """GitHub's nine closing words, in lower, upper and mixed case, each name the reference form."""
-    (problem,) = closing_problems(f"{word} #12\n", "develop", lambda: "main")
+    (problem,) = _rule_problems(f"{word} #12\n")
     assert f"`{word} #12`" in problem
     assert "Refs #12" in problem
 
@@ -129,7 +135,7 @@ def test_each_closing_word_of_github_is_refused_in_any_case(word: str) -> None:
 )
 def test_what_may_follow_a_closing_word_is_refused(line: str, reference: str) -> None:
     """The closed list after a closing word: an optional colon, then spaces or tabs, then `#N` or `owner/repo#N`."""
-    (problem,) = closing_problems(f"{line}\n", "develop", lambda: "main")
+    (problem,) = _rule_problems(f"{line}\n")
     assert f"Refs {reference}" in problem
 
 
@@ -146,7 +152,7 @@ def test_what_may_follow_a_closing_word_is_refused(line: str, reference: str) ->
     ids=["dash", "word", "no-digit", "two-colons", "no-space", "code-between"],
 )
 def test_a_thing_just_outside_the_closed_list_passes(line: str) -> None:
-    assert closing_problems(f"{line}\n", "develop", lambda: "main") == []
+    assert _rule_problems(f"{line}\n") == []
 
 
 @pytest.mark.parametrize(
@@ -162,7 +168,7 @@ def test_a_thing_just_outside_the_closed_list_passes(line: str) -> None:
 )
 def test_a_closing_word_is_refused_anywhere_in_the_body(body: str) -> None:
     """The check reads the raw body, not Markdown; a quoted example writes `#N`, not a real issue number."""
-    (problem,) = closing_problems(body, "develop", lambda: "main")
+    (problem,) = _rule_problems(body)
     assert "Refs #12" in problem
 
 
