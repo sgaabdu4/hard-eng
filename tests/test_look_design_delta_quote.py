@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import commit, git
 from test_look import (
+    SOURCE,
     good_answer,
     install_agent,
     look_project,
@@ -305,3 +306,123 @@ def test_the_earlier_record_and_its_look_block_keep_the_quote(
     assert quoted in fail_line(stored, "Alignment")
     assert quoted in look.block_text(stored)
     assert '"' not in shown
+
+
+TWO = {
+    "plain": ("Use 16px body text.", "Use 12px captions."),
+    "markdown": ("Use [Body](#body) at 16px.", "Use [Caption](#caption) at 12px."),
+}
+ELEMENTS = ("body text", "caption")
+
+
+def with_lines(rule: str, lines: list[str], recheck: str = "") -> str:
+    """An answer with these Fail lines for `rule`, each as written."""
+    text = answer(1, {}, recheck)
+    return text.replace(f"- {rule}: Pass — looked at it", "\n".join(lines))
+
+
+def two_lines(
+    tmp_path: Path, project: Path, kind: str, tag: str = "[judgement] "
+) -> tuple[list[Path], dict[str, object]]:
+    """Two Craft Fail lines, each quoting its own added line before its item."""
+    images = clean_round(tmp_path, project, count=1)
+    for line in TWO[kind]:
+        add_line(project, line=line)
+    fails = [
+        f'- Craft: Fail — "{line.rstrip(".")}": image-1.png: {element} {tag}looks off Fix: change it.'
+        for line, element in zip(TWO[kind], ELEMENTS, strict=True)
+    ]
+    install_agent(tmp_path, "claude", 1, with_lines("Craft", fails))
+    return images, run_look(project, "claude", images)
+
+
+@pytest.mark.parametrize("kind", ["plain", "markdown"])
+@pytest.mark.parametrize("tag", ["[judgement] ", ""], ids=["tagged", "untagged"])
+def test_two_fail_lines_of_one_rule_count_each_item_by_its_own_quote(
+    tmp_path: Path, project: Path, kind: str, tag: str
+) -> None:
+    record = two_lines(tmp_path, project, kind, tag)[1]
+    assert record["outcome"] == "findings"
+    for element in ELEMENTS:
+        assert f"image-1.png: {element} {tag}looks off" in fail_line(record, "Craft")
+    assert not_counted(record) == []
+
+
+@pytest.mark.parametrize("kind", ["plain", "markdown"])
+def test_two_fail_lines_of_one_rule_repeated_as_shown_count_as_the_same_points(
+    tmp_path: Path, project: Path, kind: str
+) -> None:
+    images = two_lines(tmp_path, project, kind)[0]
+    later_read(project, "closing")
+    shown = shown_point(tmp_path, project, images)
+    line = shown.removeprefix("R1: ").rpartition(" (frames: ")[0]
+    still = "Recheck R1: still shown. image-1.png: body text"
+    install_agent(tmp_path, "claude", 1, with_lines("Craft", [f"- {line}"], still))
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "findings"
+    for element in ELEMENTS:
+        assert f"image-1.png: {element} [judgement] looks off" in fail_line(
+            record, "Craft"
+        )
+    assert not_counted(record) == []
+
+
+BODY = '"Use 16px body text": image-1.png: body text [judgement] looks off'
+CAPTION = '"Use 12px captions": image-1.png: caption [judgement] looks off'
+LINK = '"Use [Body](#body) at 16px": image-1.png: body text [judgement] looks off'
+WORDS = "Captions run small: image-1.png: caption [judgement] looks off"
+OLD = 'See [Caption](#caption) "Keep captions grey": image-1.png: caption [judgement] looks off'
+BOTH = '"Use 16px body text" "Use 12px captions": '
+JOINED = [
+    (
+        [BODY, CAPTION],
+        f"{BOTH}image-1.png: body text [judgement] looks off; image-1.png: caption [judgement] looks off",
+    ),
+    (
+        [BODY, WORDS],
+        '"Use 16px body text": image-1.png: body text [judgement] looks off; '
+        + "image-1.png: caption [judgement] looks off (Captions run small)",
+    ),
+    (
+        [LINK, OLD],
+        '"Use [Body](#body) at 16px": image-1.png: body text [judgement] looks off; '
+        + 'image-1.png: caption [judgement] looks off (See (Caption)(#caption) "Keep captions grey")',
+    ),
+    (
+        [f"Body text breaks {BODY}", CAPTION, WORDS],
+        f"{BOTH}image-1.png: body text [judgement] looks off (Body text breaks); "
+        + "image-1.png: caption [judgement] looks off; "
+        + "image-1.png: caption [judgement] looks off (Captions run small)",
+    ),
+]
+CITED = ("Use 16px body text", "Use 12px captions", "Use [Body](#body) at 16px")
+
+
+@pytest.mark.parametrize(
+    ("fails", "items"), JOINED, ids=["two", "one-cited", "markdown", "three"]
+)
+def test_a_joined_line_holds_each_cited_quote_before_its_first_item_as_written(
+    fails: list[str], items: str
+) -> None:
+    import look_answer
+    import look_records
+
+    lines = [f"Craft: Fail — {fail} Fix: change it." for fail in fails]
+    cited = {"image-1.png": CITED.__contains__}
+    fixes = "; ".join("change it" for _ in fails)
+    stored = look_answer.one_line_each(lines, ["Craft"], cited)
+    assert stored == [f"Craft: Fail — {items} Fix: {fixes}"]
+    plain = items.removeprefix(BOTH).replace('"Use 16px body text": ', "")
+    plain = plain.replace('"Use [Body](#body) at 16px": ', "")
+    assert look_records.shown_line(stored[0]) == f"Craft: Fail — {plain} Fix: {fixes}"
+    assert look_answer.one_line_each(lines, ["Craft"]) == look_answer.one_line_each(
+        lines, ["Craft"], {}
+    )
+
+
+def test_the_prompt_and_look_md_give_the_quote_place_in_the_same_words() -> None:
+    from look_answer import QUOTE_PLACE
+
+    look_md = SOURCE / ".agents/skills/he-ship/references/look.md"
+    assert QUOTE_PLACE == PLACE
+    assert PLACE in look_md.read_text()

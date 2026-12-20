@@ -198,3 +198,49 @@ def test_a_newer_routed_finding_wins_over_an_older_route_less_clean_record_for_a
     stored(ignored, [entry("after.png", "first", "after.png /leads")], True, 1)
     stored(ignored, [entry("after.png", "manual", None)], False, 2)
     assert next_read(ignored, "after.png", "again") == (True, True)
+
+
+def _entry(
+    file: str, digest: str, route: str = ""
+) -> tuple[dict[str, object], tuple[str, str]]:
+    return {"file": file, "sha256": digest}, (file, route)
+
+
+HELD = [
+    [_entry("settings.png", "tablet"), _entry("settings.png", "phone")],
+    [_entry("settings.png", "phone"), _entry("settings.png", "tablet")],
+    [_entry("settings.png", "tablet")],
+    [_entry("settings.png", "tablet", "/a"), _entry("settings.png", "phone", "/b")],
+]
+CURRENT = [
+    (("settings.png", ""), "tablet"),
+    (("settings.png", ""), "phone"),
+    (("settings.png", ""), "new"),
+    (("settings.png", ""), "other new"),
+    (("settings.png", "/a"), "new"),
+    (("list.png", ""), "list"),
+]
+
+
+@pytest.mark.parametrize(
+    "held", HELD, ids=["tablet-first", "phone-first", "one", "routes"]
+)
+def test_each_earlier_entry_answers_one_picture_in_every_order(
+    held: list[tuple[dict[str, object], tuple[str, str]]],
+) -> None:
+    from itertools import combinations, permutations
+
+    for size in (1, 2, 3):
+        for chosen in combinations(range(len(CURRENT)), size):
+            answers = {
+                tuple(order): look_pictures.Pictures.best_matches(
+                    {key: CURRENT[key] for key in order}, [held]
+                )
+                for order in permutations(chosen)
+            }
+            first = next(iter(answers.values()))
+            assert all(answer == first for answer in answers.values())
+            given = [id(at[1]) for at in first.values() if at]
+            for key, at in first.items():
+                own = at is not None and at[1]["sha256"] == CURRENT[key][1]
+                assert own or at is None or given.count(id(at[1])) == 1
