@@ -16,6 +16,15 @@ PASSES = "a check in which it passes proves it"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
+BLOCK = "Hard Eng: every failure of this run"
+GATE, FAULT, RULE, PROOF, SKIP = LABELS = (
+    "gate failed: ",
+    "plan fault: ",
+    "rule refusal: ",
+    "regression proof failed: ",
+    "plan test skipped: ",
+)
+EDITS = "a gate changed pushed files"
 UPDATE = "the update judgement of this Hard Eng update failed; its findings are above"
 
 
@@ -82,14 +91,14 @@ def _first(text: str) -> str:
 
 def recap(gates: list[str], others: Others | None) -> str:
     late, rules, red, skipped, edits = others or ([], [], [], [], False)
-    lines = [f"gate failed: {name}" for name in sorted(gates)]
-    lines += [f"plan fault: {_first(text)}" for text in late]
-    lines += [f"rule refusal: {_first(text)}" for text in rules]
-    lines += [f"regression proof failed: {_first(text)}" for text in red]
-    lines += [f"plan test skipped: {name}" for name in skipped]
-    lines += ["a gate changed pushed files"] if edits else []
+    lines = [GATE + name for name in sorted(gates)]
+    lines += [FAULT + _first(text) for text in late]
+    lines += [RULE + _first(text) for text in rules]
+    lines += [PROOF + _first(text) for text in red]
+    lines += [SKIP + name for name in skipped]
+    lines += [EDITS] if edits else []
     lines = lines or [UPDATE]
-    print(f"Hard Eng: every failure of this run ({len(lines)}):")
+    print(f"{BLOCK} ({len(lines)}):")
     print("\n".join(f"  {line}" for line in lines))
     where = f" in {', '.join(sorted(gates))}" if gates else ""
     more = len(lines) - len(gates)
