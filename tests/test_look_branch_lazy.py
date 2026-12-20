@@ -77,13 +77,16 @@ def test_the_pictures_read_by_the_head_are_listed_without_asking_git(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import look_ends
-    from look_pictures import Pictures
+    import look_records
 
     project, head, point = project_with_head_record(tmp_path, monkeypatch)
-    _, starts, loaded = without_branch_module(
-        monkeypatch,
-        lambda: look_ends.read_pictures(project, head, point, Pictures([])),
-    )
+
+    def read() -> list[list[dict[str, object]]]:
+        records = [record for _, record in look_records.branch_records(project, head)]
+        entries, _ = look_ends.read_entries(project, head, point, records)
+        return entries
+
+    _, starts, loaded = without_branch_module(monkeypatch, read)
     assert set(starts) <= {RECORD_FOLDER}
     assert not loaded
 

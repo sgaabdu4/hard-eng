@@ -88,6 +88,31 @@ def read_item(
     return run_look(project, "claude", images)
 
 
+@pytest.mark.parametrize("same", [True, False], ids=["unchanged", "changed"])
+def test_an_untouched_rename_uses_the_current_measurements(
+    tmp_path: Path, project: Path, same: bool
+) -> None:
+    [image] = pictures(project, LEFT, RIGHT if same else LEFT)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "claude", [image])["outcome"] == "clean"
+    next_head(project)
+    renamed = image.rename(image.with_name("renamed.png"))
+    ui_measure.write_record(
+        project, renamed, 390, [], "/leads", measured=LEFT if same else RIGHT
+    )
+    judgement = "image-1.png: the card is cramped [judgement]"
+    install_agent(tmp_path, "claude", 1, answer(1, f"{judgement}; {NOT_CENTRED}"))
+    record = run_look(project, "claude", [renamed], ["--all"])
+    [entry] = listed(record, "images")
+    assert entry.get("was") == image.name
+    assert entry["picture"] == "renamed.png /leads"
+    assert record["outcome"] == ("clean" if same else "findings")
+    expected = [(judgement, look_ends.UNTOUCHED)]
+    if same:
+        expected.append((NOT_CENTRED, OLD))
+    assert [(item["item"], item["reason"]) for item in not_counted(record)] == expected
+
+
 def test_a_measured_item_on_an_untouched_picture_with_the_same_base_facts_does_not_count(
     tmp_path: Path, project: Path
 ) -> None:
@@ -251,7 +276,7 @@ def ends_for(
     ]
     pairs: list[tuple[str, str, str]] = [("image-1.png", "after.png", digest)]
     return look_ends.ends_of(
-        project, commit, start, pairs, [], Pictures(captures), start
+        project, commit, pairs, [], Pictures(captures), start, set(), {}
     )
 
 

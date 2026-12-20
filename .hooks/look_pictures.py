@@ -23,6 +23,7 @@ class Pictures:
         self.by_digest: dict[str, Captures] = {}
         self._inputs: dict[tuple[str, str], CaptureInputs] = {}
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
+        self.aliases: dict[str, str] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
@@ -113,14 +114,81 @@ class Pictures:
         return next(iter(routes))
 
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
-        return file, self.route(file, digest, stored)
+        return self.aliases.get(file, file), self.route(file, digest, stored)
 
     def entry(self, item: dict[str, object]) -> Picture:
         """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
-        file = str(item.get("file"))
-        shown = str(item.get("picture") or "")
-        stored = shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
+        file, stored = _stored_picture(item)
         return self.picture(file, str(item.get("sha256") or ""), stored)
+
+    def set_renames(
+        self,
+        current: list[tuple[str, str]],
+        read: list[list[dict[str, object]]],
+        before: set[str],
+    ) -> None:
+        if not read:
+            return
+        files: dict[str, int] = {}
+        digests: dict[str, int] = {}
+        for file, digest in current:
+            files[file] = files.get(file, 0) + 1
+            digests[digest] = digests.get(digest, 0) + 1
+        earlier: dict[str, set[Picture]] = {}
+        versions: dict[str, set[str]] = {}
+        for run in read:
+            for item in run:
+                name, route = _stored_picture(item)
+                digest = str(item.get("sha256") or "")
+                # A same-commit rename can overwrite the only read of the old name.
+                old = item.get("was")
+                names = (name, old) if isinstance(old, str) and old else (name,)
+                for used in names:
+                    earlier.setdefault(digest, set()).add((used, route))
+                    versions.setdefault(used, set()).add(digest)
+        unknown = {
+            str(item.get("sha256"))
+            for item in self.captures
+            if not isinstance(route := item.get("route"), str) or not route
+        }
+        for file, digest in current:
+            route = self._exact.get((file, digest), "")
+            found = earlier.get(digest, set())
+            if (
+                file in before
+                or file in versions
+                or files[file] != 1
+                or digests[digest] != 1
+                or not route
+                or digest in unknown
+                or self._routes[digest] != {route}
+                or len(found) != 1
+            ):
+                continue
+            ((name, stored),) = found
+            if name not in files and stored == route and versions[name] == {digest}:
+                self.aliases[file] = name
+
+    @staticmethod
+    def best_match(
+        picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
+    ) -> int | None:
+        fallback = None
+        for index, pictures in enumerate(held):
+            level = max(
+                (same_picture(each, picture) for _, each in pictures), default=0
+            )
+            if level == 2:
+                return index
+            if level and fallback is None:
+                fallback = index
+        return fallback
+
+
+def _stored_picture(item: dict[str, object]) -> Picture:
+    file = str(item.get("file"))
+    shown = str(item.get("picture") or "")
+    return file, shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
 
 
 def shown_picture(picture: Picture) -> str:
@@ -136,18 +204,6 @@ def same_picture(stored: Picture, new: Picture) -> int:
     if stored[1] and stored[1] == new[1]:
         return 2
     return int(not stored[1] or not new[1])
-
-
-def best_match(picture: Picture, held: list[list[Picture]]) -> int | None:
-    """The first of `held` (newest first) that holds the same picture; with none, the first that holds a fallback match."""
-    fallback = None
-    for index, pictures in enumerate(held):
-        level = max((same_picture(each, picture) for each in pictures), default=0)
-        if level == 2:
-            return index
-        if level and fallback is None:
-            fallback = index
-    return fallback
 
 
 def matched_name(stored: Picture, current: dict[str, Picture]) -> str:

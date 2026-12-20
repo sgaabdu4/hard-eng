@@ -20,7 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, best_match, matched_name, with_bytes
+from look_pictures import Pictures, matched_name, with_bytes
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep, keeping
 
@@ -464,12 +464,13 @@ def combined(
         if str(item["sha256"]) in covered
     }
     reviewed = iter(cast(list[dict[str, object]], fresh["images"]) if fresh else [])
-    entries = [
-        {**kept[digest], "file": image.name}
-        if digest in covered
-        else {**next(reviewed), "file": image.name}
-        for image, digest in zip(images, digests, strict=True)
-    ]
+    entries = []
+    for image, digest in zip(images, digests, strict=True):
+        item = kept[digest] if digest in covered else next(reviewed)
+        entry = {**item, "file": image.name}
+        if digest in covered and item.get("file") != image.name:
+            entry.pop("was", None)
+        entries.append(entry)
     record["images"] = entries
     if covered or any("skipped" in entry for entry in entries):
         from look_ends import carry_uncounted
@@ -490,19 +491,18 @@ UNKNOWN_FRAME = "image-0.png"
 
 
 def earlier_findings(
-    root: Path,
-    head: str,
     pairs: list[tuple[str, str, str]],
     judged: list[str],
     measured: dict[str, dict[str, object] | None],
     known: Pictures,
+    *,
+    records: list[dict[str, object]],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """The Fail lines of the newest clean or findings record on this branch for each picture (see `Pictures`): the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a picture ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
     current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
-    records = [record for _, record in branch_records(root, head)]
     held = [
         [
             (item, known.entry(item))
@@ -511,8 +511,7 @@ def earlier_findings(
         ]
         for record in records
     ]
-    pictures = [[picture for _, picture in entries] for entries in held]
-    decider = {name: best_match(picture, pictures) for name, picture in current.items()}
+    decider = {name: known.best_match(pic, held) for name, pic in current.items()}
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue

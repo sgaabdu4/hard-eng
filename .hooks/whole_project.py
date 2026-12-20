@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tomllib
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
@@ -728,6 +729,25 @@ def _mcp_drift_needed(
     )
 
 
+def _recording_needed(changed: set[str] | None, scan_all: bool) -> bool:
+    if scan_all or changed is None:
+        return True
+    named = [
+        name
+        for name in changed
+        if name.startswith((".github/", ".gitlab", "scripts/"))
+        or name.endswith("package.json")
+    ]
+    if not named:
+        return False
+    from local_stack import SCRIPT, ci_file
+
+    return any(
+        ci_file(name) or name == SCRIPT or name.endswith("package.json")
+        for name in named
+    )
+
+
 def whole_kinds(
     root: Path,
     changed: set[str] | None = None,
@@ -755,6 +775,7 @@ def whole_kinds(
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
     rls_hits, sql_hits = sql_project_checks(root, texts, changed)
+    scan_all = changed is None or whole_scan(changed)
     kinds = [
         (
             SWITCH_OFF_HEADER,
@@ -789,7 +810,15 @@ def whole_kinds(
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
-        (ENV_CONFIG_HEADER, env_config_findings(root, names, texts)),
+        (
+            ENV_CONFIG_HEADER,
+            env_config_findings(
+                root,
+                names,
+                texts,
+                recording=partial(_recording_needed, changed, scan_all),
+            ),
+        ),
     ]
     kinds += workflow_kinds(root, texts, skipped)
     ai_candidates = [
@@ -811,7 +840,6 @@ def whole_kinds(
             kinds.append((AI_RETRY_HEADER, retry_hits))
     from source_scan import reply_candidates
 
-    scan_all = changed is None or whole_scan(changed)
     scanned = (
         sources
         if scan_all

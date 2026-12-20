@@ -136,21 +136,23 @@ def test_look_prepare_takes_every_capture_when_a_page_has_findings(
     assert len(opened) == 3
 
 
+@pytest.mark.parametrize("suffix", [".json", ".json.enc"])
 def test_look_prepare_passes_the_saved_sign_in_so_a_signed_in_route_passes_the_push_check(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    suffix: str,
 ) -> None:
     import gate_runner
 
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path / "work", ux=surface_ux("/staff"))
-    saved = root / ".hard-eng/browser/state/staff.json"
+    saved = root / f".hard-eng/browser/state/staff{suffix}"
     saved.parent.mkdir(parents=True)
     saved.write_text("{}\n")
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert "--state .hard-eng/browser/state/staff.json`" in problem
+    assert f"--state .hard-eng/browser/state/staff{suffix}`" in problem
     tools = fake_reviewer(tmp_path, monkeypatch, 3)
     opened = fake_browser(tmp_path, monkeypatch)
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]

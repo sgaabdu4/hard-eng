@@ -14,10 +14,17 @@ from local_stack import (
     CLI_PINS,
     E2E_STEP,
     EXACT,
+    FLUTTER_REPORT,
     JOB,
+    KEEP_TITLE,
+    OUTPUT,
+    SECRET_FIX,
+    TRACE_FLAGS,
     Suite,
     code_lines,
     e2e_suite,
+    one_playwright_run,
+    output_folder,
     project_backends,
     runs_local_e2e,
 )
@@ -59,9 +66,19 @@ RUN_E2E = (
     '          bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&\n'
     '          bun x --package="$MISE_PACKAGE" mise --no-config exec "${tools[@]}" -- %s\n'
 )
+KEEP_NAME = f"      - name: {KEEP_TITLE}\n"
+KEEP = (
+    KEEP_NAME + "        if: failure()\n"
+    "        uses: %s\n"
+    "        with:\n"
+    "          name: e2e-recording-${{ github.run_attempt }}\n"
+    "          path: %s\n"
+)
+STOP_TITLE = "Stop the local stack and remove its volumes"
+STOP_NAME = f"      - name: {STOP_TITLE}\n"
 STOP = (
-    "      - name: Stop the local stack and remove its volumes\n"
-    "        if: always() && steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'\n"
+    STOP_NAME
+    + "        if: always() && steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'\n"
     "        env:\n" + STACK_NAME + f"        run: {CI_STOP}\n"
 )
 CHANGED = (
@@ -209,8 +226,105 @@ def add_local_stack_job(
         end = after.start() if after else len(content)
         tail = "\n" + content[end:] if after else ""
         content = content[:end].rstrip("\n") + "\n\n" + job + tail
+    if KEEP_NAME not in content:
+        content = _with_keep(root, content)
     _require_job(config)
     return content
+
+
+def _with_keep(root: Path, content: str) -> str:
+    """Add the recording step before the stop step of the generated job, only when that job reads no secret (CI secret upload rule); else print the step for the owner."""
+    from ci_cache import workflow_parts
+    from ci_secret_upload import github_secret_names
+    from local_stack import upload_step
+
+    data, jobs = workflow_parts(content)
+    if not jobs:
+        print(
+            "Local stack: recording step not added: Hard Eng cannot read the workflow as YAML, "
+            "so it cannot check the secret reads; correct the YAML, then run "
+            "`python3 .hooks/hard-eng.py local-stack write` again.",
+            file=sys.stderr,
+        )
+        return content
+    job = jobs.get(JOB)
+    steps = job.get("steps") if isinstance(job, dict) else None
+    steps = steps if isinstance(steps, list) else []
+    run = _step_number(steps, "run", CI_RUN)
+    runner = job if run else _e2e_job(jobs)
+    if secrets := github_secret_names(data.get("env"), runner):
+        print(
+            f"Local stack: recording step not added: the job that runs `{CI_RUN}` reads "
+            f"{', '.join(secrets)}; {SECRET_FIX}.",
+            file=sys.stderr,
+        )
+        return content
+    suite, _ = e2e_suite(*project_files(root))
+    folder = output_folder(suite)
+    from ci_cache import step_spans
+
+    stop = _step_number(steps, "name", STOP_TITLE)
+    span = step_spans(content).get((JOB, stop)) if run and stop > run else None
+    line = content.rfind("\n", 0, span[0]) + 1 if span else -1
+    if line < 0 or not content.startswith(STOP_NAME, line):
+        print(
+            f"Local stack: recording step not added: no `{JOB}` job with the generated stop step; "
+            f"add {upload_step(folder)} after the step that runs `{CI_RUN}`.",
+            file=sys.stderr,
+        )
+        return content
+    from shards import UPLOAD
+
+    added = content[:line] + KEEP % (UPLOAD, folder) + content[line:]
+    shared = [
+        f"`{name}`"
+        for name, other in workflow_parts(added)[1].items()
+        if name != JOB
+        and isinstance(other, dict)
+        and isinstance(other.get("steps"), list)
+        and _step_number(other["steps"], "name", KEEP_TITLE)
+    ]
+    if shared:
+        print(
+            f"Local stack: recording step not added: the `{JOB}` job shares its steps with "
+            f"{', '.join(shared)} through a YAML anchor, so an added step runs there too; "
+            f"give `{JOB}` its own steps, then run "
+            "`python3 .hooks/hard-eng.py local-stack write` again.",
+            file=sys.stderr,
+        )
+        return content
+    return added
+
+
+def _step_number(steps: list[object], field: str, text: str) -> int:
+    """The 1-based number of the first step whose `run` lines hold `text`, or whose `name` is `text`; 0 when none."""
+    return next(
+        (
+            number
+            for number, step in enumerate(steps, 1)
+            if isinstance(step, dict)
+            and (
+                text in code_lines(str(step.get(field, "")))
+                if field == "run"
+                else step.get(field) == text
+            )
+        ),
+        0,
+    )
+
+
+def _e2e_job(jobs: dict[object, object]) -> object:
+    """The first job with a step that runs the local stack's E2E mode, or None."""
+    return next(
+        (
+            job
+            for job in jobs.values()
+            if isinstance(job, dict)
+            and isinstance(steps := job.get("steps"), list)
+            and _step_number(steps, "run", CI_RUN)
+        ),
+        None,
+    )
 
 
 def _job_wanted(
@@ -375,8 +489,8 @@ APPWRITE_SCOPES = [
 HTTP_PORT = re.compile(r"(?m)^_APP_HTTP_PORT=\"?(\d+)\"?\s*$")
 FILE_VARIABLE = "APP_ENVIRONMENT_FILE=environments/local.json"
 IGNORED = {
-    "Supabase": (".local-stack/",),
-    "Appwrite": (".local-stack/", ".local-stack.appwrite.json"),
+    "Supabase": (".local-stack/", f"{OUTPUT}/"),
+    "Appwrite": (".local-stack/", ".local-stack.appwrite.json", f"{OUTPUT}/"),
 }
 
 
@@ -442,10 +556,8 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
             for driver, target in pairs
         ) + "\n  exit 0", ""
     if suite.kind == "flutter":
-        return (
-            f"{enter}exec {suite.command} -d flutter-tester --dart-define={defined}",
-            "",
-        )
+        line = f"exec {suite.command} {FLUTTER_REPORT} -d flutter-tester"
+        return f"{enter}{line} --dart-define={defined}", ""
     manifest = json.loads(
         texts.get(
             f"{suite.package}/package.json" if suite.package else "package.json", "{}"
@@ -457,8 +569,10 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
     )
     install = "\n  bun x playwright install ${CI:+--with-deps}" if browsers else ""
     variable = 'APP_ENVIRONMENT_FILE="$file"' if suite.package else FILE_VARIABLE
+    script = str(manifest.get("scripts", {}).get(suite.command.split()[-1], ""))
+    trace = TRACE_FLAGS if browsers and one_playwright_run(script) else ""
     return (
-        f"{enter}bun install --frozen-lockfile{install}\n  {variable} exec {suite.command}",
+        f"{enter}bun install --frozen-lockfile{install}\n  {variable} exec {suite.command}{trace}",
         "",
     )
 
@@ -666,6 +780,9 @@ def local_stack_command(
     if action == "changed":
         return changed_command(root, base or "")
     if action == "write":
+        from tool_setup import ensure_python_runtime
+
+        ensure_python_runtime()
         return write_command(root)
     from local_stack_smoke import smoke_command
 

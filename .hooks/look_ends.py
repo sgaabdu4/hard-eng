@@ -86,6 +86,8 @@ class Ends:
     untouched: frozenset[str] = frozenset()
     points: frozenset[tuple[str, str, str]] = field(default_factory=frozenset)
     ids: dict[str, str] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)
+    previous: dict[tuple[str, str], str] = field(default_factory=dict)
     measured: dict[str, tuple[dict[str, object], ...]] = field(default_factory=dict)
     design_moved: Callable[[], bool] | None = None
 
@@ -134,6 +136,9 @@ class Ends:
         for entry in entries:
             if picture := self.ids.get(str(entry["name"])):
                 entry["picture"] = picture
+                file, digest = str(entry.get("file")), str(entry.get("sha256"))
+                if old := self.aliases.get(file) or self.previous.get((file, digest)):
+                    entry["was"] = old
 
     def note(self, unmeasured: bool = False) -> str:
         """The text that tells the reviewer which images are in a closing read and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count."""
@@ -148,10 +153,10 @@ class Ends:
         return text
 
 
-def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Picture]:
-    """The pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
-    found: set[Picture] = set()
-    records = [record for _, record in branch_records(root, head)]
+def read_entries(
+    root: Path, head: str, point: str, records: list[dict[str, object]]
+) -> tuple[list[list[dict[str, object]]], set[str]]:
+    """Entries read by their own run, divided at the branch point."""
     owners = {str(record["head"]) for record in records}
     if point and owners - {head}:
         from look_branch import held_by
@@ -159,15 +164,55 @@ def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Pic
         before = held_by(root, owners, point)
     else:
         before = set()
+    read: list[list[dict[str, object]]] = []
+    base: set[str] = set()
     for record in records:
-        if str(record["head"]) in before:
-            continue
-        found.update(
-            known.entry(item)
+        entries = [
+            item
             for item in cast(list[dict[str, object]], record.get("images", []))
             if item.get("read") is True and "carried_from" not in item
-        )
-    return found
+        ]
+        if str(record["head"]) in before:
+            base.update(str(item.get("file")) for item in entries)
+        elif entries:
+            read.append(entries)
+    return read, base
+
+
+def earlier_ends(
+    root: Path | None,
+    head: str,
+    point: str,
+    pictures: list[tuple[str, str, str]],
+    judged: list[str],
+    frames: dict[str, dict[str, object] | None],
+    start: str,
+    other: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
+    if not root or not head:
+        return [], [], Ends()
+    from look_records import earlier_findings
+
+    known = Pictures.read(root)
+    records = [record for _, record in branch_records(root, head)]
+    read, before = read_entries(root, head, point, records)
+    current = [(file, digest) for _, file, digest in pictures]
+    known.set_renames(current + other, read, before)
+    items, fails = earlier_findings(pictures, judged, frames, known, records=records)
+    done = {known.entry(item) for run in read for item in run}
+    # A clean rerun can replace the only record of a rename at this head.
+    previous = {
+        (str(item.get("file")), str(item.get("sha256"))): old
+        for record in records
+        if record["head"] == head
+        for item in cast(list[dict[str, object]], record.get("images", []))
+        if isinstance(old := item.get("was"), str)
+    }
+    return (
+        items,
+        fails,
+        ends_of(root, head, pictures, items, known, start, done, previous),
+    )
 
 
 def clean_commits(
@@ -242,11 +287,12 @@ def design_moved(root: Path, start: str) -> bool:
 def ends_of(
     root: Path,
     head: str,
-    point: str,
     pictures: list[tuple[str, str, str]],
     earlier: list[tuple[str, str]],
     known: Pictures,
     start: str,
+    done: set[Picture],
+    previous: dict[tuple[str, str], str],
 ) -> Ends:
     """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when a clean capture at `start` (see `look_passes.base_point`) or before it has its bytes."""
     from project_files import keep
@@ -255,7 +301,6 @@ def ends_of(
     if not start:
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
-    done = read_pictures(root, head, point, known)
     base = clean_commits(root, start, known.captures) if start else set()
     untouched_frames: set[str] = set()
     pairs: dict[str, tuple[dict[str, object], ...]] = {}
@@ -282,7 +327,9 @@ def ends_of(
         design_moved=lambda: keep(
             "run", ("design moved", str(root), start), lambda: design_moved(root, start)
         ),
-        ids={name: shown_picture(picture) for name, picture in ids.items()},
+        ids={name: shown_picture((file, ids[name][1])) for name, file, _ in pictures},
+        aliases=known.aliases,
+        previous=previous,
         points=frozenset(
             (label, item.frame, folded(item.element))
             for label, text in earlier

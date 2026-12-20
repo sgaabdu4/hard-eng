@@ -336,7 +336,9 @@ def run_capture(root: Path, argv: list[str]) -> int:
     args = parser.parse_args(argv)
     pages = pages_of(args)
     if args.state:
-        args.state = str(Path(args.state).resolve())
+        from browser_indexed_db import CaptureState
+
+        args.state = CaptureState(str(Path(args.state).resolve()))
     tool, folder = ensure_tool(), output_folder(root)
     args.reused = limit_sessions(tool, folder, args.session)
     found = False
@@ -400,16 +402,21 @@ def capture_stepped_page(
     folder = output_folder(root)
     reused = (
         args.reused
-        if width == WIDTHS[0]
+        if width == WIDTHS[0] or args.state
         else (run_tool(tool, folder, args.session, "close").returncode != 0)
     )
-    state = ["--state", args.state] if args.state else []
-    for step in (
-        (*state, "set", "viewport", str(width), "900"),
-        ("open", args.url),
-        ("wait", "--load", "load"),
-    ):
-        require(run_tool(tool, folder, args.session, *step))
+    if args.state:
+        from ui_load_frames import set_viewport, tool_steps
+
+        step_tool, _, _ = tool_steps(tool, root, args.session)
+        set_viewport(step_tool, width, args.state, close=width != WIDTHS[0])
+        reused = reused and not args.state.replaced
+    else:
+        require(
+            run_tool(tool, folder, args.session, "set", "viewport", str(width), "900")
+        )
+    require(run_tool(tool, folder, args.session, "open", args.url))
+    require(run_tool(tool, folder, args.session, "wait", "--load", "load"))
     limited = False
     start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
@@ -437,7 +444,10 @@ def capture_stepped_page(
                 "so no image was kept"
             )
         if args.state:
+            from browser_indexed_db import check_restored
+
             refuse_sign_in_page(root, args, str(landed), width)
+            check_restored(args.state, str(landed))
         if busy:
             from ui_shell import wait_for_app
 

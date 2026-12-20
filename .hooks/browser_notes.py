@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 ROUTE_FLAG = "--init-script"
+PLACEHOLDER = "/.hard-eng-state-"
 BROWSER_ARGS = "AGENT_BROWSER_ARGS"
 SESSION_NAME = re.compile(r"[\w-]+")
 INPUT_VERBS = frozenset(
@@ -326,6 +327,11 @@ def forget_session(folder: Path, session: str) -> None:
     route_file(folder, session).unlink(missing_ok=True)
     pointer_file(folder, session).unlink(missing_ok=True)
     position_file(folder, session).unlink(missing_ok=True)
+    restore_marker(folder, session).unlink(missing_ok=True)
+
+
+def restore_marker(folder: Path, session: str) -> Path:
+    return folder / f"restore-{session}"
 
 
 def pointer_held(folder: Path, session: str) -> bool:

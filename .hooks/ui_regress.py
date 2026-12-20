@@ -354,6 +354,7 @@ def position_replay_recovery(
                 f"The noted steps {', '.join(noted)} block position proof.{again} If the base has the same structural findings, "
                 f"measure both revisions the same way: a fresh session set to {capture.get('width')} × {capture.get('viewport_height')} px "
                 "before the open, one open of the URL with the same start scripts, no wait, reload or other step, then `browser measure`. "
+                "Use `hard-eng.py browser signin <role> --session <new-name>` for a saved sign-in on both revisions. "
                 "Otherwise, fix the screen and capture it again."
             )
         steps = [

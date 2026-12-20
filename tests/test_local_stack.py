@@ -40,7 +40,7 @@ COMPOSE = """services:
   redis:
     image: redis:7.4.2-alpine
 """
-WORKFLOW = """name: Hard Eng
+BARE_WORKFLOW = """name: Hard Eng
 on:
   pull_request:
 jobs:
@@ -51,6 +51,15 @@ jobs:
       - if: always()
         run: sh scripts/local-stack.sh stop
 """
+UPLOAD_STEP = (
+    "      - if: failure()\n"
+    "        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n"
+    "        with:\n"
+    "          name: e2e-recording\n"
+    "          path: {path}\n"
+)
+WORKFLOW = BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results")
+KEPT = "  artifacts:\n    when: on_failure\n    paths: [test-results]\n"
 README = (
     "# App\n\n## Run\n\n`sh scripts/local-stack.sh` starts the backend and the app.\n"
 )
@@ -186,7 +195,7 @@ def test_a_gitlab_job_that_runs_the_e2e_mode_counts(tmp_path: Path) -> None:
     _write(
         root,
         ".gitlab-ci.yml",
-        "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n",
+        "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n" + KEPT,
     )
     assert _findings(root) == [
         "no CI step runs `sh scripts/local-stack.sh stop` after the E2E run; run it in an `if: always()` step so the job removes its stack"
@@ -195,7 +204,7 @@ def test_a_gitlab_job_that_runs_the_e2e_mode_counts(tmp_path: Path) -> None:
         root,
         ".gitlab-ci.yml",
         "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n"
-        "  after_script:\n    - sh scripts/local-stack.sh stop\n",
+        "  after_script:\n    - sh scripts/local-stack.sh stop\n" + KEPT,
     )
     assert env_config.env_config_findings(root) == []
 
@@ -270,7 +279,8 @@ def test_the_e2e_mode_must_run_the_project_suite(tmp_path: Path) -> None:
     _write(root, "pubspec.yaml", "name: app\n")
     _write(root, "integration_test/app_test.dart", "void main() {}\n")
     flutter = SUPABASE_SCRIPT.replace(
-        "exec bun run test:e2e", "exec flutter test integration_test"
+        "exec bun run test:e2e",
+        "exec flutter test integration_test --file-reporter=json:test-results/e2e.json",
     )
     _write(root, "scripts/local-stack.sh", flutter)
     assert _findings(root) == []
@@ -457,3 +467,109 @@ def test_fixed_compose_names_and_a_script_without_stop_fail(tmp_path: Path) -> N
     assert _findings(root) == [
         "scripts/local-stack.sh:1 does not stop the stack when called as `sh scripts/local-stack.sh stop`"
     ]
+
+
+FLAGS = "--trace=retain-on-failure --output=test-results"
+RUN = "bun run test:e2e"
+XVFB = "xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24'"
+DIRECT = "as a direct command or inside `$( )`"
+SHELL_FORMS = [
+    (f"exec {RUN} {FLAGS}", False),
+    (f"APP_ENVIRONMENT_FILE=environments/local.json exec {RUN} {FLAGS}", False),
+    (f"exec {RUN} --output=test-results --trace=retain-on-failure", False),
+    (f"exec {RUN} --trace retain-on-failure --output test-results", False),
+    (f"exec {RUN} \"--trace=retain-on-failure\" '--output=test-results'", False),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results-ci", True),
+    (f"exec {RUN} --trace=retain-on-failure-x --output=test-results", True),
+    (f"exec {RUN} # {FLAGS}", False),
+    (f"# exec {RUN} {FLAGS}\n  exec {RUN}", True),
+    (
+        f"exec {RUN} \\\n    --trace=retain-on-failure \\\n    --output=test-results",
+        False,
+    ),
+    (f"{RUN} || {{ echo To replay: {RUN} {FLAGS}; exit 1; }}", True),
+    (f"{RUN} {FLAGS} || {{ echo To replay: {RUN} {FLAGS}; exit 1; }}", False),
+    (f'log=$({RUN} {FLAGS}) || {{ echo "$log"; exit 1; }}', False),
+    (f'log="$({RUN} {FLAGS} 2>&1)" || exit 1', False),
+    (f"log=$(echo $({RUN} {FLAGS}))", False),
+    (f"sh -eu <<'RUN'\n{RUN} {FLAGS}\nRUN", False),
+    (f"sh -eu <<-RUN\n\t{RUN} {FLAGS}\n\tRUN", False),
+    (f"cat <<'RUN' > replay.txt\n{RUN} {FLAGS}\nRUN\n  exec {RUN}", True),
+    (f'sh -c "{RUN} {FLAGS}"', False),
+    (f"{RUN} {FLAGS} && echo done", False),
+    (f"{RUN} {FLAGS} | tee e2e.log", False),
+    (f"if ! {RUN} {FLAGS}; then exit 1; fi", False),
+    (f"time {RUN} {FLAGS}", False),
+    (f"env CI=1 {RUN} {FLAGS}", False),
+    (f"({RUN} {FLAGS})", False),
+    (f"e2e() {{ {RUN} {FLAGS}; }}\n  e2e", False),
+    (f'case "$1" in e2e) exec {RUN} {FLAGS} ;; esac', False),
+    (f"mise exec -- {RUN} {FLAGS}", False),
+    (f"{RUN} || {{ echo To replay: mise exec -- {RUN} {FLAGS}; exit 1; }}", True),
+    (f"echo '$({RUN} {FLAGS})'\n  exec {RUN}", True),
+    (f'bash -euo pipefail -c "{RUN} {FLAGS}"', False),
+    (f'bash -o pipefail -c "{RUN} {FLAGS}"', False),
+    (
+        f"cat <<'RUN' > replay.txt && sh other.sh\n{RUN} {FLAGS}\nRUN\n  exec {RUN}",
+        True,
+    ),
+    (f"for attempt in 1; do {RUN} {FLAGS}; done", False),
+    (f"while true; do {RUN} {FLAGS}; break; done", False),
+    (f"{RUN} {FLAGS} |& tee e2e.log", False),
+    (f"{RUN} {FLAGS} &\n  wait $!", False),
+    (f"true &&\n    {RUN} {FLAGS}", False),
+    (f"command {RUN} {FLAGS}", False),
+    (f"xvfb-run {RUN} {FLAGS}", False),
+    (f"xvfb-run -a {RUN} {FLAGS}", False),
+    (f'xvfb-run -s "-screen 0 1280x720x24" {RUN} {FLAGS}', False),
+    (f"{XVFB} {RUN} {FLAGS}", False),
+    (f"timeout 600 {RUN} {FLAGS}", False),
+    (f"timeout -k 5 600 {RUN} {FLAGS}", False),
+    (f"timeout --signal=KILL 10m {RUN} {FLAGS}", False),
+    (f"timeout 600 xvfb-run -a {RUN} {FLAGS}", False),
+    (f"xvfb-run -a {RUN}", True),
+    (f"{XVFB} {RUN}", True),
+    (f"timeout -k 5 600 {RUN}", True),
+    (f"timeout --signal=KILL 10m {RUN}", True),
+    (f"log=`{RUN} {FLAGS}` || exit 1", False),
+    (f"sh -eu <<< '{RUN} {FLAGS}'", False),
+    (f"sh -eu << 'RUN'\n{RUN} {FLAGS}\nRUN", False),
+    (
+        f'if [ -n "${{E2E_DEBUG:-}}" ]; then log=$({RUN} {FLAGS}); else {RUN}; fi',
+        True,
+    ),
+    (f"mise exec -- xvfb-run -a {RUN} {FLAGS}", False),
+    (f"mise exec -- bash -c '{RUN} {FLAGS}'", False),
+    (f"timeout --signal TERM 600 {RUN} {FLAGS}", False),
+    (f"timeout --kill-after 5 600 {RUN} {FLAGS}", False),
+    (f"xvfb-run --error-file /tmp/xvfb.log {RUN} {FLAGS}", False),
+    (f"exec bun run test:e2e:ui {FLAGS}", True),
+    ('bun run test:e2e --trace=retain-on-failure --output="test-results"', False),
+    ("bun run test:e2e --trace=retain-on-failure --output=test-results>e2e.log", False),
+    (f"exec {RUN} --trace=retain-on-failure --output='test-results'", False),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results-old", True),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results/sub", True),
+    (f"exec {RUN} --trace=retain-on-failure --no-output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure x--output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure ---output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure --output=./test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure", True),
+    (f"exec {RUN} --output=test-results", True),
+    (
+        'bun run test:e2e --trace=retain-on-failure --output="test-results${CI:+-ci}"',
+        True,
+    ),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results$X", True),
+    (f'exec {RUN} --trace=retain-on-failure --output="test-results"$X', True),
+    (f'exec {RUN} --trace=retain-on-failure --output=test-results"-ci"', True),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results\\ x", True),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results}}", True),
+    (f"exec {RUN} --trace=retain-on-failure$X --output=test-results", True),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results; echo done", False),
+    (f"log=$({RUN} --trace=retain-on-failure --output=test-results)", False),
+    (f"{RUN} --trace=retain-on-failure --output=test-results && next", False),
+    (f"{RUN} --trace=retain-on-failure --output=test-results | tee log", False),
+    (f'exec {RUN} --trace=retain-on-failure "--output=test-results"', False),
+    (f"exec {RUN} --trace=retain-on-failure '--output=test-results'", False),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results", False),
+]

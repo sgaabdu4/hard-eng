@@ -118,6 +118,7 @@ QUESTION_REFERENCES = {
     "deploy-verifier-revision": "/tmp/project/.agents/skills/he-ship/references/deploy.md",
     "hosted-env-sources": "/tmp/project/.agents/skills/he/references/env-config.md",
     "nightly-e2e-rules": "/tmp/project/.agents/skills/e2e/references/audit-nightly.md",
+    "e2e-server-only-failure": "/tmp/project/.agents/skills/e2e/references/server-only.md",
 }
 
 
