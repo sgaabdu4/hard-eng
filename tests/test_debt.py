@@ -114,24 +114,28 @@ def test_a_new_finding_beyond_the_debt_prints_its_real_line(
     assert mixed[-1] == "  8 more lines not shown"
 
 
-def test_a_later_adoption_only_drops_lines(tmp_path: Path) -> None:
+def ruff_lint() -> tuple[Gate, Group]:
     lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
-    assert debt.record(tmp_path, [group], {"./lint"}, {"./lint": "a.py:1 x\n"}) == 0
-    more = {"./lint": "a.py:1 x\nb.py:1 y\n"}
-    assert debt.record(tmp_path, [group], {"./lint"}, more) == 0
+    return lint, {"path": ".", "checks": [lint]}
+
+
+def record_lint(root: Path, output: str) -> int:
+    _, group = ruff_lint()
+    return debt.record(root, [group], {"./lint"}, {"./lint": output})
+
+
+def test_a_later_adoption_only_drops_lines(tmp_path: Path) -> None:
+    assert record_lint(tmp_path, "a.py:1 x\n") == 0
+    assert record_lint(tmp_path, "a.py:1 x\nb.py:1 y\n") == 0
     assert debt.load(tmp_path) == {"./lint": {"a.py:N x": 1}}
 
 
 def test_adopt_says_how_many_new_findings_it_left_out(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
-    assert debt.record(tmp_path, [group], {"./lint"}, {"./lint": "a.py:1 x\n"}) == 0
+    assert record_lint(tmp_path, "a.py:1 x\n") == 0
     assert "Did not record" not in capsys.readouterr().out
-    more = {"./lint": "a.py:1 x\nb.py:1 y\nc.py:1 z\n"}
-    assert debt.record(tmp_path, [group], {"./lint"}, more) == 0
+    assert record_lint(tmp_path, "a.py:1 x\nb.py:1 y\nc.py:1 z\n") == 0
     said = capsys.readouterr().out
     assert "Recorded 1 old findings in hard-eng.debt.json; at most 1 may stay" in said
     assert (
@@ -559,8 +563,7 @@ COUNT_WORD_PAIRS = [
 
 
 def assert_same_debt_line(repository: Path, recorded: str, current: str) -> None:
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
+    lint, group = ruff_lint()
     failed = {"./lint"}
     assert debt.record(repository, [group], failed, {"./lint": recorded + "\n"}) == 0
     base = commit(repository, "record debt")
