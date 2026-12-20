@@ -11,7 +11,7 @@ rule:
             has:
               kind: keyword_argument
               has: &bound {field: name, regex: '^(width|limit|concurrency|maxConcurrency|max_concurrency)$'}
-              regex: '=\s*1$'
+              all: [{has: {field: value, kind: integer, regex: '^1$'}}]
         - all:
             - pattern: $F($ITEMS, 1, $$$)
             - not:

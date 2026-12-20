@@ -11,7 +11,7 @@ rule:
             - kind: identifier
               pattern: $BASE
             - kind: attribute
-              has: {field: object, kind: identifier, pattern: $BASE}
+              has: {field: object, kind: identifier, pattern: $BASE, stopBy: {not: {kind: attribute}}}
     - inside:
         kind: for_statement
         stopBy: {kind: for_statement}

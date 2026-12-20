@@ -22,7 +22,9 @@ rule:
             - kind: break_statement
             - kind: continue_statement
             - kind: return_statement
-              regex: "^return(\\s*(None|False|0|''|\"\"|\\[\\]|\\(\\)|\\{\\}))?$"
+              any:
+                - regex: '^return$'
+                - has: {regex: "^(None|False|0|''|\"\"|\\[\\]|\\(\\)|\\{\\})$"}
         not:
           has:
             not: {kind: comment}
