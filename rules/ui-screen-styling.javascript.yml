@@ -16,7 +16,7 @@ rule:
       any:
         - inside: {stopBy: end, regex: '^class(Name)?\s*='}
         - inside: {stopBy: end, kind: call_expression, regex: '^(cn|clsx|classNames|twMerge)\s*\('}
-        - regex: ':|^-?(?:p[xytrblse]?|m[xytrblse]?|gap|space|w|h|size|min|max|text|bg|rounded|border|shadow|font|leading|tracking|opacity|inset|translate|scale|rotate|basis|grid|ring|outline|duration|aspect)-(?:.*[\d\[]|(?:xs|sm|base|md|lg|xl|full|screen|auto|none|px|min|max|fit)$)'
+        - regex: '(?:^|\s)[\w-]+:\S|^-?(?:p[xytrblse]?|m[xytrblse]?|gap|space|w|h|size|min|max|text|bg|rounded|border|shadow|font|leading|tracking|opacity|inset|translate|scale|rotate|basis|grid|ring|outline|duration|aspect)-(?:.*[\d\[]|(?:xs|sm|base|md|lg|xl|full|screen|auto|none|px|min|max|fit)$)'
           inside:
             stopBy: end
             any: [{kind: variable_declarator}, {kind: pair}, {kind: return_statement}]
@@ -42,6 +42,11 @@ bad:
 good:
   - 'const x=<Box tone="quiet"/>'
 near:
+  - |-
+    const title = "Step 2: set a fixed budget";
+    const s="Visibility: hidden";
+    const obj={layout:"Layout: grid"};
+    function f(){return "Tip: hidden fields are skipped"}
   - 'const x=<Box className="brand"/>'
   - 'import "./file.js"'
   - 'const x=<Box title="flex"/>'

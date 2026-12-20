@@ -13,7 +13,12 @@ rule:
               any:
                 - &keyValue
                   all:
-                    - any: [{kind: string}, {kind: number}, {kind: identifier}]
+                    - any:
+                        - kind: string
+                        - kind: number
+                        - kind: identifier
+                        - kind: template_string
+                          not: {has: {kind: template_substitution}}
                     - pattern: $KEY
                 - kind: jsx_expression
                   has: *keyValue
@@ -26,6 +31,9 @@ rule:
         all: [*element]
 ---
 bad:
+  - source: |-
+      export const L = () => [<X key={`t`} />, <X key={`t`} />];
+    lines: [1]
   - source: |-
       const a = <><X key="a"/>
       <Y key="a"/>
@@ -42,6 +50,7 @@ bad:
 good:
   - 'const a=<><X key="a"/><X key="b"/></>'
 near:
+  - "const el = [<X key={`${next()}`}/>, <X key={`${next()}`}/>]"
   - 'const a=<><X key={n}/><X key={m}/></>'
   - 'const a=<><X key={next()}/><X key={next()}/></>'
   - 'const a=<X key="x"><X key="x"/></X>'

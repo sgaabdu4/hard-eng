@@ -23,6 +23,15 @@ rule:
             - all:
                 - has: {field: alternative, regex: &frame '<(?:header|nav|h1)\b'}
                 - has: {field: consequence, not: {regex: *frame}}
+        - kind: ternary_expression
+          all:
+            - has:
+                field: condition
+                regex: '^\(?\s*!\s*[\w$?.]*(?:[Ll]oading|[Pp]ending)\s*\)?$'
+            - has:
+                field: alternative
+                regex: '^\s*\(?\s*(?:<|null\b|false\b|undefined\b)'
+                not: *skeleton
         - kind: if_statement
           has: {field: condition, regex: *pending}
           all:
@@ -54,6 +63,9 @@ when:
 ---
 bad:
   - source: |-
+      export const View = ({ isLoading }) => (!isLoading ? <List /> : <Spinner />);
+    lines: [1]
+  - source: |-
       const label="Loading...";
       const x=<p>Loading…</p>
     lines: [1, 2]
@@ -70,6 +82,7 @@ bad:
 good:
   - 'const a=loading ? <RowSkeleton/> : <List/>'
 near:
+  - "const view = !isLoading ? <List/> : <Skeleton/>"
   - 'const a=selected ? <Spinner/> : <List/>'
   - 'const a=<span aria-label="Loading..."/>'
   - 'const label="Finished loading"'
