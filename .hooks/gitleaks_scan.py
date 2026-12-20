@@ -14,6 +14,11 @@ from process_group import run_in_group
 from project_files import GIT_LISTING, SANDBOX_UV_TOOLS
 
 FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
+PUSHABLE = "--log-opts=--remotes --tags HEAD"
+WIDE_HISTORY = (
+    "Secret history scan covers every remote branch, every tag and HEAD, as no base "
+    "resolved; `--base <remote default branch>` scans only this branch's commits."
+)
 
 BIOME_CONFIG = "BIOME_CONFIG_PATH"
 TOOL_VARIABLES = re.compile(
@@ -344,20 +349,31 @@ def run_current_files(
         )
 
 
-def new_commits_command(
-    command: list[str], repository: Path, base: str | None
-) -> list[str]:
-    """Scan only the commits a known base lacks; earlier ones were scanned on entry."""
+def new_commits_command(command: list[str], base: str | None) -> list[str]:
+    """Scan only the commits a known base lacks, which the scan resolves when it runs; earlier ones were scanned on entry. With no base, every commit a push can carry."""
     if "--log-opts=--all" not in command:
         return command
-    pushable = [
-        "--log-opts=--remotes --tags HEAD"
-        if argument == "--log-opts=--all"
-        else argument
-        for argument in command
+    scope = PUSHABLE if base is None else f"--log-opts={base}..HEAD"
+    return [
+        scope if argument == "--log-opts=--all" else argument for argument in command
     ]
-    if base is None:
-        return pushable
+
+
+def history_range(command: list[str], repository: Path) -> list[str]:
+    """Resolve the base of a history scan as it starts, and print the range it reads."""
+    at = next(
+        (
+            index
+            for index, argument in enumerate(command)
+            if argument.startswith("--log-opts=") and argument.endswith("..HEAD")
+        ),
+        None,
+    )
+    if at is None:
+        if PUSHABLE in command:
+            print(WIDE_HISTORY, flush=True)
+        return command
+    base = command[at].removeprefix("--log-opts=").removesuffix("..HEAD")
     resolved = subprocess.run(
         [
             "git",
@@ -374,12 +390,10 @@ def new_commits_command(
     )
     revision = resolved.stdout.strip()
     if resolved.returncode or set(revision) == {"0"}:
-        return pushable  # Unknown base: scan every commit a push can carry.
-    print(f"Secret history scan covers commits since {revision[:7]}.")
-    return [
-        f"--log-opts={revision}..HEAD" if argument == "--log-opts=--all" else argument
-        for argument in command
-    ]
+        print(WIDE_HISTORY, flush=True)
+        return [*command[:at], PUSHABLE, *command[at + 1 :]]
+    print(f"Secret history scan covers commits since {revision[:7]}.", flush=True)
+    return [*command[:at], f"--log-opts={revision}..HEAD", *command[at + 1 :]]
 
 
 ROLE_ENVIRONMENT = {
@@ -401,6 +415,8 @@ def run_gate_command(
     """Run ordinary gates directly and point current-file scans at a snapshot; a tests gate with a `space` budget keeps pytest's temporary folders in its own folder and measures them once."""
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
+    if role == "secrets-history":
+        command = history_range(command, directory)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
     if command[:1] == ["uvx"] or SANDBOX_UV_TOOLS in environment:
         from tool_setup import command_uv_env
@@ -540,7 +556,7 @@ def _validated_history_group(
     for gate in checks:
         validate_gate(gate, directory, report_paths, group.get("language"))
         command = (
-            new_commits_command(gate["command"], root, base)
+            new_commits_command(gate["command"], base)
             if rewrite_range
             else gate["command"]
         )
@@ -612,7 +628,7 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
     )
     require_shared_roles(root, config, _workflow_files(root), secrets=secrets)
     shared_history: list[Gate] = [
-        {**gate, "command": new_commits_command(gate["command"], root, base)}
+        {**gate, "command": new_commits_command(gate["command"], base)}
         for gate in config["shared"]
         if gate.get("role") == "secrets-history"
     ]

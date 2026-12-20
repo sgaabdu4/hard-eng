@@ -434,7 +434,11 @@ def test_check_gate_preserves_base_for_secrets_history(
     monkeypatch.setattr(runner, "judge_settings", _no_requirements)
     monkeypatch.setattr(runner, "run_gates", capture_run_gates)
     assert runner.check(base="HEAD", gate="./secrets-history", verify_plan=False) == 0
-    assert seen_history_cmd and f"--log-opts={head}..HEAD" in seen_history_cmd[0]
+    import gitleaks_scan
+
+    [loaded] = seen_history_cmd
+    assert "--log-opts=HEAD..HEAD" in loaded
+    assert f"--log-opts={head}..HEAD" in gitleaks_scan.history_range(loaded, tmp_path)
 
 
 def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
