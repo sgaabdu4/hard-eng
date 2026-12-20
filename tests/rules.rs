@@ -175,6 +175,7 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
     for value in ["{p: 1}", "{h(p): 1}", "{p}", "{h(p)}"] {
         let source = format!("var p = 'a'; void g() {{ final m = {value}; }} f() => RegExp(p);");
         let (hits, partial) = engine.scan([("lib/a.dart", source.as_str())])?.into_parts();
+        println!("{value} findings {hits:?} partial {partial:?}");
         assert!(partial.is_empty());
         assert!(
             !hits
@@ -183,6 +184,14 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
             "{source}"
         );
     }
+    let shared = include_str!("../rules/LIMITS.md")
+        .lines()
+        .find(|line| line.starts_with("| Shared |"))
+        .ok_or("missing shared read positions")?;
+    assert!(
+        shared.contains("collection values") && shared.contains("Dart exceptions"),
+        "{shared}"
+    );
     Ok(())
 }
 
