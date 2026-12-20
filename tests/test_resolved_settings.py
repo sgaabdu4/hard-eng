@@ -1,12 +1,17 @@
 """The full check judges what Ruff prints as its settings, so the spelling of a setting does not matter."""
 
 import json
+import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import ModuleType
 
 import pytest
-from conftest import commit, init
+from conftest import commit, configure, git, init, ready_plan
+from conftest import gate as command_gate
 from gate_config import Gate, Group
+from project_files import keeping
 from resolved_settings import validate_resolved
 
 COMPLEXITY = [
@@ -441,3 +446,269 @@ def test_each_refusal_path_of_a_dart_scan_still_stops_before_the_run(
     group, gate = scan_group(command, "dead-code-duplicates", "dart")
     with pytest.raises(ValueError, match=rf"HE-NO-SWITCH-OFF[\s\S]*{reason}"):
         resolved_settings.judge_before_run(tmp_path, group, gate, [group], 900)
+
+
+STAND_IN = "Hard Eng limits, stand-in: value 1."
+
+
+def committed_ready_change(root: Path, completed_plan: str) -> None:
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "user.email", "fixture@example.invalid")
+    commit(root, "base")
+    (root / "PLAN.md").write_text(ready_plan(completed_plan) + "\nMore words.\n")
+
+
+@pytest.mark.parametrize(
+    ("options", "code", "printed"),
+    [
+        pytest.param(["--plan-stage", "Ready"], "pass", True, id="ready"),
+        pytest.param(["--plan-stage", "Ready", "--quick"], "pass", False, id="quick"),
+        pytest.param(["--plan-stage", "Ready", "--static"], "pass", False, id="static"),
+        pytest.param(
+            ["--plan-stage", "Ready", "--gate", "verify"], "pass", False, id="gate"
+        ),
+        pytest.param(
+            ["--plan-stage", "Ready", "--shard", "rest"], "pass", False, id="shard"
+        ),
+        pytest.param([], "pass", False, id="stage from the plan file"),
+        pytest.param(
+            ["--plan-stage", "Ready"], "raise SystemExit(1)", False, id="failed"
+        ),
+    ],
+)
+def test_only_a_passing_ready_check_without_a_narrowing_option_prints_the_limits(
+    runner: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    completed_plan: str,
+    options: list[str],
+    code: str,
+    printed: bool,
+) -> None:
+    import resolved_settings
+
+    monkeypatch.setattr(
+        resolved_settings, "limit_lines", lambda *_: [STAND_IN], raising=False
+    )
+    configure(tmp_path, [command_gate("verify", code, role="lint")])
+    committed_ready_change(tmp_path, completed_plan)
+    monkeypatch.setattr(
+        sys, "argv", ["hard-eng.py", "check", "--base", "HEAD", *options]
+    )
+    assert runner.main() == (0 if code == "pass" else 1)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines.count(STAND_IN) == (1 if printed else 0)
+
+
+FALLOW_LINE = "Hard Eng limits, Fallow health: health.maxCyclomatic 20, health.maxCognitive 15, health.maxCrap 30, health.maxUnitSize 60. A CRAP score equal to health.maxCrap fails."
+DECIMATE_LINE = "Hard Eng limits, Decimate: health.max_cyclomatic 20, health.max_cognitive 15, health.max_unit_size 60, health.max_crap 30, dupes.min_tokens 50, dupes.min_lines 5, dupes.min_occurrences 2, dupes.threshold 0. A CRAP score equal to health.max_crap fails."
+JS = ("javascript", "dead-code-duplicates")
+DART = ("dart", "dead-code-duplicates")
+
+
+def short_sentences(lines: list[str]) -> bool:
+    return all(
+        len(sentence.split()) <= 20 for line in lines for sentence in line.split(". ")
+    )
+
+
+@pytest.mark.parametrize(
+    ("gates", "lines"),
+    [
+        pytest.param([(HEALTH, JS)], [FALLOW_LINE], id="health with no report"),
+        pytest.param([(FALLOW_SCAN, JS)], [FALLOW_LINE], id="template scan"),
+        pytest.param(
+            [(["bunx", "fallow@3.59.0", *HEALTH[1:]], JS)], [FALLOW_LINE], id="bunx"
+        ),
+        pytest.param(
+            [(HEALTH, JS), (FALLOW_SCAN, JS)], [FALLOW_LINE], id="two equal gates"
+        ),
+        pytest.param([(DECIMATE_SCAN, DART)], [DECIMATE_LINE], id="decimate scan"),
+        pytest.param(
+            [(DECIMATE_SCAN, DART), (DECIMATE_SCAN, DART), (HEALTH, JS)],
+            [FALLOW_LINE, DECIMATE_LINE],
+            id="both kinds",
+        ),
+        pytest.param(
+            [(["dart-decimate", "json", "."], DART)], [], id="refused subcommand"
+        ),
+        pytest.param(
+            [(["dart-decimate", "check", "other"], DART)], [], id="refused folder"
+        ),
+        pytest.param([(DECIMATE_SCAN, ("dart", "boundaries"))], [], id="boundary scan"),
+        pytest.param([(UNREADABLE, JS)], [], id="unreadable command"),
+        pytest.param([], [], id="no gate"),
+    ],
+)
+def test_a_gate_that_the_judge_compares_with_the_limits_gets_the_line_of_its_kind(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    gates: list[tuple[list[str], tuple[str, str]]],
+    lines: list[str],
+) -> None:
+    import resolved_settings
+
+    chosen: list[Group] = [
+        scan_group(command, role, language)[0] for command, (language, role) in gates
+    ]
+    for index, group in enumerate(chosen):
+        group["path"] = f"package{index}"
+    with keeping("references"):
+        resolved_settings.print_limits(tmp_path, chosen, False)
+    assert capsys.readouterr().out == "".join(f"{line}\n" for line in lines)
+    assert short_sentences(lines)
+
+
+LINT = [*COMPLEXITY[:4], "--extend-select", *COMPLEXITY[5:]]
+LIMITS = "lint.mccabe.max-complexity 10, lint.pylint.max-branches 12, lint.pylint.max-statements 50."
+EIGHT = "lint.mccabe.max-complexity 8"
+SETTINGS_EIGHT = "[tool.ruff.lint.mccabe]\nmax-complexity = 8\n"
+PACKAGE = {"pkg/pyproject.toml": SETTINGS_EIGHT, "pkg/a.py": "x = 1\n"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "files", "gates", "lines"),
+    [
+        pytest.param(
+            "",
+            {},
+            [(".", "lint", LINT), (".", "complexity", COMPLEXITY)],
+            [f"Hard Eng limits, Ruff: {LIMITS}"],
+            id="equal values",
+        ),
+        pytest.param(
+            "",
+            {},
+            [(".", "lint", [*COMPLEXITY[:4], "--extend-select", "C90"])],
+            ["Hard Eng limits, Ruff: lint.mccabe.max-complexity 10."],
+            id="prefix selects one rule",
+        ),
+        pytest.param(
+            "",
+            {},
+            [(".", "lint", [*COMPLEXITY[:4], "--extend-select=ALL"])],
+            [f"Hard Eng limits, Ruff: {LIMITS}"],
+            id="all rules",
+        ),
+        pytest.param(
+            "",
+            {},
+            [(".", "lint", COMPLEXITY[:4]), (".", "annotations", ANNOTATIONS)],
+            [],
+            id="no complexity rule selected",
+        ),
+        pytest.param(
+            SETTINGS_EIGHT,
+            {},
+            [(".", "lint", LINT[:6])],
+            [
+                f"Hard Eng limits, Ruff: {EIGHT}, lint.pylint.max-branches 12, lint.pylint.max-statements 50."
+            ],
+            id="value from the settings file",
+        ),
+        pytest.param(
+            "",
+            PACKAGE,
+            [
+                (".", "complexity", COMPLEXITY),
+                ("pkg", "lint", [*COMPLEXITY[:4], "--extend-select", "C901"]),
+            ],
+            [
+                f"Hard Eng limits, Ruff gate complexity (repo): {LIMITS}",
+                f"Hard Eng limits, Ruff gate lint (pkg): {EIGHT}.",
+            ],
+            id="different values name their gates",
+        ),
+        pytest.param(
+            "",
+            PACKAGE,
+            [
+                (".", "lint", [*COMPLEXITY[:4], "--extend-select", "C901"]),
+                ("pkg", "lint", [*COMPLEXITY[:4], "--extend-select", "C901"]),
+            ],
+            [
+                "Hard Eng limits, Ruff gate lint (repo): lint.mccabe.max-complexity 10.",
+                f"Hard Eng limits, Ruff gate lint (repo), gate lint (pkg): {EIGHT}.",
+            ],
+            id="one gate under two settings files",
+        ),
+    ],
+)
+def test_the_ruff_line_reads_the_judged_settings_of_a_gate_whose_command_selects_the_rules(
+    tmp_path: Path,
+    settings: str,
+    files: dict[str, str],
+    gates: list[tuple[str, str, list[str]]],
+    lines: list[str],
+) -> None:
+    import resolved_settings
+
+    root = project(tmp_path, settings)
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    if files:
+        commit(root, "package")
+    chosen: list[Group] = []
+    for path, role, command in gates:
+        if not chosen or chosen[-1]["path"] != path:
+            chosen.append({"path": path, "checks": []})
+        chosen[-1]["checks"].append({"name": role, "role": role, "command": command})
+    with keeping("references"):
+        validate_resolved(root, chosen, 900, defer_gate_judges=True)
+        assert resolved_settings.limit_lines(root, chosen) == lines
+    assert short_sentences(lines)
+
+
+TOOLS = ("ruff", "fallow", "dart-decimate")
+
+
+def test_the_ready_check_names_only_the_gates_that_ran_and_starts_no_tool_for_the_lines(
+    runner: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    completed_plan: str,
+) -> None:
+    import subprocess
+
+    import process_group
+
+    monkeypatch.setattr(process_group, "leaves_full_check_to_ci", lambda *_: True)
+    starts: list[tuple[str, ...]] = []
+    real: Callable[..., None] = subprocess.Popen.__init__
+
+    def counted(self: object, args: object, *rest: object, **named: object) -> None:
+        words = tuple(map(str, args)) if isinstance(args, list) else (str(args),)
+        if any(tool in word for word in words for tool in TOOLS):
+            starts.append(words)
+        real(self, args, *rest, **named)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", counted)
+    (tmp_path / "main.py").write_text("x = 1\n")
+    fallow = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": FALLOW_SCAN,
+        "report": {"type": "fallow", "path": "coverage/fallow.json"},
+    }
+    configure(tmp_path, [{"name": "lint", "role": "lint", "command": LINT}, fallow])
+    committed_ready_change(tmp_path, completed_plan)
+    runs: list[tuple[list[tuple[str, ...]], list[str]]] = []
+    for options in (["--plan-stage", "Ready"], []):
+        starts.clear()
+        monkeypatch.setattr(
+            sys, "argv", ["hard-eng.py", "check", "--base", "HEAD", *options]
+        )
+        assert runner.main() == 0
+        out = capsys.readouterr().out.splitlines()
+        runs.append(
+            (
+                sorted(starts),
+                [line for line in out if line.startswith("Hard Eng limits")],
+            )
+        )
+    assert runs[0][1] == [f"Hard Eng limits, Ruff: {LIMITS}"]
+    assert runs[1][1] == []
+    assert runs[0][0] == runs[1][0]
