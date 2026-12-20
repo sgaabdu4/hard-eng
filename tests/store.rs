@@ -756,6 +756,41 @@ fn a_tracked_file_that_no_package_dependency_names_but_a_test_reads_is_in_the_ke
 }
 
 #[test]
+fn a_generated_module_cannot_reuse_a_pass_after_an_edit() -> Fine {
+    let repo = ready("store-module-generated")?;
+    let path = "node_modules/.gen/value.js";
+    write(&repo.root, path, "export const value = 1;\n")?;
+    value_test(&repo, &format!("../../../{path}"))?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    assert!(passed(&repo)?.contains("result store: hit"));
+    write(&repo.root, path, "export const value = 2;\n")?;
+    assert_fresh_failure(&repo)
+}
+
+#[test]
+fn unpinned_files_under_install_folders_change_the_key() -> Fine {
+    let repo = ready("store-module-content")?;
+    change(&repo)?;
+    for folder in [
+        "node_modules/.cache",
+        "node_modules/.bin",
+        "node_modules",
+        "packages/shared/node_modules/.generated",
+        "node_modules/.bun/bun-types@1.4.5/node_modules/.other",
+        "node_modules/.bun/@types+bun@1.4.5/node_modules/@types/other",
+    ] {
+        let path = format!("{folder}/value.js");
+        for value in ["one", "two"] {
+            write(&repo.root, &path, value)?;
+            let cold = passed(&repo)?;
+            assert!(note(&cold).starts_with("miss, stored"), "{path}: {cold}");
+            assert!(passed(&repo)?.contains("result store: hit"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_changed_install_listing_is_a_miss() -> Fine {
     let first = ready("store-install-listing")?;
     let modules = first.root.join("node_modules");
