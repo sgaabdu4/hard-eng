@@ -296,7 +296,7 @@ def closing_prompt(
     moved = listed is not None
     if bundle := closing_bundle(
         root,
-        span[0] if patches is not None else commit,
+        span[0] if patches is not None or moved else commit,
         span[1],
         _cited_places(root, points),
         budget=room,
