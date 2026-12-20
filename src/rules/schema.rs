@@ -71,7 +71,8 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
         "javascript" | "js" | "jsx" => "javascript",
         "python" => "python",
         "dart" => "dart",
-        _ => return Err("expected TypeScript, JavaScript, Python or Dart".into()),
+        "swift" => "swift",
+        _ => return Err("unsupported rule language".into()),
     };
     let expected = format!("{id}.{suffix}.yml");
     if name != expected {

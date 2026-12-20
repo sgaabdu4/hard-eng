@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
+    for (language, extension, root, bad, good) in [
+        (
+            "swift",
+            "swift",
+            "source_file",
+            "func bad() {}",
+            "func good() {}",
+        ),
+        (
+            "dart",
+            "dart",
+            "source_file",
+            "void bad() {}",
+            "void good() {}",
+        ),
+    ] {
+        let rule = format!(
+            "id: sample\nlanguage: {language}\nrule: {{kind: {root}, regex: '\\bbad\\b'}}\n---\nbad: [{{source: {bad:?}, lines: [1]}}]\ngood: [{good:?}]\nnear: [{:?}]",
+            bad.replace("bad", "badger")
+        );
+        let file = format!("sample.{language}.yml");
+        let engine = Engine::load(&[(&file, &rule)])?;
+        let path = format!("src/file.{extension}");
+        let scan = engine.scan([
+            (path.as_str(), bad),
+            ("src/file.skip", bad),
+            (path.as_str(), good),
+        ])?;
+        assert!(scan.partial_files.is_empty());
+        assert_eq!(scan.findings.len(), 1);
+        assert_eq!(scan.findings[0].file, path);
+    }
+    Ok(())
+}
+
+#[test]
 fn dart_rules_share_a_tree_and_read_their_own_scopes() -> Result<(), String> {
     let yaml = r#"id: first
 language: Dart

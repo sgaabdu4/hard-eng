@@ -140,6 +140,34 @@ A name may refer to a visible `const` or an unreassigned `let` with a literal
 initializer in this file. Calls, reassigned bindings, imports and expressions with names stay
 unknown. An unknown value fails the numeric test and cannot exclude a hit.
 
+## Inputs for the 97 checks waiting on facts
+
+Each check belongs to one group, counted once per file kind as in
+the inventory below. The last column names all checks that the listed
+input would unblock, including the first two as examples. A repeated
+ID covers its fact-dependent file kinds only. Source means a shared
+check. These are prerequisites for porting, with no reader implemented here.
+
+One unit is one independently supplied index or report. Inputs with
+two units need both parts. Groups are ranked by rows per unit, with
+ties ordered by total rows. This estimates reuse, not implementation time.
+Changed ranges and run triggers are separate from these 97 checks.
+
+| Fact | Rows | Units | File kinds | Minimum input | Unblocked IDs |
+| --- | ---: | ---: | --- | --- | --- |
+| Documentation links | 9 | 1 | Markdown | Tracked path index with anchors, requirements, source symbols, plan links and evidence targets | `documents-required`, `named-markdown`, `living-docs`, `project-skill-links`, `requirement-registry`, `plan-form`, `plan-ux-reference`, `plan-source-coverage`, `plan-parent-step` |
+| UI imports and parts | 17 | 2 | Astro, CSS, Dart, HTML, JSON, Kotlin, Source, Svelte, Swift, TypeScript, Vue | UI roots, dependencies, exports and resolved imports by file, plus component bodies, entry points and library index | `ui-loading-states`, `ui-atomic-layers`, `ui-css-import-outside-app`, `ui-early-shell`, `ui-base-elements-in-library`, `ui-drag-source`, `ui-paths-library-config`, `ui-library-duplicate-parts`, `ui-library-near-copies`, `ui-library-doc-fresh` |
+| Package roles and commands | 14 | 2 | JSON, Rust, Source, Swift | Package roots with manifest dependencies and scripts, plus gate roles, groups and command arguments | `rust-settings`, `suite-filters`, `js-project-script-roles`, `js-check-fallow-wired`, `deno-switch-off-guards`, `required-roles`, `required-shared-roles`, `package-groups-declared`, `role-tool-words`, `gate-hygiene`, `impact-review`, `command-words`, `performance-suite-required`, `swift-groups-required` |
+| CI jobs and services | 10 | 2 | Source, YAML | Expanded workflows with job edges, variables and called steps, plus required suites, service settings and fixture paths | `env-config-sentry`, `e2e-ports`, `e2e-cleanup-accounts`, `nightly-e2e-workflow`, `workflow-blocking`, `workflow-mise-token`, `release-deploys`, `ci-pre-push-policy`, `ci-base-required`, `gitlab-ci-blocking` |
+| Style definitions | 9 | 2 | CSS, Source | Ordered style declarations and exported classes, plus approved design tokens, fonts, contrast and theme values | `ui-undefined-theme-colour`, `ui-font-weight-parity`, `ui-font-family`, `ui-faint-text`, `ui-lost-utility`, `ui-typed-values`, `ui-screen-styling`, `ui-repeated-boxes`, `ui-design-tokens` |
+| Effective tool settings | 9 | 2 | JSON, Shell, TOML, YAML | Settings resolved through ancestor files and imports, plus enabled tools, bundles, source roots and command overrides | `dart-flutter-skill-lints`, `agy-plugins`, `mcp-drift`, `fallow-settings`, `py-import-contract-required`, `secrets-config-guard`, `ruff-settings`, `python-dead-code-guards`, `shellcheckrc-guard` |
+| Environment ownership | 7 | 2 | Dart, Go, JSON, Python, Rust, Swift, Web | Source to package and owner mapping, plus declared keys and schema per environment | `env-config-owner`, `env-config-json` |
+| Run records | 7 | 2 | JSON, Markdown, Source | Expected source, proof, service and journey inventory, plus coverage and execution evidence and session state | `coverage-sources-listed`, `local-stack`, `formal-prover-gates`, `plan-journeys`, `plan-real-service`, `plan-staging-skip`, `plan-handoff-stop` |
+| History and tracking | 6 | 2 | Dotenv, Git, Markdown, Source | Tracked and ignored paths with submodule entries, generated origins and digests, plus base and head history with manifest and lockfile changes | `generated-marks`, `env-config-dotenv`, `dependency-bump-only`, `plan-order`, `plan-hotfix`, `worktree-setup` |
+| Test discovery | 3 | 1 | Dart, Python | Discovered suites, screen tests and ancestor fixture definitions with scope and coverage | `flutter-guideline-widget-test`, `pytest-shards`, `real-clock-tests` |
+| Source references | 4 | 2 | Dart, Source | Package ownership and import edges, plus declarations and uses including message keys | `bloat-audit`, `project-stacks`, `dart-boundaries`, `text-walls` |
+| Backend catalog | 2 | 2 | SQL, Source | Catalog definitions from ordered migrations and backend declarations, plus query sites and referenced names | `sql-rls-auth-cache`, `backend-query-names` |
+
 ## Syntax inventory at `17f491410`
 
 The unit is a check ID in a file kind. Several reference IDs can feed

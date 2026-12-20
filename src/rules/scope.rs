@@ -32,7 +32,7 @@ fn test(path: &str) -> bool {
         || name.contains(".spec.")
         || name
             .rsplit_once('.')
-            .is_some_and(|(stem, _)| stem.ends_with("_test"))
+            .is_some_and(|(stem, _)| stem.ends_with("_test") || name.ends_with("Tests.swift"))
 }
 
 fn e2e(path: &str) -> bool {
@@ -82,7 +82,7 @@ impl Scope {
         {
             return false;
         }
-        let token = matches!(ext, "js" | "ts" | "dart") && theme(path);
+        let token = matches!(ext, "js" | "ts" | "dart" | "swift") && theme(path);
         match self {
             Self::Owned | Self::Journey => true,
             Self::OwnedSource => matches!(ext, "py" | "dart") && !test(path),
@@ -94,7 +94,9 @@ impl Scope {
             }
             Self::Test => test(path),
             Self::TestOrE2e => test(path) || e2e(path),
-            _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx" | "dart") => false,
+            _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx" | "dart" | "swift") => {
+                false
+            }
             Self::Production | Self::Web => true,
             Self::Colour => !theme(path),
             Self::Jsx => matches!(ext, "jsx" | "tsx") && !theme(path),
