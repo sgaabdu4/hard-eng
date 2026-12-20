@@ -61,21 +61,28 @@ def without_store_bun(path: str, before: str) -> str:
     return os.pathsep.join(kept)
 
 
-def tests_bun_path(role: object, command: list[str], path: str) -> str:
-    """A tests gate that starts Bun runs the pinned Bun from the store, as CI does."""
-    if not starts_bun_tests(role, command):
-        return path
+def pinned_test_command(
+    command: list[str], directory: Path, environment: dict[str, str]
+) -> list[str]:
+    """A tests gate that starts Bun runs the store's executable of the same name, with the store first on PATH for its children, as CI does."""
     pin, folder = pinned_bun()
-    if (folder / "bun").is_file():
-        return os.pathsep.join([str(folder), path])
-    bun = shutil.which("bun", path=path)
-    found = "none"
-    if bun is not None:
-        version = [bun, "--version"]
+    program = folder / Path(command[0]).name
+    if program.is_file() and os.access(program, os.X_OK):
+        environment["PATH"] = os.pathsep.join([str(folder), environment["PATH"]])
+        return [str(program), *command[1:]]
+    try:
         answer = subprocess.run(
-            version, capture_output=True, text=True, timeout=30, check=False
+            [command[0], "--version"],
+            cwd=directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
         )
         found = answer.stdout.strip() or "none"
+    except OSError:
+        found = "none"
     raise ValueError(MISSING_PIN.format(pin=pin, found=found))
 
 
