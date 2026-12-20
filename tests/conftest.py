@@ -164,6 +164,13 @@ def own_browsers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """A direct run with no `--basetemp` keeps its tests in its own seal folder, which its exit or the next run's sweep removes; xdist hands each worker a folder below it."""
+    if not IN_WORKER and config.option.basetemp is None:
+        config.option.basetemp = str(SEAL / "t")
+
+
 def pytest_sessionfinish() -> None:
     """The capture tests share one browser per worker; it closes when the worker's tests end."""
     if capture := sys.modules.get("ui_capture"):
