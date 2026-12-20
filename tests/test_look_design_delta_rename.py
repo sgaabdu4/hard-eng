@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from conftest import commit
 from test_look import (
     PNG,
     good_answer,
@@ -111,6 +112,33 @@ def test_a_rename_after_a_carried_rename_reads_as_its_kept_name(
     kept, renamed = ends
     assert DELTA_NOTE in kept[3] and kept[1]
     assert renamed == kept
+
+
+def test_a_second_rename_held_back_by_a_carry_gets_no_design_delta_read(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from look_pictures import DELTA_NOTICE
+    from test_look_rename import KEPT, NEW, OLD, capture, design, first_read, move
+
+    image = first_read(tmp_path, project)
+    design(project, KEPT, OLD, NEW)
+    image = move(image, project, "s-390.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    (project / "next.txt").write_text("next\n")
+    commit(project, "next")
+    image = move(image, project, "t-390.png")
+    entries = run_look(project, "codex", [image])["images"]
+    assert isinstance(entries, list) and "carried_from" in entries[0]
+    design(project, KEPT, OLD, NEW, "Rows keep their filler number.")
+    capture(image, project)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    log.unlink(missing_ok=True)
+    capsys.readouterr()
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    prompt = prompt_text(log)
+    assert OLD in prompt and DELTA_NOTE not in prompt
+    assert DELTA_NOTICE.format(count=1) not in capsys.readouterr().out
 
 
 def test_a_renamed_an_untouched_and_a_new_picture_each_get_their_read(
