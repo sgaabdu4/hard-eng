@@ -13,6 +13,7 @@ rule:
                   regex: '\.(locator|getBy\w+|frameLocator)\s*\('
             - pattern: $NTH
     - pattern: $PAGE.mouse.click($X, $Y)
+    - pattern: $PAGE?.mouse.click($X, $Y)
     - pattern: mouse.click($X, $Y)
     - kind: string_fragment
       regex: ':nth-(?:last-)?(?:child|of-type)\(|(?:xpath=|\.?//).*\[\s*(?:\d+|last\(\))\s*\]|\.[A-Za-z][\w-]*_[\w-]+___?[\w-]{5,}|\._[A-Za-z][\w-]*_[A-Za-z0-9]{5,}_\d+'

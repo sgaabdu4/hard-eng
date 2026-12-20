@@ -4,8 +4,8 @@ scope: test
 rule:
   any:
     - pattern: Date.now
-    - pattern: globalThis.Date.now
-    - pattern: window.Date.now
+    - pattern: $ROOT.Date.now
+    - pattern: $ROOT?.Date.now
     - pattern: Temporal.Now
     - pattern: Date()
     - pattern: new Date()

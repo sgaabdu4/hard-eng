@@ -4,13 +4,13 @@ scope: test
 rule:
   any:
     - pattern: Date.now
-    - pattern: globalThis.Date.now
-    - pattern: window.Date.now
+    - pattern: $ROOT.Date.now
+    - pattern: $ROOT?.Date.now
     - pattern: Temporal.Now
     - pattern: Date()
     - pattern: new Date()
     - kind: new_expression
-      regex: '^new\s+Date$'
+      regex: '^new\s+Date(?:$|<)'
   not:
     inside:
       kind: program
