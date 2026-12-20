@@ -176,6 +176,43 @@ def test_a_failed_reviewer_names_its_stdout_error_not_its_stderr_warning_and_is_
     assert delay_kind(branch, reviewer) == kind
 
 
+UNMATCHED = [
+    "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)",
+    "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "The reviewer stopped for a reason that names no kind",
+]
+
+
+@pytest.mark.parametrize("error", UNMATCHED)
+def test_a_failed_reviewer_whose_error_matches_no_word_is_delayed_with_the_default_kind(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    big(branch)
+    fake_cli(tmp_path / "bin", "codex", "", 1, f"ERROR: {error}\n{CODEX_WARNING}")
+    fake_cli(tmp_path / "bin", "claude", "Looks solid.\nVERDICT: clean")
+    session_of(monkeypatch, "claude")
+    assert challenge.challenge(branch, None, None) == 0
+    path = challenge.delay_path(challenge.common_dir(branch))
+    delays = json.loads(path.read_text()) if path.is_file() else {}
+    assert delays.get("codex", {}).get("kind") == "failed"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "kind"),
+    [
+        ("not done: codex exited 1: no error output", "failed"),
+        ("not done: codex timed out after 30s", "timeout"),
+        ("not done: codex opened no pictures", "no pictures"),
+        ("not done: codex is not installed", None),
+        ("not done: codex gave no exact VERDICT line", None),
+    ],
+)
+def test_only_an_exited_outcome_takes_the_default_kind(
+    outcome: str, kind: str | None
+) -> None:
+    assert challenge_quiet.failure_kind(outcome, "codex") == kind
+
+
 def only_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *reviewers: str
 ) -> Path:
