@@ -3,6 +3,7 @@ mod scratch;
 use hard_eng::git::{TreeHasher, temp_dir};
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 fn copies() -> std::io::Result<Vec<String>> {
@@ -40,5 +41,78 @@ fn each_hash_releases_its_index_before_the_next_job() -> Result<(), Box<dyn Erro
         success.is_empty() && failure.is_empty(),
         "{success:?} {failure:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn interrupted_hash_removes_its_copy() -> Result<(), Box<dyn Error>> {
+    if let Some(root) = std::env::var_os("HASH_TEST_ROOT") {
+        TreeHasher::new(Path::new(&root)).hash()?;
+        return Ok(());
+    }
+    for signal in ["TERM", "INT"] {
+        interrupt_hash(signal)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn next_hash_removes_dead_copies_only() -> Result<(), Box<dyn Error>> {
+    interrupt_hash("KILL")
+}
+
+fn interrupt_hash(signal: &str) -> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch(&format!("hash-{signal}"))?;
+    let root = dir.join("repo");
+    fs::create_dir(&root)?;
+    fs::write(root.join("file"), "content")?;
+    for args in [["init", "-q"], ["add", "file"]] {
+        assert!(
+            hard_eng::work::tool_command(Path::new("git"), &root)
+                .args(args)
+                .status()?
+                .success()
+        );
+    }
+    let wrapper = dir.join("git");
+    fs::write(
+        &wrapper,
+        format!(
+            r#"#!/bin/sh
+if test -f "$GIT_INDEX_FILE"; then
+    echo "$GIT_INDEX_FILE" > ../seen
+    : > "$GIT_INDEX_FILE.lock"
+    kill -{signal} "$PPID"
+    test "{signal}" = KILL && exit 1
+    exec sleep 2
+fi
+PATH=${{PATH#*:}} exec git "$@"
+"#
+        ),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let mut run = std::process::Command::new(std::env::current_exe()?);
+    run.args(["--exact", "interrupted_hash_removes_its_copy"])
+        .env("HASH_TEST_ROOT", &root)
+        .env("TMPDIR", &dir);
+    let path = std::env::var("PATH")?;
+    let out = run
+        .env("PATH", format!("{}:{path}", dir.display()))
+        .output()?;
+    assert!(!out.status.success());
+    let name = fs::read_to_string(dir.join("seen"))?;
+    let index = Path::new(name.trim_end());
+    let lock = index.with_added_extension("lock");
+    if signal == "KILL" {
+        assert!(index.exists() && lock.exists());
+        let live = dir.join(format!("hard-eng-index-{}-123", std::process::id()));
+        fs::write(&live, "live")?;
+        let other = dir.join("hard-eng-index-999999999-unrelated");
+        fs::write(&other, "other")?;
+        let again = run.env("PATH", path).output()?;
+        assert!(again.status.success(), "{again:?}");
+        assert!(live.exists() && other.exists());
+    }
+    assert!(!index.exists() && !lock.exists(), "{signal} left {name}");
     Ok(())
 }
