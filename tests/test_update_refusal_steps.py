@@ -244,6 +244,26 @@ def test_a_setup_rerun_takes_its_own_files_when_the_update_plans_other_bytes(
     assert "# an older release" not in landed
 
 
+@pytest.mark.parametrize("folder", ["café", "my app", '"quoted app'])
+def test_a_setup_rerun_takes_its_own_file_in_a_package_folder_of_any_name(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    target = setup_rerun(release, monkeypatch)
+    planned: Callable[..., Plan] = update.update_plan
+    name = f"{folder}/.semgrepignore"
+
+    def package_plan(root: Path, *args: object, **kwargs: object) -> Plan:
+        changes, links, hook, retired = planned(root, *args, **kwargs)
+        changes[name] = "coverage/\n"
+        return changes, links, hook, retired
+
+    monkeypatch.setattr(update, "update_plan", package_plan)
+    outcome = update_runner.locked_update(target, repair=True)
+    assert "ready on" in outcome
+    assert git(target, "show", f"{update_runner.UPDATE_BRANCH}:{name}") == "coverage/"
+    assert (target / name).read_text() == "coverage/\n"
+
+
 def test_the_printed_step_ends_a_setup_refusal_over_other_bytes(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
