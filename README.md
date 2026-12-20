@@ -123,7 +123,7 @@ Before saving a pass, the job checks each source file under the app or an extern
 - The test key also hashes the working files on disk, including ignored files, by relative path, mode and bytes. Git can normalize line endings, run a clean filter or ignore executable bits. The disk pass sees these differences. It names empty folders and link text too. A link to a directory inside the named tree is covered by the walk of its real path. A nested repository, a submodule with its own Git metadata or a records or store folder inside the repository prevents test reuse. The top-level `.git` is outside the snapshot. If the project is a subfolder, the private Git index and the disk walk cover the enclosing repository. The key includes the project's relative path. Sibling edits, including untracked and ignored files, invalidate stored results.
 - All five reusable TypeScript jobs use one disk snapshot per lookup, shared across the jobs in a command. Coverage includes it through the test key. The walk covers the repository, including every `node_modules` at any depth, dot folders, nested installs and installs hoisted above a subfolder project. Each file contributes its relative path, mode and content digest. This covers patches, extra files, local copies and hard links even when their manifests stay unchanged. A folder that changes on every run can prevent every hit.
 - The walk records each symbolic link's path, target text and resolved location. It checks the destination without descending through the link. An install target is covered at its physical path. For other targets inside the repository, including workspaces, the working files part of the same snapshot covers even ignored and untracked files. A broken link, a target outside the repository or a target in Git metadata prevents reuse. The record names the link. A `node_modules` above the repository also prevents reuse.
-- The machine data folder holds results in `store`, booking leases in `bookings` and one checksummed metadata index per checkout in `install-stat`. Only the index uses the absolute checkout path. Each lookup lists the directories and checks each regular file's size, mode, device, inode and nanosecond modification and change times. Up to four workers check file metadata and hash new or changed files. An unchanged file can reuse its digest only when both timestamps precede the previous scan's start by a full second. The comparison rounds down to whole seconds to cover Linux filesystems with one-second clocks. Files with no positive change time are always read. A missing or damaged index forces a full read. The walk reuses the full snapshot digest only when the project prefix and every entry match and no file needed a new read. Only the content key decides reuse. After tool execution a second snapshot checks for edits before publication.
+- The machine data folder holds results in `store`, booking leases in `bookings` and one checksummed metadata index per checkout in `install-stat`. Only the index uses the absolute checkout path. Each lookup lists the directories and checks each regular file's size, mode, device, inode and nanosecond modification and change times. The walk reads the saved index while it lists the tree. Up to eight workers check file metadata and hash new or changed files, limited by the available CPUs. An unchanged file can reuse its digest only when both timestamps precede the previous scan's start by a full second. The comparison rounds down to whole seconds to cover Linux filesystems with one-second clocks. Files with no positive change time are always read. A missing or damaged index forces a full read. The walk reuses the full snapshot digest only when the project prefix and every entry match and no file needed a new read. Only the content key decides reuse. After tool execution a second snapshot checks for edits before publication.
 - `result-store.txt` beside the records names the project link (R2), sibling link (R3) or coverage source (R4) that prevented storage. On a miss, S2 names the first changed install path in sorted order since the last indexed scan. Losing the index can lose that explanation.
 - An input that cannot be named means the job runs and nothing is stored: a link that points outside the named tree, at nothing, or at something other than a named file or directory; a file name that is not UTF-8; a `tsconfig.json` or `jsconfig.json` that extends a package, an absolute path or a path without an explicit `.json` suffix, or is not valid JSON (comments and trailing commas are read); a `preload` that is not a plain path; a package graph that cannot be read; and a `package.json`, `tsconfig.json`, `jsconfig.json` or `node_modules` above the repository root, which the pinned Bun reads. The pass line then says `result store: not used (<why>)`.
 - Measured with Bun 1.4.5 and covered by the user settings test on the current pin, `bun test` reads no user-level `bunfig.toml` (not `$HOME/.bunfig.toml`, not `$XDG_CONFIG_HOME/.bunfig.toml`), so none is in the key, and a test proves it with a user-level file that would fail every run. It reads `.env` and `.env.test` of its working folder only, not those of a folder above.
@@ -134,15 +134,32 @@ Before saving a pass, the job checks each source file under the app or an extern
 
 ### Warm verification on Linux
 
-Each installation aged past the full clock grain before the two empty-store runs. The table shows 20 subsequent hits per size and worker count. The 100 ms target held at 5,000 files with four workers. At 50,000 files three of 20 runs exceeded it. A first walk with empty filesystem caches was not measured.
+Each installation aged past the full clock grain before the two empty-store runs. Each row shows 20 subsequent hits. Load is the one-minute system load average at the start of the first warm run on a machine with eight CPUs. CPU affinity limited the available cores for each trial. At 50,000 files the four- and eight-worker medians were below 100 ms at loads of 8.36 and 6.91. The worst run exceeded 100 ms at both loads. A first walk with empty filesystem caches was not measured.
 
-| Workers | Installed files | Median ms | Worst ms | Runs above 100 ms | Walk median ms | Worst walk ms | Walks above 100 ms |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 4 | 5,000 | 19.150 | 21.469 | 0 | 8.126 | 10.016 | 0 |
-| 4 | 50,000 | 88.799 | 133.223 | 3 | 72.748 | 116.656 | 1 |
-| 4 | 200,000 | 325.397 | 508.420 | 20 | 293.909 | 473.708 | 20 |
+| Workers | Installed files | Median ms | Worst ms | Runs above 100 ms | Walk median ms | Worst walk ms | Walks above 100 ms | Load |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 5,000 | 20.672 | 26.001 | 0 | 9.422 | 12.961 | 0 | 10.99 |
+| 2 | 50,000 | 101.834 | 143.351 | 15 | 87.221 | 128.555 | 4 | 10.35 |
+| 2 | 200,000 | 355.920 | 480.309 | 20 | 325.490 | 447.823 | 20 | 9.60 |
+| 4 | 5,000 | 18.535 | 27.847 | 0 | 7.962 | 16.969 | 0 | 8.65 |
+| 4 | 50,000 | 87.785 | 123.168 | 7 | 73.314 | 106.966 | 1 | 8.36 |
+| 4 | 200,000 | 259.005 | 330.900 | 20 | 227.262 | 297.860 | 20 | 7.47 |
+| 8 | 5,000 | 18.713 | 26.358 | 0 | 7.414 | 13.399 | 0 | 7.07 |
+| 8 | 50,000 | 89.456 | 119.458 | 4 | 72.688 | 99.880 | 0 | 6.91 |
+| 8 | 200,000 | 248.237 | 312.596 | 20 | 215.882 | 279.459 | 20 | 6.54 |
 
 Three traces per row showed 19 Git starts and no Bun starts on a hit.
+
+A second trial used the same 50,000 files for all four builds at normal priority under the shared lock. Each of 20 rounds ran the four rows below in order. The first trial used nice level +15. The one-minute load average during the repeat went from 15.32 to 14.86 on eight CPUs. Every build exceeded 100 ms at both the median and the worst run.
+
+| Build | Workers | Median ms | Worst ms | Runs above 100 ms | Walk median ms | Worst walk ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Reuse the snapshot digest | 4 | 116.150 | 163.690 | 19 | 96.497 | 120.578 |
+| Read the index during the walk | 4 | 140.557 | 167.199 | 19 | 108.737 | 136.507 |
+| Read the index during the walk | 8 | 104.212 | 160.979 | 14 | 85.750 | 116.475 |
+| Rebuild the snapshot digest | 4 | 129.169 | 178.420 | 20 | 110.490 | 157.961 |
+
+At 50,000 files the eight-worker median was 10.28% lower than with digest reuse alone in this repeat. Four workers were slower. The larger gain was at 200,000 files in the first trial. With digest reuse alone the median was 325.397 ms with four workers at load 8.05. Reading the index during the walk took 259.005 ms with four workers at load 7.47 and 248.237 ms with eight at load 6.54.
 
 ### Required jobs
 

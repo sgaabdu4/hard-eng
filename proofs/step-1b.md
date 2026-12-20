@@ -7,7 +7,7 @@ The evidence covers Linux. Each row distinguishes the production job from an iso
 | File graph, machine store, booking table and report reader work together | Not proven | The file graph is for inspection. It keeps the package selection and can add packages. No stored job is narrowed by the file graph. |
 | The machine store shares passing results | Proven | The round 6 repair run of `cargo test --locked --test store second_worktree` passed all four cases. Five TypeScript jobs restored reports. In the pure Dart trial the first worktree stored a pass and the second hit twice. |
 | The booking table admits work and recovers leases | Proven | In the two-worktree Linux sweep with a 1,536 MiB ceiling, 15 of 19 arrivals waited. Five parents were killed and no lease remained. The observer caught a short reservation and a missing lease removal. |
-| A no-change run starts no tool and ends under 0.1 s | Not proven | The real copy had no warm Bun starts. Flutter had no warm Dart start. The 100 ms target held at 5,000 files with four workers. At 50,000 files three of 20 runs exceeded it. Git still runs. |
+| A no-change run starts no tool and ends under 0.1 s | Not proven | The real copy had no warm Bun starts. Flutter had no warm Dart start. At 50,000 files the four- and eight-worker medians met 100 ms at loads of 8.36 and 6.91 on eight CPUs. Both worst times exceeded it. At load 15.32 to 14.86 the [repeat](../README.md#warm-verification-on-linux) missed both targets even at eight workers (104.212 ms median, 160.979 worst). Git still runs. |
 | Two worktrees of one tree share each stored job result | Proven | Five TypeScript jobs and the pure Dart control hit across worktrees. The generated Flutter app also hit in a linked worktree using the same external packages. |
 | A job kind excluded from storage stays uncached | Proven | The switch-off scan ran on a warm store. Four invalid analyzer reports each ran twice without a hit. |
 | A shared package test hit supplies its coverage file to changed-line cover | Proven | For both covered and uncovered edits the restored LCOV bytes and the coverage verdict matched the forced run. |
@@ -32,9 +32,15 @@ Each size had 20 warm runs with an aged digest index. The walk still visits the 
 
 | Workers | Installed files | Median ms | Worst ms | Above 100 ms | Median walk ms |
 |---:|---:|---:|---:|---:|---:|
-| 4 | 5,000 | 19.150 | 21.469 | 0 | 8.126 |
-| 4 | 50,000 | 88.799 | 133.223 | 3 | 72.748 |
-| 4 | 200,000 | 325.397 | 508.420 | 20 | 293.909 |
+| 2 | 5,000 | 20.672 | 26.001 | 0 | 9.422 |
+| 2 | 50,000 | 101.834 | 143.351 | 15 | 87.221 |
+| 2 | 200,000 | 355.920 | 480.309 | 20 | 325.490 |
+| 4 | 5,000 | 18.535 | 27.847 | 0 | 7.962 |
+| 4 | 50,000 | 87.785 | 123.168 | 7 | 73.314 |
+| 4 | 200,000 | 259.005 | 330.900 | 20 | 227.262 |
+| 8 | 5,000 | 18.713 | 26.358 | 0 | 7.414 |
+| 8 | 50,000 | 89.456 | 119.458 | 4 | 72.688 |
+| 8 | 200,000 | 248.237 | 312.596 | 20 | 215.882 |
 
 ## Offline Flutter trial
 

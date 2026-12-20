@@ -186,7 +186,6 @@ impl Disk {
     ) -> Result<Self, Unnamed> {
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
-        let old = path.as_deref().and_then(Index::load);
         let written = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
@@ -197,11 +196,18 @@ impl Disk {
             prefix: text_of(prefix)?.to_owned(),
             ..Index::default()
         };
-        walk(root, prefix, "", &mut current.entries)?;
-        for entry in &current.entries {
-            validate(Path::new(&entry.path))?;
-        }
-        current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let old = std::thread::scope(|scope| {
+            let index = path.as_deref().map(|p| scope.spawn(move || Index::load(p)));
+            walk(root, prefix, "", &mut current.entries)?;
+            for entry in &current.entries {
+                validate(Path::new(&entry.path))?;
+            }
+            current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+            match index {
+                Some(task) => task.join().map_err(|_| unnamed("index read failed")),
+                None => Ok(None),
+            }
+        })?;
         let empty = Index::default();
         let prior = old.as_ref().unwrap_or(&empty);
         let reread = hash_files(root, prior, &mut current.entries)?;
@@ -239,7 +245,8 @@ impl Disk {
 }
 
 fn hash_files(root: &Path, old: &Index, entries: &mut [Entry]) -> Result<bool, Unnamed> {
-    let size = entries.len().div_ceil(4).max(256);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let size = entries.len().div_ceil(cores.min(8)).max(256);
     std::thread::scope(|scope| {
         let mut workers = Vec::new();
         for (part, chunk) in entries.chunks_mut(size).enumerate() {
