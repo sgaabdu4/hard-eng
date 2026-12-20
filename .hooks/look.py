@@ -864,8 +864,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         )
         record = combined(images, digests, base, covered, fresh, root)
         stamped(record, keys, design_digest)
-        record["head"] = head
-        record["tree"] = tree
+        record.update(head=head, tree=tree)
         with_plan(record, rel_plan, plan_digest, decisions)
         with_owner_lines(record, root, head, digests, rules, (old, same))
         with_passes(root, record, head, {d for d in digests if d not in covered}, base)
