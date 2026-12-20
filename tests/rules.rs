@@ -76,7 +76,9 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             for read in ["h(d as number);", "h(d satisfies number);", "h(d!);"] {
                 web(read, &[3])?;
             }
-            web("export = d;", &[])?;
+            web("export = d;", &[3])?;
+            web("export as namespace d;", &[3])?;
+            web("export = (d = 1);", &[])?;
         }
         if ext == "ts" {
             web("h(<number>d);", &[3])?;
