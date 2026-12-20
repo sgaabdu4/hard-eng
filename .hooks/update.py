@@ -31,6 +31,7 @@ from release_history import (
     reached_main,
     recorded_revisions,
 )
+from source_trees import release_scaffold
 from submodules import update_submodules
 from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
@@ -875,14 +876,7 @@ def release_installed(
     from agent_hooks import preserved_instructions
     from ci_setup import setup_installed
 
-    source, old = shared_sources(revision, previous)
-    allowed = scaffold_files(source) | scaffold_files(old) | INSTALLED_FILES
-    allowed |= {
-        ".claude/skills/" + path.name
-        for tree in (source, old)
-        for path in (tree / ".agents/skills").iterdir()
-        if path.is_dir()
-    }
+    allowed, source, old = release_scaffold(revision, previous)
     env = hook_chain.own_hooks_env(root)
     key = ("tree_plan", str(root), str(source))
     made = keep("listings", key, lambda: update_plan(root, source, source, env))

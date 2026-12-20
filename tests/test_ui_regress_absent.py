@@ -1,7 +1,10 @@
 """A state whose click control the base lacks passes the push check only on a recorded failed replay of the same steps at the base, and every finding in it is new."""
 
 import json
+import re
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import browser_states
 import pytest
@@ -106,6 +109,70 @@ def test_a_state_absent_at_the_base_passes_the_push_check(
     assert REFUSED in problem(root)
     absent(root, base_of(root))
     assert problem(root) == ""
+
+
+def test_an_absent_click_and_its_anchor_can_count_at_the_update_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, _, first, head = branch(tmp_path, monkeypatch, old_base=False)
+    captures(root, "after", every(WHOLE))
+    look_at(root, head)
+    replayed(root, "after")
+    absent(root, first)
+    assert "the route group has no capture of its start route" in problem(root)
+    anchor(root, first)
+    assert problem(root) == ""
+
+
+def test_a_click_absent_only_after_a_markdown_change_is_not_absent_at_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, base, first, head = branch(
+        tmp_path, monkeypatch, {"content/terms.md": "terms\n"}, old_base=False
+    )
+    captures(root, "after", every(WHOLE))
+    look_at(root, head)
+    replayed(root, "after")
+    anchor(root, base)
+    absent(root, first)
+    assert REFUSED in problem(root)
+
+
+def test_a_plan_commit_can_supply_the_anchor_for_a_click_absent_at_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, base, first, head = branch(
+        tmp_path, monkeypatch, {"features/x/PLAN.md": "# Plan\n"}, old_base=False
+    )
+    captures(root, "after", every(WHOLE))
+    look_at(root, head)
+    replayed(root, "after")
+    absent(root, base)
+    anchor(root, first)
+    assert problem(root) == ""
+
+
+def test_passing_absent_click_stays_within_the_git_process_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    base = base_of(root)
+    replayed(root, "after")
+    anchor(root, base)
+    absent(root, base)
+    with patch.object(subprocess, "Popen", wraps=subprocess.Popen) as started:
+        assert problem(root) == ""
+    git_calls = [
+        args[0] for args, _ in started.call_args_list if args and args[0][0] == "git"
+    ]
+    assert len(git_calls) <= 17, git_calls
 
 
 LATER_CLICKS = {
@@ -269,7 +336,9 @@ def test_every_finding_in_a_state_absent_at_the_base_is_new(
     absent(root, base)
     head = json.loads((root / f".hard-eng/browser/after-{WIDTHS[0]}.json").read_text())
     head["findings"] = [{"rule": "text-size", "check": "Save"}]
-    assert ui_regress.old_finder(root, root, lambda: base)(head) == (
+    assert ui_regress.old_finder(
+        root, root, lambda: base, git(root, "rev-parse", "HEAD")
+    )(head) == (
         f"the state after does not exist at the base {base[:12]}: its click step 1 "
         "finds no element there, so each of its findings is new; "
         "fix the screen and capture it again"
@@ -312,7 +381,9 @@ def test_a_matched_base_reads_no_absent_record(
     assert problem(matched) == ""
     head = json.loads(images(matched, "after")[0].with_suffix(".json").read_text())
     head["findings"] = [{"rule": "text-size", "check": "Save"}]
-    finder = ui_regress.old_finder(matched, matched, lambda: base_of(matched))
+    finder = ui_regress.old_finder(
+        matched, matched, lambda: base_of(matched), git(matched, "rev-parse", "HEAD")
+    )
     assert finder(head) == "fix the screen and capture it again"
     assert reads == []
     refused = screen(tmp_path / "refused", every(WHOLE), None)
@@ -399,7 +470,9 @@ def test_old_finder_gives_the_update_message_for_an_older_base(
         step_targets=[DIGEST],
         findings=[{"rule": "text-size", "check": "Save"}],
     )
-    found = ui_regress.old_finder(root, root, lambda: base)(head)
+    found = ui_regress.old_finder(
+        root, root, lambda: base, git(root, "rev-parse", "HEAD")
+    )(head)
     assert found is not None
     assert "keeps no digest of its step targets, as an older Hard Eng took it" in found
 
@@ -427,3 +500,111 @@ def test_an_old_base_record_without_a_digest_gets_the_update_message(
         data.update(step_targets=[DIGEST])
         record.write_text(json.dumps(data))
     assert problem(root) == ""
+
+
+def test_a_nearer_update_decides_which_click_was_absent(tmp_path: Path) -> None:
+    from test_base_capture_counts import read, take, update_branch
+
+    root, base, first, head = update_branch(tmp_path)
+    steps = LATER_CLICKS["menu"]
+    take(root, "after")
+    replayed(root, "after", steps=steps)
+    absent(root, base, steps=steps)
+    for image in images(root, "after-base"):
+        image.with_suffix(".json").rename(image.with_name("a-" + image.stem + ".json"))
+    absent(root, first, steps=steps, step=1)
+    assert ui_regress._absent_step(root, base, head, read(root, "after"), root) == 1
+
+
+def follow_update_steps(
+    root: Path,
+    site: str,
+    first: str,
+    text: str,
+    steps: list[list[str]],
+    *,
+    missing: bool,
+) -> None:
+    from test_ui_regress_app_commit import BROWSER, run_printed
+
+    assert "at the base" not in text and base_of(root)[:12] not in text
+    commands = [
+        item
+        for item in re.findall(r"`([^`]+)`", text)
+        if item.startswith(("git switch", BROWSER))
+    ]
+    switch = f"git switch --detach {first[:12]}"
+    assert commands[-3] == switch and commands[-1] == "git switch -"
+    assert len(commands) == (3 if missing else 4)
+    names = ["after-base"] if missing else ["after-start", "after-start-base"]
+    if not missing:
+        assert "the same steps" not in text
+        if steps:
+            assert "only the steps before click 2" in text
+    states = root.parent / "states.json"
+    for command in commands:
+        if command.startswith(BROWSER):
+            name = names.pop(0)
+            if steps:
+                assert f"entry named {name}" in text
+                states.write_text(
+                    json.dumps(
+                        [{"name": name, "url": f"{site}/account/", "steps": steps}]
+                    )
+                )
+                command = command.replace("<file>", str(states))
+            else:
+                assert f"--name {name}" in command
+        run_printed(root, command, site, absent=missing and command.startswith(BROWSER))
+
+
+@pytest.mark.parametrize("case", ["missing", "start", "lead"])
+def test_the_update_click_instructions_reach_a_passing_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str, case: str
+) -> None:
+    from test_browser import page
+    from test_ui_regress_app_commit import browser_branch, look_at
+    from ui_capture import PRESS_STYLE
+
+    root, _, first, head = browser_branch(tmp_path, monkeypatch)
+    page(
+        tmp_path,
+        "account/index.html",
+        f"<style>{PRESS_STYLE}</style><main><h1>Account</h1><button id=menu style='width:80px;height:48px;font-size:16px'>Menu</button></main>",
+    )
+    steps = LATER_CLICKS["menu"] if case == "lead" else STEPS
+    url = f"{site}/account/"
+    captures(root, "after", every(WHOLE))
+    replayed(root, "after", url, steps)
+    look_at(root, head)
+    if case == "missing":
+        follow_update_steps(root, site, first, problem(root), steps, missing=True)
+    else:
+        absent(root, first, steps=steps, url=url, step=int(case == "lead"))
+    refusal = problem(root)
+    assert "the route group has no capture" in refusal
+    lead = steps[:1] if case == "lead" else []
+    follow_update_steps(root, site, first, refusal, lead, missing=False)
+    assert git(root, "rev-parse", "HEAD") == head
+    assert problem(root) == ""
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_missing_update_state_never_sends_the_click_to_the_original_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidden: bool
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, base, first, head = branch(tmp_path, monkeypatch, old_base=False)
+    captures(root, "after", every(WHOLE))
+    if hidden:
+        for image in images(root, "after"):
+            path = image.with_suffix(".json")
+            data = json.loads(path.read_text())
+            data["replay"] = {"steps_hash": DIGEST, "opening": "fresh"}
+            path.write_text(json.dumps(data))
+    look_at(root, head)
+    refusal = problem(root)
+    assert first[:12] in refusal and base[:12] not in refusal
+    assert "at the base" not in refusal
+    assert (HIDDEN in refusal) is hidden

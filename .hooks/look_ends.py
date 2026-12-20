@@ -215,60 +215,91 @@ def earlier_ends(
     )
 
 
-def clean_commits(
-    root: Path, point: str, captures: list[dict[str, object]]
-) -> set[str]:
-    """The commits at the branch point or before it that a clean capture was taken from."""
-    commits = {
-        commit
-        for record in captures
-        if record.get("dirty") is False
-        and isinstance(commit := record.get("commit"), str)
-        and commit
-    }
-    if not commits:
-        return set()
-    from look_branch import held_by
+def clean_captures(
+    root: Path, point: str, captures: list[dict[str, object]], head: str
+) -> list[dict[str, object]]:
+    if not point or not captures:
+        return []
+    from capture_fresh import newest_captures
 
-    return held_by(root, commits, point)
+    return newest_captures(
+        root,
+        point,
+        head,
+        (r for r in captures if r.get("dirty") is False),
+        require_ancestor=True,
+    )
 
 
 def base_records(
     digest: str,
     captures: list[dict[str, object]],
-    base: set[str],
+    found: Mapping[str, object],
+    branch: tuple[Path, str, str],
 ) -> list[dict[str, object]]:
-    """The clean captures of these bytes at or before the branch point."""
-    return [
-        record
-        for record in captures
-        if record.get("sha256") == digest
-        and record.get("dirty") is False
-        and record.get("commit") in base
-    ]
+    from capture_fresh import ancestor, update_chain
+    from ui_position import same_location, state_key
+    from ui_regress import _same_screen, compare_findings
+    from update import COMMIT_ID
+
+    root, point, head = branch
+
+    def matches(record: Mapping[str, object]) -> bool:
+        if (
+            (not found.get("image") or record.get("image") != found.get("image"))
+            and same_location(record, found)
+            and state_key(record) == state_key(found)
+            and (record.get("sha256") == digest or _same_screen(record, found))
+        ):
+            return True
+        if record.get("sha256") != digest or record.get("dirty") is not False:
+            return False
+        commit = record.get("commit")
+        return isinstance(commit, str) and (
+            commit == point
+            or (
+                commit != head
+                and COMMIT_ID.fullmatch(commit) is not None
+                and commit not in update_chain(root, point, head)
+                and ancestor(root, commit, point)
+            )
+        )
+
+    eligible = clean_captures(root, point, [r for r in captures if matches(r)], head)
+    same = [r for r in eligible if r.get("sha256") == digest]
+    return (
+        same
+        if any(not compare_findings(found, r, same_bytes=True)[0] for r in same)
+        else []
+    )
 
 
 def untouched(
     digest: str,
-    captures: list[dict[str, object]],
-    base: set[str],
-    found: Mapping[str, object] | None = None,
+    base: list[dict[str, object]],
+    found: Mapping[str, object],
+    branch: tuple[Path, str, str],
 ) -> bool:
-    """True when a clean base capture has the same bytes and records any findings of `found`."""
-    from ui_regress import compare_findings
-
-    return any(
-        not (found and compare_findings(found, record, same_bytes=True)[0])
-        for record in base_records(digest, captures, base)
-    )
+    """Whether an eligible base picture has the same bytes and evidence as this picture."""
+    return bool(base_records(digest, base, found, branch))
 
 
 def measurements_of(
+    digest: str,
+    captures: list[dict[str, object]],
     own: dict[str, object],
-    held: list[dict[str, object]],
+    branch: tuple[Path, str, str],
 ) -> tuple[dict[str, object], ...] | None:
     """The measured values when the current and all nearest base captures have them."""
-    values = tuple(record.get("measured") for record in (own, *held))
+    from ui_regress import _same_screen
+
+    root, start, _ = branch
+    same = [record for record in captures if _same_screen(record, own)]
+    held = base_records(digest, same, own, branch)
+    if not held:
+        return None
+    nearest = nearest_captures(root, start, held)
+    values = tuple(record.get("measured") for record in (own, *nearest))
     if not all(isinstance(value, dict) for value in values):
         return None
     return cast(tuple[dict[str, object], ...], values)
@@ -294,27 +325,25 @@ def ends_of(
     done: set[Picture],
     previous: dict[tuple[str, str], str],
 ) -> Ends:
-    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when a clean capture at `start` (see `look_passes.base_point`) or before it has its bytes."""
+    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when an eligible base capture has its bytes and findings."""
     from project_files import keep
-    from ui_regress import _same_screen
 
     if not start:
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
-    base = clean_commits(root, start, known.captures) if start else set()
     untouched_frames: set[str] = set()
     pairs: dict[str, tuple[dict[str, object], ...]] = {}
+    branch = (root, start, head)
     for name, file, digest in pictures:
-        if not base or not (
-            candidates := base_records(digest, known.by_digest.get(digest, []), base)
-        ):
+        own = known.current(root, head, file, digest) if start else None
+        if not own or not untouched(digest, known.captures, own, branch):
             continue
         untouched_frames.add(name)
-        own = known.current(root, head, file, digest, unique=True)
-        if not own or not own.get("measured"):
+        if not own.get("measured") or not known.current(
+            root, head, file, digest, unique=True
+        ):
             continue
-        same = [record for record in candidates if _same_screen(record, own)]
-        if same and (pair := measurements_of(own, nearest_captures(root, start, same))):
+        if pair := measurements_of(digest, known.captures, own, branch):
             pairs[name] = pair
     return Ends(
         closing=frozenset(

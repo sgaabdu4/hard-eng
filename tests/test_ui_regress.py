@@ -467,7 +467,14 @@ def test_positional_manual_recovery_uses_a_direct_measurement() -> None:
     assert "browser measure --session <name> --name orders-base" in steps
 
 
-def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None:
+def ordinary_history(tmp_path: Path) -> tuple[Path, str, str]:
+    root = web_change_repo(tmp_path)
+    return root, git(root, "rev-parse", "origin/main"), git(root, "rev-parse", "HEAD")
+
+
+def test_an_unchanged_pair_with_different_openings_gets_recovery_steps(
+    tmp_path: Path,
+) -> None:
     from ui_unchanged import _unchanged_findings_problem
 
     card = {"rule": "nested-card", "at": "Orders", "element_path": "main > div"}
@@ -478,21 +485,28 @@ def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None
         "findings": [card],
     }
     replay = {"url": "http://localhost/orders", "steps": [], "opening": "plain-batch"}
-    before = {**shared, "replay": replay}
+    before = {**shared, "replay": replay, "image": "before-390.png"}
     after = {**shared, "manual_start": "/orders"}
-    problem = _unchanged_findings_problem(before, after, 390)
+    problem = _unchanged_findings_problem(
+        before, after, 390, ordinary_history(tmp_path)
+    )
     assert (
         problem and "recapture both revisions using the same opening method" in problem
     )
 
 
-def test_an_unchanged_pair_without_covers_can_mix_cover_versions() -> None:
+def test_an_unchanged_pair_without_covers_can_mix_cover_versions(
+    tmp_path: Path,
+) -> None:
     from ui_unchanged import _unchanged_findings_problem
 
     finding = {"rule": "nested-card", "at": "Orders"}
     before = {"findings": [finding], "measured": {"view": WHOLE}}
     after = {**before, "measured": {"view": {**WHOLE, "coverRule": 1}}}
-    assert _unchanged_findings_problem(before, after, 390) is None
+    assert (
+        _unchanged_findings_problem(before, after, 390, ordinary_history(tmp_path))
+        is None
+    )
 
 
 def test_delivered_keeps_the_old_findings_that_ready_excused(
@@ -558,7 +572,7 @@ def test_the_kept_captures_pick_the_same_base_capture_as_ready(
     for path in folder.glob("b-older-*"):
         os.utime(path, ns=(1, 1))
     record = json.loads((folder / "after-390.json").read_text())
-    judge = old_finder(root, root, lambda: base)
+    judge = old_finder(root, root, lambda: base, head)
     assert judge(record) is None
     pull = SimpleNamespace(body="", head_sha=head)
     keep_captures(root, pull, {look.sha256(after)}, [], "")
@@ -591,7 +605,12 @@ def test_a_dirty_after_capture_keeps_a_clean_base_capture_of_its_own_commit(
         for path in (root / ".hard-eng/browser").glob("*.json")
         if (record := json.loads(path.read_text()))["image"] == "after-390.png"
     )
-    assert old_finder(root, root, lambda: base)({**after, "dirty": True}) is None
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
+            {**after, "dirty": True}
+        )
+        is None
+    )
 
 
 def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
@@ -605,7 +624,9 @@ def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
     captures(root, "after-base", every(WHOLE), commit=base, findings=findings)
     captures(root, "after", every({**WHOLE, "coverRule": 1}), findings=findings)
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
-    message = old_finder(root, root, lambda: base)(record)
+    message = old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
+        record
+    )
     assert message and "Update Hard Eng on the target branch" in message
 
 
@@ -655,7 +676,10 @@ def test_a_positional_finding_uses_its_own_base_capture(
             "opening": "plain-batch",
         }
         record_path.write_text(json.dumps(record))
-    assert old_finder(root, root, lambda: base)(record) is None
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(record)
+        is None
+    )
 
 
 def test_the_base_capture_of_the_required_state_takes_priority(tmp_path: Path) -> None:
@@ -708,7 +732,10 @@ def test_the_base_capture_of_the_required_state_takes_priority(tmp_path: Path) -
         path = root / f".hard-eng/browser/{name}-390.json"
         record = {**json.loads(path.read_text()), **proof}
         path.write_text(json.dumps(record))
-    assert old_finder(root, root, lambda: base)(record) is None
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(record)
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -790,9 +817,13 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
             before["replay"] = replay
         if proof == "unchanged-after":
             record["replay"] = replay
-        message = _unchanged_findings_problem(before, record, 390)
+        message = _unchanged_findings_problem(
+            before, record, 390, (root, base, git(root, "rev-parse", "HEAD"))
+        )
     else:
-        message = old_finder(root, root, lambda: base)(record)
+        message = old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
+            record
+        )
     if proof == "manual-fill":
         assert (
             message
@@ -848,7 +879,7 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
         "findings": [{**finding, "at": "Another report"}],
     }
     if proof == "look":
-        assert not untouched("same image", [base], {"base"}, head)
+        assert not untouched("same image", [base], head, (tmp_path, "base", "head"))
     else:
         from ui_unchanged import _unchanged_width_problem
 
@@ -914,3 +945,47 @@ def test_a_look_refusal_ends_once_the_base_capture_records_the_findings(
     assert record["outcome"] == "clean"
     assert all(item["read"] is True for item in entries(record).values())
     assert "the base capture of the same screen records them" in capsys.readouterr().out
+
+
+def test_delivered_uses_the_browser_pins_of_the_saved_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import test_ui_quality
+    import tool_setup
+    from ship_evidence import kept_captures
+    from test_base_capture_counts import (
+        SCREEN,
+        SETUP,
+        UPDATE,
+        newest_update,
+        save,
+        update,
+    )
+    from test_shipping import Fixture, _fixture
+
+    setup = Path(tool_setup.__file__).read_text()
+    other = setup.replace(tool_setup.TOOL_VERSIONS["biome"], "0.0.1")
+
+    def with_update(folder: Path, *, ui_paths: list[str]) -> Fixture:
+        fixture = _fixture(folder, ui_paths=ui_paths)
+        update(fixture.root, {**UPDATE, SETUP: setup})
+        save(fixture.root, {**SCREEN, SETUP: other})
+        return fixture
+
+    monkeypatch.setattr(test_ui_quality, "_fixture", with_update)
+    fixture, fake, _ = full_ship(tmp_path, monkeypatch, findings=LONG_LINE)
+    root = fixture.root
+    base = git(root, "rev-parse", "origin/main")
+    first = git(root, "rev-parse", "HEAD~2")
+    captures(root, "after-base", every(WHOLE), commit=first, findings=LONG_LINE)
+    pull = fake.pulls[0]
+    cast(dict[str, object], pull["base"])["sha"] = base
+    ready(root, fixture)
+    assert kept_captures(root, fixture.head)
+    newer = other.replace(tool_setup.SHELL_VERSION, "999.0.0")
+    merge = save(root, {SETUP: newer})
+    git(root, "update-ref", "refs/remotes/origin/main", merge)
+    mark_merged(monkeypatch, fake, merge, merge, str(pull["body"]))
+    monkeypatch.setattr(tool_setup, "SHELL_VERSION", "999.0.0")
+    assert delivered(root).merged_sha == merge
+    assert newest_update(root, base, fixture.head) == (first, "")

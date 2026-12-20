@@ -790,3 +790,210 @@ def test_a_decision_dispute_of_a_carried_finding_reads_the_plans_of_its_commit_o
     monkeypatch.setattr(look_dispute, "_branch_decisions", counted)
     assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
     assert scanned == [head_of(project)]
+
+
+def untouched_head(root: Path, base: str, head: str) -> bool:
+    from look_ends import ends_of
+    from look_pictures import Pictures
+    from test_base_capture_counts import read
+
+    after = read(root, "after")
+    shown = [("frame", str(after["image"]), str(after["sha256"]))]
+    ends = ends_of(root, head, shown, [], Pictures.read(root), base, set(), {})
+    return "frame" in ends.untouched
+
+
+def test_a_head_picture_with_the_bytes_of_a_capture_at_the_update_commit_is_untouched(
+    tmp_path: Path,
+) -> None:
+    from test_base_capture_counts import at, take, update_branch
+
+    root, base, first, head = update_branch(tmp_path)
+    at(root, first)
+    take(root, "after-base", shared="same")
+    at(root, head)
+    take(root, "after", shared="same")
+    assert untouched_head(root, base, head)
+
+
+@pytest.mark.parametrize("kind", ["judgement", "measured"])
+def test_reopening_the_dialog_at_the_update_proves_only_the_picture_is_untouched(
+    tmp_path: Path, project: Path, kind: str
+) -> None:
+    from test_base_capture_counts import SCREEN, save, update
+    from test_look_old_measured import LEFT, NOT_CENTRED, read_item
+
+    branch_off(project)
+    update(project)
+    images = make_images(project, 1)
+    reopened = images[0].with_name("reopened.png")
+    reopened.write_bytes(images[0].read_bytes())
+    for image, clicks in [(reopened, 3), (images[0], 1)]:
+        if image == images[0]:
+            save(project, SCREEN)
+        ui_measure.write_record(
+            project,
+            image,
+            390,
+            [],
+            "/dialog",
+            measured=LEFT,
+            steps=["click"] * clicks,
+            image_height=900,
+            viewport_height=900,
+        )
+    item = f"{CRAMPED} [judgement]" if kind == "judgement" else NOT_CENTRED
+    record = read_item(tmp_path, project, images, item)
+    if kind == "judgement":
+        assert record["outcome"] == "clean"
+        assert [entry["reason"] for entry in not_counted(record)] == [
+            "picture not touched by this change"
+        ]
+    else:
+        assert record["outcome"] == "findings"
+        assert not_counted(record) == []
+
+
+@pytest.mark.parametrize("matching", ["base", "update"])
+def test_the_matching_dialog_steps_decide_which_capture_holds_the_old_item(
+    tmp_path: Path, project: Path, matching: str
+) -> None:
+    from test_base_capture_counts import SCREEN, save, update
+    from test_look_old_measured import LEFT, NOT_CENTRED, OLD, read_item
+
+    branch_off(project)
+    images = make_images(project, 1)
+    for name in ("base", "update", "head"):
+        if name == "update":
+            update(project)
+        elif name == "head":
+            save(project, SCREEN)
+        image = images[0] if name == "head" else images[0].with_name(f"{name}.png")
+        image.write_bytes(images[0].read_bytes())
+        steps = ["click"] if name in (matching, "head") else ["click"] * 3
+        ui_measure.write_record(
+            project,
+            image,
+            390,
+            [],
+            "/dialog",
+            measured=LEFT,
+            steps=steps,
+            image_height=900,
+            viewport_height=900,
+        )
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "clean"
+    assert [item["reason"] for item in not_counted(record)] == [OLD]
+
+
+@pytest.mark.parametrize("edit", ["content/terms.md", ".hooks/browser.py"])
+def test_a_picture_is_never_its_own_base(tmp_path: Path, edit: str) -> None:
+    from test_base_capture_counts import SCREEN, save, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    head = save(root, {edit: "changed\n"})
+    take(root, "after", shared="same")
+    assert not untouched_head(root, base, head)
+    if edit == "content/terms.md":
+        take(root, "after-base", shared="same")
+        tip = save(root, SCREEN)
+        take(root, "after", shared="same")
+        assert not untouched_head(root, base, tip)
+
+
+def test_a_current_engine_record_does_not_qualify_other_records_at_its_commit(
+    tmp_path: Path,
+) -> None:
+    from look_skipped import old_findings
+    from test_base_capture_counts import (
+        SETUP,
+        at,
+        browser_setup,
+        read,
+        save,
+        take,
+        update_branch,
+    )
+    from test_ui_regress_app_commit import SCALE
+
+    root, base, first, _ = update_branch(tmp_path)
+    head = save(root, {SETUP: browser_setup()})
+    at(root, first)
+    take(root, "qualified", route="/other")
+    take(root, "no-pins", {390: [SCALE]}, old_tool=True, shared="same")
+    at(root, head)
+    take(root, "after", {390: [SCALE]}, shared="same")
+    digest = str(read(root, "after")["sha256"])
+    old, same, _ = old_findings(root, head, base, [Path("after-390.png")], [digest])
+    assert digest not in old and digest not in same
+    at(root, first)
+    take(root, "no-pins", {390: [SCALE]}, shared="same")
+    at(root, head)
+    old, same, _ = old_findings(root, head, base, [Path("after-390.png")], [digest])
+    assert digest in old and digest in same
+
+
+def test_look_keeps_both_clean_ancestor_pictures(tmp_path: Path) -> None:
+    from test_base_capture_counts import SCREEN, save, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    take(root, "earlier", shared="same")
+    base = save(root, {"features/x/PLAN.md": "# Plan\n"})
+    take(root, "after-base")
+    head = save(root, SCREEN)
+    take(root, "after", shared="same")
+    assert untouched_head(root, base, head)
+
+
+def test_ordinary_unchanged_pictures_keep_the_bytes_and_findings_rule(
+    tmp_path: Path,
+) -> None:
+    from test_base_capture_counts import SCREEN, head_of, save, take, ui_repo
+    from test_ui_regress_app_commit import OLD
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "earlier", OLD, route="/other", shared="same")
+    head = save(root, SCREEN)
+    take(root, "after", OLD, shared="same")
+    assert untouched_head(root, base, head)
+    take(root, "after", OLD, shared="different")
+    assert not untouched_head(root, base, head)
+
+
+def test_a_renamed_copy_of_the_only_update_capture_keeps_judgement_failures(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_base_capture_counts import update
+
+    branch_off(project)
+    update(project)
+    copy = make_images(project, 1)[0]
+    original = copy.with_name("source-390.png")
+    original.write_bytes(copy.read_bytes())
+    ui_measure.write_record(project, original, 390, [], "/leads")
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    record = run_look(project, "claude", [copy])
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+def test_a_dirty_picture_cannot_get_an_untouched_decision_without_a_branch(
+    tmp_path: Path,
+) -> None:
+    from inspect import signature
+
+    from look_ends import untouched
+    from test_base_capture_counts import head_of, read, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "before", shared="same")
+    take(root, "after", shared="same")
+    before = {**read(root, "before"), "dirty": True}
+    after = read(root, "after")
+    digest = str(after["sha256"])
+    pytest.raises(TypeError, signature(untouched).bind, digest, [before], after)
+    assert not untouched(digest, [before], after, (root, base, base))

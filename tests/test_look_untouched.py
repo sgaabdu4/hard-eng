@@ -1,6 +1,8 @@
 """A change that draws the same pixels as its base is not failed on the findings that its base already had, and the records of a tree that a history rewrite kept carry to the new commit."""
 
+from itertools import product
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import ui_unchanged
@@ -173,3 +175,132 @@ def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
     head = git(root, "rev-parse", "HEAD")
     assert head != topic
     assert ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base) is None
+
+
+def test_delete_at_the_update_does_not_displace_edit_at_the_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_measure
+    from test_base_capture_counts import SCREEN, save, update
+    from test_look import look_project, make_images
+    from test_look_ends import branch_off, not_counted
+    from test_look_old_measured import LEFT, NOT_CENTRED, OLD, read_item
+
+    root = look_project(tmp_path, monkeypatch)
+    branch_off(root)
+    images = make_images(root, 1)
+    edit = images[0].with_name("edit.png")
+    delete = images[0].with_name("delete.png")
+    edit.write_bytes(images[0].read_bytes())
+    delete.write_bytes(edit.read_bytes() + b"delete")
+
+    def measure(image: Path, target: str) -> None:
+        ui_measure.write_record(
+            root,
+            image,
+            390,
+            [],
+            "/orders",
+            measured=LEFT,
+            steps=["click"],
+            step_targets=[target],
+            image_height=900,
+            viewport_height=900,
+        )
+
+    measure(edit, "e" * 64)
+    update(root)
+    measure(delete, "d" * 64)
+    save(root, SCREEN)
+    measure(images[0], "e" * 64)
+    judgement = "image-1.png: the Edit dialog is cramped [judgement]"
+    record = read_item(tmp_path, root, images, f"{judgement}; {NOT_CENTRED}")
+    assert record["outcome"] == "clean"
+    assert [item["reason"] for item in not_counted(record)] == [
+        "picture not touched by this change",
+        OLD,
+    ]
+
+
+class DialogCapture(NamedTuple):
+    place: str
+    same_route: bool
+    same_steps: bool
+    same_target: bool
+    same_bytes: bool
+    clean: bool
+
+    def record(self, name: str, commit: str) -> dict[str, object]:
+        return {
+            "image": name,
+            "commit": commit,
+            "dirty": not self.clean,
+            "route": "/orders" if self.same_route else "/other",
+            "width": 390,
+            "viewport_height": 900,
+            "steps": ["click" if self.same_steps else "find click"],
+            "step_targets": [("e" if self.same_target else "d") * 64],
+            "sha256": ("a" if self.same_bytes else "b") * 64,
+            "measured": {"source": name},
+            "findings": [],
+        }
+
+
+def expected_pictures(pair: dict[str, DialogCapture], *, measured: bool) -> set[str]:
+    for place in ("later-update", "update", "base"):
+        eligible = set()
+        for name, capture in pair.items():
+            if not capture.clean or capture.place != place:
+                continue
+            screen = capture.same_route and capture.same_steps and capture.same_target
+            picture = capture.same_bytes and (place == "base" or capture.same_route)
+            if screen or (picture and not measured):
+                eligible.add(name)
+        if eligible:
+            return {name for name in eligible if pair[name].same_bytes}
+    return set()
+
+
+def test_picture_identity_before_ranking_base_captures(tmp_path: Path) -> None:
+    from look_ends import ends_of
+    from look_pictures import Pictures
+    from project_files import keeping
+    from test_base_capture_counts import DEBT, SCREEN, head_of, save, update
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    commits = {
+        "base": base,
+        "update": update(root),
+        "later-update": save(root, {DEBT: "{}\n"}),
+        "branch": save(root, SCREEN),
+    }
+    head = save(root, {"src/Orders.tsx": "export const Orders = () => null\n"})
+    own = DialogCapture("head", True, True, True, True, True).record("head.png", head)
+    pictures: list[tuple[str, str, str]] = [("frame", "head.png", "a" * 64)]
+    cases = [
+        DialogCapture(place, *flags)
+        for place in commits
+        for flags in product((False, True), repeat=5)
+    ]
+    differences = []
+    checked = 0
+    with keeping("records", "run", "references"):
+        for first, second, reverse in product(cases, cases, (False, True)):
+            pair = {"one.png": first, "two.png": second}
+            records = [c.record(name, commits[c.place]) for name, c in pair.items()]
+            if reverse:
+                records.reverse()
+            ends = ends_of(
+                root, head, pictures, [], Pictures([*records, own]), base, set(), {}
+            )
+            untouched = bool(expected_pictures(pair, measured=False))
+            sources = expected_pictures(pair, measured=True) if untouched else set()
+            found = {m["source"] for m in ends.measured.get("frame", ())[1:]}
+            actual = ("frame" in ends.untouched, found)
+            if actual != (untouched, sources):
+                differences.append((pair, reverse, (untouched, sources), actual))
+            checked += 1
+    print(f"{checked:,} capture pairs, {len(differences):,} differences")
+    assert checked == 32_768
+    assert not differences, (len(differences), differences[:2])

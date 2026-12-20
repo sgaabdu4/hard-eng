@@ -603,7 +603,7 @@ def check_live_files(browser: ModuleType, role: Path) -> None:
 def test_indexeddb_measure_restores_on_the_first_step(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
-    from ui_regress import _same_position_state
+    from ui_position import same_position_state
 
     signed_account(tmp_path, browser)
     url = f"{site}/app.html"
@@ -635,7 +635,7 @@ def test_indexeddb_measure_restores_on_the_first_step(
             records.append(record)
         finally:
             plain_step(tmp_path, name, "close")
-    assert _same_position_state(records[0], records[1])
+    assert same_position_state(records[0], records[1])
 
 
 def test_expired_indexeddb_signin_names_login(
@@ -960,7 +960,7 @@ def test_indexeddb_failures_keep_saved_values_private(
 def test_indexeddb_refresh_leaves_position_proof(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
-    from ui_regress import _same_position_state
+    from ui_position import same_position_state
 
     account_page(tmp_path)
     records: list[dict[str, object]] = []
@@ -979,7 +979,7 @@ def test_indexeddb_refresh_leaves_position_proof(
         recorded = json.loads(text)
         assert not recorded.get("start_scripts")
         records.append(recorded)
-    assert _same_position_state(records[0], records[1])
+    assert same_position_state(records[0], records[1])
     for artifact in role.parent.parent.rglob("*"):
         if artifact != role and artifact.is_file():
             assert TOKEN.encode() not in artifact.read_bytes(), artifact.name

@@ -105,7 +105,10 @@ def test_the_old_finder_accepts_equal_start_scripts(
     base = git(root, "rev-parse", "origin/main")
     hand_record(root, "after-base", ["a" * 64], commit=base)
     head = hand_record(root, "after", head_scripts)
-    assert (old_finder(root, root, lambda: base)(head) is None) is old
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(head)
+        is None
+    ) is old
 
 
 MEASURE_BASE = "set a fresh session to 1280 x 900, open /account, then run `python3 .hooks/hard-eng.py browser measure --session <name> --name after-base`"
@@ -176,7 +179,10 @@ def test_the_base_steps_name_the_start_scripts_of_the_head(
     }
     if scripts:
         record["start_scripts"] = ["a" * 64]
-    text = old_finder(root, root, lambda: base)(record) or ""
+    text = (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(record)
+        or ""
+    )
     assert "take its capture so they count as old" in text
     assert named in text
     assert (SAME_SCRIPTS in text) is scripts
@@ -241,7 +247,7 @@ HAND = {"manual_start": "/orders", "route": "/orders", "width": 1280}
 def test_the_recovery_names_the_noted_steps(
     record: dict[str, object], named: str, again: bool, replay: bool
 ) -> None:
-    from ui_regress import position_replay_recovery
+    from ui_position import position_replay_recovery
 
     text = position_replay_recovery({**record, "viewport_height": 1000}, POSITIONED)
     assert (f"The noted steps {named} block" in text) is bool(named)
@@ -257,11 +263,18 @@ def test_the_recovery_names_the_noted_steps(
     [("main > p", True), ("main > aside", False)],
     ids=["equal-finding-keys", "a-finding-on-another-element"],
 )
-def test_same_bytes_count_as_old_with_noted_steps(element: str, old: bool) -> None:
+def test_same_bytes_count_as_old_with_noted_steps(
+    tmp_path: Path, element: str, old: bool
+) -> None:
     from look_ends import untouched
 
     digest, commit = "f" * 64, "c" * 40
     noted = {**HAND, "viewport_height": 900, "navigation_steps": ["resize", "wait"]}
     capture = {**noted, "sha256": digest, "findings": POSITIONED, "dirty": False}
     head = {**noted, "findings": [{**POSITIONED[0], "element_path": element}]}
-    assert untouched(digest, [{**capture, "commit": commit}], {commit}, head) is old
+    assert (
+        untouched(
+            digest, [{**capture, "commit": commit}], head, (tmp_path, commit, commit)
+        )
+        is old
+    )
