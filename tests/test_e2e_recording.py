@@ -607,6 +607,12 @@ def test_a_flutter_suite_without_the_json_report_gets_a_finding() -> None:
     fixed = {**old, "scripts/local-stack.sh": f"#!/bin/sh\n{line}"}
     assert local_stack.recording_findings(list(fixed), fixed) == []
     assert DIRECT in hit
+    report = (
+        'flutter test integration_test --file-reporter="json:test-results/e2e.json"'
+    )
+    quoted = FLUTTER_RUN.replace("flutter test integration_test", report, 1)
+    quoted_texts = {**old, "scripts/local-stack.sh": f"#!/bin/sh\n{quoted}"}
+    assert local_stack.recording_findings(list(quoted_texts), quoted_texts) == []
     drive = {
         **base,
         "test_driver/app_test.dart": "void main() {}\n",

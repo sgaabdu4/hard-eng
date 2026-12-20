@@ -544,4 +544,6 @@ SHELL_FORMS = [
     (f"timeout --kill-after 5 600 {RUN} {FLAGS}", False),
     (f"xvfb-run --error-file /tmp/xvfb.log {RUN} {FLAGS}", False),
     (f"exec bun run test:e2e:ui {FLAGS}", True),
+    ('bun run test:e2e --trace=retain-on-failure --output="test-results"', False),
+    ("bun run test:e2e --trace=retain-on-failure --output=test-results>e2e.log", False),
 ]
