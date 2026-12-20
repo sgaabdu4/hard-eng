@@ -16,7 +16,7 @@ import tool_pins
 import tool_setup
 from conftest import init
 from dependency_bump import apply_repairs, bump, due_repairs, repair_commands
-from freshness import validate_freshness
+from freshness import repair_text, validate_freshness
 from gate_config import SOURCE_FILE, Gate, Group, JsonObject
 from test_setup import repository
 
@@ -117,6 +117,34 @@ def test_a_step_that_needs_a_person_fails_the_job() -> None:
         "in a separate PR first (baseline repair)."
     )
     assert repair_commands(deno_by_hand) is None
+
+
+@pytest.mark.parametrize(
+    ("platform", "commands"),
+    [
+        (
+            "darwin",
+            [
+                "flutter pub upgrade --major-versions --unlock-transitive a",
+                "flutter build ios --config-only",
+            ],
+        ),
+        ("linux", None),
+    ],
+)
+def test_the_bump_reads_the_flutter_step_with_the_ios_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    commands: list[str] | None,
+) -> None:
+    """On a Mac the bump runs the iOS refresh after the update; elsewhere the step needs a Mac, so a person repairs it."""
+    monkeypatch.setattr(sys, "platform", platform)
+    (tmp_path / "ios").mkdir()
+    gate: Gate = {"name": "freshness", "role": "freshness", "command": ["flutter"]}
+    step = repair_text("flutter", gate, tmp_path, tmp_path, ([("a", "1", "2")], False))
+    message = f"Outdated direct dependencies: a 1 → 2. {step}"
+    assert repair_commands(message) == commands
 
 
 def test_setup_deletes_the_old_scheduled_bump_workflow(
