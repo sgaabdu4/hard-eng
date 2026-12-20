@@ -165,6 +165,50 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             &[3],
         )?;
     }
+    for body in [
+        "switch (x) { case 1: void p() {} }",
+        "switch (x) { default: void p() {} }",
+        "for (; x > 0; x--) void p() {}",
+        "while (x > 0) void p() {}",
+        "do void p() {} while (x > 0);",
+        "if (x > 0) void p() {}",
+        "try { void p() {} } finally {}",
+        "final y = switch (x) { _ => () { void p() {} } };",
+        "final l = [for (var i = 0; i < x; i++) () { void p() {} }];",
+        "if (x case int _) void p() {}",
+        "switch (x) { case int _: void p() {} }",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("const p = 'a';\nvoid g(int x) {{ {body} RegExp(p); }}"),
+            &[2],
+        )?;
+    }
+    check(
+        "lib/a.dart",
+        "const p = 'a';\nvoid g(int x) { switch (x) { case 1: void p() {} RegExp(p);\ncase 2: RegExp(p); } }".into(),
+        &[3],
+    )?;
+    for member in [
+        "class C { String q = 'b'; String get p => q; void f() { RegExp(p); } }",
+        "extension E on int { void p() {} }",
+        "enum E { a; void p() {} }",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("const p = 'a';\n{member}\nvoid f() {{ RegExp(p); }}"),
+            &[3],
+        )?;
+    }
+    for collection in ["[if (c) p]", "[for (var i in [1]) p]", "[?p]", "{...p}"] {
+        check(
+            "lib/a.dart",
+            format!(
+                "const p = 'a';\nvoid g(bool c) {{ final l = {collection}; }}\nvoid f() {{ RegExp(p); }}"
+            ),
+            &[],
+        )?;
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
@@ -192,6 +236,13 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
         shared.contains("collection values") && shared.contains("Dart exceptions"),
         "{shared}"
     );
+    let dart = include_str!("../rules/LIMITS.md")
+        .lines()
+        .find(|line| line.starts_with("| Dart |"))
+        .ok_or("missing Dart read positions")?;
+    for form in ["`if`", "`for`", "null-aware element", "spread in a map"] {
+        assert!(dart.contains(form), "missing {form} in {dart}");
+    }
     Ok(())
 }
 
