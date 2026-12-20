@@ -2,12 +2,15 @@
 
 import json
 import sys
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
 import gitleaks_scan
 import pytest
 from conftest import commit, git, init
+from gate_config import Group
 
 
 def test_history_scan_covers_only_commits_a_known_base_lacks(
@@ -49,11 +52,12 @@ KEY = "AKIA" + "IOSFODNN7EXAMPLQ\n"
 def history_project(
     root: Path, files: dict[str, str], packages: list[dict[str, object]] | None = None
 ) -> Path:
-    """A repository on `main` whose gates hold the shared secret gates and `packages`, with `files` in one commit."""
-    from conftest import secrets_gates
+    """A repository on `main` with the product documents, whose gates hold the shared secret gates and `packages`, with `files` in one commit."""
+    from conftest import copy_product_docs, secrets_gates
 
     project = root / "project"
     init(project)
+    copy_product_docs(project)
     (project / ".gitignore").write_text("coverage/\n")
     (project / "hard-eng.gates.json").write_text(
         json.dumps({"packages": packages or [], "shared": secrets_gates()})
@@ -69,12 +73,18 @@ def history_project(
 
 
 def run_history(
-    project: Path, base: str | None, capsys: pytest.CaptureFixture[str]
+    project: Path, load: Callable[[], list[Group]], capsys: pytest.CaptureFixture[str]
 ) -> tuple[list[str], str, str]:
-    """Load the history gate as a push does, then run it: the files of its findings, what the load printed and what the run printed."""
-    [group] = gitleaks_scan.secret_history_groups(project, base)
+    """Load the gates with the loader of the named command, then run the shared history gate: the files of its findings, what the load printed and what the run printed."""
+    groups = load()
     loaded = capsys.readouterr().out
-    [gate] = [gate for gate in group["checks"] if gate["role"] == "secrets-history"]
+    [gate] = [
+        gate
+        for group in groups
+        if group["path"] == "."
+        for gate in group["checks"]
+        if gate["role"] == "secrets-history"
+    ]
     with (project.parent / "history.log").open("w+") as log:
         gitleaks_scan.run_gate_command(
             "secrets-history", gate["command"], project, 300, log, log
@@ -91,7 +101,8 @@ def run_history(
 def test_a_based_history_scan_names_its_range_as_it_runs_and_skips_an_old_secret_on_another_branch(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """#1455: a caller that knows its base, as adopt does, scans only the commits that base lacks; the load starts no Git process and prints nothing, and the scan names its range when it runs."""
+    """#1455: adopt loads its gates with the update base it judges and every group, so the scan reads only the commits that base lacks; the load starts no Git process and prints nothing, and the scan names its range when it runs."""
+    import gate_config
     from gitleaks_entries import ensure_gitleaks
 
     ensure_gitleaks(900)
@@ -107,18 +118,22 @@ def test_a_based_history_scan_names_its_range_as_it_runs_and_skips_an_old_secret
     git(project, "commit", "-q", "--allow-empty", "-m", "task")
     capsys.readouterr()
     since = f"{SINCE}{base[:7]}.\n"
-    assert run_history(project, base, capsys) == ([], "", since)
+    adopted = partial(gate_config.load_groups, project, base, all_groups=True)
+    assert run_history(project, adopted, capsys) == ([], "", since)
     (project / "new.txt").write_text(KEY)
     git(project, "add", ".")
     git(project, "commit", "-qm", "a secret in the adopted range")
-    assert run_history(project, base, capsys) == (["new.txt"], "", since)
+    assert run_history(project, adopted, capsys) == (["new.txt"], "", since)
 
 
 @pytest.mark.parametrize("branch", ["main", "task"])
 def test_a_first_push_to_an_empty_remote_scans_the_whole_history(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], branch: str
 ) -> None:
-    """#1455: a first push to an empty remote has no remote base, so the scan stays wide and finds a secret that a later commit removed; it names its range and the `--base` step."""
+    """#1455: a first push to an empty remote has no remote base and no remote tip, so it runs the ordinary check, whose loader keeps the scan wide; the scan finds a secret that a later commit removed and names its range and the `check --base` step."""
+    import ci_jobs
+    import gate_config
+    import plans
     import ship_actions
     from gitleaks_entries import ensure_gitleaks
 
@@ -136,7 +151,15 @@ def test_a_first_push_to_an_empty_remote_scans_the_whole_history(
     base = ship_actions.push_base(project, "main", target, "0" * 40, head)
     assert base is None
     capsys.readouterr()
-    assert run_history(project, base, capsys) == (["old.txt"], "", WIDE)
+    checked = partial(
+        gate_config.load_groups,
+        project,
+        plans.plan_base(project, base, None, False),
+        dependents=True,
+        workflow_checked=ci_jobs.merging_in_workflow(None),
+        all_groups=False,
+    )
+    assert run_history(project, checked, capsys) == (["old.txt"], "", WIDE)
 
 
 def test_a_package_history_scan_names_every_ref_beside_the_shared_scan_range(
