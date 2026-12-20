@@ -1,5 +1,5 @@
 mod impact;
-pub(crate) use impact::impact;
+pub(crate) use impact::{dart_uris, impact};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

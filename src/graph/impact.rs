@@ -167,23 +167,26 @@ impl<'a> Resolver<'a> {
     }
 
     fn imports(&self, file: &str, source: &str, kind: Language) -> Option<Paths> {
+        let mut found = Paths::new();
         let grammar = match kind {
             Language::Python => tree_sitter_python::LANGUAGE,
-            Language::Dart => tree_sitter_dart::LANGUAGE,
+            Language::Dart => {
+                for uri in dart_uris(source)? {
+                    if !uri.starts_with("dart:") {
+                        let path = local(Path::new(file).parent()?, uri)?;
+                        if !self.files.contains(&path) {
+                            return None;
+                        }
+                        found.insert(path);
+                    }
+                }
+                return Some(found);
+            }
             Language::Script if file.ends_with("sx") => tree_sitter_typescript::LANGUAGE_TSX,
             Language::Script => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
         };
-        let mut parser = Parser::new();
-        parser.set_language(&grammar.into()).ok()?;
-        let tree = parser.parse(source, None)?;
-        if tree.root_node().has_error() {
-            return None;
-        }
-        let mut found = Paths::new();
-        let mut cursor = tree.walk();
         let text = |node: Node<'_>| source.get(node.byte_range());
-        loop {
-            let node = cursor.node();
+        visit(source, grammar.into(), |node| {
             match (kind, node.kind()) {
                 (Language::Script, "import_statement" | "export_statement") => {
                     if let Some(value) = node.child_by_field_name("source") {
@@ -197,16 +200,6 @@ impl<'a> Resolver<'a> {
                     if matches!(call, "require" | "import" | "require.resolve") {
                         let arg = node.child_by_field_name("arguments")?.named_child(0)?;
                         self.script(file, literal(text(arg)?)?, &mut found)?;
-                    }
-                }
-                (Language::Dart, "uri") => {
-                    let uri = literal(text(node)?)?;
-                    if !uri.starts_with("dart:") {
-                        let path = local(Path::new(file).parent()?, uri)?;
-                        if !self.files.contains(&path) {
-                            return None;
-                        }
-                        found.insert(path);
                     }
                 }
                 (Language::Python, "import_from_statement") => {
@@ -237,11 +230,41 @@ impl<'a> Resolver<'a> {
                 }
                 _ => {}
             }
-            if !cursor.goto_first_child() {
-                while !cursor.goto_next_sibling() {
-                    if !cursor.goto_parent() {
-                        return Some(found);
-                    }
+            Some(())
+        })?;
+        Some(found)
+    }
+}
+
+pub(crate) fn dart_uris(source: &str) -> Option<Vec<&str>> {
+    let mut uris = Vec::new();
+    visit(source, tree_sitter_dart::LANGUAGE.into(), |node| {
+        if node.kind() == "uri" {
+            uris.push(literal(source.get(node.byte_range())?)?);
+        }
+        Some(())
+    })?;
+    Some(uris)
+}
+
+fn visit(
+    source: &str,
+    grammar: tree_sitter::Language,
+    mut read: impl FnMut(Node<'_>) -> Option<()>,
+) -> Option<()> {
+    let mut parser = Parser::new();
+    parser.set_language(&grammar).ok()?;
+    let tree = parser.parse(source, None)?;
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut cursor = tree.walk();
+    loop {
+        read(cursor.node())?;
+        if !cursor.goto_first_child() {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Some(());
                 }
             }
         }

@@ -2539,6 +2539,85 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
 }
 
 #[test]
+fn dart_directives_that_leave_the_snapshot_never_reuse_an_analyzer_pass() -> Fine {
+    let repo = ws::repo("analyzer-directive", false)?;
+    let home = repo.root.with_file_name("home");
+    let sdk = home.join("flutter/bin/cache/dart-sdk");
+    write(
+        &sdk,
+        "bin/dart",
+        r#"#!/bin/sh
+echo '{"version":1,"diagnostics":[]}'
+"#,
+    )?;
+    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let app = repo.root.join("app");
+    write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    write(&app, "lib/local.dart", "int value=1;")?;
+    write(&home, "outside.dart", "int value=1;")?;
+    let check = || {
+        ws::program()
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&repo.records)
+            .current_dir(&app)
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .output()
+    };
+    for directive in [
+        "import 'local.dart';",
+        "import '../../../home/outside.dart';",
+        "export '../../../home/outside.dart';",
+        "part '../../../home/outside.dart';",
+        "import 'local.dart' if (dart.library.io) '../../../home/outside.dart';",
+        "export '%2e%2e/../../home/outside.dart';",
+    ] {
+        let safe = directive == "import 'local.dart';";
+        write(&app, "lib/main.dart", directive)?;
+        for again in [false, true] {
+            let out = check()?;
+            assert!(out.status.success(), "{}", say(&out));
+            if !safe {
+                assert!(
+                    say(&out).contains("lib/main.dart") && say(&out).contains("home/outside.dart"),
+                    "{directive} {}",
+                    say(&out)
+                );
+            }
+            assert_eq!(
+                matches!(
+                    record_of(&repo, "dart-analyze")?.evidence,
+                    Evidence::StoreHit { .. }
+                ),
+                safe && again
+            );
+            fs::remove_dir_all(&repo.records)?;
+        }
+    }
+    write(&app, "lib/main.dart", "analyzer: {}")?;
+    for _ in 0..2 {
+        let out = check()?;
+        assert!(out.status.success(), "{}", say(&out));
+        assert!(
+            say(&out).contains("cannot read Dart directives"),
+            "{}",
+            say(&out)
+        );
+        assert!(matches!(
+            record_of(&repo, "dart-analyze")?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+        fs::remove_dir_all(&repo.records)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> Fine {
     let repo = ws::repo("analyzer-store", false)?;
     let home = repo.root.with_file_name("home");
@@ -2583,11 +2662,11 @@ cat "$HOME/answer"
     };
     let clean = r#"{"version":1,"diagnostics":[]}"#;
     write(&home, "answer", clean)?;
-    for (dir, file) in [
-        (&app, "analysis_options.yaml"),
-        (&repo.root, "dep/lib/local.dart"),
-        (&cache, "lib/value.dart"),
-        (&sdk, "version"),
+    for (dir, file, edit) in [
+        (&app, "analysis_options.yaml", "analyzer: {}"),
+        (&repo.root, "dep/lib/local.dart", "int local=2;"),
+        (&cache, "lib/value.dart", "int value=2;"),
+        (&sdk, "version", "3.14.2"),
     ] {
         for hit in [false, true] {
             let out = run()?;
@@ -2600,7 +2679,7 @@ cat "$HOME/answer"
             );
             fs::remove_dir_all(records)?;
         }
-        write(dir, file, "analyzer: {}")?;
+        write(dir, file, edit)?;
     }
     let options = app.join("analysis_options.yaml");
     for body in ["include: ../../../outside.yaml", "plugins: [custom]"] {

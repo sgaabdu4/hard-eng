@@ -75,6 +75,32 @@ fn options(root: &Path, path: &Path) -> Result<(), Unnamed> {
     Ok(())
 }
 
+fn directives(file: &Path, roots: &BTreeSet<PathBuf>) -> Result<(), String> {
+    let unknown = || format!("cannot read Dart directives in {}", git::shown(file));
+    let source = fs::read_to_string(file).map_err(|_| unknown())?;
+    let base = Url::from_file_path(file).map_err(|_| unknown())?;
+    for uri in crate::graph::dart_uris(&source).ok_or_else(unknown)? {
+        if uri.starts_with("dart:") || uri.starts_with("package:") {
+            continue;
+        }
+        let target = base.join(uri).ok().and_then(|url| url.to_file_path().ok());
+        if !target.is_some_and(|path| {
+            !path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+                && roots
+                    .iter()
+                    .any(|root| path.starts_with(root) && !path.starts_with(root.join(".git")))
+        }) {
+            return Err(format!(
+                "{} uses {uri} outside analyzer inputs",
+                git::shown(file)
+            ));
+        }
+    }
+    Ok(())
+}
+
 struct Inputs<'a> {
     root: &'a Path,
     sdk: &'a Path,
@@ -85,7 +111,7 @@ struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
-    fn key(&self) -> Result<String, String> {
+    fn key(&self, mut inspect: impl FnMut(&Path, &BTreeSet<PathBuf>)) -> Result<String, String> {
         let top = git::repository(self.root).map_err(|e| e.0)?;
         let prefix = self.root.strip_prefix(&top).map_err(|e| e.to_string())?;
         let mut roots = packages(self.root)?;
@@ -114,7 +140,8 @@ impl Inputs<'_> {
         for name in work::KEPT_ENV {
             inputs.push(format!("{name} {:?}", std::env::var_os(name)));
         }
-        for dir in std::iter::once(&top).chain(roots.iter()) {
+        roots.insert(top.clone());
+        for dir in std::iter::once(&top).chain(roots.iter().filter(|dir| *dir != &top)) {
             if self.records.starts_with(dir)
                 || self.store.is_some_and(|s| s.stats(dir).starts_with(dir))
             {
@@ -124,7 +151,14 @@ impl Inputs<'_> {
                 inputs.push(git::shown(dir));
             }
             inputs.push(
-                Disk::directory(dir, self.store, |path| options(dir, path)).map_err(|e| e.0)?,
+                Disk::directory(dir, self.store, |path| {
+                    options(dir, path)?;
+                    if dir != self.sdk && path.extension().is_some_and(|ext| ext == "dart") {
+                        inspect(&dir.join(path), &roots);
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.0)?,
             );
         }
         Ok(sha256_hex(format!("{inputs:?}").as_bytes()))
@@ -164,7 +198,7 @@ pub(crate) fn run(
         base: &base,
         store,
     };
-    let key = inputs.key();
+    let mut key = inputs.key(|_, _| {});
     let hit = if let (Some(store), Ok(key)) = (store, &key)
         && let Lookup::Report(bytes) = store.lookup(key)
     {
@@ -186,10 +220,19 @@ pub(crate) fn run(
         })?;
         fs::write(&evidence, &output.stdout).map_err(io)?;
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
-        if hasher.hash()? != tree || key.is_ok() && inputs.key() != key {
+        let mut refusal = None;
+        let after = |file: &Path, roots: &BTreeSet<PathBuf>| {
+            if store.is_some() && refusal.is_none() {
+                refusal = directives(file, roots).err();
+            }
+        };
+        if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
             return Err(CheckError(
                 "an analyzer input changed during the run".into(),
             ));
+        }
+        if let Some(reason) = refusal {
+            key = Err(reason);
         }
         if outcome == Outcome::Pass
             && let (Some(store), Ok(key)) = (store, &key)

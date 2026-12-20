@@ -171,7 +171,7 @@ impl Disk {
     pub(crate) fn directory(
         root: &Path,
         store: Option<&Store>,
-        validate: impl Fn(&Path) -> Result<(), Unnamed>,
+        validate: impl FnMut(&Path) -> Result<(), Unnamed>,
     ) -> Result<String, Unnamed> {
         Self::scan(root, Path::new(""), store, validate).map(|disk| disk.digest)
     }
@@ -180,7 +180,7 @@ impl Disk {
         root: &Path,
         prefix: &Path,
         store: Option<&Store>,
-        validate: impl Fn(&Path) -> Result<(), Unnamed>,
+        mut validate: impl FnMut(&Path) -> Result<(), Unnamed>,
     ) -> Result<Self, Unnamed> {
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
