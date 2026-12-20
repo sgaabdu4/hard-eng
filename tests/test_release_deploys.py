@@ -1,12 +1,16 @@
 """Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline."""
 
 import json
+import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from conftest import default_policy
+from debt import Record, load_record, schedule_problems
+from gate_config import DEBT_FILE
 from release_deploys import release_hits
 
 WORKFLOW = ".github/workflows/deploy.yml"
@@ -332,6 +336,46 @@ def test_a_production_project_based_on_its_default_branch_fails(
 ) -> None:
     text = deploy("  push:\n    branches: [main]\n")
     assert release_hits(released, {WORKFLOW: text}, gates(base)) == hits
+
+
+@pytest.mark.parametrize(
+    ("debt", "owed"),
+    [
+        (Record({"gate": Counter({"a finding": 25})}, {}).text(), True),
+        (Record({"gate": Counter({"a finding": 5})}, {}, [(25, 0)]).text(), False),
+        ("{", False),
+    ],
+    ids=["owed", "no-cut", "broken-file"],
+)
+def test_the_move_steps_name_the_cut_the_next_pr_owes(
+    released: Path, debt: str, owed: bool
+) -> None:
+    (released / DEBT_FILE).write_text(debt)
+    text = deploy("  push:\n    branches: [main]\n")
+    [steps] = release_hits(released, {WORKFLOW: text}, gates("main"))
+    if not owed:
+        assert steps == MOVE
+        return
+    record = load_record(released)
+    assert record is not None
+    found = re.search(r"Fix (\d+) more", schedule_problems(record, record)[0])
+    assert found is not None
+    cut = found[1]
+    assert steps == MOVE.replace(
+        "Move to the release flow: 1.",
+        "Move to the release flow: merge a waiting Hard Eng update PR first, "
+        "as it owes no cut, and run this check again; 1.",
+    ).replace(
+        "2. on a branch `hotfix/release-flow` from `main`, ",
+        f"2. on a branch `hotfix/<slug>` from `main` that also fixes the {cut} recorded "
+        "findings the next PR into `main` must cut from hard-eng.debt.json "
+        "(HE-DEBT-SHRINK-ONLY), ",
+    )
+    update, flow, join = (
+        steps.index(part)
+        for part in ("Hard Eng update PR", "2. on a branch", "3. join")
+    )
+    assert update < flow < join
 
 
 def test_a_staging_only_project_keeps_its_base_branch(released: Path) -> None:
