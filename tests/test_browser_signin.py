@@ -228,7 +228,10 @@ def test_signin_waits_and_distinguishes_the_login_result(
         def outcome(handler: Site) -> None:
             if handler.path == "/login?submitted":
                 if result == "same-url":
-                    handler.reply(200, "<p>Account</p>")
+                    handler.reply(
+                        200,
+                        '<p>Account</p><script>localStorage.setItem("fixture", "signed");</script>',
+                    )
                     return
                 handler.path = "/login"
             original(handler)
@@ -243,7 +246,10 @@ def test_signin_waits_and_distinguishes_the_login_result(
         assert "the sign-in did not complete" in output
         assert not role.exists()
         assert "hard-eng.py browser signin admin --session" in output
-        login_page(tmp_path, move_to("/app.html"))
+        login_page(
+            tmp_path,
+            'localStorage.setItem("fixture", "signed");' + move_to("/app.html"),
+        )
         account_page(tmp_path, "show(true);")
         assert signin(browser, tmp_path) == 0
     if result == "same-url":
@@ -263,7 +269,11 @@ def test_signin_uses_only_the_landing_path_and_replaces_state(
 
     monkeypatch.setattr(Site, "do_GET", observe)
     account_page(tmp_path, "show(true);")
-    login_page(tmp_path, move_to("/app.html?code=fixture-once#fixture-fragment"))
+    login_page(
+        tmp_path,
+        'localStorage.setItem("fixture", "signed");'
+        + move_to("/app.html?code=fixture-once#fixture-fragment"),
+    )
     role.write_text("{}")
     role.chmod(0o644)
     assert signin(browser, tmp_path) == 0
