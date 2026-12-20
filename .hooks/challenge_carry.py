@@ -544,18 +544,6 @@ def _rust_mod_target(rel: str, mod: str, all_set: set[str]) -> str | None:
     return None
 
 
-def _rust_chain_target(
-    base: PurePosixPath, chain: list[str], all_set: set[str]
-) -> str | None:
-    for size in range(len(chain), 0, -1):
-        sub = "/".join(chain[:size])
-        for candidate in (f"{base}/{sub}.rs", f"{base}/{sub}/mod.rs"):
-            clean = candidate.removeprefix("./")
-            if clean in all_set:
-                return clean
-    return None
-
-
 def _rust_file_imports(
     rel: str, text: str, all_set: set[str], workspace_crates: set[str]
 ) -> set[str] | None:
@@ -578,7 +566,8 @@ def _rust_file_imports(
         targets.add(hit)
     for match in RUST_INLINE_USE_RE.finditer(text):
         base = PurePosixPath("src") if match[1] == "crate" else posix.parent.parent
-        hit = _rust_chain_target(base, match[2].split("::"), all_set)
+        chain = match[2].split("::")
+        hit = next(bloat_audit.rust_chain_targets(base, chain, all_set), None)
         if hit is None:
             return None
         targets.add(hit)
