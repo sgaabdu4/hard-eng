@@ -1,6 +1,7 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
 
@@ -136,8 +137,18 @@ class Pictures:
         read: list[list[dict[str, object]]],
         before: set[str],
     ) -> None:
+        self.aliases.update(self.renames(current, read, before))
+
+    def renames(
+        self,
+        current: list[tuple[str, str]],
+        read: list[list[dict[str, object]]],
+        before: set[str],
+    ) -> dict[str, str]:
+        """The earlier name of each picture of the run, (file name, digest) each, that is a rename of a picture read on the branch; no link changes this object."""
+        links: dict[str, str] = {}
         if not read:
-            return
+            return links
         files: dict[str, int] = {}
         digests: dict[str, int] = {}
         for file, digest in current:
@@ -176,7 +187,8 @@ class Pictures:
                 continue
             ((name, stored),) = found
             if name not in files and stored == route and versions[name] == {digest}:
-                self.aliases[file] = name
+                links[file] = name
+        return links
 
     @staticmethod
     def best_match(
@@ -236,8 +248,9 @@ def design_deltas(
     keyed: Callable[[str], list[str]],
     design: str,
     every: bool = False,
+    links: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, "Delta"], dict[str, str]]:
-    """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. With `every` (`look --all`) each picture gets a full read."""
+    """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. `links` are the rename links of the run (see `look_ends.rename_links`), so a renamed picture matches the read of its earlier name. With `every` (`look --all`) each picture gets a full read."""
     from look_records import unambiguous_keys
 
     wanted = unambiguous_keys(digests, keys)
@@ -251,7 +264,8 @@ def design_deltas(
     )
     if not reads:
         return {}, wanted
-    known = Pictures.read(root)
+    known = copy(Pictures.read(root))
+    known.aliases = dict(links or {})
     since: dict[tuple[str, str], list[tuple[int, str, dict[str, object]]]] = {}
     record_of = {digest: record for digest, (record, _) in reads.items()}
     for index, (image, digest) in enumerate(zip(images, digests, strict=True)):

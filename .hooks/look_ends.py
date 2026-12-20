@@ -309,18 +309,18 @@ def earlier_ends(
     judged: list[str],
     frames: dict[str, dict[str, object] | None],
     start: str,
-    other: list[tuple[str, str]],
+    links: Mapping[str, str],
     deltas: Mapping[str, Delta] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
+    """The earlier findings that the run rechecks and the ends of the run; `links` are the rename links that `rename_links` found for the run."""
     if not root or not head:
         return [], [], Ends()
     from look_records import earlier_findings
 
     known = Pictures.read(root)
     records = [record for _, record in branch_records(root, head)]
-    read, before = read_entries(root, head, point, records)
-    current = [(file, digest) for _, file, digest in pictures]
-    known.set_renames(current + other, read, before)
+    read, _ = read_entries(root, head, point, records)
+    known.aliases.update(links)
     items, fails = earlier_findings(pictures, judged, frames, known, records=records)
     done = {known.entry(item) for run in read for item in run}
     # A clean rerun can replace the only record of a rename at this head.
@@ -336,6 +336,15 @@ def earlier_ends(
         fails,
         ends_of(root, head, pictures, items, known, start, done, previous, deltas),
     )
+
+
+def rename_links(
+    root: Path, head: str, point: str, current: list[tuple[str, str]]
+) -> dict[str, str]:
+    """The rename links of the pictures of a run, (file name, digest) each (see `Pictures.renames`), found once: the design-delta read and the ends of the run ask the same links."""
+    records = [record for _, record in branch_records(root, head)]
+    read, before = read_entries(root, head, point, records)
+    return Pictures.read(root).renames(current, read, before)
 
 
 def clean_captures(

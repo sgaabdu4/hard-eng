@@ -27,6 +27,7 @@ from look_ends import (
     decisions_of,
     delta_advice,
     earlier_ends,
+    rename_links,
 )
 from look_pictures import design_deltas, keys_under, stamped
 from look_records import STORE, changed_input
@@ -501,7 +502,7 @@ def review(
     decisions: list[str] | None = None,
     point: str = "",
     start: str,
-    other: list[tuple[str, str]],
+    links: dict[str, str],
     deltas: dict[str, Delta] | None = None,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
@@ -551,7 +552,7 @@ def review(
             judged_names(unmeasured),
             frames,
             start,
-            other,
+            links,
             deltas,
         )
         ends.mark(listed)
@@ -806,8 +807,9 @@ def look_command(root: Path, argv: list[str]) -> int:
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, digests, keys, old)
+    links = rename_links(root, head, point, list(zip(names, digests, strict=True)))
     deltas, wanted = design_deltas(
-        root, head, point, images, digests, keys, keyed, design_digest, args.all
+        root, head, point, images, digests, keys, keyed, design_digest, args.all, links
     )
     base, covered = held_from(root, head, point, kept, wanted)
     if kept and (
@@ -849,11 +851,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             decisions=decisions,
             point=point,
             start=start,
-            other=[
-                (i.name, d)
-                for i, d in zip(images, digests, strict=True)
-                if d in covered or d in skipped
-            ],
+            links=links,
             deltas=deltas,
         )
         if sent
