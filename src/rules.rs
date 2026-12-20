@@ -234,7 +234,13 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
                     .is_none_or(|node| condition.accepts(node))
             })
         })
-        .map(|m| u32::try_from(m.start_pos().line() + 1).map_err(|e| e.to_string()))
+        .map(|m| {
+            // The Python module node starts after leading whitespace.
+            if rule.scope == Scope::Module && m.parent().is_none() {
+                return Ok(1);
+            }
+            u32::try_from(m.start_pos().line() + 1).map_err(|e| e.to_string())
+        })
         .collect()
 }
 

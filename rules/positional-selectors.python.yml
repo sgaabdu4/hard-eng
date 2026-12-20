@@ -1,0 +1,69 @@
+id: positional-selectors
+language: Python
+scope: test-or-e2e
+rule:
+  any:
+    - all:
+        - kind: call
+        - has: {field: function, regex: '(^|\.)mouse\.click$'}
+        - has:
+            field: arguments
+            any:
+              - all:
+                  - has: {kind: keyword_argument, has: {field: name, regex: '^x$'}}
+                  - has: {kind: keyword_argument, has: {field: name, regex: '^y$'}}
+              - has:
+                  not: &other {any: [{kind: keyword_argument}, {kind: comment}, {regex: '^[(),]$'}]}
+                  precedes:
+                    stopBy: end
+                    any:
+                      - not: *other
+                      - kind: keyword_argument
+                        has: {field: name, regex: '^y$'}
+    - all:
+        - kind: call
+        - any:
+            - has: {field: function, regex: '\.(locator|frame_locator|query_selector|query_selector_all|wait_for_selector|click|hover)$'}
+              any:
+                - pattern: $F($SELECTOR, $$$)
+                - pattern: $F(selector=$SELECTOR)
+                - pattern: $F($SELECTOR)
+            - has: {field: function, regex: '\.find_elements?$'}
+              any:
+                - pattern: $F(by=$BY, value=$SELECTOR)
+                - pattern: $F(value=$SELECTOR, by=$BY)
+                - pattern: $F($BY, $SELECTOR)
+constraints:
+  BY: {regex: '(?i)(xpath|css[ _]selector|class[ _]name)'}
+  SELECTOR:
+    kind: string
+    not: {regex: "(text|role|label|placeholder|alt|title|data-testid|id)="}
+    any:
+      - regex: ':(nth-child|nth-of-type)\s*\('
+      - regex: '\.[A-Za-z][\w-]*___?[\w-]{5,}\b|\._[\w-]+_[a-zA-Z0-9]{5,}_\d+\b'
+      - regex: '(xpath=|\.?//).*\[\s*(\d+|last\s*\(\s*\))\s*\]'
+---
+bad:
+  - source: |-
+      page.locator("li:nth-child(2)")
+      page.mouse.click(10, 20)
+    lines: [1, 2]
+  - source: |-
+      driver.find_element(By.XPATH, "//li[2]")
+      page.query_selector(".Box_card__abcde")
+    lines: [1, 2]
+  - source: page.mouse.click(y=3, x=2)
+    lines: [1]
+  - source: driver.find_element(by=By.XPATH, value="//li[2]")
+    lines: [1]
+good:
+  - page.get_by_role("button")
+near:
+  - page.locator("text=:nth-child(2)")
+  - page.locator("//li[@id]")
+  - page.mouse.click(x=2)
+  - page.locator(".card")
+  - other.click(1, 2)
+  - driver.find_element(By.ID, "li:nth-child(2)")
+  - page.mouse.click(x=1, button="left")
+  - page.mouse.click(2, delay=3)

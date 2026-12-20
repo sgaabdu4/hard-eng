@@ -1,0 +1,52 @@
+id: fixed-waits-tests
+language: Python
+scope: test-or-e2e
+rule:
+  any:
+    - pattern: $PAGE.wait_for_timeout($$$)
+    - all:
+        - pattern: $WAIT
+        - kind: call
+        - any:
+            - pattern: time.sleep($DELAY)
+            - pattern: asyncio.sleep($DELAY)
+            - pattern: sleep($DELAY)
+              has:
+                field: arguments
+                has: {any: [{kind: integer}, {kind: float}]}
+constraints:
+  DELAY: {not: {regex: '^0[0_]*(\.0*)?$'}}
+when:
+  WAIT: uiTest
+---
+bad:
+  - source: |-
+      from playwright.sync_api import Page
+      time.sleep(1)
+      page.wait_for_timeout(20)
+    lines: [2, 3]
+  - source: |-
+      import selenium
+      sleep(1)
+      asyncio.sleep(delay)
+    lines: [2, 3]
+  - source: page.wait_for_timeout(0)
+    lines: [1]
+good:
+  - page.wait_for_selector("button")
+near:
+  - |-
+    import playwright
+    time.sleep(0)
+    asyncio.sleep(0.0)
+  - |-
+    import appium
+    clock.sleep(1)
+  - |-
+    import appium
+    sleep(delay)
+  - wait_for_timeout(20)
+  - time.sleep(1)
+  - |-
+    import selenium_extra
+    asyncio.sleep(1)
