@@ -24,14 +24,6 @@ def deploy(triggers: str, condition: str = "", environment: str = "production") 
     )
 
 
-@pytest.fixture
-def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
-    monkeypatch.delenv("GITLAB_CI", raising=False)
-    return tmp_path
-
-
 @pytest.mark.parametrize(
     ("triggers", "condition", "where"),
     [
