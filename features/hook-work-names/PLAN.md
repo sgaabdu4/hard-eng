@@ -1,6 +1,6 @@
 # Name the files behind hook-work count differences
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,7 +31,8 @@ Blockers: None
 Authority: Local plan, code, tests and commits. Delivery remains with the maintainer.
 Decision: Two base copies can agree on their lowest rate and leave no room for variation. The sampler reads row measures variation across more runs. Use the larger of its noise per base scan and the gap between the two base rates.
 Decision: Replace a generated name only at the location and prefix used by its creator. Treat the project inside a pre-push copy as a checkout. Leave unknown names intact. Keep each clone's gate records local so a measurement cannot read or change the caller's store.
-Decision: Identify bytecode writes at their producer because an import can create a cache beside any project module. Check the actual paths from real gates because equal totals can hide differences.
+Decision: Identify bytecode writes at their producer because an import can create a cache beside any project module. Keep lookalike reads literal.
+Decision: Check the actual paths in both directions for each real gate because equal totals can hide differences. Group pytest's numbered runs and cleanup directories only directly under its user folder in the temporary root.
 
 ## Acceptance + steps
 
@@ -55,9 +56,8 @@ Decision: Identify bytecode writes at their producer because an import can creat
 - [x] Logic: The three files in each temporary Dart parser folder compare equal across sides. Only the extra head open appears. → `tests/test_hook_work_names.py::test_temporary_dart_parser_files_leave_only_the_extra_open`.
 - [x] Logic: The tracked workflow and coverage plans keep separate paths and counts even when their names end in eight letters. → `tests/test_hook_work_names.py::test_tracked_plan_folders_keep_separate_open_counts`.
 - [x] Logic: The pre-push copy keeps tracked names distinct, even below temporary folders. Only listed names at their recorded locations compare equal. Each clone uses its own gate store. → `tests/test_hook_work_names.py::test_pre_push_names_only_the_extra_tracked_plan`, `tests/test_hook_work_names.py::test_measure_ignores_the_callers_gate_store`, `tests/test_hook_work_names.py::test_known_temporary_places_compare_equal` and `tests/test_hook_work_names.py::test_other_names_stay_literal`.
-
-- [ ] Logic: The report groups CPython bytecode writes in project caches and keeps reads of similar names distinct. → `tests/test_hook_work_names.py::test_pre_push_groups_project_imports_but_keeps_literal_reads` and `tests/test_hook_work_names.py::test_other_names_stay_literal`.
-- [ ] Logic: Compare file names in both directions for each available kind of pre-push case. → N/A — fixture hooks cannot prove the paths opened by installed gates. Compare three identical runs and one extra read per case.
+- [x] Logic: The report groups CPython bytecode writes in project caches and keeps reads of similar names distinct. → `tests/test_hook_work_names.py::test_pre_push_groups_project_imports_but_keeps_literal_reads`, `tests/test_hook_work_names.py::test_pre_push_groups_pytest_writes_and_keeps_the_extra_read`, `tests/test_hook_work_names.py::test_cache_writers_keep_other_names_and_reads`, `tests/test_hook_work_names.py::test_pytest_cleanup_groups_only_the_generated_directory` and `tests/test_hook_work_names.py::test_other_names_stay_literal`.
+- [x] Logic: Compare file names in both directions for each available kind of pre-push case. → N/A — fixture hooks cannot prove the paths opened by installed gates. The verification table shows three identical comparisons and one extra read per case.
 
 ## Baseline + execution
 
@@ -75,7 +75,7 @@ N/A — command-line diagnostics.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: The first diagnostic run had three expected failures and one matching-count pass. Five refinement cases, two sampler filter cases and three counter cases also failed before their fixes. The four hook-work test files passed 114 tests, and the gate-memory file passed 55.
 
 - `own-pre-push.log` gives base/head/control totals of 3,483/3,452/3,462 and numeric process-stat reads of 735/704/714. The first two count rounds give totals consistent with 1,185 to 1,398 process-stat reads and 2,748 other opens.
@@ -218,7 +218,33 @@ An identical-tree comparison then reported 26/27/26 reads over 13 scans per side
 
 The pre-push review tests first merged two tracked plans at 2/3/2 opens and wrote three folders to the caller's gate store. The repaired tests name only the workflow plan at 1/2/1 and leave the store empty. Twelve location checks failed before the change to known prefixes and locations. A later comparison exposed temporary bytecode writes in the hook cache. Its test failed before the cache rule. All 63 name tests and all 238 focused tests then passed.
 
-With the final tool and its default sample counts, five identical pre-push comparisons passed with 2,749 strict opens per side and no paths listed. The extra-read comparison failed the count check at 2,749/2,750/2,749 and listed only `.hooks/hard-eng.py` at 2/3/2. A sixth identical comparison with `HARD_ENG_GATE_STORE` set to an empty folder passed at 2,749 per side and left the folder empty. All seven CPU results were inside the control band.
+Before the project import review, five identical pre-push comparisons with the default sample counts passed with 2,749 strict opens per side and no paths listed. The extra-read comparison failed the count check at 2,749/2,750/2,749 and listed only `.hooks/hard-eng.py` at 2/3/2. A sixth identical comparison with `HARD_ENG_GATE_STORE` set to an empty folder passed at 2,749 per side and left the folder empty. All seven CPU results were inside the control band.
+
+A real import in a fresh pre-push copy and a literal read first failed two assertions. CPython places the cache beside the imported module and calls its atomic writer (`importlib/_bootstrap_external.py:307,999`). The writer appends the path identity and opens with a write flag (`205–207`). Its audit event has no mode string. The code checks that flag and the writer's code object, which stays the same when the frozen module changes name during startup.
+
+Comparisons then found early imports and four pytest name patterns. Four tests failed before the fix. In pytest, `_pytest/assertion/rewrite.py:68,169,315–317` adds the process ID to rewritten bytecode. `_pytest/cacheprovider.py:39,49–50,67,76` writes README.md, .gitignore and CACHEDIR.TAG in a temporary folder starting with `pytest-cache-files-`. Only the two writers' opens get those rules. `_pytest/tmpdir.py:206,253–255` and `_pytest/pathlib.py:274,293,332` create the numbered test folder, its lock and the cleanup folder named with a version 4 UUID. File names below the test folder stay intact.
+
+The command takes a Git repository path for `--case`. Without it, setup builds the standard Python case. The gate configuration recognizes Python, JavaScript, Dart, Deno, Swift and groups without a language. Each runtime ran as a real shared gate in a small local repository. The Python gate ran pytest with an import and a test that wrote and read a file under `tmp_path`. Bun ran a test. Dart, Deno and Linux Swift ran assertions. The untyped gate checked JSON. Four additional installed starters used local UI settings, simplified styling where needed and a documentation change that ran two secret scans. These runs do not cover full package suites or Xcode.
+
+A local observer used `sys.monitoring` to read the returned path counters from the shipped command without replacing any function. It checked both directions in each counted round and again for the selected minima, since the command normally omits paths when totals match. Each comparison used one timed pass with one sample. The standard case and shared gates used five counted rounds per side and each additional starter used one. On Python, cleanup added three real opens on every side in rounds three to five. All 320 focused tests passed.
+
+All 33 identical comparisons had equal file counts and zero path differences in either direction. Each extra read gave a negative count verdict and named only `.hooks/hard-eng.py` at 2/3/2. Counts below are strict file opens, in base/head/control order.
+
+| Pre-push case | Opens per side in each of three comparisons | With one extra read |
+| --- | ---: | --- |
+| Standard | 2747 | 2747/2748/2747 |
+| Python | 2937 | 2937/2938/2937 |
+| JavaScript | 2593 | 2593/2594/2593 |
+| Dart | 2590 | 2590/2591/2590 |
+| Deno | 2602 | 2602/2603/2602 |
+| Linux Swift | 2590 | 2590/2591/2590 |
+| Untyped | 2636 | 2636/2637/2636 |
+| Flutter starter | 1670 | 1670/1671/1670 |
+| Vite starter | 1439 | 1439/1440/1439 |
+| Next.js starter | 1458 | 1458/1459/1458 |
+| OpenNext starter | 1486 | 1486/1487/1486 |
+
+Call counts exceeded the measured spread on the first two Vite comparisons and the third OpenNext comparison. Those three identical comparisons gave a negative overall count verdict. CPU time exceeded its band in nine of the 44 single-sample comparisons. No comparison flagged the sampler.
 
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
