@@ -1,3 +1,4 @@
+mod command;
 mod scratch;
 
 use hard_eng::check::LINT_SETTINGS;
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn bun() -> Result<PathBuf, Box<dyn Error>> {
-    let found = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let found = command::program()?
         .args(["tools", "path", "bun"])
         .output()?;
     if !found.status.success() {

@@ -4,25 +4,17 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
+
+#[path = "../command/mod.rs"]
+mod command;
+pub use command::{link_tree, program};
 
 pub const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
 const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lockfile` in tests/fixtures/ts-workspace";
 
-pub fn program() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
-    command.env_remove("CI");
-    for (name, _) in std::env::vars_os() {
-        let bytes = name.as_encoded_bytes();
-        if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") {
-            command.env_remove(&name);
-        }
-    }
-    command
-}
-
 pub fn hard_eng(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
-    Ok(program().args(args).current_dir(dir).output()?)
+    Ok(program()?.args(args).current_dir(dir).output()?)
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
@@ -69,20 +61,6 @@ fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn E
                 copy_tree(&entry.path(), &target, with_modules)?;
             }
         } else {
-            fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-pub fn link_tree(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            link_tree(&entry.path(), &target)?;
-        } else if fs::hard_link(entry.path(), &target).is_err() {
             fs::copy(entry.path(), &target)?;
         }
     }
@@ -152,7 +130,7 @@ impl Repo {
         command: &str,
         env: &[(&str, &str)],
     ) -> Result<Output, Box<dyn Error>> {
-        let mut program = program();
+        let mut program = program()?;
         program.args([
             command,
             "--base",

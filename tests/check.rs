@@ -1,4 +1,5 @@
 mod data;
+mod isolated;
 mod scratch;
 mod ws;
 
@@ -225,7 +226,7 @@ fn a_color_setting_of_the_caller_does_not_reach_a_tool_report() -> Result<(), Bo
         "packages/shared/src/money.ts",
         "\nexport const   untidy  =  {a:1}\n",
     )?;
-    let out = ws::program()
+    let out = ws::program()?
         .args(["check", "--base", &repo.base, "--records"])
         .arg(&repo.records)
         .current_dir(&repo.root)
@@ -382,6 +383,9 @@ fn tool_path(tool: &str) -> Result<PathBuf, Box<dyn Error>> {
 
 #[test]
 fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Error>> {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("check-changing")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
     let stub = scratch("check-changing-stub")?.join("oxfmt");
@@ -1063,6 +1067,9 @@ fn a_project_copy_of_the_compiler_is_never_started_and_a_type_error_is_still_ref
 #[test]
 fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics()
 -> Result<(), Box<dyn Error>> {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("check-second-run-empty")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
     let counter = scratch("check-second-run-counter")?.join("runs");
@@ -1193,7 +1200,7 @@ fn a_bad_example_of_each_guarded_fault_blocks_in_the_lint_job() -> Result<(), Bo
 }
 
 fn format_run(repo: &Repo, base: &str) -> Result<std::process::Output, Box<dyn Error>> {
-    Ok(ws::program()
+    Ok(ws::program()?
         .args(["format", "--base", base])
         .current_dir(&repo.root)
         .output()?)

@@ -687,7 +687,7 @@ fn jobs_with_path(
     let old = std::env::var_os("PATH").ok_or("no PATH")?;
     let mut parts = vec![first.to_owned()];
     parts.extend(std::env::split_paths(&old));
-    Ok(ws::program()
+    Ok(ws::program()?
         .args(["jobs", "--base", &repo.base])
         .current_dir(&repo.root)
         .env("PATH", std::env::join_paths(parts)?)
@@ -705,7 +705,7 @@ fn jobs_with_git_env(
     let old = std::env::var_os("PATH").ok_or("no PATH")?;
     let mut parts = vec![first.to_owned()];
     parts.extend(std::env::split_paths(&old));
-    Ok(ws::program()
+    Ok(ws::program()?
         .args(["jobs", "--base", &repo.base])
         .current_dir(&repo.root)
         .env("PATH", std::env::join_paths(parts)?)

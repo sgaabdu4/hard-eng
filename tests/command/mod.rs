@@ -1,0 +1,50 @@
+use hard_eng::work::TempFolder;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::process::Command;
+
+pub fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            link_tree(&entry.path(), &target)?;
+        } else if fs::hard_link(entry.path(), &target).is_err() {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn data() -> io::Result<TempFolder> {
+    let data = TempFolder::create("test-data").map_err(io::Error::other)?;
+    let bun = hard_eng::tools::data_dir_from_env()
+        .map_err(io::Error::other)?
+        .join("tools/bun");
+    if bun.try_exists()? {
+        link_tree(&bun, &data.path().join("hard-eng/tools/bun"))?;
+    }
+    Ok(data)
+}
+
+pub fn program() -> io::Result<Command> {
+    thread_local! {
+        static DATA: io::Result<TempFolder> = data();
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    DATA.with(|data| {
+        let dir = data.as_ref().map_err(|e| io::Error::other(e.to_string()))?;
+        command.env("XDG_DATA_HOME", dir.path());
+        Ok::<_, io::Error>(())
+    })?;
+    command.env_remove("CI");
+    for (name, _) in std::env::vars_os() {
+        let bytes = name.as_encoded_bytes();
+        if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") {
+            command.env_remove(&name);
+        }
+    }
+    Ok(command)
+}

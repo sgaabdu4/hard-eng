@@ -229,7 +229,7 @@ fn a_variable_that_is_not_valid_utf8_is_refused_by_name() -> Result<(), Box<dyn 
     let repo = repo("origin-not-utf8", false)?;
     let bad = std::ffi::OsStr::from_bytes(b"12\xff");
     for name in ["GITHUB_RUN_ID", "GITHUB_WORKFLOW_REF", "GITHUB_ACTIONS"] {
-        let mut command = ws::program();
+        let mut command = ws::program()?;
         for (key, value) in GOOD {
             command.env(key, value);
         }
@@ -262,7 +262,7 @@ fn a_workflow_ref_with_a_multi_byte_character_is_refused_by_name_with_no_panic_a
         let records = repo
             .root
             .join(format!("../origin-multi-byte-records-{number}"));
-        let mut command = ws::program();
+        let mut command = ws::program()?;
         for (key, text) in GOOD {
             command.env(key, text);
         }

@@ -298,7 +298,7 @@ fn ask_env(
     env: &[(&str, &str)],
 ) -> Result<Answer, Box<dyn Error>> {
     let root = hard_eng::git::path_text(&case.project)?.to_owned();
-    let mut command = program();
+    let mut command = program()?;
     command
         .args(["decide", "--repo", REPO, "--pr", "7", "--root", &root])
         .args(extra)
@@ -646,7 +646,7 @@ fn a_missing_token_a_foreign_api_address_and_an_unknown_shape_are_refused_by_nam
 -> Result<(), Box<dyn Error>> {
     let case = case("decide-config")?;
     let fake = start(standard(&case)?)?;
-    let mut command = program();
+    let mut command = program()?;
     let no_token = command
         .args(["decide", "--repo", REPO, "--pr", "7"])
         .current_dir(&case.repo.root)
@@ -787,7 +787,7 @@ fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result
     let root = hard_eng::git::path_text(&case.project)?.to_owned();
     for (number, command) in ["check", "verify"].into_iter().enumerate() {
         let folder = scratch::scratch(&format!("decide-real-records-{command}"))?;
-        let out = program()
+        let out = program()?
             .args([
                 command,
                 "--base",
@@ -1133,7 +1133,7 @@ fn a_temp_folder_that_is_not_valid_utf8_is_refused_by_its_bytes_before_a_folder_
     fs::create_dir_all(&tmp)?;
     let fake = start(standard(&case)?)?;
     let root = hard_eng::git::path_text(&case.project)?.to_owned();
-    let out = program()
+    let out = program()?
         .args(["decide", "--repo", REPO, "--pr", "7", "--root", &root])
         .current_dir(&case.repo.root)
         .env("GITHUB_ACTIONS", "true")
