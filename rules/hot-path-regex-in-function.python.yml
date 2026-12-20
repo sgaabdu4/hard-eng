@@ -1,0 +1,160 @@
+id: hot-path-regex-in-function
+language: Python
+syntax: groups
+imports:
+  FUNCTION: [re.compile, re.match, re.fullmatch, re.search, re.sub, re.subn, re.split, re.findall, re.finditer]
+constants:
+  PAT: pythonPattern
+rule:
+  all:
+    - kind: call
+    - has: {field: function, pattern: $FUNCTION}
+    - has:
+        field: arguments
+        has:
+          pattern: $PAT
+          not: {follows: {regex: '.', stopBy: end, not: {regex: '^\($'}}}
+    - inside: {kind: function_definition, stopBy: end}
+---
+bad:
+  - source: |-
+      import re
+      if ready:
+          PAT = "abc"
+          def f(s): return re.match(PAT, s)
+    lines: [4]
+  - source: |-
+      import re
+      def f(s):
+          head = (b"abc")
+          tail = b"def"
+          re.match(head + tail, s)
+          re.compile(head)
+    lines: [5, 6]
+  - source: |-
+      import re
+      a = "a"
+      b = f"{a}"
+      c = f"{b}"
+      d = f"{c}"
+      e = f"{d}"
+      def valid(x): return re.match(e, x)
+    lines: [7]
+  - source: |-
+      import re
+      n = 10
+      pattern = rf"[0-9]{{{n}}}"
+      def valid(x): return re.search(f"{pattern}$", x)
+    lines: [4]
+  - source: |-
+      import re
+      BASE = "ab"
+      PAT = rf"{BASE}c"
+      def f(s):
+          pat = "a"
+          re.search(PAT, s)
+          re.match(pat, s)
+          re.search(BASE + "x", s)
+          re.match("a" if flag else "b", s)
+    lines: [6, 7, 8, 9]
+  - source: |-
+      from re import compile
+      def parse(s):
+          return compile("abc")
+    lines: [3]
+  - source: |-
+      import re as regex
+      def parse(s):
+          return regex.search("abc", s)
+    lines: [3]
+  - source: |-
+      import re
+      def parse(s):
+          re.search(r"abc", s)
+          return re.compile("a" "b")
+    lines: [3, 4]
+good:
+  - |-
+    import re
+    compiled = re.compile("ok")
+near:
+  - |-
+    import re
+    def f(s):
+        pat = "a"
+        re.match(pat, s)
+        pat += s
+  - |-
+    import re
+    def f(s):
+        pat = "a"
+        pat = "b"
+        re.compile(pat)
+  - |-
+    import re
+    def f(pat):
+        pat = "a"
+        return re.compile(pat)
+  - |-
+    import re
+    def f(s):
+        pat="a"
+        def inner(): return re.search(pat, s)
+        pat += s
+  - |-
+    import re
+    PAT = "abc"
+    def f():
+        PAT = read()
+        def g(s): return re.match(PAT, s)
+  - |-
+    import re
+    def f(s):
+        pat = "a"
+        if s:
+            pat = read()
+        re.search(pat, s)
+  - |-
+    import re
+    def f(s):
+        pattern = "^"
+        for ch in s:
+            pattern += re.escape(ch)
+        return re.compile(pattern)
+  - |-
+    import re
+    def valid(x): return re.match(42, x)
+  - |-
+    import re
+    PAT = "ab"
+    def f(PAT, s): return re.match(PAT, s)
+  - |-
+    import re
+    PAT = "ab"
+    def f(s):
+        PAT = get_pattern()
+        return re.match(PAT, s)
+  - |-
+    import re
+    def f(s): return re.match("a" + s, s)
+  - |-
+    from re import compile
+    def f(compile): return compile("abc")
+  - |-
+    from re import compile
+    def compile(s): return s
+    def f(): return compile("abc")
+  - |-
+    from re import compile
+    compile = other
+    def f(): return compile("abc")
+  - |-
+    def parse(p):
+        return re.compile(p)
+  - |-
+    def parse(p):
+        return re.compile(f"{p}x")
+  - |-
+    def parse(p):
+        return other.search("s", p)
+  - 'def f(pattern): return re.match(pattern, "abc")'

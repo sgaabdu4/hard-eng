@@ -1,0 +1,43 @@
+id: ui-colour-literal
+language: css
+scope: colour
+oncePerLine: true
+tokens: colour
+rule:
+  any: [{kind: postcss_statement}, {kind: string_value}, {kind: plain_value}]
+---
+bad:
+  - source: |-
+      .card { content: "bg-[#abc]"; }
+      .icon { content: "text-[#abcdef]"; }
+    path: ui/ui-colour-literal-bad-0.css
+    lines: [1, 2]
+  - source: |-
+      .card { content: "bg-[#12345678]"; }
+    path: ui/ui-colour-literal-bad-1.scss
+    lines: [1]
+  - source: |-
+      .card { content: "bg-[rgb(1,2,3)]"; }
+    path: ui/ui-colour-literal-bad-2.less
+    lines: [1]
+  - source: |-
+      .card { content: "bg-[oklch(0.7_0.2_90)]"; }
+    path: ui/ui-colour-literal-bad-3.css
+    lines: [1]
+good:
+  - source: |-
+      .card { color: var(--ink); }
+    path: ui/ui-colour-literal-good-0.css
+near:
+  - source: |-
+      .card { color: #abc; }
+    path: ui/ui-colour-literal-near-0.css
+  - source: |-
+      .card { content: "bg-[#ab]"; }
+    path: ui/ui-colour-literal-near-1.scss
+  - source: |-
+      .card { content: "bg-[rgb(var(--ink))]"; }
+    path: ui/ui-colour-literal-near-2.less
+  - source: |-
+      /* bg-[#abc] */
+    path: ui/ui-colour-literal-near-3.css

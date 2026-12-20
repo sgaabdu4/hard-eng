@@ -1677,18 +1677,14 @@ fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advise
         .lines()
         .find_map(|line| line.strip_prefix("If you trust this folder, add it: "))
         .ok_or_else(|| format!("no advice in {errors}"))?;
-    let ran = std::process::Command::new("bash")
+    let ran = hard_eng::work::tool_command(Path::new("bash"), &home)
         .args(["-c", command])
         .env("HOME", &home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("GIT_CONFIG_GLOBAL")
         .output()?;
     assert!(ran.status.success(), "{command}: {}", text(&ran.stderr));
-    let listed = std::process::Command::new(real_git()?)
+    let listed = hard_eng::work::tool_command(&real_git()?, &home)
         .args(["config", "--global", "--get-all", "safe.directory"])
         .env("HOME", &home)
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("GIT_CONFIG_GLOBAL")
         .output()?;
     let mut wanted = odd.root.canonicalize()?.as_os_str().as_bytes().to_vec();
     wanted.push(b'\n');

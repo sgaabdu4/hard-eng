@@ -1,0 +1,91 @@
+id: pbt-guards
+language: json
+scope: json
+tokens: config
+rule: {kind: document}
+---
+bad:
+  - source: |-
+      {
+        "cmd": [
+          "quint",
+          "run",
+          "--max-samples",
+          "1"
+        ]
+      }
+    path: src/cmd.json
+    lines: [5]
+  - source: |-
+      {"command": "check --no-overflow-checks"}
+    path: src/pbt-guards-bad-0.json
+    lines: [1]
+  - source: |-
+      {"command": "check --no-unwinding-assertions"}
+    path: src/pbt-guards-bad-1.json
+    lines: [1]
+  - source: |-
+      {"command": "check --no-assertion-reach-checks"}
+    path: src/pbt-guards-bad-2.json
+    lines: [1]
+  - source: |-
+      {"command": "check --no-memory-safety-checks"}
+    path: src/pbt-guards-bad-3.json
+    lines: [1]
+  - source: |-
+      {"command": "verify --per_condition_timeout 0.0"}
+    path: src/pbt-guards-bad-4.json
+    lines: [1]
+  - source: |-
+      {"command": "verify --per-path-timeout=0"}
+    path: src/pbt-guards-bad-5.json
+    lines: [1]
+  - source: |-
+      {"command": "verify --max-iterations=1"}
+    path: src/pbt-guards-bad-6.json
+    lines: [1]
+  - source: |-
+      {"command": "quint run --max-samples 1"}
+    path: src/pbt-guards-bad-7.json
+    lines: [1]
+  - source: |-
+      {"command": "quint verify --max-steps=0"}
+    path: src/pbt-guards-bad-8.json
+    lines: [1]
+  - source: |-
+      {
+        "a": "PROPTEST_CASES=2",
+        "b": "HYPOTHESIS_MAX_EXAMPLES=3"
+      }
+    path: src/pbt-guards-bad-9.json
+    lines: [2, 3]
+  - source: |-
+      {"cmd": ["quint", "run", "--max-samples", "1"]}
+    path: src/pbt-guards-bad-10.json
+    lines: [1]
+good:
+  - source: |-
+      {"command": "verify --max-iterations=20"}
+    path: src/pbt-guards-good-0.json
+near:
+  - source: |-
+      {"command": "check --no-overflow-checks2"}
+    path: src/pbt-guards-near-0.json
+  - source: |-
+      {"command": "verify --per-path-timeout 0.5"}
+    path: src/pbt-guards-near-1.json
+  - source: |-
+      {"command": "verify --max-iterations=10"}
+    path: src/pbt-guards-near-2.json
+  - source: |-
+      {"command": "other --max-samples 1"}
+    path: src/pbt-guards-near-3.json
+  - source: |-
+      {"command": "quint run --max-steps 10"}
+    path: src/pbt-guards-near-4.json
+  - source: |-
+      {"PROPTEST_CASES": 1}
+    path: src/pbt-guards-near-5.json
+  - source: |-
+      {"a": "PROPTEST_CASES=10"}
+    path: src/pbt-guards-near-6.json

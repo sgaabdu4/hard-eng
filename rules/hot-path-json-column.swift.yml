@@ -1,0 +1,40 @@
+id: hot-path-json-column
+language: swift
+rule:
+  any: [{kind: line_string_literal}, {kind: multi_line_string_literal}]
+  regex: '(?i)\bjsonb\b|->>|#>>'
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = "jsonb"
+        let b = "data->>key"
+      }
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let c = "doc#>>key"
+      }
+    lines: [2]
+good:
+  - |-
+    func check() async throws {
+      let a = "text"
+    }
+near:
+  - |-
+    func check() async throws {
+      let a = "json"
+    }
+  - |-
+    func check() async throws {
+      let b = "jsonbag"
+    }
+  - |-
+    func check() async throws {
+      let c = "doc->field"
+    }
+  - |-
+    func check() async throws {
+      // "jsonb"
+    }

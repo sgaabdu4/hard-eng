@@ -1,0 +1,36 @@
+id: ui-transition-all
+language: html
+scope: web
+oncePerLine: true
+tokens: transition
+rule:
+  any: [{kind: attribute_value}, {kind: raw_text}]
+---
+bad:
+  - source: |-
+      <p class="transition-all"></p>
+      <i style="transition: all 1s"></i>
+    path: ui/ui-transition-all-bad-0.html
+    lines: [1, 2]
+  - source: |-
+      <div style="transition-property: all"></div>
+    path: ui/ui-transition-all-bad-1.html
+    lines: [1]
+  - source: |-
+      <style>.a { transition: all 1s; }</style>
+    path: ui/ui-transition-all-bad-2.html
+    lines: [1]
+good:
+  - source: |-
+      <p style="transition: width 1s"></p>
+    path: ui/ui-transition-all-good-0.html
+near:
+  - source: |-
+      <b class="transition-all-other"></b>
+    path: ui/ui-transition-all-near-0.html
+  - source: |-
+      <i class="no-transition-all"></i>
+    path: ui/ui-transition-all-near-1.html
+  - source: |-
+      <!-- transition-all -->
+    path: ui/ui-transition-all-near-2.html

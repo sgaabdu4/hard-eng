@@ -1,0 +1,45 @@
+id: hot-path-json-column
+language: Dart
+oncePerLine: true
+rule:
+  kind: string_literal
+  regex: '(?i)\bjsonb\b|->>|#>>'
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        final a = 'jsonb';
+        final b = 'doc->>field';
+      }
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        final c = "doc#>>field";
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      final a='text';
+    }
+near:
+  - |-
+    Future<void> f() async {
+      final a='json';
+    }
+  - |-
+    Future<void> f() async {
+      final b='jsonbag';
+    }
+  - |-
+    Future<void> f() async {
+      // 'jsonb'
+    }
+  - |-
+    Future<void> f() async {
+      /* 'jsonb' */
+    }
+  - |-
+    Future<void> f() async {
+      final b='doc->field';
+    }

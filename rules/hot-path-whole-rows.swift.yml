@@ -1,0 +1,77 @@
+id: hot-path-whole-rows
+language: swift
+rule:
+  any:
+    - any: [{kind: line_string_literal}, {kind: multi_line_string_literal}]
+      regex: '(?i)\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+      not:
+        regex: '(?i)\b(?:exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b)|\bfrom\s+(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_(?:to_record(?:set)?|each(?:_text)?|array_elements)|string_to_table|regexp_split_to_table)\s*\('
+    - kind: call_expression
+      has:
+        kind: navigation_expression
+        regex: '\.from\s*\(.*\)\.select$'
+      all:
+        - has:
+            kind: call_suffix
+            any:
+              - regex: '^\(\s*\)$'
+              - regex: '^\(\s*"(?:[^"]*,)?\s*(?:[a-z_]\w*\.)?\*\s*(?:,|")'
+            not: {regex: '\bhead\s*:\s*true\b'}
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = "SELECT * FROM t"
+        let b = "select distinct x.* from x"
+      }
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let a = db.from("t").select()
+        let b = db.from("t").select("*")
+      }
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let c = db.from("t").select("items.*, users(id)")
+      }
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        let d = db.from("t").select("name, *")
+      }
+    lines: [2]
+good:
+  - |-
+    func check() async throws {
+      let x = db.from("t").select("id")
+    }
+near:
+  - |-
+    func check() async throws {
+      let a = "SELECT 1 WHERE EXISTS (SELECT * FROM t)"
+    }
+  - |-
+    func check() async throws {
+      let b = "INSERT INTO u SELECT * FROM t"
+    }
+  - |-
+    func check() async throws {
+      let a = "SELECT * FROM unnest(xs)"
+    }
+  - |-
+    func check() async throws {
+      let a = db.from("t").select("*", head: true)
+    }
+  - |-
+    func check() async throws {
+      let a = db.from("t").select("count(*)")
+    }
+  - |-
+    func check() async throws {
+      let a = db.select("*")
+    }
+  - |-
+    func check() async throws {
+      let a = db.from("t").select(cols)
+    }

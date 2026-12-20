@@ -3,7 +3,7 @@ mod scratch;
 use hard_eng::git::{TreeHasher, temp_dir};
 use std::error::Error;
 use std::fs;
-use std::process::Command;
+use std::path::Path;
 
 fn copies() -> std::io::Result<Vec<String>> {
     let prefix = format!("hard-eng-index-{}-", std::process::id());
@@ -21,7 +21,11 @@ fn copies() -> std::io::Result<Vec<String>> {
 #[test]
 fn each_hash_releases_its_index_before_the_next_job() -> Result<(), Box<dyn Error>> {
     let root = scratch::scratch("hash-lifetime")?;
-    let git = |args: &[&str]| Command::new("git").current_dir(&root).args(args).status();
+    let git = |args: &[&str]| {
+        hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(args)
+            .status()
+    };
     assert!(git(&["init", "-q"])?.success());
     fs::write(root.join("file"), "staged")?;
     assert!(git(&["add", "file"])?.success());

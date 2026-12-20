@@ -9,11 +9,10 @@ use scratch::scratch;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use support::write;
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let out = Command::new("git")
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
         .args([
             "-c",
             "user.name=fixture",
@@ -21,10 +20,6 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
             "user.email=fixture@example.invalid",
         ])
         .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .output()?;
     if !out.status.success() {
         return Err(format!(

@@ -1,0 +1,166 @@
+id: hot-path-set-in-loop
+language: JavaScript
+syntax: values
+rule:
+  all:
+    - &constructor
+      any:
+        - pattern: new Set($ARG)
+        - pattern: new Map($ARG)
+    - any:
+        - all:
+            - inside:
+                field: body
+                stopBy: end
+                any:
+                  - pattern: for (const $I of $ITEMS) { $$$ }
+                  - pattern: for (let $I of $ITEMS) { $$$ }
+                  - pattern: for (var $I of $ITEMS) { $$$ }
+            - not:
+                inside:
+                  kind: arrow_function
+                  regex: '^\s*\(\s*[\[{]'
+                  stopBy: end
+            - not:
+                inside:
+                  kind: for_in_statement
+                  stopBy: end
+                  has:
+                    field: right
+                    any:
+                      - *constructor
+                      - has:
+                          stopBy: end
+                          any:
+                            - pattern: new Set($ARG)
+                            - pattern: new Map($ARG)
+        - inside:
+            field: body
+            stopBy: end
+            pattern: for (let $I = $START; $TEST; $NEXT) { $$$ }
+    - not:
+        has:
+          kind: arguments
+          has:
+            stopBy: &function
+              any:
+                - kind: arrow_function
+                - kind: function_expression
+            any:
+              - pattern: $I
+                not: {kind: property_identifier}
+              - all:
+                  - kind: identifier
+                  - pattern: $LOCAL
+                  - inside:
+                      kind: statement_block
+                      stopBy: end
+                      has:
+                        kind: lexical_declaration
+                        has:
+                          kind: variable_declarator
+                          all:
+                            - has:
+                                field: name
+                                pattern: $LOCAL
+                            - has:
+                                field: value
+                                any:
+                                  - &depends
+                                    pattern: $I
+                                  - &uses
+                                    has:
+                                      pattern: $I
+                                      not: {kind: property_identifier}
+                                      stopBy: *function
+                                  - all:
+                                      - inside:
+                                          kind: for_statement
+                                          stopBy: end
+                                      - has:
+                                          kind: identifier
+                                          pattern: $MID
+                                          stopBy: *function
+                                      - any:
+                                          - inside:
+                                              kind: variable_declarator
+                                              follows: &prior
+                                                kind: variable_declarator
+                                                stopBy: end
+                                                all:
+                                                  - has: {field: name, pattern: $MID}
+                                                  - has: {field: value, any: [*depends, *uses]}
+                                          - inside:
+                                              kind: lexical_declaration
+                                              stopBy: end
+                                              follows:
+                                                kind: lexical_declaration
+                                                regex: '^const\b'
+                                                stopBy: end
+                                                has: *prior
+constraints:
+  I:
+    kind: identifier
+---
+bad:
+  - source: 'for (const x of xs) { new Set(keys); new Map(entries) }'
+    lines: [1, 1]
+  - source: 'for (let x of xs) { new Map(entries) }'
+    lines: [1]
+  - source: 'for (let i=0; i<xs.length; i++) { new Set(keys) }'
+    lines: [1]
+  - source: 'for (const x of xs) { const row = x.tags; const t=row.slice(); new Map(t) }'
+    lines: [1]
+  - source: 'for (const x of xs) { new Set(keys.filter(y => y === x)) }'
+    lines: [1]
+  - source: 'for (let i=0; i<xs.length; i++) { items.map(([a,b]) => new Set(keys)) }'
+    lines: [1]
+good:
+  - 'const keys = new Set(ids); for (const x of xs) { keys.has(x) }'
+near:
+  - |-
+    for (let i=0; i<xs.length; i++) { const before=0, row = xs[i]; const tags = row.tags; new Map(tags.slice()) }
+  - |-
+    for (let i=0; i<xs.length; i++) { const row = xs[i], tags = row.tags; new Map(tags.slice()) }
+  - 'for (const x of xs) { new Set(x.tags) }'
+  - 'for (const x of xs) { const tags = xs[x]; new Set(tags) }'
+  - 'for (const x of xs) { let tags = x.tags; new Set(tags) }'
+  - 'for (const x of new Set(keys)) { new Set(keys) }'
+  - 'for (const x of xs) { new Map(x.tags) }'
+  - 'for (const x of xs) { const tags = xs[x]; new Map(tags) }'
+  - 'for (const x of xs) { let tags = x.tags; new Map(tags) }'
+  - 'for (const x of new Map(keys)) { new Map(keys) }'
+  - 'for (let x of xs) { new Set(x.tags) }'
+  - 'for (let x of xs) { const tags = xs[x]; new Set(tags) }'
+  - 'for (let x of xs) { let tags = x.tags; new Set(tags) }'
+  - 'for (let x of new Set(keys)) { new Set(keys) }'
+  - 'for (let x of xs) { new Map(x.tags) }'
+  - 'for (let x of xs) { const tags = xs[x]; new Map(tags) }'
+  - 'for (let x of xs) { let tags = x.tags; new Map(tags) }'
+  - 'for (let x of new Map(keys)) { new Map(keys) }'
+  - 'for (let x=0; x<xs.length; x++) { new Set(x.tags) }'
+  - 'for (let x=0; x<xs.length; x++) { const tags = xs[x]; new Set(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { let tags = x.tags; new Set(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { const row = xs[x]; const tags = row.tags; new Set(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { const row = xs[x]; let tags = row.tags; new Set(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { new Map(x.tags) }'
+  - 'for (let x=0; x<xs.length; x++) { const tags = xs[x]; new Map(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { let tags = x.tags; new Map(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { const row = xs[x]; const tags = row.tags; new Map(tags) }'
+  - 'for (let x=0; x<xs.length; x++) { const row = xs[x]; let tags = row.tags; new Map(tags) }'
+  - 'for (const [x,y] of xs) { new Set(keys) }'
+  - 'for (const item of items) { xs.map(([x,y]) => new Map(entries)) }'
+  - 'for (const {x} of xs) { new Set(keys) }'
+  - 'for (const item of items) { xs.map(({x}) => new Map(entries)) }'
+  - 'for (let [x,y] of xs) { new Set(keys) }'
+  - 'for (let item of items) { xs.map(([x,y]) => new Map(entries)) }'
+  - 'for (let {x} of xs) { new Set(keys) }'
+  - 'for (let item of items) { xs.map(({x}) => new Map(entries)) }'
+  - 'for (const x of xs) { new Set() }'
+  - 'for (const x of xs) { Set(keys) }'
+  - 'for (const x of xs) { new WeakSet(keys) }'
+  - 'for (const x of xs) { const tags = x.tags; new Set(tags.slice()) }'
+  - 'for (let i=0; i<xs.length; i++) { const row = xs[i]; const tags = row.tags; new Map(tags.slice()) }'
+  - 'for (const x of xs) { new Set(keys.filter(y => y === x).concat(x)) }'
+  - 'for (const x of new Set(keys).values()) { new Set(keys) }'
+  - 'for (const x of xs) { const row = x; new Map(row.tags) }'

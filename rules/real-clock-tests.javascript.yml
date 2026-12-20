@@ -1,0 +1,59 @@
+id: real-clock-tests
+language: JavaScript
+scope: test
+rule:
+  any:
+    - pattern: Date.now
+    - pattern: $ROOT.Date.now
+    - pattern: $ROOT?.Date.now
+    - pattern: Temporal.Now
+    - pattern: Date()
+    - pattern: new Date()
+    - kind: new_expression
+      regex: '^new\s+Date$'
+  not:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          - kind: call_expression
+            regex: '(?:^|\.)(?:useFakeTimers|setSystemTime|MockDate\.set|timekeeper\.(?:freeze|travel)|FakeTimers\??\.install)\s*(?:\?\.)?(?:<[^()]*>)?\s*\(|\bspyOn\s*\(\s*(?:(?:global|globalThis|window)\.)?Date\b|\bstubGlobal\s*\(\s*["'']Date["'']'
+          - kind: call_expression
+            has:
+              field: function
+              kind: member_expression
+              all:
+                - has: {field: property, regex: '^install$'}
+                - has:
+                    field: object
+                    kind: call_expression
+                    has: {field: function, regex: '(?:^|\.)FakeTimers\??\.withGlobal$'}
+          - kind: new_expression
+            regex: '^new\s+FakeTime\b'
+---
+bad:
+  - source: |-
+      globalThis.Date.now();
+      window.Date.now();
+    lines: [1, 2]
+  - source: |-
+      const a=Date.now();
+      const b=new Date()
+    lines: [1, 2]
+  - source: 'const at=Date()'
+    lines: [1]
+good:
+  - 'const at=new Date(0)'
+near:
+  - |-
+    vi.useFakeTimers?.(); Date.now();
+  - |-
+    FakeTimers.withGlobal((globalThis)).install(); Date.now();
+  - |-
+    FakeTimers.withGlobal(globalThis).install(); Date.now();
+  - 'vi.useFakeTimers(); Date.now()'
+  - 'jest.setSystemTime(0); new Date()'
+  - 'const s = "Date.now()"'
+  - 'const at=new Date(value)'

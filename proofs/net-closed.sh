@@ -27,6 +27,8 @@ if [ -z "${KEEP_WORK:-}" ]; then
 fi
 cp -a "$fixture" "$work/ws"
 ws=$work/ws
+local_vars=$(git rev-parse --local-env-vars)
+unset $local_vars
 git -C "$ws" init -q
 git -C "$ws" add .gitignore bun.lock bunfig.toml hard-eng.json package.json tsconfig.base.json expected.json packages
 git -C "$ws" -c user.name=trial -c user.email=trial@example.invalid commit -q -m base

@@ -1,0 +1,39 @@
+id: ui-transition-all
+language: css
+scope: web
+oncePerLine: true
+tokens: transition
+rule:
+  any: [{kind: declaration}, {kind: class_name}, {kind: string_value}, {kind: plain_value}]
+---
+bad:
+  - source: |-
+      .card { transition: all 1s; }
+      .icon { transition-property: all; }
+    path: ui/ui-transition-all-bad-0.css
+    lines: [1, 2]
+  - source: |-
+      .card { transition: height 1s, all 2s; }
+    path: ui/ui-transition-all-bad-1.scss
+    lines: [1]
+  - source: |-
+      .transition-all { opacity: 1; }
+    path: ui/ui-transition-all-bad-2.less
+    lines: [1]
+good:
+  - source: |-
+      .card { transition: height 1s; }
+    path: ui/ui-transition-all-good-0.css
+near:
+  - source: |-
+      .transition-all-other { opacity: 1; }
+    path: ui/ui-transition-all-near-0.css
+  - source: |-
+      .no-transition-all { opacity: 1; }
+    path: ui/ui-transition-all-near-1.scss
+  - source: |-
+      /* transition: all */
+    path: ui/ui-transition-all-near-2.less
+  - source: |-
+      .card { transition: all-sizes 1s; }
+    path: ui/ui-transition-all-near-3.css

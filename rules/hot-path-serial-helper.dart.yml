@@ -1,0 +1,83 @@
+id: hot-path-serial-helper
+language: Dart
+rule:
+  kind: call_expression
+  has: {field: function, regex: '(?:^|\.)mapWithConcurrency$'}
+  all:
+    - has:
+        field: arguments
+        any:
+          - has:
+              kind: named_argument
+              regex: '^(?:width|limit|concurrency|maxConcurrency|max_concurrency)\s*:\s*1$'
+          - all:
+              - regex: '^\(\s*[^,]+,\s*1\s*[,)]'
+              - not:
+                  has: {kind: named_argument, regex: '^(?:width|limit|concurrency|maxConcurrency|max_concurrency)\s*:'}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        mapWithConcurrency(xs, 1, f);
+        lib.mapWithConcurrency(xs, 1, f);
+      }
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        mapWithConcurrency(xs, f, width: 1);
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        mapWithConcurrency(xs, f, limit: 1);
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        mapWithConcurrency(xs, f, concurrency: 1);
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        mapWithConcurrency(xs, f, maxConcurrency: 1);
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        mapWithConcurrency(xs, f, max_concurrency: 1);
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, 3, f);
+    }
+near:
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, 1, f, width: 4);
+    }
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, 1, f, limit: 4);
+    }
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, 1, f, concurrency: 4);
+    }
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, 1, f, maxConcurrency: 4);
+    }
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, 1, f, max_concurrency: 4);
+    }
+  - |-
+    Future<void> f() async {
+      mapWithConcurrency(xs, n, f, 1);
+    }
+  - |-
+    Future<void> f() async {
+      const n=1; mapWithConcurrency(xs,n,f);
+    }

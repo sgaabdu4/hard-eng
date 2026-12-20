@@ -1,0 +1,79 @@
+id: hot-path-set-in-loop
+language: rust
+rule:
+  any:
+    - kind: call_expression
+      has:
+        any:
+          - kind: scoped_identifier
+            regex: '^(?:Hash|BTree)Set::from$'
+          - kind: generic_function
+            regex: '\.iter\(\)\s*(?:\.(?:copied|cloned)\(\)\s*)?\.collect::\s*<(?:Hash|BTree)Set\s*<\s*_\s*>\s*>$'
+    - kind: let_declaration
+      has: {field: type, regex: '^(?:Hash|BTree)Set\s*<'}
+      all:
+        - has: {field: value, regex: '\.iter\(\)\s*(?:\.(?:copied|cloned)\(\)\s*)?\.collect\(\)\s*\)*$'}
+  inside:
+    kind: block
+    stopBy: {kind: for_expression}
+    inside: {kind: for_expression}
+  all:
+    - not:
+        has:
+          kind: identifier
+          stopBy: end
+          any:
+            - pattern: $ITEM
+              inside: &loop
+                kind: for_expression
+                stopBy: {kind: for_expression}
+                has:
+                  field: pattern
+                  kind: identifier
+                  pattern: $ITEM
+                  stopBy: end
+  not:
+    inside:
+      any: [{kind: mod_item}, {kind: function_item}]
+      stopBy: end
+      follows:
+        kind: attribute_item
+        regex: '^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
+        stopBy: {not: {any: [{kind: attribute_item}, {kind: line_comment}, {kind: block_comment}]}}
+---
+bad:
+  - source: |-
+      fn check() {
+        for x in xs {
+          let a = HashSet::from(ids);
+          let b = ids.iter().collect::<BTreeSet<_>>();
+        }
+      }
+    lines: [3, 4]
+  - source: |-
+      fn check() {
+        for x in xs { let a: HashSet<_> = ids.iter().collect(); }
+      }
+    lines: [2]
+good:
+  - |-
+    fn check() {
+      let a = HashSet::from(ids);
+    }
+near:
+  - |-
+    fn check() {
+      for x in xs { let a = HashSet::from(x); }
+    }
+  - |-
+    fn check() {
+      for x in xs { let a: HashSet<_> = x.iter().collect(); }
+    }
+  - |-
+    fn check() {
+      for x in xs { let a = ids.iter().collect::<Vec<_>>(); }
+    }
+  - |-
+    fn check() {
+      for x in ids.iter().collect::<HashSet<_>>() { use_it(x); }
+    }

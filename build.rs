@@ -1,7 +1,10 @@
+use serde_saphyr::from_str;
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
+
+#[path = "src/rules/schema.rs"]
+mod schema;
 
 fn hash(path: &Path, digest: &mut Sha256) -> io::Result<()> {
     if path.is_dir() {
@@ -23,7 +26,33 @@ fn hash(path: &Path, digest: &mut Sha256) -> io::Result<()> {
     Ok(())
 }
 
-fn main() -> io::Result<()> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir("rules")? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "invalid rule filename")?;
+        if name == "README.md" || name == "CANDIDATES.md" || name == "LIMITS.md" {
+            continue;
+        }
+        if !entry.file_type()?.is_file() || !name.ends_with(".yml") {
+            return Err(format!("rules/{name}: expected a YAML rule file").into());
+        }
+        schema::documents(&name, &fs::read_to_string(entry.path())?)
+            .map_err(|e| format!("rules/{name}: {e}"))?;
+        files.push(name);
+    }
+    files.sort();
+    let mut source = String::from("&[\n");
+    for name in files {
+        source.push_str(&format!(
+            "({name:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/rules/\", {name:?}))),\n"
+        ));
+    }
+    source.push(']');
+    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("rules.rs"), source)?;
     let mut digest = Sha256::new();
     for input in [
         "build.rs",
@@ -31,6 +60,7 @@ fn main() -> io::Result<()> {
         "Cargo.lock",
         "tools.lock.json",
         "src",
+        "rules",
     ] {
         println!("cargo::rerun-if-changed={input}");
         hash(Path::new(input), &mut digest)?;

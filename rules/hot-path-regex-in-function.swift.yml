@@ -1,0 +1,35 @@
+id: hot-path-regex-in-function
+language: swift
+rule:
+  kind: call_expression
+  regex: '^(?:NSRegularExpression\s*\(\s*pattern:\s*|Regex\s*\(\s*)#*"'
+  inside: {kind: function_declaration, stopBy: end}
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = try Regex("a")
+        let b = try NSRegularExpression(pattern: "b")
+      }
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let a = try NSRegularExpression(pattern: "x", options: [])
+      }
+    lines: [2]
+good:
+  - |-
+    func check() async throws {
+      let ok = known.firstMatch(in: text)
+    }
+near:
+  - |-
+    func check() async throws {
+      let a = try Regex(pattern)
+    }
+  - |-
+    func check() async throws {
+      let b = try NSRegularExpression(pattern: name)
+    }
+  - |-
+    let top = try Regex("x")
