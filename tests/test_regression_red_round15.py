@@ -312,7 +312,7 @@ def test_r15_dart_two_flutter_xcode_nested_braces_bun_script_and_pin_guard(
         called = True
         return True
 
-    monkeypatch.setattr(regression_red, "_gate_eligible", _boom)
+    monkeypatch.setattr(regression_red, "_gate_block", _boom)
     assert (
         regression_red._targets(root, "HEAD", [b_grp], [], None, None, candidates=[])
         == []

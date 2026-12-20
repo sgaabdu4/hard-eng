@@ -1,0 +1,72 @@
+"""The regression proofs that a check owes, and the recap of every failure of a failed check (#1634)."""
+
+from dataclasses import dataclass, field
+
+from gate_config import Gate, Group
+from gate_schedule import CI_LEAVES
+from gate_times import gate_key
+
+NO_OWNER = "no tests gate of this check runs tests at its path in its language"
+SWIFT_LOCK = (
+    "its fix changes Podfile.lock or Package.resolved, and Hard Eng does not run "
+    "a Swift test before such a fix"
+)
+NO_HEAD = "the report of its tests gate holds no passing result for it from this check"
+PASSES = "a check in which it passes proves it"
+LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
+Candidate = tuple[str, str, str, frozenset[str], str]
+
+
+@dataclass
+class Tally:
+    owed: dict[str, dict[tuple[str, str, str], str]] = field(default_factory=dict)
+    ran: int = 0
+
+    def owe(self, reason: str, cand: Candidate) -> None:
+        path, leaf, node, _, fix = cand
+        self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{leaf}"
+
+    def report(self, failed: int) -> None:
+        for reason, names in self.owed.items():
+            shown = ", ".join(f"`{name}`" for name in names.values())
+            print(f"Hard Eng: regression proof owed: {reason}: {shown}.", flush=True)
+        owed = len({key for names in self.owed.values() for key in names})
+        if self.ran or owed:
+            print(
+                f"Hard Eng: regression proofs: {self.ran - failed} proved, "
+                f"{failed} failed, {owed} owed.",
+                flush=True,
+            )
+
+
+def no_gate() -> str:
+    if CI_LEAVES.is_set():
+        return "this check left its tests gates to CI; the CI run proves it"
+    return "no tests gate ran in this check"
+
+
+def no_parent(fix: str) -> str:
+    return f"its fix commit {fix[:12]} has no parent commit"
+
+
+def blocked(why: str, group: Group, gate: Gate) -> str:
+    key = gate_key(group, gate, None)
+    language = group.get("language")
+    part = gate.get("part")
+    if why == "language":
+        return f"Hard Eng has no run before the fix for {language} tests of {key}"
+    if why == "shard" and part:
+        return f"its tests gate {key} runs in shard {part}; the job of shard {part} proves it"
+    if why == "shard":
+        return f"its tests gate {key} runs in the rest job; that job proves it"
+    if why == "install":
+        return (
+            f"the install or code generation of {group['path']} failed in this check; "
+            "a check after it passes proves it"
+        )
+    if why == "gate":
+        return f"its tests gate {key} failed in this check; {PASSES}"
+    return (
+        f"its tests gate {key} starts no test runner that Hard Eng can run on the "
+        "code before the fix"
+    )

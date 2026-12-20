@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
+import run_recap
 from change_size import judged_point
 from gate_config import TEST_FOLDERS, Gate, Group
 from gate_times import gate_budget, gate_key
@@ -197,26 +198,26 @@ def _ranked_owners(
     return [(g, gt) for _, _, g, gt in scored]
 
 
-def _gate_eligible(
+def _gate_block(
     root: Path,
     group: Group,
     gate: Gate,
     failed: set[str],
     shard: str | None,
     installs: Mapping[str, bool] | None,
-) -> bool:
-    if group.get("language") not in SUPPORTED_LANGUAGES or shard == "merge":
-        return False
+) -> str | None:
+    if group.get("language") not in SUPPORTED_LANGUAGES:
+        return "language"
     part = gate.get("part")
-    if shard == "rest" and part:
-        return False
+    if shard == "merge" or (shard == "rest" and part):
+        return "shard"
     if shard is not None and shard != "rest" and part != shard:
-        return False
+        return "shard"
     if installs is not None and installs.get(install_key(group)) is False:
-        return False
+        return "install"
     if gate_key(group, gate, None) in failed:
-        return False
-    return supported_runner(root / group["path"], group, gate)
+        return "gate"
+    return None if supported_runner(root / group["path"], group, gate) else "runner"
 
 
 def _pick_owner(
@@ -243,6 +244,7 @@ def _targets(
     *,
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
+    tally: run_recap.Tally | None = None,
 ) -> list[Target]:
     cands = (
         list(candidates)
@@ -251,31 +253,29 @@ def _targets(
     )
     if not cands:
         return []
+    tally = tally or run_recap.Tally()
     executed = _all_test_groups(groups)
-    if not executed:
-        return []
     failed = set(failed_gates)
-    eligible = [
-        (g, gt)
-        for g, gt in executed
-        if _gate_eligible(root, g, gt, failed, shard, installs)
-    ]
-    if not eligible:
-        return []
+    blocks = [_gate_block(root, g, gt, failed, shard, installs) for g, gt in executed]
+    eligible = [pair for pair, why in zip(executed, blocks, strict=True) if not why]
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
-    for path, leaf, node, files, fix_sha in cands:
+    for cand in cands:
+        path, leaf, node, files, fix_sha = cand
         owners = _ranked_owners(path, eligible, root)
-        if not owners or (
-            owners[0][0].get("language") == "swift"
-            and any(
-                PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"}
-                for f in files
-            )
-        ):
+        if not owners:
+            tally.owe(_no_owner(root, path, executed, blocks), cand)
             continue
-        chosen = _pick_owner(root, owners, path, node, since)
-        if chosen is None or (pre_fix := _parent_commit(root, fix_sha)) is None:
+        if owners[0][0].get("language") == "swift" and any(
+            PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"} for f in files
+        ):
+            tally.owe(run_recap.SWIFT_LOCK, cand)
+            continue
+        if (chosen := _pick_owner(root, owners, path, node, since)) is None:
+            tally.owe(run_recap.NO_HEAD, cand)
+            continue
+        if (pre_fix := _parent_commit(root, fix_sha)) is None:
+            tally.owe(run_recap.no_parent(fix_sha), cand)
             continue
         dedup = (
             pre_fix,
@@ -290,7 +290,19 @@ def _targets(
         found.append(
             Target(path, leaf, chosen[2], files, pre_fix, chosen[0], chosen[1], fix_sha)
         )
+    tally.ran = len(found)
     return found
+
+
+def _no_owner(
+    root: Path, path: str, executed: list[tuple[Group, Gate]], blocks: list[str | None]
+) -> str:
+    if not executed:
+        return run_recap.no_gate()
+    if not (ranked := _ranked_owners(path, executed, root)):
+        return run_recap.NO_OWNER
+    why = blocks[executed.index(ranked[0])] or ""
+    return run_recap.blocked(why, *ranked[0])
 
 
 def _is_test_input(rel: str) -> bool:
@@ -848,6 +860,7 @@ def regression_red_problems(
     installs: Mapping[str, bool] | None = None,
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
+    tally: run_recap.Tally | None = None,
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
@@ -863,6 +876,7 @@ def regression_red_problems(
         installs,
         candidates=candidates,
         since=since,
+        tally=tally,
     ):
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
     if not by_env:
@@ -955,18 +969,22 @@ def check_regressions(
     if order_err is not None:
         print(f"FAIL {order_err}", flush=True)
         return True
-    failed_set = set(failed_gates)
-    if _lockfile_failed(groups, failed_set):
+    tally = run_recap.Tally()
+    if _lockfile_failed(groups, set(failed_gates)):
+        for cand in cands or []:
+            tally.owe(run_recap.LOCKFILE, cand)
+        tally.report(0)
         return False
-    return bool(
-        regression_red_problems(
-            root,
-            point,
-            groups,
-            failed_gates,
-            shard=shard,
-            installs=INSTALLS,
-            candidates=cands,
-            since=since,
-        )
+    problems = regression_red_problems(
+        root,
+        point,
+        groups,
+        failed_gates,
+        shard=shard,
+        installs=INSTALLS,
+        candidates=cands,
+        since=since,
+        tally=tally,
     )
+    tally.report(len(problems))
+    return bool(problems)
