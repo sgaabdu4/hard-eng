@@ -33,6 +33,18 @@ the enclosing block or file. The damaged text could contain the
 exception that would excuse the match. This can also hide a genuine
 finding later in the same block. Rule examples must parse completely.
 
+## Reference checks on pushes
+
+On a push event the base is the branch tip before the push. A forged
+answer that an earlier push put on the branch is then part of the base.
+A second push soon after the first can cancel the run that would have
+failed. A forged answer pushed directly to the target branch is in the
+base of every later pull request. The pull request check catches a
+forged answer introduced by that pull request. It serves as the gate
+only when a host rule requires every change to the target branch to
+go through a pull request. A push run alone does not prove the
+reference answers.
+
 ## Single-file limits
 
 The Python import resolver joins branches without evaluating conditions.
@@ -86,9 +98,24 @@ The grammar can represent a non-variable name as its own token kind.
 | --- | --- | --- |
 | Shared | Declaration values, assignment right sides, operands, conditions, calls and arguments, receivers, indices, grouping, collection values, expression statements, returns, interpolation and awaited expressions | Member names after a dot, labels, type names and import sources |
 | JavaScript and JSX | Initializers and increments in loop headers, iteration sources, constructor calls, arrow bodies, sequences, ternaries, spread, computed keys in subscripts, shorthand properties, export values and JSX expressions | Uncomputed property keys, binding keys in pairs, import names before an alias and export aliases |
-| TypeScript and TSX | Web reads plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names plus type annotations |
+| TypeScript and TSX | Web reads, with export values limited to `export { d }`, `export default d` and `export { d as e }`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names plus type annotations |
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
-| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, list and map values, thrown expressions and string substitutions | Named argument labels and signature names |
+| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. List values and map values are reads. A set entry and a map key count as writes. | Named argument labels and signature names |
+
+In JavaScript, JSX, TypeScript and TSX, neither the re-exported name in
+`export { d } from "./x"` nor the alias in `export { e as d }` writes
+the local `d`. If the only write is `let d = 0`, the engine reports
+`setTimeout(run, d)` even when the reference does not. The ruling of
+20 December 2026 allows this engine-only finding because the local
+delay has one literal value.
+
+In TypeScript and TSX, `export = d` and `export as namespace d` have
+the same syntax tree. The identifier under `export_statement` has no
+field name, so the engine counts it as a write and stops following
+`d`. The ruling of 20 December 2026 records this known miss against
+the reference for follow-up alongside Dart function names (R2).
+The reviewer found `export =` in 48 of 48,004 real files. None used
+the exported name as a delay.
 
 Repeated Python imports still need one matching path. An import or a
 write of its name in a switch, a `finally` block or a loop with an

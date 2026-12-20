@@ -1,6 +1,178 @@
 use hard_eng::rules::Engine;
 
 #[test]
+fn documented_reads_preserve_the_only_write() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let mut failures = Vec::new();
+    let mut check = |path: &str, source: String, expected: &[u32]| -> Result<(), String> {
+        let rule = if path.ends_with(".py") || path.ends_with(".dart") {
+            "hot-path-regex-in-function"
+        } else {
+            "hot-path-next-frame"
+        };
+        let (hits, partial) = engine.scan([(path, source.as_str())])?.into_parts();
+        let lines = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some(rule))
+            .map(|h| h.line)
+            .collect::<Option<Vec<_>>>();
+        if lines.as_deref() != Some(expected) || !partial.is_empty() {
+            failures.push(format!(
+                "{path} expected {expected:?}, got {lines:?} {partial:?} {source:?}"
+            ));
+        }
+        Ok(())
+    };
+    for ext in ["js", "jsx", "ts", "tsx"] {
+        let mut web = |read: &str, expected: &[u32]| {
+            check(
+                &format!("src/a.{ext}"),
+                format!("let d = 0;\n{read}\nsetTimeout(run, d);"),
+                expected,
+            )
+        };
+        for read in [
+            "const v = d;",
+            "v = d;",
+            "d + 1;",
+            "if (d) {}",
+            "while (d) {}",
+            "d();",
+            "h(d);",
+            "d.toFixed();",
+            "a[d];",
+            "(d);",
+            "[d];",
+            "h({a: d});",
+            "d;",
+            "function g() { return d; }",
+            "h(`${d}`);",
+            "async function g() { await d; }",
+            "for (d; ; ) {}",
+            "for (; ; d) {}",
+            "for (let i = 0; i < d; i++) {}",
+            "for (const x of d) {}",
+            "new H(d);",
+            "new d();",
+            "const g = () => d;",
+            "h((x, d));",
+            "h(x ? d : 1);",
+            "h(...d);",
+            "h(a[d]);",
+            "h({d});",
+            "export { d };",
+            "export default d;",
+            "export { d as e };",
+            "export { d } from \"./x\";",
+            "export { e as d };",
+        ] {
+            web(read, &[3])?;
+        }
+        if matches!(ext, "jsx" | "tsx") {
+            web("h(<A v={d} />);", &[3])?;
+        }
+        if matches!(ext, "ts" | "tsx") {
+            for read in ["h(d as number);", "h(d satisfies number);", "h(d!);"] {
+                web(read, &[3])?;
+            }
+            web("export = d;", &[])?;
+        }
+        if ext == "ts" {
+            web("h(<number>d);", &[3])?;
+        }
+    }
+    for read in [
+        "v: str = p",
+        "v = p",
+        "p + q",
+        "if p: pass",
+        "while p: pass",
+        "p()",
+        "h(p)",
+        "p.upper()",
+        "a[p]",
+        "(p)",
+        "[p]",
+        "(p, 1)",
+        "p",
+        "def g(): return p",
+        "f'{p}'",
+        "async def g(): await p",
+        "for x in p: pass",
+        "[p for x in xs]",
+        "[x for x in xs if p]",
+        "[x for x in p]",
+        "{p for x in xs}",
+        "{x: p for x in xs}",
+        "(p for x in xs)",
+        "(x for x in xs if p)",
+        "xs[p:]",
+        "xs[:p]",
+        "def g(a=p): pass",
+        "h(k=p)",
+        "p if c else q",
+        "{p: 1}",
+        "{1: p}",
+        "f'{p}' 'x'",
+        "raise p",
+    ] {
+        check(
+            "src/a.py",
+            format!("import re\np = 'a'\n{read}\ndef f(): return re.compile(p)"),
+            &[4],
+        )?;
+    }
+    for read in [
+        "final x = p;",
+        "x = p;",
+        "p + q;",
+        "if (p) {}",
+        "p();",
+        "h(p);",
+        "p.length;",
+        "l[p];",
+        "final y = (p);",
+        "final l = [p];",
+        "p;",
+        "return p;",
+        "print('$p');",
+        "print('${p}');",
+        "await p;",
+        "for (final x in p) {}",
+        "final g = () => p;",
+        "h(k: p);",
+        "final c = b ? p : q;",
+        "final m = {1: p};",
+        "throw p;",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("var p = 'a';\ng() async {{ {read} }}\nf() => RegExp(p);"),
+            &[3],
+        )?;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for value in ["{p: 1}", "{h(p): 1}", "{p}", "{h(p)}"] {
+        let source = format!("var p = 'a'; void g() {{ final m = {value}; }} f() => RegExp(p);");
+        let (hits, partial) = engine.scan([("lib/a.dart", source.as_str())])?.into_parts();
+        assert!(partial.is_empty());
+        assert!(
+            !hits
+                .iter()
+                .any(|h| h.rule.as_deref() == Some("hot-path-regex-in-function")),
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn annotated_patterns_still_require_one_write() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for (initial, branch, expected) in [

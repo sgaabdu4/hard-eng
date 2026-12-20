@@ -228,9 +228,9 @@ Regenerating the snapshots does not grant approval.
 
 Set `BASE_SHA` before running the gate or pushing. A missing base or
 a comparison against HEAD itself fails. Local checks and pull requests
-use the merge base with that commit. CI passes the pull request base,
-the commit before a push or the required manual input. A push compares
-directly with the previous commit. A first push with an all-zero base
+use the merge base with that commit. CI supplies the pull request base
+for pull requests and requires a base for manual runs. A push compares directly
+with the branch tip before the push. A first push with an all-zero base
 replays every case. An unchanged rule ID, path, source, reference pin
 and adapter must keep the same answer, even if both columns were
 regenerated. Changing the reference adapter or its tables requires a

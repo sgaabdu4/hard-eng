@@ -578,6 +578,18 @@ fn known_position(id: &Node, target: bool) -> bool {
             }
             "if_statement" | "while_statement" | "do_statement" => !direct || field("condition"),
             "pair_pattern" => !direct || field("key"),
+            "export_statement" => !direct || field("value"),
+            "map_element" | "throw_expression" => {
+                id.lang() == &Language::Dart
+                    && parent
+                        .field("value")
+                        .is_some_and(|value| value.range().contains(&id.range().start))
+            }
+            "set_or_map_literal" => id
+                .ancestors()
+                .take(depth)
+                .last()
+                .is_some_and(|entry| entry.kind() == "map_element"),
             "with_statement" | "with_clause" | "with_item" => {
                 id.lang() == &Language::Python && !direct
             }
@@ -696,7 +708,7 @@ fn known_position(id: &Node, target: bool) -> bool {
             | "switch_expression_case"
             | "match_statement"
             | "case_clause"
-            | "export_statement"
+            | "export_clause"
             | "import_statement"
             | "import_from_statement"
             | "aliased_import"
