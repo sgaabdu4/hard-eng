@@ -1,7 +1,13 @@
-use hard_eng::install::marked_block;
-use std::collections::BTreeSet;
+mod scratch;
+mod support;
+
+use hard_eng::install::{END, START, marked_block};
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::process::Command;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -61,5 +67,268 @@ fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
     let usage = usage_words()?;
     assert!(usage.contains("check"), "usage words: {usage:?}");
     assert_eq!(block_words(), usage);
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Folder,
+    File(Vec<u8>),
+    Link(PathBuf),
+}
+
+fn walk(root: &Path, at: &Path, tree: &mut BTreeMap<PathBuf, Entry>) -> Tested {
+    for item in fs::read_dir(at)? {
+        let path = item?.path();
+        let kind = fs::symlink_metadata(&path)?.file_type();
+        let entry = if kind.is_symlink() {
+            Entry::Link(fs::read_link(&path)?)
+        } else if kind.is_dir() {
+            walk(root, &path, tree)?;
+            Entry::Folder
+        } else {
+            Entry::File(fs::read(&path)?)
+        };
+        tree.insert(path.strip_prefix(root)?.to_path_buf(), entry);
+    }
+    Ok(())
+}
+
+fn tree(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
+    let mut found = BTreeMap::new();
+    walk(root, root, &mut found)?;
+    Ok(found)
+}
+
+fn install(root: &Path) -> Result<Output, Box<dyn Error>> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root"])
+        .arg(root)
+        .output()?)
+}
+
+fn installed(root: &Path) -> Result<String, Box<dyn Error>> {
+    let out = install(root)?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(0), "stderr: {said}");
+    Ok(String::from_utf8(out.stdout)?)
+}
+
+fn refused(root: &Path, case: &str) -> Result<String, Box<dyn Error>> {
+    refused_at(root, root, case)
+}
+
+fn refused_at(given: &Path, root: &Path, case: &str) -> Result<String, Box<dyn Error>> {
+    let before = tree(root)?;
+    let out = install(given)?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{case}: stderr: {said}");
+    assert!(said.starts_with("hard-eng: "), "{case}: {said}");
+    let next = said
+        .split_once("Next step: ")
+        .map(|(_, next)| next.trim())
+        .ok_or_else(|| format!("{case}: no next step in {said:?}"))?;
+    assert!(next.len() > 10, "{case}: {said}");
+    assert!(out.stdout.is_empty(), "{case}");
+    assert_eq!(tree(root)?, before, "{case}: a refusal changed a file");
+    Ok(said)
+}
+
+fn read(root: &Path, name: &str) -> Result<String, Box<dyn Error>> {
+    Ok(fs::read_to_string(root.join(name))?)
+}
+
+const OVERRIDE_BLOCK: &str = "<!-- hard-eng:start -->\nRead and follow [shared instructions](AGENTS.md) before repository work.\n<!-- hard-eng:end -->\n";
+
+#[test]
+fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
+    let root = scratch::scratch("install-new")?;
+    let said = installed(&root)?;
+    assert_eq!(read(&root, "AGENTS.md")?, marked_block());
+    assert_eq!(said.trim(), "hard-eng install: wrote AGENTS.md");
+    let here = scratch::scratch("install-new-here")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .arg("install")
+        .current_dir(&here)
+        .output()?;
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(read(&here, "AGENTS.md")?, marked_block());
+    Ok(())
+}
+
+#[test]
+fn install_puts_the_block_above_the_project_lines_and_keeps_their_bytes() -> Tested {
+    let root = scratch::scratch("install-own-lines")?;
+    let own = "# Project rules\r\n\r\n- keep this line\n\n\nlast line with no end";
+    support::write(&root, "AGENTS.md", own)?;
+    installed(&root)?;
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\n{own}", marked_block())
+    );
+    Ok(())
+}
+
+#[test]
+fn install_replaces_an_old_block_in_place_and_keeps_the_project_lines() -> Tested {
+    let root = scratch::scratch("install-old-block")?;
+    let own = "\n# Project rules\n- keep this line\n";
+    support::write(
+        &root,
+        "AGENTS.md",
+        &format!("{START}\nan older block body\nwith two lines\n{END}\n{own}"),
+    )?;
+    installed(&root)?;
+    let after = read(&root, "AGENTS.md")?;
+    assert_eq!(after, format!("{}{own}", marked_block()));
+    assert_eq!(after.matches(START).count(), 1);
+    assert_eq!(after.matches(END).count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_second_install_writes_nothing() -> Tested {
+    let root = scratch::scratch("install-twice")?;
+    support::write(&root, "AGENTS.md", "own line\n")?;
+    support::write(&root, "AGENTS.override.md", "own override line\n")?;
+    installed(&root)?;
+    let first: Vec<_> = ["AGENTS.md", "AGENTS.override.md"]
+        .iter()
+        .map(|name| fs::metadata(root.join(name)))
+        .collect::<Result<_, _>>()?;
+    let said = installed(&root)?;
+    assert_eq!(said.trim(), "hard-eng install: unchanged");
+    for (name, before) in ["AGENTS.md", "AGENTS.override.md"].iter().zip(first) {
+        let after = fs::metadata(root.join(name))?;
+        assert_eq!(after.ino(), before.ino(), "{name}");
+        assert_eq!(after.modified()?, before.modified()?, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn install_changes_no_file_but_the_two_rule_files() -> Tested {
+    let root = scratch::scratch("install-nothing-else")?;
+    for (name, text) in [
+        ("AGENTS.md", "own line\n"),
+        ("AGENTS.override.md", "own override line\n"),
+        ("README.md", "readme\n"),
+        ("src/main.rs", "fn main() {}\n"),
+        (".claude/settings.json", "{}\n"),
+        (".codex/config.toml", "\n"),
+        (".agents/skills/own/SKILL.md", "own skill\n"),
+        ("nested/AGENTS.md", "nested rules\n"),
+    ] {
+        support::write(&root, name, text)?;
+    }
+    let mut before = tree(&root)?;
+    installed(&root)?;
+    let mut after = tree(&root)?;
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        assert_ne!(
+            before.remove(Path::new(name)),
+            after.remove(Path::new(name))
+        );
+    }
+    assert_eq!(after, before);
+    Ok(())
+}
+
+#[test]
+fn an_existing_override_gets_the_one_line_block_and_keeps_its_lines() -> Tested {
+    let root = scratch::scratch("install-override")?;
+    let own = "# Local override\n- own rule\n";
+    support::write(&root, "AGENTS.override.md", own)?;
+    installed(&root)?;
+    assert_eq!(
+        read(&root, "AGENTS.override.md")?,
+        format!("{OVERRIDE_BLOCK}\n{own}")
+    );
+    Ok(())
+}
+
+#[test]
+fn install_creates_no_override_file() -> Tested {
+    let root = scratch::scratch("install-no-override")?;
+    installed(&root)?;
+    assert!(!root.join("AGENTS.override.md").exists());
+    Ok(())
+}
+
+fn planted_texts() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        (
+            "two start markers",
+            format!("{START}\nbody\n{END}\n\n{START}\nmore\n").into_bytes(),
+        ),
+        (
+            "two end markers",
+            format!("{START}\nbody\n{END}\n\n{END}\n").into_bytes(),
+        ),
+        (
+            "a start marker with no end marker",
+            format!("{START}\nbody\n\nown line\n").into_bytes(),
+        ),
+        (
+            "an end marker with no start marker",
+            format!("own line\n{END}\n").into_bytes(),
+        ),
+        (
+            "an end marker before the start marker",
+            format!("{END}\nown line\n{START}\n").into_bytes(),
+        ),
+        (
+            "a marker pair below line 1",
+            format!("# Own\n\n{START}\nbody\n{END}\n").into_bytes(),
+        ),
+        (
+            "other text on the start marker line",
+            format!("{START} own words\nbody\n{END}\n").into_bytes(),
+        ),
+        (
+            "other text on the end marker line",
+            format!("{START}\nbody {END}\nown line\n").into_bytes(),
+        ),
+        ("text that is not UTF-8", b"own \xff\xfe line\n".to_vec()),
+    ]
+}
+
+#[test]
+fn each_planted_agents_md_is_refused_with_a_next_step() -> Tested {
+    for (case, bytes) in planted_texts() {
+        let root = scratch::scratch("install-planted-agents")?;
+        support::write(&root, "AGENTS.override.md", "own override line\n")?;
+        fs::write(root.join("AGENTS.md"), bytes)?;
+        refused(&root, case)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn each_planted_override_is_refused_before_agents_md_is_written() -> Tested {
+    for (case, bytes) in planted_texts() {
+        let root = scratch::scratch("install-planted-override")?;
+        fs::write(root.join("AGENTS.override.md"), bytes)?;
+        refused(&root, case)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_root_that_is_not_a_folder_is_refused() -> Tested {
+    let root = scratch::scratch("install-root-file")?;
+    support::write(&root, "file", "text\n")?;
+    refused_at(&root.join("file"), &root, "a file as the root")?;
+    refused_at(&root.join("missing"), &root, "a missing root")?;
+    Ok(())
+}
+
+#[test]
+fn a_rule_file_that_is_a_folder_is_refused() -> Tested {
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        let root = scratch::scratch("install-folder")?;
+        fs::create_dir(root.join(name))?;
+        refused(&root, &format!("{name} as a folder"))?;
+    }
     Ok(())
 }
