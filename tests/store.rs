@@ -59,6 +59,7 @@ impl Repo {
 }
 
 fn assert_fresh_failure(repo: &Repo) -> Fine {
+    fs::remove_dir_all(&repo.records)?;
     let second = repo.run("verify")?;
     let saved = repo.records(&["js-test", "changed-lines-covered"])?;
     if repo.store().exists() {
@@ -232,6 +233,52 @@ fn an_unexplained_install_link_must_resolve_inside_the_project() -> Fine {
         assert!(note(&second).contains("outside"), "{second}");
         fs::remove_file(link)?;
         assert!(passed(&repo)?.contains("result store: hit"));
+    }
+    Ok(())
+}
+
+fn nested_project(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    let top = repo.root.with_file_name("repository");
+    fs::create_dir(&top)?;
+    fs::rename(repo.root.join(".git"), top.join(".git"))?;
+    fs::rename(&repo.root, top.join("app"))?;
+    repo.root = top.join("app");
+    write(&top, "lib/value.ts", "export const value = 1;\n")?;
+    git(&top, &["add", "-A"])?;
+    git(&top, &["commit", "-qm", "nested"])?;
+    repo.base = git(&top, &["rev-parse", "HEAD"])?;
+    value_test(&repo, "../../../../lib/value.ts")?;
+    Ok(repo)
+}
+
+#[test]
+fn a_sibling_edit_in_the_same_repository_cannot_reuse_a_pass() -> Fine {
+    let repo = nested_project("store-sibling")?;
+    passed(&repo)?;
+    assert!(passed(&repo)?.contains("result store: hit"));
+    write(&repo.root, "../lib/value.ts", "export const value = 2;\n")?;
+    assert_fresh_failure(&repo)
+}
+
+#[test]
+fn a_sibling_is_in_the_key_whether_untracked_or_ignored() -> Fine {
+    let repo = nested_project("store-sibling-untracked")?;
+    let top = repo.root.parent().ok_or("repository")?;
+    write(top, ".gitignore", "ignored\n")?;
+    let tree = hard_eng::git::TreeHasher::new(&repo.root);
+    let first = tree.hash()?;
+    passed(&repo)?;
+    for name in ["untracked", "ignored"] {
+        for value in ["first", "second"] {
+            write(top, name, value)?;
+            let cold = passed(&repo)?;
+            assert!(note(&cold).starts_with("miss, stored"), "{cold}");
+            assert!(passed(&repo)?.contains("result store: hit"));
+        }
+        if name == "untracked" {
+            assert_ne!(tree.hash()?, first);
+        }
     }
     Ok(())
 }

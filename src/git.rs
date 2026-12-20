@@ -151,6 +151,10 @@ pub fn temp_dir() -> PathBuf {
         .clone()
 }
 
+pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
+    accepted_top(&trusted_git(root)?, root)
+}
+
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
     let program = trusted_git(root)?;
     let top = accepted_top(&program, root)?;
@@ -590,7 +594,8 @@ impl TreeHasher {
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
-        refuse_hidden(&self.root)?;
+        let top = repository(&self.root)?;
+        refuse_hidden(&top)?;
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         match fs::copy(&real, &self.index) {
@@ -601,7 +606,7 @@ impl TreeHasher {
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(&self.root, &["add", "-A", "--", "."], Some(&self.index))?;
+        git(&top, &["add", "-A", "--", "."], Some(&self.index))?;
         let out = git(&self.root, &["write-tree"], Some(&self.index))?;
         Ok(utf8(&out)?.trim().to_owned())
     }

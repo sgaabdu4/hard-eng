@@ -195,14 +195,11 @@ pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
     let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
         unnamed("the package graph cannot name the packages that the tests depend on")
     })?;
-    if inputs
-        .left_out
-        .iter()
-        .any(|path| path.starts_with(inputs.root))
-    {
+    let top = git::repository(inputs.root).map_err(|e| unnamed(e.0))?;
+    if inputs.left_out.iter().any(|path| path.starts_with(&top)) {
         return Err(unnamed("the store or records folder is inside the project"));
     }
-    folders(inputs.root, Some(&packages), &mut text)?;
+    folders(&top, inputs.root, Some(&packages), &mut text)?;
     settings(inputs, &closure, &mut text)?;
     installed(inputs.root, &packages, &mut text)?;
     Ok(Snapshot {
@@ -298,8 +295,9 @@ pub fn check(
     wanted.extend(lockfiles(root)?);
     write_settings(root, &wanted, &mut text)?;
     installed(root, inputs.packages, &mut text)?;
-    if job == jobs::TYPES {
-        folders(root, None, &mut text)?;
+    let top = git::repository(root).map_err(|e| unnamed(e.0))?;
+    if job == jobs::TYPES || root != top {
+        folders(&top, root, None, &mut text)?;
     }
     Ok(sha256_hex(text.body.as_bytes()))
 }
@@ -370,11 +368,18 @@ fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
 
 fn folders(
     root: &Path,
+    project: &Path,
     separate_installs: Option<&BTreeSet<String>>,
     text: &mut Text,
 ) -> Result<(), Unnamed> {
     let mut files = Vec::new();
-    walk(root, "", separate_installs, &mut files, text)?;
+    let prefix = project
+        .strip_prefix(root)
+        .map_err(|_| unnamed("project is outside the repository"))?;
+    if root != project {
+        text.line(&["project", text_of(prefix)?]);
+    }
+    walk(root, prefix, "", separate_installs, &mut files, text)?;
     text.files += files.len();
     let workers = files.len().div_ceil(256).clamp(1, 4);
     std::thread::scope(|scope| {
@@ -402,6 +407,7 @@ fn folders(
 
 fn walk(
     root: &Path,
+    prefix: &Path,
     dir: &str,
     separate_installs: Option<&BTreeSet<String>>,
     files: &mut Vec<String>,
@@ -417,19 +423,33 @@ fn walk(
             )));
         }
         if name == "node_modules"
-            && separate_installs.is_some_and(|packages| dir.is_empty() || packages.contains(dir))
+            && let Ok(local) = Path::new(dir).strip_prefix(prefix)
+            && separate_installs.is_some_and(|packages| {
+                local.as_os_str().is_empty() || packages.contains(&git::shown(local))
+            })
         {
             continue;
         }
         let relative = join(dir, &name);
         match kind {
             Kind::Link => {
+                if !prefix.as_os_str().is_empty()
+                    && Path::new(&relative).starts_with(prefix)
+                    && !root
+                        .join(&relative)
+                        .canonicalize()
+                        .is_ok_and(|p| p.starts_with(root.join(prefix)))
+                {
+                    return Err(unnamed(format!(
+                        "the link {relative} points outside the project"
+                    )));
+                }
                 text.body
                     .push_str(&link_line(root, &relative, separate_installs.is_none())?)
             }
             Kind::Folder => {
                 text.line(&["folder", &relative]);
-                walk(root, &relative, separate_installs, files, text)?;
+                walk(root, prefix, &relative, separate_installs, files, text)?;
             }
             Kind::Other => files.push(relative),
         }
