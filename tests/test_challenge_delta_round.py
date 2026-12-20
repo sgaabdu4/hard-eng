@@ -661,6 +661,7 @@ def test_a_delta_round_after_a_rebase_with_thousands_of_new_files_gives_their_co
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, "base_only.py", "base = 1\n")
     rebased_onto(branch, 9, "shared_9 = 90\n")
     for index in range(5000):
         (branch / f"module_{index:04}.py").write_text(f"value = {index}\n")
@@ -675,4 +676,6 @@ def test_a_delta_round_after_a_rebase_with_thousands_of_new_files_gives_their_co
     assert 4000 < int(found[1]) < 5000
     names = (f"module_{index:04}.py" for index in range(5000))
     left = next(name for name in names if f"\n{name}:1: " not in prompt)
-    assert left in git(branch, *shlex.split(found[2])[1:])
+    listing = git(branch, *shlex.split(found[2])[1:])
+    assert left in listing
+    assert "base_only.py" not in listing
