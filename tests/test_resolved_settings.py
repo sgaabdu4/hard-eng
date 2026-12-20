@@ -531,7 +531,9 @@ DART = ("dart", "dead-code-duplicates")
 
 def short_sentences(lines: list[str]) -> bool:
     return all(
-        len(sentence.split()) <= 20 for line in lines for sentence in line.split(". ")
+        len(sentence.split()) <= 20
+        for line in lines
+        for sentence in line.split(" (gates: ")[0].split(". ")
     )
 
 
@@ -584,6 +586,7 @@ LIMITS = "lint.mccabe.max-complexity 10, lint.pylint.max-branches 12, lint.pylin
 EIGHT = "lint.mccabe.max-complexity 8"
 SETTINGS_EIGHT = "[tool.ruff.lint.mccabe]\nmax-complexity = 8\n"
 SETTINGS_NINE = "[tool.ruff.lint.mccabe]\nmax-complexity = 9\n"
+TWO_PACKAGES = {"a/a.py": "x = 1\n", "b/a.py": "x = 1\n"}
 PACKAGE = {"pkg/pyproject.toml": SETTINGS_EIGHT, "pkg/a.py": "x = 1\n"}
 READY = ("Ready", None, None)
 
@@ -636,8 +639,8 @@ READY = ("Ready", None, None)
                 ("pkg", "lint", [*COMPLEXITY[:4], "--extend-select", "C901"]),
             ],
             [
-                f"Hard Eng limits, Ruff gate complexity (.): {LIMITS}",
-                f"Hard Eng limits, Ruff gate lint (pkg): {EIGHT}.",
+                f"Hard Eng limits, Ruff: {LIMITS[:-1]} (gates: complexity (.)).",
+                f"Hard Eng limits, Ruff: {EIGHT} (gates: lint (pkg)).",
             ],
             id="different values name their gates",
         ),
@@ -649,8 +652,8 @@ READY = ("Ready", None, None)
                 ("pkg", "lint", [*COMPLEXITY[:4], "--extend-select", "C901"]),
             ],
             [
-                "Hard Eng limits, Ruff gate lint (.): lint.mccabe.max-complexity 10.",
-                f"Hard Eng limits, Ruff gate lint (.), gate lint (pkg): {EIGHT}.",
+                "Hard Eng limits, Ruff: lint.mccabe.max-complexity 10 (gates: lint (.)).",
+                f"Hard Eng limits, Ruff: {EIGHT} (gates: lint (.), lint (pkg)).",
             ],
             id="one gate under two settings files",
         ),
@@ -667,10 +670,39 @@ READY = ("Ready", None, None)
                 ("tools/api", "lint", [*COMPLEXITY[:4], "--extend-select", "C901"]),
             ],
             [
-                f"Hard Eng limits, Ruff gate lint (services/api): {EIGHT}.",
-                "Hard Eng limits, Ruff gate lint (tools/api): lint.mccabe.max-complexity 9.",
+                f"Hard Eng limits, Ruff: {EIGHT} (gates: lint (services/api)).",
+                "Hard Eng limits, Ruff: lint.mccabe.max-complexity 9 (gates: lint (tools/api)).",
             ],
             id="same last folder name",
+        ),
+        pytest.param(
+            "",
+            TWO_PACKAGES,
+            [
+                ("a", "lint", LINT),
+                ("a", "complexity", COMPLEXITY),
+                ("b", "lint", LINT),
+                ("b", "complexity", COMPLEXITY),
+            ],
+            [f"Hard Eng limits, Ruff: {LIMITS}"],
+            id="two packages, one value set",
+        ),
+        pytest.param(
+            "",
+            {**TWO_PACKAGES, "c/pyproject.toml": SETTINGS_EIGHT, "c/a.py": "x = 1\n"},
+            [
+                ("a", "lint", LINT),
+                ("a", "complexity", COMPLEXITY),
+                ("b", "lint", LINT),
+                ("b", "complexity", COMPLEXITY),
+                ("c", "lint", [*COMPLEXITY[:4], "--extend-select", COMPLEXITY[5]]),
+                ("c", "complexity", COMPLEXITY),
+            ],
+            [
+                f"Hard Eng limits, Ruff: {LIMITS[:-1]} (gates: complexity (a), complexity (b), complexity (c), lint (a), lint (b)).",
+                f"Hard Eng limits, Ruff: {EIGHT}, lint.pylint.max-branches 12, lint.pylint.max-statements 50 (gates: lint (c)).",
+            ],
+            id="three packages, two value sets",
         ),
     ],
 )
