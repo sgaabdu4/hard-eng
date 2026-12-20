@@ -1,6 +1,6 @@
 # Backlog batch 5: the release flow cut
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -59,16 +59,16 @@ Authority: Autonomous — the coordinator's builder brief of 20 Dec 2026 authori
 
 ## Acceptance + steps
 
-- [ ] Logic: `.hooks/release_deploys.py` imports no `re` and builds no pattern, and its import list is as on develop; `owed_cut` reads the decimal digits between `Fix ` and ` more recorded findings` in the debt check's answer with string methods, and no number in that form gives 0; a passing production workflow costs no regex compile more than on develop (coordinator review round 3: "Two project rules meet here: no constant regex built inside a function, and no added compile on a passing hook. So the repair uses no regex at all.") → `tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`, unchanged; the builder's count of regex compiles of the import and `release_hits` on a passing production workflow (log outside the repository)
-- [ ] Logic: the added Git reads run only on the failing path of the release flow check (brief: "Added work is allowed only when it is the fix itself") → N/A — the coordinator times hooks
-- [ ] Regression: a project that owes a cut gets steps that name the number and put the flow change in the PR that pays it, in this order: the Hard Eng update PR first, as it owes no cut, then the flow change, then the join of the release branch into `develop`, which the present steps already give; a project that owes no cut, or whose debt file does not parse, gets the present steps (the ported test's rows, brief: "port them … if they still fit"); the number is the cut that the debt check itself asks of a PR into the release branch, before and after `adopt`, read from `debt.shrink_problems` at `debt.debt_point` of the release base, with no second count; a waiting mark on the release base owes none, as `debt.waiting_problems` gives; `.hooks/debt.py` is unchanged (issue #1428 acceptance 1 to 3; coordinator review round 1) → `tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`; the test of `fix/rolling-c-1217` (`9dc336f45`) and its fix (`122a33b07`), ported, and in review round 1 a test commit with the rows before adopt, after adopt and with a waiting mark, then its fix; fixed file `.hooks/release_deploys.py`
-- [ ] Logic: a project with no debt file, or whose debt file does not parse, gets the present steps → `tests/test_release_deploys.py::test_a_project_with_no_readable_debt_record_gets_the_present_steps`
-- [ ] Logic: with no `origin/<release>` ref the debt check cannot judge the PR, so the steps name no cut → `tests/test_release_deploys.py::test_a_project_with_no_release_base_ref_gets_the_present_steps`
-- [ ] Logic: the old stops still stop: a production project based on its default branch → `tests/test_release_deploys.py::test_a_production_project_based_on_its_default_branch_fails`
-- [ ] Logic: each printed line is asserted word for word: the release flow steps → `tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`
-- [ ] Logic: no new module, check, option or dependency; no suppression, skip marker, ignore comment, allowlist entry or baseline; no code comment; no project, client or person name and no local path; no old code removed; no assertion prints a mapping built from the process environment → N/A — the static and quick checks and the coordinator's review of the diff
-- [ ] Logic: each fix commit follows its own test commit, after this plan; the coordinator's review round 1 adds one test commit and one fix commit for each must fix; each regression test failed on the unchanged code, and its failing output is in the builder's log; at most 30 commits; each changed file stays at or under 1,000 lines → N/A — the builder runs `plan_order.order_problem`, which must print `order: None`, and counts the lines of each changed file
-- [ ] Logic: the report names each fix that touches a hook path, and gives, for each issue, which faults are gone and which stay open → N/A — the builder's final report to the coordinator
+- [x] Logic: `.hooks/release_deploys.py` imports no `re` and builds no pattern, and its import list is as on develop; `owed_cut` reads the decimal digits between `Fix ` and ` more recorded findings` in the debt check's answer with string methods, and no number in that form gives 0; a passing production workflow costs no regex compile more than on develop (coordinator review round 3: "Two project rules meet here: no constant regex built inside a function, and no added compile on a passing hook. So the repair uses no regex at all.") → `tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`, unchanged; the builder's count of regex compiles of the import and `release_hits` on a passing production workflow (log outside the repository)
+- [x] Logic: the added Git reads run only on the failing path of the release flow check (brief: "Added work is allowed only when it is the fix itself") → N/A — the coordinator times hooks
+- [x] Regression: a project that owes a cut gets steps that name the number and put the flow change in the PR that pays it, in this order: the Hard Eng update PR first, as it owes no cut, then the flow change, then the join of the release branch into `develop`, which the present steps already give; a project that owes no cut, or whose debt file does not parse, gets the present steps (the ported test's rows, brief: "port them … if they still fit"); the number is the cut that the debt check itself asks of a PR into the release branch, before and after `adopt`, read from `debt.shrink_problems` at `debt.debt_point` of the release base, with no second count; a waiting mark on the release base owes none, as `debt.waiting_problems` gives; `.hooks/debt.py` is unchanged (issue #1428 acceptance 1 to 3; coordinator review round 1) → `tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`; the test of `fix/rolling-c-1217` (`9dc336f45`) and its fix (`122a33b07`), ported, and in review round 1 a test commit with the rows before adopt, after adopt and with a waiting mark, then its fix; fixed file `.hooks/release_deploys.py`
+- [x] Logic: a project with no debt file, or whose debt file does not parse, gets the present steps → `tests/test_release_deploys.py::test_a_project_with_no_readable_debt_record_gets_the_present_steps`
+- [x] Logic: with no `origin/<release>` ref the debt check cannot judge the PR, so the steps name no cut → `tests/test_release_deploys.py::test_a_project_with_no_release_base_ref_gets_the_present_steps`
+- [x] Logic: the old stops still stop: a production project based on its default branch → `tests/test_release_deploys.py::test_a_production_project_based_on_its_default_branch_fails`
+- [x] Logic: each printed line is asserted word for word: the release flow steps → `tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`
+- [x] Logic: no new module, check, option or dependency; no suppression, skip marker, ignore comment, allowlist entry or baseline; no code comment; no project, client or person name and no local path; no old code removed; no assertion prints a mapping built from the process environment → N/A — the static and quick checks and the coordinator's review of the diff
+- [x] Logic: each fix commit follows its own test commit, after this plan; the coordinator's review round 1 adds one test commit and one fix commit for each must fix; each regression test failed on the unchanged code, and its failing output is in the builder's log; at most 30 commits; each changed file stays at or under 1,000 lines → N/A — the builder runs `plan_order.order_problem`, which must print `order: None`, and counts the lines of each changed file
+- [x] Logic: the report names each fix that touches a hook path, and gives, for each issue, which faults are gone and which stay open → N/A — the builder's final report to the coordinator
 
 ## Baseline + execution
 
@@ -86,12 +86,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — focused runs after each fix, then static and quick.
+Result: Passed
+Evidence: At the reviewed commit 58e193914 on develop f5a007a76: the static, quick and rest checks passed 5, 7 and 22 gates; the commit order check found no problem; the independent review by another model family ended clean in its fourth round at 08eb98595 and again clean after the rebase. At 08eb98595, before the rebase, with `.hooks/release_deploys.py` byte-equal to the reviewed commit: `tests/test_release_deploys.py`, `tests/test_strict_refusals.py` and `tests/test_gate_speed.py` gave `400 passed`; the module's import compiled 3 patterns on develop b34b8bc68, 4 at 964d9e321 and 3 at 08eb98595; `hook_work.py` against develop b34b8bc68 showed the counts of Stop, pre-push, session, guard and guard-sibling not above the base and each CPU difference inside the control band.
 E2E: N/A — no user journey; each fix is proved by its unit or fixture test.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending — at task end. The escaped-bug step of HE Learn, at its smallest scope: the fault passed every gate on develop, and its regression test at the test gate is the prevention, red on the unchanged code; no new rule text and no new check.
+Retro: Escaped fault from develop, now caught by a test that failed there: the release flow steps named no debt cut (`tests/test_release_deploys.py::test_the_move_steps_name_the_cut_the_next_pr_owes`). Process: three of four fixes left the batch, each after a review round found a new path in it, so each gets its own pull request with another design; the rule against a constant regex inside a function moved the pattern to module level, which then cost a compile on every passing check, and the repair uses no pattern; the hook work run did not see that cost, as its sample project has no production workflow (#1590). No new rule text and no new check.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
