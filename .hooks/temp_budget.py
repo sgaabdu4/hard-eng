@@ -2,7 +2,6 @@
 
 import getpass
 import os
-import shlex
 import shutil
 import stat
 import tempfile
@@ -21,7 +20,11 @@ FOLDER = "pytest-temp"
 SHOWN = 5
 CAP_ROLES = frozenset({"tests", "tests-behind-utc"})
 AUTOMATIC = ("auto", "logical")
-OWN_SETTINGS = ("--maxprocesses", "-c", "--config-file")
+OWN_LAUNCHERS = (
+    ("uv", "run", "--no-sync"),
+    ("poetry", "run", "uv", "run", "--active", "--no-sync"),
+)
+OWN_PACKAGES = frozenset({"pytest", "pytest-cov", "pytest-xdist"})
 
 
 def budget_bytes(gate: "Gate") -> int:
@@ -60,37 +63,89 @@ def automatic_count(arguments: list[str]) -> bool:
     return count in AUTOMATIC
 
 
+def own_launcher(words: list[str]) -> bool:
+    """The words before `pytest` are none, or a launcher that Hard Eng's setup writes with only its own pytest packages added."""
+    if not words:
+        return True
+    for launcher in OWN_LAUNCHERS:
+        if tuple(words[: len(launcher)]) == launcher:
+            added = words[len(launcher) :]
+            pairs = list(zip(added[::2], added[1::2], strict=False))
+            return len(added) == 2 * len(pairs) and all(
+                flag in ("--with", "--upgrade-package") and package in OWN_PACKAGES
+                for flag, package in pairs
+            )
+    return False
+
+
+def read_in_full(
+    launcher: list[str],
+    arguments: list[str],
+    environment: dict[str, str],
+    directory: Path,
+) -> bool:
+    """Hard Eng reads every place where this pytest run can take a worker limit: its own launcher, no settings move or override, and no limit in its words, its environment or its settings file."""
+    if not own_launcher(launcher) or not automatic_count(arguments):
+        return False
+    if (
+        environment.get("PYTEST_ADDOPTS")
+        or "PYTEST_XDIST_AUTO_NUM_WORKERS" in environment
+    ):
+        return False
+    from shard_discovery import (
+        _addopts_from_table,
+        override_given,
+        pytest_config_for_paths,
+    )
+    from zone_rerun import _moves_pytest_config, pytest_positional_indexes
+
+    if _moves_pytest_config(arguments) or any(
+        override_given(arguments, index) for index in range(len(arguments))
+    ):
+        return False
+    paths = [
+        directory / arguments[index].split("::")[0]
+        for index in sorted(pytest_positional_indexes(arguments, directory))
+    ]
+    _, name, table = pytest_config_for_paths(directory, paths)
+    if not name and len(paths) > 1:
+        # pytest then takes the first settings file that each named path finds.
+        return False
+    try:
+        settings = _addopts_from_table(table)
+    except ValueError:
+        return False
+    return not any(
+        word.startswith("--maxprocesses") for word in [*arguments, *settings]
+    )
+
+
 def capped_command(
     role: object, command: list[str], environment: dict[str, str], directory: Path
 ) -> list[str]:
-    """A tests gate's pytest run with an automatic worker count gets the workers its available memory books, unless the project sets them; the cap waits on `process_group.TRACKING` for the signal note."""
+    """A tests gate's pytest run with an automatic worker count, on a machine whose memory books fewer workers than its CPUs, gets that cap when Hard Eng reads the run in full; the cap waits on `process_group.TRACKING` for the signal note."""
     import process_group
 
     process_group.TRACKING.cap = None
     if role not in CAP_ROLES or "pytest" not in command or not automatic_count(command):
         return command
-    from shard_discovery import pytest_addopts, runner_arguments
-
-    arguments = runner_arguments(command)
-    if "PYTEST_XDIST_AUTO_NUM_WORKERS" in environment or not automatic_count(arguments):
-        return command
-    try:
-        own = [*arguments, *shlex.split(environment.get("PYTEST_ADDOPTS", ""))]
-    except ValueError:
-        return command
-    if any(word.startswith(OWN_SETTINGS) for word in own):
-        return command
+    from gate_memory import worker_cap
     from gate_schedule import available_memory_bytes
 
     memory = available_memory_bytes()
-    if memory is None:
+    cpus = os.cpu_count()
+    if memory is None or cpus is None:
         return command
-    if any(word.startswith(OWN_SETTINGS[0]) for word in pytest_addopts(directory)[1]):
+    cap = worker_cap(memory)
+    if cap >= cpus:
         return command
-    from gate_memory import worker_cap
+    from shard_discovery import runner_arguments
 
-    process_group.TRACKING.cap = cap = worker_cap(memory)
+    arguments = runner_arguments(command)
     start = len(command) - len(arguments)
+    if not read_in_full(command[: start - 1], arguments, environment, directory):
+        return command
+    process_group.TRACKING.cap = cap
     return [*command[:start], f"--maxprocesses={cap}", *arguments]
 
 
