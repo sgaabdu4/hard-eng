@@ -20,7 +20,10 @@ from test_regression_red import _python_group, _stub_finish_check, _write_py_rep
 TEST = "tests/test_calc.py"
 TAX = f"{TEST}::test_tax"
 RATE = f"{TEST}::test_rate"
-NO_HEAD = "the report of its tests gate holds no passing result for it from this check"
+NO_HEAD = (
+    "the report of its tests gate ./tests holds no passing result for it from this "
+    "check"
+)
 Owe = Callable[..., list[str]]
 
 
@@ -182,6 +185,17 @@ def test_a_swift_lock_fix_owes_the_proof(owe: Owe, fix: str) -> None:
 
 def test_no_passing_head_result_owes_the_proof(owe: Owe, fix: str) -> None:
     assert owe([_python_group()], [_cand(fix)]) == _expect(NO_HEAD, TAX)
+    path = "sub/tests/test_m.py"
+    sub = RegressionCandidate(path, "test_v", "test_v", frozenset({"sub/m.py"}), fix)
+    both = (
+        "the reports of its tests gates sub/tests, ./tests hold no passing result "
+        "for it from this check"
+    )
+    assert owe([_python_group(), _python_group("sub")], [_cand(fix), sub]) == [
+        _expect(NO_HEAD, TAX)[0],
+        _expect(both, f"{path}::test_v")[0],
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
 
 
 def test_a_fix_with_no_parent_owes_the_proof(owe: Owe, repository: Path) -> None:
