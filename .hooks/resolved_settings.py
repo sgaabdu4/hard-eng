@@ -315,8 +315,7 @@ def fallow_tasks(
 ) -> list[Task]:
     root, every, group, gate = scope
     directory = root / group["path"]
-    judged = direct(gate["command"], directory)
-    invocation = native_fallow_command(judged) if judged else None
+    invocation = fallow_invocation(gate["command"], directory)
     if invocation is None:
         return []
     children = nested_package_patterns(group, every, gate.get("role", ""))
@@ -334,6 +333,11 @@ def fallow_tasks(
             defaults.fallow(),
         )
     ]
+
+
+def fallow_invocation(command: list[str], directory: Path) -> list[str] | None:
+    found = launch(command, directory)
+    return native_fallow_command(found[1]) if found else None
 
 
 def fallow_gate_hits(
@@ -364,17 +368,17 @@ def decimate_tasks(
     root, every, group, gate = scope
     command = scan_command(root / group["path"], gate)
     scan = group.get("language") == "dart" and gate.get("role") in SCAN_ROLES
-    if command[:1] != ["dart-decimate"]:
+    kind = decimate_kind(command, gate.get("role"))
+    if kind == "unreadable":
         return [partial(named_hits, gate, [unreadable_hit(command)])] if scan else []
-    if command[:2] != ["dart-decimate", "check"]:
+    if kind == "subcommand":
         return [partial(named_hits, gate, [subcommand_hit(command)])] if scan else []
     tasks: list[Task] = []
     if hits := option_hits(command, gate.get("role", "")):
         tasks.append(partial(named_hits, gate, hits))
-    folder = scanned_folder(command)
-    if folder != ".":
-        tasks.append(partial(other_folder_hits, gate, folder))
-    elif gate.get("role") == "dead-code-duplicates":
+    if kind == "folder":
+        tasks.append(partial(other_folder_hits, gate, scanned_folder(command)))
+    elif kind == "judged":
         children = nested_package_patterns(group, every, gate.get("role", ""))
         run = (
             root / group["path"],
@@ -385,6 +389,16 @@ def decimate_tasks(
         )
         tasks.append(partial(decimate_gate_hits, run, defaults.decimate()))
     return tasks
+
+
+def decimate_kind(command: list[str], role: object) -> str:
+    if command[:1] != ["dart-decimate"]:
+        return "unreadable"
+    if command[:2] != ["dart-decimate", "check"]:
+        return "subcommand"
+    if scanned_folder(command) != ".":
+        return "folder"
+    return "judged" if role == "dead-code-duplicates" else "other"
 
 
 def scan_command(directory: Path, gate: Gate) -> list[str]:
@@ -475,14 +489,10 @@ def judge_before_run(
 ) -> None:
     """Judge Fallow and Dart Decimate settings right before the gate starts, so a script that ran earlier in the check cannot change them."""
     try:
-        judged = direct(gate["command"], root / group["path"])
+        fallow = fallow_invocation(gate["command"], root / group["path"])
     except ValueError:
-        judged = None
+        fallow = None
     scanner = scan_command(root / group["path"], gate)
     scan = group.get("language") == "dart" and gate.get("role") in SCAN_ROLES
-    if (
-        (judged and native_fallow_command(judged) is not None)
-        or scan
-        or scanner[:1] == ["dart-decimate"]
-    ):
+    if fallow is not None or scan or scanner[:1] == ["dart-decimate"]:
         validate_resolved(root, [group], timeout, groups, gate)
