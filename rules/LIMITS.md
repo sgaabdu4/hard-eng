@@ -1,15 +1,22 @@
 # Partial parses
 
-Both scan methods return findings and a `partial_files` list. A path on
-that list has a syntax error or missing node. Inspect the list even when
-there are no findings. Unrelated prose can yield only a partial parse.
-Matches inside an error node or containing an error in the selected
-syntax view are discarded. A rule that ignores type arguments can still
+Both scan methods return a single result. Call `into_parts()` to get
+findings together with partly read files and their inclusive, one-based
+error ranges. A rule skips unread tokens and matches with errors or
+missing tokens in their own subtree. A whole subtree still matches
+under an error node. For example, an unfinished declaration can leave
+a later call intact in TypeScript but only loose SQL tokens in Dart.
+A rule that ignores type arguments can still
 match a call with an error confined to those arguments. For example,
 `new Array<boolean,,string>(n).fill(false)` keeps its finding, as in
 Semgrep 1.187.0.
 Other matches in the file and later files are retained. Rule examples
 must parse completely.
+
+| Work owed at integration | Test |
+| --- | --- |
+| Caller and compiler job | Block a rejected file even when there are no findings. On compiler success print each partial path and range, since the grammar may lag the language. |
+| Grammar pin freshness | At each language update, check the partial cases against its compiler and update the pinned reader for accepted syntax. |
 
 Semgrep 1.187.0 also reports partial parses for `interface Box<in T>`,
 `interface Box<in out T>` and `import source x from "./a.wasm"`.

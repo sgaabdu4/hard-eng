@@ -58,6 +58,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             "constraints",
             "constants",
             "when",
+            "imports",
             "syntax",
             "oncePerLine",
         ],

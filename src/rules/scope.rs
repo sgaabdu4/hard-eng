@@ -131,10 +131,21 @@ pub(super) struct Facts<'a> {
     tree: &'a Tree,
     context: Context,
     exemption: OnceCell<Option<Exemption>>,
+    imports: OnceCell<super::imports::Imports>,
     ui_test: OnceCell<bool>,
 }
 
 impl<'a> Facts<'a> {
+    pub(super) fn resolves(
+        &self,
+        node: &ast_grep_core::Node<'_, super::View>,
+        targets: &[String],
+    ) -> bool {
+        self.imports
+            .get_or_init(|| super::imports::Imports::read(self.tree))
+            .matches(node, targets)
+    }
+
     pub(super) fn allows(&self, condition: &Condition) -> bool {
         match condition {
             Condition::ExceptStemSuffix(suffix) => !Path::new(self.file)
@@ -167,6 +178,7 @@ impl<'a> Facts<'a> {
             tree,
             context,
             exemption: OnceCell::new(),
+            imports: OnceCell::new(),
             ui_test: OnceCell::new(),
         }
     }

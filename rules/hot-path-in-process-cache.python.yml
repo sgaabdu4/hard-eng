@@ -1,53 +1,27 @@
 id: hot-path-in-process-cache
 language: Python
 syntax: groups
+imports:
+  CACHE: [functools.cache, functools.lru_cache, functools.cached_property]
 rule:
   any:
     - kind: import_statement
       has: {field: name, regex: '^cachetools(\s+as\s+\w+)?$'}
     - kind: import_from_statement
       has: {field: module_name, regex: '^cachetools$'}
-    - all:
-        - pattern: $MODULE.$NAME
-        - has: {field: attribute, regex: &cache '^(cache|lru_cache|cached_property)$'}
+    - pattern: $CACHE
+      any: [{kind: identifier}, {kind: attribute}]
+      all:
         - any:
-            - has: {field: object, regex: '^functools$'}
-            - inside:
-                kind: module
-                stopBy: end
-                has:
-                  kind: import_statement
-                  stopBy: end
-                  has:
-                    kind: aliased_import
-                    regex: '^functools\s+as\s+'
-                    has: {field: alias, pattern: $MODULE}
-    - all:
-        - kind: identifier
-        - pattern: $LOCAL
-        - any:
+            - inside: {kind: call, field: function}
             - inside: {kind: decorator}
-            - inside: {kind: call, field: function, inside: {kind: decorator}}
-            - regex: *cache
-              inside: {kind: call, field: function}
-        - inside:
-            kind: module
-            stopBy: end
-            has:
-              kind: import_from_statement
-              stopBy: end
-              regex: '^from\s+functools\s+import'
-              has:
-                field: name
-                any:
-                  - pattern: $LOCAL
-                    regex: *cache
-                  - kind: aliased_import
-                    all:
-                      - has: {field: name, regex: *cache}
-                      - has: {field: alias, pattern: $LOCAL}
 ---
 bad:
+  - source: |-
+      from functools import *
+      @lru_cache(maxsize=None)
+      def f(x): return x
+    lines: [2]
   - source: |-
       import cachetools
       import functools

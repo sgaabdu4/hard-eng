@@ -133,6 +133,15 @@ def hook(row, path, text):
 
 
 def verdict(row, kind, text, actual, reference):
+    if row == 'pbt-guards' and kind == 'optional call' and 'check?.(prop, {numRuns:' in text and not reference:
+        return 'optional assertion through a renamed import'
+    if row == 'hot-path-in-process-cache' and kind in {'if', 'switch', 'try'} and not reference and '    from functools import *' in text and '@lru_cache(' in text:
+        return 'conditional wildcard import at module scope'
+    if (row in {'ai-sdk-retries', 'hot-path-in-process-cache', 'hot-path-json-column', 'hot-path-regex-in-function',
+                'hot-path-serial-helper', 'hot-path-url-parse-in-loop', 'hot-path-whole-rows'}
+            and kind == 'function' and not actual and reference
+            and re.search(r'(?m)^async def nested\(\):\n    (?:from|import) \S+[^\n]*\n\S', text)):
+        return 'function-local import used outside its scope'
     if row.startswith('hot-path-'):
         return None
     if Counter(reference) - Counter(actual):

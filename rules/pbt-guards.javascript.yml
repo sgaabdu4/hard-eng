@@ -2,6 +2,8 @@ id: pbt-guards
 language: JavaScript
 scope: owned
 syntax: operands
+imports:
+  ASSERT: [fast-check.assert, fast-check.commands, fast-check.configureGlobal]
 rule:
   kind: pair
   regex: '^(?:numRuns\s*:\s*0*[0-4]|endOnFailure\s*:\s*true|(?:interruptAfterTimeLimit|skipAllAfterTimeLimit)\s*:\s*0+|maxCommands\s*:\s*0*[01])$'
@@ -26,6 +28,11 @@ rule:
                       - kind: call_expression
                         regex: '^require\(["'']@?fast-check(?:/|["''])'
       - inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has: {field: function, kind: identifier, pattern: $ASSERT}
+      - inside:
           kind: variable_declarator
           all:
             - has: {field: name, pattern: $OPTIONS}
@@ -43,6 +50,10 @@ rule:
 ---
 bad:
   - source: |-
+      import {assert as check} from "fast-check";
+      check(prop, {numRuns: 1})
+    lines: [2]
+  - source: |-
       fc.assert(prop, {numRuns: 4});
       fc.configureGlobal({numRuns: 1})
     lines: [1, 2]
@@ -55,6 +66,9 @@ bad:
 good:
   - 'fc.assert(prop, {numRuns: 100})'
 near:
+  - |-
+    import {assert as check} from "other";
+    check(prop, {numRuns: 1})
   - 'fc.assert(prop, {numRuns: 5})'
   - 'const cfg={numRuns: 1}'
   - 'other.assert(prop, {numRuns: 1})'

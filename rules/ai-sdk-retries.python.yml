@@ -2,6 +2,9 @@ id: ai-sdk-retries
 language: Python
 scope: owned-source
 syntax: groups
+imports:
+  CTOR: [openai.OpenAI, openai.AsyncOpenAI, openai.AzureOpenAI, openai.AsyncAzureOpenAI,
+         anthropic.Anthropic, anthropic.AsyncAnthropic, anthropic.AnthropicBedrock, anthropic.AnthropicVertex]
 rule:
   all:
     - kind: call
@@ -9,42 +12,14 @@ rule:
         kind: assignment
         field: right
         has: {field: left, kind: identifier, pattern: $CLIENT}
-    - any:
-        - all:
-            - has: {field: function, kind: identifier, pattern: $CTOR}
-            - inside:
-                kind: module
-                stopBy: end
-                has:
-                  kind: import_from_statement
-                  regex: '^from\s+(openai|anthropic)\b'
-                  stopBy: end
-                  has:
-                    field: name
-                    any:
-                      - pattern: $CTOR
-                        regex: &class '^((Async)?(Azure)?OpenAI|(Async)?Anthropic|Anthropic(Bedrock|Vertex))$'
-                      - kind: aliased_import
-                        all:
-                          - has: {field: name, regex: *class}
-                          - has: {field: alias, pattern: $CTOR}
-        - all:
-            - has: {field: function, pattern: '$SDK.$CLASS', has: {field: attribute, regex: *class}}
-            - inside:
-                kind: module
-                stopBy: end
-                has:
-                  kind: import_statement
-                  stopBy: end
-                  has:
-                    field: name
-                    any:
-                      - pattern: $SDK
-                        regex: &sdk '^(openai|anthropic)$'
-                      - kind: aliased_import
-                        all:
-                          - has: {field: name, regex: *sdk}
-                          - has: {field: alias, pattern: $SDK}
+    - has: {field: function, pattern: $CTOR}
+    - inside:
+        kind: module
+        stopBy: end
+        has:
+          any: [{kind: import_statement}, {kind: import_from_statement}]
+          regex: '^(?:from|import)\s+(?:openai|anthropic)\b'
+          stopBy: end
     - not:
         has:
           field: arguments
@@ -145,6 +120,13 @@ good:
     @retry()
     def read(): return client.run()
 near:
+  - |-
+    from openai import OpenAI as Alias
+    from tenacity import retry
+    Alias = Other
+    client = Alias()
+    @retry
+    def f(): return client.run()
   - |-
     from openai import OpenAI
     from tenacity import retry

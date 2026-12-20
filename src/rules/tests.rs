@@ -1,6 +1,110 @@
 use super::*;
 
 #[test]
+fn intact_matches_survive_a_file_wide_error() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (file, rule, line, source) in [
+        (
+            "tests/sample.test.ts",
+            "real-clock-tests",
+            5,
+            r#"import { expect, test } from "vitest";
+function broken( {
+  return 1;
+}
+test("a", () => { expect(Date.now()).toBeGreaterThan(0); });"#,
+        ),
+        (
+            "e2e/sample.spec.ts",
+            "fixed-waits-tests",
+            5,
+            r#"import { test } from "@playwright/test";
+function broken( {
+}
+test("t", async ({ page }) => {
+  await page.waitForTimeout(500);
+});"#,
+        ),
+        (
+            "src/sample.ts",
+            "silent-drops",
+            5,
+            r#"function broken( {
+}
+export async function load(url: string) {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  return res.json();
+}"#,
+        ),
+        (
+            "lib/sample.dart",
+            "hot-path-whole-rows",
+            0,
+            r#"void broken( {
+}
+Future<void> f(Db db) async {
+  await db.rawQuery('select * from t');
+}"#,
+        ),
+    ] {
+        let report = engine.scan([(file, source)])?;
+        assert_eq!(report.partial_files.len(), 1);
+        let partial = &report.partial_files[0];
+        assert_eq!(partial.file, file);
+        assert!(
+            partial
+                .ranges
+                .iter()
+                .any(|span| span.contains(&if line == 0 { 4 } else { 5 })),
+            "{partial:?}"
+        );
+        let got: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some(rule))
+            .filter_map(|h| h.line)
+            .collect();
+        assert_eq!(got, if line == 0 { vec![] } else { vec![line] }, "{file}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ui_property_values_have_distinct_scopes() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let context = Context {
+        ui: true,
+        ..Context::default()
+    };
+    for ext in ["js", "jsx", "ts", "tsx"] {
+        let path = format!("ui/screens/Card.{ext}");
+        let mut code = r##"const card = {color: "red"};
+const other = {width: "12px"};
+const plain = {width: 10};
+const style = {width: 10};
+const s = "#1024";"##
+            .to_string();
+        let mut expected = vec![1, 2, 4, 5];
+        if ext.ends_with('x') {
+            code.push_str(
+                "\nexport const View = () => <Chart options={{ backgroundColor: \"white\" }} />;",
+            );
+            expected.push(6);
+        }
+        let scan = engine.scan_with_context([(path.as_str(), code.as_str(), context)])?;
+        let lines: Vec<_> = scan
+            .findings
+            .into_iter()
+            .filter(|f| f.rule.as_deref() == Some("ui-typed-values"))
+            .filter_map(|f| f.line)
+            .collect();
+        assert_eq!(lines, expected, "{ext}");
+    }
+    Ok(())
+}
+
+#[test]
 fn source_suffixes_limit_yaml_rules() -> Result<(), String> {
     for (scope, included, excluded) in [
         (
@@ -109,7 +213,12 @@ near: ['void run() { badger(); }']
     assert_eq!(scan.findings.len(), 2);
     assert_eq!(engine.parses.get(), 1);
     assert_eq!(
-        engine.scan([("lib/x.dart", "void run( {")])?.partial_files,
+        engine
+            .scan([("lib/x.dart", "void run( {")])?
+            .partial_files
+            .iter()
+            .map(|p| p.file.as_str())
+            .collect::<Vec<_>>(),
         ["lib/x.dart"]
     );
     let ui = Context {
@@ -216,7 +325,14 @@ fn partial_parse_does_not_drop_later_statements_or_files() -> Result<(), String>
         ("d.ts", "This is entirely unrelated prose !@# ???"),
         ("e.ts", "new Array(n).fill(false)"),
     ])?;
-    assert_eq!(report.partial_files, ["a.ts", "b.ts", "c.js", "d.ts"]);
+    assert_eq!(
+        report
+            .partial_files
+            .iter()
+            .map(|p| p.file.as_str())
+            .collect::<Vec<_>>(),
+        ["a.ts", "b.ts", "c.js", "d.ts"]
+    );
     assert_eq!(
         report
             .findings
@@ -331,7 +447,12 @@ fn python_uses_the_same_reader_and_scope_checks() -> Result<(), String> {
         );
     }
     assert_eq!(
-        engine.scan([("src/a.py", "def :")])?.partial_files,
+        engine
+            .scan([("src/a.py", "def :")])?
+            .partial_files
+            .iter()
+            .map(|p| p.file.as_str())
+            .collect::<Vec<_>>(),
         ["src/a.py"]
     );
     let broken = py.replace("lines: [1]", "lines: [2]");
@@ -721,7 +842,14 @@ fn syntax_errors_mark_the_file_and_preserve_intact_matches() -> Result<(), Strin
     let engine = Engine::load(&[(NAME, SAMPLE)])?;
     for text in ["bad();\nconst = ;", "bad();\nif (a) {"] {
         let report = engine.scan([("broken.ts", text), ("valid.ts", "bad()")])?;
-        assert_eq!(report.partial_files, ["broken.ts"]);
+        assert_eq!(
+            report
+                .partial_files
+                .iter()
+                .map(|p| p.file.as_str())
+                .collect::<Vec<_>>(),
+            ["broken.ts"]
+        );
         assert_eq!(
             report
                 .findings

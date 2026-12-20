@@ -9,7 +9,8 @@ fn long_loop_bodies_still_report_the_parse_line() -> Result<(), String> {
             "\n".repeat(n)
         );
         for path in ["long.ts", "long.js"] {
-            let hits = engine.scan([(path, source.as_str())])?.findings;
+            let (hits, partial) = engine.scan([(path, source.as_str())])?.into_parts();
+            assert!(partial.is_empty());
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].rule.as_deref(), Some("hot-path-url-parse-in-loop"));
             assert_eq!(
@@ -130,7 +131,9 @@ fn exact_annotated_lines_from_17f491410() -> Result<(), String> {
             source.push('\n');
         }
         let mut actual = Vec::new();
-        for hit in engine.scan([(file, source.as_str())])?.findings {
+        let (hits, partial) = engine.scan([(file, source.as_str())])?.into_parts();
+        assert!(partial.is_empty(), "{partial:?}");
+        for hit in hits {
             assert_eq!(hit.file, file);
             actual.push((
                 hit.rule.ok_or("missing rule")?,

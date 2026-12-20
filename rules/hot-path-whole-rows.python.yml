@@ -1,6 +1,8 @@
 id: hot-path-whole-rows
 language: Python
 syntax: groups
+imports:
+  SELECT: [sqlalchemy.select]
 rule:
   any:
     - kind: string
@@ -25,9 +27,9 @@ rule:
           kind: call
           has: {field: function, regex: '\.(only|defer|values|values_list|update|delete|exists|count|aggregate)$'}
           stopBy: end
-    - pattern: sqlalchemy.select($ENTITY)
     - pattern: $SESSION.get($ENTITY, $$$)
     - pattern: $SESSION.query($ENTITY)
+    - pattern: $SELECT($ENTITY)
 constraints:
   TABLE: {regex: '^(table|from_)$'}
   COLS:
@@ -38,6 +40,10 @@ constraints:
   SESSION: {regex: '(?i)^([\w.]*session|([\w.]*\.)?db)$'}
 ---
 bad:
+  - source: |-
+      from sqlalchemy import select as fetch
+      rows = fetch(User)
+    lines: [2]
   - source: |-
       query = "SELECT * FROM items"
       rows = db.table("t").select("*")

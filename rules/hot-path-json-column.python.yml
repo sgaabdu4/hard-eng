@@ -1,11 +1,23 @@
 id: hot-path-json-column
 language: Python
+imports:
+  JSON: [sqlalchemy.JSON, sqlalchemy.dialects.postgresql.JSONB]
+  FIELD: [django.db.models.JSONField]
 rule:
   any:
     - pattern: JSONField($$$)
     - pattern: $MODEL.JSONField($$$)
-    - pattern: sqlalchemy.JSON
-    - pattern: sqlalchemy.dialects.postgresql.JSONB
+    - kind: call
+      has: {field: function, pattern: $FIELD}
+    - pattern: $JSON
+      any: [{kind: identifier}, {kind: attribute}]
+      not:
+        any:
+          - inside: {kind: attribute, field: attribute}
+          - inside: {kind: dotted_name}
+          - inside: {kind: aliased_import}
+          - inside: {kind: assignment, field: left}
+          - inside: {kind: function_definition, field: name}
     - kind: string
       regex: '(?i)\bjsonb\b|->>|#>>'
       inside:
@@ -15,6 +27,24 @@ constraints:
   MODEL: {not: {regex: '^(serializers|forms|rest_framework\.serializers|django\.forms)$'}}
 ---
 bad:
+  - source: |-
+      from sqlalchemy.dialects import postgresql
+      from sqlalchemy import Column
+      data = Column(postgresql.JSONB)
+    lines: [3]
+  - source: |-
+      from sqlalchemy.dialects.postgresql import JSONB
+      from sqlalchemy import Column
+      data = Column(JSONB)
+    lines: [3]
+  - source: |-
+      from sqlalchemy import JSON, Column
+      data = Column(JSON)
+    lines: [2]
+  - source: |-
+      import sqlalchemy as sa
+      data = sa.Column(sa.JSON)
+    lines: [2]
   - source: |-
       field = models.JSONField()
       q = "select data->>key from t"

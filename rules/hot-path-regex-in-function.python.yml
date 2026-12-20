@@ -1,10 +1,12 @@
 id: hot-path-regex-in-function
 language: Python
 syntax: groups
+imports:
+  FUNCTION: [re.compile, re.match, re.fullmatch, re.search, re.sub, re.subn, re.split, re.findall, re.finditer]
 rule:
   all:
     - kind: call
-    - has: {field: function, regex: '^re\.(compile|match|fullmatch|search|sub|subn|split|findall|finditer)$'}
+    - has: {field: function, pattern: $FUNCTION}
     - has:
         field: arguments
         has:
@@ -17,6 +19,16 @@ rule:
 ---
 bad:
   - source: |-
+      from re import compile
+      def parse(s):
+          return compile("abc")
+    lines: [3]
+  - source: |-
+      import re as regex
+      def parse(s):
+          return regex.search("abc", s)
+    lines: [3]
+  - source: |-
       import re
       def parse(s):
           re.search(r"abc", s)
@@ -27,6 +39,17 @@ good:
     import re
     compiled = re.compile("ok")
 near:
+  - |-
+    from re import compile
+    def f(compile): return compile("abc")
+  - |-
+    from re import compile
+    def compile(s): return s
+    def f(): return compile("abc")
+  - |-
+    from re import compile
+    compile = other
+    def f(): return compile("abc")
   - |-
     def parse(p):
         return re.compile(p)

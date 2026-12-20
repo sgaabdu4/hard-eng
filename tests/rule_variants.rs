@@ -358,9 +358,10 @@ fn every_rule_has_sweep_dimensions() -> Result<(), String> {
                 library: path.starts_with("ui/lib/"),
                 ..Context::default()
             };
-            let scan = engine.scan_with_context([(path.as_str(), text.as_str(), context)])?;
-            let mut lines: Vec<_> = scan
-                .findings
+            let (findings, partial) = engine
+                .scan_with_context([(path.as_str(), text.as_str(), context)])?
+                .into_parts();
+            let mut lines: Vec<_> = findings
                 .iter()
                 .filter(|h| h.rule.as_ref() == Some(&id))
                 .filter_map(|h| h.line)
@@ -369,15 +370,7 @@ fn every_rule_has_sweep_dimensions() -> Result<(), String> {
             writeln!(
                 out,
                 "{}",
-                json!([
-                    id,
-                    path,
-                    dimension,
-                    site,
-                    text,
-                    lines,
-                    !scan.partial_files.is_empty()
-                ])
+                json!([id, path, dimension, site, text, lines, !partial.is_empty()])
             )
             .map_err(|e| e.to_string())?;
         }
@@ -473,10 +466,11 @@ fn grammar_variants() -> Result<(), String> {
         for (kind, text) in variants(&source, lang)? {
             total += 1;
             forms.insert(kind);
-            let scan = engine.scan_with_context([(path.as_str(), text.as_str(), context)])?;
-            assert!(scan.partial_files.is_empty(), "{id} {path} {kind} {text}");
-            let mut lines: Vec<_> = scan
-                .findings
+            let (findings, partial) = engine
+                .scan_with_context([(path.as_str(), text.as_str(), context)])?
+                .into_parts();
+            assert!(partial.is_empty(), "{id} {path} {kind} {text}");
+            let mut lines: Vec<_> = findings
                 .into_iter()
                 .filter(|h| h.rule.as_ref() == Some(&id))
                 .filter_map(|h| h.line)

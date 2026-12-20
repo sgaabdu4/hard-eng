@@ -5,6 +5,7 @@ use ast_grep_language::SupportLang as Language;
 use serde::Deserialize;
 
 mod constants;
+mod imports;
 mod schema;
 mod scope;
 mod view;
@@ -26,6 +27,7 @@ struct Rule {
     syntax: Syntax,
     once_per_line: OncePerLine,
     scope: Scope,
+    imports: std::collections::BTreeMap<String, Vec<String>>,
     when: std::collections::BTreeMap<String, scope::Condition>,
     config: RuleConfig<Language>,
     constants: std::collections::BTreeMap<String, constants::Condition>,
@@ -56,10 +58,39 @@ struct Examples {
     near: Vec<Passing>,
 }
 
+#[derive(Debug)]
+pub struct PartialFile {
+    pub file: String,
+    /// One-based inclusive ranges of syntax errors or missing tokens.
+    pub ranges: Vec<std::ops::RangeInclusive<usize>>,
+}
+
+#[must_use = "inspect incomplete files together with findings"]
 #[derive(Debug, Default)]
 pub struct Scan {
-    pub findings: Vec<Location>,
-    pub partial_files: Vec<String>,
+    findings: Vec<Location>,
+    partial_files: Vec<PartialFile>,
+}
+
+impl Scan {
+    pub fn into_parts(self) -> (Vec<Location>, Vec<PartialFile>) {
+        (self.findings, self.partial_files)
+    }
+}
+
+fn unread(tree: &Tree) -> Vec<std::ops::RangeInclusive<usize>> {
+    let mut ranges = Vec::new();
+    for node in tree.root().dfs().filter(|n| n.is_error() || n.is_missing()) {
+        if node.ancestors().any(|n| n.is_error()) {
+            continue;
+        }
+        let start = node.start_pos().line() + 1;
+        let end = node.end_pos();
+        let last = end.line() + usize::from(end.column(&node) > 0);
+        ranges.push(start..=start.max(last));
+    }
+    ranges.dedup();
+    ranges
 }
 
 pub struct Engine {
@@ -114,10 +145,14 @@ impl Engine {
             self.parses.set(self.parses.get() + 1);
             let doc =
                 StrDoc::try_new(source, lang).map_err(|e| format!("{file}: parse failed: {e}"))?;
-            if doc.tree.root_node().has_error() {
-                scan.partial_files.push(file.to_owned());
-            }
+            let partial = doc.tree.root_node().has_error();
             let tree = Tree::doc(View::new(doc));
+            if partial {
+                scan.partial_files.push(PartialFile {
+                    file: file.to_owned(),
+                    ranges: unread(&tree),
+                });
+            }
             let facts = scope::Facts::new(file, &tree, context);
             for rule in rules.filter(|r| facts.accepts(r.scope)) {
                 for line in lines(&tree, rule, Some(&facts))? {
@@ -146,6 +181,13 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
         .as_object_mut()
         .and_then(|obj| obj.remove("syntax"))
         .map(serde_json::from_value::<Syntax>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let imports = yaml
+        .as_object_mut()
+        .and_then(|obj| obj.remove("imports"))
+        .map(serde_json::from_value::<std::collections::BTreeMap<String, Vec<String>>>)
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
@@ -196,6 +238,14 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
         {
             return Err(format!("unbound line capture {name}"));
         }
+        for (name, targets) in &imports {
+            if targets.is_empty()
+                || targets.iter().any(String::is_empty)
+                || !compiled.matcher.defined_vars().contains(name.as_str())
+            {
+                return Err(format!("invalid import capture {name}"));
+            }
+        }
         for var in when.keys() {
             if !compiled.matcher.defined_vars().contains(var.as_str()) {
                 return Err(format!("unbound scope capture {var}"));
@@ -210,6 +260,7 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
             syntax,
             once_per_line: once_per_line.clone(),
             scope,
+            imports: imports.clone(),
             when: when.clone(),
             config: compiled,
             constants: constants.clone(),
@@ -299,12 +350,14 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
     let mut result = expressions
         .root()
         .find_all(&rule.config.matcher)
-        .filter(|m| {
-            !m.ancestors().any(|n| n.is_error()) && !m.dfs().any(|n| n.is_error() || n.is_missing())
-        })
+        .filter(|m| !m.dfs().any(|n| n.is_error() || n.is_missing()))
         .filter(|m| {
             facts.is_none_or(|file| {
-                rule.when.iter().all(|(name, condition)| {
+                rule.imports.iter().all(|(name, targets)| {
+                    m.get_env()
+                        .get_match(name)
+                        .is_none_or(|node| file.resolves(node, targets))
+                }) && rule.when.iter().all(|(name, condition)| {
                     m.get_env().get_match(name).is_none() || file.allows(condition)
                 })
             })
