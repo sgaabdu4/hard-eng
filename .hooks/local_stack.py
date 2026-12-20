@@ -552,7 +552,7 @@ def _name_character(character: str) -> bool:
 
 
 def _has_flag(run: str, flag: str) -> bool:
-    """The run holds the flag name, then `=` or a space, at most one quote, then the exact value, and nothing after it that could continue the value."""
+    """The run holds the flag name, then `=` or a space, at most one quote, the exact value, at most one quote, and then the run end or one of space, `;`, `&`, `|`, `)`, `>`, `<` or a backtick."""
     name, _, value = flag.partition("=")
     at = run.find(name)
     while at >= 0:
@@ -570,10 +570,11 @@ def _value_follows(rest: str, value: str) -> bool:
         return False
     rest = rest[1:]
     rest = rest[1:] if rest[:1] in {'"', "'"} else rest
-    after = rest[len(value) : len(value) + 1]
-    return rest.startswith(value) and not (
-        _name_character(after) or after in {".", "-", "/", ":"}
-    )
+    if not rest.startswith(value):
+        return False
+    after = rest[len(value) :]
+    after = after[1:] if after[:1] in {'"', "'"} else after
+    return after[:1] in {"", " ", ";", "&", "|", ")", ">", "<", "`"}
 
 
 def _flag_gap(script: str, command: str, flags: tuple[str, ...]) -> str:
