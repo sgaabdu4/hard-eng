@@ -1,3 +1,4 @@
+pub mod booking;
 pub mod bunfig;
 pub mod check;
 pub mod cli;

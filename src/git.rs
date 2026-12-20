@@ -151,6 +151,14 @@ pub fn temp_dir() -> PathBuf {
         .clone()
 }
 
+pub(crate) fn common_dir(root: &Path) -> Result<Vec<u8>, GitError> {
+    git(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        None,
+    )
+}
+
 pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
     accepted_top(&trusted_git(root)?, root)
 }

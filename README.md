@@ -41,6 +41,41 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - A report that is empty, cut off or not consistent is invalid, and so is the job when the test run itself is invalid.
 - Limit: Bun lists no function for a line. A function that fits on one line and is bound at load, such as `export const f = () => 1;`, counts as hit when the file loads. A function with a body on its own lines gets 0 hits when no test calls it.
 
+## Memory booking
+
+Linux measurements with Bun 1.5.0, in KiB. Each peak is the largest of three runs with that worker count. Test uses `--parallel=N --parallel-delay=0`. Lint, format and types use `--threads=N`. The coverage build probe has no worker argument and books one unit.
+
+| Sample | Job | 1 peak | 2 peak | Shared | Per worker |
+|---|---|---:|---:|---:|---:|
+| fixture | test | 26508 | 60324 | 14172 | 26508 |
+| fixture | build | 10468 | n/a | 0 | 10468 |
+| fixture | lint | 21240 | 21240 | 21240 | 0 |
+| fixture | fmt | 11888 | 11900 | 11876 | 12 |
+| fixture | check | 40060 | 45568 | 34552 | 5508 |
+| real | test | 180984 | 318792 | 16076 | 180984 |
+| real | build | 10720 | n/a | 0 | 10720 |
+| real | lint | 24728 | 25868 | 23588 | 1140 |
+| real | fmt | 17552 | 18872 | 16232 | 1320 |
+| real | check | 303656 | 391996 | 215316 | 88340 |
+
+The test comparison uses eight files in each tree. Format and lint use 20 and 51 files respectively. Types checks one package. Build measures a single coverage probe. These figures describe the tool tree. They are examples, never a preset for another project.
+
+On Linux we summed simultaneous resident memory through the process tree every 1 to 2 ms and checked the kernel high water mark with `wait4`. A child holding 64 and 128 MiB added 65,548 and 131,108 KiB over the control. The parent changed by at most 60 KiB. Short single-process probes used a small native parent for the kernel reading. Sampling can miss short overlaps and summed RSS counts shared pages in each process.
+
+For tests, shared is the largest controller reading with two workers. Worker is the larger of the one-worker peak and the largest worker reading. For threads, the estimated worker cost is the nonnegative difference between the two peaks. Shared is the remainder of the one-thread peak. Zero means no measured increase. In separate per-file trials all eight fixture files and 420 of 438 other files completed. A memory guard stopped 18, so their readings are lower bounds.
+
+## Scheduler
+
+Each Linux job reads the same booking table in the data folder beside the result store. The project ID is the digest of the common Git directory, shared by linked worktrees. Different projects compete for the same budget. CI runners book memory too. A result hit skips booking entirely.
+
+The four outcomes are **starts with N workers**, **waits**, **runs alone** and **refused**. Each line gives the worker count, shared and per-worker costs, peak, reservation, occupied memory, budget and hard limit in KiB. A wait names each holding project and process and prints the new decision when the job starts.
+
+The hard limit is the smaller of RAM and the container ceiling. Jobs share 70% of it. Each reservation includes a quarter of the estimated peak plus 256 MiB of headroom, with a minimum reservation of 512 MiB. A first run uses one worker. Later runs get the largest count that fits, up to the available CPU count. A one-worker reservation above the budget runs alone if the peak fits the hard limit. A peak above the hard limit is refused. No decision reads the load.
+
+Runtime samples keep the largest controller RSS and the largest per-worker estimate from the tool tree, rounded up. On a single-worker run this charges the entire tool to one worker, a conservative estimate when threads share memory. Jobs leave their high readings in the table. Leases identify the owner by PID and kernel start time. A dead owner's tool groups must finish before the space is released. A separate file lock protects updates, and an atomic replacement and a backup protect against interrupted writes.
+
+## Result store
+
 `hard-eng verify` stores passing results for `js-test` and `changed-lines-covered`. `hard-eng check` stores passing `js-lint`, `js-format` and `js-types` reports.
 
 - The lint and format keys cover the base and full Git tree, ordered file arguments with their paths, modes and bytes, the embedded rule file for lint, job and rule version, all command flags, program version, platform, pinned Bun content hash and fixed and inherited environment. They also cover root environment files, settings along every source path, explicitly inherited JSON settings, the lockfile and the isolated install listing. Both commands disable config lookup. The format key names the check mode, print width, line ending and flags that disable ignore files and editor settings. The separate write command never uses the store. A trial with an invalid user Bun config showed no user config read. An ancestor package file, an unknown settings input or a missing install prevents reuse.

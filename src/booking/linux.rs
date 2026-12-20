@@ -1,0 +1,144 @@
+use super::Facts;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::Path;
+
+fn invalid() -> io::Error {
+    io::Error::other("cannot read Linux memory or process information")
+}
+
+fn kib(text: &str, field: &str) -> io::Result<u64> {
+    text.lines()
+        .find_map(|line| line.strip_prefix(field))
+        .and_then(|value| value.split_whitespace().next()?.parse().ok())
+        .ok_or_else(invalid)
+}
+
+pub(super) fn machine() -> io::Result<Facts> {
+    let total = kib(&fs::read_to_string("/proc/meminfo")?, "MemTotal:")?;
+    let membership = fs::read_to_string("/proc/self/cgroup")?;
+    Ok(Facts {
+        hard: hard_limit(total, &membership, Path::new("/sys/fs/cgroup"))?,
+        cpus: std::thread::available_parallelism()?.get() as u64,
+    })
+}
+
+pub(super) fn hard_limit(total: u64, membership: &str, root: &Path) -> io::Result<u64> {
+    let mut hard = total;
+    for line in membership.lines() {
+        let mut fields = line.splitn(3, ':');
+        let (Some(_), Some(controllers), Some(group)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(invalid());
+        };
+        let (base, name) = if controllers.is_empty() {
+            (root.to_owned(), "memory.max")
+        } else if controllers.split(',').any(|c| c == "memory") {
+            (root.join("memory"), "memory.limit_in_bytes")
+        } else {
+            continue;
+        };
+        let group = Path::new(group).strip_prefix("/").map_err(|_| invalid())?;
+        let dir = base.join(group);
+        for parent in dir.ancestors().take_while(|p| p.starts_with(&base)) {
+            match fs::read_to_string(parent.join(name)) {
+                Ok(value) if value.trim() != "max" => {
+                    hard = hard.min(value.trim().parse::<u64>().map_err(|_| invalid())? / 1024)
+                }
+                Ok(_) => (),
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(hard)
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
+pub(super) struct Process {
+    pub pid: u32,
+    pub start: u64,
+}
+
+fn stat(pid: u32) -> io::Result<Option<(Process, u32)>> {
+    let data = match fs::read(format!("/proc/{pid}/stat")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let fields = data.rsplit(|b| *b == b')').next().ok_or_else(invalid)?;
+    let mut fields = std::str::from_utf8(fields)
+        .map_err(|_| invalid())?
+        .split_whitespace();
+    if matches!(fields.next(), Some("Z" | "X")) {
+        return Ok(None);
+    }
+    let group = fields
+        .nth(1)
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(invalid)?;
+    let start = fields
+        .nth(16)
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(invalid)?;
+    Ok(Some((Process { pid, start }, group)))
+}
+
+impl Process {
+    pub fn current() -> io::Result<Self> {
+        stat(std::process::id())?
+            .map(|(p, _)| p)
+            .ok_or_else(invalid)
+    }
+    pub fn alive(self) -> io::Result<bool> {
+        Ok(stat(self.pid)?.is_some_and(|(p, _)| p == self))
+    }
+}
+
+pub(super) fn group_alive(groups: &[u32]) -> io::Result<bool> {
+    if groups.is_empty() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        if let Some(pid) = name.to_str().and_then(|s| s.parse().ok())
+            && let Some((_, group)) = stat(pid)?
+            && groups.contains(&group)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn rss(pid: u32) -> u64 {
+    fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|s| kib(&s, "VmRSS:").ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn tree(pid: u32) -> u64 {
+    let mut sum = rss(pid);
+    if let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) {
+        for task in tasks.flatten() {
+            if let Ok(list) = fs::read_to_string(task.path().join("children")) {
+                for child in list
+                    .split_whitespace()
+                    .filter_map(|s| s.parse::<u32>().ok())
+                {
+                    sum += tree(child);
+                }
+            }
+        }
+    }
+    sum
+}
+
+pub(super) fn sample() -> (u64, u64) {
+    let pid = std::process::id();
+    let parent = rss(pid);
+    (parent, tree(pid).saturating_sub(parent))
+}
