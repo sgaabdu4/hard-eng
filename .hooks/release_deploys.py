@@ -542,7 +542,11 @@ def top_level(text: str, joint: str) -> list[str]:
 def bare(condition: str) -> str:
     """A condition without its `${{ }}` and without the quotes around the whole of it."""
     text = condition.replace("${{", " ").replace("}}", " ").strip()
-    return text[1:-1] if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"" else text
+    return (
+        text[1:-1]
+        if len(text) > 1 and text[0] == text[-1] and text[0] in "'\""
+        else text
+    )
 
 
 def stops(condition: str, stop: Callable[[str], bool]) -> bool:
@@ -562,7 +566,9 @@ def stops(condition: str, stop: Callable[[str], bool]) -> bool:
 def compared(arm: str, release: str) -> list[tuple[str, str, str | None]]:
     """The operator, each side and the branch or word that the other side names: a quoted word, or the release branch for a default-branch name."""
     op = "!=" if "!=" in arm else "==" if "==" in arm else ""
-    left, _, right = (part.strip() for part in arm.partition(op)) if op else ("", "", "")
+    left, _, right = (
+        (part.strip() for part in arm.partition(op)) if op else ("", "", "")
+    )
     return [
         (
             op,
@@ -675,7 +681,8 @@ def github_staging(
         if stops(own, lambda arm: github_stop(arm, event, release, default)):
             return True
         return not runs_after_a_skip(own) and any(
-            n not in seen and stopped(n, event, seen | {job}) for n in needs[job]
+            n not in seen and stopped(n, event, seen | {job})
+            for n in needs[job]
             if n in needs
         )
 
@@ -737,7 +744,9 @@ def gitlab_staging(name: str, doc: Node, release: str, done: str) -> list[str]:
         way = f"a merge request into `{release}`"
         unread = met is None or made is None
         hits.append(
-            staging_finding(name, job_id, deploy, way, unread, done + form.format(release))
+            staging_finding(
+                name, job_id, deploy, way, unread, done + form.format(release)
+            )
         )
     return hits
 
