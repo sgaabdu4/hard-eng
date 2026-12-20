@@ -709,10 +709,13 @@ def _stub_finish_check(
     def nope(*_args: object, **_kwargs: object) -> bool:
         return False
 
+    def no_skips(*_args: object, **_kwargs: object) -> list[str]:
+        return []
+
     monkeypatch.setattr(process_group, "save_installed", noop)
     monkeypatch.setattr(process_group, "ci_duties", nope)
     monkeypatch.setattr(process_group, "record_pass", noop)
-    monkeypatch.setattr(change_size, "plan_skips", lambda *_a, **_k: list[str]())
+    monkeypatch.setattr(change_size, "plan_skips", no_skips)
     monkeypatch.setattr(plans, "report_stage", noop)
     if repro_refused is not None:
 
