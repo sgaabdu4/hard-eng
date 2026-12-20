@@ -20,7 +20,7 @@ rule:
               inside:
                 stopBy: end
                 kind: new_expression
-                regex: '^new\s+Promise\('
+                has: {field: constructor, regex: '^Promise$'}
         - not: {regex: '\(\s*(?:\w+\s*,\s*)?0(?:\.0+)?\s*\)$'}
   not:
     all:
@@ -36,6 +36,9 @@ when:
   WAIT: uiTest
 ---
 bad:
+  - source: |-
+      import "@playwright/test"; await new Promise<void>((r) => setTimeout(r, 500));
+    lines: [1]
   - source: |-
       page.waitForTimeout(500);
       await page.waitForTimeout(250)

@@ -41,6 +41,19 @@ The reference reports these locations too.
 | Typed colour values | 8 | `const a="bg-[#abc]"` | Two hex classes and two functional colour classes specify raw colours. |
 | Typed palette | 2 | `clsx("hover:bg-red-500")` | The helper uses a default palette shade instead of a token. |
 
+## Additional examples from the two fixes
+
+These eight reference-only findings come from new near misses.
+They are separate from the original 33.
+
+| Class | Count | Example | Verdict and reason |
+| --- | ---: | --- | --- |
+| Repeated call | 2 | `<><X key={next()}/><X key={next()}/></>` | Reference wrong. Two evaluations can return different keys. |
+| Called drag binding | 6 | `import {useSortable as hook} from "@dnd-kit/sortable"; hook(item)` | Reference wrong for the source rule. All three forms (direct, aliased and required) call the binding, while the reference looks for a package manifest absent from each snippet. |
+
+The drag rule does not establish whether the package is installed or the
+handler uses the result. The key rule cannot track intervening mutation.
+
 ## hot-path-url-parse-in-loop
 
 Put `for (const [x,y] of pairs) {` on line 1 and `URL.parse(base); }` on

@@ -3,7 +3,7 @@ language: TypeScript
 scope: journey
 rule:
   kind: call_expression
-  regex: '^request\s*\.\s*(?:post|put|patch|delete)\s*\('
+  regex: '^(?:[\w$]+\s*\.\s*)*request\s*\.\s*(?:post|put|patch|delete)\s*\('
   inside:
     stopBy: end
     follows:
@@ -23,6 +23,9 @@ rule:
             regex: '^test(?:\s*\.\s*only)?\s*\('
 ---
 bad:
+  - source: |-
+      import {test} from "@playwright/test"; test("go",async ({page,request})=>{await page.goto("/"); await page.request.post("/");})
+    lines: [1]
   - source: |-
       import {test} from "@playwright/test";
       test("save", async ({page,request})=>{
