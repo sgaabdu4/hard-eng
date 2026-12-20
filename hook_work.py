@@ -28,6 +28,7 @@ from hook_work_case import (
     equal_installed_paths,
     extract_tree,
     git,
+    grouped_open_name,
     resolve,
     share_tool_store,
     standard_case,
@@ -148,6 +149,11 @@ def _audit(event, args):
             return
         _state["opens"] += 1
         if args and isinstance(args[0], (str, bytes)):
+            if len(args) > 1 and args[1] is None and isinstance(args[0], str):
+                frame = sys._getframe().f_back
+                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
+                    _opened.append(args[0].rsplit("/", 1)[0] + "/<probe>")
+                    return
             _opened.append(args[0])
         else:
             _opened.append(None)
@@ -697,22 +703,6 @@ def measure(
     return Measured(counted, Timings(bests, band), last_lines, opened)
 
 
-SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
-GATE_TIMES = re.compile(
-    r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
-)
-OPEN_GROUPS = {
-    "": ((re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),),
-    "clone ": ((GATE_TIMES, r"\g<1><pid>"),),
-    "~": ((SETTINGS_ID, "<id>"),),
-    "temp ": (
-        (re.compile(r"(\.json\.)[0-9]+(?=(?:\.tmp)?$)"), r"\g<1><pid>"),
-        (re.compile(r"(\.pyc\.)[0-9]+$"), r"\g<1><id>"),
-        (SETTINGS_ID, "<id>"),
-        (re.compile(r"^(/(?:tmp|semgrep-))[a-z0-9_]{8}(?=\.[a-z]+$)"), r"\g<1><id>"),
-        (re.compile(r"[a-z0-9_]{8}(?=/|$)"), "<id>"),
-    ),
-}
 MAX_OPEN_LINES = 20
 
 
@@ -734,9 +724,7 @@ def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
     for (scope, name), count in counts.items():
         if not scope:
             scope, name = open_name(name, roots)
-        for pattern, replacement in OPEN_GROUPS.get(scope, ()):
-            name = pattern.sub(replacement, name)
-        grouped[scope, name] += count
+        grouped[scope, grouped_open_name(scope, name)] += count
     return grouped
 
 
