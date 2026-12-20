@@ -415,6 +415,33 @@ fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() ->
 }
 
 #[test]
+fn sibling_environment_and_hoisted_executable_links_are_named() -> Fine {
+    let repo = nested_project("store-sibling-link")?;
+    let top = repo.root.parent().ok_or("repository")?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    fs::remove_dir_all(&repo.records)?;
+    write(top, "web/node_modules/tool/main.js", "export {};\n")?;
+    for (path, target) in [
+        ("tools/.venv/bin/python", "/usr/bin/python3"),
+        ("web/node_modules/.bin/tool", "../tool/main.js"),
+    ] {
+        let link = top.join(path);
+        fs::create_dir_all(link.parent().ok_or("parent")?)?;
+        std::os::unix::fs::symlink(target, &link)?;
+        let said = passed(&repo)?;
+        assert!(note(&said).starts_with("not used"), "{said}");
+        let why = fs::read_to_string(records_dir(&repo)?.join("result-store.txt"))?;
+        assert!(
+            why.contains("R3") && why.contains(path) && !why.contains(target),
+            "{why}"
+        );
+        fs::remove_file(link)?;
+        fs::remove_dir_all(&repo.records)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn a_sibling_edit_in_the_same_repository_cannot_reuse_a_pass() -> Fine {
     let repo = nested_project("store-sibling")?;
     passed(&repo)?;
