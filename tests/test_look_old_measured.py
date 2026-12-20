@@ -329,38 +329,6 @@ def test_the_update_capture_decides_the_measured_item_on_an_untouched_picture(
     )
 
 
-@pytest.mark.parametrize("matching", ["base", "update"])
-def test_the_matching_dialog_steps_decide_which_capture_holds_the_old_item(
-    tmp_path: Path, project: Path, matching: str
-) -> None:
-    from test_base_capture_counts import SCREEN, save, update
-
-    branch_off(project)
-    images = make_images(project, 1)
-    for name in ("base", "update", "head"):
-        if name == "update":
-            update(project)
-        elif name == "head":
-            save(project, SCREEN)
-        image = images[0] if name == "head" else images[0].with_name(f"{name}.png")
-        image.write_bytes(images[0].read_bytes())
-        steps = ["click"] if name in (matching, "head") else ["click"] * 3
-        ui_measure.write_record(
-            project,
-            image,
-            390,
-            [],
-            "/dialog",
-            measured=LEFT,
-            steps=steps,
-            image_height=900,
-            viewport_height=900,
-        )
-    record = read_item(tmp_path, project, images, NOT_CENTRED)
-    assert record["outcome"] == "clean"
-    assert [item["reason"] for item in not_counted(record)] == [OLD]
-
-
 def test_a_colour_item_on_an_untouched_picture_still_counts(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -816,6 +816,39 @@ def test_a_head_picture_with_the_bytes_of_a_capture_at_the_update_commit_is_unto
     assert untouched_head(root, base, head)
 
 
+@pytest.mark.parametrize("matching", ["base", "update"])
+def test_the_matching_dialog_steps_decide_which_capture_holds_the_old_item(
+    tmp_path: Path, project: Path, matching: str
+) -> None:
+    from test_base_capture_counts import SCREEN, save, update
+    from test_look_old_measured import LEFT, NOT_CENTRED, OLD, read_item
+
+    branch_off(project)
+    images = make_images(project, 1)
+    for name in ("base", "update", "head"):
+        if name == "update":
+            update(project)
+        elif name == "head":
+            save(project, SCREEN)
+        image = images[0] if name == "head" else images[0].with_name(f"{name}.png")
+        image.write_bytes(images[0].read_bytes())
+        steps = ["click"] if name in (matching, "head") else ["click"] * 3
+        ui_measure.write_record(
+            project,
+            image,
+            390,
+            [],
+            "/dialog",
+            measured=LEFT,
+            steps=steps,
+            image_height=900,
+            viewport_height=900,
+        )
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "clean"
+    assert [item["reason"] for item in not_counted(record)] == [OLD]
+
+
 @pytest.mark.parametrize("edit", ["content/terms.md", ".hooks/browser.py"])
 def test_a_picture_is_never_its_own_base(tmp_path: Path, edit: str) -> None:
     from test_base_capture_counts import SCREEN, save, take, ui_repo
