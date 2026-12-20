@@ -272,7 +272,7 @@ def _targets(
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
         if (chosen := _pick_owner(root, owners, path, node, since)) is None:
-            tally.owe(run_recap.NO_HEAD, cand)
+            tally.owe(run_recap.no_head(owners), cand)
             continue
         if (pre_fix := _parent_commit(root, fix_sha)) is None:
             tally.owe(run_recap.no_parent(fix_sha), cand)
