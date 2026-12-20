@@ -8,6 +8,8 @@ rule:
     - pattern: (Array($N)).fill($VALUE)
     - pattern: Array.from($OBJECT, () => { return $VALUE })
     - pattern: Array.from($OBJECT, () => $VALUE)
+    - pattern: "Array.from($OBJECT, (): $TYPE => $VALUE)"
+    - pattern: "Array.from($OBJECT, (): $TYPE => { return $VALUE })"
     - pattern: Array.from($OBJECT, function () { return $VALUE })
     - pattern: Array.from($OBJECT, function $NAME() { return $VALUE })
     - pattern: new Array<$T>($N).fill($VALUE)
@@ -36,6 +38,9 @@ constraints:
         regex: '^(true|false)\s+as\b'
 ---
 bad:
+  - source: |-
+      Array.from({length: n}, (): boolean => false)
+    lines: [1]
   - source: |
       new Array(n).fill(false)
       new Array(8).fill(true)

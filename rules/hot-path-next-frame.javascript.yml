@@ -246,6 +246,15 @@ good:
   - 'setTimeout(run, 500)'
   - 'await Promise.all(tasks)'
 near:
+  - |-
+    const DELAY = 16;
+    export function f(x) {
+      switch (x) {
+        case 1:
+          const DELAY = 500;
+          setTimeout(run, DELAY);
+      }
+    }
   - 'setTimeout(run, 17)'
   - 'setTimeout(run, 8 + 9)'
   - 'setTimeout(run, delay)'

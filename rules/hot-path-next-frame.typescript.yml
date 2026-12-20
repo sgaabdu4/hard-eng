@@ -114,6 +114,9 @@ constants:
   DELAY: {below: 17}
 ---
 bad:
+  - source: |-
+      setTimeout(run, 0 as number)
+    lines: [1]
   - source: 'setTimeout(run); setTimeout(run, 0)'
     lines: [1, 1]
   - source: 'const DELAY = 16; window.setTimeout(run, DELAY)'
@@ -246,6 +249,15 @@ good:
   - 'setTimeout(run, 500)'
   - 'await Promise.all(tasks)'
 near:
+  - |-
+    const DELAY = 16;
+    export function f(x) {
+      switch (x) {
+        case 1:
+          const DELAY = 500;
+          setTimeout(run, DELAY);
+      }
+    }
   - 'setTimeout(run, 17)'
   - 'setTimeout(run, 8 + 9)'
   - 'setTimeout(run, delay)'

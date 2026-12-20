@@ -67,7 +67,7 @@ fn fold(n: &Node, depth: usize) -> Option<Literal> {
     }
     let eval = |child: Node| fold(&child, depth + 1);
     match n.kind().as_ref() {
-        "parenthesized_expression" => eval(
+        "parenthesized_expression" | "as_expression" | "satisfies_expression" => eval(
             n.children()
                 .find(|c| c.is_named() && c.kind() != "comment")?,
         ),
@@ -124,7 +124,7 @@ fn initializer<'a>(node: &Node<'a>) -> Option<Node<'a>> {
     let name = node.text();
     for scope in node.ancestors() {
         match scope.kind().as_ref() {
-            "program" | "statement_block" | "for_statement" => (),
+            "program" | "statement_block" | "for_statement" | "switch_case" | "switch_default" => {}
             "for_in_statement"
             | "catch_clause"
             | "arrow_function"
