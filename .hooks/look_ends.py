@@ -9,6 +9,7 @@ from decision_lines import plan_decisions
 from look_answer import (
     CITE_MIN,
     QUOTE,
+    QUOTE_PLACE,
     Item,
     _folded,
     fail_parts,
@@ -41,11 +42,11 @@ DELTA_NOTE = (
     "with its element written exactly as before. Unlike other later reads, this read may "
     "add a new item. Under {measured}, a new [judgement] item needs no quote when you "
     "judge that rule. Under any other rule, add a new [judgement] item only when one of "
-    "these lines makes the image fail, and quote that line in the item, in double "
-    "quotes: at least {least} characters, where asterisks and backticks do not count "
-    "and each run of spaces counts as one. Under `Design system` you may quote any part "
-    "of the line; under another rule, quote a part that holds no size, ratio or colour "
-    "value. Judge new `Design system` faults on these images against these lines; "
+    "these lines makes the image fail. {place} Quote, in double quotes, a continuous "
+    "part of that line that holds no double quote: at least {least} characters, where "
+    "asterisks, backticks and outer spaces do not count and each run of spaces between "
+    "words counts as one. Judge new `Design system` faults on these images against "
+    "these lines; "
     "Pass only when no image fails that rule, also by an earlier point still shown, "
     "never N/A. Code does not count such a new [judgement] item on them that quotes none "
     "of these lines; an item of a measured kind still counts."
@@ -126,14 +127,15 @@ class Delta:
     texts: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = ()
 
     def holds(self, said: str) -> bool:
-        """True when a double-quoted text in `said`, of `CITE_MIN` characters or more, occurs in a current design document at a place that overlaps an added or changed line, so a quote that runs on from an old line counts too."""
-        for quote in QUOTE.findall(said):
-            words = _folded(quote)
-            if len(words) >= CITE_MIN and any(
-                self._overlaps(text, spans, words) for text, spans in self.texts
-            ):
-                return True
-        return False
+        """True when a double-quoted text in `said` quotes an added or changed line (see `cites`)."""
+        return any(self.cites(quote) for quote in QUOTE.findall(said))
+
+    def cites(self, quote: str) -> bool:
+        """True when the quoted text, of `CITE_MIN` characters or more as `_folded` counts them, occurs in a current design document at a place that overlaps an added or changed line, so a quote that runs on from an old line counts too."""
+        words = _folded(quote)
+        return len(words) >= CITE_MIN and any(
+            self._overlaps(text, spans, words) for text, spans in self.texts
+        )
 
     @staticmethod
     def _overlaps(text: str, spans: tuple[tuple[int, int], ...], words: str) -> bool:
@@ -261,6 +263,7 @@ class Ends:
                 lines=lines,
                 measured=" or ".join(sorted(reviewer_measured_names())),
                 least=CITE_MIN,
+                place=QUOTE_PLACE,
             )
         if self.untouched:
             text += UNTOUCHED_NOTE.format(names=", ".join(sorted(self.untouched)))
