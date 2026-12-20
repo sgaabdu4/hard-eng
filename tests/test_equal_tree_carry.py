@@ -438,14 +438,20 @@ SAME_BASE = {
 }
 
 
-def rebased_same_change(branch: Path, closing: list[str]) -> tuple[str, str]:
-    """A clean review of a hook, its test and its plan; then the base changes a hook that the branch imports, a plan and three tests, and the branch is rebased; the reviewed head and the base it covered."""
+def reviewed_release_tool(branch: Path, closing: list[str]) -> tuple[str, str]:
+    """A clean review of a hook, its test and its plan; the reviewed head and the base it covered."""
     on_main(branch, {SIGNIN: "def signin():\n    return 1\n"}, "seed")
     git(branch, "rebase", "-q", "main")
     write_parts(branch, SAME_BRANCH)
     head = commit(branch, "release tool")
     point = git(branch, "merge-base", "HEAD", "main")
     challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=closing)
+    return head, point
+
+
+def rebased_same_change(branch: Path, closing: list[str]) -> tuple[str, str]:
+    """The clean review of `reviewed_release_tool`; then the base changes a hook that the branch imports, a plan and three tests, and the branch is rebased; the reviewed head and the base it covered."""
+    head, point = reviewed_release_tool(branch, closing)
     on_main(branch, SAME_BASE, "sign-in")
     git(branch, "rebase", "-q", "main")
     return head, point
@@ -708,12 +714,7 @@ def test_a_plan_carry_then_a_rebase_onto_a_hook_change_carries_as_a_same_change_
     closing: list[str],
     plans: int,
 ) -> None:
-    on_main(branch, {SIGNIN: "def signin():\n    return 1\n"}, "seed")
-    git(branch, "rebase", "-q", "main")
-    write_parts(branch, SAME_BRANCH)
-    head = commit(branch, "release tool")
-    point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=closing)
+    reviewed_release_tool(branch, closing)
     for number in range(plans):
         plan = SAME_BRANCH["features/release/PLAN.md"] + f"\nStep {number}.\n"
         write_parts(branch, {"features/release/PLAN.md": plan})
