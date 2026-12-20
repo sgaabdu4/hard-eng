@@ -396,7 +396,7 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
     revision = git_text(root, "rev-parse", "HEAD")
     if reviews_here(root, revision):
         raise refusal("this session reviews this revision, so it asks for no review")
-    if base is None and nothing_to_review(root):
+    if nothing_to_review(root):
         return 0
     mine = own_request(root, revision, base)
     fresh = not mine or mine.get("based") is False
@@ -594,9 +594,9 @@ def host_review(
         revision = git_text(root, "rev-parse", "HEAD")
         if reviews_here(root, revision):
             raise refusal("this session reviews this revision, so it starts no review")
-        whole = at_branch_point(root, base)
-        if whole and nothing_to_review(root):
+        if nothing_to_review(root):
             return 0
+        whole = at_branch_point(root, base)
         checked = False
         for path, asked in own_requests(root):
             checked |= asked.get("revision") == revision and not asked.get("closed")
