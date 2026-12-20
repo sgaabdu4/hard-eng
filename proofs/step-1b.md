@@ -28,19 +28,19 @@ The evidence covers Linux. Each row distinguishes the production job from an iso
 
 ## Warm runs on Linux
 
-Each size had 20 warm runs with an aged digest index. The walk still visits the installed tree and compares file metadata before reusing a digest. The measurements give no cutoff between the sampled sizes.
+Each size had 20 warm runs with an aged digest index. Load is the one-minute average on eight CPUs at the start of the first warm run. The walk still visits the installed tree and compares file metadata before reusing a digest. The measurements give no cutoff between the sampled sizes.
 
-| Workers | Installed files | Median ms | Worst ms | Above 100 ms | Median walk ms |
-|---:|---:|---:|---:|---:|---:|
-| 2 | 5,000 | 20.672 | 26.001 | 0 | 9.422 |
-| 2 | 50,000 | 101.834 | 143.351 | 15 | 87.221 |
-| 2 | 200,000 | 355.920 | 480.309 | 20 | 325.490 |
-| 4 | 5,000 | 18.535 | 27.847 | 0 | 7.962 |
-| 4 | 50,000 | 87.785 | 123.168 | 7 | 73.314 |
-| 4 | 200,000 | 259.005 | 330.900 | 20 | 227.262 |
-| 8 | 5,000 | 18.713 | 26.358 | 0 | 7.414 |
-| 8 | 50,000 | 89.456 | 119.458 | 4 | 72.688 |
-| 8 | 200,000 | 248.237 | 312.596 | 20 | 215.882 |
+| Workers | Installed files | Median ms | Worst ms | Above 100 ms | Median walk ms | Load |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 5,000 | 20.672 | 26.001 | 0 | 9.422 | 10.99 |
+| 2 | 50,000 | 101.834 | 143.351 | 15 | 87.221 | 10.35 |
+| 2 | 200,000 | 355.920 | 480.309 | 20 | 325.490 | 9.60 |
+| 4 | 5,000 | 18.535 | 27.847 | 0 | 7.962 | 8.65 |
+| 4 | 50,000 | 87.785 | 123.168 | 7 | 73.314 | 8.36 |
+| 4 | 200,000 | 259.005 | 330.900 | 20 | 227.262 | 7.47 |
+| 8 | 5,000 | 18.713 | 26.358 | 0 | 7.414 | 7.07 |
+| 8 | 50,000 | 89.456 | 119.458 | 4 | 72.688 | 6.91 |
+| 8 | 200,000 | 248.237 | 312.596 | 20 | 215.882 | 6.54 |
 
 ## Offline Flutter trial
 
@@ -57,7 +57,7 @@ A generated app used Flutter 3.50.2, Dart 3.14.2, a private package cache and a 
 
 A separate control enabled the plugin by path. The analyzer wrote a new entry point and manifest under its analysis cache, opened the plugin's own manifest and launched a separate `dart pub upgrade`. Offline resolution lacked a dependency. This trial did not establish plugin execution. The analyzer still returned an empty report with exit zero. Storage stays off for active plugins.
 
-The release build stored a clean report in 16.016 s. Across 20 hits the median was 43.628 ms and the worst was 57.703 ms. A separate process trace showed nine Git starts and no Dart start. A second worktree also hit. Changing app options, the last included YAML file, a path dependency source or the SDK version file caused separate misses. Each restoration hit again.
+The release build stored a clean report in 16.016 s (load not recorded). Across 20 hits the median was 43.628 ms and the worst was 57.703 ms (load not recorded). A separate process trace showed nine Git starts and no Dart start. A second worktree also hit. Changing app options, the last included YAML file, a path dependency source or the SDK version file caused separate misses. Each restoration hit again.
 
 ## Five historical changes
 
@@ -67,13 +67,13 @@ Bun 1.5.0 reused a process across files in a two-worker probe. To attribute oper
 
 The test file with the most bytes in the five bases was 35,374 bytes. Its traced run peaked at 194,105,344 bytes in its scope. Child maximum RSS was 218,768 KiB. Three slots fit below 8 GiB using either reading. Each batch had a 9 GiB hard limit, no swap and a 6 GiB available-memory floor before each start. The two timings use the same isolated schedule. Their difference measures tracing plus trace writes. It excludes parsing and the cost of changing from ordinary shared workers.
 
-| Change | Static | Observed | All | Missed | Extra | Planted file | Readers | Failures | Plain s | Traced s |
-|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
-| 2 | 437 | 307 | 437 | 0 | 130 | 71fa2 | 302 | 302 | 81.328 | 105.073 |
-| 8 | 378 | 105 | 378 | 0 | 273 | 674ed | 105 | 104 | 97.485 | 167.073 |
-| 9 | 378 | 104 | 378 | 0 | 274 | ef15b | 104 | 103 | 72.383 | 93.426 |
-| 10 | 378 | 104 | 378 | 0 | 274 | ef15b | 104 | 103 | 67.519 | 92.691 |
-| 19 | 378 | 105 | 378 | 0 | 273 | 2bd68 | 105 | 105 | 73.254 | 117.871 |
+| Change | Static | Observed | All | Missed | Extra | Planted file | Readers | Failures | Plain s | Traced s | Load |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---|
+| 2 | 437 | 307 | 437 | 0 | 130 | 71fa2 | 302 | 302 | 81.328 | 105.073 | load not recorded |
+| 8 | 378 | 105 | 378 | 0 | 273 | 674ed | 105 | 104 | 97.485 | 167.073 | load not recorded |
+| 9 | 378 | 104 | 378 | 0 | 274 | ef15b | 104 | 103 | 72.383 | 93.426 | load not recorded |
+| 10 | 378 | 104 | 378 | 0 | 274 | ef15b | 104 | 103 | 67.519 | 92.691 | load not recorded |
+| 19 | 378 | 105 | 378 | 0 | 273 | 2bd68 | 105 | 105 | 73.254 | 117.871 | load not recorded |
 
 Each full run with a planted exception used a changed source. File IDs use the path hashes in the 20-change comparison. The reader column counts tests that opened that file. The failure column counts tests reporting the exception. On change 19 one other test failed the same assertion in all three batches. It is excluded from the failure column. Opening a source does not imply executing it. A bundler can read it without running it. Removing an observed test from each pick exposed one miss in every row.
 
@@ -81,9 +81,9 @@ The static pick included all 1,949 test files counted across five changes, 1,224
 
 ## Can each test file have a stored result?
 
-On a cold run, each file must execute under the tracer. The untraced batches took 391.969 s together. With tracing they took 576.134 s, an increase of 47.0%.
+On a cold run, each file must execute under the tracer. The untraced batches took 391.969 s together (load not recorded). With tracing they took 576.134 s (load not recorded), an increase of 47.0%.
 
-For a warm estimate, a Python trial precomputed path and content digests once per checkout and a marker per missing name. Combining these values into one SHA-256 key per test took 17.605 to 20.326 ms per batch across the five medians of 20 runs each, or 46.513 to 50.105 microseconds per test. That excludes walking, reading, hashing shared files, validating absences, external inputs and restoring reports. It is only the cost of combining digests.
+For a warm estimate, a Python trial precomputed path and content digests once per checkout and a marker per missing name. Combining these values into one SHA-256 key per test took 17.605 to 20.326 ms per batch across the five medians of 20 runs each, or 46.513 to 50.105 microseconds per test (load not recorded). That excludes walking, reading, hashing shared files, validating absences, external inputs and restoring reports. It is only the cost of combining digests.
 
 A recorded set of opens and missing paths can explain why to rerun a test. It cannot prove the next run would read the same inputs. The isolated runs observed temporary files, system libraries, fonts and time zone data outside the checkout. A directory listing, environment value, clock, random value or service response can change the next branch before the first new path is opened. A missing-path check needs directory membership, case and link resolution, including new candidates for module lookup.
 
