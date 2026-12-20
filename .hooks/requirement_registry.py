@@ -504,10 +504,16 @@ def validate_requirements(root: Path) -> None:
             # A one-part token such as a codec name is an ID only when the registry holds it.
             if proof == "retired" or proof == "unknown" and requirement.count("-") > 1:
                 errors.append(f"{path}:{line} names {proof} {requirement}")
+    newer = any(" names unknown HE-" in error for error in errors)
     errors += unproven_requirements(root, entries, references, bodies)
     errors += copied_requirements(root, entries)
     if errors:
         raise ValueError(
             "HE-REQUIREMENT-REGISTRY: Requirement registry is out of date: "
             + "; ".join(errors)
+            + (
+                ". If an unknown ID is a rule of a newer Hard Eng release that is not "
+                "installed yet, describe the rule in words until the update lands"
+            )
+            * newer
         )
