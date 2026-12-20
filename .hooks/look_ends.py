@@ -38,25 +38,24 @@ DELTA_NOTE = (
     "Report each item of a measured kind that these pictures show. For a [judgement] "
     "item, report again an earlier point that is still shown, under the same rule and "
     "with its element written exactly as before. Unlike other later reads, this read may "
-    "add a new item: a new [judgement] item only when one of these lines makes the image "
-    "fail; quote that line in double quotes in the item. Judge "
-    "the `Design system` rule against these lines: Pass when none of them fails an image, "
-    "never N/A. Code does not count a new [judgement] "
-    "item on them that quotes none of these lines; an item of a measured kind still counts."
+    "add a new item: except under a measured rule that you judge, a new [judgement] item "
+    "only when one of these lines makes the image fail; quote that line in double quotes "
+    "in the item. Judge new `Design system` faults on these images against these lines; "
+    "Pass only when no image fails that rule, also by an earlier point still shown, "
+    "never N/A. Code does not count such a new [judgement] item on them that quotes none "
+    "of these lines; an item of a measured kind still counts."
 )
 CLOSING_ADVICE = "or a new one in a closing read, is not counted and needs no fix."
 DELTA_ADVICE = (
     "or a new one in a closing or design-delta read, needs no fix only when the result "
     "lists it as `not counted`; an item of a measured kind, and an item under a measured "
     "rule on a screen with no measure record, counts in this read too unless it is listed "
-    "so. A new item in a "
-    "design-delta read that quotes an added or changed design line counts: like every "
-    "counted Fail, it needs a fix or a valid dispute."
+    "so. A quoted item that the result counts needs a fix or a valid dispute."
 )
 
 
 def delta_advice(note: str, deltas: Mapping[str, object]) -> str:
-    """The findings advice of a run: with design-delta reads, it says that a new item that quotes a changed line counts and needs a fix."""
+    """The findings advice of a run: with design-delta reads, it says that a quoted item that the result counts needs a fix."""
     return note.replace(CLOSING_ADVICE, DELTA_ADVICE) if deltas else note
 
 
