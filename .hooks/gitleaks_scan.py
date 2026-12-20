@@ -440,8 +440,9 @@ def run_gate_command(
         if role == "deployment":
             copy_scan_tree(directory, Path(temporary))
             command = [temporary if value == "." else value for value in command]
-        from temp_budget import run_measured
+        from temp_budget import capped_command, run_measured
 
+        command = capped_command(role, command, environment, directory)
         result = subprocess.CompletedProcess(
             command,
             run_measured(

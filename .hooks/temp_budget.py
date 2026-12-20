@@ -2,6 +2,7 @@
 
 import getpass
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -18,6 +19,9 @@ MIB = 1024**2
 BUDGET_MB = 2048
 FOLDER = "pytest-temp"
 SHOWN = 5
+CAP_ROLES = frozenset({"tests", "tests-behind-utc"})
+AUTOMATIC = ("auto", "logical")
+OWN_SETTINGS = ("--maxprocesses", "-c", "--config-file")
 
 
 def budget_bytes(gate: "Gate") -> int:
@@ -42,6 +46,52 @@ def owned_command(command: list[str], temporary: Path) -> tuple[list[str], Path 
         return command, None
     folder = temporary / FOLDER
     return [*command, f"--basetemp={folder}"], folder
+
+
+def automatic_count(arguments: list[str]) -> bool:
+    """The last pytest-xdist count of `arguments`, in each spelling that pytest takes, is `auto` or `logical`."""
+    count = None
+    for index, word in enumerate(arguments):
+        if word in ("-n", "--numprocesses"):
+            count = "".join(arguments[index + 1 : index + 2])
+        elif word.startswith(("-n", "--numprocesses=")):
+            count = word.removeprefix("--numprocesses=").removeprefix("-n")
+            count = count.removeprefix("=")
+    return count in AUTOMATIC
+
+
+def capped_command(
+    role: object, command: list[str], environment: dict[str, str], directory: Path
+) -> list[str]:
+    """A tests gate's pytest run with an automatic worker count gets the workers its available memory books, unless the project sets them; the cap waits on `process_group.TRACKING` for the signal note."""
+    import process_group
+
+    process_group.TRACKING.cap = None
+    if role not in CAP_ROLES or "pytest" not in command:
+        return command
+    start = len(command) - command[::-1].index("pytest")
+    arguments = command[start:]
+    if "PYTEST_XDIST_AUTO_NUM_WORKERS" in environment or not automatic_count(arguments):
+        return command
+    try:
+        own = [*arguments, *shlex.split(environment.get("PYTEST_ADDOPTS", ""))]
+    except ValueError:
+        return command
+    if any(word.startswith(OWN_SETTINGS) for word in own):
+        return command
+    from gate_schedule import available_memory_bytes
+
+    memory = available_memory_bytes()
+    if memory is None:
+        return command
+    from shard_discovery import pytest_addopts
+
+    if any(word.startswith(OWN_SETTINGS[0]) for word in pytest_addopts(directory)[1]):
+        return command
+    from gate_memory import worker_cap
+
+    process_group.TRACKING.cap = cap = worker_cap(memory)
+    return [*command[:start], f"--maxprocesses={cap}", *arguments]
 
 
 def run_measured(

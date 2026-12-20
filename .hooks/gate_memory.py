@@ -27,11 +27,17 @@ FLOOR_BYTES = 512 * MIB
 PAGE_BYTES = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 STAT_SESSION = 3
 STAT_RESIDENT = 21
+TEST_WORKER_BYTES = 9_040_000_000 // 8
 
 
 def booking(peak: int) -> int:
     """Memory to reserve for a gate whose largest measured size is `peak`."""
     return max(FLOOR_BYTES, peak * BOOKING_PERCENT // 100 + HEADROOM_BYTES)
+
+
+def worker_cap(memory: int) -> int:
+    """pytest-xdist workers that `memory` books, each at the measured size of one worker."""
+    return max(1, memory // booking(TEST_WORKER_BYTES))
 
 
 def measurable(proc: Path = PROC) -> bool:
