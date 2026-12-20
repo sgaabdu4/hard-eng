@@ -885,7 +885,10 @@ def deferred_stage(
     except ScopeError:
         raise
     except ValueError as error:
-        return stage, [str(error), *records]
+        from plan_parent import PlanFaults
+
+        faults = error.entries if isinstance(error, PlanFaults) else [str(error)]
+        return stage, [*faults, *records]
 
 
 def _history(root: Path, point: str | None) -> list[Callable[[], object]]:

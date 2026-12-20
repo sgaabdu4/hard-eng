@@ -883,11 +883,11 @@ def validate_rules(
     try:
         changed_names = validate_suppressions(root, base, screens, full)
     except RuleFindings as findings:
-        changed_names, found = findings.changed, [str(findings)]
+        changed_names, found = findings.changed, list(findings.entries)
     if problem := local_ui_proof_problem(root, base, changed_names):
         found.append(f"UI evidence: {problem}")
     if found:
-        raise RuleFindings("\n".join(found), changed_names)
+        raise RuleFindings(found, changed_names)
     return changed_names
 
 
@@ -944,7 +944,7 @@ def validate_suppressions(
     if refusals and not full:
         from debt import RuleFindings
 
-        raise RuleFindings("\n".join(refusals), changed)
+        raise RuleFindings(refusals, changed)
     if not full:
         from env_config import env_config_quick_check
 
@@ -981,4 +981,4 @@ def late_checks(
     if found:
         from debt import RuleFindings
 
-        raise RuleFindings("\n".join(found), changed)
+        raise RuleFindings(found, changed)
