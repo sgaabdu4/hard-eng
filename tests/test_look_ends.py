@@ -816,6 +816,44 @@ def test_a_head_picture_with_the_bytes_of_a_capture_at_the_update_commit_is_unto
     assert untouched_head(root, base, head)
 
 
+@pytest.mark.parametrize("kind", ["judgement", "measured"])
+def test_reopening_the_dialog_at_the_update_proves_only_the_picture_is_untouched(
+    tmp_path: Path, project: Path, kind: str
+) -> None:
+    from test_base_capture_counts import SCREEN, save, update
+    from test_look_old_measured import LEFT, NOT_CENTRED, read_item
+
+    branch_off(project)
+    update(project)
+    images = make_images(project, 1)
+    reopened = images[0].with_name("reopened.png")
+    reopened.write_bytes(images[0].read_bytes())
+    for image, clicks in [(reopened, 3), (images[0], 1)]:
+        if image == images[0]:
+            save(project, SCREEN)
+        ui_measure.write_record(
+            project,
+            image,
+            390,
+            [],
+            "/dialog",
+            measured=LEFT,
+            steps=["click"] * clicks,
+            image_height=900,
+            viewport_height=900,
+        )
+    item = f"{CRAMPED} [judgement]" if kind == "judgement" else NOT_CENTRED
+    record = read_item(tmp_path, project, images, item)
+    if kind == "judgement":
+        assert record["outcome"] == "clean"
+        assert [entry["reason"] for entry in not_counted(record)] == [
+            "picture not touched by this change"
+        ]
+    else:
+        assert record["outcome"] == "findings"
+        assert not_counted(record) == []
+
+
 @pytest.mark.parametrize("matching", ["base", "update"])
 def test_the_matching_dialog_steps_decide_which_capture_holds_the_old_item(
     tmp_path: Path, project: Path, matching: str
