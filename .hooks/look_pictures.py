@@ -1,5 +1,6 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from copy import copy
 from pathlib import Path
@@ -225,6 +226,34 @@ class Pictures:
             fallback = fallback or (index, item)
         return fallback
 
+    @staticmethod
+    def best_matches[K](
+        pictures: Mapping[K, tuple[Picture, str]], held: list[Held]
+    ) -> dict[K, tuple[int, dict[str, object]] | None]:
+        """The newest entry of each current picture, (picture, digest) each (see `best_match`), with one earlier entry for at most one picture, so every order of `pictures` gives each the same answer. A match by the picture's own bytes stands. A match by name stands only when its record holds no other entry of that name at that level, no current picture holds its bytes, and no other current picture matches it by name. Any other match gives none: the picture gets the read of a picture with no state."""
+        found = {
+            key: Pictures.best_match(picture, held, digest)
+            for key, (picture, digest) in pictures.items()
+        }
+        own = {
+            key: at is not None and at[1].get("sha256") == pictures[key][1]
+            for key, at in found.items()
+        }
+        taken = Counter(id(at[1]) for at in found.values() if at)
+
+        def alone(key: K, at: tuple[int, dict[str, object]]) -> bool:
+            picture = pictures[key][0]
+            level = max(same_picture(each, picture) for _, each in held[at[0]])
+            ties = [
+                each for _, each in held[at[0]] if same_picture(each, picture) == level
+            ]
+            return len(ties) == 1 and taken[id(at[1])] == 1
+
+        return {
+            key: at if at is not None and (own[key] or alone(key, at)) else None
+            for key, at in found.items()
+        }
+
 
 def carried(item: Mapping[str, object]) -> bool:
     """Whether an image entry was carried from an earlier record (see `look_records.combined`): its verdict and points are those of the read that it carries, under the name that read used."""
@@ -387,8 +416,14 @@ def _newest_reads(
         for item in cast(list[dict[str, object]], record.get("images", [])):
             newest[str(item.get("sha256"))] = id(item)
     found: dict[str, Read] = {}
-    for file, digest in current:
-        judged = known.best_match(known.picture(file, digest), held, digest)
+    matches = known.best_matches(
+        {
+            (file, digest): (known.picture(file, digest), digest)
+            for file, digest in current
+        },
+        held,
+    )
+    for (file, digest), judged in matches.items():
         record, item = (records[judged[0]], judged[1]) if judged else ({}, {})
         entries = cast(list[dict[str, object]], record.get("images", []))
         if (
