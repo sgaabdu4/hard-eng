@@ -380,6 +380,37 @@ impl Drop for TempFolder {
     }
 }
 
+#[test]
+fn concurrent_temp_folders_with_one_prefix_have_independent_lifetimes() -> Result<(), CheckError> {
+    let start = std::sync::Barrier::new(32);
+    let mut folders = std::thread::scope(|scope| {
+        let tasks: Vec<_> = (0..32)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    TempFolder::create("concurrent")
+                })
+            })
+            .collect();
+        tasks
+            .into_iter()
+            .map(|task| {
+                task.join()
+                    .map_err(|_| CheckError("folder worker failed".into()))?
+            })
+            .collect::<Result<Vec<_>, CheckError>>()
+    })?;
+    let paths: BTreeSet<_> = folders.iter().map(TempFolder::path).collect();
+    assert_eq!(paths.len(), folders.len(), "shared a live temporary folder");
+    while let Some(folder) = folders.pop() {
+        assert!(folder.path().is_dir());
+        let path = folder.path().to_owned();
+        drop(folder);
+        assert!(!path.exists());
+    }
+    Ok(())
+}
+
 fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
