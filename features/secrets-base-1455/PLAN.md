@@ -120,7 +120,7 @@ Evidence: Builder runs: each of the four Regression tests failed on its assertio
 E2E: N/A — no user journey; each fix is proved by its unit or fixture test.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending — at task end. The escaped-bug step of HE Learn, at its smallest scope: the fault passed every gate on develop, and its regression tests at the test gate are the prevention, red on the unchanged code; no new rule text and no new check.
+Retro: Done at task end. The escaped-bug step of HE Learn, at its smallest scope: the fault passed every gate on develop, and its regression tests at the test gate are the prevention, red on the unchanged code; no new rule text and no new check.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
