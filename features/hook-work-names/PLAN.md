@@ -1,6 +1,6 @@
 # Name the files behind hook-work count differences
 
-Status: Complete
+Status: Ready
 
 ## Outcome + scope
 
@@ -9,12 +9,13 @@ Journeys: N/A — local command output.
 
 ## Sources + coverage
 
-Sources: [#1526](https://github.com/sgaabdu4/hard-eng/issues/1526) read in full.
+Sources: [#1526](https://github.com/sgaabdu4/hard-eng/issues/1526) and the review of pre-push plan paths and the caller's gate store, both read in full.
 Reviewer: A second reader confirmed the recording preserves counts and flagged control counts, private prefixes, generated names, overflow totals and coverage for child processes and exec. A second reader of another model then compared the old and new sampler on a live machine (equal totals in 5 rounds over 83 processes) and found that no verdict read the sampler rows; that fix and four smaller points each have a row or a line here.
 Deliverables: None.
 
 - File-open differences: In scope — The count table names paths and counts for base versus control and for additional opens on head.
 - Count instability: In scope — The real pre-push comparisons identify which paths account for the file-open gap and how many opens remain outside that group.
+- Pre-push review: In scope — The pre-push copy keeps tracked names distinct, even below temporary folders. Only listed names at their recorded locations compare equal. Each clone uses its own gate store.
 
 ## Repository context
 
@@ -27,6 +28,7 @@ Single source: Keep the event count and path record in the same audit branch. Us
 Blockers: None
 Authority: Local plan, code, tests and commits. Delivery remains with the maintainer.
 Decision: Two base copies can agree on their lowest rate and leave no room for variation. The sampler reads row measures variation across more runs. Use the larger of its noise per base scan and the gap between the two base rates.
+Decision: Replace a generated name only at the location and prefix used by its creator. Treat the project inside a pre-push copy as a checkout. Leave unknown names intact. Keep each clone's gate records local so a measurement cannot read or change the caller's store.
 
 ## Acceptance + steps
 
@@ -49,6 +51,7 @@ Decision: Two base copies can agree on their lowest rate and leave no room for v
 - [x] Logic: Random suffixes on temporary report folders do not create differences. A tracked folder without a random suffix keeps its name. → `tests/test_hook_work_names.py::test_generated_report_folders_leave_only_the_extra_tracked_open`.
 - [x] Logic: The three files in each temporary Dart parser folder compare equal across sides. Only the extra head open appears. → `tests/test_hook_work_names.py::test_temporary_dart_parser_files_leave_only_the_extra_open`.
 - [x] Logic: The tracked workflow and coverage plans keep separate paths and counts even when their names end in eight letters. → `tests/test_hook_work_names.py::test_tracked_plan_folders_keep_separate_open_counts`.
+- [ ] Logic: The pre-push copy keeps tracked names distinct, even below temporary folders. Only listed names at their recorded locations compare equal. Each clone uses its own gate store. → `tests/test_hook_work_names.py::test_pre_push_names_only_the_extra_tracked_plan`, `tests/test_hook_work_names.py::test_measure_ignores_the_callers_gate_store`, `tests/test_hook_work_names.py::test_known_temporary_places_compare_equal` and `tests/test_hook_work_names.py::test_other_names_stay_literal`.
 
 ## Baseline + execution
 
@@ -66,7 +69,7 @@ N/A — command-line diagnostics.
 
 ## Verification
 
-Result: Passed
+Result: Pending
 Evidence: The first diagnostic run had three expected failures and one matching-count pass. Five refinement cases, two sampler filter cases and three counter cases also failed before their fixes. The four hook-work test files passed 114 tests, and the gate-memory file passed 55.
 
 - `own-pre-push.log` gives base/head/control totals of 3,483/3,452/3,462 and numeric process-stat reads of 735/704/714. The first two count rounds give totals consistent with 1,185 to 1,398 process-stat reads and 2,748 other opens.
