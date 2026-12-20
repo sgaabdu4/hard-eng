@@ -379,14 +379,20 @@ def test_a_finding_on_a_resolved_conflict_line_counts(
     assert open_places == ["shared.py:5"]
 
 
-@pytest.mark.parametrize("last", [FIRST, "VERDICT: clean"], ids=["findings", "clean"])
-def test_a_rebase_onto_base_files_hunts_no_base_line(
+def rebased_onto_base_files(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
     first_review_of_a(branch, tmp_path, monkeypatch, last)
     on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
     on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
     git(branch, "rebase", "-q", "main")
+
+
+@pytest.mark.parametrize("last", [FIRST, "VERDICT: clean"], ids=["findings", "clean"])
+def test_a_rebase_onto_base_files_hunts_no_base_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: str
+) -> None:
+    rebased_onto_base_files(branch, tmp_path, monkeypatch, last)
     head = git(branch, "rev-parse", "HEAD")
     assert challenge_carry.carried(branch, head) == {}
     output = (
