@@ -420,14 +420,23 @@ def _tool_version_folder(tool: str, markers: Path) -> Path | None:
 def remove_old_browsers(
     tool: str, markers: Path, commands: list[str] | None = None
 ) -> list[Path]:
-    """Every browser copy but the pinned shell, and every older agent-browser version in the managed store, unless a running process uses it. Older Hard Eng revisions skip their Chrome install while their marker stands, so the markers go too."""
+    """Every browser copy but the pinned shell and each newer shell, and every older agent-browser version in the managed store, unless a running process uses it; a newer shell belongs to a newer Hard Eng revision. Older Hard Eng revisions skip their Chrome install while their marker stands, so the markers go too."""
     from tool_setup import SHELL_VERSION
 
     found = running_commands() if commands is None else commands
     gone: list[Path] = []
     if found is None:
         return gone
-    remove_old_copies(browsers_folder(), f"{SHELL}-{SHELL_VERSION}", found, gone)
+    shell = f"{SHELL}-"
+    pinned = _version_key(SHELL_VERSION) or ()
+
+    def replaced(name: str) -> bool:
+        key = _version_key(name[len(shell) :]) if name.startswith(shell) else None
+        return key is None or key < pinned
+
+    remove_old_copies(
+        browsers_folder(), f"{shell}{SHELL_VERSION}", found, gone, older=replaced
+    )
     if (version := _tool_version_folder(tool, markers)) and (
         current := _version_key(version.name)
     ):
