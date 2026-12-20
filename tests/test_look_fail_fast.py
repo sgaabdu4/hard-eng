@@ -201,6 +201,15 @@ def test_only_a_finished_reviewer_read_replaces_the_timed_look_run(
     assert ship_status.recorded(project)["look"] != 412.0
 
 
+def base_copies(
+    project: Path, images: list[Path], found: list[dict[str, object]]
+) -> None:
+    for image, width in zip(images, (390, 768, 1280), strict=True):
+        before = image.with_name(f"before-{width}.png")
+        before.write_bytes(image.read_bytes())
+        ui_measure.write_record(project, before, width, found, "/home")
+
+
 def old_pages(
     project: Path,
     found: list[dict[str, object]],
@@ -214,12 +223,7 @@ def old_pages(
     branch_off(project)
     images = captures(project)
     if base:
-        for image, width in zip(images, (390, 768, 1280), strict=True):
-            before = image.with_name(f"before-{width}.png")
-            before.write_bytes(image.read_bytes())
-            ui_measure.write_record(
-                project, before, width, found if recorded is None else recorded, "/home"
-            )
+        base_copies(project, images, found if recorded is None else recorded)
     next_head(project)
     capture_all(project, images, found)
     return images
@@ -349,10 +353,7 @@ def test_a_head_with_no_branch_point_keeps_the_rule_for_old_findings(
     tmp_path: Path, project: Path
 ) -> None:
     images = captures(project)
-    for image, width in zip(images, (390, 768, 1280), strict=True):
-        before = image.with_name(f"before-{width}.png")
-        before.write_bytes(image.read_bytes())
-        ui_measure.write_record(project, before, width, TOO_SMALL, "/home")
+    base_copies(project, images, TOO_SMALL)
     next_head(project)
     capture_all(project, images, TOO_SMALL)
     assert_none_read(tmp_path, project, images)
