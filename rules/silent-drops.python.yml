@@ -1,0 +1,78 @@
+id: silent-drops
+language: Python
+scope: owned-source
+rule:
+  all:
+    - any: [{kind: if_statement}, {kind: elif_clause}]
+    - has:
+        field: condition
+        any:
+          - pattern: not $R.ok
+          - pattern: $R.ok is False
+          - pattern: $R.ok == False
+          - pattern: $R.$STATUS >= 400
+          - pattern: $R.$STATUS > 399
+          - pattern: $R.$STATUS != 200
+    - has:
+        field: consequence
+        has:
+          any:
+            - kind: pass_statement
+            - kind: break_statement
+            - kind: continue_statement
+            - kind: return_statement
+              regex: "^return(\\s*(None|False|0|''|\"\"|\\[\\]|\\(\\)|\\{\\}))?$"
+        not:
+          has:
+            not: {kind: comment}
+            follows: {not: {kind: comment}, stopBy: end}
+    - inside:
+        any: [{kind: module}, {kind: function_definition}]
+        stopBy: {kind: function_definition}
+        has:
+          any:
+            - pattern: $R = $CLIENT.$VERB($$$)
+            - pattern: $R = await $CLIENT.$VERB($$$)
+          stopBy: {kind: function_definition}
+constraints:
+  R: {kind: identifier}
+  STATUS: {regex: '^(status_code|status)$'}
+  CLIENT: {regex: '(?i)(requests|httpx|aiohttp|session|client|http)$'}
+  VERB: {regex: '^(get|post|put|patch|delete|head|request|send)$'}
+---
+bad:
+  - source: |-
+      def fetch():
+          r = requests.get(url)
+          if not r.ok: return
+          if r.status_code >= 400: return False
+    lines: [3, 4]
+  - source: |-
+      async def read():
+          r = await client.post(url)
+          if r.status != 200: return {}
+    lines: [3]
+good:
+  - |-
+    def fetch():
+        r = requests.get(url)
+        if not r.ok: raise Error()
+near:
+  - |-
+    def fetch():
+        r = requests.get(url)
+        if not r.ok:
+            log(r)
+            return
+  - |-
+    def fetch():
+        r = store.get(url)
+        if not r.ok: return
+  - |-
+    def fetch():
+        r = requests.get(url)
+        if not s.ok: return
+  - |-
+    def fetch():
+        r = requests.get(url)
+        if r.status_code >= 300: return

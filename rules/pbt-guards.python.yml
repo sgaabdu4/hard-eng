@@ -1,0 +1,57 @@
+id: pbt-guards
+language: Python
+scope: owned
+rule:
+  any:
+    - kind: comment
+      regex: '(?i)#\s*crosshair\s*:\s*off\b'
+    - any: [{kind: keyword_argument}, {kind: assignment}]
+      all:
+        - any:
+            - regex: '^stateful_step_count\s*=\s*0*[01]$'
+            - regex: '^suppress_health_check\s*=\s*((list|tuple|set|frozenset)\s*\(\s*HealthCheck\s*\)|HealthCheck\s*\.\s*all\s*\(\s*\)|[\[({]\s*\*\s*HealthCheck\s*,?\s*[\])}])$'
+            - regex: '^max_examples\s*=\s*0*[0-4]$'
+              any:
+                - &settings
+                  inside:
+                    kind: call
+                    has: {field: function, regex: '(^|\.)settings(\.register_profile)?$'}
+                    stopBy: end
+                - inside:
+                    kind: module
+                    stopBy: end
+                    has:
+                      any: [{kind: import_statement}, {kind: import_from_statement}]
+                      regex: '\bhypothesis\b'
+            - all:
+                - *settings
+                - regex: '^phases\s*='
+                - any:
+                    - regex: '=\s*(\(\s*\)|\[\s*\]|\{\s*\}|(frozen)?set\(\s*\))$'
+                    - regex: '\bPhase\.'
+                      not:
+                        all:
+                          - regex: '\bPhase\.generate\b'
+                          - regex: '\bPhase\.shrink\b'
+                          - not: {regex: '(!=|not\s+in|-)\s*\{?\s*Phase\.(generate|shrink)\b'}
+---
+bad:
+  - source: |-
+      settings(max_examples=4)
+      settings(stateful_step_count=1)
+    lines: [1, 2]
+  - source: |-
+      settings(phases=[Phase.generate])
+      settings(phases=[])
+    lines: [1, 2]
+  - source: |-
+      settings(suppress_health_check=list(HealthCheck))
+      # crosshair: off
+    lines: [1, 2]
+good:
+  - settings(max_examples=5, stateful_step_count=2)
+near:
+  - settings(phases=[Phase.generate, Phase.shrink])
+  - settings(suppress_health_check=[HealthCheck.too_slow])
+  - other(max_examples=2)
+  - 'text = "# crosshair: off"'
