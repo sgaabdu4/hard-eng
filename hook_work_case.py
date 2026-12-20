@@ -282,6 +282,17 @@ def changes(case: Path, base: str, head: str) -> bytes:
     return done.stdout
 
 
+def share_tool_store(temporary: Path) -> None:
+    """A clone's own temp folder links to the tool folder that a real run on this machine uses, so the hook finds its installed tools."""
+    from tool_setup import shared_tool_folder
+
+    store = shared_tool_folder()
+    link = temporary / store.name
+    if not link.is_symlink():
+        store.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(store, target_is_directory=True)
+
+
 def build_clone(
     case: Path,
     tree: Path,
