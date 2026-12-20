@@ -1,0 +1,68 @@
+id: hot-path-whole-rows
+language: Python
+syntax: groups
+imports:
+  SELECT: [sqlalchemy.select]
+rule:
+  any:
+    - kind: string
+      inside:
+        any: [{kind: call}, {kind: assignment}, {kind: return_statement}]
+        stopBy: end
+      regex: '(?i)\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+      not:
+        regex: '(?i)\b(?:exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b|from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\()'
+    - all:
+        - any:
+            - pattern: $DB.$TABLE($T).select()
+            - pattern: $DB.$TABLE($T).select($COLS)
+            - pattern: $DB.$TABLE($T).select($COLS, $$$)
+        - not:
+            has:
+              field: arguments
+              has: {kind: keyword_argument, regex: '^head\s*=\s*(?:\(\s*)*True(?:\s*\))*$'}
+    - pattern: $MODEL.objects.$OP($$$)
+      not:
+        inside:
+          kind: call
+          has: {field: function, regex: '\.(only|defer|values|values_list|update|delete|exists|count|aggregate)$'}
+          stopBy: end
+    - pattern: $SESSION.get($ENTITY, $$$)
+    - pattern: $SESSION.query($ENTITY)
+    - pattern: $SELECT($ENTITY)
+constraints:
+  TABLE: {regex: '^(table|from_)$'}
+  COLS:
+    kind: string
+    regex: "(?:^['\"]|,)\\s*(?:[a-z_]\\w*\\.)?\\*\\s*(?:,|['\"]$)"
+  OP: {regex: '^(get|filter|all|exclude|first|last)$'}
+  ENTITY: {regex: '^[A-Z][a-z]\w*$'}
+  SESSION: {regex: '(?i)^([\w.]*session|([\w.]*\.)?db)$'}
+---
+bad:
+  - source: |-
+      from sqlalchemy import select as fetch
+      rows = fetch(User)
+    lines: [2]
+  - source: |-
+      query = "SELECT * FROM items"
+      rows = db.table("t").select("*")
+    lines: [1, 2]
+  - source: |-
+      a = User.objects.filter(active=True)
+      b = session.get(User, 1)
+    lines: [1, 2]
+  - source: rows = db.from_("t").select()
+    lines: [1]
+good:
+  - q = "SELECT id FROM items"
+near:
+  - |-
+    rows = db.table("t").select("*", head=(True))
+  - q = "SELECT count(*) FROM items"
+  - q = "SELECT * FROM unnest(xs)"
+  - q = "SELECT 1 WHERE EXISTS (SELECT * FROM t)"
+  - q = "INSERT INTO t SELECT * FROM u"
+  - rows = db.table("t").select("*", head=True)
+  - ids = User.objects.all().values("id")
+  - config.get(KEY, 1)

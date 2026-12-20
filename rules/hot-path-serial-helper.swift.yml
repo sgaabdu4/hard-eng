@@ -1,0 +1,89 @@
+id: hot-path-serial-helper
+language: swift
+rule:
+  kind: call_expression
+  has:
+    any: [{kind: simple_identifier}, {kind: navigation_expression}]
+    regex: '(?:^|\.)mapWithConcurrency$'
+  all:
+    - has:
+        kind: call_suffix
+        has:
+          kind: value_arguments
+          any:
+            - has: {kind: value_argument, regex: '^(?:width|limit|concurrency|maxConcurrency|max_concurrency)\s*:\s*1$'}
+            - regex: '^\(\s*[^,]+,\s*1\s*[,)]'
+              not: {has: {kind: value_argument, regex: '^(?:width|limit|concurrency|maxConcurrency|max_concurrency)\s*:'}}
+---
+bad:
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, 1, save)
+        await lib.mapWithConcurrency(items, 1, save)
+      }
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, width: 1) { x in save(x) }
+      }
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, width: 1, operation: save)
+      }
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, limit: 1, operation: save)
+      }
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, concurrency: 1, operation: save)
+      }
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, maxConcurrency: 1, operation: save)
+      }
+    lines: [2]
+  - source: |-
+      func check() async throws {
+        await mapWithConcurrency(items, max_concurrency: 1, operation: save)
+      }
+    lines: [2]
+good:
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, 2, save)
+    }
+near:
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, 1, save, width: 4)
+    }
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, 1, save, limit: 4)
+    }
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, 1, save, concurrency: 4)
+    }
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, 1, save, maxConcurrency: 4)
+    }
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, 1, save, max_concurrency: 4)
+    }
+  - |-
+    func check() async throws {
+      await mapWithConcurrency(items, save, 1)
+    }
+  - |-
+    func check() async throws {
+      let bound = 1
+      await mapWithConcurrency(items, bound, save)
+    }

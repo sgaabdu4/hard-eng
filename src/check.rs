@@ -48,22 +48,8 @@ fn is_switch_off(text: &str) -> bool {
         })
 }
 
-pub const OXLINT_SETTINGS: &str = include_str!("oxlint-settings.json");
-
-const OXFMT_SETTINGS: &str = r#"{
-  "useTabs": false,
-  "tabWidth": 2,
-  "printWidth": 100,
-  "endOfLine": "lf",
-  "insertFinalNewline": true
-}
-"#;
-
-pub struct Tools {
-    pub oxlint: work::Tool,
-    pub oxfmt: work::Tool,
-    pub tsc: work::Tool,
-}
+pub const LINT_SETTINGS: &str = include_str!("lint-settings.json");
+pub use crate::verify::Tools;
 
 pub type Options = work::Options<Tools>;
 
@@ -73,12 +59,8 @@ struct Context<'a> {
     base: String,
     tree: String,
     dir: PathBuf,
-    tsc: &'a work::Tool,
-    oxlint: &'a work::Tool,
-    oxfmt: &'a work::Tool,
-    oxlint_pin: String,
-    oxfmt_pin: String,
-    tsc_version: String,
+    bun: &'a work::Tool,
+    pin: String,
     changes: Vec<Change>,
     lintable: Vec<String>,
     pick: Pick,
@@ -145,12 +127,8 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         base,
         tree,
         dir,
-        tsc: &options.tools.tsc,
-        oxlint: &options.tools.oxlint,
-        oxfmt: &options.tools.oxfmt,
-        oxlint_pin: pinned("oxlint")?,
-        oxfmt_pin: pinned("oxfmt")?,
-        tsc_version: pinned_version("typescript")?,
+        bun: &options.tools.bun,
+        pin: pinned("bun")?,
         changes,
         lintable,
         pick,
@@ -224,15 +202,6 @@ impl Context<'_> {
     }
 }
 
-fn pinned_version(name: &str) -> Result<String, CheckError> {
-    let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
-    let platform = tools::platform()
-        .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
-    tools::pin(&lock, name, platform)
-        .map(|pin| pin.version)
-        .map_err(|error| CheckError(error.to_string()))
-}
-
 fn pinned(name: &str) -> Result<String, CheckError> {
     let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
     let platform = tools::platform()
@@ -242,33 +211,15 @@ fn pinned(name: &str) -> Result<String, CheckError> {
 }
 
 fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
-    exec_pinned(context, "tsc", &context.tsc.path()?, args)
-}
-
-fn exec_pinned(
-    context: &Context<'_>,
-    tool: &str,
-    program: &Path,
-    args: &[OsString],
-) -> Result<Exec, CheckError> {
-    let mut command = work::tool_command(program, &context.root);
+    let mut command = work::tool_command(&context.bun.path()?, &context.root);
     command.args(args);
-    run_command(context, tool, command, tool)
-}
-
-fn run_command(
-    context: &Context<'_>,
-    tool: &str,
-    mut command: std::process::Command,
-    starter: &str,
-) -> Result<Exec, CheckError> {
     let output = command.output().map_err(|error| {
         CheckError(format!(
-            "{starter} cannot start: {error}. Next step: {INSTALL_STEPS}."
+            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
         ))
     })?;
     if !output.stderr.is_empty() {
-        let name = format!("{tool}-{}.stderr.txt", unique());
+        let name = format!("bun-{}.stderr.txt", unique());
         fs::write(context.dir.join(name), &output.stderr).map_err(io)?;
     }
     Ok(Exec {
@@ -290,27 +241,42 @@ fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, 
     })
 }
 
-fn oxfmt_args(mode: &str, settings: &Path, files: &[String]) -> Vec<OsString> {
-    let mut args = os(&[
-        mode,
-        "--disable-nested-config",
-        "--no-ignore=cli,config",
-        "-c",
-    ]);
-    args.push(settings.as_os_str().to_owned());
+const CONFIG: &str = "--config=/dev/null";
+const FORMAT_ARGS: &[&str] = &[
+    CONFIG,
+    "fmt",
+    "--no-script",
+    "--no-config",
+    "--no-editorconfig",
+    "--ignore-path",
+    "/dev/null",
+    "--print-width",
+    "100",
+    "--end-of-line",
+    "lf",
+];
+pub const LINT_ARGS: &[&str] = &[
+    CONFIG,
+    "lint",
+    "--no-script",
+    "--no-config-lookup",
+    "--no-inline-config",
+    "--no-ignore",
+    "-c",
+];
+
+fn format_args(mode: &str, files: &[String]) -> Vec<OsString> {
+    let mut args = os(FORMAT_ARGS);
+    args.push(mode.into());
     args.extend(work::path_args(files));
     args
-}
-
-pub struct FormatTools {
-    pub oxfmt: work::Tool,
 }
 
 fn escaped_output(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
-pub fn format(options: &work::Options<FormatTools>) -> Result<Summary, CheckError> {
+pub fn format(options: &Options) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let files = work::lintable(&loaded.root, &loaded.changes);
     if files.is_empty() {
@@ -319,18 +285,15 @@ pub fn format(options: &work::Options<FormatTools>) -> Result<Summary, CheckErro
             lines: vec!["hard-eng format: no changed JavaScript or TypeScript file".into()],
         });
     }
-    let folder = work::TempFolder::create("hard-eng-format")?;
-    let settings = folder.path().join("js-format.settings.json");
-    fs::write(&settings, OXFMT_SETTINGS).map_err(io)?;
     let before: Vec<Option<Vec<u8>>> = files
         .iter()
         .map(|file| git::read_project_file(&loaded.root, file))
         .collect();
-    let mut command = work::tool_command(&options.tools.oxfmt.path()?, &loaded.root);
-    command.args(oxfmt_args("--write", &settings, &files));
+    let mut command = work::tool_command(&options.tools.bun.path()?, &loaded.root);
+    command.args(format_args("--write", &files));
     let output = command.output().map_err(|error| {
         CheckError(format!(
-            "oxfmt cannot start: {error}. Next step: {INSTALL_STEPS}."
+            "bun fmt cannot start: {error}. Next step: {INSTALL_STEPS}."
         ))
     })?;
     let changed = files
@@ -364,20 +327,17 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     if context.lintable.is_empty() {
         return skipped(context, NAME, "no changed JavaScript or TypeScript file");
     }
-    let settings = context.dir.join("js-format.settings.json");
-    fs::write(&settings, OXFMT_SETTINGS).map_err(io)?;
-    let args = oxfmt_args("--check", &settings, &context.lintable);
-    let run = exec_pinned(context, "oxfmt", &context.oxfmt.path()?, &args)?;
+    let run = exec(context, &format_args("--check", &context.lintable))?;
     let evidence = context.dir.join("js-format.txt");
-    fs::write(&evidence, &run.stdout).map_err(io)?;
+    fs::write(&evidence, [run.stdout, run.stderr].concat()).map_err(io)?;
     Ok(Job {
         name: NAME,
-        outcome: report::read(&Format::Oxfmt, run.code, &evidence),
+        outcome: report::read(&Format::BunFmt(context.lintable.len()), run.code, &evidence),
         skipped: false,
         inputs: identity(
             &context.root,
             NAME,
-            &[OXFMT_SETTINGS.to_owned(), context.oxfmt_pin.clone()],
+            &[FORMAT_ARGS.join(" "), context.pin.clone()],
             &context.lintable,
         ),
         evidence,
@@ -390,27 +350,30 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
         return skipped(context, NAME, "no changed JavaScript or TypeScript file");
     }
     let settings = context.dir.join("js-lint.settings.json");
-    fs::write(&settings, OXLINT_SETTINGS).map_err(io)?;
-    let mut args = os(&[
-        "--disable-nested-config",
-        "--no-ignore=cli,config",
-        "-f",
-        "sarif",
-        "-c",
-    ]);
-    args.push(settings.clone().into_os_string());
+    fs::write(&settings, LINT_SETTINGS).map_err(io)?;
+    let mut args = os(LINT_ARGS);
+    args.push(settings.into_os_string());
+    args.extend(os(&["--format", "json"]));
     args.extend(work::path_args(&context.lintable));
-    let run = exec_pinned(context, "oxlint", &context.oxlint.path()?, &args)?;
-    let evidence = context.dir.join("js-lint.sarif");
+    let run = exec(context, &args)?;
+    let evidence = context.dir.join("js-lint.evidence.json");
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {
         name: NAME,
-        outcome: report::read(&Format::Sarif, run.code, &evidence),
+        outcome: report::read(
+            &Format::BunLint(context.lintable.len()),
+            run.code,
+            &evidence,
+        ),
         skipped: false,
         inputs: identity(
             &context.root,
             NAME,
-            &[OXLINT_SETTINGS.to_owned(), context.oxlint_pin.clone()],
+            &[
+                LINT_SETTINGS.to_owned(),
+                LINT_ARGS.join(" "),
+                context.pin.clone(),
+            ],
             &context.lintable,
         ),
         evidence,
@@ -477,6 +440,11 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
 
 fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
     let mut args = vec![
+        OsString::from(CONFIG),
+        OsString::from("check"),
+        OsString::from("--no-script"),
+        OsString::from("--no-pretty"),
+        OsString::from("--all"),
         OsString::from("-p"),
         context.root.join(file).into_os_string(),
     ];
@@ -484,20 +452,10 @@ fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsSt
     args
 }
 
-fn settings_of(context: &Context<'_>, file: &str) -> Result<Result<String, Said>, CheckError> {
-    let run = exec(
-        context,
-        &[
-            OsString::from("-p"),
-            context.root.join(file).into_os_string(),
-            OsString::from("--showConfig"),
-        ],
-    )?;
-    let shown = git::strict_text(&run.stdout, "the compiler's settings report")?.to_owned();
-    Ok(if run.code == Some(0) {
-        Ok(shown)
-    } else {
-        Err(said(&run))
+fn settings_of(context: &Context<'_>, file: &str) -> Result<String, Said> {
+    tsc::settings(&context.root, file).map_err(|why| Said {
+        first: Some(why.clone()),
+        full: why,
     })
 }
 
@@ -523,7 +481,7 @@ fn package_projects(
     let root_file = format!("{package}/tsconfig.json");
     let mut found = Vec::new();
     let before = refusals.len();
-    let shown = match settings_of(context, &root_file)? {
+    let shown = match settings_of(context, &root_file) {
         Ok(shown) => shown,
         Err(heard) => {
             refusals.push(refusal(
@@ -538,7 +496,7 @@ fn package_projects(
         }
     };
     let references = tsc::references(&shown);
-    if tsc::lists_files(&shown) {
+    if tsc::has_inputs(&shown) {
         found.push((root_file.clone(), shown));
     } else if references.is_empty() {
         refusals.push(refusal(
@@ -591,7 +549,7 @@ fn package_projects(
             continue;
         }
         identity_files.push(target.clone());
-        let shown = match settings_of(context, &target)? {
+        let shown = match settings_of(context, &target) {
             Ok(shown) => shown,
             Err(heard) => {
                 refusals.push(refusal(
@@ -653,10 +611,8 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             evidence,
         });
     }
-    let version = context.tsc_version.clone();
-    let default_strict = tsc::major(&version).is_some_and(|major| major >= 6);
     let mut identity_files = Vec::new();
-    let mut reports: Vec<String> = vec![version.clone()];
+    let mut reports: Vec<String> = vec![context.pin.clone()];
     let mut refusals: Vec<Location> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut compiled: Vec<Compiled> = Vec::new();
@@ -686,7 +642,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         )?;
         for (file, shown) in &projects.found {
             reports.push(format!("{file}\n{shown}"));
-            let problems = tsc::judge(shown, default_strict);
+            let problems = tsc::judge(shown, true);
             projects.refused |= !problems.is_empty();
             refusals.extend(problems.into_iter().map(|why| refusal(file.clone(), why)));
         }
@@ -697,17 +653,14 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         let mut cannot_list = false;
         for (file, shown) in &projects.found {
             let mut args = project_args(context, file, shown);
-            args.extend(
-                ["--listFiles", "--pretty", "false", "--extendedDiagnostics"]
-                    .into_iter()
-                    .map(OsString::from),
-            );
+            args.push("--listFiles".into());
             let run = exec(context, &args)?;
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
-            let (files, rest) = tsc::split_listing(&output);
+            let (files, mut rest) = tsc::split_listing(&output);
+            rest.push_str(git::strict_text(&run.stderr, "the compiler's summary")?);
             let alone = context.dir.join(format!("js-types.{}.txt", unique()));
             fs::write(&alone, &rest).map_err(io)?;
-            let verdict = report::read(&Format::Tsc, run.code, &alone);
+            let verdict = report::read(&Format::BunCheck, run.code, &alone);
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
                 let mut args = project_args(context, file, shown);
@@ -803,7 +756,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     inputs.extend(identity_files);
     Ok(Job {
         name: NAME,
-        outcome: report::read(&Format::Tsc, code, &evidence),
+        outcome: report::read(&Format::BunCheck, code, &evidence),
         skipped: false,
         inputs: identity(&context.root, NAME, &reports, &inputs),
         evidence,

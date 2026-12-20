@@ -1,0 +1,59 @@
+id: positional-selectors
+language: JavaScript
+scope: test-or-e2e
+rule:
+  any:
+    - all:
+        - pattern: $TARGET.nth($INDEX)
+        - has:
+            field: function
+            has:
+              field: object
+              regex: '\.(locator|getBy\w+|frameLocator)\s*\('
+    - pattern: $PAGE.mouse.click($X, $Y)
+    - pattern: $PAGE?.mouse.click($X, $Y)
+    - pattern: mouse.click($X, $Y)
+    - kind: string_fragment
+      regex: ':nth-(?:last-)?(?:child|of-type)\(|(?:xpath=|\.?//).*\[\s*(?:\d+|last\(\))\s*\]|\.[A-Za-z][\w-]*_[\w-]+___?[\w-]{5,}|\._[A-Za-z][\w-]*_[A-Za-z0-9]{5,}_\d+'
+      inside:
+        stopBy: end
+        kind: call_expression
+        any:
+          - regex: '\.(?:locator|frameLocator|querySelector(?:All)?|waitForSelector|findElements?|click|hover|evaluate)\s*\(|\b(?:By\.(?:css|xpath|className)|cy\.get)\s*\('
+          - regex: '\.(?:closest|matches|find)\s*\('
+            pattern: $LOOKUP
+when:
+  LOOKUP: uiSelector
+---
+bad:
+  - source: |-
+      page.locator("li:nth-child(2)");
+      page.locator("//ul/li[2]")
+    path: tests/sample.js
+    lines: [1, 2]
+  - source: 'page.getByRole("button").nth(1)'
+    path: tests/sample.js
+    lines: [1]
+  - source: 'page.mouse.click(10,20)'
+    path: tests/sample.js
+    lines: [1]
+  - source: 'page.locator(".Button_root__ab123")'
+    path: tests/sample.js
+    lines: [1]
+good:
+  - source: 'import "playwright"; list.nth(1)'
+    path: tests/sample.js
+  - source: 'page.getByRole("button")'
+    path: tests/sample.js
+near:
+  - source: |-
+      expect(list.nth(1)).toBe(2)
+    path: tests/sample.js
+  - source: 'page.locator("button")'
+    path: tests/sample.js
+  - source: 'page.locator("//ul/li[@role]")'
+    path: tests/sample.js
+  - source: 'page.locator(".button")'
+    path: tests/sample.js
+  - source: 'items.find(x => x.id === 1)'
+    path: tests/sample.js

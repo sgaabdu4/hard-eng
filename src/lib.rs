@@ -12,6 +12,7 @@ pub mod origin;
 pub mod project;
 pub mod record;
 pub mod report;
+pub mod rules;
 pub mod tools;
 pub mod tsc;
 pub mod verify;

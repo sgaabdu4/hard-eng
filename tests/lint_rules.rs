@@ -1,6 +1,6 @@
 mod scratch;
 
-use hard_eng::check::OXLINT_SETTINGS;
+use hard_eng::check::LINT_SETTINGS;
 use scratch::scratch;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -9,12 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn oxlint() -> Result<PathBuf, Box<dyn Error>> {
+fn bun() -> Result<PathBuf, Box<dyn Error>> {
     let found = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .args(["tools", "path", "oxlint"])
+        .args(["tools", "path", "bun"])
         .output()?;
     if !found.status.success() {
-        return Err("oxlint is not installed: run hard-eng tools install".into());
+        return Err("bun is not installed: run hard-eng tools install".into());
     }
     Ok(PathBuf::from(String::from_utf8(found.stdout)?.trim()))
 }
@@ -23,9 +23,9 @@ fn run(dir: &Path, settings: &Value, extra: &[&str]) -> Result<Output, Box<dyn E
     let file = dir.join("settings.json");
     fs::write(&file, settings.to_string())?;
     fs::write(dir.join("a.ts"), "export const a = 1;\n")?;
-    Ok(Command::new(oxlint()?)
+    Ok(Command::new(bun()?)
         .current_dir(dir)
-        .args(["--disable-nested-config", "--no-ignore=cli,config", "-c"])
+        .args(hard_eng::check::LINT_ARGS)
         .arg(&file)
         .args(extra)
         .arg("a.ts")
@@ -33,7 +33,7 @@ fn run(dir: &Path, settings: &Value, extra: &[&str]) -> Result<Output, Box<dyn E
 }
 
 fn list() -> Result<Value, Box<dyn Error>> {
-    Ok(serde_json::from_str(OXLINT_SETTINGS)?)
+    Ok(serde_json::from_str(LINT_SETTINGS)?)
 }
 
 fn names(rules: &Value) -> BTreeSet<String> {
@@ -109,12 +109,9 @@ fn a_wrong_rule_name_is_refused_by_the_tool_itself() -> Result<(), Box<dyn Error
     settings["rules"]["no-such-rule-x"] = Value::String("error".into());
     let dir = scratch("lint-rules-wrong-name")?;
     let out = run(&dir, &settings, &[])?;
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
     let said = format!("{}{}", escaped(&out.stdout), escaped(&out.stderr));
-    assert!(
-        said.contains("Rule 'no-such-rule-x' not found in plugin 'eslint'"),
-        "{said}"
-    );
+    assert!(said.contains("not supported: no-such-rule-x"), "{said}");
     Ok(())
 }
 
@@ -206,16 +203,11 @@ fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box
     fs::write(dir.join(file), source)?;
     let settings_file = dir.join("one.json");
     fs::write(&settings_file, narrowed.to_string())?;
-    let out = Command::new(oxlint()?)
+    let out = Command::new(bun()?)
         .current_dir(dir)
-        .args([
-            "--disable-nested-config",
-            "--no-ignore=cli,config",
-            "-f",
-            "json",
-            "-c",
-        ])
+        .args(hard_eng::check::LINT_ARGS)
         .arg(&settings_file)
+        .args(["--format", "json"])
         .arg(file)
         .output()?;
     let report: Value = serde_json::from_slice(&out.stdout)?;

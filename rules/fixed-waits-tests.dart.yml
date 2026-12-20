@@ -1,0 +1,190 @@
+id: fixed-waits-tests
+language: Dart
+scope: test-or-e2e
+unreadContext: '\b(?:for|while)\s*\('
+rule:
+  any: [{kind: call_expression}, {kind: constructor_invocation}]
+  pattern: $WAIT
+  all:
+    - has:
+        kind: arguments
+        regex: '^\(\s*(?:const\s+)?Duration\s*\(\s*\w+\s*:'
+        not: {regex: '^\(\s*(?:const\s+)?Duration\s*\((?:\s*\w+\s*:\s*0\s*,?)+\s*\)'}
+    - any:
+        - has: {field: function, regex: '^sleep$'}
+        - all:
+            - any:
+                - inside: {kind: source_file, stopBy: end, regex: '(?:Live|Integration)TestWidgetsFlutterBinding'}
+                - pattern: $LIVE
+            - any:
+                - has: {field: function, regex: '\.\s*pump$'}
+                - all:
+                    - regex: '^Future(?:<[^>]+>)?\.delayed\s*\('
+                    - inside: {kind: await_expression}
+    - not:
+        all:
+          - has: {kind: arguments, regex: ':\s*\d+\s*[,)]'}
+          - inside:
+              stopBy: {any: [{kind: for_statement}, {kind: while_statement}]}
+              any:
+                - kind: while_statement
+                  has:
+                    kind: parenthesized_expression
+                    has: {kind: identifier, stopBy: end}
+                    not: {regex: '\+\+|--'}
+                - kind: block
+                  inside: {any: [{kind: for_statement}, {kind: while_statement}]}
+                  has:
+                    kind: if_statement
+                    has: {field: consequence, regex: '^\s*\{?\s*(?:break|return|throw)\b'}
+                    precedes: {stopBy: end, has: {pattern: $WAIT, stopBy: end}}
+when:
+  WAIT: uiTest
+  LIVE: {folders: [integration_test, test_driver, e2e]}
+---
+bad:
+  - source: |-
+      Future<void> f() async { await tester.pump(Duration(seconds: 1)); }
+    path: e2e/sample.dart
+    lines: [1]
+  - source: |-
+      Future<void> f() async { await tester.pump(Duration(seconds: 1)); }
+    path: test_driver/sample.dart
+    lines: [1]
+  - source: |-
+      Future<void> f() async {
+        await tester.pump(Duration(seconds: 1));
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+    path: embedded/integration_test/fixed-waits-tests-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        sleep(Duration(seconds: 2));
+      }
+    path: embedded/integration_test/fixed-waits-tests-bad-1.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+    path: integration_test/a.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        await Future<void>.delayed(Duration(seconds: 2));
+      }
+    path: integration_test/a.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        for (var i=0; i<5; i++) { sleep(Duration(seconds: 1)); }
+      }
+    path: integration_test/a.dart
+    lines: [2]
+  - source: |-
+      import 'package:flutter_test/flutter_test.dart';
+      Future<void> f() async { LiveTestWidgetsFlutterBinding.ensureInitialized(); await tester.pump(Duration(seconds: 1)); }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      import 'package:flutter_test/flutter_test.dart';
+      Future<void> f() async { IntegrationTestWidgetsFlutterBinding.ensureInitialized(); await tester.pump(Duration(seconds: 1)); }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        while (true) { await tester.pump(Duration(seconds: 1)); }
+      }
+    path: integration_test/a.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        while (i++ < 5) { await tester.pump(Duration(seconds: 1)); }
+      }
+    path: integration_test/a.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        await Future<int>.delayed(const Duration(milliseconds: 3));
+      }
+    path: integration_test/a.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+    path: integration_test/a.dart
+    lines: [2]
+good:
+  - source: |-
+      Future<void> f() async {
+        await tester.pumpAndSettle();
+      }
+    path: embedded/integration_test/fixed-waits-tests-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async { await tester.pump(Duration(seconds: 0)); }
+    path: e2e/sample.dart
+  - source: |-
+      Future<void> f() async { await tester.pump(Duration(seconds: 0)); }
+    path: test_driver/sample.dart
+  - source: |-
+      Future<void> f() async {
+        await tester.pump();
+      }
+    path: embedded/integration_test/fixed-waits-tests-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        await tester.pump(Duration(milliseconds: 0));
+      }
+    path: embedded/integration_test/fixed-waits-tests-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        await Future.delayed(Duration.zero);
+      }
+    path: embedded/integration_test/fixed-waits-tests-near-2.dart
+  - source: |-
+      Future<void> f() async {
+        Future.delayed(Duration(seconds: 4));
+      }
+    path: embedded/integration_test/fixed-waits-tests-near-3.dart
+  - source: |-
+      Future<void> f() async {
+        clock.sleep(Duration(seconds: 5));
+      }
+    path: embedded/integration_test/fixed-waits-tests-near-4.dart
+  - source: |-
+      Future<void> f() async {
+        while (!ready()) { await tester.pump(Duration(seconds: 1)); }
+      }
+    path: integration_test/a.dart
+  - source: |-
+      Future<void> f() async {
+        await Future.delayed(Duration(milliseconds: 0));
+      }
+    path: integration_test/a.dart
+  - source: |-
+      import 'package:flutter_test/flutter_test.dart';
+      Future<void> f() async { await tester.pump(Duration(seconds: 1)); }
+    path: test/view_test.dart
+  - source: |-
+      Future<void> f() async {
+        while (!ready) { await tester.pump(Duration(seconds: 1)); }
+      }
+    path: integration_test/a.dart
+  - source: |-
+      Future<void> f() async {
+        for (var i=0;i<5;i++) { if (ready()) break; await tester.pump(Duration(seconds: 1)); }
+      }
+    path: integration_test/a.dart
+  - source: |-
+      Future<void> f() async {
+        await tester.pump(const Duration(milliseconds: 0));
+      }
+    path: integration_test/a.dart
+  - source: |-
+      Future<void> f() async {
+        await Future.delayed(const Duration(seconds: 0));
+      }
+    path: integration_test/a.dart

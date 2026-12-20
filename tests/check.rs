@@ -14,6 +14,56 @@ use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
 const JOBS: [&str; 4] = ["js-format", "js-lint", "switch-offs-added", "js-types"];
 
+#[test]
+fn bun_alone_checks_files_without_project_scripts_plugins_or_inline_overrides()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-bun-alone")?;
+    repo.append(
+        "bunfig.toml",
+        "\n[lint]\nignore = [\"**/*\"]\n[fmt]\nprintWidth = false\n",
+    )?;
+    let data = data::data_with("check-bun-alone-data", &["bun"])?;
+    let marker = scratch("check-bun-marker")?.join("ran");
+    let script = format!("touch {}", hard_eng::git::shell_word(&marker));
+    let mut package: serde_json::Value =
+        serde_json::from_slice(&fs::read(repo.root.join("package.json"))?)?;
+    package["scripts"] = serde_json::json!({"lint":script,"fmt":script,"check":script});
+    fs::write(repo.root.join("package.json"), package.to_string())?;
+    let plugin = repo.root.join("node_modules/eslint-plugin-planted");
+    fs::create_dir_all(&plugin)?;
+    fs::write(
+        plugin.join("index.js"),
+        format!(
+            "require('node:fs').writeFileSync({:?}, 'ran')",
+            hard_eng::git::path_text(&marker)?
+        ),
+    )?;
+    fs::write(
+        repo.root.join("eslint.config.cjs"),
+        "require('eslint-plugin-planted'); module.exports = []",
+    )?;
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\n// eslint-disable-next-line no-var\nexport var  dirty=1\nconst unused = 2;\n",
+    )?;
+    let out = repo.run_with_env(
+        "check",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)],
+    )?;
+    let errors = text(&out.stderr);
+    assert!(!marker.exists(), "{errors}");
+    for expected in ["list.ts format", "eslint(no-var)", "TS6133"] {
+        assert!(errors.contains(expected), "{expected}: {errors}");
+    }
+    let records = repo.records(&JOBS)?;
+    let Evidence::ToolReport { path } = &records["js-lint"].evidence else {
+        return Err("missing lint evidence".into());
+    };
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    assert_eq!(report["number_of_rules"], 137);
+    Ok(())
+}
+
 fn results(repo: &Repo) -> Result<BTreeMap<String, Outcome>, Box<dyn Error>> {
     Ok(repo
         .records(&JOBS)?
@@ -224,8 +274,12 @@ fn an_inline_disable_comment_is_refused_by_the_switch_off_rule() -> Result<(), B
     let errors = text(&out.stderr);
     let expected = format!("packages/shared/src/list.ts:{} switch-off", before + 2);
     assert!(errors.contains(&expected), "{errors}");
-    refused_only(&repo, "switch-offs-added")?;
+    assert!(errors.contains("eslint(no-var)"), "{errors}");
     let records = repo.records(&JOBS)?;
+    assert_eq!(records["js-lint"].result, Outcome::Failure);
+    assert_eq!(records["switch-offs-added"].result, Outcome::Failure);
+    assert_eq!(records["js-types"].result, Outcome::Success);
+    assert_eq!(records["js-format"].result, Outcome::Success);
     let record = records
         .get("switch-offs-added")
         .ok_or("no switch-offs-added record")?;
@@ -341,11 +395,7 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        tools: hard_eng::check::Tools {
-            oxlint: tool_path("oxlint")?.into(),
-            oxfmt: stub.into(),
-            tsc: tool_path("typescript")?.into(),
-        },
+        tools: hard_eng::check::Tools { bun: stub.into() },
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");
@@ -506,35 +556,22 @@ fn two_package_paths_that_differ_only_by_a_slash_or_two_underscores_are_both_com
 #[test]
 fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
 -> Result<(), Box<dyn Error>> {
-    for tool in ["oxfmt", "oxlint", "typescript"] {
-        let repo = ready(&format!("check-no-{tool}"))?;
-        repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-        let kept: Vec<&str> = ["oxfmt", "oxlint", "typescript"]
-            .into_iter()
-            .filter(|name| *name != tool)
-            .collect();
-        let data = data::data_with(&format!("check-no-{tool}-data"), &kept)?;
-        let out = repo.run_with_env(
-            "check",
-            &[("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)],
-        )?;
-        assert_eq!(out.status.code(), Some(1), "{tool}");
-        let errors = text(&out.stderr);
-        assert!(
-            errors.contains(&format!("{tool} ")) && errors.contains("is not installed"),
-            "{errors}"
-        );
-        assert!(errors.contains("hard-eng tools install"), "{errors}");
-        let job = match tool {
-            "oxfmt" => "js-format",
-            "oxlint" => "js-lint",
-            _ => "js-types",
-        };
-        assert!(
-            repo.records(&[job])?.is_empty(),
-            "{tool}: a record of {job} was written"
-        );
-    }
+    let repo = ready("check-no-bun")?;
+    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+    let data = data::data_with("check-no-bun-data", &[])?;
+    let out = repo.run_with_env(
+        "check",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)],
+    )?;
+    let errors = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains("bun ")
+            && errors.contains("is not installed")
+            && errors.contains("hard-eng tools install"),
+        "{errors}"
+    );
+    assert!(repo.records(&JOBS)?.is_empty());
     Ok(())
 }
 
@@ -554,7 +591,7 @@ fn a_command_resolves_only_the_tools_it_starts() -> Result<(), Box<dyn Error>> {
     assert!(out.status.success(), "{}", text(&out.stderr));
 
     fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
-    let data = data::data_with("check-lazy-data", &["typescript"])?;
+    let data = data::data_with("check-lazy-data", &["bun"])?;
     let out = repo.run_with_env(
         "check",
         &[("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)],
@@ -578,13 +615,10 @@ fn installed_copy(xdg: &Path, tool: &str) -> Result<PathBuf, Box<dyn Error>> {
 #[test]
 fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
 -> Result<(), Box<dyn Error>> {
-    let repo = ready("check-replaced-oxfmt")?;
-    let marker = scratch("check-replaced-oxfmt-marker")?.join("ran");
-    let xdg = data::data_with(
-        "check-replaced-oxfmt-data",
-        &["oxfmt", "oxlint", "typescript"],
-    )?;
-    let installed = installed_copy(&xdg, "oxfmt")?;
+    let repo = ready("check-replaced-bun")?;
+    let marker = scratch("check-replaced-bun-marker")?.join("ran");
+    let xdg = data::data_with("check-replaced-bun-data", &["bun"])?;
+    let installed = installed_copy(&xdg, "bun")?;
     let size = usize::try_from(fs::metadata(&installed)?.len())?;
     let mut fake = format!(
         "#!/bin/sh\ntouch {}\nprintf 'Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\\n'\n#",
@@ -605,7 +639,7 @@ fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
     )?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
-    assert!(errors.contains("oxfmt"), "{errors}");
+    assert!(errors.contains("bun"), "{errors}");
     assert!(errors.contains("hard-eng tools install"), "{errors}");
     assert!(!marker.exists(), "the replaced tool was started");
     Ok(())
@@ -962,7 +996,7 @@ fn plant_fake_compilers(repo: &Repo, marker: &Path) -> Result<(), Box<dyn Error>
          import {{ existsSync, writeFileSync }} from \"node:fs\";\n\
          writeFileSync({marker:?}, \"ran\");\n\
          const args = process.argv.slice(2);\n\
-         if (args.includes(\"--extendedDiagnostics\") || !existsSync({real:?})) {{\n\
+         if (args.includes(\"--listFiles\") || !existsSync({real:?})) {{\n\
            console.log(\"Files:  1\\nTotal time:  0.001s\");\n\
            process.exit(0);\n\
          }}\n\
@@ -1034,14 +1068,14 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
         format!(
             "#!/bin/sh\n\
              for arg in \"$@\"; do\n\
-               if [ \"$arg\" = \"--extendedDiagnostics\" ]; then\n\
+               if [ \"$arg\" = \"--listFiles\" ]; then\n\
                  printf x >> {counter:?}\n\
                  if [ \"$(wc -c < {counter:?})\" -gt 1 ]; then exit 0; fi\n\
                fi\n\
              done\n\
              exec {real:?} \"$@\"\n",
             counter = hard_eng::git::path_text(&counter)?,
-            real = hard_eng::git::path_text(&tool_path("typescript")?)?
+            real = hard_eng::git::path_text(&tool_path("bun")?)?
         ),
     )?;
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
@@ -1049,11 +1083,7 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        tools: hard_eng::check::Tools {
-            oxlint: tool_path("oxlint")?.into(),
-            oxfmt: tool_path("oxfmt")?.into(),
-            tsc: stub.into(),
-        },
+        tools: hard_eng::check::Tools { bun: stub.into() },
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");
@@ -1255,7 +1285,7 @@ fn format_never_writes_through_a_link() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn format_names_a_file_that_oxfmt_cannot_parse_and_exits_1() -> Result<(), Box<dyn Error>> {
+fn format_names_a_file_that_bun_cannot_parse_and_exits_1() -> Result<(), Box<dyn Error>> {
     let repo = ready("format-unparsable")?;
     fs::write(
         repo.root.join("packages/shared/src/broken.ts"),
@@ -1265,11 +1295,51 @@ fn format_names_a_file_that_oxfmt_cannot_parse_and_exits_1() -> Result<(), Box<d
     assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
     let errors = text(&done.stderr);
     assert!(errors.contains("packages/shared/src/broken.ts"), "{errors}");
-    assert!(errors.contains("Unexpected token"), "{errors}");
+    assert!(
+        errors.contains("Variable declaration expected."),
+        "{errors}"
+    );
     Ok(())
 }
 
 const WRONG_TYPE: &str = "\nexport const touched: number = \"wrong\";\n";
+
+#[test]
+fn type_errors_in_two_files_have_two_locations() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-multi-errors")?;
+    for name in ["counter", "words"] {
+        repo.append(&format!("packages/app-two/src/{name}.ts"), WRONG_TYPE)?;
+    }
+    let errors = types_text(&repo)?;
+    for name in ["counter", "words"] {
+        assert!(
+            errors
+                .lines()
+                .any(|line| line.contains(&format!("{name}.ts:")) && line.contains("TS2322")),
+            "{errors}"
+        );
+    }
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn inherited_jsonc_settings_are_judged_and_cycles_are_refused() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-jsonc")?;
+    let base = repo.root.join("packages/app-two/base.json");
+    fs::write(
+        &base,
+        "{ // settings\n \"extends\": \"../../tsconfig.base.json\", \"compilerOptions\": {\"strict\": false,}, }",
+    )?;
+    repo.edit("packages/app-two/tsconfig.json", |s| {
+        s.replace("../../tsconfig.base.json", "./base")
+    })?;
+    let errors = types_text(&repo)?;
+    assert!(errors.contains("tsconfig.json strict is off"), "{errors}");
+    fs::write(&base, r#"{"extends":"./tsconfig.json"}"#)?;
+    let errors = types_text(&repo)?;
+    assert!(errors.contains("circular extends"), "{errors}");
+    Ok(())
+}
 
 #[test]
 fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_does_not_start()
@@ -1441,7 +1511,7 @@ fn read_only_untidy(repo: &Repo, name: &str) -> Result<PathBuf, Box<dyn Error>> 
 }
 
 #[test]
-fn format_shows_every_failure_that_oxfmt_reports_and_no_claim_it_cannot_establish()
+fn format_shows_every_failure_that_bun_reports_and_no_claim_it_cannot_establish()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("format-four-failures")?;
     fs::write(repo.root.join("syn1.ts"), "const = = ;\n")?;
@@ -1457,7 +1527,7 @@ fn format_shows_every_failure_that_oxfmt_reports_and_no_claim_it_cannot_establis
         assert!(errors.contains(name), "{name}: {errors}");
     }
     assert!(errors.contains("Permission denied"), "{errors}");
-    assert!(!errors.contains("oxfmt reported"), "{errors}");
+    assert!(!errors.contains("bun fmt reported"), "{errors}");
     assert!(!errors.contains("files changed"), "{errors}");
     assert!(!errors.contains("syntax"), "{errors}");
     assert_eq!(
@@ -1477,7 +1547,7 @@ fn format_of_a_read_only_file_alone_names_the_permission_and_not_a_syntax_error(
     assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
     let errors = text(&done.stderr);
     assert!(errors.contains("Permission denied"), "{errors}");
-    assert!(!errors.contains("oxfmt reported"), "{errors}");
+    assert!(!errors.contains("bun fmt reported"), "{errors}");
     assert!(!errors.contains("files not formatted"), "{errors}");
     assert!(!errors.contains("syntax"), "{errors}");
     Ok(())
@@ -1491,46 +1561,40 @@ fn format_of_a_file_name_that_looks_like_a_failure_line_gives_no_count()
     let done = format_run(&repo, &repo.base)?;
     assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
     let errors = text(&done.stderr);
-    assert!(errors.contains("Unexpected token"), "{errors}");
+    assert!(
+        errors.contains("Variable declaration expected."),
+        "{errors}"
+    );
     assert!(!errors.contains("failures"), "{errors}");
     assert!(!errors.contains("files changed"), "{errors}");
     Ok(())
 }
 
-fn plant_up_to_date_build_info(
-    repo: &Repo,
-    config: &str,
-    info: &str,
-) -> Result<(), Box<dyn Error>> {
-    let tsc = tool_path("typescript")?;
-    let made = Command::new(&tsc)
-        .args(["-p", config, "--noCheck", "--pretty", "false"])
-        .current_dir(&repo.root)
-        .output()?;
-    assert!(made.status.success(), "{}", text(&made.stdout));
-    let path = repo.root.join(info);
-    let mut body: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
-    let map = body
-        .as_object_mut()
-        .ok_or("the build info is not an object")?;
-    map.remove("checkPending");
-    map.remove("semanticDiagnosticsPerFile");
-    fs::write(&path, body.to_string())?;
-    let plain = Command::new(&tsc)
-        .args(["-p", config, "--pretty", "false"])
+fn plant_incremental_cache(repo: &Repo, config: &str, info: &str) -> Result<(), Box<dyn Error>> {
+    let bun = tool_path("bun")?;
+    let made = Command::new(&bun)
+        .args([
+            "check",
+            "--no-script",
+            "-p",
+            config,
+            "--no-pretty",
+            "--incremental",
+        ])
         .current_dir(&repo.root)
         .output()?;
     assert!(
-        plain.status.success(),
-        "the planted file must hide the error from a plain run: {}",
-        text(&plain.stdout)
+        made.status.success() && text(&made.stderr).contains("No type errors"),
+        "{}",
+        text(&made.stderr)
     );
+    let path = repo.root.join(info);
+    assert!(fs::read(&path)?.starts_with(b"bun check"));
     Ok(())
 }
 
 #[test]
-fn a_build_info_file_that_says_up_to_date_never_shortens_the_compile() -> Result<(), Box<dyn Error>>
-{
+fn a_real_incremental_cache_never_shortens_the_compile() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-planted-build-info")?;
     repo.edit("packages/app-two/tsconfig.json", |text| {
         text.replace(
@@ -1538,20 +1602,26 @@ fn a_build_info_file_that_says_up_to_date_never_shortens_the_compile() -> Result
             "\"compilerOptions\": { \"incremental\": true, \"tsBuildInfoFile\": \"./planted.tsbuildinfo\" }, \"include\"",
         )
     })?;
+    plant_incremental_cache(
+        &repo,
+        "packages/app-two/tsconfig.json",
+        "packages/app-two/planted.bun-check.tsbuildinfo",
+    )?;
     repo.append(
         "packages/app-two/src/words.ts",
         "\nexport const wrong: number = \"text\";\n",
     )?;
-    plant_up_to_date_build_info(
-        &repo,
-        "packages/app-two/tsconfig.json",
-        "packages/app-two/planted.tsbuildinfo",
+    let planted = fs::read(
+        repo.root
+            .join("packages/app-two/planted.bun-check.tsbuildinfo"),
     )?;
-    let planted = fs::read(repo.root.join("packages/app-two/planted.tsbuildinfo"))?;
     let out = repo.run("check")?;
     assert_eq!(
         planted,
-        fs::read(repo.root.join("packages/app-two/planted.tsbuildinfo"))?,
+        fs::read(
+            repo.root
+                .join("packages/app-two/planted.bun-check.tsbuildinfo")
+        )?,
         "the job must not write the build-info file"
     );
     assert_eq!(out.status.code(), Some(1));
@@ -1806,14 +1876,14 @@ fn a_build_info_file_beside_a_referenced_project_never_shortens_its_compile()
 -> Result<(), Box<dyn Error>> {
     let tests = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "incremental": true, "tsBuildInfoFile": "./planted.tsbuildinfo" }, "include": ["src/**/*.test.ts"] }"#;
     let repo = references_repo("check-refs-planted", REFERENCING_ROOT, SRC_PROJECT, tests)?;
+    plant_incremental_cache(
+        &repo,
+        "packages/app-two/tsconfig.tests.json",
+        "packages/app-two/planted.bun-check.tsbuildinfo",
+    )?;
     repo.append(
         "packages/app-two/src/counter.test.ts",
         "\nexport const wrong: number = \"text\";\n",
-    )?;
-    plant_up_to_date_build_info(
-        &repo,
-        "packages/app-two/tsconfig.tests.json",
-        "packages/app-two/planted.tsbuildinfo",
     )?;
     let errors = types_text(&repo)?;
     assert!(
@@ -1984,8 +2054,7 @@ fn a_missing_type_package_is_one_row_for_the_project_with_the_compilers_own_erro
 }
 
 #[test]
-fn a_compiler_stop_with_no_error_code_line_shows_the_first_line_of_its_output()
--> Result<(), Box<dyn Error>> {
+fn a_non_text_reference_is_refused_by_file_and_cause() -> Result<(), Box<dyn Error>> {
     let repo = references_repo(
         "check-refs-panic",
         r#"{ "files": [], "references": [{ "path": 123 }] }"#,
@@ -1995,7 +2064,7 @@ fn a_compiler_stop_with_no_error_code_line_shows_the_first_line_of_its_output()
     let errors = types_text(&repo)?;
     assert!(
         errors.contains(
-            "packages/app-two/tsconfig.json the compiler cannot read the effective settings: panic:"
+            "packages/app-two/tsconfig.json the compiler cannot read the effective settings: a reference needs a text path"
         ),
         "{errors}"
     );
@@ -2149,7 +2218,7 @@ fn a_change_in_a_file_that_a_settings_file_inherits_from_changes_the_identity_of
     )?;
     fs::write(
         shared.join("tsconfig.json"),
-        r#"{ "extends": "../../../../tsconfig.base.json" }"#,
+        r#"{ "extends": "../../../../../tsconfig.base.json" }"#,
     )?;
     fs::write(
         package.join("tsconfig.json"),
@@ -2159,35 +2228,15 @@ fn a_change_in_a_file_that_a_settings_file_inherits_from_changes_the_identity_of
     let before = js_types_inputs(&repo)?;
     fs::write(
         shared.join("tsconfig.json"),
-        r#"{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "noUnusedLocals": true } }"#,
+        r#"{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noUnusedLocals": true } }"#,
     )?;
     assert_ne!(before, js_types_inputs(&repo)?, "dependency file");
     Ok(())
 }
 
-fn show_config(
-    tsc: &Path,
-    folder: &Path,
-    flags: &[String],
-) -> Result<serde_json::Map<String, serde_json::Value>, Box<dyn Error>> {
-    let out = Command::new(tsc)
-        .args(["-p", "tsconfig.json", "--showConfig"])
-        .args(flags)
-        .current_dir(folder)
-        .output()?;
-    assert!(out.status.success(), "{}", text(&out.stdout));
-    let value: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-    Ok(value
-        .get("compilerOptions")
-        .and_then(serde_json::Value::as_object)
-        .cloned()
-        .ok_or("no compiler options")?)
-}
-
 #[test]
-fn the_flags_of_the_job_change_no_effective_setting_but_emit_incremental_and_composite()
--> Result<(), Box<dyn Error>> {
-    let tsc = tool_path("typescript")?;
+fn the_job_preserves_type_errors_across_emit_and_build_settings() -> Result<(), Box<dyn Error>> {
+    let bun = tool_path("bun")?;
     let projects = [
         ("plain", r#"{}"#),
         (
@@ -2218,31 +2267,23 @@ fn the_flags_of_the_job_change_no_effective_setting_but_emit_incremental_and_com
             target.extend(extra.clone());
         }
         fs::write(folder.join("tsconfig.json"), config.to_string())?;
-        let own = show_config(&tsc, &folder, &[])?;
-        let flags = hard_eng::tsc::job_flags(&serde_json::to_string(&serde_json::json!({
-            "compilerOptions": own
-        }))?);
-        let with = show_config(&tsc, &folder, &flags)?;
-        let mut differing: Vec<&str> = own
-            .keys()
-            .chain(with.keys())
-            .filter(|key| own.get(*key) != with.get(*key))
-            .map(String::as_str)
-            .collect();
-        differing.sort_unstable();
-        differing.dedup();
+        let flags = hard_eng::tsc::job_flags(&config.to_string());
+        let base = Command::new(&bun)
+            .args(["check", "--no-script", "-p", "tsconfig.json", "--no-pretty"])
+            .current_dir(&folder)
+            .output()?;
         assert!(
-            differing
-                .iter()
-                .all(|key| ["noEmit", "incremental", "composite"].contains(key)),
-            "{name}: {differing:?}"
+            text(&base.stdout).contains("TS2322"),
+            "{name}: {}",
+            text(&base.stdout)
         );
-        let run = Command::new(&tsc)
-            .args(["-p", "tsconfig.json", "--pretty", "false"])
+        let run = Command::new(&bun)
+            .args(["check", "--no-script", "-p", "tsconfig.json", "--no-pretty"])
             .args(&flags)
             .current_dir(&folder)
             .output()?;
         let said = text(&run.stdout);
+        assert_eq!(base.stdout, run.stdout, "{name}: {said}");
         assert!(said.contains("TS2322"), "{name}: {said}");
         assert!(!said.contains("TS5069"), "{name}: {said}");
     }

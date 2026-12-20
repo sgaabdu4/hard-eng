@@ -1,0 +1,64 @@
+id: hot-path-sequential-awaits
+language: swift
+rule:
+  kind: property_declaration
+  regex: '^(?:let|var)\s+.*=\s*(?:\(\s*)*(?:try\s+)?await\b'
+  has: {kind: pattern, has: {kind: simple_identifier, pattern: $FIRST}}
+  precedes:
+    kind: property_declaration
+    regex: '^(?:let|var)\s+.*=\s*(?:\(\s*)*(?:try\s+)?await\b'
+    not: {has: {kind: simple_identifier, pattern: $FIRST, stopBy: end}}
+  not:
+    all:
+      - has:
+          kind: navigation_expression
+          stopBy: end
+          has:
+            kind: simple_identifier
+            pattern: $OWNER
+            regex: '(?:^|[._A-Z])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)'
+      - precedes:
+          has:
+            kind: navigation_expression
+            stopBy: end
+            has: {kind: simple_identifier, pattern: $OWNER}
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = try await one()
+        let b = await two()
+        use(b)
+        var c = await three()
+        let d = try await four()
+      }
+    lines: [2, 5]
+  - source: |-
+      func check() async throws {
+        let a = await client.one()
+        var b = await client.two()
+      }
+    lines: [2]
+good:
+  - |-
+    func check() async throws {
+      async let a = one()
+      async let b = two()
+    }
+near:
+  - |-
+    func check() async throws {
+      let a = await one()
+      let b = await two(a)
+    }
+  - |-
+    func check() async throws {
+      let a = await session.one()
+      let b = await session.two()
+    }
+  - |-
+    func check() async throws {
+      let a = await one()
+      use(a)
+      let b = await two()
+    }

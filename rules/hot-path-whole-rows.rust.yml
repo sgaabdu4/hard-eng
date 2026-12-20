@@ -1,0 +1,50 @@
+id: hot-path-whole-rows
+language: rust
+unreadContext: '#\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))'
+rule:
+  any: [{kind: string_literal}, {kind: raw_string_literal}]
+  regex: '(?i)\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+  all:
+    - not:
+        regex: '(?i)\b(?:exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b)|\bfrom\s+(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_(?:to_record(?:set)?|each(?:_text)?|array_elements)|string_to_table|regexp_split_to_table)\s*\('
+  not:
+    inside:
+      any: [{kind: mod_item}, {kind: function_item}]
+      stopBy: end
+      follows:
+        kind: attribute_item
+        regex: '^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
+        stopBy: {not: {any: [{kind: attribute_item}, {kind: line_comment}, {kind: block_comment}]}}
+---
+bad:
+  - source: |-
+      fn check() {
+        let a = "SELECT * FROM t";
+        let b = r#"SELECT x.*, y FROM t"#;
+      }
+    lines: [2, 3]
+good:
+  - |-
+    fn check() {
+      let a = "SELECT id FROM t";
+    }
+near:
+  - |-
+    fn check() {
+      let s = "SELECT COUNT(*) FROM t";
+    }
+  - |-
+    fn check() {
+      let s = "SELECT EXISTS (SELECT * FROM t)";
+    }
+  - |-
+    fn check() {
+      let s = "INSERT INTO t SELECT * FROM u";
+    }
+  - |-
+    fn check() {
+      let s = "SELECT * FROM unnest(ids)";
+    }
+  - |-
+    #[cfg(test)]
+    mod tests { fn sample() { let s = "SELECT * FROM t"; } }

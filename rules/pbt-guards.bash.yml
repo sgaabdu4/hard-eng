@@ -1,0 +1,82 @@
+id: pbt-guards
+language: bash
+scope: owned
+tokens: config
+rule: {kind: program}
+---
+bad:
+  - source: |-
+      check --no-overflow-checks
+    path: src/pbt-guards-bad-0.sh
+    lines: [1]
+  - source: |-
+      check --no-unwinding-assertions
+    path: src/pbt-guards-bad-1.sh
+    lines: [1]
+  - source: |-
+      check --no-assertion-reach-checks
+    path: src/pbt-guards-bad-2.sh
+    lines: [1]
+  - source: |-
+      check --no-memory-safety-checks
+    path: src/pbt-guards-bad-3.sh
+    lines: [1]
+  - source: |-
+      verify --per_condition_timeout 0.0
+    path: src/pbt-guards-bad-4.sh
+    lines: [1]
+  - source: |-
+      verify --per-path-timeout=0
+    path: src/pbt-guards-bad-5.sh
+    lines: [1]
+  - source: |-
+      verify --max-iterations=1
+    path: src/pbt-guards-bad-6.sh
+    lines: [1]
+  - source: |-
+      quint run --max-samples 1
+    path: src/pbt-guards-bad-7.sh
+    lines: [1]
+  - source: |-
+      quint verify --max-steps=0
+    path: src/pbt-guards-bad-8.sh
+    lines: [1]
+  - source: |-
+      PROPTEST_CASES=1
+      HYPOTHESIS_MAX_EXAMPLES=4
+    path: src/pbt-guards-bad-9.sh
+    lines: [1, 2]
+  - source: |-
+      PROPTEST_CASES="02"
+    path: src/pbt-guards-bad-10.sh
+    lines: [1]
+good:
+  - source: |-
+      verify --max-iterations=20
+    path: src/pbt-guards-good-0.sh
+near:
+  - source: |-
+      check --no-overflow-checks2
+    path: src/pbt-guards-near-0.sh
+  - source: |-
+      verify --per-path-timeout 0.5
+    path: src/pbt-guards-near-1.sh
+  - source: |-
+      verify --max-iterations=10
+    path: src/pbt-guards-near-2.sh
+  - source: |-
+      other --max-samples 1
+    path: src/pbt-guards-near-3.sh
+  - source: |-
+      quint run --max-steps 10
+    path: src/pbt-guards-near-4.sh
+  - source: |-
+      PROPTEST_CASES=5
+    path: src/pbt-guards-near-5.sh
+  - source: |-
+      HYPOTHESIS_MAX_EXAMPLES=40
+    path: src/pbt-guards-near-6.sh
+  - source: |-
+      # PROPTEST_CASES=1
+      run
+    path: src/pbt-guards-near-7.sh

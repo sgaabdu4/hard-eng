@@ -1,0 +1,44 @@
+id: ui-transition-all
+language: swift
+scope: web
+oncePerLine: true
+rule:
+  any: [{kind: line_string_literal}, {kind: multi_line_string_literal}]
+  regex: '(?:^|[^\w-])transition-all(?:[^\w-]|$)|\btransition(?:-property|Property)?["'']?\s*:\s*["''`]?(?:[^;"''`,]*,\s*)?all(?:[^\w-]|$)'
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = "transition-all"
+        let b = "transition: all 1s"
+      }
+    path: ui/ui-transition-all-bad-0.swift
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let a = "transition-property: all"
+      }
+    path: ui/ui-transition-all-bad-1.swift
+    lines: [2]
+good:
+  - source: |-
+      func check() async throws {
+        let a = "transition: width 1s"
+      }
+    path: ui/ui-transition-all-good-0.swift
+near:
+  - source: |-
+      func check() async throws {
+        let a = "transition-all-other"
+      }
+    path: ui/ui-transition-all-near-0.swift
+  - source: |-
+      func check() async throws {
+        let b = "no-transition-all"
+      }
+    path: ui/ui-transition-all-near-1.swift
+  - source: |-
+      func check() async throws {
+        // transition-all
+      }
+    path: ui/ui-transition-all-near-2.swift

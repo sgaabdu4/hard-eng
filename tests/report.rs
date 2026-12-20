@@ -462,8 +462,40 @@ fn json_findings_that_miss_a_place_are_invalid() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-const OXFMT_CLEAN: &str = "Checking formatting...\n\nAll matched files use the correct format.\nFinished in 0ms on 2 files using 8 threads.\n";
-const OXFMT_DIRTY: &str = "Checking formatting...\n\npackages/a/src/x.ts (0ms)\npackages/a/src/y.ts (1ms)\n\nFormat issues found in above 2 files. Run without `--check` to fix.\nFinished in 1ms on 3 files using 8 threads.\n";
+#[test]
+fn lint_needs_every_file_and_rule_and_a_location_for_every_diagnostic() -> Result<(), Box<dyn Error>>
+{
+    let one = serde_json::json!({"filename":"a.ts","code":"eslint(no-var)","labels":[{"span":{"line":4}}]});
+    let good = serde_json::json!({"number_of_files":1,"number_of_rules":137,"diagnostics":[one]});
+    let format = Format::BunLint(1);
+    assert_eq!(
+        outcome("lint-hit", &format, Some(1), Some(&good.to_string()))?,
+        Outcome::Findings {
+            count: 1,
+            locations: vec![at_rule("a.ts", 4, "eslint(no-var)")]
+        }
+    );
+    for (name, path, value) in [
+        ("file", "/number_of_files", serde_json::json!(0)),
+        ("rule", "/number_of_rules", serde_json::json!(136)),
+        (
+            "line",
+            "/diagnostics/0/labels/0/span/line",
+            serde_json::json!(0),
+        ),
+        ("name", "/diagnostics/0/filename", serde_json::json!("")),
+        ("diagnostics", "/diagnostics", serde_json::Value::Null),
+    ] {
+        let mut bad = good.clone();
+        *bad.pointer_mut(path).ok_or("missing field")? = value;
+        invalid_with_exit_zero(&format!("lint-{name}"), &format, Some(&bad.to_string()))?;
+    }
+    Ok(())
+}
+
+const FMT_CLEAN: &str = "All 2 files are formatted.\n";
+const FMT_DIRTY: &str =
+    "packages/a/src/x.ts\npackages/a/src/y.ts\n2 files need formatting. Run bun fmt to fix them.\n";
 
 fn format_hit(file: &str) -> Location {
     Location {
@@ -474,13 +506,18 @@ fn format_hit(file: &str) -> Location {
 }
 
 #[test]
-fn oxfmt_clean_report_is_a_pass_and_a_listed_file_is_a_finding() -> Result<(), Box<dyn Error>> {
+fn bun_fmt_clean_report_is_a_pass_and_a_listed_file_is_a_finding() -> Result<(), Box<dyn Error>> {
     assert_eq!(
-        outcome("oxfmt-pass", &Format::Oxfmt, Some(0), Some(OXFMT_CLEAN))?,
+        outcome("bun_fmt-pass", &Format::BunFmt(2), Some(0), Some(FMT_CLEAN))?,
         Outcome::Pass
     );
     assert_eq!(
-        outcome("oxfmt-dirty", &Format::Oxfmt, Some(1), Some(OXFMT_DIRTY))?,
+        outcome(
+            "bun_fmt-dirty",
+            &Format::BunFmt(2),
+            Some(1),
+            Some(FMT_DIRTY)
+        )?,
         Outcome::Findings {
             count: 2,
             locations: vec![
@@ -493,17 +530,14 @@ fn oxfmt_clean_report_is_a_pass_and_a_listed_file_is_a_finding() -> Result<(), B
 }
 
 #[test]
-fn oxfmt_report_that_is_not_a_finished_check_is_invalid() -> Result<(), Box<dyn Error>> {
-    let no_header = OXFMT_CLEAN.replace("Checking formatting...", "Formatting...");
-    let no_finish = OXFMT_CLEAN.replace("Finished in 0ms on 2 files using 8 threads.\n", "");
-    let zero_files = OXFMT_CLEAN.replace("on 2 files", "on 0 files");
-    let wrong_count = OXFMT_DIRTY.replace("above 2 files", "above 3 files");
-    let clean_and_dirty = OXFMT_DIRTY.replace(
-        "\nFormat issues",
-        "All matched files use the correct format.\nFormat issues",
-    );
-    let stray = OXFMT_CLEAN.replace("\nAll matched", "\nsomething else\nAll matched");
-    let error_text = "Checking formatting...\n\n";
+fn bun_fmt_report_that_is_not_a_finished_check_is_invalid() -> Result<(), Box<dyn Error>> {
+    let no_header = FMT_CLEAN.replace("All ", "");
+    let no_finish = FMT_DIRTY.replace("2 files need formatting. Run bun fmt to fix them.", "");
+    let zero_files = FMT_CLEAN.replace("2 files", "0 files");
+    let wrong_count = FMT_DIRTY.replace("2 files", "3 files");
+    let clean_and_dirty = format!("{FMT_DIRTY}{FMT_CLEAN}");
+    let stray = format!("something else\n{FMT_CLEAN}");
+    let error_text = "Could not check 2 files.\n";
     for (case, text) in [
         ("header", no_header.as_str()),
         ("finish", no_finish.as_str()),
@@ -512,27 +546,27 @@ fn oxfmt_report_that_is_not_a_finished_check_is_invalid() -> Result<(), Box<dyn 
         ("both", clean_and_dirty.as_str()),
         ("stray", stray.as_str()),
         ("error", error_text),
-        ("half", half(OXFMT_DIRTY)),
+        ("half", half(FMT_DIRTY)),
     ] {
-        invalid_with_exit_zero(&format!("oxfmt-{case}"), &Format::Oxfmt, Some(text))?;
+        invalid_with_exit_zero(&format!("bun_fmt-{case}"), &Format::BunFmt(2), Some(text))?;
     }
-    invalid_with_exit_zero("oxfmt-missing", &Format::Oxfmt, None)?;
+    invalid_with_exit_zero("bun_fmt-missing", &Format::BunFmt(2), None)?;
     assert!(is_invalid(&outcome(
-        "oxfmt-exit-two",
-        &Format::Oxfmt,
+        "bun_fmt-exit-two",
+        &Format::BunFmt(2),
         Some(2),
-        Some(OXFMT_CLEAN)
+        Some(FMT_CLEAN)
     )?));
     Ok(())
 }
 
-const TSC_STATS: &str = "Files:             227\nLines:          104966\nMemory used:    43609K\nCheck time:     0.001s\nTotal time:     0.026s\n";
+const TSC_STATS: &str = "✓ No type errors in 227 files [26.00ms]\n";
 const TSC_ERRORS: &str = "packages/app/src/a.ts(1,33): error TS2305: Module has no exported member 'x'.\npackages/lib/src/b.ts(4,10): error TS2352: Conversion may be a mistake.\n  Type 'string' is not comparable to type 'number'.\nerror TS18003: No inputs were found in config file.\n";
 
 #[test]
 fn tsc_clean_run_with_statistics_is_a_pass() -> Result<(), Box<dyn Error>> {
     assert_eq!(
-        outcome("tsc-pass", &Format::Tsc, Some(0), Some(TSC_STATS))?,
+        outcome("tsc-pass", &Format::BunCheck, Some(0), Some(TSC_STATS))?,
         Outcome::Pass
     );
     Ok(())
@@ -543,11 +577,11 @@ fn tsc_statistics_that_are_not_numbers_are_invalid_even_with_exit_zero()
 -> Result<(), Box<dyn Error>> {
     invalid_with_exit_zero(
         "tsc-nonsense",
-        &Format::Tsc,
+        &Format::BunCheck,
         Some("Files: nonsense\nTotal time: nonsense\n"),
     )?;
-    let one_bad = TSC_STATS.replace("104966", "many");
-    invalid_with_exit_zero("tsc-one-bad", &Format::Tsc, Some(one_bad.as_str()))?;
+    let one_bad = TSC_STATS.replace("227", "many");
+    invalid_with_exit_zero("tsc-one-bad", &Format::BunCheck, Some(one_bad.as_str()))?;
     for (case, text) in [
         (
             "garbage-suffix",
@@ -573,20 +607,21 @@ fn tsc_statistics_that_are_not_numbers_are_invalid_even_with_exit_zero()
         ("unit-letters", "Files: 228\nTotal time: 0.031sx\n"),
         ("sign", "Files: -228\nTotal time: 0.031s\n"),
     ] {
-        invalid_with_exit_zero(&format!("tsc-form-{case}"), &Format::Tsc, Some(text))?;
+        invalid_with_exit_zero(&format!("tsc-form-{case}"), &Format::BunCheck, Some(text))?;
     }
-    let real = "Files:             228\nMemory used:    44170K\nTotal time:     0.031s\n";
+    let real = "✓ No type errors in 228 files [0.031s]\n";
     assert_eq!(
-        outcome("tsc-units", &Format::Tsc, Some(0), Some(real))?,
+        outcome("tsc-units", &Format::BunCheck, Some(0), Some(real))?,
         Outcome::Pass
     );
     Ok(())
 }
 
 #[test]
-fn tsc_files_and_total_time_must_come_once_each_in_order_in_every_block()
--> Result<(), Box<dyn Error>> {
+fn file_count_and_time_are_required_in_every_type_summary() -> Result<(), Box<dyn Error>> {
     for (case, text) in [
+        ("wrong-order", "✓ No type errors [12.00ms] in 1 file\n"),
+        ("missing-files", "✓ No type errors in [12.00ms]\n"),
         ("reversed", "Total time: 0.031s\nErrors: 1\nFiles: 228\n"),
         (
             "duplicate-files",
@@ -601,22 +636,31 @@ fn tsc_files_and_total_time_must_come_once_each_in_order_in_every_block()
             "Files: 228\nTotal time: 0.031s\nTotal time: 0.032s\nFiles: 229\n",
         ),
     ] {
-        invalid_with_exit_zero(&format!("tsc-order-{case}"), &Format::Tsc, Some(text))?;
+        invalid_with_exit_zero(&format!("tsc-order-{case}"), &Format::BunCheck, Some(text))?;
     }
     let two_blocks =
-        "Files: 228\nErrors: 0\nTotal time: 0.031s\nFiles: 12\nLines: 40\nTotal time: 0.5s\n";
+        "✓ No type errors in 228 files [0.031s]\n✓ No type errors in 12 files [0.5s]\n";
     assert_eq!(
-        outcome("tsc-two-blocks", &Format::Tsc, Some(0), Some(two_blocks))?,
+        outcome(
+            "tsc-two-blocks",
+            &Format::BunCheck,
+            Some(0),
+            Some(two_blocks)
+        )?,
         Outcome::Pass
     );
     Ok(())
 }
 
 #[test]
-fn a_tsc_diagnostic_inside_a_statistics_block_makes_the_run_invalid() -> Result<(), Box<dyn Error>>
-{
+fn type_errors_must_match_each_summary() -> Result<(), Box<dyn Error>> {
     let error = "packages/app/src/a.ts(1,33): error TS2305: Module has no exported member 'x'.\n";
     for (case, text) in [
+        ("wrong-number", format!("{error}{TSC_STATS}")),
+        (
+            "missing-error",
+            "Found 1 error in 1 file, checked 1 file [0.01s]\n".to_owned(),
+        ),
         (
             "between-files-and-total",
             format!("Files: 228\n{error}Total time: 0.031s\n"),
@@ -630,16 +674,20 @@ fn a_tsc_diagnostic_inside_a_statistics_block_makes_the_run_invalid() -> Result<
             format!("Files: 228\nTotal time: 0.031s\nFiles: 12\n{error}Total time: 0.5s\n"),
         ),
     ] {
-        invalid_with_exit_zero(&format!("tsc-inside-{case}"), &Format::Tsc, Some(&text))?;
+        invalid_with_exit_zero(
+            &format!("tsc-inside-{case}"),
+            &Format::BunCheck,
+            Some(&text),
+        )?;
     }
     Ok(())
 }
 
 #[test]
 fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error>> {
-    let text = format!("{TSC_ERRORS}{TSC_STATS}");
+    let text = format!("{TSC_ERRORS}Found 3 errors in 2 files, checked 227 files [24.82ms]\n");
     assert_eq!(
-        outcome("tsc-errors", &Format::Tsc, Some(1), Some(&text))?,
+        outcome("tsc-errors", &Format::BunCheck, Some(1), Some(&text))?,
         Outcome::Findings {
             count: 3,
             locations: vec![
@@ -654,9 +702,9 @@ fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error
 #[test]
 fn tsc_same_error_from_two_runs_counts_once() -> Result<(), Box<dyn Error>> {
     let one = "packages/lib/src/b.ts(4,10): error TS2352: Conversion may be a mistake.\n";
-    let text = format!("{one}{TSC_STATS}{one}{TSC_STATS}");
+    let text = format!("{one}Found 1 error in 1 file, checked 1 file [0.03s]\n").repeat(2);
     assert_eq!(
-        outcome("tsc-twice", &Format::Tsc, Some(1), Some(&text))?,
+        outcome("tsc-twice", &Format::BunCheck, Some(1), Some(&text))?,
         Outcome::Findings {
             count: 1,
             locations: vec![at_rule("packages/lib/src/b.ts", 4, "TS2352")]
@@ -667,7 +715,7 @@ fn tsc_same_error_from_two_runs_counts_once() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn tsc_output_without_proof_of_a_finished_run_is_invalid() -> Result<(), Box<dyn Error>> {
-    let cut = TSC_STATS.replace("Total time:     0.026s\n", "");
+    let cut = TSC_STATS.replace(" [26.00ms]\n", "");
     let stray = format!("hello there\n{TSC_STATS}");
     let orphan = format!("  detail with no diagnostic\n{TSC_STATS}");
     for (case, text) in [
@@ -677,12 +725,12 @@ fn tsc_output_without_proof_of_a_finished_run_is_invalid() -> Result<(), Box<dyn
         ("stray", stray.as_str()),
         ("orphan", orphan.as_str()),
     ] {
-        invalid_with_exit_zero(&format!("tsc-{case}"), &Format::Tsc, Some(text))?;
+        invalid_with_exit_zero(&format!("tsc-{case}"), &Format::BunCheck, Some(text))?;
     }
-    invalid_with_exit_zero("tsc-missing", &Format::Tsc, None)?;
+    invalid_with_exit_zero("tsc-missing", &Format::BunCheck, None)?;
     assert!(is_invalid(&outcome(
         "tsc-exit-two-no-diagnostic",
-        &Format::Tsc,
+        &Format::BunCheck,
         Some(2),
         Some(TSC_STATS)
     )?));
@@ -692,7 +740,7 @@ fn tsc_output_without_proof_of_a_finished_run_is_invalid() -> Result<(), Box<dyn
 #[test]
 fn an_empty_report_after_a_tool_usage_error_is_never_a_pass_for_format_or_lint()
 -> Result<(), Box<dyn Error>> {
-    for (name, format) in [("oxfmt", Format::Oxfmt), ("sarif", Format::Sarif)] {
+    for (name, format) in [("bun_fmt", Format::BunFmt(2)), ("sarif", Format::Sarif)] {
         for (number, exit) in [Some(0), Some(1), Some(2), None].into_iter().enumerate() {
             let result = outcome(
                 &format!("usage-error-{name}-{number}"),

@@ -1,0 +1,98 @@
+id: hot-path-whole-rows
+language: Dart
+oncePerLine: true
+rule:
+  any:
+    - kind: string_literal
+      regex: '(?i)\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+      not:
+        regex: '(?i)\b(?:exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b)|\bfrom\s+(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_(?:to_record(?:set)?|each(?:_text)?|array_elements)|string_to_table|regexp_split_to_table)\s*\('
+    - kind: call_expression
+      has:
+        field: function
+        kind: member_expression
+        regex: '\.\s*from\s*\(.*\)\s*\.\s*select$'
+      all:
+        - has:
+            field: arguments
+            any:
+              - regex: '^\(\s*\)$'
+              - has:
+                  kind: string_literal
+                  follows: {regex: '^\($'}
+                  regex: '(?s)^r?["'']{1,3}(?:.*?,)?\s*(?:[a-z_]\w*\.)?\*\s*(?:,|["'']{1,3}$)'
+      not: {regex: '\bhead\s*:\s*true\b'}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        db.from('t').select();
+        db.from('t').select('*');
+      }
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        db.from('t').select('x, t.*');
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        db.from('t').select('*, other(id)');
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final sql = 'SELECT * FROM items';
+      }
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final sql = 'select distinct t.* from t';
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      db.from('t').select('id');
+    }
+near:
+  - |-
+    Future<void> f() async {
+      db.from('t').select('*', head: true);
+    }
+  - |-
+    Future<void> f() async {
+      db.from('t').select('*', FetchOptions(head: true));
+    }
+  - |-
+    Future<void> f() async {
+      db.from('t').select('count(*)');
+    }
+  - |-
+    Future<void> f() async {
+      db.select('*');
+    }
+  - |-
+    Future<void> f() async {
+      final q = 'SELECT 1 WHERE EXISTS (SELECT * FROM t)';
+    }
+  - |-
+    Future<void> f() async {
+      final q='INSERT INTO t SELECT * FROM u';
+    }
+  - |-
+    Future<void> f() async {
+      final q='CREATE TABLE t AS SELECT * FROM u';
+    }
+  - |-
+    Future<void> f() async {
+      final q='SELECT * FROM unnest(ids)';
+    }
+  - |-
+    Future<void> f() async {
+      // 'select * from t'
+    }
+  - |-
+    Future<void> f() async {
+      /* 'select * from t' */
+    }

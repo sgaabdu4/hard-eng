@@ -1,0 +1,98 @@
+id: hot-path-url-parse-in-loop
+language: Dart
+rule:
+  kind: call_expression
+  all:
+    - has: {field: function, regex: '^Uri\s*\.\s*(?:tryParse|parse)$'}
+    - inside:
+        field: body
+        kind: for_statement
+        stopBy: {kind: for_statement}
+        any:
+          - has:
+              kind: identifier
+              pattern: $ITEM
+              precedes: {regex: '^in$'}
+          - has:
+              field: init
+              kind: local_variable_declaration
+              has: {kind: initialized_variable_declaration, has: {kind: identifier, pattern: $ITEM}}
+    - not:
+        has:
+          stopBy: end
+          not: &property {inside: {kind: member_expression, field: property}}
+          any:
+            - pattern: $ITEM
+              any: [{kind: identifier}, {kind: identifier_dollar_escaped}]
+            - all:
+                - pattern: $LOCAL
+                - any: [{kind: identifier}, {kind: identifier_dollar_escaped}]
+                - inside:
+                    kind: block
+                    stopBy: {kind: for_statement}
+                    has:
+                      stopBy: {kind: for_statement}
+                      any:
+                        - kind: initialized_variable_declaration
+                          has: {kind: identifier, pattern: $LOCAL}
+                        - kind: assignment_expression
+                          has: {kind: assignable_expression, has: {kind: identifier, pattern: $LOCAL}}
+                      all:
+                        - has:
+                            stopBy: end
+                            not: *property
+                            any:
+                              - pattern: $ITEM
+                                any: &variable [{kind: identifier}, {kind: identifier_dollar_escaped}]
+                              - all:
+                                  - pattern: $BASE
+                                  - kind: identifier
+                                  - inside:
+                                      kind: block
+                                      stopBy: {kind: for_statement}
+                                      has:
+                                        kind: local_variable_declaration
+                                        has:
+                                          kind: initialized_variable_declaration
+                                          has: {kind: identifier, pattern: $BASE}
+                                          all:
+                                            - has: {any: *variable, pattern: $ITEM, stopBy: end, not: *property}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        for (final x in xs) {
+          Uri.parse(base);
+          Uri.tryParse(base);
+        }
+      }
+    lines: [3, 4]
+  - source: |-
+      Future<void> f() async {
+        for (var i=0; i<n; i++) { Uri.parse(base); }
+      }
+    lines: [2]
+good:
+  - |-
+    Future<void> f() async {
+      Uri.parse(base);
+    }
+near:
+  - |-
+      void f(){ for(final x in xs){ final path='file/$x.txt'; Uri.parse(path); } }
+  - |-
+    Future<void> f() async {
+      for (final x in xs) { Uri.parse(x); }
+    }
+  - |-
+    Future<void> f() async {
+      for (final x in xs) { final y=x.trim(); Uri.tryParse(y); }
+    }
+  - |-
+    Future<void> f() async {
+      for (final x in Uri.parse(base).pathSegments) { use(x); }
+    }
+  - |-
+    Future<void> f() async {
+      for (final x in xs) { Uri.parse(base,x.start,x.end); }
+    }

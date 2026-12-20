@@ -1,0 +1,36 @@
+id: hot-path-bool-array
+language: swift
+rule:
+  kind: call_expression
+  regex: '^(?:\[Bool\]\s*\(\s*repeating:\s*[^,]+|Array\s*\(\s*repeating:\s*(?:true|false))\s*,\s*count:'
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = [Bool](repeating: value, count: n)
+        let b = Array(repeating: false, count: n)
+      }
+    lines: [2, 3]
+  - source: |-
+      func check() async throws {
+        let c = Array(repeating: true, count: n)
+      }
+    lines: [2]
+good:
+  - |-
+    func check() async throws {
+      let bytes = [UInt8]()
+    }
+near:
+  - |-
+    func check() async throws {
+      let a = Array(repeating: value, count: n)
+    }
+  - |-
+    func check() async throws {
+      let b = [Int](repeating: 1, count: n)
+    }
+  - |-
+    func check() async throws {
+      let c = [Bool]()
+    }

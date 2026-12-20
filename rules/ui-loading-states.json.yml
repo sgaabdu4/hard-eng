@@ -1,0 +1,48 @@
+id: ui-loading-states
+language: json
+scope: localization
+rule:
+  kind: pair
+  inside: {kind: object, inside: {kind: document}}
+  not: {has: {field: key, regex: '^"@'}}
+  has:
+    field: value
+    kind: string
+    regex: '^"\s*Loading\b|\b[Ll]oading(?:\.\.\.|…|&hellip;)\s*"$'
+---
+bad:
+  - source: |-
+      {
+       "title": "Loading...",
+       "other": "Still loading…"
+      }
+    path: ui/ui-loading-states-bad-0.arb
+    lines: [2, 3]
+  - source: |-
+      {"prompt":"Loading records"}
+    path: ui/ui-loading-states-bad-1.arb
+    lines: [1]
+  - source: |-
+      {"title":"Now loading&hellip;"}
+    path: ui/ui-loading-states-bad-2.arb
+    lines: [1]
+good:
+  - source: |-
+      {"title":"Records"}
+    path: ui/ui-loading-states-good-0.arb
+near:
+  - source: |-
+      {"@title":"Loading..."}
+    path: ui/ui-loading-states-near-0.arb
+  - source: |-
+      {"title":"Unloading..."}
+    path: ui/ui-loading-states-near-1.arb
+  - source: |-
+      {"title":"loading records"}
+    path: ui/ui-loading-states-near-2.arb
+  - source: |-
+      {"title":{"text":"Loading..."}}
+    path: ui/ui-loading-states-near-3.arb
+  - source: |-
+      {"title":"LoadingBay"}
+    path: ui/ui-loading-states-near-4.arb

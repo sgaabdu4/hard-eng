@@ -1,0 +1,163 @@
+id: pbt-guards
+language: rust
+scope: owned
+tokens: macroCases
+rule:
+  any:
+    - kind: token_tree
+      inside:
+        kind: macro_invocation
+        has: {field: macro, regex: '^proptest$'}
+    - kind: call_expression
+      any:
+        - regex: &weakCases '\b(?:ProptestConfig|test_runner\s*::\s*Config)\s*::\s*with_cases\s*\(\s*0*[0-4](?:_?u(?:32|size))?\s*\)$'
+        - regex: '^Config\s*::\s*with_cases\s*\(\s*0*[0-4](?:_?u(?:32|size))?\s*\)$'
+          inside: &proptest
+            kind: source_file
+            stopBy: end
+            has: {kind: identifier, regex: 'proptest', stopBy: end}
+        - regex: '\.tests\s*\(\s*0*[0-4](?:_?u(?:64|size))?\s*\)$'
+          inside:
+            kind: source_file
+            stopBy: end
+            has: {kind: identifier, regex: '^QuickCheck$', stopBy: end}
+        - regex: '\bkani\s*::\s*assume\s*\(\s*false\s*\)$'
+    # The reference also records the shorter Config::with_cases in this call.
+    - kind: scoped_identifier
+      regex: '\btest_runner\s*::\s*Config\s*::\s*with_cases$'
+      inside:
+        kind: call_expression
+        field: function
+        regex: *weakCases
+        inside: *proptest
+    - kind: field_initializer
+      regex: '^(?:cases\s*:\s*0*[0-4]|max_shrink_(?:iters|time)\s*:\s*0+)(?:_?u(?:32|size))?$'
+      inside:
+        kind: struct_expression
+        stopBy: end
+        any:
+          - regex: '\b(?:ProptestConfig|test_runner\s*::\s*Config)\s*\{'
+          - regex: '^Config\s*\{'
+            inside: *proptest
+    - kind: assignment_expression
+      any:
+        - regex: '\.max_shrink_(?:iters|time)\s*=\s*0+(?:_?u(?:32|size))?$'
+        - regex: '\.cases\s*=\s*0*[0-4](?:_?u(?:32|size))?$'
+          inside:
+            kind: source_file
+            stopBy: end
+            has: {any: [{kind: identifier}, {kind: type_identifier}], regex: 'proptest|ProptestConfig|test_runner', stopBy: end}
+    - kind: attribute_item
+      any:
+        - regex: 'kani\s*::\s*unwind\s*\(\s*0*[01]\s*\)'
+        - regex: 'cfg\s*\(\s*not\s*\(\s*kani\s*\)\s*\)'
+          precedes:
+            any: [{kind: expression_statement}, {kind: block}, {kind: macro_invocation}]
+            regex: '\b(?:debug_)?assert(?:_eq|_ne)?\s*!'
+---
+bad:
+  - source: |-
+      fn check() {
+        let a = ProptestConfig::with_cases(1);
+        let b = QuickCheck::new().tests(4);
+      }
+    path: src/pbt-guards-bad-0.rs
+    lines: [2, 3]
+  - source: |-
+      fn check() {
+        let a = test_runner::Config::with_cases(1u32);
+      }
+    path: src/pbt-guards-bad-1.rs
+    lines: [2]
+  - source: |-
+      fn check() {
+        let x = ProptestConfig { cases: 2, ..base };
+      }
+    path: src/pbt-guards-bad-2.rs
+    lines: [2]
+  - source: |-
+      fn check() {
+        let x = ProptestConfig { max_shrink_iters: 0, ..base };
+      }
+    path: src/pbt-guards-bad-3.rs
+    lines: [2]
+  - source: |-
+      fn check() {
+        cfg.max_shrink_time = 0;
+      }
+    path: src/pbt-guards-bad-4.rs
+    lines: [2]
+  - source: |-
+      fn check() {
+        let p = ProptestConfig::default();
+        p.cases = 3;
+      }
+    path: src/pbt-guards-bad-5.rs
+    lines: [3]
+  - source: |-
+      fn check() {
+        kani::assume(false);
+      }
+    path: src/pbt-guards-bad-6.rs
+    lines: [2]
+  - source: |-
+      #[kani::unwind(1)]
+      fn check() {}
+    path: src/pbt-guards-bad-7.rs
+    lines: [1]
+  - source: |-
+      fn check() {
+        #[cfg(not(kani))]
+        assert!(condition);
+      }
+    path: src/pbt-guards-bad-8.rs
+    lines: [2]
+  - source: |-
+      fn check() {
+        let qc = QuickCheck::new();
+        qc.tests(1);
+      }
+    path: src/pbt-guards-bad-9.rs
+    lines: [3]
+good:
+  - source: |-
+      fn check() {
+        let a = ProptestConfig::with_cases(50);
+      }
+    path: src/pbt-guards-good-0.rs
+near:
+  - source: |-
+      fn check() {
+        let a = ProptestConfig::with_cases(5);
+      }
+    path: src/pbt-guards-near-0.rs
+  - source: |-
+      fn check() {
+        let a = Config::with_cases(1);
+      }
+    path: src/pbt-guards-near-1.rs
+  - source: |-
+      fn check() {
+        config.cases = 1;
+      }
+    path: src/pbt-guards-near-2.rs
+  - source: |-
+      fn check() {
+        client.tests(3);
+      }
+    path: src/pbt-guards-near-3.rs
+  - source: |-
+      fn check() {
+        kani::assume(true);
+      }
+    path: src/pbt-guards-near-4.rs
+  - source: |-
+      #[cfg(not(kani))]
+      #[test]
+      fn valid() { assert!(condition); }
+    path: src/pbt-guards-near-5.rs
+  - source: |-
+      fn check() {
+        let s = "kani::assume(false)";
+      }
+    path: src/pbt-guards-near-6.rs
