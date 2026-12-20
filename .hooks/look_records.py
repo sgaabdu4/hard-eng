@@ -20,7 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, carried, matched_name, with_bytes
+from look_pictures import Pictures, carried, with_bytes
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep, keeping
 
@@ -510,12 +510,15 @@ def earlier_findings(
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue
+        owner = {
+            id(at[1]): name for name, at in decider.items() if at and at[0] == index
+        }
         then = {
-            str(item.get("name")): matched_name(picture, current)
-            for item, picture in held[index]
+            str(item.get("name")): owner.get(id(item), "")
+            for item, _ in held[index]
             if not carried(item)
         }
-        decided = {name for name, at in decider.items() if at and at[0] == index}
+        decided = set(owner.values())
         names = [name for name in current if name in decided and name in then.values()]
         if not names:
             continue

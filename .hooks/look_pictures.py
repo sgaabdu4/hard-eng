@@ -252,17 +252,6 @@ def same_picture(stored: Picture, new: Picture) -> int:
     return int(not stored[1] or not new[1])
 
 
-def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
-    """The name of the picture of this run that a stored entry is, preferring a match over a fallback; empty for none."""
-    levels = {name: same_picture(stored, picture) for name, picture in current.items()}
-    best = max(levels.values(), default=0)
-    return (
-        next((name for name, level in levels.items() if level == best), "")
-        if best
-        else ""
-    )
-
-
 def design_deltas(
     root: Path,
     head: str,

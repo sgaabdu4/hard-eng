@@ -52,10 +52,10 @@ def test_a_skipped_picture_beside_a_held_one_keeps_its_design_delta_read(
     assert counted in fail_line(record, "Alignment")
 
 
-@pytest.mark.parametrize("first", ["phone", "tablet"])
-def test_one_file_name_in_two_folders_keeps_its_design_delta_read_in_any_order(
+def two_folders(
     tmp_path: Path, project: Path, first: str
-) -> None:
+) -> tuple[dict[str, Path], list[Path]]:
+    """settings.png in a phone and a tablet folder, other bytes and no capture record, read clean with `first` sent first."""
     designed(project)
     images = {}
     for folder in ("phone", "tablet"):
@@ -65,6 +65,14 @@ def test_one_file_name_in_two_folders_keeps_its_design_delta_read_in_any_order(
     order = [images[first], *(path for name, path in images.items() if name != first)]
     install_agent(tmp_path, "claude", 2, good_answer(2))
     assert run_look(project, "claude", order)["outcome"] == "clean"
+    return images, order
+
+
+@pytest.mark.parametrize("first", ["phone", "tablet"])
+def test_one_file_name_in_two_folders_keeps_its_design_delta_read_in_any_order(
+    tmp_path: Path, project: Path, first: str
+) -> None:
+    images = two_folders(tmp_path, project, first)[0]
     add_line(project)
     counted = item(1, "status chip", ADDED)
     record, _ = next_round(
@@ -125,16 +133,8 @@ def test_an_open_point_on_one_of_two_same_named_files_counts_again_in_any_order(
 ) -> None:
     from test_look_design_delta import answer
 
-    designed(project)
-    images = {}
-    for folder in ("phone", "tablet"):
-        (project / folder).mkdir()
-        images[folder] = project / folder / "settings.png"
-        images[folder].write_bytes(PNG + folder.encode())
-    order = [images[first], *(path for name, path in images.items() if name != first)]
+    images, order = two_folders(tmp_path, project, first)
     frame = order.index(images["tablet"]) + 1
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    assert run_look(project, "claude", order)["outcome"] == "clean"
     add_line(project)
     point = item(frame, "status chip", ADDED)
     record, _ = next_round(tmp_path, project, order, {"Alignment": point})
