@@ -19,6 +19,12 @@ MISSING_PIN = (
     "`python3 .hooks/hard-eng.py check --full` once with a network connection to "
     "install the pinned tools."
 )
+INCOMPLETE_PIN = (
+    "The tests gate makes coverage only with the pinned Bun {pin}, and the tool "
+    "store's Bun {pin} is incomplete: its {name} is absent or cannot run. Remove "
+    "the folder `{folder}`, then run `python3 .hooks/hard-eng.py check --full` once "
+    "with a network connection to install the pinned tools."
+)
 
 
 def starts_bun_tests(role: object, command: list[str]) -> bool:
@@ -62,6 +68,10 @@ def pinned_test_command(
     if program.is_file() and os.access(program, os.X_OK):
         environment["PATH"] = os.pathsep.join([str(folder), environment["PATH"]])
         return [str(program), *command[1:]]
+    if folder.parent.is_dir():
+        raise ValueError(
+            INCOMPLETE_PIN.format(pin=pin, name=program.name, folder=folder.parent)
+        )
     try:
         answer = subprocess.run(
             [command[0], "--version"],
