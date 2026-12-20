@@ -40,14 +40,6 @@ def gates(base: str = "develop") -> str:
     )
 
 
-@pytest.fixture
-def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
-    monkeypatch.delenv("GITLAB_CI", raising=False)
-    return tmp_path
-
-
 def github(
     triggers: str = PR, deploy_if: str = "", environment: str = "staging", extra: str = ""
 ) -> str:
