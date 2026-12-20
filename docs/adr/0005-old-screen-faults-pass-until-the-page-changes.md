@@ -24,4 +24,4 @@ A measured item counts again when a pull request changes its image or the requir
 
 ## Evidence
 
-Owner answer, 17 December 2026, also posted as the second comment on issue #1443. The per-image cases are covered by `test_two_widths_follow_their_own_base_capture` in `tests/test_look_old_measured.py`. See the #1443 tests in `features/old-screen-items/PLAN.md`.
+Owner answer, 17 December 2026, also posted as the second comment on issue #1443. The per-image cases are covered by `test_two_widths_follow_their_own_base_capture` in `tests/test_look_old_measured.py`. See the #1443 tests in the [plan](https://github.com/sgaabdu4/hard-eng/blob/df13b1704dc18dd32f6b7e505e1de18ddcec012f/features/old-screen-items/PLAN.md).

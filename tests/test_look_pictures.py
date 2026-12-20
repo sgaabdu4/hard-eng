@@ -1,4 +1,4 @@
-"""One owner tells which screen a picture shows: each row of the answer table in features/next-wave/PLAN.md, with stored entries in the form the released writer wrote, checked through both the carry of earlier findings and the closing read."""
+"""One owner tells which screen a picture shows: each row of the answer table of the next-wave plan, which the history keeps, with stored entries in the form the released writer wrote, checked through both the carry of earlier findings and the closing read."""
 
 import json
 import os
