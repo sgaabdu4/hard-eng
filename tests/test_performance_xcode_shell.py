@@ -846,6 +846,13 @@ def test_prepare_preserves_git_config_safe_directory_while_stripping_overrides(
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
     monkeypatch.setenv("GIT_DIR", ".git")
     captured: list[dict[str, str]] = []
+    git_reads = (
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_DIR",
+    )
     real_run = subprocess.run
 
     def _record_run(
@@ -857,7 +864,7 @@ def test_prepare_preserves_git_config_safe_directory_while_stripping_overrides(
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         if env is not None:
-            captured.append(dict(env))
+            captured.append({name: env[name] for name in git_reads if name in env})
         return real_run(
             cmd, capture_output=capture_output, text=text, check=check, env=env
         )
