@@ -35,7 +35,9 @@ def made_up(monkeypatch: pytest.MonkeyPatch) -> None:
 def scan_groups(monkeypatch: pytest.MonkeyPatch, groups: list[Group]) -> None:
     import gate_config
 
-    def selected(_root: Path) -> list[Group]:
+    def selected(
+        _root: Path, _base: str | None = None, **_options: bool
+    ) -> list[Group]:
         return groups
 
     monkeypatch.setattr(gate_config, "load_groups", selected)
