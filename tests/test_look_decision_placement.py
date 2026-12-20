@@ -1,6 +1,7 @@
 """A Decision line of the owner also answers a measured item of a placement kind (far, align, gap) when it names the route and the element and holds a date."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -9,7 +10,14 @@ import look_records
 import pytest
 from test_look import install_agent, look_project, make_images, run_look
 from test_look_dispute import dispute, stored
-from test_look_ends import CHOICE, NEW, PLAN, decision_plan, ui_measure_sha
+from test_look_ends import (
+    CHOICE,
+    NEW,
+    PLAN,
+    decision_look,
+    decision_plan,
+    ui_measure_sha,
+)
 from test_look_facts import values
 from test_look_findings_cover import answer
 from test_look_full_read import head_of
@@ -55,16 +63,23 @@ def real_gap(tmp_path: Path, project: Path, decision: str) -> tuple[list[Path], 
     return images, f"{PLAN}:{line}-{line}"
 
 
-def failing_item(project: Path, images: list[Path], item: str, route: str) -> None:
-    """Replace the judgement item of the stored record with this measured item, and give the image its browser record with this route."""
+def rewrite_rules(
+    project: Path, images: list[Path], change: Callable[[str], str]
+) -> None:
     path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
     record = json.loads(path.read_text())
     rules = cast(list[str], record["rules"])
-    rules[:] = [
-        rule.replace(NEW, item) if rule.startswith("Alignment") else rule
-        for rule in rules
-    ]
+    rules[:] = [change(rule) for rule in rules]
     path.write_text(json.dumps(record))
+
+
+def failing_item(project: Path, images: list[Path], item: str, route: str) -> None:
+    """Replace the judgement item of the stored record with this measured item, and give the image its browser record with this route."""
+    rewrite_rules(
+        project,
+        images,
+        lambda rule: rule.replace(NEW, item) if rule.startswith("Alignment") else rule,
+    )
     capture_record(images[0], route)
 
 
@@ -73,15 +88,13 @@ def stamped_far(project: Path, images: list[Path], route: str) -> str:
     from look_answer import fail_parts
     from look_ends import held
 
-    path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
-    record = json.loads(path.read_text())
     line = look_records.decide_line(
         "Alignment: Fail — image-1.png: Pay rent [far] far from its text Fix: move it.",
         {"image-1.png": PAGE},
     )
-    rules = cast(list[str], record["rules"])
-    rules[:] = [line if rule.startswith("Alignment") else rule for rule in rules]
-    path.write_text(json.dumps(record))
+    rewrite_rules(
+        project, images, lambda rule: line if rule.startswith("Alignment") else rule
+    )
     capture_record(images[0], route)
     return held(fail_parts(line)[0][0])
 
@@ -89,11 +102,8 @@ def stamped_far(project: Path, images: list[Path], route: str) -> str:
 def decided(
     tmp_path: Path, project: Path, decision: str, item: str, route: str = "/leads"
 ) -> tuple[list[Path], int]:
-    line = decision_plan(project, decision)
-    images = make_images(project, 1)
-    install_agent(tmp_path, "claude", 1, answer(1, NEW))
-    found = run_look(project, "claude", images, extra=["--plan", PLAN])
-    assert found["outcome"] == "findings"
+    images, line, outcome = decision_look(tmp_path, project, decision)
+    assert outcome == "findings"
     failing_item(project, images, item, route)
     return images, line
 
@@ -158,16 +168,15 @@ def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
     tmp_path: Path, project: Path, rule: str
 ) -> None:
     images, line = decided(tmp_path, project, OWNER, ALIGN)
-    path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
-    record = json.loads(path.read_text())
-    rules = cast(list[str], record["rules"])
-    rules[:] = [
-        f"{rule}: Fail — measured: {ALIGN} Fix: change it."
-        if text.startswith(rule)
-        else text
-        for text in rules
-    ]
-    path.write_text(json.dumps(record))
+    rewrite_rules(
+        project,
+        images,
+        lambda text: (
+            f"{rule}: Fail — measured: {ALIGN} Fix: change it."
+            if text.startswith(rule)
+            else text
+        ),
+    )
     with pytest.raises(ValueError, match="an owner check decides this line"):
         dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
 
