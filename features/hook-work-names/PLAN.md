@@ -1,6 +1,6 @@
 # Name the files behind hook-work count differences
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -51,7 +51,7 @@ Decision: Replace a generated name only at the location and prefix used by its c
 - [x] Logic: Random suffixes on temporary report folders do not create differences. A tracked folder without a random suffix keeps its name. → `tests/test_hook_work_names.py::test_generated_report_folders_leave_only_the_extra_tracked_open`.
 - [x] Logic: The three files in each temporary Dart parser folder compare equal across sides. Only the extra head open appears. → `tests/test_hook_work_names.py::test_temporary_dart_parser_files_leave_only_the_extra_open`.
 - [x] Logic: The tracked workflow and coverage plans keep separate paths and counts even when their names end in eight letters. → `tests/test_hook_work_names.py::test_tracked_plan_folders_keep_separate_open_counts`.
-- [ ] Logic: The pre-push copy keeps tracked names distinct, even below temporary folders. Only listed names at their recorded locations compare equal. Each clone uses its own gate store. → `tests/test_hook_work_names.py::test_pre_push_names_only_the_extra_tracked_plan`, `tests/test_hook_work_names.py::test_measure_ignores_the_callers_gate_store`, `tests/test_hook_work_names.py::test_known_temporary_places_compare_equal` and `tests/test_hook_work_names.py::test_other_names_stay_literal`.
+- [x] Logic: The pre-push copy keeps tracked names distinct, even below temporary folders. Only listed names at their recorded locations compare equal. Each clone uses its own gate store. → `tests/test_hook_work_names.py::test_pre_push_names_only_the_extra_tracked_plan`, `tests/test_hook_work_names.py::test_measure_ignores_the_callers_gate_store`, `tests/test_hook_work_names.py::test_known_temporary_places_compare_equal` and `tests/test_hook_work_names.py::test_other_names_stay_literal`.
 
 ## Baseline + execution
 
@@ -69,7 +69,7 @@ N/A — command-line diagnostics.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: The first diagnostic run had three expected failures and one matching-count pass. Five refinement cases, two sampler filter cases and three counter cases also failed before their fixes. The four hook-work test files passed 114 tests, and the gate-memory file passed 55.
 
 - `own-pre-push.log` gives base/head/control totals of 3,483/3,452/3,462 and numeric process-stat reads of 735/704/714. The first two count rounds give totals consistent with 1,185 to 1,398 process-stat reads and 2,748 other opens.
@@ -209,6 +209,10 @@ After the rebase, two review tests failed by assertion. The first listed the tem
 The first five comparisons after that change passed at 2,747 strict opens on every side. The extra-open take caught the added source read but also listed the temporary gate times file and Semgrep settings. A third test reproduced these differences. Git's private gate cache and the home Semgrep directory retain their own temporary file rules. The test also keeps lookalikes in tracked folders separate. All 144 tests in the five hook-work files passed.
 
 An identical-tree comparison then reported 26/27/26 reads over 13 scans per side with read noise of four. The two base rates agreed, so the old rule rejected one extra read. The tests for 27 and 30 reads failed before the fix. Both now pass, while 31 and 39 reads still give a warning. With a larger gap between base rates, the test accepts the exact limit and rejects one more read. All 13 rate cases and all 150 hook-work tests passed.
+
+The pre-push review tests first merged two tracked plans at 2/3/2 opens and wrote three folders to the caller's gate store. The repaired tests name only the workflow plan at 1/2/1 and leave the store empty. Twelve location checks failed before the change to known prefixes and locations. A later comparison exposed temporary bytecode writes in the hook cache. Its test failed before the cache rule. All 63 name tests and all 238 focused tests then passed.
+
+With the final tool and its default sample counts, five identical pre-push comparisons passed with 2,749 strict opens per side and no paths listed. The extra-read comparison failed the count check at 2,749/2,750/2,749 and listed only `.hooks/hard-eng.py` at 2/3/2. A sixth identical comparison with `HARD_ENG_GATE_STORE` set to an empty folder passed at 2,749 per side and left the folder empty. All seven CPU results were inside the control band.
 
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
