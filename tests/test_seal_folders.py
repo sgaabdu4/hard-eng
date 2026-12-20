@@ -26,6 +26,7 @@ def test_wait():
     time.sleep(120)
 """
 PASS = "def test_pass():\n    pass\n"
+RETENTION = ("-o", "tmp_path_retention_policy=failed")
 BASE = """
 import json, os, time
 from pathlib import Path
@@ -186,14 +187,14 @@ def test_two_runs_without_a_base_folder_each_get_their_own_and_remove_it(
 ) -> None:
     """#1403: each test waits until both runs are in their tests, so the two runs overlap."""
     monkeypatch.setenv("RUN", "passes")
-    first = start(tmp_path, BASE)
+    first = start(tmp_path, BASE, *RETENTION)
     deadline = time.monotonic() + 90
     while not ((tmp_path / "report").exists() and base_rows(tmp_path)):
         assert first.poll() is None, first.communicate()[0]
         assert time.monotonic() < deadline, "the first run never began its test"
         time.sleep(0.1)
     monkeypatch.setenv("RUN", "fails")
-    second = start(tmp_path, BASE)
+    second = start(tmp_path, BASE, *RETENTION)
     outputs = [run.communicate(timeout=240)[0] for run in (first, second)]
     assert [first.returncode, second.returncode] == [0, 1], outputs
     bases = {row["run"]: Path(row["base"]) for row in base_rows(tmp_path)}
