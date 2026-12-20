@@ -405,6 +405,7 @@ def follow_capture_steps(
     assert git(root, "branch", "--show-current") == branch_name
 
 
+@pytest.mark.usefixtures("browser")
 def test_the_printed_steps_take_a_capture_that_counts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
 ) -> None:
@@ -415,6 +416,7 @@ def test_the_printed_steps_take_a_capture_that_counts(
     assert head_of(root) == head and counts(root, read(root, "after-base"), base, head)
 
 
+@pytest.mark.usefixtures("browser")
 def test_the_missing_before_steps_finish_the_unchanged_proof(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
 ) -> None:
@@ -427,6 +429,7 @@ def test_the_missing_before_steps_finish_the_unchanged_proof(
     assert proof(root) == ""
 
 
+@pytest.mark.usefixtures("browser")
 def test_the_before_steps_repeat_the_after_review_rings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
 ) -> None:
@@ -455,6 +458,7 @@ def measure_opening(root: Path, site: str, width: int, command: str) -> None:
         plain_step(root, name, "close")
 
 
+@pytest.mark.usefixtures("browser")
 def test_the_before_steps_repeat_a_manual_opening_at_each_width(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
 ) -> None:
