@@ -1,9 +1,7 @@
 """Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline; read by indent, as the CI gate job has no YAML library."""
 
-import re
 from pathlib import Path
 
-OWED = re.compile(r"Fix (\d+) more recorded findings")
 RELEASE_HEADER = (
     "CI production deploy: only the release merge deploys to production. Gate each job on "
     "the release branch, or move it to a workflow that only a push to that branch starts; "
@@ -469,8 +467,11 @@ def owed_cut(root: Path, release: str) -> int:
         asked = "\n".join(shrink_problems(root, point, True))
     except (ValueError, subprocess.CalledProcessError):
         return 0
-    found = OWED.search(asked)
-    return int(found[1]) if found else 0
+    for part in asked.split("Fix ")[1:]:
+        number, owed, _ = part.partition(" more recorded findings")
+        if owed and number.isdecimal():
+            return int(number)
+    return 0
 
 
 def move_steps(where: str, release: str, cut: int) -> str:
