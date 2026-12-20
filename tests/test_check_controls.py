@@ -161,6 +161,31 @@ def test_zero_gates_prints_zero_gates_ran_and_records_no_pass(
     assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
 
 
+def test_adopt_loads_its_gates_with_the_base_it_knows(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1455: an adopt that judges an update scans the history from its base; a plain adopt knows no base; every adopt loads every group."""
+    import debt_change
+    import tool_setup
+
+    loaded: list[tuple[str | None, object]] = []
+
+    def stop(_root: Path, base: str | None = None, **options: object) -> list[Group]:
+        loaded.append((base, options.get("all_groups")))
+        raise LookupError("gates loaded")
+
+    def same(_root: Path, base: str) -> str:
+        return base
+
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", _no_requirements)
+    monkeypatch.setattr(debt_change, "resolved_update_base", same)
+    monkeypatch.setattr(gate_config, "load_groups", stop)
+    for judged in ("update-base", None):
+        with pytest.raises(LookupError, match="gates loaded"):
+            runner.adopt(judged=judged)
+    assert loaded == [("update-base", True), (None, True)]
+
+
 def test_stopped_note_explains_signal_exit_codes_without_hiding_scanner_judgement(
     runner: ModuleType,
     tmp_path: Path,
