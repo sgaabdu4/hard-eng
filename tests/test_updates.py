@@ -915,7 +915,6 @@ def test_no_network_names_the_address_and_the_step(
 ) -> None:
     import io
     import urllib.error
-    import urllib.request
 
     answers: list[object] = [
         urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")),
