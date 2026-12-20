@@ -84,7 +84,11 @@ The project prefix and ordered set of packages identify a unit within the projec
 
 The first run charges the whole tool tree to one worker. For N workers the estimate allows N copies of that peak and one controller. Later observations can only increase the controller peak and the cost per worker. The table keeps the worker count behind that cost, rounding each tool peak up when dividing by its worker count. A live tree above its reservation gets a larger reservation with headroom. The job reports the overrun and continues. Other jobs wait while the budget is exhausted.
 
-Leases identify the owner by PID and kernel start time. A dead owner's tool groups must finish before the space is released. A separate file lock protects updates, and an atomic replacement and a backup protect against interrupted writes.
+Leases identify the owner and each tool group leader by PID and kernel start time. A different leader with the same number cannot hold the old lease open. Descendants can keep a group alive after its leader exits. A separate lock protects updates. An atomic replacement and backup protect against interrupted writes.
+
+The 40,000-arrival model compares worker choices with an enumeration of the same reservation rules. It shares the constants and decision order. It exercises no table writes, lease recovery, guard files, file locks, signals or live memory readings.
+
+A separate Linux trial used two worktrees, a 1,536 MiB memory ceiling and no swap. Test processes held 32 or 64 MiB. Of 19 arrivals including a final recovery run, 15 waited and five randomly selected parents were killed. Across 569 external samples, peak resident memory was 220,772 KiB and peak reservations were 1,090,512 KiB against a 1,101,004 KiB budget. At most two ran together. No lease remained. The observer caught a deliberately short reservation and a missing lease removal. Samples cannot rule out a peak between readings.
 
 For a booked tool, the parent forwards interrupt, terminate and hangup signals to its process group. A second signal kills the group. The spawning thread waits for the child and the booking ends after the tool stops. On Linux the kernel kills the direct child if its spawning thread dies. Grandchildren do not inherit that signal. If the parent is killed, the next booking recovers the lease once the group and any holders of the inherited guard have gone.
 
@@ -119,8 +123,22 @@ In a standalone app with a regular `pubspec.yaml` and no `package.json`, run `ha
 - Measured with Bun 1.4.5 and covered by the user settings test on the current pin, `bun test` reads no user-level `bunfig.toml` (not `$HOME/.bunfig.toml`, not `$XDG_CONFIG_HOME/.bunfig.toml`), so none is in the key, and a test proves it with a user-level file that would fail every run. It reads `.env` and `.env.test` of its working folder only, not those of a folder above.
 - When both reports pass validation on a hit, verify takes one snapshot. When a job runs, verify computes each available key before the run and again after it. If the two differ, a file that verify reads changed during the run, so the program stores nothing, writes no record and gives no pass, and prints `a file that verify reads changed during the run, so nothing was stored, no record was written and no pass is given`. This holds in CI too, so a test that writes a file inside its own package folder fails in both places.
 - A hit today needs the same working tree and base, with all other inputs unchanged. Running again without edits can hit, as can a second worktree with the same tree. Even an edit to a document at the project root changes Git's tree hash and forces a miss. The key keeps the whole tree until the file graph can name every file that a test reads.
-- Under the shared build lock, run `verify` twice with an empty store each time, then 20 times without edits or tracing, recording wall time, user plus system CPU time including children and starting load averages for each warm run. Report how often wall time exceeds 100 ms and compare the warm walk with the cheapest job on the same install. Separate untimed traces on the same binary and warm store must show identical tool starts (currently 14 Git and zero Bun).
+- The warm target is a median below 100 ms for the complete verification. Under the shared build lock, empty the store twice for the cold runs, then make 20 warm runs without edits or tracing. Record wall time, CPU time including children and starting load averages. Count warm runs above 100 ms. Trace three more hits separately to check which tools started. The program reports the disk walk in microseconds, including index lookup, validation, hashing and index updates.
 - The store is private to a trusted account. Its digests detect damage. They cannot authenticate a hand-made entry and manifest written together. A test or build macro that reads outside state, Git metadata, time, randomness or the network can still give a stale pass. Case-insensitive filesystems and changes to the host locale were not tested. See [Result store limits](limits.md).
+
+### Warm verification on Linux
+
+Each installation aged past the full clock grain before the two empty-store runs. The table shows 20 subsequent hits per size. The first sampled size above the 100 ms median target was 50,000 installed files. The crossover between samples is unknown. The disk walk alone exceeded 100 ms at 200,000 files. A first walk with empty filesystem caches was not measured.
+
+| Installed files | Median ms | Worst ms | Runs above 100 ms | Walk median ms | Worst walk ms | Walks above 100 ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5,000 | 18.281 | 19.660 | 0 | 9.028 | 9.585 | 0 |
+| 50,000 | 100.075 | 102.119 | 11 | 86.431 | 87.132 | 0 |
+| 200,000 | 380.655 | 471.544 | 20 | 360.390 | 452.019 | 20 |
+
+The single-file Bun build probe took median times of 1.423, 2.605 and 2.485 ms respectively. Three traces at each size showed 19 Git starts and no Bun starts on a hit.
+
+### Required jobs
 
 `hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow is the constant `.github/workflows/ci.yml`, the file path that the host gives for a run.
 
@@ -191,11 +209,12 @@ The decision runs from a workflow with the event `pull_request_target`. GitHub's
 | Space or non-ASCII character in a path | Exact path | Git supplies NUL-separated names. |
 | CRLF or missing final newline | Keep the bytes and count the last line once | Only LF ends a line. A final partial line counts once. A lone CR stays in the line. A line ending change counts unless Git cleans it away. |
 | Ignored untracked file | Omitted | The snapshot excludes it. A tracked file stays tracked. |
+| Git attributes | Compare `text`, `-text`, `text=auto`, `eol=lf` and `eol=crlf` with Git. Select every line for any other attribute, including `ident`, `crlf`, `working-tree-encoding` and external filters. | Git can rewrite bytes. The closed list has LF and CRLF comparisons against Git. Even unrelated attributes can cause an extra selection. |
 | Base moved | Resolve once per call | A saved commit stays fixed. A new call with a branch name uses its new tip. |
 
 Whole-file mode uses the current snapshot, including unchanged files, and selects every line of each text file. It needs no base. Both modes refuse a change in the snapshot during selection. Neither mode runs a rule or starts a stored job.
 
-The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot, so untracked files are included. The only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For example, swapping two adjacent two-line blocks can mark either block as inserted. For a modified file containing CRLF the selector reads the current blob from Git’s private snapshot. When it matches the working bytes with CRLF converted to LF, the selector compares those cleaned bytes and still returns the original source. This handles `text eol=crlf` without applying a conversion to paths where Git kept CRLF. The added-lines reader retains its existing CRLF normalization. Bun 1.5.0 can report more LCOV lines than LF-based source lines when a file contains a lone CR. For a changed file containing a lone CR, coverage checks every reported line, even beyond the LF line count. Ordinary CRLF retains the changed-line rule.
+The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot that includes untracked files. On supported conversions the only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For a modified file containing CRLF the selector compares the current blob in Git’s private snapshot with the working bytes converted to LF. If they match, it compares the cleaned bytes with the base. It always returns the original source. The added-lines reader retains its existing CRLF normalization. Coverage uses Bun's line numbers for the separators listed above.
 
 ## Limits
 

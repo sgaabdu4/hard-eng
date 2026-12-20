@@ -74,6 +74,16 @@ fn gone(error: &io::Error) -> bool {
 }
 
 fn stat(pid: u32) -> io::Result<Option<(Process, u32)>> {
+    read_stat(pid, false)
+}
+
+pub(super) fn leader_start(pid: u32) -> io::Result<u64> {
+    read_stat(pid, true)?
+        .map(|(process, _)| process.start)
+        .ok_or_else(invalid)
+}
+
+fn read_stat(pid: u32, zombies: bool) -> io::Result<Option<(Process, u32)>> {
     let data = match fs::read(format!("/proc/{pid}/stat")) {
         Ok(bytes) => bytes,
         Err(e) if gone(&e) => return Ok(None),
@@ -83,7 +93,7 @@ fn stat(pid: u32) -> io::Result<Option<(Process, u32)>> {
     let mut fields = std::str::from_utf8(fields)
         .map_err(|_| invalid())?
         .split_whitespace();
-    if matches!(fields.next(), Some("Z" | "X")) {
+    if matches!(fields.next(), Some("Z" | "X")) && !zombies {
         return Ok(None);
     }
     let group = fields
@@ -108,15 +118,38 @@ impl Process {
     }
 }
 
-pub(super) fn group_alive(groups: &[u32]) -> io::Result<bool> {
-    if groups.is_empty() {
+pub(super) fn group_alive(
+    groups: &[u32],
+    starts: &std::collections::BTreeMap<u32, u64>,
+) -> io::Result<bool> {
+    let mut orphaned = Vec::new();
+    for &group in groups {
+        let id = nix::unistd::Pid::from_raw(i32::try_from(group).map_err(|_| invalid())?);
+        if nix::sys::signal::killpg(id, None) == Err(nix::errno::Errno::ESRCH) {
+            continue;
+        }
+        if let Some((leader, pgid)) = read_stat(group, true)? {
+            if pgid != group
+                || starts
+                    .get(&group)
+                    .is_some_and(|start| *start != leader.start)
+            {
+                continue;
+            }
+            if leader.alive()? {
+                return Ok(true);
+            }
+        }
+        orphaned.push(group);
+    }
+    if orphaned.is_empty() {
         return Ok(false);
     }
     for entry in fs::read_dir("/proc")? {
         let name = entry?.file_name();
         if let Some(pid) = name.to_str().and_then(|s| s.parse().ok())
             && let Some((_, group)) = stat(pid)?
-            && groups.contains(&group)
+            && orphaned.contains(&group)
         {
             return Ok(true);
         }

@@ -451,6 +451,34 @@ fn the_spawning_thread_waits_while_other_workers_exit() -> Test {
 }
 
 #[test]
+fn a_different_group_with_the_same_id_cannot_keep_a_finished_lease() -> Test {
+    let s = schedule(temp());
+    let b = s.acquire("one", jobs::TEST)?;
+    let mut tool = Command::new("cat")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let group = tool.id();
+    let released = s.update(|table| {
+        let lease = table
+            .leases
+            .get_mut(&b.id)
+            .ok_or_else(|| sys::Error::other("lease"))?;
+        lease.groups.push(group);
+        lease.finished = true;
+        let mut row = serde_json::to_value(&*lease)?;
+        row["starts"] = serde_json::json!({(group.to_string()):1});
+        *lease = serde_json::from_value(row)?;
+        table.occupied(&s.dir)?;
+        Ok(table.leases.is_empty())
+    })?;
+    assert!(tool.wait()?.success());
+    fs::remove_dir_all(s.dir)?;
+    assert!(released);
+    Ok(())
+}
+
+#[test]
 fn a_nested_group_uses_the_lowest_parent_ceiling_or_system_ram() -> Test {
     let root = temp();
     fs::create_dir_all(root.join("outer/inner"))?;

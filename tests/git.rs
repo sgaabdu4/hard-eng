@@ -655,6 +655,70 @@ fn a_lone_cr_never_moves_an_inserted_line() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn conversion_attributes_are_compared_with_git_or_select_all() -> Result<(), Box<dyn Error>> {
+    let root = repo("select-conversions")?;
+    git(&root, &["config", "filter.pass.clean", "cat"])?;
+    let mut attrs = String::new();
+    let mut cases = Vec::new();
+    for (rule, exact) in [
+        ("text", true),
+        ("-text", true),
+        ("text=auto", true),
+        ("eol=lf", true),
+        ("eol=crlf", true),
+        ("text eol=crlf", true),
+        ("ident", false),
+        ("filter=pass", false),
+        ("working-tree-encoding=UTF-8", false),
+        ("crlf", false),
+        ("diff=custom", false),
+    ] {
+        for ending in ["\n", "\r\n"] {
+            let file = format!("case-{}.ts", cases.len());
+            write(&root, &file, &["$Id$", "middle", "last", ""].join(ending))?;
+            attrs.push_str(&format!("{file} {rule}\n"));
+            cases.push((file, rule, exact, ending));
+        }
+    }
+    write(&root, ".gitattributes", &attrs)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "attributes"])?;
+    for (file, rule, _, ending) in &cases {
+        if *rule == "ident" {
+            fs::remove_file(root.join(file))?;
+            git(&root, &["checkout-index", "--", file])?;
+            let expanded = fs::read_to_string(root.join(file))?;
+            assert!(expanded.starts_with("$Id: "));
+            write(&root, file, &expanded.replace("middle", "edit"))?;
+        } else {
+            write(&root, file, &["$Id$", "edit", "last", ""].join(ending))?;
+        }
+    }
+    let selection = select(&root, Mode::ChangedLines("HEAD"))?;
+    assert_eq!(selection.files.len(), cases.len());
+    git(&root, &["add", "-A"])?;
+    for (file, rule, exact, _) in cases {
+        let item = selection
+            .files
+            .iter()
+            .find(|item| item.path == file)
+            .ok_or("missing conversion case")?;
+        let diff = git(&root, &["diff", "--cached", "-U0", "HEAD", "--", &file])?;
+        assert_eq!(item.source, fs::read(root.join(&file))?);
+        let ranges = reference_ranges(&diff)?;
+        assert_eq!(ranges.len(), 1, "{rule}");
+        assert_eq!(ranges[0], 2..=2, "{rule}");
+        if exact {
+            assert_eq!(item.ranges, ranges, "{rule}");
+        } else {
+            assert_eq!(item.ranges.len(), 1, "{rule}");
+            assert_eq!(item.ranges[0], 1..=3, "{rule}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn clean_crlf_conversion_preserves_source_and_selects_only_the_edit() -> Result<(), Box<dyn Error>>
 {
     let root = repo("select-eol")?;

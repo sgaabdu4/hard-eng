@@ -86,6 +86,8 @@ struct Lease {
     workers: u64,
     booked: u64,
     groups: Vec<u32>,
+    #[serde(default)]
+    starts: BTreeMap<u32, u64>,
     finished: bool,
 }
 
@@ -102,7 +104,10 @@ impl Table {
         let mut stale = Vec::new();
         for (token, lease) in &self.leases {
             let owned = !lease.finished && lease.owner.alive()?;
-            if !owned && !linux::group_alive(&lease.groups)? && !inherited(dir, token)? {
+            if !owned
+                && !linux::group_alive(&lease.groups, &lease.starts)?
+                && !inherited(dir, token)?
+            {
                 stale.push(token.clone());
             } else {
                 let live = if owned {
@@ -230,6 +235,7 @@ impl Scheduler {
                             workers,
                             booked,
                             groups: Vec::new(),
+                            starts: BTreeMap::new(),
                             finished: false,
                         },
                     );
@@ -341,6 +347,9 @@ impl Booking<'_> {
                 .stderr(Stdio::piped());
             let child = signals::Tool::spawn(cmd)?;
             lease.groups.push(child.id());
+            lease
+                .starts
+                .insert(child.id(), linux::leader_start(child.id())?);
             Ok(child)
         })?;
         child.wait()
@@ -360,7 +369,9 @@ impl Booking<'_> {
                 }
             }
             if let Some(lease) = state.leases.get_mut(&self.id) {
-                if linux::group_alive(&lease.groups)? || inherited(&scheduler.dir, &self.id)? {
+                if linux::group_alive(&lease.groups, &lease.starts)?
+                    || inherited(&scheduler.dir, &self.id)?
+                {
                     lease.finished = true;
                 } else {
                     state.leases.remove(&self.id);

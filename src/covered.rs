@@ -186,9 +186,11 @@ fn has_no_code(
     }
     let mut cmd = work::tool_command(&bun.fresh_path()?, root);
     cmd.args(PROBE).args(work::path_args(&[file.to_owned()]));
-    Ok(lease
-        .output(cmd)
-        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
+    match lease.output(cmd) {
+        Ok(output) => Ok(output.status.success() && output.stdout.trim_ascii().is_empty()),
+        Err(error) if error.kind() == ErrorKind::Interrupted => Err(work::bun_error(error)),
+        Err(_) => Ok(false),
+    }
 }
 
 fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {

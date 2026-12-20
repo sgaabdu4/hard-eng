@@ -182,6 +182,7 @@ impl Disk {
         store: Option<&Store>,
         validate: impl Fn(&Path) -> Result<(), Unnamed>,
     ) -> Result<Self, Unnamed> {
+        let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
         let old = path.as_deref().and_then(Index::load);
         let written = SystemTime::now()
@@ -220,8 +221,10 @@ impl Disk {
                 entry.value
             ));
         }
+        let digest = sha256_hex(body.as_bytes());
+        eprintln!("disk walk: {} us", started.elapsed().as_micros());
         Ok(Self {
-            digest: sha256_hex(body.as_bytes()),
+            digest,
             files,
             changed,
         })

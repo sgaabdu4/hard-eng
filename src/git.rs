@@ -529,6 +529,25 @@ pub struct Selection {
     pub unknown: Vec<String>,
 }
 
+fn exact_conversion(root: &Path, path: &str) -> Result<bool, GitError> {
+    let data = git(root, &["check-attr", "-z", "--all", "--", path], None)?;
+    let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
+    for row in values.chunks(3) {
+        let [_, key, value] = row else {
+            return Err(GitError("git check-attr returned a partial record".into()));
+        };
+        let exact = match *key {
+            "text" => matches!(*value, "set" | "unset" | "auto"),
+            "eol" => matches!(*value, "lf" | "crlf"),
+            _ => false,
+        };
+        if !exact {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Selection {
     fn push(
         &mut self,
@@ -550,7 +569,7 @@ impl Selection {
             return Ok(());
         }
         let mut ranges: Vec<std::ops::RangeInclusive<u32>> = Vec::new();
-        if before.is_empty() {
+        if before.is_empty() || !exact_conversion(root, &path)? {
             let count = u32::try_from(current.lines().count()).unwrap_or(u32::MAX);
             if count > 0 {
                 ranges.push(1..=count);

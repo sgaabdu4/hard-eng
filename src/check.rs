@@ -466,11 +466,7 @@ fn exec(context: &Context<'_>, lease: &Booking<'_>, args: &[OsString]) -> Result
         .args(head)
         .arg(format!("--threads={}", lease.workers))
         .args(files);
-    let output = lease.output(command).map_err(|error| {
-        CheckError(format!(
-            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
-        ))
-    })?;
+    let output = lease.output(command).map_err(work::bun_error)?;
     if !output.stderr.is_empty() {
         let name = format!("bun-{}.stderr.txt", unique());
         fs::write(context.dir.join(name), &output.stderr).map_err(io)?;

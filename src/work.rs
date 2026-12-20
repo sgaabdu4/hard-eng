@@ -43,6 +43,15 @@ pub fn io(error: std::io::Error) -> CheckError {
     CheckError(format!("a file operation failed: {error}"))
 }
 
+pub(crate) fn bun_error(error: std::io::Error) -> CheckError {
+    if error.kind() == std::io::ErrorKind::Interrupted {
+        return CheckError("Bun was interrupted".into());
+    }
+    CheckError(format!(
+        "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
+    ))
+}
+
 pub fn absolute(path: &Path) -> Result<PathBuf, CheckError> {
     std::path::absolute(path).map_err(io)
 }

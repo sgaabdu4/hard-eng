@@ -637,11 +637,7 @@ fn start_bun(
         .arg(flag("--reporter-outfile=", &junit))
         .arg(flag("--coverage-dir=", &coverage))
         .args(work::path_args(&plan.paths));
-    let output = lease.output(command).map_err(|error| {
-        CheckError(format!(
-            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
-        ))
-    })?;
+    let output = lease.output(command).map_err(work::bun_error)?;
     let mut log = format!("start in {}\n", label(folder)).into_bytes();
     log.extend(output.stdout);
     log.extend_from_slice(&output.stderr);
