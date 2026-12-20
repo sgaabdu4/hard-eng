@@ -1,0 +1,83 @@
+"""A renamed picture gets the read that its kept name gets after a design change: the rename links decide which earlier read a picture has, then the design-delta read asks them."""
+
+from pathlib import Path
+
+import pytest
+from test_look import (
+    PNG,
+    good_answer,
+    install_agent,
+    look_project,
+    prompt_text,
+    run_look,
+)
+from test_look_design_delta import (
+    CENTRED,
+    DELTA_NOTE,
+    DESIGN,
+    FULL,
+    add_line,
+    delta_note_of,
+    recaptured,
+)
+
+project = pytest.fixture(look_project)
+
+
+def reworded_read(home: Path, project: Path, renamed: bool) -> str:
+    """One read, one reworded design line, then the same picture under its kept name or a new file name; the prompt of the second read."""
+    from test_look_rename import KEPT, NEW, capture, design, first_read, move
+
+    image = first_read(home, project)
+    design(project, KEPT, NEW)
+    if renamed:
+        image = move(image, project, "s-390.png")
+    else:
+        capture(image, project)
+    log = install_agent(home, "claude", 1, good_answer(1))
+    log.unlink(missing_ok=True)
+    run_look(project, "codex", [image])
+    return prompt_text(log).replace(str(home), "HOME")
+
+
+def test_a_renamed_picture_gets_the_design_delta_read_of_its_kept_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts = []
+    for renamed in (False, True):
+        home = tmp_path / ("renamed" if renamed else "kept")
+        home.mkdir()
+        prompts.append(reworded_read(home, look_project(home, monkeypatch), renamed))
+    kept, renamed = prompts
+    assert DELTA_NOTE in kept
+    assert renamed == kept
+
+
+def test_a_renamed_an_untouched_and_a_new_picture_each_get_their_read(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_old_measured import LEFT, pictures
+    from test_look_rename import capture, move
+
+    (project / "DESIGN.md").write_text(DESIGN)
+    untouched = pictures(project, LEFT, LEFT)[0]
+    linked = untouched.with_name("r-390.png")
+    linked.write_bytes(PNG + b"linked")
+    capture(linked, project)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    assert run_look(project, "claude", [untouched, linked])["outcome"] == "clean"
+    add_line(project, line=CENTRED)
+    recaptured(project, untouched)
+    linked = move(linked, project, "s-390.png")
+    fresh = untouched.with_name("n-390.png")
+    fresh.write_bytes(PNG + b"fresh")
+    capture(fresh, project, "/new")
+    log = install_agent(tmp_path, "claude", 3, good_answer(3))
+    log.unlink(missing_ok=True)
+    assert run_look(project, "claude", [untouched, linked, fresh])["outcome"] == "clean"
+    prompt = prompt_text(log)
+    assert FULL in prompt
+    for frame in ("image-1.png", "image-2.png"):
+        assert f"DESIGN.md: {CENTRED}" in delta_note_of(prompt, frame)
+    assert delta_note_of(prompt, "image-3.png") == ""
+    assert "image-3.png" not in prompt.partition("already had their open read")[2][:80]
