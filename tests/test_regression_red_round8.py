@@ -277,11 +277,12 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
 
 
 def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import regression_commands
     import regression_red
 
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
     root, work = tmp_path / "r8p", tmp_path / "w8p"
     for d in (root, work):
         (d / "config").mkdir(parents=True)
