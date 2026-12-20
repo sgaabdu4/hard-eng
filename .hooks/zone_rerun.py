@@ -426,6 +426,13 @@ def rerun_behind_utc(
         )
         return
     sys.stdout.write(f"OUTPUT {name} at TZ={ZONE}\n{text}\n")
+    if result.returncode < 0:
+        from process_group import TRACKING, stopped_note
+
+        note = stopped_note(result.returncode, vars(TRACKING).pop("cap", None))
+        raise ValueError(
+            f"the rerun of {name} at TZ={ZONE} (UTC-12) did not finish. {note.strip()}"
+        )
     raise ValueError(
         f"changed tests passed at UTC+14 and fail at TZ={ZONE} (UTC-12), so they read the local date or time: "
         f"{', '.join(files)}. Pin the clock and the zone in the test, or use UTC "
