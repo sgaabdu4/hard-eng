@@ -3,7 +3,11 @@
 Both scan methods return findings and a `partial_files` list. A path on
 that list has a syntax error or missing node. Inspect the list even when
 there are no findings. Unrelated prose can yield only a partial parse.
-Matches inside an error node or containing broken syntax are discarded.
+Matches inside an error node or containing an error in the selected
+syntax view are discarded. A rule that ignores type arguments can still
+match a call with an error confined to those arguments. For example,
+`new Array<boolean,,string>(n).fill(false)` keeps its finding, as in
+Semgrep 1.187.0.
 Other matches in the file and later files are retained. Rule examples
 must parse completely.
 

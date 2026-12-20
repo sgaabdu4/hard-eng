@@ -5,6 +5,10 @@ rule:
   any:
     - all:
         - kind: variable_declarator
+        - not:
+            inside:
+              kind: lexical_declaration
+              inside: {kind: for_statement}
         - has: {field: name, kind: identifier, pattern: $FIRST}
         - has: {field: value, kind: await_expression}
         - precedes:
@@ -109,6 +113,7 @@ bad:
 good:
   - 'const [a, b] = await Promise.all([one(), two()])'
 near:
+  - 'for (let a = await f(), b = await g(); a < b; a++) {}'
   - 'const a = await load(); const b = await next(a);'
   - 'const a = await load(); const b = await next(() => a);'
   - 'const a = await load(); const b = await next(() => { return a });'

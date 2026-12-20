@@ -27,6 +27,8 @@ rule:
           has:
             kind: jsx_opening_element
             has: *key
+    - inside:
+        any: [{kind: jsx_element}, {kind: array}]
     - follows:
         stopBy: end
         all: [*element]
@@ -51,6 +53,7 @@ bad:
 good:
   - 'const a=<><X key="a"/><X key="b"/></>'
 near:
+  - 'const item = flag ? (<X key={n}/>) : (<Y key={n}/>);'
   - "const el = [<X key={`${next()}`}/>, <X key={`${next()}`}/>]"
   - 'const a=<><X key={n}/><X key={m}/></>'
   - 'const a=<><X key={next()}/><X key={next()}/></>'

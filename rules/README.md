@@ -44,6 +44,37 @@ and optional-call punctuation. `operands` looks through groups, `as`
 and `satisfies` while retaining the call syntax. A match reports the
 location of the inner expression. Scope checks use the original tree.
 
+## Syntax variants
+
+`cargo test --test rule_variants` generates single-site edits of the
+bad and good examples. It checks the originating rule's line numbers,
+including repeated findings, against the reviewed reference results.
+A path selects the grammar. The generator discards edits that the
+grammar rejects. It does not run a type checker or resolve names.
+Import statements with no applicable edit, empty
+modules and comments can contribute no variants.
+
+To repeat the comparison, use Semgrep 1.187.0, Python with PyYAML and
+a clone containing the pinned commit `17f491410`. The script extracts
+its rules and hooks in a temporary directory. The external tools only
+run during regeneration.
+
+```sh
+out=$(mktemp -d)
+RULE_VARIANTS="$out/engine" cargo test --test rule_variants
+python3 -B tests/rule_reference.py "$out/engine" "$out/reference" "$out/differences" \
+  --snapshot "$out/expected.json"
+```
+
+The reference and differences are JSON lines. Each record identifies
+the rule, path, edit, source and reported lines. A difference also
+includes the reference lines and the proposed exception, if any.
+The comparison fails for unclassified differences. Check every proposed
+exception against `CANDIDATES.md` before accepting the snapshot.
+The snapshot groups consecutive equal line lists with a repeat count,
+in reverse order so the test can pop them. Refresh
+`tests/data/rule_variants.json` only after checking the comparison.
+
 ## File scope
 
 Omit `scope` for the default production filter. For UI rules, the caller
