@@ -8,6 +8,7 @@ rule:
         - kind: variable_declaration
     - has:
         kind: variable_declarator
+        not: {follows: {kind: variable_declarator, stopBy: end}}
         all:
           - has:
               field: name
@@ -136,12 +137,14 @@ rule:
                               pattern: $RETRY
             - any:
                 - kind: for_statement
+                  regex: '^for\s*\([^;()]*;[^;()]*;[^()]*\)\s*\{'
                 - kind: while_statement
+                  regex: '^while\s*\([^)]*\)\s*\{'
               has:
                 kind: statement_block
                 has:
                   kind: try_statement
-                  stopBy: {any: [{kind: arrow_function}, {kind: function_expression}, {kind: function_declaration}]}
+                  stopBy: {kind: try_statement}
                   all:
                     - has:
                         field: body

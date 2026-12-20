@@ -176,6 +176,13 @@ impl<'a> Facts<'a> {
                 let Some(decl) = n.field("declaration") else {
                     return false;
                 };
+                if !matches!(
+                    decl.kind().as_ref(),
+                    "function_declaration" | "class_declaration"
+                ) && !decl.child(0).is_some_and(|n| n.kind() == "const")
+                {
+                    return false;
+                }
                 let name = decl
                     .field("name")
                     .or_else(|| decl.children().find_map(|c| c.field("name")));
