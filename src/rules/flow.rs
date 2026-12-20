@@ -27,6 +27,23 @@ fn enclosing(n: &Node) -> Option<usize> {
     n.ancestors().find(function).map(|a| a.node_id())
 }
 
+fn dart_signature_scope<'a>(signature: &Node<'a>) -> Option<Node<'a>> {
+    signature.ancestors().find_map(|n| match n.kind().as_ref() {
+        "local_function_declaration" => Some(
+            n.parent()
+                .filter(|p| {
+                    matches!(
+                        p.kind().as_ref(),
+                        "block" | "switch_statement_case" | "switch_statement_default"
+                    )
+                })
+                .unwrap_or(n),
+        ),
+        "class_body" | "enum_body" | "extension_body" => Some(n),
+        _ => None,
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scope {
     Assign,
@@ -243,17 +260,13 @@ impl<'a> Bindings<'a> {
                     if python { Scope::Python } else { Scope::Block },
                     None,
                 ),
-                "function_signature" => {
+                "function_signature" | "getter_signature" => {
                     bind("parameters", Scope::Parameter, None);
                     if n.lang() == &Language::Dart
-                        && let Some(owner) = n.ancestors().find(function)
-                        && matches!(
-                            owner.kind().as_ref(),
-                            "local_function_declaration" | "method_declaration"
-                        )
                         && let Some(name) = n.field("name")
+                        && let Some(region) = dart_signature_scope(&n)
                     {
-                        map.add(&owner, name, Scope::Block, None);
+                        map.add(&region, name, Scope::Region, None);
                     }
                 }
                 _ if function(&n) => {
