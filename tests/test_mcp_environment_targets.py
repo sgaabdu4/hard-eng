@@ -38,19 +38,22 @@ def _project(
         (root / f"environments/{name}.json").write_text(json.dumps(data))
 
 
-def _targets(installer: ModuleType, root: Path, service: str) -> list[object]:
+def _agent_servers(
+    installer: ModuleType, root: Path, name: str
+) -> tuple[dict[str, str], list[dict[str, object]]]:
     changes: dict[str, str] = {}
     installer.configure_mcp(root, changes)
     claude = json.loads(changes.get(".mcp.json", "{}")).get("mcpServers", {})
     codex = tomllib.loads(changes.get(".codex/config.toml", "")).get("mcp_servers", {})
     agy = json.loads(changes.get(".agents/mcp_config.json", "{}")).get("mcpServers", {})
+    return changes, [claude.get(name, {}), codex.get(name, {}), agy.get(name, {})]
+
+
+def _targets(installer: ModuleType, root: Path, service: str) -> list[object]:
+    _, servers = _agent_servers(installer, root, service)
     return [
         server.get("url") or server.get("serverUrl") or server.get("command")
-        for server in (
-            claude.get(service, {}),
-            codex.get(service, {}),
-            agy.get(service, {}),
-        )
+        for server in servers
     ]
 
 
@@ -241,18 +244,10 @@ def test_a_local_appwrite_stack_gets_an_entry_that_starts_its_mcp_mode(
     if script is not None:
         (tmp_path / "scripts").mkdir()
         (tmp_path / "scripts/local-stack.sh").write_text(script)
-    changes: dict[str, str] = {}
-    installer.configure_mcp(tmp_path, changes)
-    claude = json.loads(changes.get(".mcp.json", "{}")).get("mcpServers", {})
-    codex = tomllib.loads(changes.get(".codex/config.toml", "")).get("mcp_servers", {})
-    agy = json.loads(changes.get(".agents/mcp_config.json", "{}")).get("mcpServers", {})
+    changes, servers = _agent_servers(installer, tmp_path, "appwrite-local")
     found = [
         {key: server[key] for key in ("command", "args")} if server else None
-        for server in (
-            claude.get("appwrite-local"),
-            codex.get("appwrite-local"),
-            agy.get("appwrite-local"),
-        )
+        for server in servers
     ]
     assert found == [entry] * 3
     assert "APPWRITE_API_KEY" not in "".join(changes.values())
