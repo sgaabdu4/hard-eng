@@ -237,7 +237,7 @@ impl Scheduler {
                 .map_err(io)?;
             if let Some((workers, booked)) = grant {
                 return Ok(Booking {
-                    scheduler: self,
+                    scheduler: Some(self),
                     id,
                     key,
                     workers,
@@ -252,7 +252,7 @@ impl Scheduler {
 }
 
 pub struct Booking<'a> {
-    scheduler: &'a Scheduler,
+    scheduler: Option<&'a Scheduler>,
     id: String,
     key: String,
     pub workers: u64,
@@ -278,6 +278,21 @@ fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
 }
 
 impl Booking<'_> {
+    fn unbooked(job: &str) -> Self {
+        Self {
+            scheduler: None,
+            id: String::new(),
+            key: String::new(),
+            workers: if cfg!(target_os = "linux") && job == jobs::TEST {
+                1
+            } else {
+                std::thread::available_parallelism().map_or(1, |n| n.get() as u64)
+            },
+            booked: 0,
+            whole: false,
+        }
+    }
+
     pub fn partial(&mut self) {
         self.whole = false;
     }
@@ -303,12 +318,15 @@ impl Booking<'_> {
     }
 
     pub fn output(&self, cmd: &mut Command) -> sys::Result<Output> {
-        let child = self.scheduler.update(|table| {
+        let Some(scheduler) = self.scheduler else {
+            return cmd.output();
+        };
+        let child = scheduler.update(|table| {
             let lease = table
                 .leases
                 .get_mut(&self.id)
                 .ok_or_else(|| sys::Error::other("lost memory booking"))?;
-            let path = store::child_guard(&self.scheduler.dir, &self.id);
+            let path = store::child_guard(&scheduler.dir, &self.id);
             let guard = File::options()
                 .read(true)
                 .write(true)
@@ -329,7 +347,10 @@ impl Booking<'_> {
     }
 
     fn finish(&self, peak: Cost) -> sys::Result<()> {
-        self.scheduler.update(|state| {
+        let Some(scheduler) = self.scheduler else {
+            return Ok(());
+        };
+        scheduler.update(|state| {
             if self.whole || state.costs.contains_key(&self.key) {
                 let history = state.costs.entry(self.key.clone()).or_default();
                 history.cost.shared = history.cost.shared.max(peak.shared);
@@ -339,7 +360,7 @@ impl Booking<'_> {
                 }
             }
             if let Some(lease) = state.leases.get_mut(&self.id) {
-                if linux::group_alive(&lease.groups)? || inherited(&self.scheduler.dir, &self.id)? {
+                if linux::group_alive(&lease.groups)? || inherited(&scheduler.dir, &self.id)? {
                     lease.finished = true;
                 } else {
                     state.leases.remove(&self.id);
@@ -355,7 +376,9 @@ impl Booking<'_> {
     ) -> Result<T, CheckError> {
         let (done, stop) = std::sync::mpsc::channel::<()>();
         let workers = self.workers;
-        let scheduler = self.scheduler;
+        let Some(scheduler) = self.scheduler else {
+            return run(&mut self);
+        };
         let id = self.id.clone();
         let booked = self.booked;
         let (result, measurement) = std::thread::scope(|scope| {
@@ -396,6 +419,11 @@ pub fn run<T>(
     units: impl IntoIterator<Item = impl AsRef<str>>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
+    if !linux::available() {
+        static MESSAGE: std::sync::Once = std::sync::Once::new();
+        MESSAGE.call_once(|| eprintln!("memory booking is off on this platform"));
+        return Booking::unbooked(job).measure(start);
+    }
     let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     let scheduler = Scheduler {
         dir,

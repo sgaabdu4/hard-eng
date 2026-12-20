@@ -15,6 +15,12 @@ fn kib(text: &str, field: &str) -> io::Result<u64> {
         .ok_or_else(invalid)
 }
 
+pub(super) fn available() -> bool {
+    cfg!(target_os = "linux")
+        && Path::new("/proc/self/stat").exists()
+        && Path::new("/proc/meminfo").exists()
+}
+
 pub(super) fn machine() -> io::Result<Facts> {
     let total = kib(&fs::read_to_string("/proc/meminfo")?, "MemTotal:")?;
     let membership = fs::read_to_string("/proc/self/cgroup")?;

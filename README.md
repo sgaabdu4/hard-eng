@@ -44,6 +44,10 @@ The same run gives a second record, for the job `changed-lines-covered`.
 
 ## Memory booking
 
+Without a Linux process and memory reader, jobs start directly. The program says once that memory booking is off on this platform. Jobs share no booking lock or queue.
+
+On Linux without `/proc`, Bun 1.5.0 cannot locate its executable to launch parallel test workers. Each test job uses one worker there. Separate jobs can still run at the same time.
+
 Linux measurements with Bun 1.5.0, in KiB. Each peak is the largest of three runs with that worker count. Test uses `--parallel=N --parallel-delay=0`. Lint, format and types use `--threads=N`. The coverage build probe has no worker argument and books one unit.
 
 | Sample | Job | 1 peak | 2 peak | Shared | Per worker |
