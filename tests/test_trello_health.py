@@ -616,3 +616,114 @@ def test_board_writes_require_a_live_run_id_in_the_main_checkout(
     before_remote = remote_calls[0]
     assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
     assert remote_calls[0] == before_remote
+
+
+def test_schedule_config_defaults_accepts_manual_and_refuses_invalid(
+    project: Project,
+) -> None:
+    default_cfg = project.mods.config.load_config(project.main)
+    assert default_cfg.schedule == "timer"
+    assert default_cfg.schedule_configured is False
+
+    for valid in ("manual", "timer"):
+        project.configure(schedule=valid)
+        loaded = project.mods.config.load_config(project.main)
+        assert loaded.schedule == valid
+        assert loaded.schedule_configured is True
+
+    for invalid in ("daily", "", True, 42):
+        project.configure(schedule=invalid)
+        with pytest.raises(
+            project.mods.api.TrelloError, match="schedule must be 'timer' or 'manual'"
+        ):
+            project.mods.config.load_config(project.main)
+
+
+def test_probe_reports_schedule_and_trigger_registration(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    absent = project.run("probe")
+    assert absent.code == 0, absent.text
+    assert absent.payload["schedule"] == "timer"
+    assert absent.payload["scheduleConfigured"] is False
+    assert absent.payload["trigger"] == {"installed": False}
+
+    descriptor = fake_home / ".config" / "trello-coordinator" / "trigger.json"
+    descriptor.parent.mkdir(parents=True)
+    descriptor.write_text("{broken json")
+    assert project.run("probe").payload["trigger"] == {"installed": False}
+    descriptor.write_text("[]")
+    assert project.run("probe").payload["trigger"] == {"installed": False}
+
+    app_dir = tmp_path / "trello-trigger"
+    app_dir.mkdir()
+    descriptor.write_text(
+        json.dumps(
+            {
+                "name": "trello-trigger",
+                "appDir": str(app_dir),
+                "register": f"node {app_dir}/scripts/register-target.mjs",
+                "appUrl": "https://trigger.example.test",
+            }
+        )
+    )
+    (app_dir / "targets.json").write_text("{bad")
+    unregistered = project.run("probe")
+    assert unregistered.payload["trigger"] == {
+        "installed": True,
+        "registered": False,
+        "register": f"node {app_dir}/scripts/register-target.mjs",
+        "appUrl": "https://trigger.example.test",
+    }
+
+    (app_dir / "targets.json").write_text(json.dumps({"not": "a list"}))
+    assert project.run("probe").payload["trigger"] == {
+        "installed": True,
+        "registered": False,
+        "register": f"node {app_dir}/scripts/register-target.mjs",
+        "appUrl": "https://trigger.example.test",
+    }
+
+    descriptor.write_text(json.dumps({"appDir": str(app_dir)}))
+    assert project.run("probe").payload["trigger"] == {
+        "installed": True,
+        "registered": False,
+    }
+
+    descriptor.write_text(
+        json.dumps(
+            {
+                "name": "trello-trigger",
+                "appDir": str(app_dir),
+                "register": f"node {app_dir}/scripts/register-target.mjs",
+                "appUrl": "https://trigger.example.test",
+            }
+        )
+    )
+    (app_dir / "targets.json").write_text(
+        json.dumps(
+            [
+                {"id": "skip", "projectPath": "   "},
+                {"id": "other", "projectPath": str(tmp_path / "other-repo")},
+                {"id": "this", "projectPath": str(project.main)},
+            ]
+        )
+    )
+    project.configure(schedule="manual")
+    commit(project.main, "manual schedule")
+    worktree = linked_worktree(project, tmp_path)
+    monkeypatch.chdir(worktree)
+    registered = project.run("probe")
+    assert registered.code == 0, registered.text
+    assert registered.payload["schedule"] == "manual"
+    assert registered.payload["scheduleConfigured"] is True
+    assert registered.payload["trigger"] == {
+        "installed": True,
+        "registered": True,
+        "register": f"node {app_dir}/scripts/register-target.mjs",
+        "appUrl": "https://trigger.example.test",
+    }

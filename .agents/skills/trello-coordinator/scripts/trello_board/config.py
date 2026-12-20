@@ -13,6 +13,7 @@ FIELDS = (
     "allowed",
     "lists",
     "needsLabels",
+    "schedule",
     "timing",
     "roles",
     "privacy",
@@ -21,6 +22,8 @@ FIELDS = (
     "errorTracker",
     "keyFiles",
 )
+SCHEDULES = ("timer", "manual")
+TRIGGER_DESCRIPTOR = Path(".config") / "trello-coordinator" / "trigger.json"
 TRACKER_FIELDS = ("url", "organization", "project")
 REQUIRED_LISTS = ("todo", "doing", "testing", "done")
 OPTIONAL_LISTS = ("urgent", "discuss")
@@ -74,6 +77,8 @@ class Config:
     checked_label: str = ""
     error_tracker: dict[str, str] = field(default_factory=dict[str, str])
     key_files: tuple[str, ...] = ()
+    schedule: str = "timer"
+    schedule_configured: bool = False
 
     def refuse_private(self, body: str) -> None:
         if EMAIL.search(body):
@@ -286,6 +291,57 @@ def compile_client(value: Json) -> re.Pattern[str] | None:
     return pattern
 
 
+def check_schedule(value: Json) -> tuple[str, bool]:
+    if value is None:
+        return "timer", False
+    if isinstance(value, str) and value in SCHEDULES:
+        return value, True
+    raise TrelloError("trello.json: schedule must be 'timer' or 'manual'")
+
+
+def _matches_target_project(targets_file: Path, target_main: Path) -> bool:
+    try:
+        entries = json.loads(targets_file.read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(entries, list):
+        return False
+    for item in entries:
+        raw_path = obj(item).get("projectPath")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        if Path(raw_path).expanduser().resolve() == target_main:
+            return True
+    return False
+
+
+def inspect_trigger(main: Path) -> Obj:
+    descriptor = Path.home() / TRIGGER_DESCRIPTOR
+    try:
+        raw = json.loads(descriptor.read_text())
+    except (OSError, ValueError):
+        return {"installed": False}
+    if not isinstance(raw, dict):
+        return {"installed": False}
+    app_dir = raw.get("appDir")
+    register_cmd = raw.get("register")
+    app_url = raw.get("appUrl")
+    target_main = main.resolve()
+    registered = (
+        isinstance(app_dir, str)
+        and bool(app_dir.strip())
+        and _matches_target_project(
+            Path(app_dir).expanduser() / "targets.json", target_main
+        )
+    )
+    result: Obj = {"installed": True, "registered": registered}
+    if isinstance(register_cmd, str) and register_cmd.strip():
+        result["register"] = register_cmd.strip()
+    if isinstance(app_url, str) and app_url.strip():
+        result["appUrl"] = app_url.strip()
+    return result
+
+
 def read_json(path: Path) -> Obj:
     if not path.is_file():
         raise TrelloError("trello.json is missing at the repository root")
@@ -310,6 +366,7 @@ def load_config(root: Path) -> Config:
         lists = string_map(data["lists"], "lists", (*REQUIRED_LISTS, *OPTIONAL_LISTS))
         check_lists(lists)
     check_roles(data.get("roles"))
+    schedule, schedule_configured = check_schedule(data.get("schedule"))
     hours = check_timing(data.get("timing"))
     allowed = data.get("allowed")
     if allowed is not None and (
@@ -335,4 +392,6 @@ def load_config(root: Path) -> Config:
         else "",
         error_tracker=check_tracker(data.get("errorTracker")),
         key_files=check_key_files(data["keyFiles"]) if "keyFiles" in data else (),
+        schedule=schedule,
+        schedule_configured=schedule_configured,
     )
