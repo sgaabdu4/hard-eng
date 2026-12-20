@@ -467,7 +467,7 @@ fn a_different_tool_binary_is_a_miss() -> Fine {
 
 #[test]
 fn each_named_value_changes_the_key() -> Fine {
-    use hard_eng::key::{Inputs, Start, named};
+    use hard_eng::key::{Inputs, Start, snapshot};
     let repo = ready("store-named-values")?;
     let loaded = hard_eng::work::load(&repo.root, &repo.base)?;
     let packages = std::collections::BTreeSet::from(["packages/shared".to_owned()]);
@@ -478,7 +478,6 @@ fn each_named_value_changes_the_key() -> Fine {
         |flags: &[&str], bun: &str, base: &str, tree: &str, folder: &str, paths: &[String]| {
             let inputs = Inputs {
                 root: &loaded.root,
-                tree,
                 base,
                 bun,
                 flags,
@@ -490,7 +489,7 @@ fn each_named_value_changes_the_key() -> Fine {
                 }],
                 left_out: &[],
             };
-            named(&inputs).map(|found| found.key)
+            snapshot(&inputs).map(|found| found.finish(tree).key)
         };
     let base_key = key(&["test"], "a", "b", "t", "", &paths).map_err(|why| why.0)?;
     let others = [

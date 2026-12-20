@@ -142,9 +142,8 @@ pub fn run_as(
         )));
     }
     let hasher = TreeHasher::new(&loaded.root);
-    let tree = hasher.hash()?;
-    let dir = work::absolute(&options.records)?.join(&tree);
-    fs::create_dir_all(&dir).map_err(io)?;
+    let records = work::absolute(&options.records)?;
+    fs::create_dir_all(&records).map_err(io)?;
 
     let scope = scope(&loaded)?;
     let tests = scope.tests.clone();
@@ -152,13 +151,14 @@ pub fn run_as(
     let naming = Naming {
         options,
         loaded: &loaded,
-        tree: &tree,
         plans: &plans,
         owners: &owners,
-        left_out: left_out(options, &dir),
+        left_out: left_out(options, &records),
     };
     let in_ci = origin::in_ci(&writer, ci);
-    let mut reuse = Reuse::open(options, in_ci, &naming)?;
+    let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
+    let dir = records.join(&tree);
+    fs::create_dir_all(&dir).map_err(io)?;
     let ran = if plans.is_empty() {
         None
     } else {
@@ -199,7 +199,9 @@ pub fn run_as(
             ],
         });
     }
-    if !coverage_hit && (reuse.moved(&naming) || (before.is_some() && coverage_key() != before)) {
+    if !coverage_hit
+        && (reuse.moved(&naming, &tree) || (before.is_some() && coverage_key() != before))
+    {
         return Ok(Summary {
             passed: false,
             lines: vec![
@@ -266,8 +268,7 @@ pub fn run_as(
     })
 }
 
-fn left_out(options: &Options, dir: &Path) -> Vec<PathBuf> {
-    let records = dir.parent().unwrap_or(dir);
+fn left_out(options: &Options, records: &Path) -> Vec<PathBuf> {
     let stored = options
         .tools
         .store
@@ -282,23 +283,21 @@ fn left_out(options: &Options, dir: &Path) -> Vec<PathBuf> {
 struct Naming<'a> {
     options: &'a Options,
     loaded: &'a work::Loaded,
-    tree: &'a str,
     plans: &'a [Plan],
     owners: &'a BTreeSet<String>,
     left_out: Vec<PathBuf>,
 }
 
 impl Naming<'_> {
-    fn name(&self) -> Result<Named, Unnamed> {
+    fn snapshot(&self) -> Result<key::Snapshot, Unnamed> {
         let bun = self
             .options
             .tools
             .bun
             .content_hash()
             .map_err(|error| Unnamed(error.0))?;
-        key::named(&key::Inputs {
+        key::snapshot(&key::Inputs {
             root: &self.loaded.root,
-            tree: self.tree,
             base: &self.loaded.base,
             bun: &bun,
             flags: &BUN_FLAGS,
@@ -331,18 +330,35 @@ enum Saved {
 }
 
 impl Reuse {
-    fn open(options: &Options, ci: bool, naming: &Naming<'_>) -> Result<Reuse, CheckError> {
+    fn open(
+        options: &Options,
+        ci: bool,
+        naming: &Naming<'_>,
+        hasher: &TreeHasher,
+    ) -> Result<(String, Reuse), CheckError> {
         let store = match &options.tools.store {
             Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
             _ => None,
         };
-        Ok(Reuse {
-            store,
-            ci,
-            named: (!naming.plans.is_empty()).then(|| naming.name()),
-            hit: false,
-            damaged: None,
-        })
+        let (tree, named) = std::thread::scope(|scope| {
+            let git = scope.spawn(|| hasher.hash());
+            let disk = (!naming.plans.is_empty()).then(|| naming.snapshot());
+            let tree = git
+                .join()
+                .map_err(|_| CheckError("Git snapshot failed".into()))??;
+            let named = disk.map(|result| result.map(|snapshot| snapshot.finish(&tree)));
+            Ok::<_, CheckError>((tree, named))
+        })?;
+        Ok((
+            tree,
+            Reuse {
+                store,
+                ci,
+                named,
+                hit: false,
+                damaged: None,
+            },
+        ))
     }
 
     fn key(&self) -> Option<&str> {
@@ -407,9 +423,12 @@ impl Reuse {
         run_tests(options, loaded, dir, plans)
     }
 
-    fn moved(&self, naming: &Naming<'_>) -> bool {
-        self.key()
-            .is_some_and(|before| !naming.name().is_ok_and(|after| after.key == before))
+    fn moved(&self, naming: &Naming<'_>, tree: &str) -> bool {
+        self.key().is_some_and(|before| {
+            !naming
+                .snapshot()
+                .is_ok_and(|after| after.finish(tree).key == before)
+        })
     }
 
     fn finish(

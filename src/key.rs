@@ -42,7 +42,6 @@ pub struct Start<'a> {
 
 pub struct Inputs<'a> {
     pub root: &'a Path,
-    pub tree: &'a str,
     pub base: &'a str,
     pub bun: &'a str,
     pub flags: &'a [&'a str],
@@ -81,7 +80,23 @@ fn text_of(path: &Path) -> Result<&str, Unnamed> {
     git::path_text(path).map_err(|error| unnamed(error.0))
 }
 
-pub fn named(inputs: &Inputs<'_>) -> Result<Named, Unnamed> {
+pub struct Snapshot {
+    text: Text,
+    packages: BTreeSet<String>,
+}
+
+impl Snapshot {
+    pub fn finish(mut self, tree: &str) -> Named {
+        self.text.line(&["tree", tree]);
+        Named {
+            key: sha256_hex(self.text.body.as_bytes()),
+            files: self.text.files,
+            packages: self.packages,
+        }
+    }
+}
+
+pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
     let mut text = Text {
         body: String::new(),
         files: 0,
@@ -95,9 +110,8 @@ pub fn named(inputs: &Inputs<'_>) -> Result<Named, Unnamed> {
     folders(inputs, &packages, &mut text)?;
     settings(inputs, &closure, &mut text)?;
     installed(inputs.root, &packages, &mut text)?;
-    Ok(Named {
-        key: sha256_hex(text.body.as_bytes()),
-        files: text.files,
+    Ok(Snapshot {
+        text,
         packages: closure,
     })
 }
@@ -217,7 +231,6 @@ fn tool_header(text: &mut Text, bun: &str, flags: &[&str], extra: &[(&str, &str)
 fn header(inputs: &Inputs<'_>, text: &mut Text) {
     text.line(&[FORMAT, "job", jobs::TEST]);
     tool_header(text, inputs.bun, inputs.flags, &TEST_ENV);
-    text.line(&["tree", inputs.tree]);
     text.line(&["base", inputs.base]);
     for (number, start) in inputs.starts.iter().enumerate() {
         text.line(&["start", &number.to_string(), start.folder]);
