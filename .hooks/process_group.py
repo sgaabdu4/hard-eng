@@ -675,7 +675,7 @@ def parallel_hint(
 
 def process_table() -> list[Process]:
     output = subprocess.run(
-        ["ps", "-Ao", "pid=,ppid=,command="],
+        ["ps", "-Awwo", "pid=,ppid=,command="],
         check=True,
         capture_output=True,
         text=True,
