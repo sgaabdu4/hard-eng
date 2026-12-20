@@ -16,6 +16,7 @@ rule:
               field: body
               kind: statement_block
           - pattern: for (let $IDX = $START; $TEST; $NEXT) { $$$ }
+          - pattern: "for (let $IDX: $TYPE = $START; $TEST; $NEXT) { $$$ }"
           - all:
               - any:
                   - kind: arrow_function
@@ -64,6 +65,7 @@ rule:
                                       pattern: $INPUT
                                       stopBy: end
                             - pattern: for (let $INPUT = $S; $T; $U) { $$$ }
+                            - pattern: "for (let $INPUT: $TYPE = $S; $T; $U) { $$$ }"
                             - all:
                                 - any:
                                     - kind: arrow_function

@@ -37,7 +37,9 @@ rule:
         - inside:
             field: body
             stopBy: end
-            pattern: for (let $I = $START; $TEST; $NEXT) { $$$ }
+            any:
+              - pattern: for (let $I = $START; $TEST; $NEXT) { $$$ }
+              - pattern: "for (let $I: $TYPE = $START; $TEST; $NEXT) { $$$ }"
     - not:
         has:
           kind: arguments
