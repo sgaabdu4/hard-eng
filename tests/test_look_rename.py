@@ -80,13 +80,14 @@ def first_read(
     *,
     recorded: bool = True,
     history: list[Read] | None = None,
+    name: str = "r-390.png",
 ) -> Path:
-    """An open read of one picture under the name r-390.png, on one known route."""
+    """An open read of one picture under the name `name`, on one known route."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
     image = make_images(project, 1)[0]
     if recorded:
-        image = move(image, project, "r-390.png")
+        image = move(image, project, name)
     log = install_agent(tmp_path, "claude", 1, reply or good_answer(1))
     record = run_look(project, "codex", [image])
     if history is not None:
