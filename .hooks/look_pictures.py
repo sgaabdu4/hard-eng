@@ -1,6 +1,6 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -127,12 +127,13 @@ class Pictures:
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
         return self.aliases.get(file, file), self.route(file, digest, stored)
 
-    def entry(self, item: dict[str, object]) -> Picture:
-        """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback. A carried entry under a new file name is the read that it carries: its stored picture starts with the earlier name that a rename link of the run names."""
+    def entry(self, item: dict[str, object], names: Iterable[str] = ()) -> Picture:
+        """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback. A carried entry under a new file name is the read that it carries: its stored picture starts with the earlier name, one of `names` or of the rename links of the run; with none of them, the whole stored picture is its name, never the new file name."""
         file, stored = _stored_picture(item)
         shown = str(item.get("picture") or "")
         if carried(item) and shown != file and not shown.startswith(f"{file} "):
-            for name in sorted(set(self.aliases.values()), key=len, reverse=True):
+            file, stored = shown, ""
+            for name in sorted({*names, *self.aliases.values()}, key=len, reverse=True):
                 if shown == name or shown.startswith(f"{name} "):
                     file, stored = name, shown[len(name) + 1 :]
                     break
@@ -190,10 +191,16 @@ class Pictures:
         return links
 
     def held(self, records: list[dict[str, object]]) -> list[Held]:
-        """The entries that each record judged, with their pictures; a skipped entry was not judged."""
+        """The entries that each record judged, with their pictures; a skipped entry was not judged. A carried entry takes its read name from the file names of the entries that these records read."""
+        names = {
+            str(item.get("file"))
+            for record in records
+            for item in cast(list[dict[str, object]], record.get("images", []))
+            if not carried(item)
+        }
         return [
             [
-                (item, self.entry(item))
+                (item, self.entry(item, names))
                 for item in cast(list[dict[str, object]], record.get("images", []))
                 if "skipped" not in item
             ]
