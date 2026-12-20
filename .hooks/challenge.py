@@ -128,6 +128,7 @@ DELAY_SECONDS = {
     "quota": 600,
     "auth": 600,
     "connection": 120,
+    "failed": 120,
     "timeout": 300,
     "no pictures": 600,
 }

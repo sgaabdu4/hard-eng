@@ -25,7 +25,7 @@ QUOTA_WORDS = FAILURE_WORDS[0][1]
 
 
 def failure_kind(outcome: str, reviewer: str) -> str | None:
-    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
+    """The kind of a failure that gave no review: a timeout, no opened picture, or an exited run, whose words choose a longer window and which is `failed` when no word matches; any other outcome delays nothing."""
     text = outcome.lower()
     if text.startswith(f"not done: {reviewer} timed out"):
         return "timeout"
@@ -35,7 +35,7 @@ def failure_kind(outcome: str, reviewer: str) -> str | None:
         return None
     return next(
         (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
-        None,
+        "failed",
     )
 
 
