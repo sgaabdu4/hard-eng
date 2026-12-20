@@ -644,7 +644,7 @@ def test_a_kept_name_has_no_alias() -> None:
         {"file": "r-390.png", "sha256": "digest", "picture": f"r-390.png {ROUTE}"},
     ]
     known = Pictures(captures)
-    known.set_renames([("s-390.png", "digest")], [read], set())
+    assert known.renames([("s-390.png", "digest")], [read], set()) == {}
     assert known.aliases == {}
 
 
