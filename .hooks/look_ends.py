@@ -541,9 +541,12 @@ def drop_parts(
 
 
 def without_uncounted(
-    outcome: str, rule_lines: list[str], ends: Ends
+    outcome: str,
+    rule_lines: list[str],
+    ends: Ends,
+    says: Mapping[tuple[str, str], str] | None = None,
 ) -> tuple[str, list[str], list[dict[str, str]]]:
-    """The outcome and rule lines once each judgement item that does not count has left its Fail line, and the entries of those items. With no Fail line left the outcome is clean. Each part is read with the opening words of its own line, which may hold the quote of all its items."""
+    """The outcome and rule lines once each judgement item that does not count has left its Fail line, and the entries of those items. With no Fail line left the outcome is clean. Each part is read with the opening words of its own line, which may hold the quote of all its items; an item of a joined line is read with its own line from `says` (see `look_answer.part_says`)."""
     said: dict[tuple[str, str], str] = {}
     for line in rule_lines:
         label, verdict = split_rule_line(line)[:2]
@@ -554,7 +557,10 @@ def without_uncounted(
 
     def reason_of(label: str, part: str) -> str | None:
         item = part_item(part)[1]
-        return None if item is None else ends.reason(label, item, said[(label, part)])
+        if item is None:
+            return None
+        own = (says or {}).get((label, item.text)) or said[(label, part)]
+        return ends.reason(label, item, own)
 
     lines, moved = drop_parts(rule_lines, reason_of)
     if not moved:
