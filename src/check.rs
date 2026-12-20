@@ -153,13 +153,8 @@ pub fn run_as(
     let mut ran = 0;
     let mut format_findings = false;
     let mut finished = Vec::new();
-    type Run = fn(&Context<'_>) -> Result<Job, CheckError>;
-    for (name, run_job) in [
-        (jobs::FORMAT, format_job as Run),
-        (jobs::LINT, lint_job),
-        (jobs::SWITCH_OFFS, switch_off_job),
-        (jobs::TYPES, types_job),
-    ] {
+    let mut compiled = BTreeSet::new();
+    for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = context.reusable(name);
         let restored = match (&store, &saved) {
             (Some(store), Some(entry)) => entry.restore(store, name)?,
@@ -168,7 +163,12 @@ pub fn run_as(
         let hit = restored.is_some();
         let mut job = match restored {
             Some(job) => job,
-            None => run_job(&context)?,
+            None => match name {
+                jobs::FORMAT => format_job(&context)?,
+                jobs::LINT => lint_job(&context)?,
+                jobs::TYPES => types_job(&context, &mut compiled)?,
+                _ => switch_off_job(&context)?,
+            },
         };
         if hasher.hash()? != context.tree {
             lines.push(format!(
@@ -222,7 +222,7 @@ pub fn run_as(
             if let (Some(store), Some(_)) = (&store, entry)
                 && !job.skipped
                 && job.outcome == Outcome::Pass
-                && let Ok(bytes) = fs::read(&job.evidence)
+                && let Some(bytes) = context.saved_report(&job, &compiled)
                 && !bytes
                     .windows(context.root.as_os_str().len())
                     .any(|part| part == context.root.as_os_str().as_encoded_bytes())
@@ -261,6 +261,13 @@ pub fn run_as(
     Ok(Summary { passed, lines })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypeReport {
+    files: BTreeSet<String>,
+    report: String,
+}
+
 struct Reusable {
     key: String,
     evidence: PathBuf,
@@ -271,6 +278,17 @@ impl Reusable {
     fn restore(&self, store: &Store, name: &'static str) -> Result<Option<Job>, CheckError> {
         let Lookup::Report(bytes) = store.lookup(&self.key) else {
             return Ok(None);
+        };
+        let bytes = if name == jobs::TYPES {
+            let Ok(report) = serde_json::from_slice::<TypeReport>(&bytes) else {
+                return Ok(None);
+            };
+            if report.files.is_empty() {
+                return Ok(None);
+            }
+            report.report.into_bytes()
+        } else {
+            bytes
         };
         if name == jobs::LINT {
             fs::write(self.evidence.with_file_name(LINT_FILE), LINT_SETTINGS).map_err(io)?;
@@ -288,9 +306,53 @@ impl Reusable {
 }
 
 impl Context<'_> {
+    fn saved_report(&self, job: &Job, compiled: &BTreeSet<String>) -> Option<Vec<u8>> {
+        if job.name != jobs::TYPES {
+            return fs::read(&job.evidence).ok();
+        }
+        let mut files = BTreeSet::new();
+        for file in compiled {
+            if file.starts_with("bundled:///libs/") {
+                files.insert(file.clone());
+                continue;
+            }
+            let target = fs::canonicalize(file).ok()?;
+            let relative = target.strip_prefix(&self.root).ok()?;
+            if relative.starts_with(".git") || !target.is_file() {
+                return None;
+            }
+            files.insert(relative.to_str()?.to_owned());
+        }
+        if files.is_empty() {
+            return None;
+        }
+        serde_json::to_vec(&TypeReport {
+            files,
+            report: fs::read_to_string(&job.evidence).ok()?,
+        })
+        .ok()
+    }
+
     fn reusable(&self, name: &str) -> Option<Reusable> {
         let count = self.lintable.len();
+        let type_rules;
         let (file, format, flags, rules) = match name {
+            jobs::TYPES
+                if !self.pick.packages().is_empty() && !self.dir.starts_with(&self.root) =>
+            {
+                type_rules = serde_json::to_string(&(
+                    self.pick.packages(),
+                    tsc::JOB_FLAGS,
+                    tsc::DECLARATION,
+                ))
+                .ok()?;
+                (
+                    TYPE_REPORT,
+                    Format::BunCheck,
+                    [TYPE_ARGS, &[LIST, LIST_ONLY]].concat(),
+                    type_rules.as_str(),
+                )
+            }
             jobs::FORMAT if count > 0 => (
                 FORMAT_REPORT,
                 Format::BunFmt(count),
@@ -577,16 +639,14 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
+const TYPE_REPORT: &str = "js-types.txt";
+const TYPE_ARGS: &[&str] = &[CONFIG, "check", "--no-script", "--no-pretty", "--all", "-p"];
+const LIST: &str = "--listFiles";
+const LIST_ONLY: &str = "--listFilesOnly";
+
 fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
-    let mut args = vec![
-        OsString::from(CONFIG),
-        OsString::from("check"),
-        OsString::from("--no-script"),
-        OsString::from("--no-pretty"),
-        OsString::from("--all"),
-        OsString::from("-p"),
-        context.root.join(file).into_os_string(),
-    ];
+    let mut args = os(TYPE_ARGS);
+    args.push(context.root.join(file).into_os_string());
     args.extend(tsc::job_flags(own_report).into_iter().map(OsString::from));
     args
 }
@@ -723,7 +783,7 @@ fn refusal(file: String, why: String) -> Location {
     }
 }
 
-fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn types_job(context: &Context<'_>, inputs: &mut BTreeSet<String>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::TYPES;
     let packages: Vec<String> = context
         .pick
@@ -731,7 +791,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let evidence = context.dir.join("js-types.txt");
+    let evidence = context.dir.join(TYPE_REPORT);
     if packages.is_empty() && !context.pick.removed().is_empty() {
         let gone: Vec<&str> = context.pick.removed().iter().map(String::as_str).collect();
         fs::write(
@@ -792,7 +852,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         let mut cannot_list = false;
         for (file, shown) in &projects.found {
             let mut args = project_args(context, file, shown);
-            args.push("--listFiles".into());
+            args.push(LIST.into());
             let run = exec(context, &args)?;
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
             let (files, mut rest) = tsc::split_listing(&output);
@@ -803,7 +863,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
                 let mut args = project_args(context, file, shown);
-                args.push(OsString::from("--listFilesOnly"));
+                args.push(OsString::from(LIST_ONLY));
                 let listing = exec(context, &args)?;
                 if listing.code != Some(0) {
                     let heard = said(&listing);
@@ -816,6 +876,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 }
                 files = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
             }
+            inputs.extend(files.lines().map(str::to_owned));
             listed.push_str(&files);
             listed.push('\n');
             compiled.push(Compiled {

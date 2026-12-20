@@ -1062,6 +1062,7 @@ fn pin_misses(
     ) -> Result<hard_eng::work::Summary, hard_eng::work::CheckError>,
 ) -> Fine {
     let repo = ready(name)?;
+    own_install(&repo)?;
     change(&repo)?;
     let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
     let old = "d61e75fbbac28d556deaa6fe7c7cbc23c18b873a6e957ec85376a49b1c709f8c";
@@ -1117,7 +1118,7 @@ fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
     )
 }
 
-const CHECKED: &[&str] = &["js-lint", "js-format"];
+const CHECKED: &[&str] = &["js-lint", "js-format", "js-types"];
 
 fn check_store(repo: &Repo, hit: bool) -> Fine {
     if repo.records.exists() {
@@ -1147,6 +1148,7 @@ fn check_store(repo: &Repo, hit: bool) -> Fine {
 #[test]
 fn passing_check_jobs_restore_the_report_in_a_second_worktree() -> Fine {
     let first = ready("store-check-copy")?;
+    own_install(&first)?;
     change(&first)?;
     check_store(&first, false)?;
     let second = second_worktree(&first, "store-check-copy-two")?;
@@ -1167,6 +1169,7 @@ fn passing_check_jobs_restore_the_report_in_a_second_worktree() -> Fine {
 #[test]
 fn check_jobs_miss_after_a_change_to_the_base_settings_or_files() -> Fine {
     let repo = ready("store-check-inputs")?;
+    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -1196,6 +1199,7 @@ fn check_jobs_miss_after_a_change_to_the_base_settings_or_files() -> Fine {
 #[test]
 fn damaged_or_lost_check_reports_force_a_fresh_run() -> Fine {
     let repo = ready("store-check-damage")?;
+    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     for lost in [false, true] {
@@ -1217,6 +1221,7 @@ fn damaged_or_lost_check_reports_force_a_fresh_run() -> Fine {
 #[test]
 fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
     let repo = ready("store-check-ci")?;
+    own_install(&repo)?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -1266,6 +1271,7 @@ fn a_failing_lint_job_always_runs_again() -> Fine {
 #[test]
 fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
     let repo = ready("store-check-ignored")?;
+    own_install(&repo)?;
     repo.append(".gitignore", "\nlocal.json\n")?;
     let path = "packages/shared/src/jsconfig.json";
     write(&repo.root, path, r#"{"extends":"../../../local.json"}"#)?;
@@ -1290,6 +1296,7 @@ fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
 #[test]
 fn a_check_input_edited_during_the_run_voids_the_snapshot() -> Fine {
     let repo = ready("store-check-moved")?;
+    own_install(&repo)?;
     repo.append(".gitignore", "\nlocal.json\n")?;
     write(
         &repo.root,
@@ -1337,6 +1344,7 @@ fn a_new_bun_pin_misses_stored_checks() -> Fine {
 #[test]
 fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fine {
     let repo = ready("store-format-failure")?;
+    own_install(&repo)?;
     repo.append(LIST, "\nexport const  counter=1\n")?;
     for _ in 0..2 {
         let out = repo.run("check")?;
@@ -1350,6 +1358,159 @@ fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fin
     assert!(out.status.success(), "{}", say(&out));
     check_store(&repo, false)?;
     check_store(&repo, true)?;
+    Ok(())
+}
+
+fn own_install(repo: &Repo) -> Fine {
+    let dir = repo.root.join("node_modules/.bun");
+    let source = fs::read_link(&dir)?;
+    fs::remove_file(&dir)?;
+    assert!(
+        Command::new("cp")
+            .arg("-a")
+            .arg(source)
+            .arg(&dir)
+            .status()?
+            .success()
+    );
+    Ok(())
+}
+
+#[test]
+fn an_installed_file_in_the_compiler_list_is_a_check_input() -> Fine {
+    let repo = ready("store-types-installed")?;
+    own_install(&repo)?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    repo.append("node_modules/@types/bun/index.d.ts", "\n")?;
+    let out = repo.run("check")?;
+    assert!(out.status.success(), "{}", say(&out));
+    assert!(matches!(
+        record_of(&repo, "js-types")?.evidence,
+        Evidence::ToolReport { .. }
+    ));
+    check_store(&repo, true)?;
+    Ok(())
+}
+
+#[test]
+fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fine {
+    let repo = ready("store-types-mapping")?;
+    own_install(&repo)?;
+    repo.append(".gitignore", "\nsettings/\n")?;
+    let config = "packages/shared/tsconfig.json";
+    repo.edit(config, |s| {
+        s.replace("../../tsconfig.base.json", "../../settings/base.json")
+    })?;
+    let mapping = r#"{"extends":"../../tsconfig.base.json","compilerOptions":{"paths":{"value":["./value.ts"]}}}"#;
+    for (dir, value) in [("one", "1"), ("two", "'bad'")] {
+        write(&repo.root, &format!("settings/{dir}/config.json"), mapping)?;
+        write(
+            &repo.root,
+            &format!("settings/{dir}/value.ts"),
+            &format!("export const value = {value};\n"),
+        )?;
+    }
+    write(
+        &repo.root,
+        "settings/base.json",
+        r#"{"extends":"./one/config.json"}"#,
+    )?;
+    write(
+        &repo.root,
+        "packages/shared/src/mapped.ts",
+        "import { value } from \"value\";\nexport const checked: number = value;\n",
+    )?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    let prior = record_of(&repo, "js-types")?.inputs;
+    write(
+        &repo.root,
+        "settings/base.json",
+        r#"{"extends":"./two/config.json"}"#,
+    )?;
+    for _ in 0..2 {
+        let out = repo.run("check")?;
+        assert!(
+            !out.status.success() && say(&out).contains("TS2322"),
+            "{}",
+            say(&out)
+        );
+        let record = record_of(&repo, "js-types")?;
+        assert_eq!(record.result, Outcome::Failure);
+        assert_ne!(record.inputs, prior);
+        assert!(!repo.store().join(record.inputs).exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_ignored_file_can_change_import_resolution() -> Fine {
+    let repo = ready("store-types-resolve")?;
+    own_install(&repo)?;
+    repo.append(".gitignore", "\nresolver/\n")?;
+    write(
+        &repo.root,
+        "packages/shared/src/resolver/value/index.ts",
+        "export const n = 1;\n",
+    )?;
+    repo.append(
+        MONEY,
+        "\nimport { n } from \"./resolver/value\";\nexport const checked: number = n;\n",
+    )?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    write(
+        &repo.root,
+        "packages/shared/src/resolver/value.ts",
+        "export const n = 'bad';\n",
+    )?;
+    let out = repo.run("check")?;
+    assert!(
+        !out.status.success() && say(&out).contains("TS2322"),
+        "{}",
+        say(&out)
+    );
+    assert_eq!(record_of(&repo, "js-types")?.result, Outcome::Failure);
+    Ok(())
+}
+
+#[test]
+fn a_compiled_file_outside_the_project_keeps_types_unstored() -> Fine {
+    let repo = ready("store-types-outside")?;
+    own_install(&repo)?;
+    let outside = repo.root.parent().ok_or("no parent")?.join("outside.ts");
+    fs::write(&outside, "export const outside = 1;\n")?;
+    repo.append(MONEY,"\nimport { outside } from \"../../../../outside\";\nexport const checked: number = outside;\n")?;
+    for _ in 0..2 {
+        let out = repo.run("check")?;
+        assert!(out.status.success(), "{}", say(&out));
+        let record = record_of(&repo, "js-types")?;
+        assert!(!repo.store().join(record.inputs).exists());
+    }
+    fs::write(outside, "export const outside = 'bad';\n")?;
+    let out = repo.run("check")?;
+    assert!(
+        !out.status.success() && say(&out).contains("TS2322"),
+        "{}",
+        say(&out)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_warm_check_starts_no_bun_process_and_preserves_the_switch_off_scan() -> Fine {
+    let repo = ready("store-check-warm")?;
+    own_install(&repo)?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    fs::remove_dir_all(repo.xdg.join("hard-eng/tools"))?;
+    check_store(&repo, true)?;
+    assert!(matches!(
+        record_of(&repo, "switch-offs-added")?.evidence,
+        Evidence::ToolReport { .. }
+    ));
     Ok(())
 }
 

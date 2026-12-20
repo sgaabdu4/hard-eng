@@ -196,26 +196,26 @@ pub fn lists_files(show_config: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub const JOB_FLAGS: [&str; 7] = [
+    "--noEmit",
+    "--incremental",
+    "false",
+    "--composite",
+    "false",
+    "--noUnusedLocals",
+    "--noUnusedParameters",
+];
+pub const DECLARATION: [&str; 2] = ["--declaration", "true"];
+
 pub fn job_flags(own_report: &str) -> Vec<String> {
-    let mut flags: Vec<String> = [
-        "--noEmit",
-        "--incremental",
-        "false",
-        "--composite",
-        "false",
-        "--noUnusedLocals",
-        "--noUnusedParameters",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let mut flags: Vec<String> = JOB_FLAGS.into_iter().map(str::to_owned).collect();
     let options = serde_json::from_str::<Value>(own_report).unwrap_or_default();
     let flags_in_file = &options["compilerOptions"];
     if flags_in_file["declaration"]
         .as_bool()
         .unwrap_or(flags_in_file["composite"] == true)
     {
-        flags.extend(["--declaration", "true"].map(str::to_owned));
+        flags.extend(DECLARATION.map(str::to_owned));
     }
     flags
 }

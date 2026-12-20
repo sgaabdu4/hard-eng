@@ -107,7 +107,14 @@ pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
         unnamed("the package graph cannot name the packages that the tests depend on")
     })?;
     let packages = graph::packages(inputs.root);
-    folders(inputs, &packages, &mut text)?;
+    if inputs
+        .left_out
+        .iter()
+        .any(|path| path.starts_with(inputs.root))
+    {
+        return Err(unnamed("the store or records folder is inside the project"));
+    }
+    folders(inputs.root, Some(&packages), &mut text)?;
     settings(inputs, &closure, &mut text)?;
     installed(inputs.root, &packages, &mut text)?;
     Ok(Snapshot {
@@ -202,6 +209,9 @@ pub fn check(
     wanted.extend(lockfiles(root)?);
     write_settings(root, &wanted, &mut text)?;
     installed(root, inputs.packages, &mut text)?;
+    if job == jobs::TYPES {
+        folders(root, None, &mut text)?;
+    }
     Ok(sha256_hex(text.body.as_bytes()))
 }
 
@@ -270,19 +280,12 @@ fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
 }
 
 fn folders(
-    inputs: &Inputs<'_>,
-    packages: &BTreeSet<String>,
+    root: &Path,
+    separate_installs: Option<&BTreeSet<String>>,
     text: &mut Text,
 ) -> Result<(), Unnamed> {
-    if inputs
-        .left_out
-        .iter()
-        .any(|path| path.starts_with(inputs.root))
-    {
-        return Err(unnamed("the store or records folder is inside the project"));
-    }
     let mut files = Vec::new();
-    walk(inputs.root, "", packages, &mut files, text)?;
+    walk(root, "", separate_installs, &mut files, text)?;
     text.files += files.len();
     let workers = files.len().div_ceil(256).clamp(1, 4);
     std::thread::scope(|scope| {
@@ -292,7 +295,7 @@ fn folders(
             tasks.push(scope.spawn(move || {
                 let mut part = String::new();
                 for path in paths {
-                    let (digest, mode) = digest_of(&inputs.root.join(path))?;
+                    let (digest, mode) = digest_of(&root.join(path))?;
                     part.push_str(&format!("file {path:?} {mode:o} {digest}\n"));
                 }
                 Ok::<_, Unnamed>(part)
@@ -311,7 +314,7 @@ fn folders(
 fn walk(
     root: &Path,
     dir: &str,
-    packages: &BTreeSet<String>,
+    separate_installs: Option<&BTreeSet<String>>,
     files: &mut Vec<String>,
     text: &mut Text,
 ) -> Result<(), Unnamed> {
@@ -324,15 +327,20 @@ fn walk(
                 "{dir} is a submodule or nested repository"
             )));
         }
-        if name == "node_modules" && (dir.is_empty() || packages.contains(dir)) {
+        if name == "node_modules"
+            && separate_installs.is_some_and(|packages| dir.is_empty() || packages.contains(dir))
+        {
             continue;
         }
         let relative = join(dir, &name);
         match kind {
-            Kind::Link => text.body.push_str(&link_line(root, &relative)?),
+            Kind::Link => {
+                text.body
+                    .push_str(&link_line(root, &relative, separate_installs.is_none())?)
+            }
             Kind::Folder => {
                 text.line(&["folder", &relative]);
-                walk(root, &relative, packages, files, text)?;
+                walk(root, &relative, separate_installs, files, text)?;
             }
             Kind::Other => files.push(relative),
         }
@@ -340,7 +348,7 @@ fn walk(
     Ok(())
 }
 
-fn link_line(root: &Path, relative: &str) -> Result<String, Unnamed> {
+fn link_line(root: &Path, relative: &str, includes_installs: bool) -> Result<String, Unnamed> {
     let full = root.join(relative);
     let link = fs::read_link(&full)
         .map_err(|error| unnamed(format!("{relative} cannot be read: {error}")))?;
@@ -354,7 +362,9 @@ fn link_line(root: &Path, relative: &str) -> Result<String, Unnamed> {
     let resolved = target
         .strip_prefix(root)
         .map_err(|_| unnamed("link leaves the project"))?;
-    if resolved.starts_with(".git") || work::has_modules_folder(text_of(resolved)?) {
+    if resolved.starts_with(".git")
+        || (!includes_installs && work::has_modules_folder(text_of(resolved)?))
+    {
         return Err(unnamed(format!(
             "the link {relative} points outside the named files"
         )));
