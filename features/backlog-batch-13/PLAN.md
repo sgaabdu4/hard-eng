@@ -118,7 +118,7 @@ Evidence: Pending
 E2E: N/A — no user journey; the fix is proved by its unit tests and one real run.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending
+Retro: An escaped fault from develop, now caught by a test that failed there, at the tests gate that should have caught it: a tests gate that starts Bun ran the Bun first on PATH (`tests/test_bootstrap_bun.py::test_a_bun_tests_gate_starts_the_pinned_bun_from_the_store`). The escaped-bug step asks for a case at that gate before the fix, and nothing more here; no new rule text and no new check.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
