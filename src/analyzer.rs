@@ -5,7 +5,7 @@ use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, Stamp, Summary, io};
-use crate::{booking, jobs};
+use crate::{booking, jobs, tools};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,66 @@ const FLAGS: [&str; 3] = ["analyze", "--format=json", "--fatal-infos"];
 
 pub(crate) fn app(root: &Path) -> bool {
     git::is_project_file(root, "pubspec.yaml") && !root.join("package.json").exists()
+}
+
+fn sdk_root(binary: &Path, flutter: bool) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if !executable(binary) {
+        return None;
+    }
+    let binary = binary.canonicalize().ok()?;
+    let bin = binary.parent()?;
+    let root = if flutter {
+        bin.join("cache/dart-sdk").canonicalize().ok()?
+    } else {
+        bin.parent()?.to_owned()
+    };
+    (root.join("version").is_file()
+        && executable(&root.join("bin/dart"))
+        && (flutter || binary == root.join("bin/dart")))
+    .then_some(root)
+}
+
+fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<PathBuf, CheckError> {
+    let bad = |error: tools::ToolsError| CheckError(error.to_string());
+    let lock = match fs::read_to_string(root.join("tools.lock.json")) {
+        Ok(text) => tools::parse_lock(&text).map_err(bad)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tools::embedded_lock().map_err(bad)?
+        }
+        Err(e) => return Err(io(e)),
+    };
+    for tool in ["dart", "flutter"] {
+        if lock.tools.contains_key(tool) {
+            let platform =
+                tools::platform().ok_or_else(|| CheckError("unsupported SDK platform".into()))?;
+            let binary = tools::verified(
+                &lock,
+                tool,
+                platform,
+                &tools::data_dir_from_env().map_err(bad)?,
+                store,
+            )
+            .map_err(bad)?;
+            return sdk_root(&binary, tool == "flutter")
+                .ok_or_else(|| CheckError(format!("no Dart SDK in the {tool} pin")));
+        }
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for tool in ["flutter", "dart"] {
+        if let Some(sdk) = std::env::split_paths(&path)
+            .find_map(|dir| sdk_root(&dir.join(tool), tool == "flutter"))
+        {
+            return Ok(sdk);
+        }
+    }
+    Err(CheckError(
+        "Dart SDK unavailable. Put flutter or dart on PATH.".into(),
+    ))
 }
 
 struct Packages {
@@ -89,23 +149,40 @@ impl Packages {
                 .any(|root| path.starts_with(root) && !path.starts_with(root.join(".git"))))
         .then_some(path)
     }
-}
 
-fn options(root: &Path, path: &Path) -> Result<(), Unnamed> {
-    if !path.ends_with("analysis_options.yaml") {
-        return Ok(());
+    fn options(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<(), Unnamed> {
+        let error = || Unnamed(format!("unsupported settings in {}", git::shown(path)));
+        if !chain.insert(path.to_owned()) {
+            return Err(error());
+        }
+        let bytes = fs::read(path).map_err(|_| error())?;
+        let settings: serde_json::Value = yaml_serde::from_slice(&bytes).map_err(|_| error())?;
+        if settings.get("plugins").is_some()
+            || settings["analyzer"].get("plugins").is_some()
+            || settings["analyzer"].get("<<").is_some()
+            || settings.get("<<").is_some()
+        {
+            return Err(error());
+        }
+        if let Some(include) = settings.get("include") {
+            for value in include
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(include))
+            {
+                let uri = value.as_str().ok_or_else(error)?;
+                let target = self
+                    .resolve(path, uri)
+                    .filter(|p| p.is_file() && p.canonicalize().as_ref().ok() == Some(p))
+                    .ok_or_else(|| {
+                        Unnamed(format!("unresolved include {uri} in {}", git::shown(path)))
+                    })?;
+                self.options(&target, chain)?;
+            }
+        }
+        chain.remove(path);
+        Ok(())
     }
-    let error = || Unnamed(format!("unsupported settings in {}", git::shown(path)));
-    let bytes = fs::read(root.join(path)).map_err(|_| error())?;
-    let settings: serde_json::Value = yaml_serde::from_slice(&bytes).map_err(|_| error())?;
-    if settings.get("include").is_some()
-        || settings.get("plugins").is_some()
-        || settings["analyzer"].get("plugins").is_some()
-        || settings.get("<<").is_some()
-    {
-        return Err(error());
-    }
-    Ok(())
 }
 
 fn directives(
@@ -188,6 +265,7 @@ impl Inputs<'_> {
             self.base.into(),
             self.tree.into(),
             git::shown(prefix),
+            sha256_hex(&fs::read(self.sdk.join("version")).map_err(|e| e.to_string())?),
             format!("{FLAGS:?}"),
         ];
         for name in work::KEPT_ENV {
@@ -206,7 +284,15 @@ impl Inputs<'_> {
             }
             inputs.push(
                 Disk::directory(dir, self.store, |path| {
-                    options(dir, path)?;
+                    if dir == &top
+                        && path.ends_with("analysis_options.yaml")
+                        && (path.starts_with(prefix)
+                            || path
+                                .parent()
+                                .is_some_and(|parent| prefix.starts_with(parent)))
+                    {
+                        packages.options(&dir.join(path), &mut BTreeSet::new())?;
+                    }
                     if dir == &top
                         && path.starts_with(prefix)
                         && path.extension().is_some_and(|ext| ext == "dart")
@@ -237,11 +323,7 @@ pub(crate) fn run(
             lines: vec!["hard-eng check: pass, no file changed".into()],
         });
     }
-    let sdk = std::env::home_dir()
-        .ok_or_else(|| CheckError("no home directory".into()))?
-        .join("flutter/bin/cache/dart-sdk")
-        .canonicalize()
-        .map_err(|e| CheckError(format!("Dart SDK unavailable: {e}")))?;
+    let sdk = dart_sdk(&root, store)?;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);

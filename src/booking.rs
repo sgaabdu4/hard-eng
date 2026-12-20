@@ -1,5 +1,6 @@
 mod linux;
 mod signals;
+pub(crate) use signals::Hashing;
 #[cfg(test)]
 mod tests;
 

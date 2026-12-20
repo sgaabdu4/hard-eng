@@ -435,13 +435,15 @@ fn workspace_patterns(manifest: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+const DEPENDENCY_SECTIONS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+];
+
 fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
-    for section in [
-        "dependencies",
-        "devDependencies",
-        "optionalDependencies",
-        "peerDependencies",
-    ] {
+    for section in DEPENDENCY_SECTIONS {
         match manifest.get(section) {
             None => {}
             Some(Value::Object(object)) => {

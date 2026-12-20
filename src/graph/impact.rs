@@ -306,10 +306,17 @@ impl Edges {
     }
 }
 
-fn affected(before: &Edges, after: &Edges, mut changed: Paths) -> Paths {
+fn affected(before: &Edges, after: &Edges, mut changed: Paths, unknown: &mut Paths) -> Paths {
     let mut consumers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (from, to) in before.imports.union(&after.imports) {
-        consumers.entry(to).or_default().push(from);
+        if from != to {
+            consumers.entry(to).or_default().push(from);
+        }
+    }
+    for file in &changed {
+        if language(file).is_some() && !test(file) && !consumers.contains_key(file.as_str()) {
+            unknown.insert(file.clone());
+        }
     }
     for (_, target) in before.imports.difference(&after.imports) {
         changed.insert(target.clone());
@@ -323,6 +330,20 @@ fn affected(before: &Edges, after: &Edges, mut changed: Paths) -> Paths {
         }
     }
     changed
+}
+
+fn undeclared(root: &Path) -> Paths {
+    packages(root)
+        .into_iter()
+        .map(|dir| format!("{dir}/package.json"))
+        .filter(|path| {
+            !super::read_json(root, path).is_some_and(|manifest| {
+                super::DEPENDENCY_SECTIONS
+                    .iter()
+                    .any(|section| manifest.get(section).is_some())
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
@@ -346,29 +367,49 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
     let languages = changed.iter().filter_map(|path| language(path)).collect();
     let before = Edges::read(&old, &base_files, &languages);
     let after = Edges::read(&root, &head_files, &languages);
-    let unknown: Paths = before
+    let mut unknown: Paths = before
         .unknown
         .union(&after.unknown)
         .cloned()
         .chain(changed.iter().filter(|p| language(p).is_none()).cloned())
         .collect();
-    let mut files = affected(&before, &after, changed);
-    let causes = unknown
-        .iter()
-        .map(|path| Cause::UnknownInput { path: path.clone() })
+    let missing: Paths = undeclared(&old)
+        .into_iter()
+        .chain(undeclared(&root))
         .collect();
-    let pick = pick_with(
-        &old,
-        &root,
-        &[],
-        &files.iter().cloned().collect::<Vec<_>>(),
-        causes,
-    );
+    let select = |paths: &Paths, problems: &Paths| {
+        let causes = problems
+            .iter()
+            .map(|path| Cause::UnknownInput { path: path.clone() })
+            .collect();
+        pick_with(
+            &old,
+            &root,
+            &[],
+            &paths.iter().cloned().collect::<Vec<_>>(),
+            causes,
+        )
+    };
+    let floor = select(&changed, &missing);
+    let mut files = affected(&before, &after, changed, &mut unknown);
+    let reached: Paths = files.iter().filter(|p| test(p)).cloned().collect();
+    let pick = select(&files, &missing.union(&unknown).cloned().collect());
     work::refuse_unsure(&pick)?;
     if pick.is_all() {
         files.extend(base_files.union(&head_files).cloned());
     }
-    let tests: Vec<_> = files.iter().filter(|p| test(p)).collect();
+    let selected = pick.packages();
+    let tests: Vec<_> = base_files
+        .union(&head_files)
+        .filter(|p| {
+            test(p)
+                && (pick.is_all()
+                    || Path::new(p)
+                        .ancestors()
+                        .filter_map(Path::to_str)
+                        .any(|dir| selected.contains(dir) || pick.removed().contains(dir)))
+        })
+        .collect();
     let project = Project::read(&root).map_err(|error| CheckError(error.to_string()))?;
     let units: Paths = project
         .units_for(&pick)
@@ -380,7 +421,10 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
             "the project changed while reading imports".into(),
         ));
     }
-    Ok(
-        json!({"files":files,"tests":tests,"packages":pick.packages(),"removed":pick.removed(),"units":units,"unresolved":unknown,"all":pick.is_all()}),
-    )
+    Ok(json!({
+        "package_level": {"packages":floor.packages(),"all":floor.is_all(),"missing_declarations":missing},
+        "file_level": {"tests":reached,"unresolved":unknown},
+        "files":files,"tests":tests,"packages":selected,"removed":pick.removed(),
+        "units":units,"unresolved":unknown,"all":pick.is_all()
+    }))
 }

@@ -59,10 +59,25 @@ struct Entry {
 #[derive(Serialize, Deserialize, Default)]
 struct Index {
     written: i64,
+    prefix: String,
+    digest: String,
     entries: Vec<Entry>,
 }
 
 impl Index {
+    fn start(prefix: String) -> Self {
+        let written = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or_default();
+        Self {
+            written,
+            prefix,
+            ..Self::default()
+        }
+    }
+
     fn load(path: &Path) -> Option<Self> {
         let data = fs::read(path).ok()?;
         let (sum, body) = data.split_at_checked(64)?;
@@ -147,6 +162,46 @@ impl Entry {
 }
 
 impl Disk {
+    pub(crate) fn pin(
+        root: &Path,
+        store: &Store,
+        files: &[(String, std::path::PathBuf)],
+        hash: impl FnOnce() -> Result<String, crate::tools::ToolsError>,
+    ) -> Result<String, crate::tools::ToolsError> {
+        use crate::tools::ToolsError;
+        let path = store.stats(root).with_extension("pin");
+        let mut current = Index::start(git::shown(root));
+        let stat = |file: &Path| Stat::read(file).map_err(|e| ToolsError::Io(e.0));
+        for (name, file) in files {
+            current.entries.push(Entry {
+                path: name.clone(),
+                stat: Some(stat(file)?),
+                value: String::new(),
+            });
+        }
+        if let Some(old) = Index::load(&path)
+            && current.prefix == old.prefix
+            && current.entries == old.entries
+            && old
+                .entries
+                .iter()
+                .all(|entry| entry.stat.as_ref().is_some_and(|s| s.stable(old.written)))
+        {
+            return Ok(old.digest);
+        }
+        current.digest = hash()?;
+        for ((_, file), entry) in files.iter().zip(&current.entries) {
+            if Some(stat(file)?) != entry.stat {
+                return Err(ToolsError::Io(format!(
+                    "{} changed while reading",
+                    entry.path
+                )));
+            }
+        }
+        current.save(&path);
+        Ok(current.digest)
+    }
+
     pub(crate) fn read(
         project: &Path,
         store: Option<&Store>,
@@ -184,47 +239,49 @@ impl Disk {
     ) -> Result<Self, Unnamed> {
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
-        let old = path.as_deref().and_then(Index::load);
-        let written = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_secs()).ok())
-            .unwrap_or_default();
-        let mut current = Index {
-            written,
-            entries: Vec::new(),
-        };
-        walk(root, prefix, "", &mut current.entries)?;
-        for entry in &current.entries {
-            validate(Path::new(&entry.path))?;
-        }
-        current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let mut current = Index::start(text_of(prefix)?.to_owned());
+        let old = std::thread::scope(|scope| {
+            let index = path.as_deref().map(|p| scope.spawn(move || Index::load(p)));
+            walk(root, prefix, "", &mut current.entries)?;
+            for entry in &current.entries {
+                validate(Path::new(&entry.path))?;
+            }
+            current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+            match index {
+                Some(task) => task.join().map_err(|_| unnamed("index read failed")),
+                None => Ok(None),
+            }
+        })?;
         let empty = Index::default();
         let prior = old.as_ref().unwrap_or(&empty);
         let reread = hash_files(root, prior, &mut current.entries)?;
-        let changed = old.as_ref().and_then(|last| current.changed(last));
-        if let Some(path) = path
-            && (reread || current.entries != prior.entries)
+        let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
+        let mut changed = None;
+        if let Some(last) = old.as_ref()
+            && !reread
+            && last.prefix == current.prefix
+            && last.entries == current.entries
         {
-            current.save(&path);
-        }
-        let mut body = format!("project {:?}\n", text_of(prefix)?);
-        let mut files = 0;
-        for entry in current.entries {
-            if entry.stat.is_some() {
-                files += 1;
+            current.digest.clone_from(&last.digest);
+        } else {
+            changed = old.as_ref().and_then(|last| current.changed(last));
+            let mut body = format!("project {:?}\n", current.prefix);
+            for entry in &current.entries {
+                body.push_str(&format!(
+                    "{:?} {:?} {:?}\n",
+                    entry.path,
+                    entry.mode(),
+                    entry.value
+                ));
             }
-            body.push_str(&format!(
-                "{:?} {:?} {:?}\n",
-                entry.path,
-                entry.mode(),
-                entry.value
-            ));
+            current.digest = sha256_hex(body.as_bytes());
+            if let Some(path) = path {
+                current.save(&path);
+            }
         }
-        let digest = sha256_hex(body.as_bytes());
         eprintln!("disk walk: {} us", started.elapsed().as_micros());
         Ok(Self {
-            digest,
+            digest: current.digest,
             files,
             changed,
         })
@@ -232,7 +289,8 @@ impl Disk {
 }
 
 fn hash_files(root: &Path, old: &Index, entries: &mut [Entry]) -> Result<bool, Unnamed> {
-    let size = entries.len().div_ceil(4).max(256);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let size = entries.len().div_ceil(cores.min(8)).max(256);
     std::thread::scope(|scope| {
         let mut workers = Vec::new();
         for (part, chunk) in entries.chunks_mut(size).enumerate() {
@@ -320,6 +378,97 @@ fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Resu
 mod tests {
     use super::{Entry, Index, Stat, fs};
 
+    fn check_aged_tree_edit(
+        edit: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::store::Lookup;
+        use std::os::unix::fs::symlink;
+
+        let folder = crate::work::TempFolder::create("aged-tree")?;
+        let root = folder.path().join("node_modules");
+        fs::create_dir(&root)?;
+        for name in ["one", "two", "extra"] {
+            let path = root.join(name);
+            fs::write(&path, name)?;
+            fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH)?;
+        }
+        symlink("one", root.join("current"))?;
+        let store = super::Store::new(folder.path().join("store"));
+        let digest = |cache| super::Disk::directory(&root, cache, |_| Ok(())).map_err(|e| e.0);
+        let first = digest(Some(&store))?;
+        store.save_report(&first, b"pass")?;
+        let path = store.stats(&root);
+        let mut index = Index::load(&path).ok_or("missing index")?;
+        // Setting mtime updates ctime, so move the index clock past both.
+        index.written += 2;
+        index.save(&path);
+        assert_eq!(
+            store.lookup(&digest(Some(&store))?),
+            Lookup::Report(b"pass".to_vec())
+        );
+        assert_eq!(
+            Index::load(&path).ok_or("missing index")?.written,
+            index.written
+        );
+
+        edit(&root)?;
+        let next = digest(Some(&store))?;
+        assert_ne!(next, first);
+        assert_eq!(next, digest(None)?);
+        assert_eq!(store.lookup(&next), Lookup::Miss);
+        Ok(())
+    }
+
+    #[test]
+    fn aged_tree_misses_after_file_removal() -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit(|root| fs::remove_file(root.join("extra")))
+    }
+
+    #[test]
+    fn aged_tree_misses_after_adding_an_empty_folder() -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit(|root| fs::create_dir(root.join("empty")))
+    }
+
+    #[test]
+    fn aged_tree_misses_after_retargeting_a_link() -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit(|root| {
+            let link = root.join("current");
+            fs::remove_file(&link)?;
+            std::os::unix::fs::symlink("two", link)
+        })
+    }
+
+    #[test]
+    fn the_cached_tree_digest_follows_the_project_prefix_and_every_entry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("tree-digest")?;
+        let root = folder.path().join("root");
+        fs::create_dir_all(root.join("one"))?;
+        fs::create_dir_all(root.join("two"))?;
+        let file = root.join("one/source");
+        fs::write(&file, "old")?;
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let store = super::Store::new(folder.path().join("store"));
+        let digest = |prefix: &str, cache| {
+            super::Disk::scan(&root, std::path::Path::new(prefix), cache, |_| Ok(()))
+                .map(|d| d.digest)
+                .map_err(|e| e.0)
+        };
+        let first = digest("one", Some(&store))?;
+        let saved = fs::read(store.stats(&root))?;
+        let index: serde_json::Value = serde_json::from_slice(&saved[64..])?;
+        assert_eq!(index["digest"], first);
+        assert_eq!(digest("one", Some(&store))?, first);
+        let other = digest("two", Some(&store))?;
+        assert_ne!(other, first);
+        assert_eq!(other, digest("two", None)?);
+        fs::write(&file, "new")?;
+        let changed = digest("two", Some(&store))?;
+        assert_ne!(changed, other);
+        assert_eq!(changed, digest("two", None)?);
+        Ok(())
+    }
+
     #[test]
     fn an_aged_digest_is_reused_only_with_every_matching_field()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -342,6 +491,7 @@ mod tests {
         let mut index = Index {
             written,
             entries: vec![file],
+            ..Index::default()
         };
         let read = |index: &Index| entry().hash(root, index, 0).map_err(|e| e.0);
         assert!(!read(&index)?);

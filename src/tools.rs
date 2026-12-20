@@ -459,13 +459,27 @@ fn length(value: usize) -> [u8; 8] {
 }
 
 pub fn content_hash(dir: &Path) -> Result<String, ToolsError> {
+    content_hash_with(dir, None)
+}
+
+fn content_hash_with(
+    dir: &Path,
+    store: Option<&crate::store::Store>,
+) -> Result<String, ToolsError> {
     let mut files = Vec::new();
     list_files(dir, "", &mut files)?;
     files.sort();
+    match store {
+        Some(store) => crate::key::Disk::pin(dir, store, &files, || hash_files(&files)),
+        None => hash_files(&files),
+    }
+}
+
+fn hash_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     for (name, path) in files {
-        let mut file = fs::File::open(&path).map_err(io_error)?;
+        let mut file = fs::File::open(path).map_err(io_error)?;
         let size = file.metadata().map_err(io_error)?.len();
         hasher.update(length(name.len()));
         hasher.update(name.as_bytes());
@@ -482,14 +496,20 @@ pub fn content_hash(dir: &Path) -> Result<String, ToolsError> {
         if counted != size {
             return Err(ToolsError::Io(format!(
                 "{} changed while it was read",
-                crate::git::shown(&path)
+                crate::git::shown(path)
             )));
         }
     }
     Ok(hex(&hasher.finalize()))
 }
 
-fn verified(lock: &Lock, name: &str, platform: &str, data: &Path) -> Result<PathBuf, ToolsError> {
+pub(crate) fn verified(
+    lock: &Lock,
+    name: &str,
+    platform: &str,
+    data: &Path,
+    store: Option<&crate::store::Store>,
+) -> Result<PathBuf, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
     refuse_links(data, name, &tool.version)?;
     let dir = version_dir(data, name, &tool.version);
@@ -508,7 +528,7 @@ fn verified(lock: &Lock, name: &str, platform: &str, data: &Path) -> Result<Path
         }
         Err(error) => return Err(io_error(error)),
     }
-    let actual = match content_hash(&dir) {
+    let actual = match content_hash_with(&dir, store) {
         Ok(actual) => actual,
         Err(error @ ToolsError::Linked(_)) => return Err(error),
         Err(_) => return Err(damaged()),
@@ -537,7 +557,7 @@ pub fn binary_path(
     platform: &str,
     data: &Path,
 ) -> Result<PathBuf, ToolsError> {
-    verified(lock, name, platform, data)
+    verified(lock, name, platform, data, None)
 }
 
 pub fn install(
@@ -552,7 +572,7 @@ pub fn install(
         return Err(ToolsError::NotHttps(found.url.clone()));
     }
     refuse_links(data, name, &tool.version)?;
-    match verified(lock, name, platform, data) {
+    match binary_path(lock, name, platform, data) {
         Ok(path) => {
             return Ok(Installed {
                 path,

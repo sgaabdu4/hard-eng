@@ -630,12 +630,28 @@ fn a_job_with_two_starts_is_stored_and_restored_whole() -> Fine {
         "\nexport const touched = 1;\n",
     )?;
     change(&first)?;
-    let cold = say(&first.run("verify")?);
+    let missing = failed(&first)?;
+    assert!(
+        missing.contains("packages/app-two/src/index.ts:3 no test loads this file")
+            && entries(&first).is_empty(),
+        "{missing}"
+    );
+    first.append(
+        "packages/app-two/src/words.test.ts",
+        "\nimport { touched } from \"./index\";\ntest(\"entry point\", () => expect(touched).toBe(1));\n",
+    )?;
+    let cold = passed(&first)?;
     assert!(note(&cold).starts_with("miss, stored"), "{cold}");
     let second = second_worktree(&first, "store-two-starts-two")?;
-    let warm = say(&second.run("verify")?);
+    let warm = passed(&second)?;
     assert!(note(&warm).starts_with("hit"), "{warm}");
     assert!(records_dir(&second)?.join("js-test.1.junit.xml").is_file());
+    for file in ["js-test.coverage/lcov.info", "js-test.1.coverage/lcov.info"] {
+        assert_eq!(
+            fs::read(records_dir(&second)?.join(file))?,
+            fs::read(records_dir(&first)?.join(file))?
+        );
+    }
     assert_eq!(
         fs::read(records_dir(&second)?.join("js-test.evidence.txt"))?,
         fs::read(records_dir(&first)?.join("js-test.evidence.txt"))?
@@ -2215,6 +2231,47 @@ fn coverage_misses_on_a_changed_setting() -> Fine {
 }
 
 #[test]
+fn a_complete_lcov_record_cannot_hide_a_missing_changed_source() -> Fine {
+    let repo = ready("cover-between-records")?;
+    change(&repo)?;
+    let stub = scratch("cover-cut-stub")?.join("bun");
+    let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+    fs::write(
+        &stub,
+        format!(
+            r#"#!/bin/sh
+set -eu
+'{}' "$@"
+for arg in "$@"; do
+    case "$arg" in
+        --coverage-dir=*) printf 'SF:packages/shared/src/list.ts\nDA:1,1\nend_of_record\n' > "${{arg#--coverage-dir=}}/lcov.info" ;;
+    esac
+done
+"#,
+            real.trim()
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let options = hard_eng::verify::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::verify::Tools {
+            bun: stub.into(),
+            store: Some(repo.store()),
+        },
+    };
+    let run = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
+    let output = run.lines.join("\n");
+    assert!(
+        !run.passed && output.contains("no test loads this file"),
+        "{output}"
+    );
+    assert!(entries(&repo).is_empty(), "{output}");
+    Ok(())
+}
+
+#[test]
 fn coverage_misses_on_a_changed_report_with_equal_test_results() -> Fine {
     let repo = warm_coverage("cover-report")?;
     let key = covered_hit(&repo)?;
@@ -2480,6 +2537,44 @@ fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
 }
 
 #[test]
+fn lint_and_format_keep_their_own_peaks_across_changed_file_lists() -> Fine {
+    let repo = ready("booking-lint-format")?;
+    let table = repo.xdg.join("hard-eng/bookings/table.json");
+    change(&repo)?;
+    let first = repo.run("check")?;
+    assert!(first.status.success(), "{}", say(&first));
+    let prior: serde_json::Value = serde_json::from_slice(&fs::read(&table)?)?;
+    repo.append(LIST, "\nexport const changed = 2;\n")?;
+    let second = repo.run("check")?;
+    assert!(second.status.success(), "{}", say(&second));
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&table)?)?;
+    let log = text(&second.stderr);
+    for job in ["js-format", "js-lint"] {
+        let suffix = format!("/{job}");
+        let (unit, cost) = prior["costs"]
+            .as_object()
+            .ok_or("no job costs")?
+            .iter()
+            .find(|(key, _)| key.ends_with(&suffix))
+            .ok_or("missing booking")?;
+        let shared = cost["shared"].as_u64().ok_or("controller")?;
+        let worker = cost["worker"].as_u64().ok_or("worker")?;
+        assert!(shared + worker > 0);
+        assert!(
+            log.lines().any(|line| {
+                line.contains(&format!("starts, {job} "))
+                    && line.contains(&format!("shared {shared}, per worker {worker},"))
+            }),
+            "{log}"
+        );
+        let next = &after["costs"][unit];
+        assert!(next["shared"].as_u64().ok_or("controller")? >= shared);
+        assert!(next["worker"].as_u64().ok_or("worker")? >= worker);
+    }
+    Ok(())
+}
+
+#[test]
 fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine {
     let repo = ready("booking-store")?;
     change(&repo)?;
@@ -2539,10 +2634,152 @@ fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
 }
 
 #[test]
+fn a_project_dart_pin_precedes_path_and_must_match() -> Fine {
+    let repo = ws::repo("dart-pin", false)?;
+    let sdk = repo.xdg.join("hard-eng/tools/dart/3.14.1");
+    let other = repo.root.with_file_name("other-sdk");
+    for (dir, name) in [(&sdk, "pin"), (&other, "path")] {
+        write(dir, "version", "3.14.1")?;
+        write(
+            dir,
+            "bin/dart",
+            &format!(
+                r#"#!/bin/sh
+echo {name} >> "$HOME/starts"
+echo '{{"version":1,"diagnostics":[]}}'
+"#
+            ),
+        )?;
+        fs::set_permissions(dir.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    }
+    let app = repo.root.join("app");
+    write(&app, "pubspec.yaml", "name: app\n")?;
+    let platform = hard_eng::tools::platform().ok_or("platform")?;
+    let lock = serde_json::json!({"schema":1,"tools":{"dart":{"version":"3.14.1","platforms":{(platform):{
+        "url":"https://example.invalid/sdk.zip","sha256":"1".repeat(64),"content_sha256":hard_eng::tools::content_hash(&sdk)?,"root":"","binary":"bin/dart"
+    }}}}});
+    write(&app, "tools.lock.json", &lock.to_string())?;
+    let run = || {
+        ws::program()
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&repo.records)
+            .current_dir(&app)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", hard_eng::git::shown(&other.join("bin"))),
+            )
+            .env("HOME", &other)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .output()
+    };
+    let out = run()?;
+    assert!(out.status.success(), "{}", say(&out));
+    assert_eq!(fs::read_to_string(other.join("starts"))?, "pin\n");
+    write(&sdk, "version", "3.14.2")?;
+    let out = run()?;
+    assert!(
+        !out.status.success() && say(&out).contains("content hash"),
+        "{}",
+        say(&out)
+    );
+    assert_eq!(fs::read_to_string(other.join("starts"))?, "pin\n");
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() -> Fine {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let repo = ws::repo("flutter-pin", false)?;
+    let sdk = repo.xdg.join("hard-eng/tools/flutter/3.50.2");
+    write(&sdk, "bin/flutter", "#!/bin/sh\nexit 1\n")?;
+    write(&sdk, "bin/cache/dart-sdk/version", "3.14.2")?;
+    write(
+        &sdk,
+        "bin/cache/dart-sdk/bin/dart",
+        "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
+    )?;
+    for binary in ["bin/flutter", "bin/cache/dart-sdk/bin/dart"] {
+        fs::set_permissions(sdk.join(binary), fs::Permissions::from_mode(0o755))?;
+    }
+    let payload = sdk.join("library");
+    fs::write(&payload, "first")?;
+    let app = repo.root.join("app");
+    write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    let platform = hard_eng::tools::platform().ok_or("platform")?;
+    let lock = serde_json::json!({"schema":1,"tools":{"flutter":{"version":"3.50.2","platforms":{(platform):{
+        "url":"https://example.invalid/sdk.zip","sha256":"1".repeat(64),"content_sha256":hard_eng::tools::content_hash(&sdk)?,"root":"","binary":"bin/flutter"
+    }}}}});
+    write(&app, "tools.lock.json", &lock.to_string())?;
+    let run = || {
+        ws::program()
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&repo.records)
+            .current_dir(&app)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .output()
+    };
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    watch.add_watch(payload.as_path(), AddWatchFlags::IN_OPEN)?;
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let cold = run()?;
+    assert!(
+        cold.status.success() && say(&cold).contains("miss, stored"),
+        "{}",
+        say(&cold)
+    );
+    assert!(!watch.read_events()?.is_empty());
+    let hit = run()?;
+    assert!(
+        hit.status.success() && say(&hit).contains("result store: hit"),
+        "{}",
+        say(&hit)
+    );
+    assert!(
+        matches!(watch.read_events(), Err(nix::errno::Errno::EAGAIN)),
+        "warm hit opened the SDK payload"
+    );
+    let extra = sdk.join(".git");
+    std::os::unix::fs::symlink(&payload, &extra)?;
+    let linked = run()?;
+    assert!(
+        !linked.status.success() && say(&linked).contains("symbolic link"),
+        "{}",
+        say(&linked)
+    );
+    fs::remove_file(&extra)?;
+    fs::write(&extra, "added")?;
+    let added = run()?;
+    assert!(
+        !added.status.success() && say(&added).contains("content hash"),
+        "{}",
+        say(&added)
+    );
+    fs::remove_file(&extra)?;
+    assert!(run()?.status.success());
+    let modified = fs::metadata(&payload)?.modified()?;
+    fs::write(&payload, "other")?;
+    fs::File::open(&payload)?.set_modified(modified)?;
+    let damaged = run()?;
+    assert!(
+        !damaged.status.success() && say(&damaged).contains("content hash"),
+        "{}",
+        say(&damaged)
+    );
+    Ok(())
+}
+
+#[test]
 fn dart_directives_that_leave_the_snapshot_never_reuse_an_analyzer_pass() -> Fine {
     let repo = ws::repo("analyzer-directive", false)?;
     let home = repo.root.with_file_name("home");
-    let sdk = home.join("flutter/bin/cache/dart-sdk");
+    let sdk = home.join("standalone");
+    write(&sdk, "version", "3.14.1")?;
     write(
         &sdk,
         "bin/dart",
@@ -2565,6 +2802,10 @@ echo '{"version":1,"diagnostics":[]}'
             .args(["check", "--base", &repo.base, "--records"])
             .arg(&repo.records)
             .current_dir(&app)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", hard_eng::git::shown(&sdk.join("bin"))),
+            )
             .env("HOME", &home)
             .env("XDG_DATA_HOME", &repo.xdg)
             .output()
@@ -2771,7 +3012,14 @@ fi
 fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> Fine {
     let repo = ws::repo("analyzer-store", false)?;
     let home = repo.root.with_file_name("home");
-    let sdk = home.join("flutter/bin/cache/dart-sdk");
+    let bin = home.join("elsewhere/bin");
+    let sdk = bin.join("cache/dart-sdk");
+    write(&bin, "flutter", "#!/bin/sh\nexit 2\n")?;
+    write(&bin, "dart", "#!/bin/sh\nexit 2\n")?;
+    for f in ["flutter", "dart"] {
+        fs::set_permissions(bin.join(f), fs::Permissions::from_mode(0o755))?;
+    }
+    write(&sdk, "version", "3.14.1")?;
     let tool = sdk.join("bin/dart");
     let app = repo.root.join("apps/app");
     write(
@@ -2785,6 +3033,19 @@ cat "$HOME/answer"
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
     let cache = home.join("cache");
     write(&cache, "lib/value.dart", "int value=1;")?;
+    write(
+        &cache,
+        "analysis_options.yaml",
+        "include: ../outside.yaml\nplugins: [unused]",
+    )?;
+    write(&cache, "lib/base.yaml", "include: more.yaml")?;
+    write(&cache, "test/unused.dart", "import '../../outside.dart';")?;
+    write(&cache, "lib/more.yaml", "analyzer: {}")?;
+    write(
+        &app,
+        "analysis_options.yaml",
+        "include: package:extra/base.yaml",
+    )?;
     let dep = repo.root.join("packages/dep");
     write(&dep, "pubspec.yaml", "name: dep\n")?;
     write(&dep, "lib/local.dart", "int local=1;")?;
@@ -2812,6 +3073,10 @@ cat "$HOME/answer"
             .args(["check", "--base", &repo.base, "--records"])
             .arg(records)
             .current_dir(&app)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", hard_eng::git::shown(&bin)),
+            )
             .env("HOME", &home)
             .env("XDG_DATA_HOME", &repo.xdg)
             .output()
@@ -2819,6 +3084,8 @@ cat "$HOME/answer"
     let clean = r#"{"version":1,"diagnostics":[]}"#;
     write(&home, "answer", clean)?;
     for (dir, file, edit) in [
+        (&cache, "lib/more.yaml", "analyzer: {}\n"),
+        (&sdk, "version", "3.14.3"),
         (&app, "analysis_options.yaml", "analyzer: {}"),
         (&dep, "lib/local.dart", "int local=2;"),
         (&cache, "lib/value.dart", "int value=2;"),
@@ -2838,12 +3105,37 @@ cat "$HOME/answer"
         write(dir, file, edit)?;
     }
     let options = app.join("analysis_options.yaml");
-    for body in ["include: ../../../outside.yaml", "plugins: [custom]"] {
+    write(&app, "lib/main.dart", "import 'package:extra/value.dart';")?;
+    write(&cache, "lib/value.dart", "export '../../outside.dart';")?;
+    for _ in 0..2 {
+        let out = run()?;
+        assert!(
+            out.status.success()
+                && say(&out).contains("lib/value.dart")
+                && say(&out).contains("../../outside.dart"),
+            "{}",
+            say(&out)
+        );
+        fs::remove_dir_all(records)?;
+    }
+    write(&cache, "lib/value.dart", "int value=2;")?;
+    for body in [
+        "include: ../../../outside.yaml",
+        "plugins: [custom]",
+        "defaults: &defaults {include: missing.yaml}\n<<: *defaults",
+        "defaults: &defaults {plugins: [custom]}\nanalyzer:\n  <<: *defaults",
+        "include: package:extra/missing.yaml",
+        "include: analysis_options.yaml",
+    ] {
         fs::write(&options, body)?;
         for _ in 0..2 {
             let out = run()?;
             assert!(out.status.success(), "{}", say(&out));
-            assert!(say(&out).contains("analysis_options.yaml"), "{}", say(&out));
+            assert!(
+                say(&out).contains("analysis_options.yaml"),
+                "{body}: {}",
+                say(&out)
+            );
             assert!(matches!(
                 record_of(&repo, "dart-analyze")?.evidence,
                 Evidence::ToolReport { .. }
@@ -2884,6 +3176,6 @@ cat "$HOME/answer"
             fs::remove_dir_all(records)?;
         }
     }
-    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 18);
+    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 30);
     Ok(())
 }

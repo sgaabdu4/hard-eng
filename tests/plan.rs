@@ -1701,6 +1701,13 @@ fn impact(root: &Path) -> Result<Value, Box<dyn Error>> {
 #[test]
 fn file_impact_uses_workspace_exports_or_widens_on_unknown_exports() -> Result<(), Box<dyn Error>> {
     let repo = repo("impact-exports", false)?;
+    for dir in ["shared", "app-two"] {
+        let file = repo.root.join(format!("packages/{dir}/package.json"));
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&file)?)?;
+        manifest["dependencies"] = serde_json::json!({});
+        fs::write(file, manifest.to_string())?;
+    }
+    git(&repo.root, &["commit", "-qam", "declare leaf packages"])?;
     repo.append(
         "packages/shared/src/money.ts",
         "\nexport const touched = 0;\n",
@@ -1708,11 +1715,22 @@ fn file_impact_uses_workspace_exports_or_widens_on_unknown_exports() -> Result<(
     let pick = impact(&repo.root)?;
     assert_eq!(pick["units"], serde_json::json!(["app-one"]), "{pick}");
     assert_eq!(
-        pick["tests"],
+        pick["file_level"]["tests"],
         serde_json::json!([
             "packages/app-one/src/invoice.test.ts",
             "packages/consumer/src/summary.test.ts",
             "packages/shared/src/money.test.ts"
+        ])
+    );
+    assert_eq!(
+        pick["tests"],
+        serde_json::json!([
+            "packages/app-one/src/invoice.test.ts",
+            "packages/consumer/src/summary.test.ts",
+            "packages/shared/src/clock.test.ts",
+            "packages/shared/src/list.test.ts",
+            "packages/shared/src/money.test.ts",
+            "packages/shared/src/text.test.ts"
         ])
     );
     fs::write(
@@ -1759,7 +1777,7 @@ fn source_tree(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         fs::create_dir_all(root.join(&path))?;
         fs::write(
             root.join(&path).join("package.json"),
-            serde_json::json!({"name":dir}).to_string(),
+            serde_json::json!({"name":dir,"dependencies":{}}).to_string(),
         )?;
         units.push(serde_json::json!({"name":dir,"path":path}));
     }
@@ -1768,6 +1786,64 @@ fn source_tree(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         serde_json::json!({"schema_version":1,"deploy_units":units}).to_string(),
     )?;
     Ok(root)
+}
+
+#[test]
+fn file_impact_keeps_whole_packages_and_declared_dependents() -> Result<(), Box<dyn Error>> {
+    let root = source_tree("whole-package")?;
+    fs::write(
+        root.join("units/app/package.json"),
+        r#"{"name":"app","dependencies":{"lib":"workspace:*"}}"#,
+    )?;
+    fs::write(root.join("units/lib/value.ts"), "export const n=1")?;
+    fs::write(root.join("units/lib/use.test.ts"), "import './value'")?;
+    for dir in ["app", "lib", "other"] {
+        fs::write(root.join(format!("units/{dir}/extra.test.ts")), "export {}")?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "declared reader"])?;
+    fs::write(root.join("units/lib/value.ts"), "export const n=2")?;
+    let pick = impact(&root)?;
+    assert_eq!(
+        pick["tests"],
+        serde_json::json!([
+            "units/app/extra.test.ts",
+            "units/lib/extra.test.ts",
+            "units/lib/use.test.ts"
+        ]),
+        "{pick}"
+    );
+    assert_eq!(pick["package_level"]["packages"], pick["packages"]);
+    assert_eq!(
+        pick["file_level"]["tests"],
+        serde_json::json!(["units/lib/use.test.ts"])
+    );
+    Ok(())
+}
+
+#[test]
+fn file_impact_widens_for_missing_declarations_or_importers() -> Result<(), Box<dyn Error>> {
+    for bare in [true, false] {
+        let root = source_tree(if bare {
+            "undeclared-reader"
+        } else {
+            "unimported-worker"
+        })?;
+        if bare {
+            fs::write(root.join("units/app/package.json"), r#"{"name":"app"}"#)?;
+            fs::write(root.join("units/lib/use.test.ts"), "import './worker'")?;
+        }
+        fs::write(root.join("units/lib/worker.ts"), "export const n=1")?;
+        fs::write(root.join("units/app/use.test.ts"), "export {}")?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-qm", "baseline"])?;
+        fs::write(root.join("units/lib/worker.ts"), "export const n=2")?;
+        let pick = impact(&root)?;
+        assert_eq!(pick["all"], true, "{pick}");
+        assert_eq!(pick["package_level"]["all"], bare, "{pick}");
+        assert_eq!(pick["tests"][0], "units/app/use.test.ts");
+    }
+    Ok(())
 }
 
 #[test]
