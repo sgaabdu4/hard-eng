@@ -530,18 +530,24 @@ pub struct Selection {
 }
 
 impl Selection {
-    fn push(&mut self, path: String, source: Source) {
+    fn push(
+        &mut self,
+        root: &Path,
+        tree: &str,
+        path: String,
+        source: Source,
+    ) -> Result<(), GitError> {
         let (before, current) = match source {
             Source::Changed(before, current) => (before, current),
             Source::All(current) => (String::new(), current),
             Source::Unknown => {
                 self.unknown.push(path);
-                return;
+                return Ok(());
             }
         };
         if before.contains('\0') || current.contains('\0') {
             self.unknown.push(path);
-            return;
+            return Ok(());
         }
         let mut ranges: Vec<std::ops::RangeInclusive<u32>> = Vec::new();
         if before.is_empty() {
@@ -550,7 +556,23 @@ impl Selection {
                 ranges.push(1..=count);
             }
         } else {
-            for (number, _) in inserted(&before, &current) {
+            let cleaned;
+            let head = if current.contains("\r\n") {
+                let blob = git(
+                    root,
+                    &["cat-file", "blob", &format!("{tree}:./{path}")],
+                    None,
+                )?;
+                cleaned = current.replace("\r\n", "\n");
+                if blob == cleaned.as_bytes() {
+                    &cleaned
+                } else {
+                    &current
+                }
+            } else {
+                &current
+            };
+            for (number, _) in inserted(&before, head) {
                 if let Some(last) = ranges.last_mut()
                     && last.end().checked_add(1) == Some(number)
                 {
@@ -565,6 +587,7 @@ impl Selection {
             source: current.into_bytes(),
             ranges,
         });
+        Ok(())
     }
 }
 
@@ -580,13 +603,13 @@ pub fn select(root: &Path, mode: Mode<'_>) -> Result<Selection, GitError> {
                 &base,
                 None,
                 |_| true,
-                |path, source| selected.push(path, source),
+                |path, source| selected.push(root, &tree, path, source),
             )?;
         }
         Mode::WholeFile => {
             for path in files_at(root, &tree, ".")? {
                 let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
-                selected.push(path, source);
+                selected.push(root, &tree, path, source)?;
             }
         }
     }
@@ -617,7 +640,9 @@ fn text_lines(text: &str) -> Vec<String> {
 }
 
 fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
-    similar::TextDiff::from_lines(base, head)
+    let base: Vec<_> = base.split_inclusive('\n').collect();
+    let head: Vec<_> = head.split_inclusive('\n').collect();
+    similar::TextDiff::from_slices(&base, &head)
         .iter_all_changes()
         .filter(|change| change.tag() == similar::ChangeTag::Insert)
         .filter_map(|change| {
@@ -651,7 +676,7 @@ pub(crate) fn added_lines_matching(
                 .collect(),
             Source::Unknown => {
                 unknown.push(path);
-                return;
+                return Ok(());
             }
         };
         found.extend(lines.into_iter().map(|(line, text)| AddedLine {
@@ -659,6 +684,7 @@ pub(crate) fn added_lines_matching(
             line,
             text,
         }));
+        Ok(())
     })?;
     Ok(Added {
         lines: found,
@@ -671,7 +697,7 @@ fn changed_sources(
     base: &str,
     changes: Option<&[Change]>,
     include: impl Fn(&str) -> bool,
-    mut visit: impl FnMut(String, Source),
+    mut visit: impl FnMut(String, Source) -> Result<(), GitError>,
 ) -> Result<(), GitError> {
     for entry in raw_entries(root, base)? {
         if !include(&entry.path) {
@@ -686,7 +712,7 @@ fn changed_sources(
             _ => true,
         };
         if kind_unknown {
-            visit(entry.path, Source::Unknown);
+            visit(entry.path, Source::Unknown)?;
             continue;
         }
         let head = read_text(root, &entry.path)?;
@@ -700,7 +726,7 @@ fn changed_sources(
             (Some(before), Some(head)) => Source::Changed(before, head),
             _ => Source::Unknown,
         };
-        visit(entry.path, source);
+        visit(entry.path, source)?;
     }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     let wanted = changes.map(|changes| {
@@ -718,7 +744,7 @@ fn changed_sources(
             continue;
         }
         let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
-        visit(path, source);
+        visit(path, source)?;
     }
     Ok(())
 }

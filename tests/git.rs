@@ -159,8 +159,8 @@ fn reference_ranges(diff: &str) -> Result<Vec<std::ops::RangeInclusive<u32>>, Bo
 fn selection_agrees_with_zero_context_git_hunks() -> Result<(), Box<dyn Error>> {
     let root = repo("selection-sweep")?;
     let mut cases = Vec::new();
-    for eol in ["\n", "\r\n"] {
-        for final_line in ["", eol] {
+    for eol in ["\n", "\r\n", "\r", "\rX\n", "\r\nY\n"] {
+        for final_line in ["", eol, "\r"] {
             for index in 0..=3 {
                 let lines = ["first", "second", "third", "last"];
                 let original = lines.join(eol) + final_line;
@@ -193,6 +193,7 @@ fn selection_agrees_with_zero_context_git_hunks() -> Result<(), Box<dyn Error>> 
             }
         }
     }
+    assert_eq!(cases.len(), 540);
     git(&root, &["add", "-A"])?;
     git(&root, &["commit", "-qm", "before"])?;
     for (path, operation, body) in &cases {
@@ -598,5 +599,87 @@ fn a_tracked_file_that_an_ignore_rule_matches_stays_in_the_tree() -> Result<(), 
     git(&root, &["add", ".gitignore"])?;
     git(&root, &["commit", "-q", "-a", "-m", "next"])?;
     assert_eq!(after, git(&root, &["rev-parse", "HEAD^{tree}"])?);
+    Ok(())
+}
+
+#[test]
+fn a_lone_cr_never_moves_an_inserted_line() -> Result<(), Box<dyn Error>> {
+    let root = repo("select-cr")?;
+    let cases = [
+        ("cr-mid.ts", "a\rb\nc\nd\n", "a\rb\nc\nX\n", 3),
+        ("cr-only.ts", "a\rb\rc\r", "a\rB\rc\r", 1),
+        (
+            "cr-two.ts",
+            "p\rq\nr\rs\nt\nu\n",
+            "p\rq\nr\rs\nt\nCHANGED\n",
+            4,
+        ),
+        ("crlf-cr.ts", "a\r\nb\r\n", "a\r\r\nb\r\n", 1),
+        ("final-cr.ts", "a\nb", "a\nb\r", 2),
+    ];
+    for (path, before, _, _) in cases {
+        write(&root, path, before)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "before"])?;
+    let base = resolve(&root, "HEAD")?;
+    for (path, _, after, _) in cases {
+        write(&root, path, after)?;
+    }
+    let selected = select(&root, Mode::ChangedLines(&base))?;
+    let added = added_lines(&root, &base, &changes(&root, &base)?)?;
+    let mut differences = Vec::new();
+    for (path, _, after, number) in cases {
+        let actual = selected
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .ok_or("missing path")?;
+        assert_eq!(actual.source, after.as_bytes());
+        let lines: Vec<_> = added
+            .lines
+            .iter()
+            .filter(|f| f.path == path)
+            .map(|f| f.line)
+            .collect();
+        let diff = git(&root, &["diff", "-U0", "--no-renames", "HEAD", "--", path])?;
+        let ranges = reference_ranges(&diff)?;
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0], number..=number);
+        if actual.ranges != ranges || lines != [number] {
+            differences.push((path, &actual.ranges, lines, number));
+        }
+    }
+    assert!(differences.is_empty(), "{differences:?}");
+    Ok(())
+}
+
+#[test]
+fn clean_crlf_conversion_preserves_source_and_selects_only_the_edit() -> Result<(), Box<dyn Error>>
+{
+    let root = repo("select-eol")?;
+    write(&root, ".gitattributes", "*.ts text eol=crlf\n")?;
+    write(&root, "app/edit.ts", "one\ntwo\nthree\n")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "before"])?;
+    fs::remove_file(root.join("app/edit.ts"))?;
+    git(&root, &["checkout", "--", "app/edit.ts"])?;
+    let original = fs::read_to_string(root.join("app/edit.ts"))?;
+    assert!(original.contains("\r\n"));
+    let after = original.replace("two", "TWO");
+    write(&root, "app/edit.ts", &after)?;
+    for dir in [&root, &root.join("app")] {
+        let selected = select(dir, Mode::ChangedLines("HEAD"))?;
+        assert_eq!(selected.files.len(), 1);
+        let file = &selected.files[0];
+        let diff = git(
+            dir,
+            &["diff", "-U0", "--relative", "HEAD", "--", &file.path],
+        )?;
+        assert_eq!(file.source, after.as_bytes());
+        assert_eq!(file.ranges, reference_ranges(&diff)?);
+        assert_eq!(file.ranges.len(), 1);
+        assert_eq!(file.ranges[0], 2..=2);
+    }
     Ok(())
 }

@@ -164,13 +164,13 @@ The decision runs from a workflow with the event `pull_request_target`. GitHub's
 | Link or submodule | Unknown by path | Neither supplies regular source. Never follow a link. |
 | Binary | Unknown by path | A NUL or invalid UTF-8 prevents a text comparison. |
 | Space or non-ASCII character in a path | Exact path | Git supplies NUL-separated names. |
-| CRLF or missing final newline | Keep the bytes and count the last line once | Lines end at LF or EOF. A change of line endings counts in this mode. |
+| CRLF or missing final newline | Keep the bytes and count the last line once | Only LF ends a line. A final partial line counts once. A lone CR stays in the line. A line ending change counts unless Git cleans it away. |
 | Ignored untracked file | Omitted | The snapshot excludes it. A tracked file stays tracked. |
 | Base moved | Resolve once per call | A saved commit stays fixed. A new call with a branch name uses its new tip. |
 
 Whole-file mode uses the current snapshot, including unchanged files, and selects every line of each text file. It needs no base. Both modes refuse a change in the snapshot during selection. Neither mode runs a rule or starts a stored job.
 
-The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot, so untracked files are included. The allowed differences are none.
+The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot, so untracked files are included. The only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For example, swapping two adjacent two-line blocks can mark either block as inserted. For a modified file containing CRLF the selector reads the current blob from Git’s private snapshot. When it matches the working bytes with CRLF converted to LF, the selector compares those cleaned bytes and still returns the original source. This handles `text eol=crlf` without applying a conversion to paths where Git kept CRLF. The added-lines reader retains its existing CRLF normalization. Bun 1.5.0 can report more LCOV lines than LF-based source lines when a file contains a lone CR. Reconciliation of those coverage coordinates is open.
 
 ## Limits
 
