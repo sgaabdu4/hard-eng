@@ -5,7 +5,15 @@ from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
 
-from look_answer import FRAME, answer_lines, judge, recheck_lines
+from look_answer import (
+    FRAME,
+    answer_lines,
+    judge,
+    judged_names,
+    part_says,
+    recheck_lines,
+    stated_lines,
+)
 from look_ends import Ends, without_old_fails, without_uncounted
 from look_facts import item_keys
 from look_records import with_code_decisions, with_earlier_fails
@@ -101,6 +109,7 @@ def finish(
     keys = {name: item_keys(frame) if frame else {} for name, frame in frames.items()}
     read = {name: name in times for name in names}
     rechecks = [rule for rule, _ in items]
+    cited = {frame: delta.cites for frame, delta in ends.delta.items()}
     answer, (outcome, rule_lines, details) = repaired(
         reviewer,
         root,
@@ -113,7 +122,7 @@ def finish(
             unmeasured=unmeasured,
             rechecks=rechecks,
             keys=keys,
-            cited={frame: delta.cites for frame, delta in ends.delta.items()},
+            cited=cited,
         ),
     )
     if outcome.startswith("not done"):
@@ -125,7 +134,9 @@ def finish(
             record["not_counted"] = moved
     else:
         outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
-        outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends)
+        wanted = judged_names(unmeasured)
+        says = part_says(stated_lines(answer, wanted), wanted, cited)
+        outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends, says)
         earlier_fails, old = without_old_fails(earlier_fails, ends)
         outcome, rule_lines = with_earlier_fails(outcome, rule_lines, earlier_fails)
         moved += [entry for entry in old if entry not in moved]
