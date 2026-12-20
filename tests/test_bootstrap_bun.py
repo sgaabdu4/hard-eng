@@ -1,12 +1,17 @@
 """The generated workflow asks setup-bun for an exact version a runner can reuse."""
 
+import os
+import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import tool_setup
 import yaml
 from ci_jobs import bootstrap_bun
 from conftest import WORKFLOW_TEMPLATE
+from gate_config import Group
+from gitleaks_scan import run_gate_command
 from test_apple_jobs import generated, migrate
 from test_swift import app_config, impact_module
 from tool_setup import TOOL_VERSIONS
@@ -96,3 +101,90 @@ def test_a_chosen_version_stays(installer: ModuleType, tmp_path: Path) -> None:
     root, plain, _ = generated(installer, tmp_path)
     chosen = plain.replace(EXPRESSION, "1.2.3")
     assert migrate(root, chosen, installer.gate_config(root)) == {}
+
+
+def stand_in(folder: Path, says: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("bun", "bunx"):
+        program = folder / name
+        program.write_text(f"#!/bin/sh\necho {says}\n")
+        program.chmod(0o755)
+    return folder
+
+
+@pytest.fixture
+def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A tool store and a Bun of another version first on PATH."""
+    data = tmp_path / "store"
+    monkeypatch.setenv("HARD_ENG_NATIVE_DATA_DIR", str(data))
+    other = stand_in(tmp_path / "other", "1.0.0")
+    monkeypatch.setenv("PATH", f"{other}{os.pathsep}{os.environ['PATH']}")
+    return data / "installs" / "bun" / BUN / "bin"
+
+
+def gate_output(role: str, command: list[str], directory: Path) -> str:
+    with (directory / "out.txt").open("w+") as out:
+        run_gate_command(role, command, directory, 30, out, sys.stderr)
+        out.seek(0)
+        return out.read().strip()
+
+
+def test_a_bun_tests_gate_starts_the_pinned_bun_from_the_store(
+    tmp_path: Path, store: Path
+) -> None:
+    """Regression #1616: the coverage input comes from the pinned Bun, as in CI, not from the Bun first on PATH."""
+    stand_in(store, "pinned")
+    for role in ("tests", "tests-behind-utc"):
+        for command in (["bun", "test"], ["bun", "run", "test"], ["bunx", "x"]):
+            assert gate_output(role, command, tmp_path) == "pinned"
+
+
+def test_a_bun_tests_gate_stops_when_the_store_has_no_pinned_bun(
+    tmp_path: Path, store: Path
+) -> None:
+    del store
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", ["bun", "test"], tmp_path, 30, None, sys.stderr)
+    assert str(stop.value) == (
+        f"The tests gate makes coverage only with the pinned Bun {BUN}, and the tool "
+        "store has none; PATH gives Bun 1.0.0. Run `python3 .hooks/hard-eng.py check` "
+        "once with a network connection to install the pinned tools."
+    )
+
+
+def test_a_tests_gate_that_does_not_start_bun_keeps_its_path(
+    tmp_path: Path, store: Path
+) -> None:
+    stand_in(store, "pinned")
+    command = [sys.executable, "-c", "import os; print(os.environ['PATH'])"]
+    assert gate_output("tests", command, tmp_path) == os.environ["PATH"]
+    assert gate_output("lockfiles", ["bun", "install"], tmp_path) == "1.0.0"
+    assert gate_output("performance", ["bun", "test"], tmp_path) == "1.0.0"
+
+
+def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
+    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batches: list[list[str]] = []
+    before = os.environ["PATH"]
+
+    def batch(selected: list[str], timeout: float) -> None:
+        del timeout
+        batches.append(selected)
+        os.environ["PATH"] = f"{store}{os.pathsep}{os.environ['PATH']}"
+
+    monkeypatch.setattr(tool_setup, "provision_batch", batch)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    lint = {"name": "format-lint", "command": ["biome", "ci", "."]}
+
+    def group(language: str, tests: list[str]) -> Group:
+        gate = {"name": "tests", "role": "tests", "command": tests}
+        return {"path": ".", "language": language, "checks": [lint, gate]}
+
+    for checked in (group("python", ["pytest"]), group("javascript", ["npx", "x"])):
+        tool_setup.provision_tools(tmp_path, [checked], 30)
+    tool_setup.provision_tools(tmp_path, [group("javascript", ["bun", "test"])], 30)
+    biome = tool_setup.package_spec("biome")
+    assert batches == [[biome], [biome], [biome, f"bun@{BUN}"]]
+    assert str(store) not in os.environ["PATH"].split(os.pathsep)
+    assert os.environ["PATH"].endswith(before)
