@@ -75,6 +75,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
         "javascript" | "js" | "jsx" => "javascript",
         "python" => "python",
         "dart" => "dart",
+        "css" => "css",
         "yaml" => "yaml",
         "rust" => "rust",
         "swift" => "swift",

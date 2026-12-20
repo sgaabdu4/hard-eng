@@ -37,6 +37,9 @@ near: ['"ok"']
 #[test]
 fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
     for (language, extension, root, bad, good) in [
+        ("css", "css", "stylesheet", r#".bad {}"#, r#".good {}"#),
+        ("css", "scss", "stylesheet", r#".bad {}"#, r#".good {}"#),
+        ("css", "less", "stylesheet", r#".bad {}"#, r#".good {}"#),
         ("yaml", "yaml", "stream", r#"x: bad"#, r#"x: good"#),
         ("yaml", "yml", "stream", r#"x: bad"#, r#"x: good"#),
         (

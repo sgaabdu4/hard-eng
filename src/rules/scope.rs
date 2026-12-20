@@ -99,7 +99,12 @@ impl Scope {
             }
             Self::Test => test(path),
             Self::TestOrE2e => test(path) || e2e(path),
-            _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx" | "dart" | "swift") => {
+            _ if test(path)
+                || !matches!(
+                    ext,
+                    "js" | "jsx" | "ts" | "tsx" | "dart" | "css" | "scss" | "less" | "swift"
+                ) =>
+            {
                 false
             }
             Self::Production | Self::Web => true,

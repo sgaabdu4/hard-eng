@@ -1,0 +1,114 @@
+id: workflow-cache-warnings
+language: yaml
+scope: workflow
+rule:
+  kind: block_mapping_pair
+  inside:
+    kind: block_mapping_pair
+    stopBy: {kind: block_mapping_pair}
+    regex: '^jobs\s*:'
+  not:
+    inside: {kind: document, stopBy: end, regex: PLAYWRIGHT_BROWSERS_PATH}
+  all:
+    - has:
+        kind: block_mapping_pair
+        stopBy: {kind: block_mapping_pair}
+        regex: '(?s)^runs-on\s*:.*(?:vars\.|self-hosted)'
+    - has:
+        kind: block_mapping_pair
+        regex: '^steps\s*:'
+        stopBy: {kind: block_mapping_pair}
+        has:
+          kind: block_sequence_item
+          stopBy: {kind: block_sequence_item}
+          all:
+            - has:
+                kind: block_mapping_pair
+                stopBy: {kind: block_mapping_pair}
+                regex: '^uses\s*:\s*["'']?actions/cache@'
+            - has:
+                kind: block_mapping_pair
+                stopBy: {kind: block_mapping_pair}
+                regex: '^with\s*:'
+                has:
+                  kind: block_mapping_pair
+                  stopBy: {kind: block_mapping_pair}
+                  regex: '(?s)^path\s*:.*ms-playwright'
+---
+bad:
+  - source: |-
+      jobs:
+        suite:
+          runs-on: self-hosted
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/ms-playwright
+        checks:
+          runs-on: "${{ vars.RUNNER }}"
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/ms-playwright
+    path: .github/workflows/workflow-cache-warnings-bad-0.yaml
+    lines: [2, 8]
+  - source: |-
+      jobs:
+        suite:
+          runs-on: [self-hosted, linux]
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/ms-playwright
+    path: .github/workflows/workflow-cache-warnings-bad-1.yaml
+    lines: [2]
+  - source: |-
+      jobs:
+        suite:
+          runs-on: "${{ vars.RUNNER }}"
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/ms-playwright
+    path: .github/workflows/workflow-cache-warnings-bad-2.yaml
+    lines: [2]
+good:
+  - source: |-
+      jobs:
+        suite:
+          runs-on: ubuntu-latest
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/ms-playwright
+    path: .github/workflows/workflow-cache-warnings-good-0.yaml
+near:
+  - source: |-
+      jobs:
+        suite:
+          runs-on: self-hosted
+          steps:
+            - uses: actions/setup-node@v4
+              with:
+                path: ~/.cache/ms-playwright
+    path: .github/workflows/workflow-cache-warnings-near-0.yaml
+  - source: |-
+      jobs:
+        suite:
+          runs-on: self-hosted
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/node
+    path: .github/workflows/workflow-cache-warnings-near-1.yaml
+  - source: |-
+      env:
+        PLAYWRIGHT_BROWSERS_PATH: ./browser
+      jobs:
+        suite:
+          runs-on: self-hosted
+          steps:
+            - uses: actions/cache@v4
+              with:
+                path: ~/.cache/ms-playwright
+    path: .github/workflows/workflow-cache-warnings-near-2.yaml

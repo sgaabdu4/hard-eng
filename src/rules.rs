@@ -365,6 +365,7 @@ fn language(path: &str) -> Option<Language> {
         "js" | "jsx" | "mjs" | "cjs" => Some(Language::JavaScript),
         "py" | "pyi" => Some(Language::Python),
         "dart" => Some(Language::Dart),
+        "css" | "scss" | "less" => Some(Language::Css),
         "yaml" | "yml" => Some(Language::Yaml),
         "rs" => Some(Language::Rust),
         "swift" => Some(Language::Swift),
