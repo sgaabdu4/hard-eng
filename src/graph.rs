@@ -378,16 +378,12 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
     state
 }
 
-pub(crate) struct Dependency {
-    pub section: &'static str,
-    pub name: String,
-    pub spec: String,
+struct Dependency {
+    name: String,
+    spec: String,
 }
 
-pub(crate) fn manifest_dependencies(
-    root: &Path,
-    dir: &str,
-) -> Option<(Option<String>, Vec<Dependency>)> {
+fn manifest_dependencies(root: &Path, dir: &str) -> Option<(Option<String>, Vec<Dependency>)> {
     let manifest = read_json(root, &join(dir, "package.json"))?;
     let mut deps = Vec::new();
     let name = manifest
@@ -447,7 +443,6 @@ fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
                 for (name, version) in object {
                     match version.as_str() {
                         Some(text) => out.push(Dependency {
-                            section,
                             name: name.clone(),
                             spec: text.to_owned(),
                         }),

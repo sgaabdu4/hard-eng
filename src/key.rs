@@ -6,7 +6,7 @@ use crate::jsonc;
 use crate::tools::sha256_hex;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,6 @@ const ABOVE_ROOT: [&str; 4] = [
     "jsconfig.json",
     "node_modules",
 ];
-const LOCKFILES: [&str; 2] = ["bun.lock", "bun.lockb"];
 const MODE_BITS: u32 = 0o7777;
 const EXTENDS_LIMIT: usize = 64;
 
@@ -80,91 +79,170 @@ fn text_of(path: &Path) -> Result<&str, Unnamed> {
     git::path_text(path).map_err(|error| unnamed(error.0))
 }
 
-fn version(text: &str) -> bool {
-    text.split('.').count() == 3
-        && text
-            .split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+pub(crate) struct Pin {
+    name: String,
+    version: String,
+    required: bool,
+    peers: bool,
 }
 
-fn registry_pin(lock: &Value, dir: &str, dep: &graph::Dependency) -> bool {
-    let spec = &dep.spec;
-    if !(spec == "*" || version(spec.strip_prefix(['^', '~']).unwrap_or(spec)))
-        || lock["workspaces"][dir][dep.section][&dep.name].as_str() != Some(spec)
-    {
-        return false;
-    }
-    let packages = &lock["packages"];
-    let parent = lock["workspaces"][dir]["name"].as_str();
-    let entry = parent
-        .filter(|_| !dir.is_empty())
-        .and_then(|name| packages.get(format!("{name}/{}", dep.name)))
-        .unwrap_or(&packages[&dep.name]);
-    let Some(pin) = entry.as_array() else {
-        return false;
-    };
+type Pins = BTreeMap<String, Pin>;
+
+fn registry_version(text: &str) -> bool {
+    let (version, suffix) = text
+        .split_once('-')
+        .map_or((text, None), |(v, s)| (v, Some(s)));
+    version.split('.').count() == 3
+        && version.split('.').all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|c| c.is_ascii_digit())
+                && (part == "0" || !part.starts_with('0'))
+        })
+        && suffix.is_none_or(|s| {
+            s.split('.').all(|part| {
+                !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            })
+        })
+}
+
+fn registry_pin(entry: &[Value]) -> Option<Pin> {
     let [
         Value::String(package),
         Value::String(registry),
-        Value::Object(_),
+        Value::Object(meta),
         Value::String(hash),
-    ] = pin.as_slice()
+    ] = entry
     else {
-        return false;
+        return None;
     };
-    registry.is_empty()
-        && package
-            .strip_prefix(&dep.name)
-            .and_then(|s| s.strip_prefix('@'))
-            .is_some_and(|pinned| version(pinned) && (!version(spec) || spec == pinned))
-        && hash
-            .strip_prefix("sha512-")
-            .and_then(|s| s.strip_suffix("=="))
-            .is_some_and(|digest| {
-                digest.len() == 86
-                    && digest
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
-            })
+    let (name, version) = package.rsplit_once('@')?;
+    let digest = hash.strip_prefix("sha512-")?.strip_suffix("==")?;
+    if !registry_version(version)
+        || !(registry.is_empty()
+            || registry.starts_with("https://")
+            || registry.starts_with("http://"))
+        || digest.len() != 86
+        || !digest
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+    {
+        return None;
+    }
+    let (os, cpu) = crate::tools::platform()?.split_once('-')?;
+    let required = meta.get("os").and_then(Value::as_str).is_none_or(|target| {
+        !matches!(
+            target,
+            "linux"
+                | "darwin"
+                | "win32"
+                | "android"
+                | "freebsd"
+                | "aix"
+                | "openbsd"
+                | "sunos"
+                | "none"
+        ) || target == os
+    }) && meta
+        .get("cpu")
+        .and_then(Value::as_str)
+        .is_none_or(|target| {
+            !matches!(target, "arm" | "arm64" | "x64" | "ppc64" | "s390x" | "none") || target == cpu
+        });
+    Some(Pin {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        required,
+        peers: meta.contains_key("peerDependencies"),
+    })
 }
 
-pub(crate) fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<(), Unnamed> {
+fn package_name(key: &str) -> String {
+    let mut parts = key.rsplit('/');
+    let leaf = parts.next().unwrap_or(key);
+    match parts.next() {
+        Some(scope) if scope.starts_with('@') => format!("{scope}/{leaf}"),
+        _ => leaf.to_owned(),
+    }
+}
+
+pub(crate) fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<Pins, Unnamed> {
+    for other in [
+        "bun.lockb",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+    ] {
+        if fs::symlink_metadata(root.join(other)).is_ok() {
+            return Err(unnamed(format!("S1 list 1: unexpected lock {other}")));
+        }
+    }
     let lock = git::read_project_file(root, "bun.lock")
         .and_then(|bytes| jsonc::parse(std::str::from_utf8(&bytes).ok()?))
-        .unwrap_or(Value::Null);
-    let mut local = BTreeSet::new();
-    let mut manifests = Vec::new();
-    for dir in std::iter::once("").chain(packages.iter().map(String::as_str)) {
-        let (name, deps) = graph::manifest_dependencies(root, dir).ok_or_else(|| {
-            unnamed(format!(
-                "cannot read dependencies in {}",
-                join(dir, "package.json")
-            ))
-        })?;
-        if !dir.is_empty()
-            && let Some(name) = name
+        .filter(|lock| lock["lockfileVersion"] == 2)
+        .ok_or_else(|| unnamed("S1 list 1: missing or unsupported bun.lock"))?;
+    if lock.get("patchedDependencies").is_some() {
+        return Err(unnamed("S1 list 1: patchedDependencies in bun.lock"));
+    }
+    let entries = lock["packages"]
+        .as_object()
+        .ok_or_else(|| unnamed("S1 list 1: no packages in bun.lock"))?;
+    let mut pins = Pins::new();
+    for (key, entry) in entries {
+        let name = package_name(key);
+        let refuse = || unnamed(format!("S1 list 1: unproven package {name:?} in bun.lock"));
+        let fields = entry.as_array().ok_or_else(refuse)?;
+        if let [Value::String(package)] = fields.as_slice()
+            && let Some(dir) = package.strip_prefix(&format!("{name}@workspace:"))
+            && packages.contains(dir)
+            && lock["workspaces"][dir]["name"] == name
+            && git::is_project_file(root, &join(dir, "package.json"))
         {
-            local.insert(name);
+            continue;
         }
-        manifests.push((dir, deps));
+        let pin = registry_pin(fields)
+            .filter(|pin| pin.name == name)
+            .ok_or_else(refuse)?;
+        let id = format!("{}@{}", name.replace('/', "+"), pin.version);
+        pins.insert(id, pin);
     }
-    for (dir, deps) in manifests {
-        for dep in deps {
-            let workspace = local.contains(&dep.name)
-                && dep.spec.strip_prefix("workspace:").is_some_and(|range| {
-                    matches!(range, "*" | "^" | "~")
-                        || version(range.strip_prefix(['^', '~']).unwrap_or(range))
-                });
-            if !workspace && !registry_pin(&lock, dir, &dep) {
-                return Err(unnamed(format!(
-                    "dependency {:?} in {} has no proven registry pin or local workspace",
-                    dep.name,
-                    join(dir, "package.json")
-                )));
-            }
+    Ok(pins)
+}
+
+fn installed_package(
+    root: &Path,
+    path: &str,
+    folder: &str,
+    pins: &mut Pins,
+) -> Result<String, Unnamed> {
+    let (id, peers) = match folder.rsplit_once('+') {
+        Some((id, hash)) if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            (id, true)
         }
+        _ => (folder, false),
+    };
+    let refuse = || {
+        let unscoped = folder.trim_start_matches('@');
+        let name = match unscoped.split_once('@') {
+            Some((name, _)) if folder.starts_with('@') => format!("@{}", name.replace('+', "/")),
+            Some((name, _)) => name.to_owned(),
+            None => "node_modules/.bun".to_owned(),
+        };
+        unnamed(format!("S1 list 2: unproven install {name:?}"))
+    };
+    let pin = pins
+        .get_mut(id)
+        .filter(|pin| !peers || pin.peers)
+        .ok_or_else(refuse)?;
+    let package = format!("{path}/node_modules/{}", pin.name);
+    let manifest = git::read_project_file(root, &join(&package, "package.json"))
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .ok_or_else(refuse)?;
+    if manifest["name"] != pin.name || manifest["version"] != pin.version {
+        return Err(refuse());
     }
-    Ok(())
+    pin.required = false;
+    Ok(package)
 }
 
 pub struct Snapshot {
@@ -191,7 +269,7 @@ pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
     header(inputs, &mut text);
     above_root(inputs.root)?;
     let packages = graph::packages(inputs.root);
-    dependencies(inputs.root, &packages)?;
+    let pins = dependencies(inputs.root, &packages)?;
     let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
         unnamed("the package graph cannot name the packages that the tests depend on")
     })?;
@@ -201,7 +279,7 @@ pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
     }
     folders(&top, inputs.root, Some(&packages), &mut text)?;
     settings(inputs, &closure, &mut text)?;
-    installed(inputs.root, &packages, &mut text)?;
+    installed(inputs.root, &packages, pins, &mut text)?;
     Ok(Snapshot {
         text,
         packages: closure,
@@ -281,7 +359,7 @@ pub fn check(
     text.line(&["base", inputs.base]);
     let root = inputs.root;
     above_root(root)?;
-    dependencies(root, inputs.packages)?;
+    let pins = dependencies(root, inputs.packages)?;
     let mut dirs = BTreeSet::from([String::new()]);
     for path in inputs.files {
         text.line(&["path", path]);
@@ -292,9 +370,9 @@ pub fn check(
     let mut wanted = config_paths(root, &dirs)?;
     wanted.extend(env_files(root, "")?);
     wanted.extend(inputs.files.iter().cloned());
-    wanted.extend(lockfiles(root)?);
+    wanted.insert("bun.lock".to_owned());
     write_settings(root, &wanted, &mut text)?;
-    installed(root, inputs.packages, &mut text)?;
+    installed(root, inputs.packages, pins, &mut text)?;
     let top = git::repository(root).map_err(|e| unnamed(e.0))?;
     if job == jobs::TYPES || root != top {
         folders(&top, root, None, &mut text)?;
@@ -516,20 +594,8 @@ fn settings(
         wanted.extend(env_files(root, start.folder)?);
         wanted.extend(preloads(root, start.folder)?);
     }
-    wanted.extend(lockfiles(root)?);
+    wanted.insert("bun.lock".to_owned());
     write_settings(root, &wanted, text)
-}
-
-fn lockfiles(root: &Path) -> Result<Vec<String>, Unnamed> {
-    let lock = LOCKFILES
-        .iter()
-        .filter(|name| fs::symlink_metadata(root.join(name)).is_ok())
-        .map(|name| (*name).to_owned())
-        .collect::<Vec<_>>();
-    if lock.is_empty() {
-        return Err(unnamed("the project has no bun.lock or bun.lockb"));
-    }
-    Ok(lock)
 }
 
 fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
@@ -675,15 +741,23 @@ fn extended_file(from: &str, item: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn installed(root: &Path, closure: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
+fn installed(
+    root: &Path,
+    closure: &BTreeSet<String>,
+    mut pins: Pins,
+    text: &mut Text,
+) -> Result<(), Unnamed> {
     let modules = root.join("node_modules");
     let mut lines = Vec::new();
-    names_in(root, "node_modules", &mut lines, Layout::Modules)?;
+    names_in(root, "node_modules", &mut lines, Layout::Modules, &mut pins)?;
     let isolated = fs::metadata(modules.join(".bun")).is_ok_and(|found| found.is_dir());
     if !isolated {
         return Err(unnamed(
             "node_modules has no .bun folder, so nothing of Bun's isolated layout is installed",
         ));
+    }
+    if let Some(pin) = pins.values().find(|pin| pin.required) {
+        return Err(unnamed(format!("S1 list 2: no install for {:?}", pin.name)));
     }
     for dir in closure {
         let own = root.join(dir).join("node_modules");
@@ -694,6 +768,7 @@ fn installed(root: &Path, closure: &BTreeSet<String>, text: &mut Text) -> Result
                 &format!("{dir}/node_modules"),
                 &mut inner,
                 Layout::Modules,
+                &mut pins,
             )?;
         }
         lines.push(format!("{:?}", ["package", dir, &inner.len().to_string()]));
@@ -758,6 +833,7 @@ fn names_in(
     dir: &str,
     lines: &mut Vec<String>,
     layout: Layout,
+    pins: &mut Pins,
 ) -> Result<(), Unnamed> {
     let folder = root.join(dir);
     if matches!(layout, Layout::Modules) && folder.is_symlink() {
@@ -765,6 +841,9 @@ fn names_in(
     }
     for (name, kind) in listing(&folder)? {
         let path = join(dir, &name);
+        if matches!(layout, Layout::Store) && name != "node_modules" {
+            installed_package(root, &path, &name, pins)?;
+        }
         if kind == Kind::Link {
             lines.push(link_line(root, &path, true)?);
             continue;
@@ -790,7 +869,7 @@ fn names_in(
             Layout::Contents => Layout::Contents,
         };
         if kind == Kind::Folder {
-            names_in(root, &path, lines, next)?;
+            names_in(root, &path, lines, next, pins)?;
         }
     }
     Ok(())

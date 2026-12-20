@@ -151,6 +151,122 @@ fn a_root_file_dependency_cannot_reuse_a_pass() -> Fine {
 }
 
 #[test]
+fn indirect_and_stale_local_packages_cannot_reuse_a_pass() -> Fine {
+    for case in ["overrides", "resolutions", "stale"] {
+        let repo = ready(case)?;
+        let fork = repo.root.with_file_name("fork");
+        let name = if case == "stale" {
+            "@types/bun"
+        } else {
+            "bun-types"
+        };
+        write(
+            &fork,
+            "package.json",
+            &format!(r#"{{"name":"{name}","version":"1.4.5"}}"#),
+        )?;
+        write(&fork, "index.js", "export const value = 1;\n")?;
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(repo.root.join("package.json"))?)?;
+        if case == "stale" {
+            git(&repo.root, &["switch", "-qc", "fork"])?;
+            manifest["devDependencies"][name] = "file:../fork".into();
+        } else {
+            manifest[case][name] = "file:../fork".into();
+        }
+        fs::write(repo.root.join("package.json"), manifest.to_string())?;
+        let path = hard_eng(&repo.root, &["tools", "path", "bun"])?;
+        let install = Command::new(text(&path.stdout).trim())
+            .args(["install", "--ignore-scripts"])
+            .current_dir(&repo.root)
+            .output()?;
+        assert!(install.status.success(), "{}", say(&install));
+        if case == "stale" {
+            git(&repo.root, &["commit", "-qam", "fork"])?;
+            git(&repo.root, &["switch", "-q", "-"])?;
+        }
+        let file = if case == "stale" {
+            "node_modules/@types/bun/index.js"
+        } else {
+            "node_modules/@types/bun/../../bun-types/index.js"
+        };
+        let installed = repo.root.join(file).canonicalize()?;
+        let relative = installed.strip_prefix(&repo.root)?.to_str().ok_or("path")?;
+        value_test(&repo, &format!("../../../{relative}"))?;
+        let first = passed(&repo)?;
+        write(&fork, "index.js", "export const value = 2;\n")?;
+        assert_eq!(fs::read_to_string(installed)?, "export const value = 2;\n");
+        assert_fresh_failure(&repo)?;
+        assert!(first.contains(name) && !first.contains("fork"), "{first}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_indirect_lock_entry_and_the_installed_identity_are_both_required() -> Fine {
+    let repo = ready("indirect-pin")?;
+    change(&repo)?;
+    let path = repo.root.join("bun.lock");
+    let original = hard_eng::jsonc::parse(&fs::read_to_string(&path)?).ok_or("lock")?;
+    for case in [
+        "integrity",
+        "removed",
+        "patch",
+        "second",
+        "version",
+        "name",
+        "absent",
+    ] {
+        let mut lock = original.clone();
+        let package = repo
+            .root
+            .join("node_modules/.bun/bun-types@1.4.5/node_modules/bun-types/package.json");
+        let old = fs::read(&package)?;
+        let other = repo.root.join("package-lock.json");
+        match case {
+            "integrity" => lock["packages"]["bun-types"][3] = "".into(),
+            "removed" => {
+                lock["packages"]
+                    .as_object_mut()
+                    .ok_or("pins")?
+                    .remove("bun-types");
+            }
+            "patch" => lock["patchedDependencies"]["bun-types@1.4.5"] = "secret.patch".into(),
+            "second" => fs::write(&other, "{}")?,
+            "absent" => {
+                lock["packages"]["missing"] = serde_json::json!([
+                    "missing@1.0.0",
+                    "",
+                    {},
+                    original["packages"]["bun-types"][3]
+                ])
+            }
+            _ => {
+                let mut manifest: serde_json::Value = serde_json::from_slice(&old)?;
+                manifest[case] = "other".into();
+                fs::write(&package, manifest.to_string())?;
+            }
+        }
+        fs::write(&path, lock.to_string())?;
+        for _ in 0..2 {
+            let out = passed(&repo)?;
+            assert!(
+                note(&out).starts_with("not used") && !out.contains("secret.patch"),
+                "{case}: {out}"
+            );
+        }
+        fs::write(&package, old)?;
+        if other.exists() {
+            fs::remove_file(other)?;
+        }
+    }
+    fs::write(path, original.to_string())?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    assert!(passed(&repo)?.contains("result store: hit"));
+    Ok(())
+}
+
+#[test]
 fn only_local_workspaces_and_integrity_pinned_registry_dependencies_allow_storage() -> Fine {
     let repo = ready("store-dependency-kinds")?;
     change(&repo)?;
@@ -160,6 +276,9 @@ fn only_local_workspaces_and_integrity_pinned_registry_dependencies_allow_storag
         let original = fs::read_to_string(&manifest)?;
         for (name, spec, allowed) in [
             ("@types/bun", "1.4.5", true),
+            ("@types/bun", "^1", true),
+            ("@types/bun", "latest", true),
+            ("@types/bun", ">=1", true),
             ("@fixture/app-two", "workspace:*", true),
             ("ext", "link:ext", false),
             ("ext", "file:./local", false),
@@ -175,6 +294,9 @@ fn only_local_workspaces_and_integrity_pinned_registry_dependencies_allow_storag
             fs::write(&manifest, package.to_string())?;
             let mut locked = hard_eng::jsonc::parse(&lock).ok_or("lock")?;
             locked["workspaces"][dir]["devDependencies"][name] = spec.into();
+            if !allowed {
+                locked["packages"][name] = serde_json::json!([format!("{name}@{spec}")]);
+            }
             fs::write(repo.root.join("bun.lock"), locked.to_string())?;
             let first = passed(&repo)?;
             let second = passed(&repo)?;
@@ -217,7 +339,9 @@ fn an_unexplained_install_link_must_resolve_inside_the_project() -> Fine {
     change(&repo)?;
     let outside = repo.root.with_file_name("outside");
     fs::create_dir(&outside)?;
-    let middle = repo.root.join("node_modules/.bun/probe/node_modules");
+    let middle = repo
+        .root
+        .join("node_modules/.bun/bun-types@1.4.5/node_modules");
     fs::create_dir_all(&middle)?;
     assert!(passed(&repo)?.contains("miss, stored"));
     assert!(passed(&repo)?.contains("result store: hit"));
@@ -642,7 +766,10 @@ fn a_changed_install_listing_is_a_miss() -> Fine {
     assert!(note(&warm).starts_with("hit"), "{warm}");
     fs::create_dir(modules.join(".bun/extra@1.0.0"))?;
     let said = passed(&first)?;
-    miss(&said);
+    assert!(
+        note(&said).starts_with("not used") && said.contains("extra"),
+        "{said}"
+    );
     Ok(())
 }
 
