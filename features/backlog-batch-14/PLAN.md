@@ -31,7 +31,7 @@ Deliverables: None
 - Brief, "No code that serves old plans in installed projects is removed (for example the exemption for a plan written before a rule). Do not widen this change.": In scope — no code that serves old plans in installed projects is removed
 - Brief, "No hook gets a new process start. With fewer plan files, listings get smaller; say what you measure for `plans.plan_files` before and after, if it is cheap.": In scope — the plan listing time is measured before and after
 - Brief, "The 3 old plans that hold a local path (#1618, point 3) go with the rest. The history keeps them; the pull request text says so.": In scope — the deletion removes every file under `features/` that develop held at the rebase, but the plan of this change
-- Brief, "Plan first. Then each test input move or check fix as its own test and fix commit. The deletion of the old plans is one commit at the end, with nothing else in it. At most 10 commits.": In scope — the deletion of the old plans is the last commit, alone
+- Brief, "Plan first. Then each test input move or check fix as its own test and fix commit. The deletion of the old plans is one commit at the end, with nothing else in it. At most 10 commits.": In scope — the deletion of the old plans is its own commit, after every other change and before the Complete plan commit
 - Brief, "After the deletion commit run static and quick again, and the tests of every file in your reader list. Count the lines of each changed hook file after each commit (limit 1,000).": In scope — static and quick pass after the deletion commit
 - Brief, "A change that fixes no bug writes `Same cause: N/A — <reason>`.": In scope — this change fixes no bug
 - Brief, "The smallest change at the owner of the fault. No new module unless a file would pass 1,000 lines": In scope — the lone-plan test is a new test file
@@ -40,7 +40,7 @@ Deliverables: None
 - Brief, "Second reader, before the first code commit.": In scope — the `Reviewer:` line says what the second reader found
 - Brief, "the escaped-bug step of `.agents/skills/he-learn/SKILL.md` applies to each ... Say on the plan's Retro line what you did.": In scope — the `Reviewer:` line says what the second reader found
 - Brief, "Stop and report. Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete": In scope — the builder does not push, open a PR or run `challenge`
-- Brief, "Three files near you are close to 1,000 lines on other branches; check the size of each file you change": In scope — the deletion of the old plans is the last commit, alone
+- Brief, "Three files near you are close to 1,000 lines on other branches; check the size of each file you change": In scope — the deletion of the old plans is its own commit, after every other change and before the Complete plan commit
 - Rebase step, "the last commit removes every tracked file under `features/` that is in the tree of `origin/develop` at the rebase, but for `features/backlog-batch-14/PLAN.md`. A plan that lands on develop after this rebase stays; it is a new plan, and the pull request text says so.": In scope — the deletion removes every file under `features/` that develop held at the rebase, but the plan of this change
 - Rebase step, "Run the reader search again only for the added folder (`backlog-batch-11`): tests, docs, skills, hooks.": In scope — the list of readers
 - Brief, "Every plan rule and check behaves the same for a new plan.": In scope — a new plan on a tree with no other plan passes the Ready plan check
