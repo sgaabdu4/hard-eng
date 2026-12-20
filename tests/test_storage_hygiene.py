@@ -549,18 +549,12 @@ def test_all_managed_uvx_callers_use_the_scanner_uv_cache(
         seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
         return "/venv/bin/python\n"
 
-    def fake_group(
-        command: list[str], *, env: dict[str, str] | None = None, **_: object
-    ) -> subprocess.CompletedProcess[str]:
-        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
-        return subprocess.CompletedProcess(command, 0, "", "")
-
     def fake_dependency(*_args: object) -> tuple[str, list[str], str]:
         return ("poetry", [], "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(subprocess, "check_output", fake_output)
-    monkeypatch.setattr(mutation, "run_in_group", fake_group)
+    monkeypatch.setattr(mutation, "run_in_group", fake_run)
     monkeypatch.setattr(project_setup, "dependency_command", fake_dependency)
     resolved_settings.printed(["uvx", "ruff@1.0.0"], [], tmp_path, 30)
     resolved_settings.shown(["uvx", "ruff@1.0.0"], [], tmp_path, 30)
