@@ -33,8 +33,8 @@ class Tally:
     ran: int = 0
 
     def owe(self, reason: str, cand: Candidate) -> None:
-        path, leaf, node, _, fix = cand
-        self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{leaf}"
+        path, _, node, _, fix = cand
+        self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{node}"
 
     def report(self, failed: int) -> None:
         for reason, names in self.owed.items():
