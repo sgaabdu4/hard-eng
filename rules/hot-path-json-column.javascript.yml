@@ -1,0 +1,69 @@
+id: hot-path-json-column
+language: JavaScript
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        any:
+          - kind: identifier
+            regex: '^jsonb$'
+          - kind: member_expression
+            has:
+              field: property
+              regex: '^jsonb$'
+    - kind: string
+      regex: &read '(?i)\bjsonb\b|->>|#>>'
+      not:
+        inside:
+          kind: pair
+          field: key
+    - kind: string_fragment
+      regex: *read
+      inside:
+        kind: template_string
+---
+bad:
+  - source: 'jsonb("settings"); table.jsonb("profile")'
+    lines: [1, 1]
+  - source: |-
+      db.raw("select data->>'name' from t")
+      db.raw("select data#>>'{a,b}' from t")
+    lines: [1, 2]
+  - source: 'const field = ''JSONB'';'
+    lines: [1]
+  - source: 'db.raw(`select data->>''id'' from ${table}`)'
+    lines: [1]
+  - source: 'db.raw(`select ${f("jsonb")}`)'
+    lines: [1]
+  - source: 'db.raw(`select ${x}->>''a''`)'
+    lines: [1]
+  - source: 'db.raw("data->>" + key)'
+    lines: [1]
+  - source: 'db.raw("jsonb" + "x")'
+    lines: [1]
+  - source: 'db?.jsonb("name")'
+    lines: [1]
+  - source: 'db.jsonb?.("name")'
+    lines: [1]
+  - source: '"jsonb"'
+    lines: [1]
+  - source: 'const item = obj["jsonb"]'
+    lines: [1]
+  - source: 'db.raw(`select jsonb from ${table} where data->>''name''`)'
+    lines: [1, 1]
+good:
+  - 'text("name")'
+  - 'db.raw("select id from t")'
+near:
+  - 'json("settings")'
+  - 'db.response.json()'
+  - 'db.raw("jsonb_build_object")'
+  - 'db.raw("notjsonb")'
+  - 'db.raw("data->key")'
+  - 'db.raw("data#>path")'
+  - 'const word = "json" + "b"'
+  - 'db.raw(`select ${jsonb}`)'
+  - 'db.raw("json" + "b")'
+  - 'const obj = {"jsonb": name}'
+  - 'const col = t.jsonb'

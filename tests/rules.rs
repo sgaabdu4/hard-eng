@@ -6,6 +6,9 @@ fn annotated(id: &str) -> Option<&'static str> {
         "bool-array-javascript" => Some("hot-path-bool-array"),
         "in-process-cache-javascript" => Some("hot-path-in-process-cache"),
         "whole-row-query-javascript" | "whole-row-sql" => Some("hot-path-whole-rows"),
+        "set-built-in-loop-javascript" => Some("hot-path-set-in-loop"),
+        "sequential-awaits-javascript" => Some("hot-path-sequential-awaits"),
+        "json-column-javascript" => Some("hot-path-json-column"),
         _ => None,
     }
 }
@@ -18,6 +21,14 @@ fn exact_annotated_lines_from_17f491410() -> Result<(), String> {
         (
             "url_loops.ts",
             include_str!("fixtures/rules/hot-path/url_loops.ts.txt"),
+        ),
+        (
+            "o1_loops.ts",
+            include_str!("fixtures/rules/hot-path/o1_loops.ts.txt"),
+        ),
+        (
+            "variant_javascript_ordered_nested_pairs.js",
+            include_str!("fixtures/rules/hot-path/variant_javascript_ordered_nested_pairs.js.txt"),
         ),
     ] {
         let mut expected = Vec::new();

@@ -1,0 +1,142 @@
+id: hot-path-sequential-awaits
+language: TypeScript
+rule:
+  all:
+    - any:
+        - all:
+            - pattern: const $A = await $X
+            - precedes:
+                stopBy: &statement
+                  not:
+                    kind: comment
+                pattern: const $B = await $Y
+        - all:
+            - pattern: let $A = await $X
+            - precedes:
+                stopBy: *statement
+                pattern: let $B = await $Y
+    - not:
+        precedes:
+          stopBy: *statement
+          has:
+            kind: variable_declarator
+            has:
+              field: value
+              has:
+                pattern: $A
+                any:
+                  - kind: identifier
+                  - kind: shorthand_property_identifier
+                stopBy: end
+    - not:
+        all:
+          - has:
+              kind: variable_declarator
+              has:
+                field: value
+                pattern: await $S.$M($$$)
+                has:
+                  kind: member_expression
+                  stopBy: end
+                  has:
+                    field: object
+                    pattern: $S
+                    regex: '(?:^|[._])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)|[a-z](?:S(?i:ession)|C(?i:onnection|onn|ursor|hannel)|T(?i:ransaction|rx|x)|R(?i:eadline|eader|l)|W(?i:riter|s)|S(?i:ocket)|D(?i:ialog)|L(?i:ock)|M(?i:utex)|Q(?i:ueue)|P(?i:age))(?:[^a-z]|$)'
+          - precedes:
+              stopBy: *statement
+              has:
+                kind: variable_declarator
+                has:
+                  field: value
+                  pattern: await $S.$N($$$)
+constraints:
+  A:
+    kind: identifier
+  B:
+    kind: identifier
+---
+bad:
+  - source: |-
+      const a = await one();
+      const b = await two();
+      const c = await three();
+    lines: [1, 2]
+  - source: 'let a = await db.get(); let b = await db.put();'
+    lines: [1]
+  - source: 'const a = await queue.pop(); const b = await other.pop();'
+    lines: [1]
+  - source: 'const a = await pages.get(); const b = await pages.put();'
+    lines: [1]
+  - source: |-
+      const a = await one();
+      // next
+      const b = await two();
+    lines: [1]
+  - source: 'const a = await one(); const b = await two({a: ''key''});'
+    lines: [1]
+  - source: 'const a = await one(); const b = await two(obj.a);'
+    lines: [1]
+good:
+  - 'const [a, b] = await Promise.all([one(), two()])'
+near:
+  - 'const a = await load(); const b = await next(a);'
+  - 'const a = await load(); const b = await next(() => a);'
+  - 'const a = await load(); const b = await next(() => { return a });'
+  - 'const a = await load(); const b = await next(function () { return a });'
+  - 'let a = await load(); let b = await next(a);'
+  - 'let a = await load(); let b = await next(() => a);'
+  - 'let a = await load(); let b = await next(() => { return a });'
+  - 'let a = await load(); let b = await next(function () { return a });'
+  - 'const a = await session.get(); const b = await session.put();'
+  - 'const a = await connection.get(); const b = await connection.put();'
+  - 'const a = await conn.get(); const b = await conn.put();'
+  - 'const a = await transaction.get(); const b = await transaction.put();'
+  - 'const a = await cursor.get(); const b = await cursor.put();'
+  - 'const a = await readline.get(); const b = await readline.put();'
+  - 'const a = await reader.get(); const b = await reader.put();'
+  - 'const a = await writer.get(); const b = await writer.put();'
+  - 'const a = await socket.get(); const b = await socket.put();'
+  - 'const a = await dialog.get(); const b = await dialog.put();'
+  - 'const a = await lock.get(); const b = await lock.put();'
+  - 'const a = await mutex.get(); const b = await mutex.put();'
+  - 'const a = await queue.get(); const b = await queue.put();'
+  - 'const a = await channel.get(); const b = await channel.put();'
+  - 'const a = await tx.get(); const b = await tx.put();'
+  - 'const a = await trx.get(); const b = await trx.put();'
+  - 'const a = await rl.get(); const b = await rl.put();'
+  - 'const a = await ws.get(); const b = await ws.put();'
+  - 'const a = await page.get(); const b = await page.put();'
+  - 'const a = await db.session.get(); const b = await db.session.put();'
+  - 'const a = await db_conn.get(); const b = await db_conn.put();'
+  - 'const a = await activePage.get(); const b = await activePage.put();'
+  - 'const a = await writeQueue2.get(); const b = await writeQueue2.put();'
+  - 'const a = await db.TX.get(); const b = await db.TX.put();'
+  - 'const a = await one(); let b = await two();'
+  - 'let a = await one(); use(a); let b = await two();'
+  - 'const a = await one(); const b = two();'
+  - 'let a = await workSession.get(); let b = await workSession.put();'
+  - 'let a = await workConnection.get(); let b = await workConnection.put();'
+  - 'let a = await workConn.get(); let b = await workConn.put();'
+  - 'let a = await workTransaction.get(); let b = await workTransaction.put();'
+  - 'let a = await workCursor.get(); let b = await workCursor.put();'
+  - 'let a = await workReadline.get(); let b = await workReadline.put();'
+  - 'let a = await workReader.get(); let b = await workReader.put();'
+  - 'let a = await workWriter.get(); let b = await workWriter.put();'
+  - 'let a = await workSocket.get(); let b = await workSocket.put();'
+  - 'let a = await workDialog.get(); let b = await workDialog.put();'
+  - 'let a = await workLock.get(); let b = await workLock.put();'
+  - 'let a = await workMutex.get(); let b = await workMutex.put();'
+  - 'let a = await workQueue.get(); let b = await workQueue.put();'
+  - 'let a = await workChannel.get(); let b = await workChannel.put();'
+  - 'let a = await workTx.get(); let b = await workTx.put();'
+  - 'let a = await workTrx.get(); let b = await workTrx.put();'
+  - 'let a = await workRl.get(); let b = await workRl.put();'
+  - 'let a = await workWs.get(); let b = await workWs.put();'
+  - 'let a = await workPage.get(); let b = await workPage.put();'
+  - 'let a = await session.get(); let b = await session.put();'
+  - 'const {a} = await one(); const b = await two();'
+  - 'const [a] = await one(); const b = await two();'
+  - 'const a = await one(); const {b} = await two();'
+  - 'const a = await one(); const [b] = await two();'
+  - 'let [a] = await one(); let [b] = await two();'
+  - 'const a = await one(); const b = await two({a});'
