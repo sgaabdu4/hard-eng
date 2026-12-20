@@ -196,10 +196,12 @@ def test_pre_push_groups_project_imports_but_keeps_literal_reads(
     source_dir = case / "src"
     source_dir.mkdir()
     (source_dir / "app.py").write_text("value = 42\n")
+    (source_dir / "early.py").write_text("value = 17\n")
     commit(case, "add a project module")
     body = """if 'pre-push' in os.sys.argv:
         from ship_actions import snapshot
         with snapshot(Path.cwd(), 'HEAD', os.environ.copy(), prepare=False) as project:
+            subprocess.run([os.sys.executable, '-c', 'import early'], cwd=project / 'src', check=True)
             os.sys.path.insert(0, str(project / 'src'))
             import app
             cache = Path(app.__cached__)
@@ -213,6 +215,31 @@ def test_pre_push_groups_project_imports_but_keeps_literal_reads(
     path = f"/hard-eng-pushes-{os.getuid()}/hard-eng-push-<id>/project/src/__pycache__/other.cpython-314.pyc.12345"
     assert [line for line in lines if line.startswith("    ")] == [
         f"    temp {path!r}: base 1, head 2, control 1"
+    ]
+
+
+def test_pre_push_groups_pytest_writes_and_keeps_the_extra_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
+    case = case_repository(tmp_path)
+    (case / "test_case.py").write_text(
+        "def test_result(tmp_path):\n"
+        "    path = tmp_path / 'result'\n"
+        "    path.write_text('42')\n"
+        "    assert path.read_text() == '42'\n"
+    )
+    commit(case, "add a test with temporary output")
+    body = """if 'pre-push' in os.sys.argv:
+        from ship_actions import snapshot
+        with snapshot(Path.cwd(), 'HEAD', os.environ.copy(), prepare=False) as project:
+            subprocess.run([os.sys.executable, '-m', 'pytest', '-q', 'test_case.py'], cwd=project, check=True)"""
+    source, base, head = hooks_repository(
+        tmp_path, body + "\n            open('marker.txt').close()", base_body=body
+    )
+    lines = run_command(capsys, source, case, base, head, "--entry", "pre-push")
+    assert [line for line in lines if line.startswith("    ")] == [
+        "    'marker.txt': base 0, head 1, control 0"
     ]
 
 
@@ -267,6 +294,10 @@ def test_measure_ignores_the_callers_gate_store(
         pytest.param("/hard-eng-gate-times.json.<pid>.tmp", id="gate_times.py:222"),
         pytest.param("/module.pyc.<id>", id="importlib/_bootstrap_external.py:205"),
         pytest.param(
+            "/pytest-of-user/pytest-<id>/test_write0/result",
+            id="_pytest/tmpdir.py:206+254",
+        ),
+        pytest.param(
             "/hard-eng-pushes-42/hard-eng-push-<id>/project/.git/hard-eng/gate-cache/hard-eng-gate-times.json.<pid>.tmp",
             id="ship_actions.py:458+gate_times.py:222",
         ),
@@ -278,6 +309,16 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
         for number in ("12345678", "87654321")
     )
     assert hook_work.open_groups(records) == {("temp ", pattern): 2}
+
+
+def test_pytest_cleanup_groups_only_the_generated_directory() -> None:
+    root = "/pytest-of-user/garbage-"
+    names = (
+        "f6546a02-0917-40f0-a3ec-012345678901",
+        "01234567-89ab-4cde-8f00-012345678901",
+    )
+    records: hook_work.OpenCounts = Counter(("temp ", root + name) for name in names)
+    assert hook_work.open_groups(records) == {("temp ", root + "<id>"): 2}
 
 
 @pytest.mark.parametrize(
@@ -295,6 +336,12 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
         "/src/__pycache__/app.cpython-314.pyc.bak",
         "/.hooks/__pycache__/agent_hooks.cpython-314.pyc.12345",
         "/.hooks/__pycache__/tracked.pyc.12345",
+        "/tests/__pycache__/test_app.cpython-314-pytest-9.2.0.pyc.12345",
+        "/pytest-cache-files-abcdefgh/README.md",
+        "/pytest-of-user/pytest-current/result",
+        "/elsewhere/pytest-42/result",
+        "/pytest-of-user/garbage-abcdefgh",
+        "/elsewhere/garbage-f6546a02-0917-40f0-a3ec-012345678901",
         "/elsewhere/hard-eng-gate-times.json.123.tmp",
         "/tmpabcdefgh.unknown",
         "/semgrep-abcdefgh.unknown",
