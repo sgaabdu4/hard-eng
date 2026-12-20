@@ -367,3 +367,45 @@ fn a_rewritten_rule_file_keeps_its_mode() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_claude_pointer_file_passes_and_stays() -> Tested {
+    let root = scratch::scratch("install-claude-pointer")?;
+    support::write(&root, "CLAUDE.md", "@AGENTS.md\n")?;
+    support::write(&root, "CLAUDE.local.md", "@AGENTS.md")?;
+    support::write(&root, ".claude/CLAUDE.md", "@../AGENTS.md\n")?;
+    let before = tree(&root)?;
+    installed(&root)?;
+    let mut after = tree(&root)?;
+    assert!(after.remove(Path::new("AGENTS.md")).is_some());
+    assert_eq!(after, before);
+    Ok(())
+}
+
+#[test]
+fn a_claude_file_with_other_text_is_refused() -> Tested {
+    for (name, text) in [
+        ("CLAUDE.md", "# Own rules\n- keep tests green\n"),
+        (".claude/CLAUDE.md", "# Own rules\n"),
+        ("CLAUDE.local.md", "# Own rules\n"),
+        ("CLAUDE.md", ""),
+        ("CLAUDE.md", "@AGENTS.md\n- one more rule\n"),
+        (".claude/CLAUDE.md", "@AGENTS.md\n"),
+    ] {
+        let root = scratch::scratch("install-claude-text")?;
+        support::write(&root, "AGENTS.md", "own line\n")?;
+        support::write(&root, name, text)?;
+        let said = refused(&root, &format!("{name} with {text:?}"))?;
+        assert!(said.contains(name), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_linked_claude_file_is_refused() -> Tested {
+    let root = scratch::scratch("install-claude-link")?;
+    support::write(&root, "AGENTS.md", "own line\n")?;
+    symlink("AGENTS.md", root.join("CLAUDE.md"))?;
+    refused(&root, "CLAUDE.md as a link")?;
+    Ok(())
+}
