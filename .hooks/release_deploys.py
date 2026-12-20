@@ -1,7 +1,9 @@
 """Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline; read by indent, as the CI gate job has no YAML library."""
 
+import re
 from pathlib import Path
 
+OWED = re.compile(r"Fix (\d+) more recorded findings")
 RELEASE_HEADER = (
     "CI production deploy: only the release merge deploys to production. Gate each job on "
     "the release branch, or move it to a workflow that only a push to that branch starts; "
@@ -458,7 +460,6 @@ def shipping_base(gates: str) -> str:
 
 def owed_cut(root: Path, release: str) -> int:
     """The cut that the debt check asks of a PR into the release branch, read from that check's own answer, so a counted PR and a waiting mark count as there; none when it asks none or cannot judge."""
-    import re
     import subprocess
 
     from debt import debt_point, shrink_problems
@@ -468,7 +469,7 @@ def owed_cut(root: Path, release: str) -> int:
         asked = "\n".join(shrink_problems(root, point, True))
     except (ValueError, subprocess.CalledProcessError):
         return 0
-    found = re.search(r"Fix (\d+) more recorded findings", asked)
+    found = OWED.search(asked)
     return int(found[1]) if found else 0
 
 
