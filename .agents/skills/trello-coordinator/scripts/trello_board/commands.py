@@ -13,6 +13,7 @@ from .config import (
     OPTIONAL_LISTS,
     REQUIRED_LISTS,
     Config,
+    inspect_trigger,
     load_config,
     refuse_wall,
     resolve_lists,
@@ -208,6 +209,9 @@ def probe(session: Session, args: argparse.Namespace) -> Obj:
         },
         "lists": rows,
         "labels": [{"id": i, "name": n} for i, n in labels.items() if n],
+        "schedule": config.schedule,
+        "scheduleConfigured": config.schedule_configured,
+        "trigger": inspect_trigger(session.place.main),
     }
     if session.own.lower() != config.account.lower():
         payload["error"] = "The token belongs to another account than trello.json names"
