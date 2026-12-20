@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import threading
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
@@ -541,24 +542,36 @@ def ruff_values(arguments: list[str], settings: str) -> tuple[str, ...]:
 
 
 def ruff_lines(root: Path, groups: list[Group], record: list[Judged]) -> list[str]:
+    found = [
+        (group, gate, values)
+        for group in groups
+        for gate in group["checks"]
+        for directory, owner, arguments, settings in record
+        if owner is gate
+        and directory == root / group["path"]
+        and (values := ruff_values(arguments, settings))
+    ]
+    owners = {(id(group), id(gate)): (group, gate) for group, gate, _ in found}
+    labels = Counter(label(group, gate) for group, gate in owners.values())
     sets: dict[tuple[str, ...], list[str]] = {}
-    pairs = [(group, gate) for group in groups for gate in group["checks"]]
-    for group, gate in pairs:
-        for directory, owner, arguments, settings in record:
-            if (
-                owner is gate
-                and directory == root / group["path"]
-                and (values := ruff_values(arguments, settings))
-            ):
-                names = sets.setdefault(values, [])
-                name = f"{gate['name']} ({group['path']})"
-                names += [] if name in names else [name]
+    for group, gate, values in found:
+        name = label(group, gate, groups if labels[label(group, gate)] > 1 else None)
+        names = sets.setdefault(values, [])
+        names += [] if name in names else [name]
     named = len(sets) > 1
     return [
         f"Hard Eng limits, Ruff: {', '.join(values)}"
         + (f" (gates: {', '.join(sorted(names))})." if named else ".")
         for values, names in sets.items()
     ]
+
+
+def label(group: Group, gate: Gate, groups: list[Group] | None = None) -> str:
+    from process_group import gate_selector
+
+    plain = f"{group['path']}/{gate['name']}"
+    qualifier = gate_selector(group, gate, groups).removesuffix(plain)
+    return f"{gate['name']} ({qualifier}{group['path']})"
 
 
 def judged_fallow(gate: Gate, directory: Path) -> bool:
