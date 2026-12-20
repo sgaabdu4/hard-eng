@@ -1,9 +1,11 @@
 """A failed check ends with one block that lists every failure of the run (#1634)."""
 
 import inspect
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 import change_size
 import debt
@@ -11,10 +13,14 @@ import plans
 import process_group
 import pytest
 import regression_red
+import test_shards
 from conftest import commit, git
+from gate_config import DEBT_FILE
+from test_debt_layouts import APPLE, update_project
 from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
 from test_regression_red import _python_group
 
+shard_project = test_shards.shard_project
 BLOCK = "Hard Eng: every failure of this run"
 TWO = "2 failures that are not gates are listed above"
 LINT = "./lint"
@@ -186,14 +192,33 @@ def test_each_kind_of_failure_has_its_line(
             f"gates are listed above; {BLOCKED}"
         ),
     ]
-    plans.report_stage(True, None, [], others=([], [], [], [], False))
-    assert capsys.readouterr().out.splitlines() == [
-        f"{BLOCK} (1):",
-        "  the update judgement of this Hard Eng update failed; its findings are above",
-        (
-            f"Hard Eng: verification failed; 1 failure that is not a gate is listed "
-            f"above; {BLOCKED}"
-        ),
+
+
+def test_a_raised_update_judgement_reaches_the_block_with_the_failed_gate(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base, _ = update_project(runner, shard_project, monkeypatch, None, False)
+    record = json.loads((shard_project / DEBT_FILE).read_text())
+    del record["gates"]["app/swift-lint"]
+    (shard_project / DEBT_FILE).write_text(json.dumps(record))
+    git(shard_project, "commit", "-qam", "a Swift gate with no record")
+    capsys.readouterr()
+    with pytest.raises(ValueError, match="lacks 1 it finds") as raised:
+        runner.check(base=base, verify_plan=False, languages=APPLE, full=True)
+    rule = (
+        "HE-DEBT-SHRINK-ONLY: a new hard-eng.debt.json starts with one schedule of "
+        "its 1 lines and prs 0; run `python3 .hooks/hard-eng.py adopt`"
+    )
+    out = capsys.readouterr().out.splitlines()
+    heads = [line for line in out if line.startswith(BLOCK)]
+    assert heads == [f"{BLOCK} (3):"]
+    assert out[out.index(heads[0]) + 1 :][:3] == [
+        "  gate failed: app/swift-lint",
+        f"  rule refusal: {rule}",
+        f"  update judgement failed: {raised.value}",
     ]
 
 

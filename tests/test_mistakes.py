@@ -225,7 +225,7 @@ def test_mistakes_leaves_out_the_recap_block_of_a_failed_check(tmp_path: Path) -
             "Hard Eng: every failure of this run (3):\n"
             f"  plan fault: plan: {fault}\n"
             "  regression proof failed: `tests/test_a.py::test_x` fails here\n"
-            "  the update judgement of this Hard Eng update failed; its findings are above\n"
+            "  update judgement failed: HE-DEBT-SHRINK-ONLY: a stale record line\n"
             "Hard Eng: verification failed; 3 failures that are not gates are listed "
             "above; the next stage is blocked.\n",
         )
