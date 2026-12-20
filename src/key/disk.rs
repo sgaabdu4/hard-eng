@@ -480,6 +480,16 @@ mod tests {
     }
 
     #[test]
+    fn aged_tree_misses_after_a_same_size_rewrite_with_restored_mtime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        check_aged_tree_edit("aged-rewrite", |root| {
+            let file = root.join("one");
+            fs::write(&file, "new")?;
+            fs::File::open(file)?.set_modified(std::time::UNIX_EPOCH)
+        })
+    }
+
+    #[test]
     fn aged_tree_misses_after_file_removal() -> Result<(), Box<dyn std::error::Error>> {
         check_aged_tree_edit("aged-remove", |root| fs::remove_file(root.join("extra")))
     }
