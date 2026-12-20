@@ -32,8 +32,8 @@ from tool_setup import (
 TOOL_HOLDS: list[JsonObject] = [
     {
         "package": "semgrep",
-        "version": "1.189.0",
-        "reason": "Semgrep 1.188.0 and 1.189.0 miss 22 await-in-loop findings that 1.187.0 reports (semgrep/semgrep#12131); the pin moves when a release passes the hot-path tests",
+        "version": "1.190.0",
+        "reason": "Semgrep 1.188.0 to 1.190.0 miss 22 await-in-loop findings that 1.187.0 reports (semgrep/semgrep#12131); the pin moves when a release passes the reviewer-input hot-path test",
         "until": "2026-12-26",
     },
     {
