@@ -619,6 +619,23 @@ def retired_integration_files(root: Path) -> list[str]:
     return retired
 
 
+def read_mcp_servers(
+    root: Path, name: str
+) -> tuple[JsonObject, str, JsonObject, set[str]]:
+    target = root / name
+    current: JsonObject = read_project_file(target, root) if target.exists() else {}
+    before = json.dumps(current)
+    existing = current.setdefault("mcpServers", {})
+    if not isinstance(existing, dict):
+        raise TypeError(f"Conflicting MCP servers in {name}; expected an object")
+    removed = {
+        key for key, settings in existing.items() if retired_server(key, settings)
+    }
+    for key in removed:
+        del existing[key]
+    return current, before, existing, removed
+
+
 def configure_mcp(
     root: Path,
     changes: dict[str, str],
@@ -637,16 +654,7 @@ def configure_mcp(
         and service.lower() not in detected
     }
     target = root / ".mcp.json"
-    current: JsonObject = read_project_file(target, root) if target.exists() else {}
-    before = json.dumps(current)
-    existing = current.setdefault("mcpServers", {})
-    if not isinstance(existing, dict):
-        raise TypeError("Conflicting MCP servers in .mcp.json; expected an object")
-    removed = {
-        name for name, settings in existing.items() if retired_server(name, settings)
-    }
-    for name in removed:
-        del existing[name]
+    current, before, existing, removed = read_mcp_servers(root, ".mcp.json")
     from agy_plugins import is_git_ignored, is_symlink_destination
 
     claude_ignored = is_git_ignored(root, ".mcp.json")
@@ -784,15 +792,7 @@ def configure_agy_mcp(
 ) -> list[str]:
     name = ".agents/mcp_config.json"
     target = root / name
-    current: JsonObject = read_project_file(target, root) if target.exists() else {}
-    before = json.dumps(current)
-    existing = current.setdefault("mcpServers", {})
-    if not isinstance(existing, dict):
-        raise TypeError(f"Conflicting MCP servers in {name}; expected an object")
-    for server in {
-        key for key, settings in existing.items() if retired_server(key, settings)
-    }:
-        del existing[server]
+    current, before, existing, _ = read_mcp_servers(root, name)
     from agy_plugins import is_git_ignored, is_symlink_destination, sync_agy_plugins
 
     parsed_codex: object = (
