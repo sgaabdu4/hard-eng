@@ -260,7 +260,8 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
 
     monkeypatch.delenv("UV_CACHE_DIR")
     monkeypatch.setenv("CI", "true")
-    assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env()
+    cached = "UV_CACHE_DIR" in tool_setup.scanner_uv_env()
+    assert not cached
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
 
 
