@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import urllib.parse
 from collections.abc import Callable
@@ -351,6 +352,7 @@ def poetry_rows(text: str) -> list[Stale]:
 
 
 PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
+IOS_REFRESH = "`flutter build ios --config-only`"
 BUMP_HINT = " To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
 HOLD_HINT = (
     " Or, while a release cannot be taken yet, add a hold to this freshness check's "
@@ -646,7 +648,14 @@ def repair_text(
         .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
         .rstrip()
     )
-    return repair_step(f"Run `{step}`", on_base)
+    if tool != "flutter" or not (directory / "ios").is_dir():
+        return repair_step(f"Run `{step}`", on_base)
+    if sys.platform == "darwin":
+        return repair_step(f"Run `{step}`, then {IOS_REFRESH}", on_base)
+    return (
+        f"{repair_step(f'Run `{step}`', on_base)} "
+        f"Then, on a Mac, run {IOS_REFRESH} to refresh the iOS lock files."
+    )
 
 
 def failure_text(
