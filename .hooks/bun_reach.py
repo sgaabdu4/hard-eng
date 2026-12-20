@@ -15,13 +15,13 @@ TEST_ROLES = frozenset({"tests", "tests-behind-utc"})
 BUN_NAMES = frozenset({"bun", "bunx"})
 MISSING_PIN = (
     "The tests gate makes coverage only with the pinned Bun {pin}, and the tool store "
-    "has no {name} of it; the gate's own {name} is Bun {found}. Run "
+    "has no bun of it; the gate's own {name} is Bun {found}. Run "
     "`python3 .hooks/hard-eng.py check --full` once with a network connection to "
     "install the pinned tools."
 )
 INCOMPLETE_PIN = (
     "The tests gate makes coverage only with the pinned Bun {pin}, and the tool "
-    "store's Bun {pin} is incomplete: its {name} is absent or cannot run. Remove "
+    "store's Bun {pin} is incomplete: its bun is absent or cannot run. Remove "
     "the folder `{folder}`, then run `python3 .hooks/hard-eng.py check --full` once "
     "with a network connection to install the pinned tools."
 )
@@ -62,16 +62,14 @@ def without_store_bun(paths: list[str]) -> list[str]:
 def pinned_test_command(
     command: list[str], directory: Path, environment: dict[str, str]
 ) -> list[str]:
-    """A tests gate that starts Bun runs the store's executable of the same name, with the store first on PATH for its children, as CI does."""
+    """A tests gate that starts Bun runs the store's `bun`, `bunx` as `bun x`, with the store first on PATH for its children, as CI does."""
     pin, folder = pinned_bun()
-    program = folder / Path(command[0]).name
+    program, name = folder / "bun", Path(command[0]).name
     if program.is_file() and os.access(program, os.X_OK):
         environment["PATH"] = os.pathsep.join([str(folder), environment["PATH"]])
-        return [str(program), *command[1:]]
+        return [str(program), *(["x"] if name == "bunx" else []), *command[1:]]
     if folder.parent.is_dir():
-        raise ValueError(
-            INCOMPLETE_PIN.format(pin=pin, name=program.name, folder=folder.parent)
-        )
+        raise ValueError(INCOMPLETE_PIN.format(pin=pin, folder=folder.parent))
     try:
         answer = subprocess.run(
             [command[0], "--version"],
@@ -85,7 +83,7 @@ def pinned_test_command(
         found = answer.stdout.strip() or "none"
     except OSError:
         found = "none"
-    raise ValueError(MISSING_PIN.format(pin=pin, name=program.name, found=found))
+    raise ValueError(MISSING_PIN.format(pin=pin, name=name, found=found))
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:
