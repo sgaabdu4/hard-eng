@@ -554,7 +554,7 @@ def ruff_lines(root: Path, groups: list[Group], record: list[Judged]) -> list[st
                 and (values := ruff_values(arguments, settings))
             ):
                 names = sets.setdefault(values, [])
-                name = f"gate {gate['name']} ({directory.name})"
+                name = f"gate {gate['name']} ({group['path']})"
                 names += [] if name in names else [name]
     named = len(sets) > 1
     return [
