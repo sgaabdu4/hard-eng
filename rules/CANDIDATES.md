@@ -12,19 +12,34 @@ The reference hook misses this call. The syntax rule reports it in
 both languages. The 581 production files gave no extra hits. They do
 not establish how often the rule would stop a real test suite.
 
-## UI differences
+## UI findings from the first comparison
 
-The syntax checks ignore a quoted `"<button>"` or `"<details>"` outside
-markup and skip sibling keys computed from a variable. The text checks
-flag all three. A drag-library import exempts manual drag setup even
-without a package manifest. The reference checks the dependency list.
-Conversely, a dependency without an import does not exempt the file.
-Neither change added a finding in 581 production files.
+The reference alone reported 33 findings. The first two rows cover
+production. Each embedded example below counts once per language.
 
-The screen rule excludes bare stems such as `pl`, `h`, `row` and `from`
-that lack a utility value. It also distinguishes a style prop from a
-variable named `style`. The reference reported 13 additional class
-names on 581 production inputs.
+| Class | Count | Example | Verdict and reason |
+| --- | ---: | --- | --- |
+| Local selectors | 12 | `<div className="h"/>` | Reference wrong. Each bare class has a local CSS definition and lacks a utility value (four h, two pl, two col and one each of row, size, from and top). |
+| Local row class | 1 | `<div className="row-label"/>` | Reference wrong. The locally defined suffix names a role outside the grid row utilities. |
+| Bare stems together | 2 | `<Box className="h pl from top row col size"/>` | Reference wrong. Combining incomplete utility names supplies none of the missing values. |
+| Transition-like names | 2 | `const x = "my-transition-all transition-all-fast"` | Reference wrong. Neither custom class is a transition utility. |
+| Object declarations | 8 | `const style = {padding: 12, color: "red"}` | Reference wrong for screen styling. None of the four declarations passes a style prop, though literal values can fail a different check. |
+| Control text | 2 | `const a = "<button>"` | Reference wrong. A quoted tag creates no native control. |
+| Disclosure text | 2 | `const s = "<details>"` | Reference wrong. A quoted tag renders no disclosure. |
+| Repeated key binding | 2 | `<><X key={n}/><X key={n}/></>` | Engine missed a fault. Adjacent siblings read the same identifier without an intervening change. |
+| Unused drag import | 2 | `import {useSortable} from "@dnd-kit/sortable"; const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>` | Engine missed a fault. The unused import did not implement any of the drag handling. |
+
+All 30 findings on examples written for another rule are true hits.
+The reference reports these locations too.
+
+| Reporting rule and class | Count | Example | Reason |
+| --- | ---: | --- | --- |
+| Base controls | 6 | `<div draggable={false}><input/></div>` | All three drag examples render native inputs outside the library, including the checkbox. |
+| Screen style props | 4 | `<Box style={{width:"14px"}}/>` | Both width and touch action are assigned directly to a style prop. |
+| Screen utility strings | 8 | `const a="bg-[rgb(var(--tone))]"` | The two arbitrary colour classes, palette class and spacing class apply utilities even when a token supplies the colour. |
+| Screen transition | 2 | `<div className="hover:transition-all"/>` | A hover variant still styles a screen with a utility. |
+| Typed colour values | 8 | `const a="bg-[#abc]"` | Two hex classes and two functional colour classes specify raw colours. |
+| Typed palette | 2 | `clsx("hover:bg-red-500")` | The helper uses a default palette shade instead of a token. |
 
 ## hot-path-url-parse-in-loop
 

@@ -83,6 +83,13 @@ impl Scope {
         let token = matches!(ext, "js" | "ts") && theme(path);
         match self {
             Self::Owned | Self::Journey => true,
+            Self::OwnedSource => ext == "py" && !test(path),
+            Self::Module => {
+                ext == "py"
+                    && !path.ends_with("/__init__.py")
+                    && path != "__init__.py"
+                    && !(test(path) && path.split('/').any(|part| part == "fixtures"))
+            }
             Self::Test => test(path),
             Self::TestOrE2e => test(path) || e2e(path),
             _ if test(path) || !matches!(ext, "js" | "jsx" | "ts" | "tsx") => false,
@@ -200,6 +207,23 @@ impl<'a> Facts<'a> {
 
     fn ui_test(&self) -> bool {
         *self.ui_test.get_or_init(|| {
+            if self.tree.root().kind() == "module" {
+                return e2e(self.file)
+                    || self.tree.root().dfs().any(|node| {
+                        let module = match node.kind().as_ref() {
+                            "import_from_statement" => node.field("module_name"),
+                            "import_statement" => node.field("name"),
+                            _ => None,
+                        };
+                        module.is_some_and(|m| {
+                            let name = m.field("name").unwrap_or(m);
+                            matches!(
+                                name.text().split('.').next(),
+                                Some("playwright" | "selenium" | "appium")
+                            )
+                        })
+                    });
+            }
             e2e(self.file)
                 || self.file.ends_with(".jsx")
                 || self.file.ends_with(".tsx")

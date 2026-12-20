@@ -1,6 +1,76 @@
 use super::*;
 
 #[test]
+fn python_paths_and_imports_limit_hook_rules() -> Result<(), String> {
+    for (scope, file, prefix, expected) in [
+        ("owned-source", "src/a.py", "", true),
+        ("owned-source", "tests/a.py", "", false),
+        ("owned-source", "src/a.pyi", "", false),
+        ("owned-source", ".hooks/a.py", "", false),
+        ("module", "src/__init__.py", "", false),
+        ("module", "tests/fixtures/a.py", "", false),
+        ("module", "src/fixtures/a.py", "", true),
+        ("module", "tests/a.py", "", true),
+        ("module", "src/a.pyi", "", false),
+        ("test-or-e2e", "tests/a.py", "import selenium", true),
+        ("test-or-e2e", "test_a.py", "from appium import x", true),
+        (
+            "test-or-e2e",
+            "tests/a.py",
+            "import playwright.sync_api as p",
+            true,
+        ),
+        ("test-or-e2e", "tests/a.py", "# import playwright", false),
+        ("test-or-e2e", "tests/a.py", "import selenium_extra", false),
+        ("test-or-e2e", "tests/a.py", "", false),
+        ("test-or-e2e", "e2e/a.py", "", true),
+    ] {
+        let mut yaml = SAMPLE
+            .replace("TypeScript", "Python")
+            .replace("rule:", &format!("scope: {scope}\nrule:"));
+        if scope == "test-or-e2e" {
+            yaml = yaml
+                .replace(
+                    "pattern: bad()",
+                    "all: [{pattern: bad()}, {pattern: '$WAIT'}]\nwhen:\n  WAIT: uiTest",
+                )
+                .replace("source: bad()", "source: import playwright; bad()");
+        }
+        let engine = Engine::load(&[("first.python.yml", &yaml)])?;
+        let source = format!("{prefix}\nbad()");
+        assert_eq!(
+            !engine.scan([(file, source.as_str())])?.is_empty(),
+            expected,
+            "{scope} {file} {prefix}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_uses_the_same_reader_and_scope_checks() -> Result<(), String> {
+    let py = SAMPLE.replace("TypeScript", "Python");
+    let name = "first.python.yml";
+    refused(&py, name);
+    let engine = Engine::load(&[(name, &py), (NAME, SAMPLE)])?;
+    for (file, count) in [
+        ("src/a.py", 1),
+        ("src/a.pyi", 1),
+        ("src/test_a.py", 0),
+        ("tests/a.py", 0),
+        ("conftest.py", 0),
+        ("src/a.ts", 1),
+        ("src/a.py.txt", 0),
+    ] {
+        assert_eq!(engine.scan([(file, "bad()")])?.len(), count, "{file}");
+    }
+    assert!(engine.scan([("src/a.py", "def :")]).is_err());
+    let broken = py.replace("lines: [1]", "lines: [2]");
+    assert!(Engine::load(&[(name, &broken)]).is_err());
+    Ok(())
+}
+
+#[test]
 fn test_scope_uses_test_names_e2e_folders_and_imports() -> Result<(), String> {
     for (scope, file, prefix, expected) in [
         ("test", "src/a.ts", "", false),

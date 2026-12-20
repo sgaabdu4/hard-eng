@@ -16,6 +16,8 @@ pub enum Scope {
     TestOrE2e,
     Journey,
     Owned,
+    OwnedSource,
+    Module,
 }
 
 pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope), String> {
@@ -38,6 +40,8 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             Some("test-or-e2e") => Scope::TestOrE2e,
             Some("journey") => Scope::Journey,
             Some("owned") => Scope::Owned,
+            Some("owned-source") => Scope::OwnedSource,
+            Some("module") => Scope::Module,
             _ => return Err(format!("unknown scope {value}")),
         },
     };
@@ -56,7 +60,8 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
     let suffix = match language.as_str() {
         "typescript" | "ts" => "typescript",
         "javascript" | "js" | "jsx" => "javascript",
-        _ => return Err("expected TypeScript or JavaScript".into()),
+        "python" => "python",
+        _ => return Err("expected TypeScript, JavaScript or Python".into()),
     };
     let expected = format!("{id}.{suffix}.yml");
     if name != expected {

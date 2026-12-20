@@ -53,12 +53,29 @@ rule:
           - not:
               has:
                 stopBy: end
-                any:
-                  - kind: import_statement
-                  - kind: call_expression
-                    regex: '^(require|import)\('
                 all:
-                  - regex: '["''](?:@dnd-kit/|@atlaskit/pragmatic-drag-and-drop|sortablejs|vue-draggable-plus|svelte-dnd-action|@angular/cdk|react-aria|@react-aria/dnd|@formkit/drag-and-drop|@hello-pangea/dnd|@shopify/draggable)'
+                  - any: [{kind: identifier}, {kind: shorthand_property_identifier_pattern}]
+                  - pattern: $BINDING
+                  - not:
+                      inside: {kind: call_expression, field: function}
+                  - inside:
+                      stopBy: end
+                      any:
+                        - kind: import_statement
+                        - kind: variable_declarator
+                          regex: '=\s*(?:await\s+)?(?:require|import)\('
+                      all:
+                        - regex: '["''](?:@dnd-kit/|@atlaskit/pragmatic-drag-and-drop|sortablejs|vue-draggable-plus|svelte-dnd-action|@angular/cdk|react-aria|@react-aria/dnd|@formkit/drag-and-drop|@hello-pangea/dnd|@shopify/draggable)'
+                  - inside:
+                      stopBy: end
+                      kind: program
+                      has:
+                        stopBy: end
+                        kind: identifier
+                        pattern: $BINDING
+                        inside:
+                          stopBy: end
+                          any: [{kind: call_expression}, {kind: new_expression}]
 ---
 bad:
   - source: |-
@@ -75,6 +92,10 @@ bad:
     lines: [1]
   - source: 'const x=<ul style={{touchAction:"none"}}/>'
     lines: [1]
+  - source: 'import {useSortable} from "@dnd-kit/sortable"; const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
+    lines: [1]
+  - source: 'const sort=require("sortablejs"); const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
+    lines: [1]
 good:
   - 'useSensors(KeyboardSensor)'
 near:
@@ -82,4 +103,6 @@ near:
   - 'const el=<div draggable><input type="checkbox"/></div>'
   - 'const el=<div className="list handle touch-none"/>'
   - 'const el=<div onPointerMove={hover}/>'
-  - 'import {useSortable} from "@dnd-kit/sortable"; const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
+  - 'import {useSortable} from "@dnd-kit/sortable"; useSortable(item); const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
+  - 'import {useSortable as hook} from "@dnd-kit/sortable"; hook(item); const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
+  - 'const sort=require("sortablejs"); sort(item); const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'

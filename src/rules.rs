@@ -264,6 +264,7 @@ fn language(path: &str) -> Option<Language> {
         "ts" | "mts" | "cts" => Some(Language::TypeScript),
         "tsx" => Some(Language::Tsx),
         "js" | "jsx" | "mjs" | "cjs" => Some(Language::JavaScript),
+        "py" | "pyi" => Some(Language::Python),
         _ => None,
     }
 }

@@ -1,7 +1,8 @@
 # Syntax rules
 
 Add one file for each rule and language in this folder. Name it
-`<id>.typescript.yml` or `<id>.javascript.yml`. The build embeds every rule.
+`<id>.typescript.yml`, `<id>.javascript.yml` or `<id>.python.yml`.
+The build embeds every rule. Python rules read `.py` and `.pyi` files.
 Only README.md, CANDIDATES.md and LIMITS.md are documentation.
 TypeScript rules also run on TSX, and JavaScript rules also run on JSX.
 
@@ -72,6 +73,11 @@ generated sources. A branch restricted by `when: {WAIT: uiTest}` needs
 an E2E folder, JSX or TSX extension or UI library import. `uiSelector`
 also accepts Cypress files and calls. Test-or-E2E snippets run as a plain
 test path so UI-only examples must include their import.
+
+Python uses the same test, test-or-E2E and owned scopes. Its UI test
+imports are playwright, selenium and appium. Two scopes read owned
+`.py` files only. `owned-source` excludes tests. `module` includes tests
+and excludes package initializers and test fixtures.
 
 Use `constants: {DELAY: {below: 17}}` to require a numeric capture below
 17. Use `constants: {VALUE: {unlessText: {characters: 20, words: 2}}}`
