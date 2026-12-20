@@ -1,0 +1,117 @@
+id: positional-selectors
+language: Dart
+scope: test-or-e2e
+rule:
+  kind: call_expression
+  any:
+    - has: {field: function, regex: '\.\s*tapAt$'}
+      all:
+        - has: {field: arguments, regex: '^\(\s*(?:const\s+)?Offset\s*\([^,]+,'}
+    - has:
+        field: function
+        regex: '^(?:By\.(?:css|xpath|className)|document\.evaluate)$|\.(?:locator|frameLocator|frame_locator|querySelector(?:All)?|query_selector(?:_all)?|waitForSelector|wait_for_selector|find_elements?|findElements?|click|hover)$'
+      all:
+        - has:
+            field: arguments
+            has:
+              kind: string_literal
+              not: {regex: '^(?:r)?["'']\s*(?:text|role|label|placeholder|alt|title|data-testid|id)='}
+              any:
+                - regex: ':(?:nth-child|nth-of-type)\s*\('
+                - regex: '(?://|xpath=).*\[\s*(?:\d+|last\s*\(\s*\))\s*\]'
+                - regex: '["''\.][A-Za-z][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)+___?[A-Za-z0-9_-]{5,}|\._[A-Za-z]\w*_[A-Za-z0-9]{5,}_\d+'
+oncePerLine: true
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        tester.tapAt(const Offset(10, 20));
+        tester.tapAt(Offset(x, y));
+      }
+    path: embedded/integration_test/positional-selectors-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        tester.tapAt(Offset(1, 2));
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        By.css('ul:nth-child(2)');
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        By.xpath('//div[2]');
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        document.querySelector('button:nth-of-type(3)');
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        By.css('.Button_main__a9bc4');
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        By.className('Button_main__a9bc4');
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        document.evaluate('//div[last()]');
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        page.locator('button:nth-child(1)');
+      }
+    path: test/view_test.dart
+    lines: [2]
+good:
+  - source: |-
+      Future<void> f() async {
+        tester.tap(find.text('OK'));
+      }
+    path: embedded/integration_test/positional-selectors-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async {
+        tester.tapAt(point);
+      }
+    path: embedded/integration_test/positional-selectors-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        tester.tapAt(Offset.zero);
+      }
+    path: embedded/integration_test/positional-selectors-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        print("tapAt(Offset(x,y))");
+      }
+    path: embedded/integration_test/positional-selectors-near-2.dart
+  - source: |-
+      Future<void> f() async {
+        By.css('.heading');
+      }
+    path: test/view_test.dart
+  - source: |-
+      Future<void> f() async {
+        document.querySelector('td[data-index="1"]');
+      }
+    path: test/view_test.dart
+  - source: |-
+      Future<void> f() async {
+        list.find(':nth-of-type(2)');
+      }
+    path: test/view_test.dart

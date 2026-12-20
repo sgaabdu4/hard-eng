@@ -1,0 +1,81 @@
+id: ui-typed-values
+language: Dart
+scope: typed
+oncePerLine: true
+rule:
+  any:
+    - any: [{kind: call_expression}, {kind: const_object_expression}, {kind: new_expression}, {kind: constructor_invocation}]
+      regex: '^(?:(?:const|new)\s+)?Color(?:(?:\.new)?\(\s*0[xX]|\.from(?:ARGB|RGBO)?\()'
+    - kind: member_expression
+      regex: '^Colors\.[A-Za-z]'
+      not: {regex: '^Colors\.transparent$'}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        Color(0xff445566);
+        Colors.red;
+      }
+    path: embedded/ui/ui-typed-values-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        Color.fromARGB(1,2,3,4);
+      }
+    path: embedded/ui/ui-typed-values-bad-1.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Color(0xff000000);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Color.new(0xFFFF0000);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Colors.red; Colors.blue;
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Color(0xff000000); Colors.white;
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        new Color(0xff000000);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Color.fromRGBO(0,0,0,1);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+good:
+  - source: |-
+      Future<void> f() async {
+        theme.primary;
+      }
+    path: embedded/ui/ui-typed-values-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async {
+        Color(value);
+      }
+    path: embedded/ui/ui-typed-values-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        // Colors.red
+      }
+    path: embedded/ui/ui-typed-values-near-1.dart
+  - source: "void f() { Colors.transparent; }"
+    path: embedded/ui/view.dart
