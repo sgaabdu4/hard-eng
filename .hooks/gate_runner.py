@@ -737,13 +737,13 @@ def check(
                 config["packages"],
             )
             timeout = timeout or gate_times.gate_budget(ROOT)
-            plan_stage, late = change_size.deferred_stage(
+            stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
             )
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
             if not part:
-                rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+                rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
             before_gates(groups, quick, base)
@@ -766,9 +766,13 @@ def check(
                 ROOT,
                 base,
                 (start, installed, started, verify_plan),
-                (failed, plan_stage, FAILED_GATES, late, rules[1]),
+                (failed, stage, FAILED_GATES, late, rules[1]),
                 (quick, static, shard, gate, groups),
             )
+            if plan_stage == "Ready" and not (quick or static or shard or gate):
+                from resolved_settings import print_limits
+
+                print_limits(ROOT, groups, failed)
             mark_part(shard, False)
             return int(failed)
     except Exception as error:
