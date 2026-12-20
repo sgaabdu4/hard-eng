@@ -9,10 +9,11 @@ from functools import partial
 from pathlib import Path
 
 from command_words import direct, launch
-from decimate_resolved import decimate_hits, option_hits, scanned_folder
+from decimate_resolved import LIMITS, decimate_hits, option_hits, scanned_folder
 from decimate_resolved import default_config as decimate_defaults
 from dependency_graph import nested_package_patterns
 from fallow_report import (
+    HEALTH_LIMITS,
     named_config,
     native_fallow_command,
     native_scanner_command,
@@ -23,7 +24,7 @@ from gate_config import Gate, Group
 from project_files import keep
 from project_setup import package_script_invocation
 from ruff_settings import option_words
-from ruff_table import ruff_hits
+from ruff_table import parse, ruff_hits
 from scope_check import (
     RUFF_SUFFIXES,
     governing_samples,
@@ -281,11 +282,13 @@ def ruff_gate_hits(
     prefix, arguments, directory, gate, timeout = run
     checked = shown(list(prefix), arguments, directory, timeout)
     options = option_words(arguments)
+    judged: list[Judged] = keep("references", RUFF_SETTINGS, list)
     hits: list[str] = []
     for sample in governing_samples(directory, checked) or [None]:
         settings = printed(
             list(prefix), [*options, *([sample] if sample else [])], directory, timeout
         )
+        judged.append((gate, arguments, directory, settings))
         hits += [
             hit
             for hit in ruff_hits(
@@ -496,3 +499,91 @@ def judge_before_run(
     scan = group.get("language") == "dart" and gate.get("role") in SCAN_ROLES
     if fallow is not None or scan or scanner[:1] == ["dart-decimate"]:
         validate_resolved(root, [group], timeout, groups, gate)
+
+
+RUFF_SETTINGS = ("ruff settings",)
+RUFF_LIMITS = (
+    ("lint.mccabe.max-complexity", "linter.mccabe.max_complexity", "C901"),
+    ("lint.pylint.max-branches", "linter.pylint.max_branches", "PLR0912"),
+    ("lint.pylint.max-statements", "linter.pylint.max_statements", "PLR0915"),
+)
+Judged = tuple[Gate, list[str], Path, str]
+
+
+def selects(arguments: list[str], code: str) -> bool:
+    for index, word in enumerate(arguments):
+        flag, equals, value = word.partition("=")
+        chosen = value if equals else "".join(arguments[index + 1 : index + 2])
+        if flag in {"--select", "--extend-select"} and any(
+            name == "ALL" or (name and code.startswith(name))
+            for name in chosen.split(",")
+        ):
+            return True
+    return False
+
+
+def ruff_values(arguments: list[str], settings: str) -> tuple[str, ...]:
+    found = parse(settings)
+    return tuple(
+        f"{name} {found[key][0]}"
+        for name, key, code in RUFF_LIMITS
+        if found.get(key) and selects(arguments, code)
+    )
+
+
+def ruff_lines(groups: list[Group]) -> list[str]:
+    judged: list[Judged] = keep("references", RUFF_SETTINGS, list)
+    sets: dict[tuple[str, ...], list[str]] = {}
+    for gate in (gate for group in groups for gate in group["checks"]):
+        for owner, arguments, directory, settings in judged:
+            if (
+                owner is gate
+                and gate.get("role") in {"lint", "complexity"}
+                and (values := ruff_values(arguments, settings))
+            ):
+                names = sets.setdefault(values, [])
+                name = f"gate {gate['name']} ({directory.name})"
+                names += [] if name in names else [name]
+    named = len(sets) > 1
+    return [
+        f"Hard Eng limits, Ruff{' ' + ', '.join(names) if named else ''}: {', '.join(values)}."
+        for values, names in sets.items()
+    ]
+
+
+def judged_fallow(gate: Gate, directory: Path) -> bool:
+    try:
+        return fallow_invocation(gate["command"], directory) is not None
+    except ValueError:
+        return False
+
+
+def kind_lines(root: Path, groups: list[Group]) -> list[str]:
+    from fallow_table import HEALTH_KEYS
+
+    gates = [
+        (root / group["path"], gate) for group in groups for gate in group["checks"]
+    ]
+    health = ", ".join(
+        f"{name} {HEALTH_LIMITS[key]}" for name, key in HEALTH_KEYS.items()
+    )
+    decimate = ", ".join(f"{name} {value}" for name, value in LIMITS.items())
+    lines = {
+        f"Hard Eng limits, Fallow health: {health}. A CRAP score equal to health.maxCrap fails.": any(
+            judged_fallow(gate, directory) for directory, gate in gates
+        ),
+        f"Hard Eng limits, Decimate: {decimate}. A CRAP score equal to health.max_crap fails.": any(
+            decimate_kind(scan_command(directory, gate), gate.get("role")) == "judged"
+            for directory, gate in gates
+        ),
+    }
+    return [line for line, judged in lines.items() if judged]
+
+
+def limit_lines(root: Path, groups: list[Group]) -> list[str]:
+    return [*ruff_lines(groups), *kind_lines(root, groups)]
+
+
+def print_limits(root: Path, groups: list[Group], failed: bool) -> None:
+    for line in [] if failed else limit_lines(root, groups):
+        print(line)
