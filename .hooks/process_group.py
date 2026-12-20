@@ -628,14 +628,6 @@ def ci_repro_note(
     )
 
 
-def complete_log(log: TextIO) -> bool:
-    try:
-        judge_scanner_log("semgrep", log, 0)
-    except ValueError:
-        return False
-    return True
-
-
 GENERATED_FILES_NOTE = (
     "Generated Dart files are missing in this checkout. Run the code generation of "
     "this package, then run the check again. Give the gate that runs it the role "
