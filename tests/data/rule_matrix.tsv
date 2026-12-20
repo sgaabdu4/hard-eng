@@ -1,0 +1,139 @@
+rule.grammar	path	binding	enclosing	syntax	error	literal
+ai-sdk-retries.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+ai-sdk-retries.python	py,pyi	assignment,def,dotted,import,member,module alias,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+ai-sdk-retries.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+ai-sdk-retries.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+e2e-writes-through-ui.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+e2e-writes-through-ui.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+e2e-writes-through-ui.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+fixed-waits-tests.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+fixed-waits-tests.javascript	js,jsx,mjs,cjs	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional	before,around,after,file-wide	comment
+fixed-waits-tests.python	py,pyi	assignment,def,dotted,import,member,module alias,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+fixed-waits-tests.typescript	ts,mts,cts	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+fixed-waits-tests.tsx	tsx	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-bool-array.dart	dart	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-bool-array.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-bool-array.python	py,pyi	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-bool-array.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-bool-array.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-bool-array.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-in-process-cache.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-in-process-cache.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-in-process-cache.python	py,pyi	assignment,def,dotted,import,imported reference,member,module alias,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-in-process-cache.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-in-process-cache.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-in-process-cache.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-json-column.dart	dart	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-json-column.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-json-column.python	py,pyi	assignment,def,dotted,import,imported reference,member,module alias,rename,star,submodule	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-json-column.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+hot-path-json-column.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-json-column.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-json-column.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-next-frame.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-next-frame.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-next-frame.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-next-frame.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-regex-in-function.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-regex-in-function.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-regex-in-function.python	py,pyi	assignment,def,dotted,import,imported reference,member,module alias,parameter,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-regex-in-function.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+hot-path-regex-in-function.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-regex-in-function.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-regex-in-function.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-sequential-awaits.dart	dart	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-sequential-awaits.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-sequential-awaits.python	py,pyi	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-sequential-awaits.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-sequential-awaits.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-sequential-awaits.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-serial-helper.dart	dart	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-serial-helper.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-serial-helper.python	py,pyi	assignment,def,dotted,import,imported reference,member,module alias,parameter,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-serial-helper.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-serial-helper.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-serial-helper.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-set-in-loop.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-set-in-loop.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-set-in-loop.python	py,pyi	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-set-in-loop.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+hot-path-set-in-loop.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-set-in-loop.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-set-in-loop.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.python	py,pyi	assignment,def,dotted,import,imported reference,member,module alias,rename,star,submodule	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-url-parse-in-loop.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-whole-rows.dart	dart	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+hot-path-whole-rows.javascript	js,jsx,mjs,cjs	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional	before,around,after,file-wide	comment
+hot-path-whole-rows.python	py,pyi	assignment,def,dotted,import,member,module alias,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+hot-path-whole-rows.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+hot-path-whole-rows.swift	swift	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+hot-path-whole-rows.typescript	ts,mts,cts	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+hot-path-whole-rows.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
+pbt-guards.dart	dart	not applicable, reference checks syntax or test context, not an imported target	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+pbt-guards.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+pbt-guards.python	py,pyi	assignment,def,dotted,import,member,module alias,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+pbt-guards.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+pbt-guards.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+pbt-guards.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+pbt-guards.yaml	yaml,yml	not applicable, matches literal data or command tokens	mapping	quote,sequence	before,around,after,file-wide	comment
+positional-selectors.dart	dart	not applicable, reference checks syntax or test context, not an imported target	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+positional-selectors.javascript	js,jsx,mjs,cjs	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional	before,around,after,file-wide	comment
+positional-selectors.python	py,pyi	assignment,def,dotted,import,member,module alias,rename,star,submodule	wrapper	group,f-string	before,around,after,file-wide	comment
+positional-selectors.typescript	ts,mts,cts	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+positional-selectors.tsx	tsx	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+python-dead-code-ast.python	py,pyi	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,f-string	before,around,after,file-wide	comment
+real-clock-tests.dart	dart	not applicable, reference checks syntax or test context, not an imported target	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+real-clock-tests.javascript	js,jsx,mjs,cjs	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional	before,around,after,file-wide	comment
+real-clock-tests.typescript	ts,mts,cts	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+real-clock-tests.tsx	tsx	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+rust-switch-off-guards.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
+silent-drops.dart	dart	not applicable, reference checks syntax or test context, not an imported target	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+silent-drops.javascript	js,jsx,mjs,cjs	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional	before,around,after,file-wide	comment
+silent-drops.python	py,pyi	assignment,def,dotted,import,member,module alias,parameter,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
+silent-drops.typescript	ts,mts,cts	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+silent-drops.tsx	tsx	not applicable, reference checks syntax or test context, not an imported target	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-atomic-layers.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-atomic-layers.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-atomic-layers.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-base-elements-in-library.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-base-elements-in-library.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-base-elements-in-library.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-colour-literal.css	css,scss,less	not applicable, matches literal data or command tokens	selector	selector,spacing	before,around,after,file-wide	comment
+ui-colour-literal.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+ui-colour-literal.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-colour-literal.swift	swift	not applicable, matches markup, property values or style tokens independent of imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+ui-colour-literal.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-colour-literal.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-disclosure-part.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-disclosure-part.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-disclosure-part.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-drag-source.javascript	js,jsx	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+ui-drag-source.typescript	ts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-drag-source.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-duplicate-react-key.javascript	jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-duplicate-react-key.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-loading-states.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-loading-states.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-screen-styling.dart	dart	not applicable, matches markup, property values or style tokens independent of imports	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+ui-screen-styling.javascript	js,jsx	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+ui-screen-styling.swift	swift	not applicable, matches markup, property values or style tokens independent of imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+ui-screen-styling.typescript	ts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-screen-styling.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-transition-all.css	css,scss,less	not applicable, matches literal data or command tokens	selector	selector,spacing	before,around,after,file-wide	comment
+ui-transition-all.dart	dart	not applicable, matches markup, property values or style tokens independent of imports	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+ui-transition-all.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-transition-all.swift	swift	not applicable, matches markup, property values or style tokens independent of imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+ui-transition-all.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-transition-all.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-typed-values.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+ui-typed-values.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-typed-values.swift	swift	not applicable, matches markup, property values or style tokens independent of imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
+ui-typed-values.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+ui-typed-values.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
+workflow-cache-warnings.yaml	yaml,yml	not applicable, matches literal data or command tokens	mapping	quote,sequence	before,around,after,file-wide	comment
+workflow-secret-upload.yaml	yaml,yml	not applicable, matches literal data or command tokens	mapping	quote,sequence	before,around,after,file-wide	comment

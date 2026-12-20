@@ -337,6 +337,55 @@ fn variants(source: &str, lang: Lang) -> Result<BTreeSet<(&'static str, String)>
     Ok(output)
 }
 
+#[path = "rule_variants/matrix.rs"]
+mod matrix;
+
+#[test]
+fn every_rule_has_sweep_dimensions() -> Result<(), String> {
+    let table = include_str!("data/rule_matrix.tsv");
+    let sites = include_str!("data/rule_sites.jsonl");
+    let samples = matrix::cases(table, sites)?;
+    assert!(matrix::cases(&table.lines().skip(2).collect::<Vec<_>>().join("\n"), sites).is_err());
+    assert!(matrix::cases(&table.replacen("\twrapper\t", "\t\t", 1), sites).is_err());
+    assert!(!samples.is_empty());
+    println!("{} dimension cases", samples.len());
+    if let Some(path) = std::env::var_os("RULE_MATRIX") {
+        let engine = Engine::embedded()?;
+        let mut out = std::io::BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
+        for (id, path, dimension, site, text) in samples {
+            let context = Context {
+                ui: path.starts_with("ui/") || path.contains("/ui/"),
+                library: path.starts_with("ui/lib/"),
+                ..Context::default()
+            };
+            let scan = engine.scan_with_context([(path.as_str(), text.as_str(), context)])?;
+            let mut lines: Vec<_> = scan
+                .findings
+                .iter()
+                .filter(|h| h.rule.as_ref() == Some(&id))
+                .filter_map(|h| h.line)
+                .collect();
+            lines.sort_unstable();
+            writeln!(
+                out,
+                "{}",
+                json!([
+                    id,
+                    path,
+                    dimension,
+                    site,
+                    text,
+                    lines,
+                    !scan.partial_files.is_empty()
+                ])
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        out.flush().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 type Example = (String, Lang, String, String);
 
 fn examples() -> Result<Vec<Example>, String> {
