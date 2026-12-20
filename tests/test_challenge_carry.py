@@ -86,6 +86,15 @@ def carries(
     return code == 0
 
 
+def carries_as_a_same_change_rebase(branch: Path) -> None:
+    """After `carries` gave the clean result: no reviewer request was made, and the head carries only because its delta round has nothing to read."""
+    head = git(branch, "rev-parse", "HEAD")
+    assert challenge_host.requests(branch) == []
+    record = challenge_host.finished(branch, head)
+    assert record["outcome"] == "clean"
+    assert record["carried_reason"] == "same-change-rebase"
+
+
 @pytest.fixture
 def carries_after(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -169,44 +178,44 @@ def rebase_after_clean(
     return git(branch, "rev-parse", "HEAD")
 
 
-@pytest.mark.parametrize(
-    ("base_seed", "branch_files", "base_move"),
-    [
-        # Direct dependency changed on base.
-        (
-            {"dep.py": "X = 1\n"},
-            {"extra.py": "import dep\nV = dep.X\n"},
-            {"dep.py": "X = 2\n"},
-        ),
-        # Transitive dependency changed on base.
-        (
-            {"leaf.py": "L = 1\n", "mid.py": "import leaf\nM = leaf.L\n"},
-            {"extra.py": "import mid\nV = mid.M\n"},
-            {"leaf.py": "L = 2\n"},
-        ),
-        # Base adds a caller importing the branch file.
-        ({}, {"extra.py": "V = 1\n"}, {"caller.py": "import extra\nR = extra.V\n"}),
-        # Base touches a JS file imported by the branch.
-        (
-            {"src/dep.ts": "export const x = 1;\n"},
-            {"src/feat.ts": "import { x } from './dep';\nexport const y = x;\n"},
-            {"src/dep.ts": "export const x = 2;\n"},
-        ),
-        # Branch uses a dynamic import (fail closed).
-        (
-            {},
-            {"extra.py": "import importlib\nm = importlib.import_module('other')\n"},
-            {"other.py": "X = 1\n"},
-        ),
-        # Base changes config / harness / non-analyzable / ancestor barrel files.
-        ({}, {"extra.py": "V = 1\n"}, {"pyproject.toml": "[project]\nname = 'a'\n"}),
-        ({}, {"extra.py": "V = 1\n"}, {"conftest.py": "X = 1\n"}),
-        ({}, {"extra.py": "V = 1\n"}, {"db/schema.sql": "CREATE TABLE t (id INT);\n"}),
-        ({}, {"extra.py": "V = 1\n"}, {"Sources/App.swift": "let x = 1\n"}),
-        ({}, {"pkg/mod.py": "V = 1\n"}, {"pkg/__init__.py": "from .mod import V\n"}),
-    ],
-)
-def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
+CONNECTED_SHAPES: list[tuple[dict[str, str], dict[str, str], dict[str, str]]] = [
+    # Direct dependency changed on base.
+    (
+        {"dep.py": "X = 1\n"},
+        {"extra.py": "import dep\nV = dep.X\n"},
+        {"dep.py": "X = 2\n"},
+    ),
+    # Transitive dependency changed on base.
+    (
+        {"leaf.py": "L = 1\n", "mid.py": "import leaf\nM = leaf.L\n"},
+        {"extra.py": "import mid\nV = mid.M\n"},
+        {"leaf.py": "L = 2\n"},
+    ),
+    # Base adds a caller importing the branch file.
+    ({}, {"extra.py": "V = 1\n"}, {"caller.py": "import extra\nR = extra.V\n"}),
+    # Base touches a JS file imported by the branch.
+    (
+        {"src/dep.ts": "export const x = 1;\n"},
+        {"src/feat.ts": "import { x } from './dep';\nexport const y = x;\n"},
+        {"src/dep.ts": "export const x = 2;\n"},
+    ),
+    # Branch uses a dynamic import (fail closed).
+    (
+        {},
+        {"extra.py": "import importlib\nm = importlib.import_module('other')\n"},
+        {"other.py": "X = 1\n"},
+    ),
+    # Base changes config / harness / non-analyzable / ancestor barrel files.
+    ({}, {"extra.py": "V = 1\n"}, {"pyproject.toml": "[project]\nname = 'a'\n"}),
+    ({}, {"extra.py": "V = 1\n"}, {"conftest.py": "X = 1\n"}),
+    ({}, {"extra.py": "V = 1\n"}, {"db/schema.sql": "CREATE TABLE t (id INT);\n"}),
+    ({}, {"extra.py": "V = 1\n"}, {"Sources/App.swift": "let x = 1\n"}),
+    ({}, {"pkg/mod.py": "V = 1\n"}, {"pkg/__init__.py": "from .mod import V\n"}),
+]
+
+
+@pytest.mark.parametrize(("base_seed", "branch_files", "base_move"), CONNECTED_SHAPES)
+def test_a_rebase_onto_connected_code_or_config_carries_as_a_same_change_rebase(
     branch: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -215,43 +224,44 @@ def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
     base_move: dict[str, str],
 ) -> None:
     rebase_after_clean(branch, base_seed, branch_files, base_move)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "AGENTS.md",
-        ".agents/skills/code-review/references/challenge.md",
-        ".hooks/challenge.py",
-        ".hooks/challenge_bundle.py",
-        ".hooks/challenge_tree.py",
-        ".hooks/challenge_label.py",
-        ".hooks/challenge_quiet.py",
-        ".agents/models.json",
-        LINKED,
-    ],
-)
-def test_a_review_does_not_carry_when_the_base_changed_a_review_input(
-    carries_after: Callable[[dict[str, str]], bool], name: str
+REVIEW_INPUT_NAMES = [
+    "AGENTS.md",
+    ".agents/skills/code-review/references/challenge.md",
+    ".hooks/challenge.py",
+    ".hooks/challenge_bundle.py",
+    ".hooks/challenge_tree.py",
+    ".hooks/challenge_label.py",
+    ".hooks/challenge_quiet.py",
+    ".agents/models.json",
+    LINKED,
+]
+CI_HOOK_NAMES = [
+    ".github/workflows/hard-eng.yml",
+    ".gitlab-ci.yml",
+    ".husky/pre-push",
+    ".codex/hooks.json",
+    ".hooks/hard-eng.py",
+]
+
+
+@pytest.mark.parametrize("name", REVIEW_INPUT_NAMES)
+def test_a_base_change_of_a_review_input_carries_as_a_same_change_rebase(
+    branch: Path, carries_after: Callable[[dict[str, str]], bool], name: str
 ) -> None:
-    assert not carries_after({name: "changed\n"})
+    assert carries_after({name: "changed\n"})
+    carries_as_a_same_change_rebase(branch)
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        ".github/workflows/hard-eng.yml",
-        ".gitlab-ci.yml",
-        ".husky/pre-push",
-        ".codex/hooks.json",
-        ".hooks/hard-eng.py",
-    ],
-)
-def test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file(
-    carries_after: Callable[[dict[str, str]], bool], name: str
+@pytest.mark.parametrize("name", CI_HOOK_NAMES)
+def test_a_base_change_of_a_ci_or_hook_file_carries_as_a_same_change_rebase(
+    branch: Path, carries_after: Callable[[dict[str, str]], bool], name: str
 ) -> None:
-    assert not carries_after({name: "changed\n"})
+    assert carries_after({name: "changed\n"})
+    carries_as_a_same_change_rebase(branch)
 
 
 def test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change(
@@ -344,15 +354,20 @@ def test_the_round_after_a_carry_passes_the_earlier_review_text_once(
     assert prompt.count("UNIQUE-REVIEW-TEXT") == 1
 
 
-def test_a_review_does_not_carry_when_the_base_gained_a_project_skill(
-    carries_after: Callable[[dict[str, str]], bool],
-) -> None:
-    assert not carries_after({OTHER: "b\n", PROJECT_SKILL: "mine\n"})
+def project_skill_moved(branch: Path) -> None:
+    reviewed(branch)
+    moved(branch, {OTHER: "b\n", PROJECT_SKILL: "mine\n"})
 
 
-def test_a_review_does_not_carry_when_the_base_moved_a_hidden_submodule_pin(
+def test_a_base_that_gained_a_project_skill_carries_as_a_same_change_rebase(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    project_skill_moved(branch)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
+
+
+def pin_moved(branch: Path) -> None:
     def pin(sha: str) -> None:
         git(branch, "checkout", "-q", "main")
         write_parts(
@@ -370,12 +385,17 @@ def test_a_review_does_not_carry_when_the_base_moved_a_hidden_submodule_pin(
     reviewed(branch)
     pin("2" * 40)
     moved(branch, {OTHER: "b\n"})
-    assert not carries(branch, monkeypatch, capsys)
 
 
-def test_a_review_does_not_carry_when_the_base_changed_a_file_that_only_the_override_links(
+def test_a_base_that_moved_a_hidden_submodule_pin_carries_as_a_same_change_rebase(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    pin_moved(branch)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
+
+
+def override_link_moved(branch: Path) -> None:
     on_main(
         branch,
         {"AGENTS.override.md": f"See [more]({ONLY_LINKED}).\n", ONLY_LINKED: "a\n"},
@@ -383,7 +403,14 @@ def test_a_review_does_not_carry_when_the_base_changed_a_file_that_only_the_over
     )
     reviewed(branch)
     moved(branch, {ONLY_LINKED: "changed\n"})
-    assert not carries(branch, monkeypatch, capsys)
+
+
+def test_a_base_change_of_a_file_only_the_override_links_carries_as_a_same_change_rebase(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    override_link_moved(branch)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 def test_a_review_does_not_carry_after_a_newer_review_with_findings(
@@ -747,7 +774,7 @@ def test_plan_or_doc_only_does_not_carry_when_branch_linked_a_doc_after_branch_p
     assert not carries(branch, monkeypatch, capsys)
 
 
-@pytest.mark.parametrize(
+JS_RUST_FORMS = pytest.mark.parametrize(
     "case",
     [
         (
@@ -850,7 +877,10 @@ def test_plan_or_doc_only_does_not_carry_when_branch_linked_a_doc_after_branch_p
         "transitive-alias-via-mid",
     ],
 )
-def test_a_rebase_does_not_carry_on_unresolved_js_or_rust_import_forms(
+
+
+@JS_RUST_FORMS
+def test_a_rebase_on_unresolved_js_or_rust_import_forms_carries_as_a_same_change_rebase(
     branch: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -858,7 +888,8 @@ def test_a_rebase_does_not_carry_on_unresolved_js_or_rust_import_forms(
 ) -> None:
     base_seed, branch_files, base_move = case
     rebase_after_clean(branch, base_seed, branch_files, base_move)
-    assert not carries(branch, monkeypatch, capsys)
+    assert carries(branch, monkeypatch, capsys)
+    carries_as_a_same_change_rebase(branch)
 
 
 def test_disjoint_js_with_declared_external_dep_and_root_rust_still_carry(

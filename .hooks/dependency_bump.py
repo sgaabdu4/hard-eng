@@ -25,14 +25,27 @@ def repair_step(commands: str, on_base: bool) -> str:
 
 
 def repair_commands(message: str) -> list[str] | None:
-    """The repair commands of a freshness failure, or None when one step needs a person."""
-    from freshness import BUMP_HINT, HOLD_HINT
+    """The repair commands of a freshness failure, or None when one step needs a person; a step that only a Mac can run is left to `freshness_repairs`."""
+    from freshness import BUMP_HINT, HOLD_HINT, MAC_STEP
 
     if not message.startswith(OUTDATED):
         return None
     message = message.removesuffix(BUMP_HINT).removesuffix(HOLD_HINT)
     steps = (message.split(". ", 1)[1] if ". " in message else "").strip()
+    steps = steps.replace(MAC_STEP, "")
     return QUOTED.findall(steps) if AUTOMATIC.fullmatch(steps) else None
+
+
+def freshness_repairs(directory: Path, message: str) -> list[tuple[Path, str]] | None:
+    """(directory, command) of each repair of a freshness failure, then the steps-file line for iOS lock files that only a Mac can refresh; None when one step needs a person."""
+    from freshness import IOS_UNREFRESHED, MAC_STEP
+
+    commands = repair_commands(message)
+    if commands is None:
+        return None
+    return [(directory, step) for step in commands] + [(directory, IOS_UNREFRESHED)] * (
+        MAC_STEP in message
+    )
 
 
 def due_repairs(
@@ -78,24 +91,52 @@ def due_repairs(
                         directory=directory,
                     )
                 except ValueError as error:
-                    commands = repair_commands(str(error))
-                    if commands is None:
+                    found = freshness_repairs(directory, str(error))
+                    if found is None:
                         manual.append(f"{group['path']}: {error}")
-                    repairs += [(directory, step) for step in commands or []]
+                    repairs += found or []
     return repairs, manual
+
+
+def ios_failure(directory: Path) -> str:
+    """How the iOS lock refresh failed: a nonzero exit, the time limit or no start; empty when it passed."""
+    from freshness import IOS_COMMAND
+
+    try:
+        done = subprocess.run(
+            ["bash", "-c", IOS_COMMAND],
+            cwd=directory,
+            check=False,
+            timeout=STEP_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return f"ran past the {STEP_SECONDS} s limit"
+    except OSError as error:
+        return f"could not start: {error}"
+    return f"failed with exit {done.returncode}" if done.returncode else ""
 
 
 def apply_repairs(
     root: Path, repairs: list[tuple[Path, str]], manual: list[str], steps: Path
 ) -> int:
-    """Run each repair and list it in the steps file, which the PR body names."""
-    lines = []
+    """Run each repair and list it in the steps file, which the PR body names; a failed iOS refresh keeps the update before it and is left to a person."""
+    from freshness import IOS_COMMAND, IOS_UNREFRESHED
+
+    lines: list[str] = []
+    manual = [*manual]
     for directory, command in repairs:
-        lines.append(f"{directory.relative_to(root).as_posix()}: {command}")
+        place = directory.relative_to(root).as_posix()
+        lines.append(f"{place}: {command}")
         print(lines[-1], flush=True)
-        subprocess.run(
-            ["bash", "-c", command], cwd=directory, check=True, timeout=STEP_SECONDS
-        )
+        if command == IOS_UNREFRESHED:
+            continue
+        if command != IOS_COMMAND:
+            subprocess.run(
+                ["bash", "-c", command], cwd=directory, check=True, timeout=STEP_SECONDS
+            )
+        elif failure := ios_failure(directory):
+            lines[-1] = f"{place}: {IOS_UNREFRESHED}"
+            manual.append(f"{place}: `{IOS_COMMAND}` {failure}")
     steps.write_text("".join(f"{line}\n" for line in lines))
     if manual:
         print("A person must repair these:\n" + "\n".join(manual), file=sys.stderr)

@@ -2,11 +2,20 @@
 
 import json
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
-from freshness import BUMP_HINT, HOLD_HINT
-from test_freshness import PYPI, Registry, check, moves, poetry_dry_run
+from freshness import BUMP_HINT, HOLD_HINT, repair_text
+from test_freshness import (
+    PUB_UPGRADE,
+    PYPI,
+    Registry,
+    check,
+    freshness_gate,
+    moves,
+    poetry_dry_run,
+)
 
 SPLIT_LOCK = (
     '[[package]]\nname = "pytest"\nversion = "8.4.2"\n'
@@ -421,3 +430,29 @@ def test_fetch_json_caches_failures_across_concurrent_callers(
         results = [first.result(), *(f.result() for f in others)]
     assert hits == 1
     assert all(isinstance(err, TimeoutError) for err in results)
+
+
+IOS_REFRESH = "`flutter build ios --config-only`"
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("ios", [True, False], ids=["ios", "no-ios"])
+def test_the_flutter_update_step_refreshes_the_ios_lock_files_only_with_an_ios_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ios: bool, platform: str
+) -> None:
+    """A Flutter update that leaves the iOS lock files stale fails CI's iOS job; a project with no iOS folder keeps the plain step, and away from a Mac the refresh is named as a Mac step."""
+    monkeypatch.setattr(sys, "platform", platform)
+    if ios:
+        (tmp_path / "ios").mkdir()
+    stale = [("build_runner", "2.16.2", "2.17.1")]
+    gate = freshness_gate("flutter")
+    step = repair_text("flutter", gate, tmp_path / "r", tmp_path, (stale, False))
+    upgrade = f"Run `flutter {PUB_UPGRADE} build_runner`"
+    expected = {
+        False: f"{upgrade} in this PR.",
+        True: f"{upgrade}, then {IOS_REFRESH} in this PR."
+        if platform == "darwin"
+        else f"{upgrade} in this PR. Then, on a Mac, run {IOS_REFRESH} "
+        "to refresh the iOS lock files.",
+    }
+    assert step == expected[ios]

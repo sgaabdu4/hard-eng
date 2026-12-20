@@ -1,12 +1,16 @@
 """Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline."""
 
 import json
+import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
-from conftest import default_policy
+from conftest import commit, default_policy, git, init
+from debt import Record, shrink_problems
+from gate_config import DEBT_FILE
 from release_deploys import release_hits
 
 WORKFLOW = ".github/workflows/deploy.yml"
@@ -332,6 +336,98 @@ def test_a_production_project_based_on_its_default_branch_fails(
 ) -> None:
     text = deploy("  push:\n    branches: [main]\n")
     assert release_hits(released, {WORKFLOW: text}, gates(base)) == hits
+
+
+TWENTY_FIVE = {"gate": Counter({"a finding": 25})}
+
+
+def owed_steps(cut: int) -> str:
+    return MOVE.replace(
+        "Move to the release flow: 1.",
+        "Move to the release flow: merge a waiting Hard Eng update PR first, "
+        "as it owes no cut, and run this check again; 1.",
+    ).replace(
+        "2. on a branch `hotfix/release-flow` from `main`, ",
+        f"2. on a branch `hotfix/<slug>` from `main` that also fixes the {cut} recorded "
+        "findings the next PR into `main` must cut from hard-eng.debt.json "
+        "(HE-DEBT-SHRINK-ONLY), ",
+    )
+
+
+def task_branch(root: Path, base: Record, task: Record) -> Path:
+    """A task branch from `main`, which the remote holds with the `base` record; the branch holds some work and `task`, the record before or after `adopt`."""
+    project = root / "project"
+    init(project)
+    git(project, "branch", "-M", "main")
+    (project / DEBT_FILE).write_text(base.text())
+    commit(project, "base")
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(project, "switch", "-qc", "task")
+    (project / "work.txt").write_text("work\n")
+    (project / DEBT_FILE).write_text(task.text())
+    commit(project, "work")
+    return project
+
+
+def move_steps_of(project: Path) -> str:
+    [steps] = release_hits(
+        project, {WORKFLOW: deploy("  push:\n    branches: [main]\n")}, gates("main")
+    )
+    return steps
+
+
+@pytest.mark.parametrize("debt", ["{", None], ids=["broken-file", "no-file"])
+def test_a_project_with_no_readable_debt_record_gets_the_present_steps(
+    released: Path, debt: str | None
+) -> None:
+    if debt is not None:
+        (released / DEBT_FILE).write_text(debt)
+    assert move_steps_of(released) == MOVE
+
+
+def test_a_project_with_no_release_base_ref_gets_the_present_steps(
+    released: Path,
+) -> None:
+    """#1428: with no `origin/<release>` the debt check cannot judge the PR, so the steps name no cut."""
+    project = task_branch(
+        released, Record(TWENTY_FIVE, {}, [(25, 0)]), Record(TWENTY_FIVE, {}, [(25, 1)])
+    )
+    git(project, "update-ref", "-d", "refs/remotes/origin/main")
+    assert move_steps_of(project) == MOVE
+
+
+@pytest.mark.parametrize(
+    ("base", "task", "asked", "steps"),
+    [
+        (
+            Record(TWENTY_FIVE, {}, [(25, 0)]),
+            Record(TWENTY_FIVE, {}, [(25, 0)]),
+            ["Fix 2 more recorded findings"],
+            owed_steps(2),
+        ),
+        (
+            Record(TWENTY_FIVE, {}, [(25, 0)]),
+            Record(TWENTY_FIVE, {}, [(25, 1)]),
+            ["Fix 2 more recorded findings"],
+            owed_steps(2),
+        ),
+        (
+            Record(TWENTY_FIVE, {}, [(25, 0)], "an update"),
+            Record(TWENTY_FIVE, {}, [(25, 0)]),
+            [],
+            MOVE,
+        ),
+    ],
+    ids=["before-adopt", "after-adopt", "waiting-mark-on-the-release-base"],
+)
+def test_the_move_steps_name_the_cut_the_next_pr_owes(
+    released: Path, base: Record, task: Record, asked: list[str], steps: str
+) -> None:
+    """#1428: the steps ask the cut that HE-DEBT-SHRINK-ONLY asks of a PR into the release branch: adopt already counts this PR, and the PR that records a waiting update owes none (debt.waiting_problems)."""
+    project = task_branch(released, base, task)
+    answer = "\n".join(shrink_problems(project, "origin/main", True))
+    assert re.findall(r"Fix \d+ more recorded findings", answer) == asked
+    assert move_steps_of(project) == steps
 
 
 def test_a_staging_only_project_keeps_its_base_branch(released: Path) -> None:

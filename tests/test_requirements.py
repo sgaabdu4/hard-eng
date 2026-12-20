@@ -88,6 +88,18 @@ def test_reference_to_unknown_id_fails(tmp_path: Path) -> None:
         validate_requirements(root)
 
 
+@pytest.mark.parametrize(("prefix", "hint"), [(HE, True), (REQ, False)])
+def test_an_unknown_hard_eng_id_names_describing_the_rule_in_words(
+    tmp_path: Path, prefix: str, hint: bool
+) -> None:
+    """HE-REQUIREMENT-REGISTRY: a plan may cite a rule of a newer release that is not installed yet, so the refusal names a way out that works; a project rule ID gets no such hint."""
+    plan = f"Fix the findings of {prefix}-NEWER-RULE first.\n"
+    root = proven(tmp_path, **{"features/fix/PLAN.md": plan})
+    with pytest.raises(ValueError, match=f"names unknown {prefix}-NEWER-RULE") as error:
+        validate_requirements(root)
+    assert ("describe the rule in words" in str(error.value)) is hint
+
+
 def test_reference_to_retired_id_fails(tmp_path: Path) -> None:
     retired = f"## {HE}-OLD-RULE — Old\n\nStatus: Retired — use {COVERAGE_ID}\n"
     root = proven(

@@ -131,7 +131,8 @@ def records_yes(sections: dict[str, str], name: str) -> bool:
 
 EDIT_REFUSAL = (
     "HE-UI-SOURCE: this change edits DESIGN.md, the source of the fonts, colours and sizes of the screens. "
-    "Use a value that DESIGN.md already holds. "
+    "Drop the edit when it changes no token, value or rule: labels and screen text live in the code. "
+    "Or use a value that DESIGN.md already holds. "
     "Or ask the person, then record their yes in a row of Sources + coverage in a plan of this branch: "
     "`- <item>: Proposal — <the change to DESIGN.md>; yes — user, <place of the answer>`"
 )

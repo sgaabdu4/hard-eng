@@ -67,6 +67,19 @@ def test_a_design_md_edit_with_no_recorded_yes_is_refused(
     assert "record their yes" in message
 
 
+@pytest.mark.parametrize("edit", ["a text line", "a colour"])
+def test_the_design_md_refusal_names_dropping_the_edit_first(
+    tmp_path: Path, edit: str
+) -> None:
+    """HE-UI-SOURCE: a prose or token edit is still refused, and the first way out is to leave DESIGN.md unchanged, so an agent does not ask the person for an optional line."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS[edit])
+    message = refused(root)
+    ways = ["Drop the edit", "already holds", "record their yes"]
+    assert all(way in message for way in ways)
+    assert sorted(ways, key=message.index) == ways
+
+
 @pytest.mark.parametrize(
     "row",
     [

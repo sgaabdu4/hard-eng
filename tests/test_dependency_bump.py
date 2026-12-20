@@ -16,7 +16,7 @@ import tool_pins
 import tool_setup
 from conftest import init
 from dependency_bump import apply_repairs, bump, due_repairs, repair_commands
-from freshness import validate_freshness
+from freshness import repair_text, validate_freshness
 from gate_config import SOURCE_FILE, Gate, Group, JsonObject
 from test_setup import repository
 
@@ -117,6 +117,102 @@ def test_a_step_that_needs_a_person_fails_the_job() -> None:
         "in a separate PR first (baseline repair)."
     )
     assert repair_commands(deno_by_hand) is None
+
+
+UPGRADE = "flutter pub upgrade --major-versions --unlock-transitive a"
+IOS_COMMAND = "flutter build ios --config-only"
+UNREFRESHED = f"the iOS lock files are not refreshed; on a Mac, run `{IOS_COMMAND}`"
+
+
+def flutter_failure(directory: Path) -> str:
+    """The freshness failure of a Flutter project with an iOS folder, as this machine prints it."""
+    (directory / "ios").mkdir(exist_ok=True)
+    gate: Gate = {"name": "freshness", "role": "freshness", "command": ["flutter"]}
+    step = repair_text(
+        "flutter", gate, directory, directory, ([("a", "1", "2")], False)
+    )
+    return f"Outdated direct dependencies: a 1 → 2. {step}"
+
+
+def stub_flutter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: int) -> Path:
+    log = tmp_path / "flutter-calls.txt"
+    tool = tmp_path / "bin/flutter"
+    tool.parent.mkdir()
+    tool.write_text(
+        f'#!/bin/sh\necho "$*" >> {log}\n[ "$1" = build ] && exit {build}\nexit 0\n'
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
+    return log
+
+
+@pytest.mark.parametrize(
+    ("platform", "commands"),
+    [("darwin", [UPGRADE, IOS_COMMAND]), ("linux", [UPGRADE])],
+)
+def test_the_bump_reads_the_flutter_step_with_the_ios_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    commands: list[str],
+) -> None:
+    """On a Mac the bump runs the iOS refresh after the update; elsewhere it still runs the update, as before the iOS step."""
+    monkeypatch.setattr(sys, "platform", platform)
+    assert repair_commands(flutter_failure(tmp_path)) == commands
+
+
+def test_off_a_mac_the_bump_runs_the_update_and_lists_the_ios_step_for_a_mac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job passes, and the steps file that the PR body names says the iOS lock files still need a Mac."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    log = stub_flutter(tmp_path, monkeypatch, 0)
+    repairs = dependency_bump.freshness_repairs(tmp_path, flutter_failure(tmp_path))
+    assert repairs is not None
+    steps = tmp_path / "steps.txt"
+    assert apply_repairs(tmp_path, repairs, [], steps) == 0
+    assert log.read_text() == UPGRADE.removeprefix("flutter ") + "\n"
+    assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
+
+
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("exit", "failed with exit 3"),
+        ("timeout", "ran past the 1 s limit"),
+        ("start", "could not start"),
+    ],
+)
+def test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+    said: str,
+) -> None:
+    """A nonzero exit, a time limit and a start failure of the iOS step each keep the listed update, name the step for a person and fail the job: never a silent pass."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(dependency_bump, "STEP_SECONDS", 1)
+    ran: list[str] = []
+
+    def fake(
+        command: list[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        ran.append(command[-1])
+        if command[-1] == IOS_COMMAND and kind == "timeout":
+            raise subprocess.TimeoutExpired(command, 1)
+        if command[-1] == IOS_COMMAND and kind == "start":
+            raise FileNotFoundError(2, "No such file or directory", "bash")
+        return subprocess.CompletedProcess(command, 3 * (command[-1] == IOS_COMMAND))
+
+    monkeypatch.setattr(dependency_bump.subprocess, "run", fake)
+    repairs = dependency_bump.freshness_repairs(tmp_path, flutter_failure(tmp_path))
+    assert repairs is not None
+    steps = tmp_path / "steps.txt"
+    assert apply_repairs(tmp_path, repairs, [], steps) == 1
+    assert ran == [UPGRADE, IOS_COMMAND]
+    assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
+    assert f".: `{IOS_COMMAND}` {said}" in capsys.readouterr().err
 
 
 def test_setup_deletes_the_old_scheduled_bump_workflow(

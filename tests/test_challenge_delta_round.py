@@ -9,6 +9,7 @@ import challenge_carry
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
+from test_challenge_carry import carries, carries_as_a_same_change_rebase
 from test_challenge_delta import review_now
 
 FIRST = "src/a.py:3 `must fix` the list is read while it is empty\nVERDICT: findings"
@@ -379,14 +380,28 @@ def test_a_finding_on_a_resolved_conflict_line_counts(
     assert open_places == ["shared.py:5"]
 
 
-@pytest.mark.parametrize("last", [FIRST, "VERDICT: clean"], ids=["findings", "clean"])
-def test_a_rebase_onto_base_files_hunts_no_base_line(
+def rebased_onto_base_files(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
     first_review_of_a(branch, tmp_path, monkeypatch, last)
     on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
     on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
     git(branch, "rebase", "-q", "main")
+
+
+@pytest.mark.parametrize("last", [FIRST, "VERDICT: clean"], ids=["findings", "clean"])
+def test_a_rebase_onto_base_files_hunts_no_base_line(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    last: str,
+) -> None:
+    rebased_onto_base_files(branch, tmp_path, monkeypatch, last)
+    if last != FIRST:
+        assert carries(branch, monkeypatch, capsys)
+        carries_as_a_same_change_rebase(branch)
+        return
     head = git(branch, "rev-parse", "HEAD")
     assert challenge_carry.carried(branch, head) == {}
     output = (
