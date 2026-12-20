@@ -14,8 +14,13 @@ import pytest
 import regression_red
 from conftest import commit, git
 from gate_config import Gate, Group
-from plan_order import RegressionCandidate
-from test_regression_red import _python_group, _stub_finish_check, _write_py_report
+from plan_order import RegressionCandidate, order_problem
+from test_regression_red import (
+    _python_group,
+    _setup_calc_fix,
+    _stub_finish_check,
+    _write_py_report,
+)
 
 TEST = "tests/test_calc.py"
 TAX = f"{TEST}::test_tax"
@@ -299,3 +304,37 @@ def test_a_gate_with_no_language_owes_the_proof(owe: Owe, fix: str) -> None:
 def test_a_gate_outside_this_shard_job_owes_the_proof(owe: Owe, fix: str) -> None:
     out = owe([_python_group()], [_cand(fix)], shard="1")
     assert out == _expect("its tests gate ./tests does not run in this shard job", TAX)
+
+
+def test_an_owed_case_is_named_by_its_full_plan_node(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = "\n".join(
+        f"- [ ] Regression: {why}; `src/calc.py` → `{TEST}::test_total[{case}]`"
+        for why, case in (("zero", "zero"), ("dup", "zero"), ("pos", "positive"))
+    )
+    cases = "[pytest.param(0, 0, id='zero'), pytest.param(5, 10, id='positive')]"
+    test = (
+        "import pytest\nfrom src.calc import total\n\n"
+        f"@pytest.mark.parametrize('x,want', {cases})\n"
+        "def test_total(x: int, want: int) -> None:\n    assert total(x) == want\n"
+    )
+    fixed = "def total(x: int) -> int:\n    return x * 2\n"
+    base, _ = _setup_calc_fix(repository, test, fixed, rows)
+    _write_py_report(repository, TEST, ["test_total[positive]"])
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    capsys.readouterr()
+    with project_files.keeping("references"):
+        assert order_problem(repository, base) is None
+        found = regression_red.check_regressions(
+            repository, base, [_python_group()], [], None
+        )
+    assert (found, capsys.readouterr().out.splitlines()) == (
+        [],
+        [
+            _expect(NO_HEAD, f"{TEST}::test_total[zero]")[0],
+            "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
+        ],
+    )
