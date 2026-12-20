@@ -314,6 +314,7 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     env = {
         key: value for key, value in os.environ.items() if not key.startswith("GIT_")
     }
+    env.pop("HARD_ENG_GATE_STORE", None)
     env["PYTHONHASHSEED"] = "0"
     env["CLAUDE_PROJECT_DIR"] = str(clone)
     for name in PROXIES:
