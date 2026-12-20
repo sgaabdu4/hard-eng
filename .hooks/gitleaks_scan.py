@@ -19,6 +19,7 @@ WIDE_HISTORY = (
     "Secret history scan covers every remote branch, every tag and HEAD, as no base "
     "resolved; `check --base <remote default branch>` scans only this branch's commits."
 )
+EVERY_REF = "Secret history scan covers every commit of every ref."
 
 BIOME_CONFIG = "BIOME_CONFIG_PATH"
 TOOL_VARIABLES = re.compile(
@@ -372,8 +373,7 @@ def history_range(role: object, command: list[str], repository: Path) -> list[st
         None,
     )
     if at is None:
-        if PUSHABLE in command:
-            print(WIDE_HISTORY, flush=True)
+        print(WIDE_HISTORY if PUSHABLE in command else EVERY_REF, flush=True)
         return command
     base = command[at].removeprefix("--log-opts=").removesuffix("..HEAD")
     resolved = subprocess.run(
