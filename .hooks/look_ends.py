@@ -244,15 +244,12 @@ class Ends:
         return "" if self.delta and set(self.ids) <= set(self.delta) else design
 
     def note(self, unmeasured: bool = False) -> str:
-        """The text that tells the reviewer which images are in a closing read, which ones are in a design-delta read with their lines, and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count."""
-        shown = {
-            name: self.delta[name] for name in sorted(set(self.delta) - self.untouched)
-        }
-        closing = sorted(self.closing - self.untouched - set(shown))
+        """The text that tells the reviewer which images are in a closing read, which ones are in a design-delta read with their lines, and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count. Every image in a design-delta read gets its lines, also an untouched one: `judged` leaves the whole design out only when each image has them."""
+        closing = sorted(self.closing - self.untouched - set(self.delta))
         text = CLOSING_NOTE.format(names=", ".join(closing)) if closing else ""
         groups: dict[Delta, list[str]] = {}
-        for name, delta in shown.items():
-            groups.setdefault(delta, []).append(name)
+        for name in sorted(self.delta):
+            groups.setdefault(self.delta[name], []).append(name)
         for delta, names in groups.items():
             lines = "\n".join(f"{file}: {line}" for file, line in delta.lines)
             text += DELTA_NOTE.format(names=", ".join(names), lines=lines)
