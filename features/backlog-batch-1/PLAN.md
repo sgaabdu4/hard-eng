@@ -1,67 +1,61 @@
-# Backlog batch 1: six small faults
+# Backlog batch 1: one small fault
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
-Six open issues each get a test that fails on develop and a fix at the owner of the fault: #1491 faults 1 and 2, #1422, #1472, #1466, #1427 and #1450. Non-goals: #1491 faults 3 and 4 (a line for a red verdict in `check`, the offline download of the Dart reader); a reader that tells a crashed gate from findings by its text; any new check, option or dependency.
+One open issue gets a test that fails on develop and a fix at the owner of the fault: #1491 faults 1 and 2. Non-goals: #1422, #1466, #1427, #1472 and #1450, which left this batch by the coordinator rulings of 20 Dec 2026; #1491 faults 3 and 4 (a line for a red verdict in `check`, the offline download of the Dart reader); a reader that tells a crashed gate from findings by its text; any new check, option or dependency.
 Journeys: N/A — no person uses a screen or a message here; each fix changes a check, a printed line or a test.
 
 ## Sources + coverage
 
-Sources: the coordinator's builder brief of 20 Dec 2026 for this batch, read in full; issue #1491 (body), read in full; issue #1422 (body), read in full; issue #1472 (body), read in full; issue #1466 (body), read in full; issue #1427 (body and its acceptance list), read in full; issue #1450 (body), read in full.
-Reviewer: Pending — the brief lets this builder start no reader; the coordinator starts the second reader on this plan's first commit.
+Sources: the coordinator's builder brief of 20 Dec 2026 for this batch, read in full; issue #1491 (body), read in full; issue #1472 (body), read in full; issue #1427 (body and its acceptance list), read in full; issue #1450 (body), read in full; the coordinator's two messages of 20 Dec 2026 after the first report (four points and rulings 1 to 10), read in full; the coordinator's review round 1 message of 20 Dec 2026 and its review of `0f55d1ad1`, read in full; the coordinator's rulings of 20 Dec 2026 on the report at `3610e6462`, read in full; the coordinator's review round 2 of `447427b37` and its rulings of 20 Dec 2026, read in full; the coordinator's review round 3 of `155bc6498` and its rulings of 20 Dec 2026, read in full; the coordinator's review round 4 of `ad9faaf3b` and its ruling of 20 Dec 2026, read in full.
+Reviewer: a second reader, started by the coordinator, read the sources and this plan at `6563e6117`; it found six missing items (#1466 Blockers case, #1450 no input, #1450 trace, #1422 other launchers, the new-module rule, the other brief rules), six doubtful statuses (#1450 crash, #1450 print, the hook row, #1427 acceptance 2, #1491 fault 1) and four lines with added rules (#1472 `Sources:` lines and double quotes, #1466 Stop only, #1450 wording); each is a row or a repair below, per the coordinator's rulings of 20 Dec 2026; the #1422 and #1466 items left the batch with those issues. Review round 1 of `0f55d1ad1` found 10 must fix and 2 worth fixing: 6 in #1422 and 2 in #1466, which left the batch, one in #1472, one in #1427, whose repair needs room in `.hooks/gate_config.py` (1,000 lines), so #1427 left the batch, and the 2 worth-fixing points in `.hooks/debt_unrecorded.py`, which the coordinator files as a follow-up. Review round 2 of `447427b37` found 4 must fix and 3 worth fixing: 2 in #1472, which left the batch, one in #1491 (`tests/test_storage_hygiene.py`) and one in #1450 (a Ruff diagnostic split across two lines), repaired then; the 3 worth-fixing points in `.hooks/debt_unrecorded.py` and `tests/test_debt_unrecorded.py` go to follow-ups. Review round 3 of `155bc6498` found 5 must fix and 1 worth fixing: 3 in #1450, which left the batch and is reverted on top, the worth-fixing point with it, and 2 in #1491 (`tests/test_dart_pubspec.py` and `tests/test_performance_xcode_shell.py`), repaired here at the root: each fake stores only the named values that its test reads. Review round 4 of `ad9faaf3b` found 1 must fix in #1491: the uv spy in `tests/test_dart_pubspec.py` kept one list of names for two tests, so each test now passes its own names (coordinator ruling, 20 Dec 2026).
 Deliverables: None
 
-- #1491 fault 1, a failing assertion prints no mapping built from the process environment: In scope — no assertion in `tests/` prints a mapping built from the process environment
+- #1491 fault 1, a failing assertion prints no mapping built from the process environment: In scope — every present assertion in `tests/` that could print a mapping built from the process environment checks one value
 - #1491 fault 2, the tests read their own value of `UV_PROJECT_ENVIRONMENT`: In scope — pass with the caller's `UV_PROJECT_ENVIRONMENT` set and unset
 - #1491 faults 3 and 4: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
-- #1422, a script gate with a moved pin is changed: In scope — is changed when a tool that the script runs moved its pin
-- #1422, a script gate whose tool pin did not move, and a missing script: In scope — leave the gate unchanged and raise nothing
-- #1422, a script that runs two tools: In scope — also when the script runs two tools and one of them moved
-- #1472, a line that only names the skip text is not held: In scope — only in a code span or in double quotes is not held at Stop
-- #1472, a real skip with no words from the person is still held: In scope — a line that records a real skip with no words from the person is still held
-- #1466, every rule group in one run: In scope — names the problems of every rule group beside the question it waits for
-- #1466, no rule becomes weaker: In scope — show every problem that they showed before
-- #1427 acceptance 1, the reason names a project change: In scope — prints a reason that names a project change, never an installed file that the proof cleared
-- #1427 acceptance 2, an unproven installed rule file: In scope — an update with an unproven installed rule file still names that file
-- #1427 acceptance 3, the scope is equal: In scope — the checked packages are the same in both cases
-- #1450, each unrecorded finding with file, line and rule: In scope — prints each new finding that it did not record
-- #1450, a crashed gate as a gate error, not findings: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
-- Brief, no hook gets slower and no check becomes weaker: In scope — keeps the same file reads and process starts on the hook path
+- #1491 review, a fake stores named values only: In scope — no fake, spy or capture in a test file that this branch changes stores a copy of the process environment, alone or inside a tuple, list, dict or keyword arguments; a capture stores only the named values that its test reads
+- #1491 review round 4, names per test: In scope — a spy keeps no shared list of names: each test passes its own names to the spy, and the spy saves only those; a name that a test checks only for presence or absence is saved without its value
+- Brief, no hook gets slower: In scope — this branch changes no hook file
+- Brief, no check becomes weaker: In scope — no check becomes weaker
+- #1422: out of scope by the coordinator ruling of 20 Dec 2026; own pull request with a closed design: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1466: out of scope by the coordinator ruling of 20 Dec 2026; it moves to the plan-stage batch with its four known paths: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1427: out of scope by the coordinator ruling of 20 Dec 2026; own pull request that first makes room in gate_config.py: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1472: out of scope by the coordinator ruling of 20 Dec 2026; own pull request with a new design: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1450: out of scope by the coordinator ruling of 20 Dec 2026; its commits are reverted on top, and its design note is on the issue: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 
 ## Repository context
 
-Owners: `tests/test_regression_red_round8.py`, `tests/test_regression_red_cases.py` and the other test files that assert on a run environment (#1491); `.hooks/update_gates.py` (`changed`, `changed_gate_keys`) (#1422); `.hooks/turn_rules.py` (`plan_problems`) (#1472); `.hooks/plans.py` (`_draft_errors`) (#1466); `.hooks/gate_config.py` (`changed_packages`) (#1427); `.hooks/debt.py` (`record`, `written`) (#1450).
-Same cause: #1491 → every assert in `tests/` that has a mapping from the process environment as an operand: a scratch scan of all asserts lists each one, and each is repaired here. #1422 → the Biome path already follows a package script (`biome_command`); `changed` now follows one too, through the same `package_script_invocation` call. #1472 → `skip_problem` already drops quoted text before its test; `plan_problems` now does the same, except on a `Sources:` line, where the plan check counts the skip text anywhere. #1466 → the Ready path (`active_plan_errors`) and the Ready refusal of a Draft (`ready_gaps`) already list every group; only the Stop notice of a Clarification draft stopped at its question. #1427 → the only reason that `changed_packages` returns for an update is this one. #1450 → `judge` already prints new lines in their real form (`print_new`); `adopt` printed only a count.
-Single source: the skip text → `turn_rules.PATTERNS["user_skip"]` and the quoted-text pattern `turn_rules.QUOTED`, reused, not copied; the script-to-tool reading → `project_setup.package_script_invocation`, shared with `update_gates.biome_command`; the real spelling of a finding → `debt.real_forms` and `debt.print_new`, shared with `judge`.
+Owners: `tests/test_regression_red_round8.py`, `tests/test_regression_red_cases.py` and the other test files that assert on a run environment or capture one (#1491).
+Same cause: N/A — #1491 changes only test files and no hook file, so no fix has a red test; a scratch scan of every assertion and a scratch scan of every assignment and store call in the changed test files list each place with this cause, and each is repaired here.
+Single source: the names a capture keeps → the tuples that each test passes to its spy or holds beside it (`blocked`; `absent` and `UV_CACHE_DIR`; `kept` and `stripped`), read only by that test.
 
 ## Decisions + authorization
 
-Blockers: The second reader of the sources and this plan has not run: the brief lets this builder start no reader. The coordinator starts it on this plan's first commit; once its result is on the Reviewer line, the plan returns to Ready.
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — the coordinator's builder brief of 20 Dec 2026 authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
 
 ## Acceptance + steps
 
-- [ ] Regression: the two tests that build a run environment pass with the caller's `UV_PROJECT_ENVIRONMENT` set and unset → `tests/test_regression_red_round8.py::test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u` and `tests/test_regression_red_cases.py::test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd`; fixed files `tests/test_regression_red_round8.py` and `tests/test_regression_red_cases.py`
-- [ ] Logic: no assertion in `tests/` prints a mapping built from the process environment; each asserts on the one value → N/A — no test of test files exists and the brief rules out a new check; a scratch scan of every assert, kept outside the repository, lists none after the fix
-- [ ] Regression: a gate that runs a package script is changed when a tool that the script runs moved its pin, also when the script runs two tools and one of them moved; a script whose tools did not move, and a script that does not exist, leave the gate unchanged and raise nothing → `tests/test_debt_update.py::test_a_package_script_gate_is_changed_only_when_a_tool_it_runs_moved`; fixed file `.hooks/update_gates.py`
-- [ ] Regression: a plan line that names the text that records a skip by the person only in a code span or in double quotes is not held at Stop; a line that records a real skip with no words from the person is still held, also a `Sources:` entry that puts that text in a code span → `tests/test_turn_text.py::test_a_plan_line_that_only_names_the_skip_text_is_not_held`; fixed file `.hooks/turn_rules.py`
-- [ ] Regression: the Stop notice of a Clarification draft names the problems of every rule group beside the question it waits for and still holds no turn; Approval drafts and Ready plans show every problem that they showed before → `tests/test_plan_coverage.py::test_a_clarification_draft_names_its_coverage_problems_beside_its_question`; fixed file `.hooks/plans.py`
-- [ ] Regression: a proven update beside project changes that reach every package prints a reason that names a project change, never an installed file that the proof cleared; an update with an unproven installed rule file still names that file; the checked packages are the same in both cases → `tests/test_updates.py::test_the_reason_for_every_package_names_the_changes_that_widen_it`; fixed file `.hooks/gate_config.py`
-- [ ] Regression: `adopt` prints each new finding that it did not record, as the tool printed it (file, line and rule), before its count line → `tests/test_debt.py::test_adopt_prints_each_new_finding_that_it_did_not_record`; fixed file `.hooks/debt.py`
-- [ ] Logic: a fix on a hook path keeps the same file reads and process starts on the hook path → N/A — the coordinator times the hook paths with `hook_work.py`; the report names each fix that touches one
+- [ ] Logic: the two tests that build a run environment pass with the caller's `UV_PROJECT_ENVIRONMENT` set and unset; they pass on develop with it unset, so their red proof is the run with it set → `tests/test_regression_red_round8.py::test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u` and `tests/test_regression_red_cases.py::test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd`
+- [ ] Logic: every present assertion in `tests/` that could print a mapping built from the process environment checks one value → N/A — no test of test files exists and the brief rules out a new check; a scratch scan of every assert listed none after the fix; review round 2 found one more, the CI cache test in `tests/test_storage_hygiene.py`, which now saves the membership in a boolean, and a second scan of every assertion in the 22 test files that this branch changes listed no other; the scans are not kept, so the issue stays open (coordinator ruling, 20 Dec 2026)
+- [ ] Logic: this branch changes no hook file, so no hook gets slower → N/A — `git diff` of `.hooks/` against the branch base is empty
+- [ ] Logic: no check becomes weaker: each changed capture keeps the values that its assertions read, so they prove the same outcomes → `tests/test_dart_pubspec.py::test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env`, `tests/test_performance_xcode_shell.py::test_prepare_preserves_git_config_safe_directory_while_stripping_overrides` and `tests/test_mise_cache.py::test_tool_setup_redirects_native_dir_and_skips_double_offline_in_quick_mode`
+- [ ] Logic: no fake, spy or capture in a test file that this branch changes stores a copy of the process environment, alone or inside a tuple, list, dict or keyword arguments; a capture stores only the named values that its test reads → N/A — no test of test files exists and the brief rules out a new check; a scratch scan of every assignment and store call in the 20 changed test files found three captures that stored a copy, now changed to keep named values; every other hit is no fake or capture, holds a literal or a given dict, or is read one value at a time; the scan is not kept (coordinator ruling, 20 Dec 2026)
+- [ ] Logic: a spy keeps no shared list of names: each test passes its own names to the spy, and the spy saves only those; a name that a test checks only for presence or absence is saved without its value; only the uv spy is shared by two tests, and the git and mise spies sit inside one test each → `tests/test_dart_pubspec.py::test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env`, `tests/test_dart_pubspec.py::test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed` and `tests/test_performance_xcode_shell.py::test_prepare_preserves_git_config_safe_directory_while_stripping_overrides`
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: `check --base origin/develop --quick` on the clean branch at develop `8458e1c52` passed with exit 0 (no package reads the change; the secret scan found no leak). With `UV_PROJECT_ENVIRONMENT` set, the two #1491 tests fail on develop (2 failed, 16 passed).
+Evidence: `check --base origin/develop --quick` on the clean branch at develop `8458e1c52` passed with exit 0 (no package reads the change; the secret scan found no leak). With `UV_PROJECT_ENVIRONMENT` set, the two #1491 tests fail on develop (2 failed, 16 passed). The builder rebuilt the branch on develop `75e1a83f4` without the #1422, #1466 and #1427 commits, then on develop `b34b8bc68` without the #1472 commits (coordinator rulings, 20 Dec 2026). The coordinator rebased it onto develop `f5a007a76`, and the #1450 commits are reverted on top (coordinator ruling, 20 Dec 2026).
 Execution: One builder, issues in the order above. For each issue a test commit that fails on the unchanged code, then a fix commit; #1491 changes only tests, so its red proof is the run with the variable set. Focused tests after each fix; static and quick once at the end; the commit order check. The coordinator runs the second reader, `hook_work.py`, the rest shard, `challenge`, the Complete check, push and delivery.
 
 ## Risks + recovery
 
-A plan line that puts the skip text in a code span outside a `Sources:` line is no longer held; the plan check reads that text only on a `Sources:` line and at the start of an `E2E:` or `Real service:` value, so no recorded skip escapes. Recovery: revert the fix commit.
+Only test files change; a capture that keeps named values cannot show a value that its test does not list, and each test lists every value it reads. Recovery: revert the commit.
 
 ## ux_reference
 
@@ -70,11 +64,11 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: Pending — focused tests per fix, then static and quick on the head.
+Evidence: PENDING
 E2E: N/A — no user journey; each fix is proved by its unit test.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending — at task end.
+Retro: Pending — the task-end retro waits for the coordinator; the escaped-bug step is done: each fault is on develop, the unit-test gate is the gate that should have caught it, and each fix has a case there that fails on develop before its fix commit (red logs kept); #1491 fault 1 has no gate that can catch a new case, because the brief rules out a new check, so the issue stays open.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
