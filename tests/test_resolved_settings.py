@@ -11,7 +11,7 @@ import pytest
 from conftest import commit, configure, git, init, ready_plan
 from conftest import gate as command_gate
 from gate_config import Gate, Group
-from project_files import keeping
+from project_files import KEPT, keeping
 from resolved_settings import validate_resolved
 
 COMPLEXITY = [
@@ -565,7 +565,6 @@ def short_sentences(lines: list[str]) -> bool:
 )
 def test_a_gate_that_the_judge_compares_with_the_limits_gets_the_line_of_its_kind(
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
     gates: list[tuple[list[str], tuple[str, str]]],
     lines: list[str],
 ) -> None:
@@ -576,9 +575,7 @@ def test_a_gate_that_the_judge_compares_with_the_limits_gets_the_line_of_its_kin
     ]
     for index, group in enumerate(chosen):
         group["path"] = f"package{index}"
-    with keeping("references"):
-        resolved_settings.print_limits(tmp_path, chosen, False)
-    assert capsys.readouterr().out == "".join(f"{line}\n" for line in lines)
+    assert resolved_settings.limit_lines(tmp_path, chosen, []) == lines
     assert short_sentences(lines)
 
 
@@ -587,6 +584,7 @@ LIMITS = "lint.mccabe.max-complexity 10, lint.pylint.max-branches 12, lint.pylin
 EIGHT = "lint.mccabe.max-complexity 8"
 SETTINGS_EIGHT = "[tool.ruff.lint.mccabe]\nmax-complexity = 8\n"
 PACKAGE = {"pkg/pyproject.toml": SETTINGS_EIGHT, "pkg/a.py": "x = 1\n"}
+READY = ("Ready", None, None)
 
 
 @pytest.mark.parametrize(
@@ -678,8 +676,8 @@ def test_the_ruff_line_reads_the_judged_settings_of_a_gate_whose_command_selects
             chosen.append({"path": path, "checks": []})
         chosen[-1]["checks"].append({"name": role, "role": role, "command": command})
     with keeping("references"):
-        validate_resolved(root, chosen, 900, defer_gate_judges=True)
-        assert resolved_settings.limit_lines(root, chosen) == lines
+        validate_resolved(root, chosen, 900, defer_gate_judges=True, asked=READY)
+        assert KEPT["references"].get(resolved_settings.LIMIT_LINES, []) == lines
     assert short_sentences(lines)
 
 
@@ -736,3 +734,61 @@ def test_the_ready_check_names_only_the_gates_that_ran_and_starts_no_tool_for_th
     assert runs[0][1] == [f"Hard Eng limits, Ruff: {LIMITS}"]
     assert runs[1][1] == []
     assert runs[0][0] == runs[1][0]
+
+
+UNKEPT = ("annotations", "NoneType")
+KEPT_LINT = ("lint", "list")
+NO_LINT = ("lint", "NoneType")
+
+
+@pytest.mark.parametrize(
+    ("options", "complete", "records"),
+    [
+        pytest.param(["--plan-stage", "Ready"], False, [UNKEPT, KEPT_LINT], id="ready"),
+        pytest.param([], False, [UNKEPT, NO_LINT], id="pre-push full check"),
+        pytest.param(
+            ["--plan-stage", "Complete"], True, [UNKEPT, NO_LINT], id="complete"
+        ),
+        pytest.param(
+            ["--plan-stage", "Ready", "--gate", "lint"], False, [NO_LINT], id="one gate"
+        ),
+    ],
+)
+def test_only_a_run_that_can_print_records_the_ruff_settings(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    completed_plan: str,
+    options: list[str],
+    complete: bool,
+    records: list[tuple[str, str]],
+) -> None:
+    import resolved_settings
+
+    real: Callable[..., list[str]] = resolved_settings.ruff_gate_hits
+    seen: list[tuple[object, str]] = []
+
+    def spy(run: tuple[object, ...], *rest: object) -> list[str]:
+        gate = run[3]
+        assert isinstance(gate, dict)
+        record = rest[2] if len(rest) > 2 else None
+        seen.append((gate.get("role"), type(record).__name__))
+        return real(run, *rest)
+
+    monkeypatch.setattr(resolved_settings, "ruff_gate_hits", spy)
+    (tmp_path / "main.py").write_text("x = 1\n")
+    lint: dict[str, object] = {"name": "lint", "role": "lint", "command": LINT}
+    plain: dict[str, object] = {
+        "name": "annotations",
+        "role": "annotations",
+        "command": ANNOTATIONS,
+    }
+    configure(tmp_path, [lint, plain])
+    committed_ready_change(tmp_path, completed_plan)
+    if complete:
+        (tmp_path / "PLAN.md").write_text(completed_plan + "\nMore words.\n")
+    monkeypatch.setattr(
+        sys, "argv", ["hard-eng.py", "check", "--base", "HEAD", *options]
+    )
+    runner.main()
+    assert sorted(seen) == records

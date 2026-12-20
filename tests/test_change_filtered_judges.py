@@ -37,6 +37,7 @@ def test_a_base_run_judges_the_changed_group_against_every_group(
         every: list[Group] | None = None,
         *,
         defer_gate_judges: bool = False,
+        asked: tuple[object, ...] = (),
     ) -> None:
         seen.append([group["path"] for group in groups])
         seen.append([group["path"] for group in every or []])
