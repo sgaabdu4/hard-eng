@@ -85,6 +85,6 @@ to exclude text meeting both minimums. Each key names a capture without
 the dollar sign. A branch without that capture has no value test.
 
 The engine folds arithmetic on number literals and joins of string literals.
-A name may refer to a visible `const` with a literal initializer in this file.
-Calls, mutable bindings, imported values and expressions with names stay
+A name may refer to a visible `const` or an unreassigned `let` with a literal
+initializer in this file. Calls, reassigned bindings, imports and expressions with names stay
 unknown. An unknown value fails the numeric test and cannot exclude a hit.

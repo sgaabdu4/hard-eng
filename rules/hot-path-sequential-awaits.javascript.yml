@@ -1,54 +1,66 @@
 id: hot-path-sequential-awaits
 language: JavaScript
 rule:
-  all:
-    - any:
-        - all:
-            - pattern: const $A = await $X
-            - precedes:
-                stopBy: &statement
-                  not:
-                    kind: comment
-                pattern: const $B = await $Y
-        - all:
-            - pattern: let $A = await $X
-            - precedes:
-                stopBy: *statement
-                pattern: let $B = await $Y
-    - not:
-        precedes:
-          stopBy: *statement
-          has:
+  any:
+    - all:
+        - kind: variable_declarator
+        - has: {field: name, kind: identifier, pattern: $FIRST}
+        - has: {field: value, kind: await_expression}
+        - precedes:
+            stopBy: {not: {regex: '^,$'}}
             kind: variable_declarator
             has:
               field: value
-              has:
-                pattern: $A
-                any:
-                  - kind: identifier
-                  - kind: shorthand_property_identifier
-                stopBy: end
-    - not:
-        all:
-          - has:
-              kind: variable_declarator
-              has:
-                field: value
-                pattern: await $S.$M($$$)
-                has:
-                  kind: member_expression
-                  stopBy: end
-                  has:
-                    field: object
-                    pattern: $S
-                    regex: '(?:^|[._])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)|[a-z](?:S(?i:ession)|C(?i:onnection|onn|ursor|hannel)|T(?i:ransaction|rx|x)|R(?i:eadline|eader|l)|W(?i:riter|s)|S(?i:ocket)|D(?i:ialog)|L(?i:ock)|M(?i:utex)|Q(?i:ueue)|P(?i:age))(?:[^a-z]|$)'
-          - precedes:
+              kind: await_expression
+              not: {has: {pattern: $FIRST, stopBy: end}}
+    - all:
+        - any:
+            - all:
+                - pattern: const $A = await $X
+                - precedes:
+                    stopBy: &statement
+                      not:
+                        kind: comment
+                    pattern: const $B = await $Y
+            - all:
+                - pattern: let $A = await $X
+                - precedes:
+                    stopBy: *statement
+                    pattern: let $B = await $Y
+        - not:
+            precedes:
               stopBy: *statement
               has:
                 kind: variable_declarator
                 has:
                   field: value
-                  pattern: await $S.$N($$$)
+                  has:
+                    pattern: $A
+                    any:
+                      - kind: identifier
+                      - kind: shorthand_property_identifier
+                    stopBy: end
+        - not:
+            all:
+              - has:
+                  kind: variable_declarator
+                  has:
+                    field: value
+                    pattern: await $S.$M($$$)
+                    has:
+                      kind: member_expression
+                      stopBy: end
+                      has:
+                        field: object
+                        pattern: $S
+                        regex: '(?:^|[._])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page)(?:[^a-z]|$)|[a-z](?:S(?i:ession)|C(?i:onnection|onn|ursor|hannel)|T(?i:ransaction|rx|x)|R(?i:eadline|eader|l)|W(?i:riter|s)|S(?i:ocket)|D(?i:ialog)|L(?i:ock)|M(?i:utex)|Q(?i:ueue)|P(?i:age))(?:[^a-z]|$)'
+              - precedes:
+                  stopBy: *statement
+                  has:
+                    kind: variable_declarator
+                    has:
+                      field: value
+                      pattern: await $S.$N($$$)
 constraints:
   A:
     kind: identifier
@@ -56,6 +68,9 @@ constraints:
     kind: identifier
 ---
 bad:
+  - source: |-
+      const x = await f(), y = await g();
+    lines: [1]
   - source: |-
       const a = await one();
       const b = await two();

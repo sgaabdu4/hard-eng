@@ -160,7 +160,22 @@ fn initializer<'a>(node: &Node<'a>) -> Option<Node<'a>> {
             {
                 let pattern = binding.field("name")?;
                 if binds(&pattern, &name) {
-                    if pattern.kind() == "identifier" && declaration.child(0)?.kind() == "const" {
+                    let keyword = declaration.child(0)?;
+                    let unchanged = keyword.kind() == "const"
+                        || (keyword.kind() == "let"
+                            && binding.range().end < node.range().start
+                            && !scope.dfs().any(|n| {
+                                matches!(
+                                    n.kind().as_ref(),
+                                    "assignment_expression"
+                                        | "augmented_assignment_expression"
+                                        | "update_expression"
+                                ) && n
+                                    .field("left")
+                                    .or_else(|| n.field("argument"))
+                                    .is_some_and(|p| binds(&p, &name))
+                            }));
+                    if pattern.kind() == "identifier" && unchanged {
                         return binding.field("value");
                     }
                     return None;

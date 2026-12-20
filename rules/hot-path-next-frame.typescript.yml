@@ -55,6 +55,9 @@ rule:
                                       regex: '^setTimeout$'
         - any:
             - pattern: $FN($F)
+            - pattern: $FN?.($F)
+            - pattern: $FN?.($F, $DELAY)
+            - pattern: $FN?.($F, $DELAY, $$$REST)
             - pattern: $FN($F, $DELAY)
             - pattern: $FN($F, $DELAY, $$$REST)
     - all:
@@ -114,6 +117,12 @@ constants:
   DELAY: {below: 17}
 ---
 bad:
+  - source: |-
+      setTimeout?.(run, 0)
+    lines: [1]
+  - source: |-
+      let d = 0; setTimeout(run, d)
+    lines: [1]
   - source: |-
       setTimeout(run, 0 as number)
     lines: [1]

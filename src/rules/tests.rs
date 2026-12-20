@@ -320,13 +320,16 @@ constants:
   VALUE: {below: 17}
 ---
 bad:
+  - source: 'let n = 1; check(n)'
+    lines: [1]
   - source: 'check(8 + 8); check(2 ** 4); check(-1); check((32 / 2)); check(19 % 4)'
     lines: [1, 1, 1, 1, 1]
   - source: 'const n = 0x10; function f() { check(n); check(3 * 6 - 2) }'
     lines: [1, 1]
 good: ['check(8 + 9)', 'check(1 / 0)', 'check("1")']
 near:
-  - 'let n = 1; check(n)'
+  - 'let n = 1; n = 20; check(n)'
+  - 'let n = 1; n++; check(n)'
   - 'const n = 1; function f(n: number) { check(n) }'
   - 'const n = 1; { const n = 40; check(n) }'
   - 'const n = 1; { check(n); let n = 1 }'
