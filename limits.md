@@ -8,9 +8,12 @@
 
 ## Limits
 
+- The file graph follows static imports for inspection. It can miss test preloads, worker URLs and files opened by tests. The full jobs still run at package scope.
+- The report tests can require named JUnit cases and a complete sequence of LCOV sources. The production readers do not receive those lists. A strict reader test alone cannot establish that a job received a complete report.
+
 - A new test can use more memory than any previous run. Its tree can pass its reservation before the next sample. The sampler waits 2 ms between reads. Scheduling, reading process data and writing the table can delay a correction, and a short peak between reads can go unseen.
 
-- The analyzer trial covers a standalone Dart app and the SDK bundled with Flutter. A mixed app with `package.json` follows the TypeScript rules. A linked package root, options above the repository, an options include or an analyzer plugin disables reuse. Before saving a report the program checks Dart directives in the repository and external package roots. A relative import, export or part outside the named roots disables storage. A directive the parser cannot read also prevents storage. CI must provide the SDK and resolved packages. The repository workflow currently exercises the TypeScript fixture.
+- The analyzer trial demonstrated reuse for a standalone pure Dart app. The SDK must be in the Flutter directory under the home folder. The Flutter fixture could not reuse a result because a dependency's analysis options included other settings and plugins. A mixed app with `package.json` follows the TypeScript rules. A linked package root, options above the repository, an options include or an analyzer plugin disables reuse. Before saving a report the program checks Dart directives in the repository and external package roots. A relative import, export or part outside the named roots disables storage. A directive the parser cannot read also prevents storage. CI must provide the SDK and resolved packages. The repository workflow currently exercises the TypeScript fixture.
 
 - Digest reuse assumes the filesystem updates change time on writes, with clock resolution of one second or finer. A zero change time forces a full read. A filesystem reporting a fixed positive change time or a coarser clock could hide a same-size edit with restored modification time. The tests cover the one-second boundary, a missing change time and edits that restore modification time on Linux.
 - A writer with access to the store can forge both an entry and its manifest. Digests detect damage but provide no proof of who wrote them.

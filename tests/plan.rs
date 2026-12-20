@@ -1775,6 +1775,57 @@ fn source_tree(name: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 #[test]
+fn file_impact_widens_for_unknown_inputs_and_missing_targets() -> Result<(), Box<dyn Error>> {
+    for (case, file, change) in [
+        ("non-source", "units/lib/notes.md", Some("new input")),
+        (
+            "manifest",
+            "units/lib/package.json",
+            Some(r#"{"name":"lib","version":"1.0.1"}"#),
+        ),
+        ("syntax", "units/lib/value.ts", Some("export const = ;")),
+        (
+            "computed",
+            "units/app/use.test.ts",
+            Some("const name='../lib/value'; require(name);"),
+        ),
+        ("deleted", "units/lib/value.ts", None),
+    ] {
+        let root = source_tree(&format!("impact-wide-{case}"))?;
+        fs::write(root.join("units/lib/value.ts"), "export const n=0;")?;
+        fs::write(root.join("units/app/use.test.ts"), "import '../lib/value';")?;
+        fs::write(root.join("units/other/other.test.ts"), "export {};")?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-qm", "baseline"])?;
+        fs::write(root.join("units/lib/value.ts"), "export const n=1;")?;
+        let narrow = impact(&root)?;
+        assert_eq!(
+            narrow["tests"],
+            serde_json::json!(["units/app/use.test.ts"]),
+            "{case}: {narrow}"
+        );
+        if let Some(body) = change {
+            fs::write(root.join(file), body)?;
+        } else {
+            fs::remove_file(root.join(file))?;
+        }
+        let pick = impact(&root)?;
+        assert_eq!(pick["all"], true, "{case}: {pick}");
+        assert_eq!(
+            pick["tests"],
+            serde_json::json!(["units/app/use.test.ts", "units/other/other.test.ts"]),
+            "{case}: {pick}"
+        );
+        assert_eq!(
+            pick["units"],
+            serde_json::json!(["app", "lib", "other"]),
+            "{case}: {pick}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn file_impact_follows_imports_and_widens_unresolved_edges() -> Result<(), Box<dyn Error>> {
     for (ext, test, source, import, relay) in [
         (
