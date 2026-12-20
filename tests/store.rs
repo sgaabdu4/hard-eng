@@ -2351,6 +2351,7 @@ fn a_probe_editing_an_ignored_input_voids_both_records_even_when_tests_hit() -> 
 #[test]
 fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_checks() -> Fine {
     let repo = ready("cover-git-count")?;
+    repo.append("packages/shared/src/money.test.ts", "\n")?;
     change(&repo)?;
     write(&repo.root, TYPES, "export type Id = number;\n")?;
     let dir = scratch("cover-git-wrapper")?;
@@ -2371,7 +2372,14 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
     let cold = run()?;
     assert!(cold.status.success(), "{}", say(&cold));
     let commands = fs::read_to_string(&log)?;
-    assert!(commands.contains("cat-file"));
+    assert_eq!(
+        commands
+            .lines()
+            .filter(|call| call.contains("cat-file"))
+            .count(),
+        1,
+        "{commands}"
+    );
     fs::write(&log, "")?;
     fs::remove_dir_all(repo.xdg.join("hard-eng/tools"))?;
     let warm = run()?;

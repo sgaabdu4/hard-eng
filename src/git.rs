@@ -508,9 +508,21 @@ fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
 }
 
 pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
+    added_lines_matching(root, base, changes, |_| true)
+}
+
+pub(crate) fn added_lines_matching(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    include: impl Fn(&str) -> bool,
+) -> Result<Added, GitError> {
     let mut found = Vec::new();
     let mut unknown = Vec::new();
     for entry in raw_entries(root, base)? {
+        if !include(&entry.path) {
+            continue;
+        }
         let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
         let kind_unknown = match entry.status {
             'D' => continue,
@@ -546,7 +558,7 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     let wanted: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
     for path in split_nul(&untracked)? {
-        if !wanted.contains(path.as_str()) {
+        if !wanted.contains(path.as_str()) || !include(&path) {
             continue;
         }
         match read_text(root, &path)? {
