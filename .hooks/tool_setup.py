@@ -80,7 +80,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "ruff": "0.17.8",
     "semgrep": "1.187.0",
     "shellcheck": "0.12.0",
-    "skylos": "5.12.2",
+    "skylos": "5.13.0",
     "stryker": "10.1.1",
     "supabase": "3.7.0",
     "trivy": "0.77.0",
