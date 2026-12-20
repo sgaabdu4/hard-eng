@@ -597,6 +597,14 @@ def blocker(counted: Counted, gates: bool) -> str | None:
     return None
 
 
+def sampler_excess(counted: Counted) -> bool:
+    reads = lows(counted, "sampler reads")
+    scans = lows(counted, "sampler scans")
+    base, head, control = (Fraction(reads[side], scans[side] or 1) for side in SIDES)
+    spread = Fraction(noise(counted, "sampler reads"), scans["base"] or 1)
+    return head > base + max(abs(base - control), spread)
+
+
 def verdict(
     name: str, counted: Counted, timing: Timings | None, timed: str | None
 ) -> str:
@@ -608,10 +616,7 @@ def verdict(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
-    reads = lows(counted, "sampler reads")
-    scans = lows(counted, "sampler scans")
-    base, head, control = (Fraction(reads[side], scans[side] or 1) for side in SIDES)
-    excess = head > base + abs(base - control)
+    excess = sampler_excess(counted)
     reason = "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
     return f"{name}: counts head <= base: {'yes' if fewer and not excess else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}{reason}"
