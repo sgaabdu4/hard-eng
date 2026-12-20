@@ -1,12 +1,32 @@
-use std::{env, fs, path::PathBuf};
-
 use serde_saphyr::from_str;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
 
 #[path = "src/rules/schema.rs"]
 mod schema;
 
+fn hash(path: &Path, digest: &mut Sha256) -> io::Result<()> {
+    if path.is_dir() {
+        let mut files = fs::read_dir(path)?
+            .map(|entry| entry.map(|file| file.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        files.sort();
+        for file in files {
+            hash(&file, digest)?;
+        }
+    } else {
+        let name = path.as_os_str().as_encoded_bytes();
+        let bytes = fs::read(path)?;
+        digest.update(name.len().to_le_bytes());
+        digest.update(name);
+        digest.update(bytes.len().to_le_bytes());
+        digest.update(bytes);
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("cargo:rerun-if-changed=rules");
     let mut files = Vec::new();
     for entry in fs::read_dir("rules")? {
         let entry = entry?;
@@ -33,5 +53,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     source.push(']');
     fs::write(PathBuf::from(env::var("OUT_DIR")?).join("rules.rs"), source)?;
+    let mut digest = Sha256::new();
+    for input in [
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "tools.lock.json",
+        "src",
+        "rules",
+    ] {
+        println!("cargo::rerun-if-changed={input}");
+        hash(Path::new(input), &mut digest)?;
+    }
+    println!(
+        "cargo::rustc-env=PROGRAM_BUILD={:02x?}",
+        digest.finalize().as_slice()
+    );
     Ok(())
 }

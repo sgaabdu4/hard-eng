@@ -1,10 +1,13 @@
+use crate::booking::{self, Booking};
 use crate::covered;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
+use crate::key;
 use crate::origin;
-use crate::record::Writer;
+use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::store::{Lookup, Store};
 use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
@@ -54,6 +57,8 @@ pub use crate::verify::Tools;
 pub type Options = work::Options<Tools>;
 
 struct Context<'a> {
+    disk: std::cell::OnceCell<Result<key::Disk, key::Unnamed>>,
+    store: Option<&'a Store>,
     writer: Writer,
     root: PathBuf,
     base: String,
@@ -100,7 +105,21 @@ fn with_said(words: &str, said: &Said) -> String {
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
-    let writer = origin::current()?;
+    run_as(options, origin::current()?, std::env::var_os("CI"))
+}
+
+pub fn run_as(
+    options: &Options,
+    writer: Writer,
+    ci: Option<OsString>,
+) -> Result<Summary, CheckError> {
+    let store = match &options.tools.store {
+        Some(path) if !origin::in_ci(&writer, ci) => Some(Store::new(work::absolute(path)?)),
+        _ => None,
+    };
+    if crate::analyzer::app(&options.root) {
+        return crate::analyzer::run(options, &writer, store.as_ref());
+    }
     let work::Loaded {
         root,
         base,
@@ -121,7 +140,9 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let tree = hasher.hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
-    let context = Context {
+    let mut context = Context {
+        disk: std::cell::OnceCell::new(),
+        store: store.as_ref(),
         writer,
         root,
         base,
@@ -139,8 +160,45 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let mut passed = true;
     let mut ran = 0;
     let mut format_findings = false;
-    for run_job in [format_job, lint_job, switch_off_job, types_job] {
-        let job = run_job(&context)?;
+    let mut finished = Vec::new();
+    let mut compiled = BTreeSet::new();
+    let mut reason = None;
+    for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
+        let saved = match context.reusable(name).transpose() {
+            Ok(saved) => saved,
+            Err(key::Unnamed(why)) => {
+                if store.is_some() {
+                    reason.get_or_insert_with(|| format!("result store: not used ({why})"));
+                }
+                None
+            }
+        };
+        let restored = match (&store, &saved) {
+            (Some(store), Some(entry)) => entry.restore(store, name)?,
+            _ => None,
+        };
+        let hit = restored.is_some();
+        let mut job = match restored {
+            Some(job) => job,
+            None if name == jobs::SWITCH_OFFS => switch_off_job(&context)?,
+            None if name != jobs::TYPES && context.lintable.is_empty() => {
+                skipped(&context, name, "no changed JavaScript or TypeScript file")?
+            }
+            None => booking::run(
+                &context.root,
+                name,
+                if name == jobs::TYPES {
+                    context.pick.packages()
+                } else {
+                    context.lintable.iter().map(String::as_str).collect()
+                },
+                |lease| match name {
+                    jobs::FORMAT => format_job(&context, lease),
+                    jobs::LINT => lint_job(&context, lease),
+                    _ => types_job(&context, &mut compiled, lease),
+                },
+            )?,
+        };
         if hasher.hash()? != context.tree {
             lines.push(format!(
                 "{}: a file changed during the run, so no record was written",
@@ -152,13 +210,66 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
                 lines,
             });
         }
-        write_record(&context.stamp(), &job)?;
+        if let Some(entry) = &saved {
+            job.inputs.clone_from(&entry.named.key);
+        }
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
             passed = false;
             format_findings |=
                 job.name == jobs::FORMAT && matches!(job.outcome, Outcome::Findings { .. });
             lines.extend(describe(&job));
+        }
+        finished.push((job, hit, saved));
+    }
+    if finished
+        .iter()
+        .any(|(_, hit, entry)| !hit && entry.is_some())
+    {
+        context.disk.take();
+    }
+    for (job, _, entry) in &finished {
+        if entry.is_some()
+            && context
+                .reusable(job.name)
+                .is_none_or(|new| !new.is_ok_and(|new| new.named.key == job.inputs))
+        {
+            return Ok(Summary {
+                passed: false,
+                lines: vec![
+                    format!(
+                        "{}: a file changed during the run, so no record was written",
+                        job.name
+                    ),
+                    "Next step: finish the edit, then run hard-eng check again.".to_owned(),
+                ],
+            });
+        }
+    }
+    for (job, hit, entry) in finished {
+        if hit {
+            let evidence = Evidence::StoreHit {
+                path: git::shown(&job.evidence),
+                key: job.inputs.clone(),
+            };
+            work::write_record_with(&context.stamp(), &job, evidence)?;
+        } else {
+            if let (Some(store), Some(_)) = (&store, &entry)
+                && !job.skipped
+                && job.outcome == Outcome::Pass
+                && let Some(bytes) = context.saved_report(&job, &compiled)
+                && !bytes
+                    .windows(context.root.as_os_str().len())
+                    .any(|part| part == context.root.as_os_str().as_encoded_bytes())
+            {
+                let _ = store.save_report(&job.inputs, &bytes);
+            }
+            write_record(&context.stamp(), &job)?;
+        }
+        if let (Some(_), Some(entry)) = (&store, entry)
+            && let Some(change) = entry.named.change(hit)
+        {
+            reason.get_or_insert(change);
         }
     }
     if passed {
@@ -187,10 +298,144 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             crate::git::shown(&context.dir)
         ));
     }
+    work::store_reason(&context.dir, reason.as_deref())?;
+    if let Some(note) = reason {
+        lines.push(note);
+    }
     Ok(Summary { passed, lines })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypeReport {
+    files: BTreeSet<String>,
+    report: String,
+}
+
+struct Reusable {
+    named: key::Named,
+    evidence: PathBuf,
+    format: Format,
+}
+
+impl Reusable {
+    fn restore(&self, store: &Store, name: &'static str) -> Result<Option<Job>, CheckError> {
+        let Lookup::Report(bytes) = store.lookup(&self.named.key) else {
+            return Ok(None);
+        };
+        let bytes = if name == jobs::TYPES {
+            let Ok(report) = serde_json::from_slice::<TypeReport>(&bytes) else {
+                return Ok(None);
+            };
+            if report.files.is_empty() {
+                return Ok(None);
+            }
+            report.report.into_bytes()
+        } else {
+            bytes
+        };
+        if name == jobs::LINT {
+            fs::write(self.evidence.with_file_name(LINT_FILE), LINT_SETTINGS).map_err(io)?;
+        }
+        fs::write(&self.evidence, bytes).map_err(io)?;
+        let outcome = report::read(&self.format, Some(0), &self.evidence);
+        Ok((outcome == Outcome::Pass).then(|| Job {
+            name,
+            outcome,
+            skipped: false,
+            evidence: self.evidence.clone(),
+            inputs: self.named.key.clone(),
+        }))
+    }
+}
+
 impl Context<'_> {
+    fn saved_report(&self, job: &Job, compiled: &BTreeSet<String>) -> Option<Vec<u8>> {
+        if job.name != jobs::TYPES {
+            return fs::read(&job.evidence).ok();
+        }
+        let mut files = BTreeSet::new();
+        let top = git::repository(&self.root).ok()?;
+        for file in compiled {
+            if file.starts_with("bundled:///libs/") {
+                files.insert(file.clone());
+                continue;
+            }
+            let target = fs::canonicalize(file).ok()?;
+            let relative = target.strip_prefix(&top).ok()?;
+            if relative.starts_with(".git") || !target.is_file() {
+                return None;
+            }
+            files.insert(relative.to_str()?.to_owned());
+        }
+        if files.is_empty() {
+            return None;
+        }
+        serde_json::to_vec(&TypeReport {
+            files,
+            report: fs::read_to_string(&job.evidence).ok()?,
+        })
+        .ok()
+    }
+
+    fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
+        let count = self.lintable.len();
+        let type_rules;
+        let (file, format, flags, rules) = match name {
+            jobs::TYPES
+                if !self.pick.packages().is_empty() && !self.dir.starts_with(&self.root) =>
+            {
+                type_rules = serde_json::to_string(&(
+                    self.pick.packages(),
+                    tsc::JOB_FLAGS,
+                    tsc::DECLARATION,
+                ))
+                .ok()?;
+                (
+                    TYPE_REPORT,
+                    Format::BunCheck,
+                    [TYPE_ARGS, &[LIST, LIST_ONLY]].concat(),
+                    type_rules.as_str(),
+                )
+            }
+            jobs::FORMAT if count > 0 => (
+                FORMAT_REPORT,
+                Format::BunFmt(count),
+                [FORMAT_ARGS, &[FORMAT_MODE, "--"]].concat(),
+                "",
+            ),
+            jobs::LINT if count > 0 => (
+                LINT_REPORT,
+                Format::BunLint(count),
+                [LINT_ARGS, &[LINT_FILE], LINT_OUTPUT, &["--"]].concat(),
+                LINT_SETTINGS,
+            ),
+            _ => return None,
+        };
+        let hash = self.bun.content_hash().ok()?;
+        let disk = match self.disk.get_or_init(|| {
+            key::Disk::read(&self.root, self.store, std::slice::from_ref(&self.dir))
+        }) {
+            Ok(disk) => disk,
+            Err(error) => return Some(Err(error.clone())),
+        };
+        let inputs = key::Check {
+            root: &self.root,
+            tree: &self.tree,
+            base: &self.base,
+            bun: &hash,
+            disk,
+            files: &self.lintable,
+        };
+        Some(
+            key::check(&inputs, name, &flags, rules).map(|named| Reusable {
+                named,
+                evidence: self.dir.join(file),
+                format,
+            }),
+        )
+    }
+
     fn stamp(&self) -> Stamp<'_> {
         Stamp {
             writer: &self.writer,
@@ -210,14 +455,18 @@ fn pinned(name: &str) -> Result<String, CheckError> {
     Ok(format!("{name} {} {}", pin.version, pin.content_sha256))
 }
 
-fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
+fn exec(context: &Context<'_>, lease: &Booking<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
     let mut command = work::tool_command(&context.bun.path()?, &context.root);
-    command.args(args);
-    let output = command.output().map_err(|error| {
-        CheckError(format!(
-            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
-        ))
-    })?;
+    let (head, files) = args.split_at(
+        args.iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len()),
+    );
+    command
+        .args(head)
+        .arg(format!("--threads={}", lease.workers))
+        .args(files);
+    let output = lease.output(command).map_err(work::bun_error)?;
     if !output.stderr.is_empty() {
         let name = format!("bun-{}.stderr.txt", unique());
         fs::write(context.dir.join(name), &output.stderr).map_err(io)?;
@@ -242,6 +491,8 @@ fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, 
 }
 
 const CONFIG: &str = "--config=/dev/null";
+const FORMAT_REPORT: &str = "js-format.txt";
+const FORMAT_MODE: &str = "--check";
 const FORMAT_ARGS: &[&str] = &[
     CONFIG,
     "fmt",
@@ -255,6 +506,9 @@ const FORMAT_ARGS: &[&str] = &[
     "--end-of-line",
     "lf",
 ];
+const LINT_FILE: &str = "js-lint.settings.json";
+const LINT_REPORT: &str = "js-lint.evidence.json";
+const LINT_OUTPUT: &[&str] = &["--format", "json"];
 pub const LINT_ARGS: &[&str] = &[
     CONFIG,
     "lint",
@@ -322,13 +576,10 @@ pub fn format(options: &Options) -> Result<Summary, CheckError> {
     })
 }
 
-fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::FORMAT;
-    if context.lintable.is_empty() {
-        return skipped(context, NAME, "no changed JavaScript or TypeScript file");
-    }
-    let run = exec(context, &format_args("--check", &context.lintable))?;
-    let evidence = context.dir.join("js-format.txt");
+    let run = exec(context, lease, &format_args(FORMAT_MODE, &context.lintable))?;
+    let evidence = context.dir.join(FORMAT_REPORT);
     fs::write(&evidence, [run.stdout, run.stderr].concat()).map_err(io)?;
     Ok(Job {
         name: NAME,
@@ -344,19 +595,19 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
-fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::LINT;
-    if context.lintable.is_empty() {
-        return skipped(context, NAME, "no changed JavaScript or TypeScript file");
-    }
-    let settings = context.dir.join("js-lint.settings.json");
+    let settings = context.dir.join(LINT_FILE);
     fs::write(&settings, LINT_SETTINGS).map_err(io)?;
     let mut args = os(LINT_ARGS);
     args.push(settings.into_os_string());
-    args.extend(os(&["--format", "json"]));
+    args.extend(os(LINT_OUTPUT));
     args.extend(work::path_args(&context.lintable));
-    let run = exec(context, &args)?;
-    let evidence = context.dir.join("js-lint.evidence.json");
+    let run = exec(context, lease, &args)?;
+    if fs::read(context.dir.join(LINT_FILE)).map_err(io)? != LINT_SETTINGS.as_bytes() {
+        return Err(CheckError("lint settings changed during the run".into()));
+    }
+    let evidence = context.dir.join(LINT_REPORT);
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {
         name: NAME,
@@ -438,16 +689,14 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
+const TYPE_REPORT: &str = "js-types.txt";
+const TYPE_ARGS: &[&str] = &[CONFIG, "check", "--no-script", "--no-pretty", "--all", "-p"];
+const LIST: &str = "--listFiles";
+const LIST_ONLY: &str = "--listFilesOnly";
+
 fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
-    let mut args = vec![
-        OsString::from(CONFIG),
-        OsString::from("check"),
-        OsString::from("--no-script"),
-        OsString::from("--no-pretty"),
-        OsString::from("--all"),
-        OsString::from("-p"),
-        context.root.join(file).into_os_string(),
-    ];
+    let mut args = os(TYPE_ARGS);
+    args.push(context.root.join(file).into_os_string());
     args.extend(tsc::job_flags(own_report).into_iter().map(OsString::from));
     args
 }
@@ -584,7 +833,11 @@ fn refusal(file: String, why: String) -> Location {
     }
 }
 
-fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn types_job(
+    context: &Context<'_>,
+    inputs: &mut BTreeSet<String>,
+    lease: &Booking<'_>,
+) -> Result<Job, CheckError> {
     const NAME: &str = jobs::TYPES;
     let packages: Vec<String> = context
         .pick
@@ -592,7 +845,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let evidence = context.dir.join("js-types.txt");
+    let evidence = context.dir.join(TYPE_REPORT);
     if packages.is_empty() && !context.pick.removed().is_empty() {
         let gone: Vec<&str> = context.pick.removed().iter().map(String::as_str).collect();
         fs::write(
@@ -653,8 +906,8 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         let mut cannot_list = false;
         for (file, shown) in &projects.found {
             let mut args = project_args(context, file, shown);
-            args.push("--listFiles".into());
-            let run = exec(context, &args)?;
+            args.push(LIST.into());
+            let run = exec(context, lease, &args)?;
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
             let (files, mut rest) = tsc::split_listing(&output);
             rest.push_str(git::strict_text(&run.stderr, "the compiler's summary")?);
@@ -664,8 +917,8 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
                 let mut args = project_args(context, file, shown);
-                args.push(OsString::from("--listFilesOnly"));
-                let listing = exec(context, &args)?;
+                args.push(OsString::from(LIST_ONLY));
+                let listing = exec(context, lease, &args)?;
                 if listing.code != Some(0) {
                     let heard = said(&listing);
                     refusals.push(refusal(
@@ -677,6 +930,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 }
                 files = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
             }
+            inputs.extend(files.lines().map(str::to_owned));
             listed.push_str(&files);
             listed.push('\n');
             compiled.push(Compiled {

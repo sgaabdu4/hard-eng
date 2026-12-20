@@ -322,6 +322,19 @@ fn lcov_uncovered_lines_are_the_findings() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn lcov_partial_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
+    let in_a_line = LCOV_CLEAN.replace("DA:2,3\nLF:2\nLH:2\nend_of_record\n", "DA:2,");
+    invalid_with_exit_zero("lcov-partial", &Format::Lcov, Some(half(LCOV_CLEAN)))?;
+    invalid_with_exit_zero(
+        "lcov-partial-two",
+        &Format::Lcov,
+        Some(half(LCOV_UNCOVERED)),
+    )?;
+    invalid_with_exit_zero("lcov-partial-line", &Format::Lcov, Some(in_a_line.as_str()))?;
+    Ok(())
+}
+
+#[test]
 fn lcov_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
     let no_end = LCOV_CLEAN.replace("end_of_record\n", "");
     let second_without_end = format!("{LCOV_CLEAN}SF:src/b.ts\nDA:1,1\n");
@@ -754,5 +767,176 @@ fn an_empty_report_after_a_tool_usage_error_is_never_a_pass_for_format_or_lint()
             );
         }
     }
+    Ok(())
+}
+
+fn field_faults(text: &str, paths: &[&str]) -> Result<Vec<String>, Box<dyn Error>> {
+    let original: serde_json::Value = serde_json::from_str(text)?;
+    let mut faults = Vec::new();
+    for path in paths {
+        let (parent, key) = path.rsplit_once('/').ok_or("field pointer")?;
+        for wrong in [false, true] {
+            let mut value = original.clone();
+            let fields = value
+                .pointer_mut(parent)
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or("object")?;
+            fields.remove(key).ok_or("required key")?;
+            if wrong {
+                fields.insert(key.to_owned(), serde_json::Value::Null);
+            }
+            faults.push(value.to_string());
+        }
+    }
+    Ok(faults)
+}
+
+#[test]
+fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error>> {
+    let sarif = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"tool"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}"#;
+    let junit_text = r#"<testsuite tests="2" errors="0" failures="0" skipped="0"><testcase name="one" line="1"/><testcase name="two" line="2"/></testsuite>"#;
+    let lcov =
+        "SF:a.ts\nDA:1,1\nLF:1\nLH:1\nend_of_record\nSF:b.ts\nDA:2,1\nLF:1\nLH:1\nend_of_record";
+    let json = r#"{"scanned":2,"findings":[{"file":"a","line":1,"rule":"x"},{"file":"b","line":2,"rule":"y"}]}"#;
+    let mut xml_faults = Vec::new();
+    for attr in ["tests=\"2\"", "name=\"one\"", "name=\"two\""] {
+        xml_faults.push(junit_text.replace(attr, ""));
+    }
+    for attr in ["tests", "errors", "failures", "skipped", "line"] {
+        xml_faults.push(junit_text.replace(&format!("{attr}=\""), &format!("{attr}=\"x")));
+    }
+    for name in ["one", "two"] {
+        let case = format!(
+            "<testcase name=\"{name}\" line=\"{}\"/>",
+            if name == "one" { 1 } else { 2 }
+        );
+        xml_faults.push(
+            junit_text
+                .replace(&case, "")
+                .replace("tests=\"2\"", "tests=\"1\""),
+        );
+        xml_faults.push(
+            junit_text
+                .replace(
+                    &case,
+                    &format!("<testcase name=\"{name}\"><skipped/></testcase>"),
+                )
+                .replace("skipped=\"0\"", "skipped=\"1\""),
+        );
+        xml_faults.push(
+            junit_text
+                .replace(
+                    &case,
+                    &format!("{case}<testcase name=\"{name}\"><failure/></testcase>"),
+                )
+                .replace("tests=\"2\"", "tests=\"3\"")
+                .replace("failures=\"0\"", "failures=\"1\""),
+        );
+        xml_faults.push(junit_text.replace(&format!("name=\"{name}\""), "name=\"\""));
+    }
+    xml_faults.push(format!("{junit_text}{junit_text}"));
+    let mut line_faults = Vec::new();
+    for (i, line) in lcov.lines().enumerate() {
+        for contents in ["", "bad"] {
+            let replacement = match (line.split_once(':'), contents) {
+                (Some((key, _)), "bad") => {
+                    format!("{key}:{}", if key == "SF" { "" } else { "bad" })
+                }
+                _ => contents.to_string(),
+            };
+            line_faults.push(
+                lcov.lines()
+                    .enumerate()
+                    .map(|(j, v)| if i == j { &replacement } else { v })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+    }
+    for bad in [
+        "DA:0,1",
+        "DA:1,bad",
+        "DA:1,1,,bad",
+        "DA:1,1\nDA:1,1\nLF:2\nLH:2",
+    ] {
+        line_faults.push(lcov.replacen("DA:1,1", bad, 1));
+    }
+    let reports = [
+        (
+            Format::Sarif,
+            sarif,
+            field_faults(
+                sarif,
+                &[
+                    "/version",
+                    "/runs",
+                    "/runs/0/tool",
+                    "/runs/0/tool/driver",
+                    "/runs/0/tool/driver/name",
+                    "/runs/0/results",
+                    "/runs/0/invocations/0/executionSuccessful",
+                ],
+            )?,
+        ),
+        (junit(&["one", "two"]), junit_text, xml_faults),
+        (
+            Format::LcovFiles(vec!["a.ts".into(), "b.ts".into()]),
+            lcov,
+            line_faults,
+        ),
+        (
+            places_format(),
+            json,
+            field_faults(
+                json,
+                &[
+                    "/scanned",
+                    "/findings",
+                    "/findings/0/file",
+                    "/findings/0/line",
+                    "/findings/0/rule",
+                    "/findings/1/file",
+                    "/findings/1/line",
+                    "/findings/1/rule",
+                ],
+            )?,
+        ),
+    ];
+    let path = scratch("report-sweep")?.join("report");
+    let mut accepted = Vec::new();
+    for (index, (format, source, faults)) in reports.iter().enumerate() {
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        assert!(is_invalid(&read(format, Some(0), &path)));
+        std::fs::write(&path, source)?;
+        let whole = read(format, Some(0), &path);
+        if index == 3 {
+            assert!(matches!(whole, Outcome::Findings { count: 2, .. }));
+        } else {
+            assert_eq!(whole, Outcome::Pass);
+        }
+        let mut broken = faults.clone();
+        broken.extend((0..source.len()).filter_map(|cut| source.get(..cut).map(str::to_owned)));
+        broken.extend(
+            reports
+                .iter()
+                .filter(|(_, body, _)| body != source)
+                .map(|(_, body, _)| body.to_string()),
+        );
+        println!(
+            "format {index}, {} cuts, {} field cases, {} invalid reports",
+            source.len(),
+            faults.len(),
+            broken.len() + 1
+        );
+        for input in broken {
+            std::fs::write(&path, &input)?;
+            if !is_invalid(&read(format, Some(0), &path)) {
+                accepted.push((index, input));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
     Ok(())
 }

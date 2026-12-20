@@ -1658,6 +1658,7 @@ fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advise
     let odd = Repo {
         root: odd_root,
         records: plain.records.clone(),
+        xdg: plain.xdg.clone(),
         base: plain.base.clone(),
     };
     odd.append(
@@ -1688,5 +1689,213 @@ fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advise
     let mut wanted = odd.root.canonicalize()?.as_os_str().as_bytes().to_vec();
     wanted.push(b'\n');
     assert_eq!(listed.stdout, wanted, "{command}");
+    Ok(())
+}
+
+fn impact(root: &Path) -> Result<Value, Box<dyn Error>> {
+    let out = hard_eng(root, &["impact", "--base", "HEAD"])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+#[test]
+fn file_impact_uses_workspace_exports_or_widens_on_unknown_exports() -> Result<(), Box<dyn Error>> {
+    let repo = repo("impact-exports", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 0;\n",
+    )?;
+    let pick = impact(&repo.root)?;
+    assert_eq!(pick["units"], serde_json::json!(["app-one"]), "{pick}");
+    assert_eq!(
+        pick["tests"],
+        serde_json::json!([
+            "packages/app-one/src/invoice.test.ts",
+            "packages/consumer/src/summary.test.ts",
+            "packages/shared/src/money.test.ts"
+        ])
+    );
+    fs::write(
+        repo.root.join("packages/shared/src/index.ts"),
+        "export * from './missing'",
+    )?;
+    let wider = impact(&repo.root)?;
+    assert_eq!(wider["units"], serde_json::json!(["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
+fn file_impact_tracks_python_submodules_and_package_initializers() -> Result<(), Box<dyn Error>> {
+    let root = source_tree("impact-python-packages")?;
+    let test = "units/app/test_use.py";
+    fs::write(root.join(test), "from units.lib import value\n")?;
+    let leaf = "units/lib/value.py";
+    let init = "units/lib/__init__.py";
+    for file in [leaf, init, "units/other/test_other.py"] {
+        fs::write(root.join(file), "n=1\n")?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "modules"])?;
+    for file in [leaf, init] {
+        fs::write(root.join(file), "n=2\n")?;
+        let pick = impact(&root)?;
+        assert_eq!(pick["tests"], serde_json::json!([test]), "{pick}");
+        fs::write(root.join(file), "n=1\n")?;
+    }
+    fs::write(root.join(test), "from units.lib.value import n\n")?;
+    git(&root, &["commit", "-qam", "explicit import"])?;
+    fs::write(root.join(init), "n=3\n")?;
+    assert_eq!(impact(&root)?["tests"], serde_json::json!([test]));
+    Ok(())
+}
+
+fn source_tree(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    git(&root, &["init", "-q"])?;
+    fs::write(root.join("package.json"), r#"{"workspaces":["units/*"]}"#)?;
+    let mut units = Vec::new();
+    for dir in ["app", "lib", "other"] {
+        let path = format!("units/{dir}");
+        fs::create_dir_all(root.join(&path))?;
+        fs::write(
+            root.join(&path).join("package.json"),
+            serde_json::json!({"name":dir}).to_string(),
+        )?;
+        units.push(serde_json::json!({"name":dir,"path":path}));
+    }
+    fs::write(
+        root.join("hard-eng.json"),
+        serde_json::json!({"schema_version":1,"deploy_units":units}).to_string(),
+    )?;
+    Ok(root)
+}
+
+#[test]
+fn file_impact_widens_for_unknown_inputs_and_missing_targets() -> Result<(), Box<dyn Error>> {
+    for (case, file, change) in [
+        ("non-source", "units/lib/notes.md", Some("new input")),
+        (
+            "manifest",
+            "units/lib/package.json",
+            Some(r#"{"name":"lib","version":"1.0.1"}"#),
+        ),
+        ("syntax", "units/lib/value.ts", Some("export const = ;")),
+        (
+            "computed",
+            "units/app/use.test.ts",
+            Some("const name='../lib/value'; require(name);"),
+        ),
+        ("deleted", "units/lib/value.ts", None),
+    ] {
+        let root = source_tree(&format!("impact-wide-{case}"))?;
+        fs::write(root.join("units/lib/value.ts"), "export const n=0;")?;
+        fs::write(root.join("units/app/use.test.ts"), "import '../lib/value';")?;
+        fs::write(root.join("units/other/other.test.ts"), "export {};")?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-qm", "baseline"])?;
+        fs::write(root.join("units/lib/value.ts"), "export const n=1;")?;
+        let narrow = impact(&root)?;
+        assert_eq!(
+            narrow["tests"],
+            serde_json::json!(["units/app/use.test.ts"]),
+            "{case}: {narrow}"
+        );
+        if let Some(body) = change {
+            fs::write(root.join(file), body)?;
+        } else {
+            fs::remove_file(root.join(file))?;
+        }
+        let pick = impact(&root)?;
+        assert_eq!(pick["all"], true, "{case}: {pick}");
+        assert_eq!(
+            pick["tests"],
+            serde_json::json!(["units/app/use.test.ts", "units/other/other.test.ts"]),
+            "{case}: {pick}"
+        );
+        assert_eq!(
+            pick["units"],
+            serde_json::json!(["app", "lib", "other"]),
+            "{case}: {pick}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn file_impact_follows_imports_and_widens_unresolved_edges() -> Result<(), Box<dyn Error>> {
+    for (ext, test, source, import, relay) in [
+        (
+            "ts",
+            "use.test.ts",
+            "export const value=0",
+            "export {value} from '../lib/value'",
+            "import {value} from './relay'",
+        ),
+        (
+            "tsx",
+            "use.spec.tsx",
+            "export const value=0",
+            "export {value} from '../lib/value.js'",
+            "import('./relay')",
+        ),
+        (
+            "py",
+            "test_use.py",
+            "value=0",
+            "from ..lib.value import value",
+            "from .relay import value",
+        ),
+        (
+            "dart",
+            "use_test.dart",
+            "int value=0;",
+            "export '../lib/value.dart';",
+            "import 'relay.dart';",
+        ),
+    ] {
+        let root = source_tree(&format!("impact-{ext}"))?;
+        let leaf = format!("units/lib/value.{ext}");
+        let bridge = format!("units/app/relay.{ext}");
+        let needed = format!("units/app/{test}");
+        let other = format!("units/other/{test}");
+        fs::write(root.join(&leaf), source)?;
+        fs::write(root.join(&bridge), import)?;
+        fs::write(root.join(&needed), relay)?;
+        fs::write(root.join(&other), source)?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-qm", "imports"])?;
+        fs::write(root.join(&leaf), source.replace('0', "1"))?;
+        let pick = impact(&root)?;
+        assert_eq!(
+            pick["packages"],
+            serde_json::json!(["units/app", "units/lib"]),
+            "{pick}"
+        );
+        assert_eq!(pick["units"], serde_json::json!(["app", "lib"]));
+        assert_eq!(pick["tests"], serde_json::json!([needed]));
+        assert_eq!(
+            pick["files"],
+            serde_json::json!(BTreeSet::from([&leaf, &bridge, &needed]))
+        );
+        fs::write(root.join(&leaf), source)?;
+        fs::write(root.join(&bridge), source)?;
+        let removed = impact(&root)?;
+        assert_eq!(removed["all"], false, "{removed}");
+        assert_eq!(
+            removed["files"],
+            serde_json::json!(BTreeSet::from([&leaf, &bridge, &needed])),
+            "{removed}"
+        );
+        assert_eq!(removed["units"], serde_json::json!(["app", "lib"]));
+        fs::write(root.join(&bridge), import.replace("value", "missing"))?;
+        let unknown = impact(&root)?;
+        assert_eq!(
+            unknown["units"],
+            serde_json::json!(["app", "lib", "other"]),
+            "{unknown}"
+        );
+        assert_eq!(unknown["tests"], serde_json::json!([needed, other]));
+        assert_eq!(unknown["packages"].as_array().map(Vec::len), Some(3));
+    }
     Ok(())
 }

@@ -1,0 +1,400 @@
+use super::{
+    MODE_BITS, Store, Unnamed, above_root, git, installed, join, sha256_hex, text_of, unnamed, work,
+};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) struct Disk {
+    pub(super) digest: String,
+    pub(super) files: usize,
+    pub(super) changed: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct Stat {
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+    inode: u64,
+    device: u64,
+    mode: u32,
+}
+
+impl Stat {
+    fn read(path: &Path) -> Result<Self, Unnamed> {
+        let m = fs::symlink_metadata(path)
+            .map_err(|e| unnamed(format!("{}: {e}", git::shown(path))))?;
+        if !m.is_file() {
+            return Err(unnamed(format!(
+                "{} is not a regular file",
+                git::shown(path)
+            )));
+        }
+        Ok(Self {
+            size: m.len(),
+            mtime: (m.mtime(), m.mtime_nsec()),
+            ctime: (m.ctime(), m.ctime_nsec()),
+            inode: m.ino(),
+            device: m.dev(),
+            mode: m.mode() & MODE_BITS,
+        })
+    }
+
+    fn stable(&self, written: i64) -> bool {
+        let cutoff = written.saturating_sub(1);
+        self.ctime.0 > 0 && self.ctime.0 < cutoff && self.mtime.0 < cutoff
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Entry {
+    path: String,
+    stat: Option<Stat>,
+    value: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Index {
+    written: i64,
+    entries: Vec<Entry>,
+}
+
+impl Index {
+    fn load(path: &Path) -> Option<Self> {
+        let data = fs::read(path).ok()?;
+        let (sum, body) = data.split_at_checked(64)?;
+        if sha256_hex(body).as_bytes() != sum {
+            return None;
+        }
+        serde_json::from_slice(body).ok()
+    }
+    fn save(&self, path: &Path) {
+        let mut data = vec![0; 64];
+        if serde_json::to_writer(&mut data, self).is_ok() {
+            let (sum, body) = data.split_at_mut(64);
+            sum.copy_from_slice(sha256_hex(body).as_bytes());
+            let _ = Store::save_stats(path, &data);
+        }
+    }
+    fn changed(&self, old: &Self) -> Option<String> {
+        let mut before = old.entries.iter().peekable();
+        let mut after = self.entries.iter().peekable();
+        loop {
+            let (a, b) = (before.peek(), after.peek());
+            let path = match (a, b) {
+                (None, None) => return None,
+                (Some(a), Some(b)) if a.path == b.path => {
+                    let different = a.value != b.value || a.mode() != b.mode();
+                    let path = &a.path;
+                    before.next();
+                    after.next();
+                    if !different {
+                        continue;
+                    }
+                    path
+                }
+                (Some(a), Some(b)) if a.path > b.path => &after.next()?.path,
+                (Some(_), _) => &before.next()?.path,
+                _ => &after.next()?.path,
+            };
+            if work::has_modules_folder(path) {
+                return Some(path.clone());
+            }
+        }
+    }
+}
+
+impl Entry {
+    fn mode(&self) -> Option<u32> {
+        self.stat.as_ref().map(|s| s.mode)
+    }
+
+    fn hash(&mut self, root: &Path, old: &Index, index: usize) -> Result<bool, Unnamed> {
+        if !self.value.is_empty() {
+            return Ok(false);
+        }
+        let file = root.join(&self.path);
+        let stat = Stat::read(&file)?;
+        let previous = old
+            .entries
+            .get(index)
+            .filter(|e| e.path == self.path)
+            .or_else(|| {
+                let i = old
+                    .entries
+                    .binary_search_by(|e| e.path.cmp(&self.path))
+                    .ok()?;
+                old.entries.get(i)
+            });
+        let reused =
+            stat.stable(old.written) && previous.is_some_and(|p| p.stat.as_ref() == Some(&stat));
+        if let Some(entry) = previous.filter(|_| reused) {
+            self.value.clone_from(&entry.value);
+        } else {
+            let bytes = fs::read(&file)
+                .map_err(|e| unnamed(format!("{} cannot be read: {e}", self.path)))?;
+            if Stat::read(&file)? != stat {
+                return Err(unnamed(format!("{} changed while reading", self.path)));
+            }
+            self.value = sha256_hex(&bytes);
+        }
+        self.stat = Some(stat);
+        Ok(!reused)
+    }
+}
+
+impl Disk {
+    pub(crate) fn read(
+        project: &Path,
+        store: Option<&Store>,
+        exclude: &[std::path::PathBuf],
+    ) -> Result<Self, Unnamed> {
+        let root = git::repository(project).map_err(|e| unnamed(e.0))?;
+        if exclude.iter().any(|p| p.starts_with(&root))
+            || store.is_some_and(|s| s.stats(&root).starts_with(&root))
+        {
+            return Err(unnamed("the store or records folder is inside the project"));
+        }
+        above_root(&root)?;
+        if !installed(project, &root) {
+            return Err(unnamed("nothing is installed"));
+        }
+        let prefix = project
+            .strip_prefix(&root)
+            .map_err(|_| unnamed("project is outside the repository"))?;
+        Self::scan(&root, prefix, store, |_| Ok(()))
+    }
+
+    pub(crate) fn directory(
+        root: &Path,
+        store: Option<&Store>,
+        validate: impl FnMut(&Path) -> Result<(), Unnamed>,
+    ) -> Result<String, Unnamed> {
+        Self::scan(root, Path::new(""), store, validate).map(|disk| disk.digest)
+    }
+
+    fn scan(
+        root: &Path,
+        prefix: &Path,
+        store: Option<&Store>,
+        mut validate: impl FnMut(&Path) -> Result<(), Unnamed>,
+    ) -> Result<Self, Unnamed> {
+        let started = std::time::Instant::now();
+        let path = store.map(|s| s.stats(root));
+        let old = path.as_deref().and_then(Index::load);
+        let written = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or_default();
+        let mut current = Index {
+            written,
+            entries: Vec::new(),
+        };
+        walk(root, prefix, "", &mut current.entries)?;
+        for entry in &current.entries {
+            validate(Path::new(&entry.path))?;
+        }
+        current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let empty = Index::default();
+        let prior = old.as_ref().unwrap_or(&empty);
+        let reread = hash_files(root, prior, &mut current.entries)?;
+        let changed = old.as_ref().and_then(|last| current.changed(last));
+        if let Some(path) = path
+            && (reread || current.entries != prior.entries)
+        {
+            current.save(&path);
+        }
+        let mut body = format!("project {:?}\n", text_of(prefix)?);
+        let mut files = 0;
+        for entry in current.entries {
+            if entry.stat.is_some() {
+                files += 1;
+            }
+            body.push_str(&format!(
+                "{:?} {:?} {:?}\n",
+                entry.path,
+                entry.mode(),
+                entry.value
+            ));
+        }
+        let digest = sha256_hex(body.as_bytes());
+        eprintln!("disk walk: {} us", started.elapsed().as_micros());
+        Ok(Self {
+            digest,
+            files,
+            changed,
+        })
+    }
+}
+
+fn hash_files(root: &Path, old: &Index, entries: &mut [Entry]) -> Result<bool, Unnamed> {
+    let size = entries.len().div_ceil(4).max(256);
+    std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for (part, chunk) in entries.chunks_mut(size).enumerate() {
+            workers.push(scope.spawn(move || {
+                let mut read = false;
+                for (i, entry) in chunk.iter_mut().enumerate() {
+                    read |= entry.hash(root, old, part * size + i)?;
+                }
+                Ok::<_, Unnamed>(read)
+            }));
+        }
+        let mut read = false;
+        for task in workers {
+            read |= task
+                .join()
+                .map_err(|_| unnamed("a file could not be hashed"))??;
+        }
+        Ok(read)
+    })
+}
+
+fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Result<(), Unnamed> {
+    let error = |e| {
+        unnamed(format!(
+            "{} cannot be read: {e}",
+            git::shown(&root.join(dir))
+        ))
+    };
+    for entry in fs::read_dir(root.join(dir)).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| unnamed(format!("a name in {dir} is not UTF-8")))?;
+        if name == ".git" {
+            if dir.is_empty() {
+                continue;
+            }
+            return Err(unnamed(format!(
+                "{dir} is a submodule or nested repository"
+            )));
+        }
+        let path = join(dir, &name);
+        let kind = entry.file_type().map_err(error)?;
+        let value = if kind.is_dir() {
+            walk(root, prefix, &path, entries)?;
+            "folder".to_owned()
+        } else if kind.is_symlink() {
+            let rule = if Path::new(&path).starts_with(prefix) {
+                "R2"
+            } else {
+                "R3"
+            };
+            let target = entry
+                .path()
+                .canonicalize()
+                .map_err(|_| unnamed(format!("{rule}: the link {path} points at nothing")))?;
+            if !target.starts_with(root) || target.starts_with(root.join(".git")) {
+                return Err(unnamed(format!(
+                    "{rule}: the link {path} points outside the project"
+                )));
+            }
+            format!(
+                "link {:?} {:?}",
+                text_of(&fs::read_link(entry.path()).map_err(error)?)?,
+                target
+                    .strip_prefix(root)
+                    .map_err(|_| unnamed("link leaves repository"))?
+            )
+        } else if kind.is_file() {
+            String::new()
+        } else {
+            return Err(unnamed(format!("{path} is not a regular file")));
+        };
+        entries.push(Entry {
+            path,
+            stat: None,
+            value,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, Index, Stat, fs};
+
+    #[test]
+    fn an_aged_digest_is_reused_only_with_every_matching_field()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("digest")?;
+        let root = folder.path();
+        let path = root.join("file");
+        fs::write(&path, b"one")?;
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let written = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs()
+            .try_into()?;
+        let entry = || Entry {
+            path: "file".into(),
+            stat: None,
+            value: String::new(),
+        };
+        let mut file = entry();
+        file.hash(root, &Index::default(), 0).map_err(|e| e.0)?;
+        let mut index = Index {
+            written,
+            entries: vec![file],
+        };
+        let read = |index: &Index| entry().hash(root, index, 0).map_err(|e| e.0);
+        assert!(!read(&index)?);
+        for field in 0..6 {
+            let mut changed = Stat::read(&path).map_err(|e| e.0)?;
+            match field {
+                0 => changed.size += 1,
+                1 => changed.mode ^= 1,
+                2 => changed.ctime.1 ^= 1,
+                3 => changed.mtime.1 ^= 1,
+                4 => changed.inode ^= 1,
+                _ => changed.device ^= 1,
+            }
+            index.entries[0].stat = Some(changed);
+            assert!(read(&index)?, "field {field}");
+        }
+        let stat = Stat::read(&path).map_err(|e| e.0)?;
+        index.written = stat.ctime.0 + 1;
+        index.entries[0].stat = Some(stat);
+        assert!(read(&index)?);
+        index.written = written;
+        assert!(!read(&index)?);
+        let modified = fs::metadata(&path)?.modified()?;
+        fs::write(&path, b"two")?;
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(modified)?;
+        assert_eq!(fs::metadata(&path)?.modified()?, modified);
+        assert!(
+            read(&index)?,
+            "a same-size rewrite with the old mtime must be read"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn both_times_must_precede_the_full_clock_grain() {
+        let mut file = Stat {
+            size: 1,
+            mtime: (8, 999_999_999),
+            ctime: (8, 999_999_999),
+            inode: 1,
+            device: 1,
+            mode: 0,
+        };
+        assert!(file.stable(10));
+        file.mtime = (9, 0);
+        assert!(!file.stable(10));
+        file.mtime = (1, 0);
+        for time in [0, 9, 10, 11] {
+            file.ctime = (time, 0);
+            assert!(!file.stable(10));
+        }
+    }
+}

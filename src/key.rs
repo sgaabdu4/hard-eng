@@ -1,0 +1,455 @@
+mod disk;
+use crate::bunfig;
+use crate::git;
+use crate::graph;
+use crate::jobs;
+use crate::jsonc;
+use crate::store::Store;
+use crate::tools::sha256_hex;
+use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
+pub(crate) use disk::Disk;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+const FORMAT: &str = "hard-eng-store 1";
+const BUNFIG: &str = "bunfig.toml";
+const SETTINGS: [&str; 4] = [BUNFIG, "package.json", "tsconfig.json", "jsconfig.json"];
+const ABOVE_ROOT: [&str; 4] = [
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+    "node_modules",
+];
+const MODE_BITS: u32 = 0o7777;
+const EXTENDS_LIMIT: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unnamed(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub key: String,
+    pub files: usize,
+    packages: BTreeSet<String>,
+    changed: Option<String>,
+}
+
+impl Named {
+    pub(crate) fn change(&self, hit: bool) -> Option<String> {
+        if hit {
+            return None;
+        }
+        self.changed
+            .as_ref()
+            .map(|path| format!("result store: miss (S2: {path})"))
+    }
+}
+
+pub struct Start<'a> {
+    pub folder: &'a str,
+    pub paths: &'a [String],
+    pub expected: &'a BTreeSet<String>,
+}
+
+pub struct Inputs<'a> {
+    pub root: &'a Path,
+    pub base: &'a str,
+    pub bun: &'a str,
+    pub flags: &'a [&'a str],
+    pub packages: &'a BTreeSet<String>,
+    pub starts: Vec<Start<'a>>,
+    pub left_out: &'a [PathBuf],
+}
+
+#[derive(Default)]
+struct Text {
+    body: String,
+    files: usize,
+    changed: Option<String>,
+}
+
+impl Text {
+    fn disk(&mut self, disk: &Disk) {
+        self.line(&["repository", &disk.digest]);
+        self.files += disk.files;
+        self.changed.clone_from(&disk.changed);
+    }
+
+    fn finish(self, packages: BTreeSet<String>) -> Named {
+        Named {
+            key: sha256_hex(self.body.as_bytes()),
+            files: self.files,
+            packages,
+            changed: self.changed,
+        }
+    }
+
+    fn line(&mut self, words: &[&str]) {
+        for word in words {
+            self.body.push_str(&format!("{word:?} "));
+        }
+        self.body.push('\n');
+    }
+}
+
+fn unnamed(why: impl Into<String>) -> Unnamed {
+    Unnamed(why.into())
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn text_of(path: &Path) -> Result<&str, Unnamed> {
+    git::path_text(path).map_err(|error| unnamed(error.0))
+}
+
+pub struct Snapshot {
+    text: Text,
+    packages: BTreeSet<String>,
+}
+
+impl Snapshot {
+    pub fn finish(mut self, tree: &str) -> Named {
+        self.text.line(&["tree", tree]);
+        self.text.finish(self.packages)
+    }
+}
+
+pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, Unnamed> {
+    let mut text = Text::default();
+    header(inputs, &mut text);
+    let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
+        unnamed("the package graph cannot name the packages that the tests depend on")
+    })?;
+    text.disk(&Disk::read(inputs.root, store, inputs.left_out)?);
+    settings(inputs, &closure, &mut text)?;
+    Ok(Snapshot {
+        text,
+        packages: closure,
+    })
+}
+
+pub fn coverage(
+    loaded: &work::Loaded,
+    test: &Named,
+    reports: &[(String, PathBuf)],
+) -> Result<String, Unnamed> {
+    let mut text = Text::default();
+    text.line(&[FORMAT, "job", jobs::COVERED, "rules", "2"]);
+    text.line(&["test", &test.key]);
+    text.line(&["base-to-tree", &loaded.base, &loaded.diff_identity]);
+    text.line(&crate::covered::PROBE);
+    for (folder, report) in reports {
+        let digest = match fs::read(report) {
+            Ok(bytes) => sha256_hex(&bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "absent".to_owned(),
+            Err(error) => return Err(unnamed(error.to_string())),
+        };
+        text.line(&["lcov", folder, &digest]);
+    }
+    let packages = loaded.pick.packages();
+    for package in &packages {
+        text.line(&["picked", package]);
+    }
+    let mut dirs = BTreeSet::new();
+    for change in &loaded.changes {
+        let path = &change.path;
+        if change.deleted || !crate::covered::counted(&packages, path) {
+            continue;
+        }
+        if !git::is_project_file(&loaded.root, path)
+            || graph::owner(test.packages.iter(), path).is_none()
+        {
+            return Err(unnamed(format!("{path} is outside the named source files")));
+        }
+        let (digest, mode) = digest_of(&loaded.root.join(path))?;
+        text.line(&["source", path, &format!("{mode:o}"), &digest]);
+        for parent in Path::new(path).ancestors().skip(1) {
+            dirs.insert(text_of(parent)?.to_owned());
+        }
+    }
+    let mut settings = config_paths(&loaded.root, &dirs)?;
+    settings.extend(env_files(&loaded.root, "")?);
+    write_settings(&loaded.root, &settings, &mut text)?;
+    Ok(sha256_hex(text.body.as_bytes()))
+}
+
+pub(crate) struct Check<'a> {
+    pub root: &'a Path,
+    pub tree: &'a str,
+    pub base: &'a str,
+    pub bun: &'a str,
+    pub disk: &'a Disk,
+    pub files: &'a [String],
+}
+
+pub(crate) fn check(
+    inputs: &Check<'_>,
+    job: &str,
+    flags: &[&str],
+    rules: &str,
+) -> Result<Named, Unnamed> {
+    let mut text = Text::default();
+    text.line(&[FORMAT, "job", job, "rules", "1", rules]);
+    tool_header(&mut text, inputs.bun, flags, &[]);
+    text.line(&["tree", inputs.tree]);
+    text.line(&["base", inputs.base]);
+    let root = inputs.root;
+    text.disk(inputs.disk);
+    let mut dirs = BTreeSet::from([String::new()]);
+    for path in inputs.files {
+        text.line(&["path", path]);
+        for dir in Path::new(path).ancestors().skip(1) {
+            dirs.insert(text_of(dir)?.to_owned());
+        }
+    }
+    let mut wanted = config_paths(root, &dirs)?;
+    wanted.extend(env_files(root, "")?);
+    wanted.extend(inputs.files.iter().cloned());
+    write_settings(root, &wanted, &mut text)?;
+    Ok(text.finish(BTreeSet::new()))
+}
+
+fn kept_value(name: &str) -> String {
+    match std::env::var_os(name) {
+        None => "unset".to_owned(),
+        Some(_) if name == "TMPDIR" => git::shown(&git::temp_dir()),
+        Some(value) => value.as_encoded_bytes().escape_ascii().to_string(),
+    }
+}
+
+fn tool_header(text: &mut Text, bun: &str, flags: &[&str], extra: &[(&str, &str)]) {
+    text.line(&["program", env!("CARGO_PKG_VERSION"), env!("PROGRAM_BUILD")]);
+    text.line(&["platform", std::env::consts::OS, std::env::consts::ARCH]);
+    text.line(&["tool", "bun", bun]);
+    for flag in flags {
+        text.line(&["flag", flag]);
+    }
+    for name in KEPT_ENV {
+        text.line(&["kept", name, &kept_value(name)]);
+    }
+    for (name, value) in TOOL_ENV.iter().chain(extra) {
+        text.line(&["fixed", name, value]);
+    }
+}
+
+fn header(inputs: &Inputs<'_>, text: &mut Text) {
+    text.line(&[FORMAT, "job", jobs::TEST]);
+    tool_header(text, inputs.bun, inputs.flags, &TEST_ENV);
+    text.line(&["base", inputs.base]);
+    for (number, start) in inputs.starts.iter().enumerate() {
+        text.line(&["start", &number.to_string(), start.folder]);
+        for path in start.paths {
+            text.line(&["path", path]);
+        }
+        for test in start.expected {
+            text.line(&["test", test]);
+        }
+    }
+}
+
+fn above_root(root: &Path) -> Result<(), Unnamed> {
+    for dir in root.ancestors().skip(1) {
+        for name in ABOVE_ROOT {
+            let found = dir.join(name);
+            if !matches!(fs::symlink_metadata(&found),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(unnamed(format!(
+                    "{} lies above the project root and Bun reads it",
+                    git::shown(&found)
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
+    let bytes = fs::read(path)
+        .map_err(|error| unnamed(format!("{} cannot be read: {error}", git::shown(path))))?;
+    let mode = fs::metadata(path)
+        .map_err(|error| unnamed(format!("{} cannot be read: {error}", git::shown(path))))?
+        .permissions()
+        .mode()
+        & MODE_BITS;
+    Ok((sha256_hex(&bytes), mode))
+}
+
+fn settings(
+    inputs: &Inputs<'_>,
+    closure: &BTreeSet<String>,
+    text: &mut Text,
+) -> Result<(), Unnamed> {
+    let root = inputs.root;
+    let mut dirs: BTreeSet<String> = BTreeSet::from([String::new()]);
+    for dir in closure {
+        let mut walked = String::new();
+        for part in dir.split('/') {
+            walked = join(&walked, part);
+            dirs.insert(walked.clone());
+        }
+    }
+    let mut wanted = config_paths(root, &dirs)?;
+    for start in &inputs.starts {
+        wanted.extend(env_files(root, start.folder)?);
+        wanted.extend(preloads(root, start.folder)?);
+    }
+    write_settings(root, &wanted, text)
+}
+
+fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
+    let mut wanted = BTreeSet::new();
+    for dir in dirs {
+        for name in SETTINGS {
+            let relative = join(dir, name);
+            if fs::symlink_metadata(root.join(&relative)).is_ok() {
+                if name == "tsconfig.json" || name == "jsconfig.json" {
+                    chase(root, &relative, &mut BTreeSet::new(), &mut wanted)?;
+                }
+                wanted.insert(relative);
+            }
+        }
+    }
+    Ok(wanted)
+}
+
+fn write_settings(root: &Path, wanted: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
+    for relative in wanted {
+        if !git::is_project_file(root, relative) {
+            return Err(unnamed(format!(
+                "{relative} is a link, or lies behind a link, or is not a regular file"
+            )));
+        }
+        let (digest, mode) = digest_of(&root.join(relative))?;
+        text.line(&["setting", relative, &format!("{mode:o}"), &digest]);
+        text.files += 1;
+    }
+    Ok(())
+}
+
+fn env_files(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
+    let listing = fs::read_dir(root.join(folder))
+        .map_err(|error| unnamed(format!("the folder {folder} cannot be read: {error}")))?;
+    let mut found = Vec::new();
+    for entry in listing {
+        let entry =
+            entry.map_err(|error| unnamed(format!("the folder cannot be read: {error}")))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| unnamed(format!("a file name in {folder} is not UTF-8")))?;
+        if name.starts_with(".env") {
+            found.push(join(folder, &name));
+        }
+    }
+    Ok(found)
+}
+
+fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
+    let file = join(folder, BUNFIG);
+    let Some(bytes) = git::read_project_file(root, &file) else {
+        return Ok(Vec::new());
+    };
+    let text =
+        String::from_utf8(bytes).map_err(|_| unnamed(format!("{file} is not UTF-8 text")))?;
+    let found =
+        bunfig::preloads(&text).map_err(|why| unnamed(format!("{file} cannot be read: {why}")))?;
+    found
+        .into_iter()
+        .map(|item| {
+            item.path
+                .as_deref()
+                .and_then(|value| work::preload_target(root, folder, value))
+                .ok_or_else(|| {
+                    unnamed(format!(
+                        "the preload {} in {file} is not a plain path to a project file",
+                        item.value
+                    ))
+                })
+        })
+        .collect()
+}
+
+fn chase(
+    root: &Path,
+    relative: &str,
+    seen: &mut BTreeSet<String>,
+    found: &mut BTreeSet<String>,
+) -> Result<(), Unnamed> {
+    if !seen.insert(relative.to_owned()) {
+        return Ok(());
+    }
+    if seen.len() > EXTENDS_LIMIT {
+        return Err(unnamed(format!("{relative} extends too many files")));
+    }
+    let bytes = git::read_project_file(root, relative)
+        .ok_or_else(|| unnamed(format!("{relative} is not a regular project file")))?;
+    let value = String::from_utf8(bytes)
+        .ok()
+        .and_then(|text| jsonc::parse(&text))
+        .ok_or_else(|| unnamed(format!("{relative} is not valid JSON")))?;
+    let items: Vec<&str> = match value.get("extends") {
+        None => return Ok(()),
+        Some(Value::String(one)) => vec![one.as_str()],
+        Some(Value::Array(many)) => many
+            .iter()
+            .map(|item| {
+                item.as_str().ok_or_else(|| {
+                    unnamed(format!("{relative} has an extends entry that is not text"))
+                })
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => {
+            return Err(unnamed(format!(
+                "{relative} has an extends value that is not text"
+            )));
+        }
+    };
+    for item in items {
+        if !item.ends_with(".json") {
+            return Err(unnamed(format!(
+                "{relative} extends {item} without an explicit .json file"
+            )));
+        }
+        let target = extended_file(relative, item).ok_or_else(|| {
+            unnamed(format!(
+                "{relative} extends {item}, which is not a relative file inside the project"
+            ))
+        })?;
+        found.insert(target.clone());
+        chase(root, &target, seen, found)?;
+    }
+    Ok(())
+}
+
+fn extended_file(from: &str, item: &str) -> Option<String> {
+    if !(item.starts_with("./") || item.starts_with("../")) {
+        return None;
+    }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for part in item.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+pub(crate) fn installed(root: &Path, top: &Path) -> bool {
+    root.ancestors()
+        .take_while(|dir| dir.starts_with(top))
+        .any(|dir| dir.join("node_modules").is_dir())
+}

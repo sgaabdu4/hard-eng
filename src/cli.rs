@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
@@ -30,6 +30,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["format", rest @ ..] => run_job_command(rest, false, bun_tools, check::format),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
+        ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
         _ => {
             eprintln!("{USAGE}");
@@ -87,7 +88,7 @@ struct JobArgs {
     records: Option<PathBuf>,
 }
 
-fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
+fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
     let mut root = None;
     let mut base = None;
     let mut records = None;
@@ -97,7 +98,7 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
         let slot = match *flag {
             "--root" => &mut root,
             "--base" => &mut base,
-            "--records" if with_records => &mut records,
+            "--records" if allow_records => &mut records,
             _ => return None,
         };
         if slot.replace((*value).to_owned()).is_some() {
@@ -113,11 +114,11 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
 
 fn run_job_command<T>(
     words: &[&str],
-    with_records: bool,
+    allow_records: bool,
     resolve: fn(&Rc<Installed>) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
-    let Some(args) = parse_job_args(words, with_records) else {
+    let Some(args) = parse_job_args(words, allow_records) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -147,13 +148,13 @@ fn run_job_command<T>(
 
 fn run_plan(
     words: &[&str],
-    plan: fn(&work::Loaded) -> Result<serde_json::Value, work::CheckError>,
+    plan: fn(&std::path::Path, &str) -> Result<serde_json::Value, work::CheckError>,
 ) -> ExitCode {
     let Some(args) = parse_job_args(words, false) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    match work::load(&args.root, &args.base).and_then(|loaded| plan(&loaded)) {
+    match plan(&args.root, &args.base) {
         Ok(value) => {
             println!("{value}");
             ExitCode::SUCCESS
@@ -165,15 +166,16 @@ fn run_plan(
     }
 }
 
-fn plan_jobs(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckError> {
-    let pairs: Vec<serde_json::Value> = jobs::expected(loaded)?
+fn plan_jobs(root: &std::path::Path, base: &str) -> Result<serde_json::Value, work::CheckError> {
+    let pairs: Vec<serde_json::Value> = jobs::at(root, base)?
         .iter()
         .map(|item| serde_json::json!({ "workflow": item.workflow, "job": item.job }))
         .collect();
     Ok(serde_json::json!({ "jobs": pairs }))
 }
 
-fn plan_units(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckError> {
+fn plan_units(root: &std::path::Path, base: &str) -> Result<serde_json::Value, work::CheckError> {
+    let loaded = work::load(root, base)?;
     let project =
         Project::read(&loaded.root).map_err(|error| work::CheckError(error.to_string()))?;
     let units: Vec<serde_json::Value> = project
@@ -195,16 +197,20 @@ impl Installed {
         tools::binary_path(&self.lock, name, self.platform, &self.data)
             .map_err(|error| error.to_string())
     }
-}
 
-fn tool(installed: &Rc<Installed>, name: &'static str) -> work::Tool {
-    let installed = Rc::clone(installed);
-    work::Tool::lazy(move || installed.path(name))
+    fn pin(&self, name: &str) -> Result<String, String> {
+        tools::pin(&self.lock, name, self.platform)
+            .map(|pin| pin.content_sha256)
+            .map_err(|error| error.to_string())
+    }
 }
 
 fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
+    let pinned = Rc::clone(installed);
+    let resolved = Rc::clone(installed);
     verify::Tools {
-        bun: tool(installed, "bun"),
+        bun: work::Tool::pinned(move || resolved.path("bun"), move || pinned.pin("bun")),
+        store: Some(crate::store::results(&installed.data)),
     }
 }
 
@@ -218,12 +224,12 @@ fn prepare_job<T>(
         platform: current_platform().map_err(|error| error.to_string())?,
     });
     Ok(work::Options {
+        tools: resolve(&installed),
         root: args.root,
         base: args.base,
         records: args
             .records
             .unwrap_or_else(|| installed.data.join("records")),
-        tools: resolve(&installed),
     })
 }
 

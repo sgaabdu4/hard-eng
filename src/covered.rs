@@ -1,3 +1,4 @@
+use crate::booking::{self, Booking};
 use crate::git;
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 const UNCOVERED: &str = "no test reaches this line";
 const NOT_LOADED: &str = "no test loads this file";
 const UNKNOWN: &str = "git cannot show the changed lines of this file";
+pub const PROBE: [&str; 2] = ["build", "--no-bundle"];
 
 pub enum Source {
     NoRun,
@@ -48,46 +50,88 @@ struct Changed {
     file: String,
     lines: Vec<u32>,
     unknown: bool,
+    repair: Option<String>,
+}
+
+fn separator(bytes: &[u8]) -> Option<String> {
+    std::str::from_utf8(bytes)
+        .ok()?
+        .split_inclusive('\n')
+        .enumerate()
+        .find_map(|(row, line)| {
+            let (column, c) = line
+                .strip_suffix("\r\n")
+                .unwrap_or(line)
+                .chars()
+                .enumerate()
+                .find(|(_, c)| matches!(c, '\r' | '\u{2028}' | '\u{2029}'))?;
+            Some(format!(
+                "remove U+{:04X} at LF line {}, column {}",
+                u32::from(c),
+                row + 1,
+                column + 1
+            ))
+        })
+}
+
+pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool {
+    tsc::is_source(path)
+        && !is_test_file(path)
+        && !has_modules_folder(path)
+        && packages.iter().any(|package| {
+            path.strip_prefix(package)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
 }
 
 fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
-    let packages: Vec<String> = loaded
-        .pick
-        .packages()
-        .into_iter()
-        .map(|package| format!("{package}/"))
-        .collect();
-    let counted = |path: &str| {
-        tsc::is_source(path)
-            && !is_test_file(path)
-            && !has_modules_folder(path)
-            && packages.iter().any(|package| path.starts_with(package))
-    };
+    let packages = loaded.pick.packages();
     let mut found: BTreeMap<String, Changed> = BTreeMap::new();
-    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+    let added = git::added_lines_matching(&loaded.root, &loaded.base, &loaded.changes, |path| {
+        counted(&packages, path)
+    })?;
     for line in added.lines {
-        if counted(&line.path) {
-            found
-                .entry(line.path.clone())
-                .or_insert_with(|| Changed {
-                    file: line.path,
-                    lines: Vec::new(),
-                    unknown: false,
-                })
-                .lines
-                .push(line.line);
-        }
+        found
+            .entry(line.path.clone())
+            .or_insert_with(|| Changed {
+                file: line.path,
+                lines: Vec::new(),
+                unknown: false,
+                repair: None,
+            })
+            .lines
+            .push(line.line);
     }
     for path in added.unknown {
-        if counted(&path) {
-            found
-                .entry(path.clone())
-                .or_insert_with(|| Changed {
-                    file: path,
-                    lines: Vec::new(),
-                    unknown: false,
-                })
-                .unknown = true;
+        found
+            .entry(path.clone())
+            .or_insert_with(|| Changed {
+                file: path,
+                lines: Vec::new(),
+                unknown: false,
+                repair: None,
+            })
+            .unknown = true;
+    }
+    for change in &loaded.changes {
+        let path = &change.path;
+        if change.deleted || !counted(&packages, path) || !git::is_project_file(&loaded.root, path)
+        {
+            continue;
+        }
+        let bytes = fs::read(loaded.root.join(path)).map_err(io)?;
+        if let Some(repair) = separator(&bytes) {
+            let count = bytes.split_inclusive(|b| *b == b'\n').count();
+            let item = found.entry(path.clone()).or_insert_with(|| Changed {
+                file: path.clone(),
+                lines: Vec::new(),
+                unknown: false,
+                repair: None,
+            });
+            item.repair = Some(repair);
+            item.lines = (1..=u32::try_from(count)
+                .map_err(|_| CheckError("too many source lines".into()))?)
+                .collect();
         }
     }
     Ok(found.into_values().collect())
@@ -131,15 +175,22 @@ fn listed_lines(
     Ok(listed)
 }
 
-fn has_no_code(bun: &work::Tool, root: &Path, file: &str) -> Result<bool, CheckError> {
+fn has_no_code(
+    lease: &Booking<'_>,
+    bun: &work::Tool,
+    root: &Path,
+    file: &str,
+) -> Result<bool, CheckError> {
     if !git::is_project_file(root, file) {
         return Ok(false);
     }
-    Ok(work::tool_command(&bun.fresh_path()?, root)
-        .args(["build", "--no-bundle"])
-        .args(work::path_args(&[file.to_owned()]))
-        .output()
-        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
+    let mut cmd = work::tool_command(&bun.fresh_path()?, root);
+    cmd.args(PROBE).args(work::path_args(&[file.to_owned()]));
+    match lease.output(cmd) {
+        Ok(output) => Ok(output.status.success() && output.stdout.trim_ascii().is_empty()),
+        Err(error) if error.kind() == ErrorKind::Interrupted => Err(work::bun_error(error)),
+        Err(_) => Ok(false),
+    }
 }
 
 fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {
@@ -152,10 +203,25 @@ pub fn job(
     dir: &Path,
     source: &Source,
 ) -> Result<Job, CheckError> {
+    booking::run(
+        &loaded.root,
+        jobs::COVERED,
+        loaded.pick.packages(),
+        |lease| judge(loaded, bun, dir, source, lease),
+    )
+}
+
+fn judge(
+    loaded: &Loaded,
+    bun: &work::Tool,
+    dir: &Path,
+    source: &Source,
+    lease: &Booking<'_>,
+) -> Result<Job, CheckError> {
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
-    let evidence = dir.join("changed-lines-covered.evidence.json");
+    let evidence = dir.join(crate::store::COVERAGE);
     if changed.is_empty() {
         fs::write(&evidence, "no changed source line in a picked package\n").map_err(io)?;
         return Ok(Job {
@@ -185,15 +251,29 @@ pub fn job(
                     findings.push(finding(&item.file, 1, UNKNOWN));
                     continue;
                 }
-                match listed.get(&item.file) {
-                    Some(hits) => findings.extend(
+                match (listed.get(&item.file), &item.repair) {
+                    (Some(hits), Some(repair)) => {
+                        findings.extend(hits.iter().filter(|(_, hits)| **hits == 0).map(
+                            |(line, _)| {
+                                finding(
+                                    &item.file,
+                                    *line,
+                                    &format!("{UNCOVERED} (Bun line {line}, {repair})"),
+                                )
+                            },
+                        ))
+                    }
+                    (Some(hits), None) => findings.extend(
                         item.lines
                             .iter()
                             .filter(|line| hits.get(line) == Some(&0))
                             .map(|line| finding(&item.file, *line, UNCOVERED)),
                     ),
-                    None if has_no_code(bun, &loaded.root, &item.file)? => {}
-                    None => {
+                    (None, Some(repair)) => {
+                        findings.push(finding(&item.file, 1, &format!("{NOT_LOADED} ({repair})")))
+                    }
+                    (None, None) if has_no_code(lease, bun, &loaded.root, &item.file)? => {}
+                    (None, None) => {
                         let first = item.lines.first().copied().unwrap_or(1);
                         findings.push(finding(&item.file, first, NOT_LOADED));
                     }
@@ -202,16 +282,7 @@ pub fn job(
             let total: usize = changed.iter().map(|item| item.lines.len()).sum();
             let body = serde_json::json!({ "changed_lines": total, "findings": findings });
             fs::write(&evidence, body.to_string()).map_err(io)?;
-            let spec = Format::Json(JsonSpec {
-                required: vec![("changed_lines".into(), JsonType::Number)],
-                findings: "findings".into(),
-                places: Some(JsonPlaces {
-                    file: "file".into(),
-                    line: "line".into(),
-                    rule: Some("rule".into()),
-                }),
-            });
-            report::read(&spec, Some(0), &evidence)
+            read_evidence(&evidence)
         }
     };
     Ok(Job {
@@ -221,4 +292,17 @@ pub fn job(
         evidence,
         inputs,
     })
+}
+
+pub fn read_evidence(evidence: &Path) -> Outcome {
+    let spec = Format::Json(JsonSpec {
+        required: vec![("changed_lines".into(), JsonType::Number)],
+        findings: "findings".into(),
+        places: Some(JsonPlaces {
+            file: "file".into(),
+            line: "line".into(),
+            rule: Some("rule".into()),
+        }),
+    });
+    report::read(&spec, Some(0), evidence)
 }

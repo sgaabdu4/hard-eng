@@ -3,6 +3,11 @@ use crate::jobs::WORKFLOW;
 use crate::record::{Writer, decimal};
 use crate::work::CheckError;
 
+pub fn in_ci(writer: &Writer, ci: Option<std::ffi::OsString>) -> bool {
+    matches!(writer, Writer::CiRun { .. })
+        || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0")
+}
+
 pub fn current() -> Result<Writer, CheckError> {
     from_lookup(|name| match std::env::var(name) {
         Ok(value) => Ok(Some(value)),

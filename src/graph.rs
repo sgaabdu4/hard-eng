@@ -1,3 +1,5 @@
+mod impact;
+pub(crate) use impact::{dart_uris, impact};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,6 +25,9 @@ pub enum Reason {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cause {
+    UnknownInput {
+        path: String,
+    },
     UnownedFile {
         path: String,
     },
@@ -238,6 +243,32 @@ pub fn packages(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+pub fn with_dependencies(root: &Path, dirs: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+    let real_root = root.canonicalize().ok()?;
+    let state = load(root, &real_root, Side::Head);
+    if !state.problems.is_empty() {
+        return None;
+    }
+    let mut found = BTreeSet::new();
+    let mut queue: Vec<&str> = dirs.iter().map(String::as_str).collect();
+    while let Some(dir) = queue.pop() {
+        if !state.packages.contains_key(dir) {
+            return None;
+        }
+        if found.insert(dir.to_owned()) {
+            queue.extend(
+                state
+                    .edges
+                    .get(dir)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            );
+        }
+    }
+    Some(found)
+}
+
 pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&'a String> {
     let clean = path.strip_prefix("./").unwrap_or(path);
     let parts: Vec<&str> = clean.split('/').collect();
@@ -306,20 +337,13 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
     let mut by_name: BTreeMap<String, String> = BTreeMap::new();
     for dir in dirs {
         let manifest_path = join(&dir, "package.json");
-        let mut name = dir.clone();
-        let mut deps = Vec::new();
-        match read_json(root, &manifest_path) {
-            None => state.problems.push(unreadable(side, &manifest_path)),
-            Some(manifest) => {
-                match manifest.get("name").and_then(Value::as_str) {
-                    Some(found) => name = found.to_owned(),
-                    None => state.problems.push(unreadable(side, &manifest_path)),
-                }
-                if !collect_deps(&manifest, &mut deps) {
-                    state.problems.push(unreadable(side, &manifest_path));
-                }
+        let (name, deps) = match manifest_dependencies(root, &dir) {
+            Some((Some(name), deps)) => (name, deps),
+            _ => {
+                state.problems.push(unreadable(side, &manifest_path));
+                (dir.clone(), Vec::new())
             }
-        }
+        };
         if by_name.insert(name.clone(), dir.clone()).is_some() {
             state.problems.push(Cause::DuplicateName {
                 side,
@@ -362,6 +386,16 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
 struct Dependency {
     name: String,
     spec: String,
+}
+
+fn manifest_dependencies(root: &Path, dir: &str) -> Option<(Option<String>, Vec<Dependency>)> {
+    let manifest = read_json(root, &join(dir, "package.json"))?;
+    let mut deps = Vec::new();
+    let name = manifest
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    collect_deps(&manifest, &mut deps).then_some((name, deps))
 }
 
 fn path_in_spec(spec: &str) -> Option<&str> {

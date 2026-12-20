@@ -1,0 +1,28 @@
+# Result store limits
+
+## Open work
+
+| Platform | Work and required proof |
+|---|---|
+| macOS | Implement a memory reader and prove the machine and process readings, group survival and concurrent starts on a Mac. The owner must approve a waiting outcome first. The Mac currently has no test queue, lock or load check. |
+
+## Limits
+
+- The file graph follows static imports for inspection. It can miss test preloads, worker URLs and files opened by tests. The full jobs still run at package scope.
+- The report tests can require named JUnit cases and a complete sequence of LCOV sources. The production readers do not receive those lists. A strict reader test alone cannot establish that a job received a complete report.
+
+- A new test can use more memory than any previous run. Its tree can pass its reservation before the next sample. The sampler waits 2 ms between reads. Scheduling, reading process data and writing the table can delay a correction, and a short peak between reads can go unseen.
+
+- Storage stays off for files under a nested `pubspec.yaml` or `.dart_tool/package_config.json` inside the app or an external root. This includes workspace members, nested path dependencies and even excluded Dart files under the app. The app and nested package can resolve the same name differently. A package beside the app in the same repository can be stored and reused. Editing it invalidates the pass.
+
+- The analyzer trial demonstrated reuse for a standalone pure Dart app. The SDK must be in the Flutter directory under the home folder. The Flutter fixture could not reuse a result because a dependency's analysis options included other settings and plugins. A mixed app with `package.json` follows the TypeScript rules. A linked package root, options above the repository, an options include or an analyzer plugin disables reuse. Before saving a report the program follows directives from app Dart sources through package and relative references regardless of the target's extension. A path outside the named roots or a directive the parser cannot read prevents storage. The separate inspection graph chooses files to parse by extension and can miss a further import inside a file with another extension. CI must provide the SDK and resolved packages. The repository workflow currently exercises the TypeScript fixture.
+
+- Digest reuse assumes the filesystem updates change time on writes, with clock resolution of one second or finer. A zero change time forces a full read. A filesystem reporting a fixed positive change time or a coarser clock could hide a same-size edit with restored modification time. The tests cover the one-second boundary, a missing change time and edits that restore modification time on Linux.
+- A writer with access to the store can forge both an entry and its manifest. Digests detect damage but provide no proof of who wrote them.
+- A test or build macro can read data outside the repository without listing it as a coverage source. Those reads, Git metadata, the network, the clock and randomness remain outside the key. A reported source outside the named files prevents storage.
+- Case-insensitive filesystems are unverified. The Linux probes use distinct path names and do not exercise names that resolve to the same file when case is ignored.
+- Host locale changes are unverified. The probes ran under one locale and the key has no separate host locale field.
+- Timing can change a test result for the same key. Three UI cases each passed all 20 isolated file runs. In 10 full runs, automatic opening failed 0 times, opening a selected row failed once and displaying marks failed twice. Eight full runs passed. Delaying a lazy import by 45 ms reproduced the original missing file-read assertion in each case. A hit skips execution, so the program can observe a conflicting result for a stored pass only on a forced run.
+- A subfolder project pays for checking sibling folders in the same repository. A sibling virtual environment linking `tools/.venv/bin/python` to the system interpreter disables test reuse. A sibling hoisted install linking `web/node_modules/.bin/tool` into its packages can reuse results because the repository walk covers the target. The record names the link even when the test never uses that sibling. Narrowing the set of files requires proof of which files the tests can read.
+- If the declared workspace directory itself is a symlink, package discovery can fail to identify the dependency. In that case tests run without storage. An installed link to a regular workspace directory inside the repository can still hit.
+- LCOV has a terminator per source and no whole-stream footer. A caller without an expected source list cannot detect removal of an entire final record from LCOV alone. Changed-line cover treats an unlisted changed source as unloaded. A build can prove it has no code only for the ordinary rule. Files with a lone CR, U+2028 or U+2029 always need line data.

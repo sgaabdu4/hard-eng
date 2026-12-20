@@ -32,8 +32,10 @@ pub struct JsonSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Format {
     Sarif,
+    DartAnalyzer,
     Junit { needed: Vec<String> },
     Lcov,
+    LcovFiles(Vec<String>),
     Json(JsonSpec),
     BunFmt(usize),
     BunLint(usize),
@@ -63,6 +65,24 @@ struct Parsed {
 }
 
 pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
+    read_with(exit_code, path, |text| match format {
+        Format::Sarif => parse_sarif(text),
+        Format::DartAnalyzer => parse_analyzer(text),
+        Format::Junit { needed } => parse_junit(&read_junit(text)?, needed),
+        Format::Lcov => parse_lcov(text, None),
+        Format::LcovFiles(files) => parse_lcov(text, Some(files)),
+        Format::Json(spec) => parse_json(text, spec),
+        Format::BunFmt(expected) => parse_format(text, *expected),
+        Format::BunLint(expected) => parse_lint(text, *expected),
+        Format::BunCheck => parse_check(text),
+    })
+}
+
+fn read_with(
+    exit_code: Option<i32>,
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<Parsed, String>,
+) -> Outcome {
     let Some(code) = exit_code else {
         return Outcome::Invalid("the tool ended with no exit code".into());
     };
@@ -73,16 +93,7 @@ pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
     if text.trim().is_empty() {
         return Outcome::Invalid("the report is empty".into());
     }
-    let parsed = match format {
-        Format::Sarif => parse_sarif(&text),
-        Format::Junit { needed } => parse_junit(&text, needed),
-        Format::Lcov => parse_lcov(&text),
-        Format::Json(spec) => parse_json(&text, spec),
-        Format::BunFmt(expected) => parse_format(&text, *expected),
-        Format::BunLint(expected) => parse_lint(&text, *expected),
-        Format::BunCheck => parse_check(&text),
-    };
-    match parsed {
+    match parse(&text) {
         Err(reason) => Outcome::Invalid(reason),
         Ok(found) if found.count > 0 => Outcome::Findings {
             count: found.count,
@@ -129,17 +140,17 @@ fn parse_sarif(text: &str) -> Result<Parsed, String> {
             .get("results")
             .and_then(Value::as_array)
             .ok_or("a run has no results list")?;
-        let failed_invocation = run
-            .get("invocations")
-            .and_then(Value::as_array)
-            .is_some_and(|list| {
-                list.iter()
-                    .any(|item| item.get("executionSuccessful") == Some(&Value::Bool(false)))
-            });
-        if failed_invocation {
-            return Err("a run reports that the tool did not finish".into());
+        if let Some(invocations) = run.get("invocations") {
+            for item in invocations.as_array().ok_or("invocations is not a list")? {
+                if item.get("executionSuccessful").and_then(Value::as_bool) != Some(true) {
+                    return Err("a run has no successful completion".into());
+                }
+            }
         }
         for result in results {
+            if !result.is_object() {
+                return Err("a SARIF result is not an object".into());
+            }
             parsed.count += 1;
             if let Some(location) = sarif_location(result) {
                 parsed.locations.push(location);
@@ -183,12 +194,18 @@ pub fn lcov_files(path: &Path) -> Result<Vec<LcovFile>, String> {
     read_lcov(&text)
 }
 
-fn parse_lcov(text: &str) -> Result<Parsed, String> {
+fn parse_lcov(text: &str, expected: Option<&[String]>) -> Result<Parsed, String> {
     let mut parsed = Parsed {
         count: 0,
         locations: Vec::new(),
     };
-    for record in read_lcov(text)? {
+    let records = read_lcov(text)?;
+    if let Some(files) = expected
+        && !records.iter().map(|r| &r.file).eq(files)
+    {
+        return Err("the coverage sources differ from the expected files".into());
+    }
+    for record in records {
         for (number, hits) in &record.lines {
             if *hits == 0 {
                 parsed.count += 1;
@@ -203,7 +220,7 @@ fn parse_lcov(text: &str) -> Result<Parsed, String> {
     Ok(parsed)
 }
 
-fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
+pub(crate) fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
     const KNOWN: [&str; 10] = [
         "TN:", "FN:", "FNDA:", "FNF:", "FNH:", "BRDA:", "BRF:", "BRH:", "VER:", "FNL:",
     ];
@@ -222,6 +239,9 @@ fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
     {
         if line == "end_of_record" {
             let record = open.take().ok_or("end_of_record with no record")?;
+            if record.found.is_some() != record.hit.is_some() {
+                return Err("the line totals are incomplete".into());
+            }
             if record
                 .found
                 .is_some_and(|found| found != record.lines.len())
@@ -237,6 +257,9 @@ fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
                 lines: record.lines,
             });
         } else if let Some(file) = line.strip_prefix("SF:") {
+            if file.trim().is_empty() {
+                return Err("a coverage record has no file name".into());
+            }
             if open.is_some() {
                 return Err("a record starts before the last one has end_of_record".into());
             }
@@ -250,8 +273,14 @@ fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
             if let Some(rest) = line.strip_prefix("DA:") {
                 record.lines.push(lcov_line(rest)?);
             } else if let Some(rest) = line.strip_prefix("LF:") {
+                if record.found.is_some() {
+                    return Err("duplicate LF total".into());
+                }
                 record.found = Some(rest.parse().map_err(|_| format!("bad LF line: {line}"))?);
             } else if let Some(rest) = line.strip_prefix("LH:") {
+                if record.hit.is_some() {
+                    return Err("duplicate LH total".into());
+                }
                 record.hit = Some(rest.parse().map_err(|_| format!("bad LH line: {line}"))?);
             } else if !KNOWN.iter().any(|prefix| line.starts_with(prefix)) {
                 return Err(format!("unknown line in a record: {line}"));
@@ -274,7 +303,13 @@ fn lcov_line(rest: &str) -> Result<(u32, u64), String> {
     let number = parts.next().and_then(|part| part.parse().ok());
     let hits = parts.next().and_then(|part| part.parse().ok());
     match (number, hits) {
-        (Some(number), Some(hits)) => Ok((number, hits)),
+        (Some(number), Some(hits))
+            if number > 0
+                && parts.next().is_none_or(|checksum| !checksum.is_empty())
+                && parts.next().is_none() =>
+        {
+            Ok((number, hits))
+        }
         _ => Err(format!("bad DA line: DA:{rest}")),
     }
 }
@@ -442,10 +477,19 @@ fn file_count(text: &str) -> Option<usize> {
     if text == "1 file" {
         return Some(1);
     }
-    text.strip_suffix(" files")?
-        .parse()
-        .ok()
-        .filter(|n: &usize| *n > 1)
+    let raw = text.strip_suffix(" files")?;
+    if let Some((first, rest)) = raw.split_once(',')
+        && (first.is_empty()
+            || first.len() > 3
+            || first.starts_with('0')
+            || !first.bytes().all(|c| c.is_ascii_digit())
+            || !rest
+                .split(',')
+                .all(|group| group.len() == 3 && group.bytes().all(|c| c.is_ascii_digit())))
+    {
+        return None;
+    }
+    raw.replace(',', "").parse().ok().filter(|n: &usize| *n > 1)
 }
 
 fn check_summary(line: &str, errors: usize) -> bool {
@@ -596,6 +640,9 @@ impl JunitState {
             if name != "testsuites" && name != "testsuite" {
                 return Err(format!("the root element is {name}, not a JUnit report"));
             }
+            if self.root_seen {
+                return Err("more than one JUnit root".into());
+            }
             self.root_seen = true;
         } else if name == "testsuites" {
             return Err("a testsuites element is not the root".into());
@@ -623,10 +670,17 @@ impl JunitState {
                 }
                 let attrs = attributes(start)?;
                 self.case = Some(Case {
-                    name: attrs.get("name").cloned().unwrap_or_default(),
+                    name: attrs
+                        .get("name")
+                        .filter(|name| !name.trim().is_empty())
+                        .ok_or("a case has no name")?
+                        .clone(),
                     classname: attrs.get("classname").cloned().unwrap_or_default(),
                     file: attrs.get("file").cloned(),
-                    line: attrs.get("line").and_then(|text| text.parse().ok()),
+                    line: attrs
+                        .get("line")
+                        .map(|text| text.parse().map_err(|_| "invalid test line"))
+                        .transpose()?,
                     ..Case::default()
                 });
             }
@@ -697,18 +751,26 @@ pub fn junit_ran_files(path: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-pub fn junit_skipped(path: &Path) -> Result<Vec<Location>, String> {
-    let text =
-        fs::read_to_string(path).map_err(|error| format!("the report cannot be read: {error}"))?;
-    Ok(read_junit(&text)?
-        .into_iter()
-        .filter(|case| case.skipped)
-        .map(|case| Location {
-            file: case.file.unwrap_or_default(),
-            line: case.line,
-            rule: Some(format!("skipped test: {}", case.name)),
-        })
-        .collect())
+pub fn junit_run(code: Option<i32>, path: &Path) -> (Outcome, Vec<Location>, BTreeSet<String>) {
+    let mut cases = Vec::new();
+    let outcome = read_with(code, path, |text| {
+        cases = read_junit(text)?;
+        parse_junit(&cases, &[])
+    });
+    let mut skipped = Vec::new();
+    let mut ran = BTreeSet::new();
+    for case in cases {
+        if case.skipped {
+            skipped.push(Location {
+                file: case.file.unwrap_or_default(),
+                line: case.line,
+                rule: Some(format!("skipped test: {}", case.name)),
+            });
+        } else if let Some(file) = case.file {
+            ran.insert(file);
+        }
+    }
+    (outcome, skipped, ran)
 }
 
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {
@@ -747,20 +809,16 @@ fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     Ok(state.cases)
 }
 
-fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
-    let cases = read_junit(text)?;
+fn parse_junit(cases: &[Case], needed: &[String]) -> Result<Parsed, String> {
     for name in needed {
-        let mut matching = cases
-            .iter()
-            .filter(|case| {
-                case.name == *name || format!("{}.{}", case.classname, case.name) == *name
-            })
-            .peekable();
-        if matching.peek().is_none() {
-            return Err(format!("the needed test {name} is not in the report"));
-        }
-        if matching.any(|case| case.skipped) {
-            return Err(format!("the needed test {name} was skipped"));
+        let mut matching = cases.iter().filter(|case| {
+            case.name == *name || format!("{}.{}", case.classname, case.name) == *name
+        });
+        let first = matching
+            .next()
+            .ok_or_else(|| format!("the needed test {name} is not in the report"))?;
+        if first.skipped || matching.next().is_some() {
+            return Err(format!("the needed test {name} was skipped or repeated"));
         }
     }
     let mut parsed = Parsed {
@@ -778,4 +836,38 @@ fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
         }
     }
     Ok(parsed)
+}
+
+pub(crate) fn analyzer_passes(text: &str) -> bool {
+    parse_analyzer(text).is_ok_and(|p| p.count == 0)
+}
+
+fn parse_analyzer(text: &str) -> Result<Parsed, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if value["version"] != 1 {
+        return Err("unknown analyzer report version".into());
+    }
+    let diagnostics = value["diagnostics"]
+        .as_array()
+        .ok_or("missing diagnostics")?;
+    let mut locations = Vec::new();
+    for item in diagnostics {
+        let place = &item["location"];
+        let line = place["range"]["start"]["line"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or("invalid diagnostic line")?;
+        let file = place["file"].as_str().ok_or("missing diagnostic file")?;
+        let rule = item["code"].as_str().ok_or("missing diagnostic code")?;
+        locations.push(Location {
+            file: file.to_owned(),
+            line: Some(line),
+            rule: Some(rule.to_owned()),
+        });
+    }
+    Ok(Parsed {
+        count: locations.len(),
+        locations,
+    })
 }

@@ -3,7 +3,7 @@ use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host};
 use crate::jobs;
 use crate::record::{Kind, Record};
-use crate::work::{self, CheckError, unique};
+use crate::work::{CheckError, unique};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
@@ -125,8 +125,7 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
     let checkout = DetachedCheckout::new(&config.root, &folder, head)?;
     let prefix = git::prefix(&config.root)?;
     let project = checkout.path().join(prefix.trim_end_matches('/'));
-    let loaded = work::load(&project, base)?;
-    Ok(jobs::expected(&loaded)?
+    Ok(jobs::at(&project, base)?
         .into_iter()
         .map(|item| item.job)
         .collect())
@@ -210,6 +209,7 @@ fn open(bytes: &[u8], job: &str) -> Found {
         Err(error) => return Found::Unreadable(format!("not a zip archive: {error}")),
     };
     let mut records = Vec::new();
+    let mut report = None;
     for index in 0..archive.len() {
         let mut entry = match archive.by_index(index) {
             Ok(entry) => entry,
@@ -219,6 +219,28 @@ fn open(bytes: &[u8], job: &str) -> Found {
             Ok(name) => name.into_owned(),
             Err(error) => return Found::Unreadable(format!("an entry name is not valid: {error}")),
         };
+        if job == jobs::ANALYZE
+            && entry.is_file()
+            && name.rsplit('/').next() == Some(crate::analyzer::REPORT)
+        {
+            if report.is_some() {
+                return Found::Ambiguous;
+            }
+            let mut text = String::new();
+            if entry.size() > MAX_RECORD
+                || (&mut entry)
+                    .take(MAX_RECORD)
+                    .read_to_string(&mut text)
+                    .is_err()
+                || !crate::report::analyzer_passes(&text)
+            {
+                return Found::Unreadable(
+                    "the analyzer report is incomplete or has diagnostics".into(),
+                );
+            }
+            report = Some(name);
+            continue;
+        }
         let own = format!("{job}.json");
         if !entry.is_file() || name.rsplit('/').next() != Some(own.as_str()) {
             continue;
@@ -228,15 +250,27 @@ fn open(bytes: &[u8], job: &str) -> Found {
             return Found::Unreadable(format!("{name} cannot be read: {error}"));
         }
         match Record::from_json(&text) {
-            Ok(record) => records.push(record),
+            Ok(record) => records.push((name, record)),
             Err(error) => return Found::Unreadable(format!("{name} is not a record: {error}")),
         }
     }
-    let mut mine = records
-        .into_iter()
-        .filter(|record| matches!(&record.kind, Kind::CheckJob { job: named } if named == job));
+    let mut mine = records.into_iter().filter(
+        |(_, record)| matches!(&record.kind, Kind::CheckJob { job: named } if named == job),
+    );
     match (mine.next(), mine.next()) {
-        (Some(record), None) => Found::Record(Box::new(record)),
+        (Some((name, record)), None) => {
+            if job == jobs::ANALYZE
+                && report.as_deref().map(std::path::Path::new)
+                    != Some(
+                        std::path::Path::new(&name)
+                            .with_file_name(crate::analyzer::REPORT)
+                            .as_path(),
+                    )
+            {
+                return Found::Unreadable("no analyzer report beside the record".into());
+            }
+            Found::Record(Box::new(record))
+        }
         (None, _) => Found::NoArtifact,
         _ => Found::Ambiguous,
     }

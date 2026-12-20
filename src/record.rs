@@ -55,6 +55,7 @@ pub enum Outcome {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Evidence {
     ToolReport { path: String },
+    StoreHit { path: String, key: String },
     HostRun { url: String },
 }
 

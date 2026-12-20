@@ -87,9 +87,15 @@ fn refuse_command_scope() -> Result<(), GitError> {
     Ok(())
 }
 
-static ACCEPTED: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
+#[derive(Clone)]
+struct Repository {
+    top: PathBuf,
+    common: PathBuf,
+}
 
-fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
+static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
+
+fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     if let Ok(known) = ACCEPTED.lock()
         && let Some(top) = known.get(&canonical)
@@ -100,6 +106,8 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
     command
         .current_dir(root)
         .env_clear()
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "-c",
@@ -107,7 +115,12 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             "-c",
             "core.fsmonitor=false",
         ])
-        .args(["rev-parse", "--show-toplevel"]);
+        .args([
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ]);
     refuse_command_scope()?;
     for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
@@ -132,11 +145,23 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             reason.trim()
         )));
     }
-    let top = PathBuf::from(utf8(&output.stdout)?.trim());
-    if let Ok(mut known) = ACCEPTED.lock() {
-        known.insert(canonical, top.clone());
+    let mut paths = utf8(&output.stdout)?.lines();
+    let (Some(top), Some(common), None) = (paths.next(), paths.next(), paths.next()) else {
+        return Err(GitError("Git did not return two repository paths".into()));
+    };
+    let repo = Repository {
+        top: top.into(),
+        common: common.into(),
+    };
+    if !repo.top.is_absolute() || !repo.common.is_absolute() {
+        return Err(GitError(
+            "Git did not return absolute repository paths".into(),
+        ));
     }
-    Ok(top)
+    if let Ok(mut known) = ACCEPTED.lock() {
+        known.insert(canonical, repo.clone());
+    }
+    Ok(repo)
 }
 
 pub fn temp_dir() -> PathBuf {
@@ -149,13 +174,23 @@ pub fn temp_dir() -> PathBuf {
         .clone()
 }
 
+pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, GitError> {
+    Ok(accepted(&trusted_git(root)?, root)?.common)
+}
+
+pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
+    Ok(accepted(&trusted_git(root)?, root)?.top)
+}
+
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
     let program = trusted_git(root)?;
-    let top = accepted_top(&program, root)?;
+    let top = accepted(&program, root)?.top;
     let mut command = Command::new(&program);
     command
         .current_dir(root)
         .env_clear()
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -316,21 +351,29 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
 }
 
 pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
-    let mut found: BTreeSet<Change> = raw_entries(root, base)?
+    Ok(changes_with_identity(root, base)?.0)
+}
+
+pub fn changes_with_identity(root: &Path, base: &str) -> Result<(Vec<Change>, String), GitError> {
+    let entries = raw_entries(root, base)?;
+    let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
+    let identity = crate::tools::sha256_hex(
+        format!("{entries:?} {}", crate::tools::sha256_hex(&untracked)).as_bytes(),
+    );
+    let mut found: BTreeSet<Change> = entries
         .into_iter()
         .map(|entry| Change {
             deleted: entry.status == 'D',
             path: entry.path,
         })
         .collect();
-    let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     for path in split_nul(&untracked)? {
         found.insert(Change {
             path,
             deleted: false,
         });
     }
-    Ok(found.into_iter().collect())
+    Ok((found.into_iter().collect(), identity))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,6 +511,143 @@ pub struct Added {
     pub unknown: Vec<String>,
 }
 
+pub enum Mode<'a> {
+    ChangedLines(&'a str),
+    WholeFile,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Selected {
+    pub path: String,
+    pub source: Vec<u8>,
+    pub ranges: Vec<std::ops::RangeInclusive<u32>>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub files: Vec<Selected>,
+    pub unknown: Vec<String>,
+}
+
+fn exact_conversion(root: &Path, path: &str) -> Result<bool, GitError> {
+    let data = git(root, &["check-attr", "-z", "--all", "--", path], None)?;
+    let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
+    for row in values.chunks(3) {
+        let [_, key, value] = row else {
+            return Err(GitError("git check-attr returned a partial record".into()));
+        };
+        let exact = match *key {
+            "text" => matches!(*value, "set" | "unset" | "auto"),
+            "eol" => matches!(*value, "lf" | "crlf"),
+            _ => false,
+        };
+        if !exact {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl Selection {
+    fn push(
+        &mut self,
+        root: &Path,
+        tree: &str,
+        path: String,
+        source: Source,
+    ) -> Result<(), GitError> {
+        let (before, current) = match source {
+            Source::Changed(before, current) => (before, current),
+            Source::All(current) => (String::new(), current),
+            Source::Unknown => {
+                self.unknown.push(path);
+                return Ok(());
+            }
+        };
+        if before.contains('\0') || current.contains('\0') {
+            self.unknown.push(path);
+            return Ok(());
+        }
+        let mut ranges: Vec<std::ops::RangeInclusive<u32>> = Vec::new();
+        if before.is_empty() || !exact_conversion(root, &path)? {
+            let count = u32::try_from(current.lines().count()).unwrap_or(u32::MAX);
+            if count > 0 {
+                ranges.push(1..=count);
+            }
+        } else {
+            let cleaned;
+            let head = if current.contains("\r\n") {
+                let blob = git(
+                    root,
+                    &["cat-file", "blob", &format!("{tree}:./{path}")],
+                    None,
+                )?;
+                cleaned = current.replace("\r\n", "\n");
+                if blob == cleaned.as_bytes() {
+                    &cleaned
+                } else {
+                    &current
+                }
+            } else {
+                &current
+            };
+            for (number, _) in inserted(&before, head) {
+                if let Some(last) = ranges.last_mut()
+                    && last.end().checked_add(1) == Some(number)
+                {
+                    *last = *last.start()..=number;
+                } else {
+                    ranges.push(number..=number);
+                }
+            }
+        }
+        self.files.push(Selected {
+            path,
+            source: current.into_bytes(),
+            ranges,
+        });
+        Ok(())
+    }
+}
+
+pub fn select(root: &Path, mode: Mode<'_>) -> Result<Selection, GitError> {
+    let hasher = TreeHasher::new(root);
+    let tree = hasher.hash()?;
+    let mut selected = Selection::default();
+    match mode {
+        Mode::ChangedLines(base) => {
+            let base = resolve(root, base)?;
+            changed_sources(
+                root,
+                &base,
+                None,
+                |_| true,
+                |path, source| selected.push(root, &tree, path, source),
+            )?;
+        }
+        Mode::WholeFile => {
+            for path in files_at(root, &tree, ".")? {
+                let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
+                selected.push(root, &tree, path, source)?;
+            }
+        }
+    }
+    if hasher.hash()? != tree {
+        return Err(GitError(
+            "the snapshot changed while selecting source files".to_owned(),
+        ));
+    }
+    selected.files.sort_by(|a, b| a.path.cmp(&b.path));
+    selected.unknown.sort();
+    Ok(selected)
+}
+
+enum Source {
+    Changed(String, String),
+    All(String),
+    Unknown,
+}
+
 const GITLINK: &str = "160000";
 const SYMLINK: &str = "120000";
 
@@ -479,9 +659,9 @@ fn text_lines(text: &str) -> Vec<String> {
 }
 
 fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
-    let base = base.replace("\r\n", "\n");
-    let head = head.replace("\r\n", "\n");
-    similar::TextDiff::from_lines(&base, &head)
+    let base: Vec<_> = base.split_inclusive('\n').collect();
+    let head: Vec<_> = head.split_inclusive('\n').collect();
+    similar::TextDiff::from_slices(&base, &head)
         .iter_all_changes()
         .filter(|change| change.tag() == similar::ChangeTag::Insert)
         .filter_map(|change| {
@@ -492,9 +672,56 @@ fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
 }
 
 pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
+    added_lines_matching(root, base, changes, |_| true)
+}
+
+pub(crate) fn added_lines_matching(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    include: impl Fn(&str) -> bool,
+) -> Result<Added, GitError> {
     let mut found = Vec::new();
     let mut unknown = Vec::new();
+    changed_sources(root, base, Some(changes), include, |path, source| {
+        let lines = match source {
+            Source::Changed(before, head) => {
+                inserted(&before.replace("\r\n", "\n"), &head.replace("\r\n", "\n"))
+            }
+            Source::All(text) => text_lines(&text)
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| (u32::try_from(index + 1).unwrap_or(u32::MAX), line))
+                .collect(),
+            Source::Unknown => {
+                unknown.push(path);
+                return Ok(());
+            }
+        };
+        found.extend(lines.into_iter().map(|(line, text)| AddedLine {
+            path: path.clone(),
+            line,
+            text,
+        }));
+        Ok(())
+    })?;
+    Ok(Added {
+        lines: found,
+        unknown,
+    })
+}
+
+fn changed_sources(
+    root: &Path,
+    base: &str,
+    changes: Option<&[Change]>,
+    include: impl Fn(&str) -> bool,
+    mut visit: impl FnMut(String, Source) -> Result<(), GitError>,
+) -> Result<(), GitError> {
     for entry in raw_entries(root, base)? {
+        if !include(&entry.path) {
+            continue;
+        }
         let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
         let kind_unknown = match entry.status {
             'D' => continue,
@@ -504,7 +731,7 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
             _ => true,
         };
         if kind_unknown {
-            unknown.push(entry.path.clone());
+            visit(entry.path, Source::Unknown)?;
             continue;
         }
         let head = read_text(root, &entry.path)?;
@@ -514,42 +741,31 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
         } else {
             Some(String::new())
         };
-        match (before, head) {
-            (Some(before), Some(head)) => {
-                for (line, text) in inserted(&before, &head) {
-                    found.push(AddedLine {
-                        path: entry.path.clone(),
-                        line,
-                        text,
-                    });
-                }
-            }
-            _ => unknown.push(entry.path.clone()),
-        }
+        let source = match (before, head) {
+            (Some(before), Some(head)) => Source::Changed(before, head),
+            _ => Source::Unknown,
+        };
+        visit(entry.path, source)?;
     }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
-    let wanted: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let wanted = changes.map(|changes| {
+        changes
+            .iter()
+            .map(|change| change.path.as_str())
+            .collect::<BTreeSet<_>>()
+    });
     for path in split_nul(&untracked)? {
-        if !wanted.contains(path.as_str()) {
+        if wanted
+            .as_ref()
+            .is_some_and(|set| !set.contains(path.as_str()))
+            || !include(&path)
+        {
             continue;
         }
-        match read_text(root, &path)? {
-            Some(text) => {
-                for (index, line) in text_lines(&text).into_iter().enumerate() {
-                    found.push(AddedLine {
-                        path: path.clone(),
-                        line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                        text: line,
-                    });
-                }
-            }
-            None => unknown.push(path),
-        }
+        let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
+        visit(path, source)?;
     }
-    Ok(Added {
-        lines: found,
-        unknown,
-    })
+    Ok(())
 }
 
 fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
@@ -578,7 +794,8 @@ impl TreeHasher {
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
-        refuse_hidden(&self.root)?;
+        let top = repository(&self.root)?;
+        refuse_hidden(&top)?;
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         match fs::copy(&real, &self.index) {
@@ -589,7 +806,7 @@ impl TreeHasher {
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(&self.root, &["add", "-A", "--", "."], Some(&self.index))?;
+        git(&top, &["add", "-A", "--", "."], Some(&self.index))?;
         let out = git(&self.root, &["write-tree"], Some(&self.index))?;
         Ok(utf8(&out)?.trim().to_owned())
     }

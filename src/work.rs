@@ -14,8 +14,8 @@ use std::process::Command;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
-const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
-const TOOL_ENV: [(&str, &str); 3] = [
+pub const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
+pub const TOOL_ENV: [(&str, &str); 3] = [
     ("DO_NOT_TRACK", "1"),
     ("BUN_ENABLE_CRASH_REPORTING", "0"),
     ("NO_COLOR", "1"),
@@ -43,12 +43,24 @@ pub fn io(error: std::io::Error) -> CheckError {
     CheckError(format!("a file operation failed: {error}"))
 }
 
+pub(crate) fn bun_error(error: std::io::Error) -> CheckError {
+    if error.kind() == std::io::ErrorKind::Interrupted {
+        return CheckError("Bun was interrupted".into());
+    }
+    CheckError(format!(
+        "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
+    ))
+}
+
 pub fn absolute(path: &Path) -> Result<PathBuf, CheckError> {
     std::path::absolute(path).map_err(io)
 }
 
+type Resolve<T> = Box<dyn Fn() -> Result<T, String>>;
+
 pub struct Tool {
-    resolve: Box<dyn Fn() -> Result<PathBuf, String>>,
+    resolve: Resolve<PathBuf>,
+    pinned: Option<Resolve<String>>,
     cached: std::cell::RefCell<Option<PathBuf>>,
 }
 
@@ -56,8 +68,27 @@ impl Tool {
     pub fn lazy(resolve: impl Fn() -> Result<PathBuf, String> + 'static) -> Tool {
         Tool {
             resolve: Box::new(resolve),
+            pinned: None,
             cached: std::cell::RefCell::new(None),
         }
+    }
+
+    pub fn pinned(
+        resolve: impl Fn() -> Result<PathBuf, String> + 'static,
+        hash: impl Fn() -> Result<String, String> + 'static,
+    ) -> Tool {
+        Tool {
+            pinned: Some(Box::new(hash)),
+            ..Tool::lazy(resolve)
+        }
+    }
+
+    pub fn content_hash(&self) -> Result<String, CheckError> {
+        if let Some(hash) = &self.pinned {
+            return hash().map_err(CheckError);
+        }
+        let path = self.path()?;
+        fs::read(&path).map(|bytes| sha256_hex(&bytes)).map_err(io)
     }
 
     pub fn path(&self) -> Result<PathBuf, CheckError> {
@@ -95,11 +126,13 @@ pub struct Summary {
 }
 
 pub struct Loaded {
+    pub diff_identity: String,
     pub root: PathBuf,
     pub base: String,
     pub changes: Vec<Change>,
     pub pick: Pick,
     pub head_packages: BTreeSet<String>,
+    pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
     pub bunfigs: Vec<String>,
 }
@@ -108,23 +141,26 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let base = git::resolve(&root, base)?;
     git::refuse_hidden(&root)?;
-    let changes = git::changes(&root, &base)?;
+    let (changes, diff_identity) = git::changes_with_identity(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages(&root);
-    let bunfigs = counted_bunfigs(&root, &head_packages)?;
+    let listed = git::tree_paths(&root, ".")?.into_iter().collect();
+    let bunfigs = counted_bunfigs(&root, &head_packages, &listed)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
     refuse_unsupported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
     refuse_orphans(&root, &head_packages, &base_packages)?;
-    refuse_other_bunfigs(&root, &head_packages)?;
+    refuse_other_bunfigs(&listed, &head_packages)?;
     Ok(Loaded {
+        diff_identity,
         root,
         base,
         changes,
         pick,
         head_packages,
+        listed,
         base_packages,
         bunfigs,
     })
@@ -215,8 +251,11 @@ fn refuse_nested_settings(
     Ok(())
 }
 
-fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
-    let listed: BTreeSet<String> = git::tree_paths(root, ".")?.into_iter().collect();
+fn counted_bunfigs(
+    root: &Path,
+    packages: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
+) -> Result<Vec<String>, CheckError> {
     let mut found = Vec::new();
     let places = std::iter::once(BUNFIG.to_owned())
         .chain(packages.iter().map(|package| format!("{package}/{BUNFIG}")));
@@ -259,9 +298,12 @@ fn refuse_orphans(
     Ok(())
 }
 
-fn refuse_other_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<(), CheckError> {
-    for file in git::tree_paths(root, ".")? {
-        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
+fn refuse_other_bunfigs(
+    listed: &BTreeSet<String>,
+    packages: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    for file in listed {
+        if base_name(file) != BUNFIG || has_modules_folder(file) {
             continue;
         }
         let dir = file
@@ -277,7 +319,7 @@ fn refuse_other_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<(), 
     Ok(())
 }
 
-fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
+pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
     for cause in pick.causes() {
         match cause {
             Cause::UnsupportedWorkspacePattern { side, pattern } => {
@@ -393,7 +435,7 @@ fn literal_components(value: &str) -> Option<Vec<&str>> {
         .then_some(parts)
 }
 
-fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
+pub fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
     let parts = literal_components(value)?;
     let mut names: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
     names.extend(parts);
@@ -413,6 +455,17 @@ fn pick_packages(
         graph::pick_with(folder.path(), root, &[], paths, forced),
         graph::packages(folder.path()),
     ))
+}
+
+pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), CheckError> {
+    let path = dir.join("result-store.txt");
+    if let Some(why) = reason {
+        return fs::write(path, why.replace(['\n', '\r'], " ")).map_err(io);
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
+        _ => Ok(()),
+    }
 }
 
 pub fn unique() -> u128 {
@@ -479,6 +532,17 @@ pub struct Stamp<'a> {
 }
 
 pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
+    let evidence = Evidence::ToolReport {
+        path: crate::git::shown(&job.evidence),
+    };
+    write_record_with(stamp, job, evidence)
+}
+
+pub fn write_record_with(
+    stamp: &Stamp<'_>,
+    job: &Job,
+    evidence: Evidence,
+) -> Result<(), CheckError> {
     let result = match (&job.outcome, job.skipped) {
         (_, true) => Verdict::Skipped,
         (Outcome::Pass, false) => Verdict::Success,
@@ -502,9 +566,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
         },
         inputs: job.inputs.clone(),
         result,
-        evidence: Evidence::ToolReport {
-            path: crate::git::shown(&job.evidence),
-        },
+        evidence,
     };
     let text = record
         .to_json()

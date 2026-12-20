@@ -4,6 +4,18 @@ use std::error::Error;
 use std::process::Command;
 
 #[test]
+fn verify_refuses_a_separate_store_path() -> Result<(), Box<dyn Error>> {
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["verify", "--base", "missing", "--store", "other"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(2));
+    let usage = String::from_utf8(out.stderr)?;
+    assert!(usage.starts_with("usage: "));
+    assert!(!usage.contains("--store"));
+    Ok(())
+}
+
+#[test]
 fn version_prints_the_package_version() -> Result<(), Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
         .arg("--version")
