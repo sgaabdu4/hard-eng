@@ -7,7 +7,6 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import dependency_bump
 import gate_config
@@ -193,23 +192,25 @@ def test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure(
 ) -> None:
     """A nonzero exit, a time limit and a start failure of the iOS step each keep the listed update, name the step for a person and fail the job: never a silent pass."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    log = stub_flutter(tmp_path, monkeypatch, 3)
     monkeypatch.setattr(dependency_bump, "STEP_SECONDS", 1)
-    run = subprocess.run
+    ran: list[str] = []
 
-    def failing(command: list[str], **options: Any) -> object:
-        if IOS_COMMAND in command and kind == "timeout":
+    def fake(
+        command: list[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        ran.append(command[-1])
+        if command[-1] == IOS_COMMAND and kind == "timeout":
             raise subprocess.TimeoutExpired(command, 1)
-        if IOS_COMMAND in command and kind == "start":
+        if command[-1] == IOS_COMMAND and kind == "start":
             raise FileNotFoundError(2, "No such file or directory", "bash")
-        return run(command, **options)
+        return subprocess.CompletedProcess(command, 3 * (command[-1] == IOS_COMMAND))
 
-    monkeypatch.setattr(dependency_bump.subprocess, "run", failing)
+    monkeypatch.setattr(dependency_bump.subprocess, "run", fake)
     repairs = dependency_bump.freshness_repairs(tmp_path, flutter_failure(tmp_path))
     assert repairs is not None
     steps = tmp_path / "steps.txt"
     assert apply_repairs(tmp_path, repairs, [], steps) == 1
-    assert log.read_text().splitlines()[0] == UPGRADE.removeprefix("flutter ")
+    assert ran == [UPGRADE, IOS_COMMAND]
     assert steps.read_text() == f".: {UPGRADE}\n.: {UNREFRESHED}\n"
     assert f".: `{IOS_COMMAND}` {said}" in capsys.readouterr().err
 
