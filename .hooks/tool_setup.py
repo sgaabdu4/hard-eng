@@ -15,7 +15,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
-from bun_reach import bun_node, link_bun_outside_mise
+from bun_reach import (
+    bun_node,
+    bun_tests_batch,
+    link_bun_outside_mise,
+    without_store_bun,
+)
 from fallow_report import native_scanner_command, partial_required_scan
 from gate_config import Gate, Group
 from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
@@ -380,10 +385,13 @@ def provision_tools(
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
+    selected += (bun := bun_tests_batch(groups))
     if selected and offline is not None:
         provision_batch(selected, timeout, offline=offline)
     elif selected:
         provision_batch(selected, timeout)
+    if bun:
+        os.environ["PATH"] = without_store_bun(os.environ["PATH"])
     if targets is not None:
         from sandbox_uv_cache import warm_gate_tools
 

@@ -3,7 +3,68 @@
 import os
 import shlex
 import shutil
+import subprocess
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gate_config import Group
+
+TEST_ROLES = frozenset({"tests", "tests-behind-utc"})
+BUN_NAMES = frozenset({"bun", "bunx"})
+MISSING_PIN = (
+    "The tests gate makes coverage only with the pinned Bun {pin}, and the tool store "
+    "has none; PATH gives Bun {found}. Run `python3 .hooks/hard-eng.py check` once "
+    "with a network connection to install the pinned tools."
+)
+
+
+def starts_bun_tests(role: object, command: list[str]) -> bool:
+    return role in TEST_ROLES and bool(command) and Path(command[0]).name in BUN_NAMES
+
+
+def pinned_bun() -> tuple[str, Path]:
+    """The one Bun version that makes coverage, and its folder in the tool store."""
+    from project_files import shared_tool_folder
+    from tool_setup import TOOL_VERSIONS, native_data_dir
+
+    pin = TOOL_VERSIONS["bun"]
+    return pin, native_data_dir(shared_tool_folder()) / "installs" / "bun" / pin / "bin"
+
+
+def bun_tests_batch(groups: Iterable["Group"]) -> list[str]:
+    """The pinned Bun joins the tool batch when a selected tests gate starts Bun."""
+    if not any(
+        starts_bun_tests(gate.get("role"), gate["command"])
+        for group in groups
+        for gate in group["checks"]
+    ):
+        return []
+    return [f"bun@{pinned_bun()[0]}"]
+
+
+def without_store_bun(path: str) -> str:
+    """The check's own PATH keeps its Bun; only a tests gate gets the store's."""
+    folder = pinned_bun()[1].resolve()
+    entries = path.split(os.pathsep)
+    return os.pathsep.join(entry for entry in entries if Path(entry).resolve() != folder)
+
+
+def tests_bun_path(role: object, command: list[str], path: str) -> str:
+    """A tests gate that starts Bun runs the pinned Bun from the store, as CI does."""
+    if not starts_bun_tests(role, command):
+        return path
+    pin, folder = pinned_bun()
+    if (folder / "bun").is_file():
+        return os.pathsep.join([str(folder), path])
+    bun = shutil.which("bun", path=path)
+    found = "none"
+    if bun is not None:
+        version = [bun, "--version"]
+        answer = subprocess.run(version, capture_output=True, text=True, timeout=30)
+        found = answer.stdout.strip() or "none"
+    raise ValueError(MISSING_PIN.format(pin=pin, found=found))
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:

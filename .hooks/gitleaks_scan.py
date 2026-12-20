@@ -405,6 +405,13 @@ ROLE_ENVIRONMENT = {
 }
 
 
+def with_pinned_bun(role: object, command: list[str], environment: dict[str, str]) -> None:
+    if command and Path(command[0]).name.startswith("bun"):
+        from bun_reach import tests_bun_path
+
+        environment["PATH"] = tests_bun_path(role, command, environment["PATH"])
+
+
 def run_gate_command(
     role: object,
     command: list[str],
@@ -426,6 +433,7 @@ def run_gate_command(
             command_uv_env(command, environment, directory=directory) or environment
         )
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
+    with_pinned_bun(role, command, environment)
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":
             from update import github_token
