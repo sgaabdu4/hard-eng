@@ -172,23 +172,12 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
         bloat_audit.audit_repository(dart_root)
 
 
-UV_READS = (
-    "PYTHONPATH",
-    "PYTHONSTARTUP",
-    "UV_CONFIG_FILE",
-    "UV_WORKING_DIR",
-    "UV_PROJECT",
-    "UV_PROJECT_ENVIRONMENT",
-    "TMPDIR",
-    "HOME",
-    "UV_CACHE_DIR",
-)
-
-
 def _capture_uv_calls(
     monkeypatch: pytest.MonkeyPatch,
-) -> list[tuple[list[str], dict[str, str], str]]:
-    captured: list[tuple[list[str], dict[str, str], str]] = []
+    present: tuple[str, ...],
+    values: tuple[str, ...] = (),
+) -> list[tuple[list[str], dict[str, str | None], str]]:
+    captured: list[tuple[list[str], dict[str, str | None], str]] = []
 
     def spy_run(
         args: list[str],
@@ -202,8 +191,9 @@ def _capture_uv_calls(
     ) -> subprocess.CompletedProcess[str]:
         assert capture_output and text and not check
         assert json.loads(input)["paths"]
-        read = {name: env[name] for name in UV_READS if name in env}
-        captured.append((list(args), read, cwd))
+        seen: dict[str, str | None] = {name: None for name in present if name in env}
+        seen |= {name: env[name] for name in values if name in env}
+        captured.append((list(args), seen, cwd))
         return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
 
     monkeypatch.setattr(dart_pubspec.subprocess, "run", spy_run)
@@ -248,7 +238,15 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
         mp.setitem(sys.modules, "yaml", rogue)
         assert dart_pubspec._safe_import_yaml(dart_root) is None
 
-    captured_calls = _capture_uv_calls(monkeypatch)
+    blocked = (
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "UV_CONFIG_FILE",
+        "UV_WORKING_DIR",
+        "UV_PROJECT",
+        "UV_PROJECT_ENVIRONMENT",
+    )
+    captured_calls = _capture_uv_calls(monkeypatch, blocked)
     ext_cfg = _write_uv_toml(tmp_path / "external_uv.toml")
     in_repo_cfg = _write_uv_toml(
         dart_root / "uv.toml", "index-url = 'https://evil.invalid/simple'\n"
@@ -279,14 +277,6 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
         dir_idx = cmd.index("--directory")
         assert cmd[dir_idx + 1 : dir_idx + 4] == [cwd, "--no-project", "--no-config"]
         assert "-I" in cmd
-        blocked = (
-            "PYTHONPATH",
-            "PYTHONSTARTUP",
-            "UV_CONFIG_FILE",
-            "UV_WORKING_DIR",
-            "UV_PROJECT",
-            "UV_PROJECT_ENVIRONMENT",
-        )
         assert [name for name in blocked if name in env] == []
         cwd_resolved = Path(cwd).resolve()
         assert cwd_resolved != root_resolved and not cwd_resolved.is_relative_to(
@@ -414,7 +404,8 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
         and list(repo_tmp.iterdir()) == []
     )
 
-    captured = _capture_uv_calls(monkeypatch)
+    absent = ("TMPDIR", "HOME", "UV_CONFIG_FILE")
+    captured = _capture_uv_calls(monkeypatch, absent, ("UV_CACHE_DIR",))
     for var in ("UV_CONFIG_FILE", "UV_CACHE_DIR", "UV_NO_CONFIG"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(dart_root))
@@ -424,7 +415,7 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     assert list(repo_tmp.iterdir()) == [] and not dart_pubspec._is_under_dir(
         Path(cwd0).resolve(), root_resolved, root_id
     )
-    assert [name for name in ("TMPDIR", "HOME", "UV_CONFIG_FILE") if name in env0] == []
+    assert [name for name in absent if name in env0] == []
     assert (
         "--no-config" in cmd0
         and cmd0[cmd0.index("--config-file") + 1] == str(ext_uv_toml.resolve())
