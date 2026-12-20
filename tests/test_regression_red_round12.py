@@ -143,7 +143,8 @@ def test_r12_and_newline_bun_pwd_cd_bun_junit_and_dart_space_platform(
     py_built = regression_commands.build_run(
         root, work, py_grp, py_gate, "tests/test_a.py", "test_x", "test_x"
     )
-    assert py_built is not None and "&&" in py_built[0][2]
+    assert py_built is not None
+    assert "&&" in py_built[0][2]
 
     bun_gate = cast(
         Gate,
@@ -258,7 +259,7 @@ def test_r12_xcode_shell_bundle_sync_group_workspace_and_swift_build_cfg(
     assert xc_built is not None
     xc_joined = " ".join(xc_built[0])
     assert "-only-testing:AppUnitTests/CheckoutTests/testTotal" in xc_joined
-    assert xc_built[1].get("GITHUB_WORKSPACE") == str(work.resolve())
+    assert xc_built[1]["GITHUB_WORKSPACE"] == str(work.resolve())
     assert str(root.resolve()) not in xc_joined
 
     spm_gate = cast(
@@ -418,7 +419,8 @@ def test_r13_dot_pytest_addopts_and_shell_guard(
         "test_total",
         "TestTax::test_total",
     )
-    assert ab is not None and "int.ini" in " ".join(ab[0])
+    assert ab is not None
+    assert "int.ini" in " ".join(ab[0])
 
     marker = work / "ran.txt"
     seed_gate = cast(
@@ -432,7 +434,8 @@ def test_r13_dot_pytest_addopts_and_shell_guard(
     sb = regression_commands.build_run(
         repository, work, grp, seed_gate, "tests/smoke/test_tax.py", "test_x", "test_x"
     )
-    assert sb is not None and sb[0][0] == "sh"
+    assert sb is not None
+    assert sb[0][0] == "sh"
     probe_script = sb[0][2].replace("pytest", f"touch {marker} && true")
     res = subprocess.run(["sh", "-c", probe_script], check=False, capture_output=True)
     assert res.returncode != 0 and not marker.exists()
@@ -471,7 +474,8 @@ def test_r13_dart_var_xcode_clean_todo_only_and_all_aug(
         "ok",
         "ok",
     )
-    assert db is not None and "chrome" not in " ".join(db[0])
+    assert db is not None
+    assert "chrome" not in " ".join(db[0])
 
     (repository / "ios/Tests").mkdir(parents=True, exist_ok=True)
     (repository / "ios/Tests/CheckoutTests.swift").write_text(
@@ -613,7 +617,8 @@ def test_r14_pytest_root_last_writer_comment_guard_and_dart_single_runner(
         "test_total",
         "TestTax::test_total",
     )
-    assert bb is not None and "int.ini" in " ".join(bb[0])
+    assert bb is not None
+    assert "int.ini" in " ".join(bb[0])
 
     comment_gate = cast(
         Gate,
@@ -663,7 +668,8 @@ def test_r14_pytest_root_last_writer_comment_guard_and_dart_single_runner(
         "ok",
         "ok",
     )
-    assert fb is not None and "chrome" in " ".join(fb[0])
+    assert fb is not None
+    assert "chrome" in " ".join(fb[0])
 
 
 def test_r14_swift_cd_rm_sync_exceptions_todo_self_fixture_and_all(
@@ -735,8 +741,9 @@ def test_r14_swift_cd_rm_sync_exceptions_todo_self_fixture_and_all(
         "testTotal",
         "testTotal",
     )
-    assert xb is not None and "rm -rf" not in " ".join(xb[0])
-    assert xb[1].get("CI_PROJECT_DIR") == str(work.resolve())
+    assert xb is not None
+    assert "rm -rf" not in " ".join(xb[0])
+    assert xb[1]["CI_PROJECT_DIR"] == str(work.resolve())
 
     (repository / "Modules/Cart/Tests/CartTests").mkdir(parents=True)
     (work / "Modules/Cart/Tests/CartTests").mkdir(parents=True)
@@ -764,10 +771,10 @@ def test_r14_swift_cd_rm_sync_exceptions_todo_self_fixture_and_all(
         "testTotal",
         "testTotal",
     )
-    assert sb is not None and (
-        sb[2].resolve() == (work / "Modules/Cart").resolve()
-        or "Modules/Cart" in " ".join(sb[0])
-    )
+    assert sb is not None
+    assert sb[2].resolve() == (
+        work / "Modules/Cart"
+    ).resolve() or "Modules/Cart" in " ".join(sb[0])
 
     pbx_sync = (
         "FR01 = { isa = PBXFileReference; path = Other/CheckoutTests.swift; };\n"

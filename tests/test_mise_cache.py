@@ -602,7 +602,7 @@ def test_tool_setup_redirects_native_dir_and_skips_double_offline_in_quick_mode(
 ) -> None:
     spec = f"aqua:gitleaks/gitleaks@{GITLEAKS}"
     data = tmp_path / "shared/mise/data"
-    seen_env: list[dict[str, str]] = []
+    seen_data: list[str | None] = []
     seen_try: list[bool] = []
 
     def capture_pinned(
@@ -614,7 +614,7 @@ def test_tool_setup_redirects_native_dir_and_skips_double_offline_in_quick_mode(
         *,
         try_offline: bool = True,
     ) -> None:
-        seen_env.append(dict(captured_env))
+        seen_data.append(captured_env.get("MISE_DATA_DIR"))
         seen_try.append(try_offline)
 
     native_dir = tmp_path / "native/mise/data"
@@ -627,7 +627,7 @@ def test_tool_setup_redirects_native_dir_and_skips_double_offline_in_quick_mode(
     monkeypatch.setattr(tool_setup, "provision_pinned", capture_pinned)
     monkeypatch.setattr(tool_setup, "use_installed_tools", miss_offline)
     tool_setup.provision_batch([spec], 30, offline=True)
-    assert seen_env[-1]["MISE_DATA_DIR"] == str(native_dir)
+    assert seen_data[-1] == str(native_dir)
     assert seen_try[-1] is False
 
 
@@ -804,7 +804,8 @@ def test_tool_setup_repairs_oserror_binary_and_quick_mode_broken_aqua(
     launchers = storage / tool_setup.LAUNCHER_FOLDER
     mise = launchers / TOOL_VERSIONS["mise"] / tool_setup.MISE_BINARY
     state, _, env = _fake_mise_env(tmp_path, mise, data, monkeypatch)
-    assert not tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    used = tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    assert not used
 
     tool_setup._install_and_export(
         [spec], storage, dict(env), mise, 30, try_offline=False
@@ -816,7 +817,8 @@ def test_tool_setup_repairs_oserror_binary_and_quick_mode_broken_aqua(
     (state / "log").unlink()
     binary.chmod(0o644)
     monkeypatch.setenv("PATH", env["PATH"])
-    assert not tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    used = tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    assert not used
     tool_setup._install_and_export(
         [spec], storage, dict(env), mise, 30, try_offline=False
     )

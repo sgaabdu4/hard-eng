@@ -39,7 +39,7 @@ def private_folders() -> list[Path]:
 def workers_running(script: Path) -> bool:
     """Some process still runs the worker script: the supervisor, its update or the tidy that follows."""
     listing = subprocess.run(
-        ["ps", "-axo", "command="], capture_output=True, text=True, check=True
+        ["ps", "-axwwo", "command="], capture_output=True, text=True, check=True
     ).stdout
     return str(script) in listing
 

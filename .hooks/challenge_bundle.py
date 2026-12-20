@@ -6,8 +6,6 @@ import json
 import os
 import re
 import subprocess
-from bisect import bisect_right
-from itertools import accumulate
 from pathlib import Path, PurePosixPath
 
 from challenge import (
@@ -62,6 +60,7 @@ CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
+NAMES_SHARE = 2
 CUT_MARK = "\n[diff cut at "
 SHOWN_DIFF = "git diff " + " ".join(PRINTED_OPTIONS)
 DELTA_ROUND = "<delta round>"
@@ -297,7 +296,7 @@ def closing_prompt(
     moved = listed is not None
     if bundle := closing_bundle(
         root,
-        span[0] if patches is not None else commit,
+        span[0] if patches is not None or moved else commit,
         span[1],
         _cited_places(root, points),
         budget=room,
@@ -485,7 +484,7 @@ def _rules_part(root: Path, plan_texts: list[tuple[str, str]]) -> str:
 def _cut_note(
     stat: str, kept: list[tuple[str, str]], room: int, span: tuple[str, str]
 ) -> str:
-    """The last line of a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out; the note's own bytes come out of the room."""
+    """The last line of a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out, or past its share of the room their count and the command that lists them; the note's own bytes come out of the room."""
     ends: list[tuple[str, int]] = []
     offset = len(stat.encode()) + 2 if stat else 0
     for name, body in kept:
@@ -497,10 +496,19 @@ def _cut_note(
             f"{CUT_MARK}{room} bytes; files it cuts or leaves out in "
             f"`{SHOWN_DIFF} {span[0][:12]} {span[1][:12]}`: {', '.join(names)}]"
         )
+        if len(note.encode()) > room // NAMES_SHARE:
+            return _counted_note(ends, room, span)
         found = [name for name, last in ends if last > room - len(note.encode())]
         if found == names:
             return note if names else ""
         names = found
+
+
+def _counted_note(ends: list[tuple[str, int]], room: int, span: tuple[str, str]) -> str:
+    listing = f"`{SHOWN_DIFF} --name-only {span[0][:12]} {span[1][:12]}`"
+    note = f"{CUT_MARK}{room} bytes; it cuts or leaves out {{}} files; {listing} lists them]"
+    bound = room - len(note.format(len(ends)).encode())
+    return note.format(sum(last > bound for _, last in ends))
 
 
 def bundle_start(root: Path, point: str, last: str, revision: str) -> str:
@@ -725,6 +733,8 @@ def _open_diff_section(
     ).replace("\0", "\\0")
     if raw.strip():
         stat, chunks = diff_sections(raw)
+        if len(stat.encode()) > diff_room // NAMES_SHARE:
+            stat = stat.rpartition("\n")[2].strip()
         non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
         kept = non_plan or chunks
         combined = "\n\n".join(
@@ -801,8 +811,11 @@ def _cited_excerpts(
     )
 
 
-def _listed_lines(root: Path, revision: str, places: list[str], limit: int) -> str:
-    """Each listed `file:line` with its text at `revision`, cut with the read rule when long."""
+def _listed_lines(
+    root: Path, span: tuple[str, str], places: list[str], limit: int
+) -> str:
+    """Each listed `file:line` with its text at the end of `span`, cut with the note of a cut diff when long."""
+    revision = span[1]
     by_file: dict[str, list[int]] = {}
     for place in places:
         name, _, number = place.rpartition(":")
@@ -814,40 +827,16 @@ def _listed_lines(root: Path, revision: str, places: list[str], limit: int) -> s
         blobs = batch_git_blobs(root, [f"{revision}:{name}" for name in by_file])
     except subprocess.CalledProcessError:
         blobs = dict[str, bytes]()
-    shown: list[tuple[str, int, str]] = []
+    kept: list[tuple[str, str]] = []
     for name, numbers in by_file.items():
         blob = blobs.get(f"{revision}:{name}") or b""
         lines = blob.decode(errors="replace").splitlines()
-        shown += (
-            (name, n, f"{name}:{n}: {lines[n - 1] if n <= len(lines) else ''}")
-            for n in numbers
+        rows = (
+            f"{name}:{n}: {lines[n - 1] if n <= len(lines) else ''}\n" for n in numbers
         )
-    ends = list(accumulate(len(row.encode()) + 1 for _, _, row in shown))
-    room = limit - len(NEW_LINES.encode())
-    kept = bisect_right(ends, room)
-    note = _left_out(limit, shown[kept:])
-    while kept and ends[kept - 1] + len(note.encode()) > room:
-        kept -= 1
-        note = _left_out(limit, shown[kept:])
-    return "\n".join([NEW_LINES, *(row for _, _, row in shown[:kept])]) + note
-
-
-def _left_out(limit: int, rows: list[tuple[str, int, str]]) -> str:
-    """The cut notice of a list of new branch lines, naming each file and line range that it leaves out."""
-    ranges: dict[str, list[list[int]]] = {}
-    for name, number, _ in rows:
-        spans = ranges.setdefault(name, [])
-        if spans and spans[-1][1] + 1 == number:
-            spans[-1][1] = number
-        else:
-            spans.append([number, number])
-    if not ranges:
-        return ""
-    named = "; ".join(
-        f"{name}: " + ", ".join(f"{a}-{b}" if a < b else f"{a}" for a, b in spans)
-        for name, spans in ranges.items()
-    )
-    return f"{CUT_MARK}{limit} bytes; the listed lines it leaves out, which are in the hunt too: {named}]"
+        kept.append((name, "".join(rows)))
+    text = "\n\n".join([NEW_LINES, "".join(body for _, body in kept).rstrip()])
+    return _clip_lines(text, limit, _cut_note(NEW_LINES, kept, limit, span))
 
 
 def closing_bundle(
@@ -867,7 +856,9 @@ def closing_bundle(
     used = 0
 
     if listed is not None:
-        part = _listed_lines(root, revision, listed, min(budget, CLOSING_DIFF_BYTES))
+        part = _listed_lines(
+            root, (diff_base, revision), listed, min(budget, CLOSING_DIFF_BYTES)
+        )
         sections.append(part)
         used += len(part.encode()) + 2
     raw = (

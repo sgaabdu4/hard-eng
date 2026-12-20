@@ -732,8 +732,10 @@ def test_wrapped_actionlint_and_decimate_use_latest_packages(
     assert "install" in commands[0] and "--json" in commands[1]
     assert all("MISE_NPM_PACKAGE_MANAGER=bun" in command for command in commands)
     for environment in environments:
-        assert isinstance(environment, dict)
-        assert "BUN_INSTALL_CACHE_DIR" in environment
+        if not isinstance(environment, dict):
+            pytest.fail(f"the run got a {type(environment).__name__}, not a dict")
+        cache = environment.get("BUN_INSTALL_CACHE_DIR")
+        assert cache is not None
 
 
 @pytest.mark.parametrize(

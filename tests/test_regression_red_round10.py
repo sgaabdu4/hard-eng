@@ -311,7 +311,8 @@ def test_r10_transitive_prod_const_test_helper_splice_bun_dart_and_swift_flags(
     b_built = regression_commands.build_run(
         root, work, web_g, bun_seed, "web/tests/a.test.ts", "works", "works"
     )
-    assert b_built is not None and b_built[0][0] == "sh"
+    assert b_built is not None
+    assert b_built[0][0] == "sh"
     script = b_built[0][2]
     assert "export FIXTURE_DIR=" in script and script.index(
         "FIXTURE_DIR="

@@ -208,6 +208,7 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
 def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
     root, work = tmp_path / "root", tmp_path / "work"
     for folder in (root, work):
         (folder / "py/config").mkdir(parents=True)
@@ -352,7 +353,8 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
         "tax",
         "tax",
     )
-    assert chrome_built is not None and "--platform=chrome" in chrome_built[0]
+    assert chrome_built is not None
+    assert "--platform=chrome" in chrome_built[0]
 
     define_gate = cast(
         Gate,
@@ -371,7 +373,8 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
         "tax",
         "tax",
     )
-    assert define_built is not None and "--dart-define=MODE=strict" in define_built[0]
+    assert define_built is not None
+    assert "--dart-define=MODE=strict" in define_built[0]
 
     array_pass = (
         '[{"type":"testStart","test":{"id":2,"name":"tax"}},'
@@ -536,8 +539,9 @@ def test_round4_python_shell_env_addopts_uv_flags_and_custom_venv(
     assert str((work / "packages/sib/src").resolve()) in env["PYTHONPATH"]
     addopts_val = cmd[cmd.index("-o") + 1]
     assert "-p pytester" in addopts_val and "--cov" not in addopts_val
-    assert "-p pytester" in env.get("PYTEST_ADDOPTS", "")
-    assert "--cov" not in env.get("PYTEST_ADDOPTS", "")
+    addopts = env.get("PYTEST_ADDOPTS", "")
+    assert "-p pytester" in addopts
+    assert "--cov" not in addopts
 
     export_cd_gate = cast(
         Gate,
@@ -636,9 +640,8 @@ def test_round4_swift_dart_commands_and_loading_title(tmp_path: Path) -> None:
     fl_built = regression_commands.build_run(
         root, work, dart_group, flutter_chrome, "test/a_test.dart", "tax", "tax"
     )
-    assert (
-        fl_built is not None and "--platform" in fl_built[0] and "chrome" in fl_built[0]
-    )
+    assert fl_built is not None
+    assert "--platform" in fl_built[0] and "chrome" in fl_built[0]
 
     visible_loading = (
         '{"type":"testStart","test":{"id":3,"name":"loading spinner is visible","groupIDs":[2],"line":12}}\n'
@@ -874,7 +877,8 @@ def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
     js_built = regression_commands.build_run(
         root, work, js_group, js_gate, "web/tests/a.test.ts", "tax", "tax"
     )
-    assert js_built is not None and js_built[1]["APP_ENV"] == "ci"
+    assert js_built is not None
+    assert js_built[1]["APP_ENV"] == "ci"
     overlays = regression_commands.setup_overlay_paths(root, js_group, js_gate)
     assert {"web/bunfig.toml", "web/tests/preload.ts"} <= overlays
 
@@ -894,7 +898,8 @@ def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
         "shows loading",
         "shows loading",
     )
-    assert dart_built is not None and dart_built[0][-1] == r"^cart\ shows\ loading$"
+    assert dart_built is not None
+    assert dart_built[0][-1] == r"^cart\ shows\ loading$"
 
     (work / "ios/RunnerTests/Top.swift").write_text(
         "struct Helper {}\n@Test func testTax() {}\n"

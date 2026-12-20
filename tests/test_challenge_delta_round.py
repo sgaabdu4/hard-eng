@@ -1,10 +1,13 @@
 """A round after a review with findings checks its points again and hunts openly only in the lines changed since that review (#1533)."""
 
 import json
+import re
+import shlex
 import subprocess
 from pathlib import Path
 
 import challenge
+import challenge_bundle
 import challenge_carry
 import pytest
 from conftest import commit, fake_cli, git
@@ -652,3 +655,27 @@ def test_a_delta_round_after_a_rebase_names_the_list_of_new_branch_lines(
     hunt = "Then hunt openly in the branch lines that the bundle lists as new"
     none = "No branch line is new since that review: check the earlier points only"
     assert (hunt in prompt, none in prompt) == (new, not new)
+
+
+def test_a_delta_round_after_a_rebase_with_thousands_of_new_files_gives_their_count_and_the_command(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, "base_only.py", "base = 1\n")
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    for index in range(5000):
+        (branch / f"module_{index:04}.py").write_text(f"value = {index}\n")
+    commit(branch, "new code")
+    prompt = review_now(branch, tmp_path, f"{challenge.CUT_READ}\nVERDICT: clean")
+    assert DELTA in prompt
+    assert len(prompt.encode()) < challenge_bundle.PROMPT_LIMIT_BYTES
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    form = r"\[diff cut at \d+ bytes; it cuts or leaves out (\d+) files; `(.+)` lists them\]"
+    found = re.fullmatch(form, note)
+    assert found, note
+    assert 4000 < int(found[1]) < 5000
+    names = (f"module_{index:04}.py" for index in range(5000))
+    left = next(name for name in names if f"\n{name}:1: " not in prompt)
+    listing = git(branch, *shlex.split(found[2])[1:])
+    assert left in listing
+    assert "base_only.py" not in listing

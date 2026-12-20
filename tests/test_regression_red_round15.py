@@ -45,7 +45,8 @@ def test_r15_flutter_xcode_template_and_ci_project_dir_rebase(
         "testTax",
         "testTax",
     )
-    assert xb is not None and xb[0][:2] == ["sh", "-c"]
+    assert xb is not None
+    assert xb[0][:2] == ["sh", "-c"]
     assert '"$@"' in xb[0][2] and '"$destination"' in xb[0][2]
     assert "rm -rf coverage/tests.xcresult" not in xb[0][2]
     assert "-only-testing:RunnerTests/CartTests/testTax" in xb[0][2]
@@ -68,7 +69,8 @@ def test_r15_flutter_xcode_template_and_ci_project_dir_rebase(
         "ok",
         "ok",
     )
-    assert bb is not None and bb[1].get("CI_PROJECT_DIR") == str(work.resolve())
+    assert bb is not None
+    assert bb[1]["CI_PROJECT_DIR"] == str(work.resolve())
 
     py_gate = cast(
         Gate,
@@ -91,7 +93,8 @@ def test_r15_flutter_xcode_template_and_ci_project_dir_rebase(
         "test_x",
         "test_x",
     )
-    assert pb is not None and pb[1].get("CI_PROJECT_DIR") == str(work.resolve())
+    assert pb is not None
+    assert pb[1]["CI_PROJECT_DIR"] == str(work.resolve())
 
 
 def test_r15_pytest_live_writer_override_common_root_and_env_suite(
@@ -127,7 +130,8 @@ def test_r15_pytest_live_writer_override_common_root_and_env_suite(
         "test_total",
         "test_total",
     )
-    assert lb is not None and lb[1].get("MODE") == "int"
+    assert lb is not None
+    assert lb[1]["MODE"] == "int"
 
     ov_gate = cast(
         Gate,
@@ -154,7 +158,8 @@ def test_r15_pytest_live_writer_override_common_root_and_env_suite(
         "test_total",
         "test_total",
     )
-    assert ob is not None and ob[1].get("MODE") == "integration"
+    assert ob is not None
+    assert ob[1]["MODE"] == "integration"
 
     (root / "tests/pytest.ini").write_text("[pytest]\n")
     (root / "tests/smoke/pytest.ini").write_text("[pytest]\n")
@@ -253,7 +258,8 @@ def test_r15_dart_two_flutter_xcode_nested_braces_bun_script_and_pin_guard(
         "web ok",
         "web ok",
     )
-    assert fb1 is not None and "flutter" in fb1[0][0] and "chrome" in " ".join(fb1[0])
+    assert fb1 is not None
+    assert "flutter" in fb1[0][0] and "chrome" in " ".join(fb1[0])
     fb2 = regression_commands.build_run(
         root,
         work,
@@ -263,7 +269,8 @@ def test_r15_dart_two_flutter_xcode_nested_braces_bun_script_and_pin_guard(
         "ann ok",
         "ann ok",
     )
-    assert fb2 is not None and "flutter" in fb2[0][0] and "chrome" in " ".join(fb2[0])
+    assert fb2 is not None
+    assert "flutter" in fb2[0][0] and "chrome" in " ".join(fb2[0])
 
     pbx_nested = (
         "FR01 = { isa = PBXFileReference; path = Tests/CheckoutTests.swift; };\n"
@@ -295,7 +302,8 @@ def test_r15_dart_two_flutter_xcode_nested_braces_bun_script_and_pin_guard(
     bb = regression_commands.build_run(
         root, work, b_grp, script_gate, "web/tests/a.test.ts", "ok", "ok"
     )
-    assert bb is not None and "./tests/a.test.ts" in " ".join(bb[0])
+    assert bb is not None
+    assert "./tests/a.test.ts" in " ".join(bb[0])
 
     called = False
 
@@ -394,7 +402,8 @@ def test_r16_dart_name_pbx_objects_describe_skip_bun_nospace_and_xcode_proj(
         "browser renders",
         "browser renders",
     )
-    assert fb is not None and "chrome" in " ".join(fb[0])
+    assert fb is not None
+    assert "chrome" in " ".join(fb[0])
 
     full_pbx = (
         "// !$*UTF8*$!\n{\n\tobjects = {\n"

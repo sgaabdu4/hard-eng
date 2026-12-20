@@ -327,7 +327,7 @@ def cut_note(prompt: str) -> str:
     )
 
 
-def test_a_cut_list_of_new_branch_lines_names_each_cut_line_range(
+def test_a_cut_list_of_new_branch_lines_names_each_cut_file(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
@@ -344,9 +344,10 @@ def test_a_cut_list_of_new_branch_lines_names_each_cut_line_range(
         for line in prompt.splitlines()
         if line.startswith("bigger.py:")
     }
-    assert "big.py: " in note
-    assert "bigger.py: " in note
-    assert note.split("bigger.py: ")[1].split("]")[0].endswith("-1000")
+    assert set(note.rpartition("`: ")[2].removesuffix("]").split(", ")) == {
+        "big.py",
+        "bigger.py",
+    }
     assert "1000" not in shown
 
 

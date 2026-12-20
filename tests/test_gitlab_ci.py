@@ -486,9 +486,8 @@ def test_gitlab_review_fixes_detection_regeneration_and_valid_edge_cases(
         "https://gitlab.corp:8443/team/app/-/merge_requests/9"
     ) == ("gitlab.corp:8443", "team/app", 9)
     host_env = forge.glab_host_env("gitlab.corp:8443")
-    assert (
-        host_env is not None and host_env["GITLAB_HOST"] == "https://gitlab.corp:8443"
-    )
+    assert host_env is not None
+    assert host_env["GITLAB_HOST"] == "https://gitlab.corp:8443"
     assert forge.glab_repo_arg("gitlab.corp:8443", "team/app") == "team/app"
 
 

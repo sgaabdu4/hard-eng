@@ -351,7 +351,8 @@ def test_r7_shell_pytest_and_no_partial(
     c_built = regression_commands.build_run(
         root, work, py_g, c_gate, "tests/t.py", "test_x", "test_x"
     )
-    assert c_built is not None and "-p pytester" in c_built[0][2]
+    assert c_built is not None
+    assert "-p pytester" in c_built[0][2]
 
     empty_gate = cast(
         Gate,
@@ -364,9 +365,8 @@ def test_r7_shell_pytest_and_no_partial(
     empty_built = regression_commands.build_run(
         root, work, py_g, empty_gate, "tests/t.py", "test_x", "test_x"
     )
-    assert empty_built is not None and "no:cacheprovider" not in " ".join(
-        empty_built[0]
-    )
+    assert empty_built is not None
+    assert "no:cacheprovider" not in " ".join(empty_built[0])
 
     (root / ".venv-check/lib/python3.12/site-packages").mkdir(parents=True)
     dyn_gate = cast(
@@ -404,7 +404,8 @@ def test_r7_shell_pytest_and_no_partial(
     env_built = regression_commands.build_run(
         root, work, py_g, env_gate, "tests/t.py", "test_x", "test_x"
     )
-    assert env_built is not None and "_he_py" in env_built[0][2]
+    assert env_built is not None
+    assert "_he_py" in env_built[0][2]
 
     venv_bin = root / ".venv/bin"
     venv_bin.mkdir(parents=True)
