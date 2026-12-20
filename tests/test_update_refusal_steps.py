@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
@@ -183,27 +185,90 @@ def test_an_update_refuses_a_local_file_where_it_needs_a_folder(
     assert "not retried" in (target / update_runner.RESULT_FILE).read_text()
 
 
-def test_a_setup_rerun_refuses_to_replace_a_local_file_git_does_not_track(
+WRITTEN = (".agents/mcp_config.json", ".codex/config.toml")
+Plan = tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]
+
+
+def setup_rerun(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> Path:
     target = private_mcp_release(release, monkeypatch, True)
     monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     update_runner.record_result(target, update_runner.failed_update("old refusal"))
-    written = (".agents/mcp_config.json", ".codex/config.toml")
-    with pytest.raises(
-        ValueError, match="does not track: " + ", ".join(written)
-    ) as refusal:
-        update_runner.locked_update(target, repair=True)
-    assert f"setup wrote {', '.join(written)}; review and commit them" in str(
-        refusal.value
-    )
+    return target
+
+
+def test_a_setup_rerun_takes_the_files_that_it_writes(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = setup_rerun(release, monkeypatch)
+    outcome = update_runner.locked_update(target, repair=True)
+    assert "ready on" in outcome
+    assert f"setup wrote {', '.join(WRITTEN)}; review and commit them" in outcome
     recorded = (target / update_runner.RESULT_FILE).read_text()
-    assert written[0] in recorded and "old refusal" not in recorded
-    assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
+    assert "ready on" in recorded and "old refusal" not in recorded
     assert (target / ".mcp.json").read_text() == PRIVATE_MCP
-    for name in written:
+    for name in WRITTEN:
         assert "private" not in (target / name).read_text()
-    git(target, "add", *written)
-    git(target, "commit", "-qm", "review the setup files")
-    update_runner.locked_update(target, repair=True)
-    assert "ready on" in (target / update_runner.RESULT_FILE).read_text()
+        landed = subprocess.run(
+            ["git", "show", f"{update_runner.UPDATE_BRANCH}:{name}"],
+            cwd=target,
+            capture_output=True,
+            check=True,
+        ).stdout
+        assert (target / name).read_bytes() == landed
+    git(target, "branch", "-D", update_runner.UPDATE_BRANCH)
+    again = update_runner.locked_update(target, repair=True)
+    assert "ready on" in again and "setup wrote" not in again
+
+
+def test_a_setup_rerun_takes_its_own_files_when_the_update_plans_other_bytes(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = setup_rerun(release, monkeypatch)
+    planned: Callable[..., Plan] = update.update_plan
+
+    def older_codex_plan(root: Path, *args: object, **kwargs: object) -> Plan:
+        changes, links, hook, retired = planned(root, *args, **kwargs)
+        codex = changes.get(WRITTEN[1])
+        if root == target and codex:
+            changes[WRITTEN[1]] = f"# an older release\n{codex}"
+        return changes, links, hook, retired
+
+    monkeypatch.setattr(update, "update_plan", older_codex_plan)
+    outcome = update_runner.locked_update(target, repair=True)
+    assert "ready on" in outcome
+    landed = git(target, "show", f"{update_runner.UPDATE_BRANCH}:{WRITTEN[1]}")
+    assert (target / WRITTEN[1]).read_text().startswith("# an older release\n")
+    assert "# an older release" not in landed
+
+
+def test_the_printed_step_ends_a_setup_refusal_over_other_bytes(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = release[0]
+    target = private_mcp_release(release, monkeypatch, False)
+    module = source / ".hooks/update.py"
+    module.write_text(
+        module.read_text()
+        + '\nlatest_verified = lambda previous: subprocess.check_output(["git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD"], text=True).strip()\n'
+    )
+    commit(source, "a verified release for the shell")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    setup = ["sh", str(source / "setup.sh"), str(source)]
+    refused = subprocess.run(
+        setup, cwd=target, capture_output=True, text=True, check=False
+    )
+    assert refused.returncode != 0, refused.stdout
+    named, _, step = refused.stderr.partition("does not track: ")[2].partition("; ")
+    assert step.startswith("move or rename them, then rerun setup"), refused.stderr
+    assert ".mcp.json" in named.split(", "), named
+    assert (target / ".mcp.json").read_text() == PRIVATE_MCP
+    for name in named.split(", "):
+        (target / name).rename(target / f"{name}.mine")
+    rerun = subprocess.run(
+        setup, cwd=target, capture_output=True, text=True, check=False
+    )
+    assert rerun.returncode == 0, rerun.stderr
+    assert f"ready on {update_runner.UPDATE_BRANCH}" in rerun.stdout
+    assert (target / ".mcp.json.mine").read_text() == PRIVATE_MCP
