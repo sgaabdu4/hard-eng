@@ -22,6 +22,7 @@ fn paths(source: &str, suffixes: &str) -> Result<Vec<String>, String> {
 
 fn wrapper(lang: Lang, s: &str) -> String {
     match lang {
+        Lang::Html => format!("<main>{s}</main>"),
         Lang::Python => format!(
             "if ready:\n{}",
             s.lines()
@@ -45,6 +46,7 @@ fn wrapper(lang: Lang, s: &str) -> String {
 }
 fn literal(lang: Lang, s: &str) -> String {
     match lang {
+        Lang::Html => format!("<!-- {} -->", s.replace("--", " ")),
         Lang::Css => format!("/* {} */", s.replace("*/", " ")),
         _ => {
             let prefix = if matches!(lang, Lang::Python | Lang::Yaml) {
@@ -61,6 +63,7 @@ fn literal(lang: Lang, s: &str) -> String {
 }
 fn errors(lang: Lang, s: &str) -> [String; 4] {
     let (error, open) = match lang {
+        Lang::Html => ("</>", "<main title=\""),
         Lang::Python => ("broken = )", "def broken( ["),
         Lang::Dart | Lang::Swift => ("var broken = ;", "void broken( {\n}"),
         Lang::Rust => ("let = ;", "fn broken( {\n}"),
@@ -136,6 +139,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                         Lang::Rust => "binding,raw,call",
                         Lang::Yaml => "quote,sequence",
                         Lang::Css => "selector,spacing",
+                        Lang::Html => "quote,element",
                     }
             {
                 return Err(format!("unknown dimension in {key}"));

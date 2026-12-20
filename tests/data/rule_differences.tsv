@@ -331,6 +331,11 @@ ui-colour-literal	dart	syntax	near	reference	whole	1	264a8575b01c3d1c6dc561675fe
 ui-colour-literal	dart	syntax	string	reference	whole	1	0ade80a8ee090ad750ca78cf60f7c46c3423037e3f7f461d2e754bb358454220	unrelated palette import
 ui-colour-literal	dart	syntax	typed	engine	whole	1	65054f551ea6d2d6a81bf651f1c7a1d2161c57da32e7e49f53a9c7b9f978317d	waiting for a ruling - modified transparent colour
 ui-colour-literal	dart	syntax	typed	reference	whole	1	7279aaaa25d3070bdec7783ae2070bf3e281050e711038637c0fed1ca0f9b35a	unrelated palette import
+ui-colour-literal	html	enclosing	near	reference	whole	1	3e9e4b1ccb457da39307839718631ab077a0ed149a7f9df6c041994967cd957f	comment read as code
+ui-colour-literal	html	error	file-wide	both	partial	1	0a46f0de79e38436669beacad4ca40a36847dacf6e7fc525a4056524dd4ccdc4	different recovery boundaries
+ui-colour-literal	html	error	file-wide	reference	partial	3	b3a29642ad3e634725ec0703cae1f4b9949d5ccd3376e2a9ff188b65cf20f5b1	reference reports inside an unread range
+ui-colour-literal	html	literal	bad	reference	whole	1	8f83de77d03c478557c1ec124389ed4112fc38888e9e848490fc20b4e4400ef5	comment read as code
+ui-colour-literal	html	syntax	format	reference	whole	1	9fc442207819bf430a764c826cf08ee0a869b51750ee23ee0ebac1c86a798a63	comment read as code
 ui-disclosure-part	web	edit	cast	reference	whole	2	856e7e359f7ef4663fcd3d9220f7d036fa6e929e05ddbb39e89f69bec46418f5	markup in a string
 ui-disclosure-part	web	edit	declaration list	reference	whole	3	07c75ad41e18569753730be17fdb8b86b66f8308d0692f8b52c2796bab182cd2	markup in a string
 ui-disclosure-part	web	edit	declaration type	reference	whole	2	29ffef57b09fa41e5bb79304071e98770a10a1e65688b372ac8d6ad668d3774e	markup in a string
@@ -438,6 +443,11 @@ ui-screen-styling	web	syntax	near	reference	whole	2	d75f58f5707c4b5c157bb052a201
 ui-transition-all	css	literal	bad	reference	whole	1	29d1393984f0f58c14702c627fd2574e6d5b17269ff60c2592bce5c8ce6c2045	comment read as code
 ui-transition-all	dart	error	around	reference	partial	2	5162a33ce07e4ade55ece56cd6e84b86920e3a445d06d7949ef474e14fe06ec7	reference reports inside an unread range
 ui-transition-all	dart	error	file-wide	reference	partial	2	8fc3e201b409809555bc48af5093ff6b841a38e9254f37c15a7839c4e112c697	reference reports inside an unread range
+ui-transition-all	html	enclosing	near	reference	whole	1	700cab0a2b44efe576396385bc38f6bfd4720daff897ecbdc3d731045da6b112	comment read as code
+ui-transition-all	html	error	file-wide	both	partial	2	7b4ecf11f0d4556063b519f8e586527f91fb7b18f862ebec34c32c2066984f95	different recovery boundaries
+ui-transition-all	html	error	file-wide	reference	partial	1	a48c88fbc3ca6bfdbde0fa4c4dca45d2bca6826281b4732f87d70354e976e52c	reference reports inside an unread range
+ui-transition-all	html	literal	bad	reference	whole	1	404061a9a9a3ebcb3279dd5c6e5c0011c3a8b65147927ca2c0aada4954460d5d	comment read as code
+ui-transition-all	html	syntax	format	reference	whole	1	35711c2c5c28cf27c828f54667b43d806f4cd25f2a49e8a0411dd7d602b093b8	comment read as code
 ui-typed-values	dart	enclosing	bad	engine	whole	1	9dda5e160b50ee6f44a3910ab57831444bb2fa5de1121af92e67e8a5e1994221	waiting for a ruling - modified transparent colour
 ui-typed-values	dart	error	after	engine	partial	1	ca66662ed7e52c0b43f003dfe459d2ea390c2845c4ab0da167288996909c3125	intact subtree in a partial file
 ui-typed-values	dart	error	after	reference	partial	1	25cf796f97730f720ba0aac931285baf75c1941a98313d313a07b9cd93cba0a7	reference reports inside an unread range

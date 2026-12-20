@@ -141,6 +141,13 @@ near: ['"ok"']
 #[test]
 fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
     for (language, extension, root, bad, good) in [
+        (
+            "html",
+            "html",
+            "document",
+            r#"<b>bad</b>"#,
+            r#"<b>good</b>"#,
+        ),
         ("css", "css", "stylesheet", r#".bad {}"#, r#".good {}"#),
         ("css", "scss", "stylesheet", r#".bad {}"#, r#".good {}"#),
         ("css", "less", "stylesheet", r#".bad {}"#, r#".good {}"#),

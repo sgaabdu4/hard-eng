@@ -96,6 +96,9 @@ pub(super) fn edits(language: &str, source: &str) -> Result<Vec<String>, String>
     } else if language == "css" {
         result.push(source.replacen(".card", "#panel", 1));
         result.push(source.replace(": ", ":  "));
+    } else if language == "html" {
+        result.push(format!("<main>{source}</main>"));
+        result.push(source.replace('"', "'"));
     }
     result.retain(|text| text != source);
     result.sort();

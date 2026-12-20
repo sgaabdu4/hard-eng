@@ -105,6 +105,7 @@ ui-base-elements-in-library.typescript	ts	not applicable, matches markup, proper
 ui-base-elements-in-library.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
 ui-colour-literal.css	css,scss,less	not applicable, matches literal data or command tokens	selector	selector,spacing	before,around,after,file-wide	comment
 ui-colour-literal.dart	dart	direct,prefix	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+ui-colour-literal.html	html	not applicable, matches literal data or command tokens	wrapper	quote,element	before,around,after,file-wide	comment
 ui-colour-literal.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
 ui-colour-literal.swift	swift	not applicable, matches markup, property values or style tokens independent of imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
 ui-colour-literal.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
@@ -126,6 +127,7 @@ ui-screen-styling.typescript	ts	alias,member,namespace,rename	wrapper	group,opti
 ui-screen-styling.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
 ui-transition-all.css	css,scss,less	not applicable, matches literal data or command tokens	selector	selector,spacing	before,around,after,file-wide	comment
 ui-transition-all.dart	dart	not applicable, matches markup, property values or style tokens independent of imports	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
+ui-transition-all.html	html	not applicable, matches literal data or command tokens	wrapper	quote,element	before,around,after,file-wide	comment
 ui-transition-all.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
 ui-transition-all.swift	swift	not applicable, matches markup, property values or style tokens independent of imports	wrapper	binding,optional,call	before,around,after,file-wide	comment
 ui-transition-all.typescript	ts	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment

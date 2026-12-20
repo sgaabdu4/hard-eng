@@ -102,7 +102,15 @@ impl Scope {
             _ if test(path)
                 || !matches!(
                     ext,
-                    "js" | "jsx" | "ts" | "tsx" | "dart" | "css" | "scss" | "less" | "swift"
+                    "js" | "jsx"
+                        | "ts"
+                        | "tsx"
+                        | "dart"
+                        | "html"
+                        | "css"
+                        | "scss"
+                        | "less"
+                        | "swift"
                 ) =>
             {
                 false
