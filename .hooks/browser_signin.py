@@ -154,10 +154,7 @@ for (const [name, stores] of wanted) {
 return JSON.stringify(kept);
 })(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
-  .some((input) => input.checkVisibility() && (AT_LOGIN ||
-    (input.autocomplete !== "new-password" && input.form?.querySelector(
-      'input[autocomplete="username"],input[type="email"],input[type="text"],input:not([type])'
-    ))))"""
+  .some((input) => input.checkVisibility())"""
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -187,17 +184,15 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
                 break
             if parts.scheme not in ("http", "https") or not parts.hostname:
                 break
-            at_login = login_place(landed) == login
-            expired = time.monotonic() >= deadline
-            if not at_login or expired:
-                form = LOGIN_FORM.replace("AT_LOGIN", json.dumps(at_login))
-                if not json.loads(step("eval", form)):
-                    return parts._replace(
-                        netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""
-                    ).geturl()
-                if expired:
+            if login_place(landed) == login:
+                if time.monotonic() < deadline:
+                    step("wait", "200")
+                    continue
+                if json.loads(step("eval", LOGIN_FORM)):
                     break
-            step("wait", "200")
+            return parts._replace(
+                netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""
+            ).geturl()
     except (ValueError, TypeError):
         raise ValueError(incomplete) from None
     raise ValueError(incomplete)

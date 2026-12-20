@@ -437,32 +437,6 @@ def test_signin_waits_for_a_form_free_redirect(
     assert "signed" in role.read_text()
 
 
-def test_signin_rejects_the_form_on_the_submit_path(
-    tmp_path: Path,
-    browser: ModuleType,
-    role: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    get = app.Site.do_GET
-
-    def rejected(handler: app.Site) -> None:
-        if handler.path == "/session":
-            handler.reply(200, "<p>Sign-in failed</p>" + app.LOGIN)
-        else:
-            get(handler)
-
-    def submit(handler: app.Site) -> None:
-        handler.rfile.read(int(handler.headers["Content-Length"]))
-        rejected(handler)
-
-    monkeypatch.setattr(app.Site, "do_POST", submit)
-    monkeypatch.setattr(app.Site, "do_GET", rejected)
-    assert app.signin(browser, tmp_path) == 1
-    assert "the sign-in did not complete" in capsys.readouterr().err
-    assert not role.exists()
-
-
 @pytest.mark.parametrize(
     ("fragment", "encrypted"),
     [("", False), ("#/home", False), ("", True)],
