@@ -573,13 +573,19 @@ def test_a_same_change_rebase_with_an_open_point_left_still_gets_a_round(
     assert not carries(branch, monkeypatch, capsys)
 
 
+@pytest.mark.parametrize(
+    "name", [".hooks/release_tool.py", "features/release/PLAN.md"], ids=["code", "plan"]
+)
 def test_a_same_change_rebase_with_a_new_line_after_it_still_gets_a_round(
-    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
 ) -> None:
     rebased_same_change(branch, [])
-    write_parts(
-        branch,
-        {".hooks/release_tool.py": SAME_BRANCH[".hooks/release_tool.py"] + "\nX = 1\n"},
-    )
+    write_parts(branch, {name: SAME_BRANCH[name] + "\nX = 1\n"})
     commit(branch, "one more line")
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert review_closing(branch, (head, point), "clean") != [DELTA_ROUND]
     assert not carries(branch, monkeypatch, capsys)
