@@ -145,6 +145,24 @@ def test_a_function_over_the_complexity_limit_fails_the_static_check_and_passes_
     assert runner.check(quick=True, static=True) == 0
 
 
+def test_the_own_lint_gate_checks_complexity_with_the_complexity_gate_limits() -> None:
+    from gate_schedule import QUICK_ROLES as RUN_ROLES
+
+    config = json.loads((SOURCE / "hard-eng.gates.json").read_text())
+    gates = {
+        check["name"]: check
+        for group in [*config["packages"], {"checks": config["shared"]}]
+        for check in group["checks"]
+    }
+    limits = gates["complexity"]["command"][-6:]
+    assert gates["lint"]["role"] in RUN_ROLES
+    assert gates["lint"]["command"][-8:] == [
+        "--extend-select",
+        "C901,PLR0912,PLR0915",
+        *limits,
+    ]
+
+
 def template_packages(language: str, path: str) -> list[Group]:
     from gate_config import parse_config
 
