@@ -1,6 +1,6 @@
 # Reopen a saved browser sign-in
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -35,7 +35,7 @@ Authority: Autonomous implementation in the assigned branch, including local com
 Decision: The IndexedDB copy can add a pass. It can never add a refusal that develop lacks.
 Review declined: .hooks/browser_signin.py:187 a failed password retry shown with HTTP 200 at another address than the role URL is saved as a sign-in :: coordinator ruling, review round 2: Hard Eng has no fact about a website that tells a failed-login form from another form; the form test that round 1 asked for refused valid sign-ins in round 2 (an account settings form, a hidden dialog) and still passed a hidden username input, so it is removed. Sign-in still fails if the landing page answers HTTP 400 or higher, if a password field remains visible at the login place after the wait, or if reopening a different landing address returns to the login place. A later capture using the role's saved state still fails when it requests another page and lands at the login place, where `refuse_sign_in_page` refuses it.
 Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state/<role>.json`. With a copy, intercept the saved origins before loading native state into a fresh browser. Write IndexedDB on the placeholder, wait for the transactions to commit, remove the placeholder routes, then open the app. The pinned tool restored localStorage, sessionStorage and an HttpOnly cookie without sending the intercepted requests to the app.
-Decision: the owner waived the hook-work measure for this release on 19 Dec 2026: "can we just skip the timing check and get them released pls". The measure gave no verdict for the pre-push entry, so that entry is recorded as not measured, never as passed. Every other check, the independent review and CI stay.
+Decision: hook work is measured for this change. On 19 Dec 2026 the timing tool gave no verdict for the pre-push entry (the tool fault of #1526), so the measure was open for one day and was never recorded as passed. On 20 Dec it ran with the tool of the #1526 branch at dddc25f60 against develop 0752f07d1 and gave a verdict for all five entries.
 
 ## Acceptance + steps
 
@@ -119,10 +119,10 @@ N/A — browser CLI behavior with no change to rendered application screens.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: On the code reviewed in round 3, 703 focused tests passed across 26 files. All 5 static gates, 7 quick gates and 22 gates in the rest shard passed. The three commands exited 1 because the plan was still Ready. Both regression tests passed and each failed by assertion when replayed on the tree before its fix. Three real-browser tests passed in `tests/test_browser_signin.py` — `test_indexeddb_wait_capture_restores_every_start`, `test_indexeddb_click_capture_restores_each_width` and `test_indexeddb_measure_restores_on_the_first_step`. Independent review found 9 blocking points in round 1 and 3 in round 2. We removed the form check outside the login address that drew the round 2 findings. Round 3 was clean.
 Capture times: The earlier fixture run recorded three interleaved wall times in `capture-timing.log`. They were 8.616 s, 8.821 s and 8.862 s without the copy, and 8.524 s, 8.221 s and 8.305 s with it. The focused suite was active during the measurement.
-Hook work: not measured, waived by the owner; not passed.
+Hook work: measured at dddc25f60 against develop 0752f07d1 with `hook_work.py --base origin/develop`: stop, pre-push, session, guard and guard-sibling each gave counts head <= base yes and CPU difference inside the control band yes. The commits after dddc25f60 change only this plan.
 E2E: Passed — 3 tests signed in to a local page that reads IndexedDB when its script starts. With the saved state, the first read saw the sign-in on all 21 opens in the wait capture and at all 3 widths in the click capture. Two fresh sessions measured the signed-in page and produced matching position records.
 Real service: N/A — the browser runs against a local synthetic app.
 AI calls: N/A — storage and page setup are deterministic.
