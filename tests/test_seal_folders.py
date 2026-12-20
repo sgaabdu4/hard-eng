@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import conftest
+import pytest
 
 TESTS = Path(__file__).resolve().parent
 WAIT = """
@@ -23,6 +24,21 @@ def test_wait():
     time.sleep(120)
 """
 PASS = "def test_pass():\n    pass\n"
+BASE = """
+import json, os, time
+from pathlib import Path
+
+
+def test_base(tmp_path_factory):
+    report = Path(os.environ["REPORT"])
+    row = {"run": os.environ["RUN"], "base": str(tmp_path_factory.getbasetemp())}
+    with report.open("a") as rows:
+        rows.write(json.dumps(row) + "\\n")
+    deadline = time.monotonic() + 90
+    while len(report.read_text().splitlines()) < 2 and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert os.environ["RUN"] != "fails"
+"""
 CACHE = """
 import json, os
 import conftest
@@ -156,6 +172,39 @@ def test_a_killed_run_leaves_its_seal_folder_and_the_next_run_removes_it(
     output, _ = second.communicate(timeout=120)
     assert second.returncode == 0, output
     assert seal_folders(tmp_path) == []
+
+
+def base_rows(tmp_path: Path) -> list[dict[str, str]]:
+    report = tmp_path / "report"
+    return [json.loads(line) for line in report.read_text().splitlines()]
+
+
+def test_two_runs_without_a_base_folder_each_get_their_own_and_remove_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1403: each test waits until both runs are in their tests, so the two runs overlap."""
+    monkeypatch.setenv("RUN", "passes")
+    first = start(tmp_path, BASE)
+    deadline = time.monotonic() + 90
+    while not ((tmp_path / "report").exists() and base_rows(tmp_path)):
+        assert first.poll() is None, first.communicate()[0]
+        assert time.monotonic() < deadline, "the first run never began its test"
+        time.sleep(0.1)
+    monkeypatch.setenv("RUN", "fails")
+    second = start(tmp_path, BASE)
+    outputs = [run.communicate(timeout=240)[0] for run in (first, second)]
+    assert [first.returncode, second.returncode] == [0, 1], outputs
+    bases = {row["run"]: Path(row["base"]) for row in base_rows(tmp_path)}
+    assert not bases["passes"].is_relative_to(bases["fails"]), bases
+    assert not bases["fails"].is_relative_to(bases["passes"]), bases
+    assert [base for base in bases.values() if base.exists()] == []
+
+    given = tmp_path / "given"
+    monkeypatch.setenv("RUN", "given")
+    third = start(tmp_path, BASE, f"--basetemp={given}")
+    output, _ = third.communicate(timeout=240)
+    assert third.returncode == 0, output
+    assert Path(base_rows(tmp_path)[-1]["base"]) == given.resolve()
 
 
 def test_the_sweep_keeps_a_live_owners_folder_an_old_name_a_link_and_a_file(
