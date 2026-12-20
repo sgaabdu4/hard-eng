@@ -299,6 +299,7 @@ def request_for(
                 "root": str(root),
                 "start": point[0],
                 "covers": point[1],
+                "based": based,
                 "host": host,
                 "asker": session_marks(),
             }
@@ -330,7 +331,7 @@ def reviews_here(root: Path, revision: str) -> bool:
 
 
 def own_request(root: Path, revision: str, base: str | None) -> dict[str, object]:
-    """This session's request for this revision, open or refused, when it asks with no `--base`; it answers before an older review of the revision does."""
+    """This session's request for this revision, open or refused, when it asks with no `--base`; a request made with `--base` answers before an older review of the revision does."""
     path = request_file(root, revision)
     mine = [asked for other, asked in own_requests(root) if other == path]
     return mine[0] if mine and base is None else {}
@@ -379,7 +380,10 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
     if reviews_here(root, revision):
         raise refusal("this session reviews this revision, so it asks for no review")
     mine = own_request(root, revision, base)
-    if base is None and not mine and shown(root, revision):
+    fresh = not mine or mine.get("based") is False
+    if base is None and fresh and shown(root, revision):
+        if mine:
+            request_file(root, revision).unlink()
         return 0
     point = asked_point(mine) if mine else covered_point(root, base, revision)
     if problem := not_ready(root, base, point):

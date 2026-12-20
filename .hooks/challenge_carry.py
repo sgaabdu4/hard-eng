@@ -174,10 +174,12 @@ def last_completed_review(
 ) -> tuple[str, dict[str, str]]:
     """The newest completed review of this branch since it was made, as its commit and record; empty when none exists, or when it counts for its run only and `once` is not asked."""
     for commit, made in branch_reflog(root):
-        if made:
-            break
         done = store(root, commit).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
+        if made and not (
+            record.get("carried_from") or record.get("revision") == commit
+        ):
+            break
         if record and not record["outcome"].startswith("not done"):
             if commit == revision or (record.get("once") and not once):
                 return "", {}
