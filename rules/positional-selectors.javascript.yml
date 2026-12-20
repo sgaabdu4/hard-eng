@@ -1,0 +1,38 @@
+id: positional-selectors
+language: JavaScript
+scope: test-or-e2e
+rule:
+  any:
+    - pattern: $TARGET.nth($INDEX)
+    - pattern: $PAGE.mouse.click($X, $Y)
+    - pattern: mouse.click($X, $Y)
+    - kind: string_fragment
+      regex: ':nth-(?:last-)?(?:child|of-type)\(|(?:xpath=|\.?//).*\[\s*(?:\d+|last\(\))\s*\]|\.[A-Za-z][\w-]*_[\w-]+___?[\w-]{5,}|\._[A-Za-z][\w-]*_[A-Za-z0-9]{5,}_\d+'
+      inside:
+        stopBy: end
+        kind: call_expression
+        any:
+          - regex: '\.(?:locator|frameLocator|querySelector(?:All)?|waitForSelector|findElements?|click|hover|evaluate)\s*\(|\b(?:By\.(?:css|xpath|className)|cy\.get)\s*\('
+          - regex: '\.(?:closest|matches|find)\s*\('
+            pattern: $LOOKUP
+when:
+  LOOKUP: uiSelector
+---
+bad:
+  - source: |-
+      page.locator("li:nth-child(2)");
+      page.locator("//ul/li[2]")
+    lines: [1, 2]
+  - source: 'page.getByRole("button").nth(1)'
+    lines: [1]
+  - source: 'page.mouse.click(10,20)'
+    lines: [1]
+  - source: 'page.locator(".Button_root__ab123")'
+    lines: [1]
+good:
+  - 'page.getByRole("button")'
+near:
+  - 'page.locator("button")'
+  - 'page.locator("//ul/li[@role]")'
+  - 'page.locator(".button")'
+  - 'items.find(x => x.id === 1)'
