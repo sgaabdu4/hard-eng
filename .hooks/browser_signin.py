@@ -175,7 +175,7 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
     deadline = time.monotonic() + 6
     try:
         while True:
-            status, _, landed, _ = settled_after_moves(step)
+            status, _, landed, _ = settled_after_moves(step, storage=True)
             parts = urlsplit(landed)
             if status >= 400:
                 incomplete = (

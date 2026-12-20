@@ -39,6 +39,8 @@ const later = (entry, send) => {
 Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heMode", { value: holdAll ? "hold" : emptyAll ? "empty" : "" });
 Object.defineProperty(window, "__heRequests", { value: log });
+const storage = { pending: 0, last: 0 };
+Object.defineProperty(window, "__heStorage", { value: storage });
 FRAME_LOG_JS
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
@@ -123,6 +125,21 @@ proto.send = function (body) {
   if (emptyAll) emptyXhr(this);
   later(state.entry, () => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } });
 };
+const tracked = (target, ends) => {
+  storage.pending += 1;
+  const done = () => {
+    storage.pending -= 1;
+    storage.last = performance.now();
+  };
+  for (const name of ends) target.addEventListener(name, done);
+  return target;
+};
+if (window.IDBFactory && window.IDBDatabase) {
+  const realDbOpen = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (...args) { return tracked(realDbOpen.apply(this, args), ["success", "error"]); };
+  const realTransaction = IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction = function (...args) { return tracked(realTransaction.apply(this, args), ["complete", "abort"]); };
+}
 })()"""
 BLANK_JS = """const body = document.body;
 const painted = (el) => {
@@ -142,12 +159,13 @@ try {
   observer.observe({ type: "layout-shift", buffered: true });
 } catch { observer = null; }
 const log = window.__heRequests || [];
+const storage = (STORAGE_JSON && window.__heStorage) || { pending: 0, last: 0 };
 const loaded = performance.getEntriesByType("navigation").map((n) => n.loadEventEnd);
 const files = () => performance.getEntriesByType("resource").map((r) => r.responseEnd);
-const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), ...shifts.map((s) => s.startTime));
+const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), storage.last, ...shifts.map((s) => s.startTime));
 const inView = (i) => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
 const loading = () => document.fonts.status === "loading" || [...document.images].some((i) => !i.complete && (i.loading !== "lazy" || inView(i)));
-const busy = () => log.some((e) => !e.end && !e.held) || loading() || performance.now() - last() < LIMITS.action_quiet_ms || document.querySelector(MARK_JSON) !== null;
+const busy = () => log.some((e) => !e.end && !e.held) || storage.pending > 0 || loading() || performance.now() - last() < LIMITS.action_quiet_ms || document.querySelector(MARK_JSON) !== null;
 const stopBy = performance.now() + LIMITS.settle_ms;
 while (busy() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 const limited = busy();
@@ -158,18 +176,19 @@ return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, PLACE_JS, lim
 })()"""
 
 
-def settle_script() -> str:
-    """The wait after the load event: until the page's own fetches, images and fonts are done, its early shell is gone (`ui_shell.EARLY_SHELL`) and no load event, file load, request or layout shift came for the quiet window, at most the settle time; a frame's own requests are not in the page's timeline. It returns the page's HTTP status (0 when unknown), whether the page shows nothing, where it landed and whether the settle time ran out."""
+def settle_script(storage: bool = False) -> str:
+    """The wait after the load event: until the page's own fetches, images and fonts are done, its early shell is gone (`ui_shell.EARLY_SHELL`) and no load event, file load, request or layout shift came for the quiet window; with `storage`, its IndexedDB opens and transactions count as requests too, at most the settle time; a frame's own requests are not in the page's timeline. It returns the page's HTTP status (0 when unknown), whether the page shows nothing, where it landed and whether the settle time ran out."""
     return (
         SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
         .replace("BLANK_JS", BLANK_JS)
         .replace("MARK_JSON", json.dumps(EARLY_SHELL))
         .replace("PLACE_JS", PLACE_JS)
+        .replace("STORAGE_JSON", json.dumps(storage))
     )
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )
