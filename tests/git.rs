@@ -2,7 +2,8 @@ mod scratch;
 mod support;
 
 use hard_eng::git::{
-    AddedLine, Change, TreeHasher, added_lines, changes, is_project_file, resolve, tree_files,
+    AddedLine, Change, Mode, Selection, TreeHasher, added_lines, changes, is_project_file, resolve,
+    select, tree_files,
 };
 use scratch::scratch;
 use std::error::Error;
@@ -46,6 +47,212 @@ fn repo(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
     git(&root, &["add", "-A"])?;
     git(&root, &["commit", "-q", "-m", "base"])?;
     Ok(root)
+}
+
+#[test]
+fn selection_keeps_exact_sources_and_one_based_ranges() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = repo("selection")?;
+    for file in ["old", "old-edit", "mode", "lf"] {
+        write(&root, file, "one\ntwo\n")?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "before"])?;
+    write(&root, "a.ts", "one\nthree\n")?;
+    fs::remove_file(root.join("gone.ts"))?;
+    fs::rename(root.join("old"), root.join("renamed"))?;
+    fs::rename(root.join("old-edit"), root.join("é space"))?;
+    write(&root, "é space", "edited\ntwo")?;
+    fs::set_permissions(root.join("mode"), fs::Permissions::from_mode(0o755))?;
+    write(&root, "lf", "one\r\ntwo\r\n")?;
+    write(&root, "new", "first\r\nsecond")?;
+    git(&root, &["add", "new"])?;
+    write(&root, "empty", "")?;
+    write(&root, "node_modules/ignored", "skip\n")?;
+    fs::write(root.join("binary"), b"a\0b")?;
+    fs::write(root.join("invalid"), b"\xff")?;
+    std::os::unix::fs::symlink("new", root.join("link"))?;
+    let changed = select(&root, Mode::ChangedLines("HEAD"))?;
+    assert_eq!(changed.unknown, ["binary", "invalid", "link"]);
+    let paths = |selection: &Selection| {
+        selection
+            .files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(&changed),
+        ["a.ts", "empty", "lf", "mode", "new", "renamed", "é space"]
+    );
+    for file in &changed.files {
+        assert_eq!(file.source, fs::read(root.join(&file.path))?);
+        if matches!(file.path.as_str(), "a.ts" | "empty" | "mode") {
+            assert!(file.ranges.is_empty(), "{file:?}");
+        } else {
+            assert_eq!(file.ranges, std::slice::from_ref(&(1..=2)), "{file:?}");
+        }
+    }
+    let whole = select(&root, Mode::WholeFile)?;
+    assert_eq!(whole.unknown, changed.unknown);
+    assert_eq!(
+        paths(&whole),
+        [
+            ".gitignore",
+            "a.ts",
+            "dir/b.ts",
+            "empty",
+            "lf",
+            "mode",
+            "new",
+            "renamed",
+            "é space"
+        ]
+    );
+    for file in whole.files {
+        assert_eq!(file.source, fs::read(root.join(&file.path))?);
+        let lines = u32::try_from(std::str::from_utf8(&file.source)?.lines().count())?;
+        if lines == 0 {
+            assert!(file.ranges.is_empty());
+        } else {
+            assert_eq!(file.ranges, std::slice::from_ref(&(1..=lines)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_resolves_the_base_on_each_call() -> Result<(), Box<dyn Error>> {
+    let root = repo("selection-base")?;
+    let fixed = resolve(&root, "HEAD")?;
+    write(&root, "a.ts", "one\nmiddle\ntwo\nthree\nend\n")?;
+    let first = select(&root, Mode::ChangedLines("HEAD"))?;
+    let [file] = first.files.as_slice() else {
+        return Err("expected one file".into());
+    };
+    assert_eq!(file.ranges, [2..=2, 5..=5]);
+    git(&root, &["commit", "-qam", "move"])?;
+    assert_eq!(select(&root, Mode::ChangedLines(&fixed))?, first);
+    assert!(select(&root, Mode::ChangedLines("HEAD"))?.files.is_empty());
+    Ok(())
+}
+
+fn reference_ranges(diff: &str) -> Result<Vec<std::ops::RangeInclusive<u32>>, Box<dyn Error>> {
+    let mut ranges = Vec::new();
+    for header in diff.lines().filter(|s| s.starts_with("@@ ")) {
+        let added = header
+            .split_whitespace()
+            .nth(2)
+            .and_then(|part| part.strip_prefix('+'))
+            .ok_or("hunk")?;
+        let (start, count) = added.split_once(',').unwrap_or((added, "1"));
+        let start: u32 = start.parse()?;
+        let count: u32 = count.parse()?;
+        if count > 0 {
+            ranges.push(start..=start + count - 1);
+        }
+    }
+    Ok(ranges)
+}
+
+#[test]
+fn selection_agrees_with_zero_context_git_hunks() -> Result<(), Box<dyn Error>> {
+    let root = repo("selection-sweep")?;
+    let mut cases = Vec::new();
+    for eol in ["\n", "\r\n"] {
+        for final_line in ["", eol] {
+            for index in 0..=3 {
+                let lines = ["first", "second", "third", "last"];
+                let original = lines.join(eol) + final_line;
+                let mut inserted = lines.to_vec();
+                inserted.insert(index, "added");
+                let mut removed = lines.to_vec();
+                removed.remove(index);
+                let mut edited = lines;
+                edited[index] = "replacement";
+                for (operation, content) in [
+                    ("insert", inserted.join(eol) + final_line),
+                    ("remove", removed.join(eol) + final_line),
+                    ("edit", edited.join(eol) + final_line),
+                    ("ends", format!("start{eol}{original}{eol}end")),
+                    (
+                        "newline",
+                        lines.join(if eol == "\n" { "\r\n" } else { "\n" }) + final_line,
+                    ),
+                    ("new", original.clone()),
+                    ("rename", original.clone()),
+                    ("move-edit", edited.join(eol) + final_line),
+                    ("delete", String::new()),
+                ] {
+                    let path = format!("file {} é {operation}", cases.len());
+                    if operation != "new" {
+                        write(&root, &path, &original)?;
+                    }
+                    cases.push((path, operation, content));
+                }
+            }
+        }
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-qm", "before"])?;
+    for (path, operation, body) in &cases {
+        match *operation {
+            "delete" => fs::remove_file(root.join(path))?,
+            "rename" | "move-edit" => {
+                fs::remove_file(root.join(path))?;
+                write(&root, &format!("new {path}"), body)?;
+            }
+            _ => write(&root, path, body)?,
+        }
+    }
+    let selected = select(&root, Mode::ChangedLines("HEAD"))?;
+    assert!(selected.unknown.is_empty(), "{:?}", selected.unknown);
+    git(&root, &["add", "-A"])?;
+    let names = git(
+        &root,
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=AM",
+            "-z",
+            "HEAD",
+            "--",
+        ],
+    )?;
+    let expected: std::collections::BTreeSet<_> = names.split_terminator('\0').collect();
+    assert_eq!(selected.files.len(), expected.len());
+    assert_eq!(
+        selected
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        expected.into_iter().collect::<Vec<_>>()
+    );
+    for file in selected.files {
+        let diff = git(
+            &root,
+            &[
+                "diff",
+                "--cached",
+                "-U0",
+                "--no-renames",
+                "HEAD",
+                "--",
+                &file.path,
+            ],
+        )?;
+        assert_eq!(file.source, fs::read(root.join(&file.path))?);
+        assert_eq!(
+            file.ranges,
+            reference_ranges(&diff)?,
+            "{}: {diff}",
+            file.path
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -261,6 +468,8 @@ fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
     let added = added_lines(&root, &base, &found)?;
     assert!(added.lines.is_empty(), "{:?}", added.lines);
     assert_eq!(added.unknown, vec!["sub"], "the submodule moved to {moved}");
+    assert_eq!(select(&root, Mode::ChangedLines(&base))?.unknown, ["sub"]);
+    assert_eq!(select(&root, Mode::WholeFile)?.unknown, ["sub"]);
     Ok(())
 }
 

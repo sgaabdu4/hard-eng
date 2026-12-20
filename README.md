@@ -115,6 +115,27 @@ The decision runs from a workflow with the event `pull_request_target`. GitHub's
 2. A tool is trusted only by its content. A command resolves a tool and hashes its folder against the lock the first time the command starts that tool, and nothing is resolved or hashed before that, so a command needs only the tools it really starts. `check` runs no project code, so one hash for each tool is enough there. In `verify` the tests are project code, so Bun is hashed again before the first start that comes after the test run. That start is the coverage probe `bun build --no-bundle` for a changed source file that the LCOV report does not list. A marker file proves nothing.
 3. The compiler is a program tool, like the formatter and the linter. Nothing in the project decides which compiler runs.
 
+## Selecting source for rules
+
+`git::select` takes either `ChangedLines(base)` or `WholeFile`. It returns regular text files in path order with their original bytes and inclusive, one-based line ranges. It reports paths whose source or ranges are unknown separately. Callers must account for those paths. An empty list of ranges never means the whole file.
+
+| Case | Changed lines | Reason |
+| --- | --- | --- |
+| Added or untracked file | All lines, none for an empty file | The base has no source there. |
+| Deleted file | Omitted | There are no current bytes. |
+| Rename, with or without edits | All lines at the destination, no old path | The existing diff disables rename detection. |
+| Lines removed only, or only the mode changed | Selected with no ranges | The file changed without adding a line. |
+| Link or submodule | Unknown by path | Neither supplies regular source. Never follow a link. |
+| Binary | Unknown by path | A NUL or invalid UTF-8 prevents a text comparison. |
+| Space or non-ASCII character in a path | Exact path | Git supplies NUL-separated names. |
+| CRLF or missing final newline | Keep the bytes and count the last line once | Lines end at LF or EOF. A change of line endings counts in this mode. |
+| Ignored untracked file | Omitted | The snapshot excludes it. A tracked file stays tracked. |
+| Base moved | Resolve once per call | A saved commit stays fixed. A new call with a branch name uses its new tip. |
+
+Whole-file mode uses the current snapshot, including unchanged files, and selects every line of each text file. It needs no base. Both modes refuse a change in the snapshot during selection. Neither mode runs a rule or starts a stored job.
+
+The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot, so untracked files are included. The allowed differences are none.
+
 ## Limits
 
 - One function, `git::is_project_file`, decides which project files the program opens or gives to a tool: a regular file, judged without following a link, and a link on any part of the path between the project root and the file, such as a tracked folder that was replaced by a link, makes the file no project file. A symbolic link, tracked or untracked, is never opened by the program, never put on a Bun command line, and never read for a package list, a test setup file or a record identity (a test setup file that is a link widens the pick). Its changed lines stay unknown. The compiler is different: it finds the files of a package by the project settings and follows imports by itself, so it may still open a link that sits inside a package folder or is imported. The program does not give it that link and does not count it as a source file.

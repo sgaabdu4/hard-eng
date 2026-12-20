@@ -484,6 +484,101 @@ pub struct Added {
     pub unknown: Vec<String>,
 }
 
+pub enum Mode<'a> {
+    ChangedLines(&'a str),
+    WholeFile,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Selected {
+    pub path: String,
+    pub source: Vec<u8>,
+    pub ranges: Vec<std::ops::RangeInclusive<u32>>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub files: Vec<Selected>,
+    pub unknown: Vec<String>,
+}
+
+impl Selection {
+    fn push(&mut self, path: String, source: Source) {
+        let (before, current) = match source {
+            Source::Changed(before, current) => (before, current),
+            Source::All(current) => (String::new(), current),
+            Source::Unknown => {
+                self.unknown.push(path);
+                return;
+            }
+        };
+        if before.contains('\0') || current.contains('\0') {
+            self.unknown.push(path);
+            return;
+        }
+        let mut ranges: Vec<std::ops::RangeInclusive<u32>> = Vec::new();
+        if before.is_empty() {
+            let count = u32::try_from(current.lines().count()).unwrap_or(u32::MAX);
+            if count > 0 {
+                ranges.push(1..=count);
+            }
+        } else {
+            for (number, _) in inserted(&before, &current) {
+                if let Some(last) = ranges.last_mut()
+                    && last.end().checked_add(1) == Some(number)
+                {
+                    *last = *last.start()..=number;
+                } else {
+                    ranges.push(number..=number);
+                }
+            }
+        }
+        self.files.push(Selected {
+            path,
+            source: current.into_bytes(),
+            ranges,
+        });
+    }
+}
+
+pub fn select(root: &Path, mode: Mode<'_>) -> Result<Selection, GitError> {
+    let hasher = TreeHasher::new(root);
+    let tree = hasher.hash()?;
+    let mut selected = Selection::default();
+    match mode {
+        Mode::ChangedLines(base) => {
+            let base = resolve(root, base)?;
+            changed_sources(
+                root,
+                &base,
+                None,
+                |_| true,
+                |path, source| selected.push(path, source),
+            )?;
+        }
+        Mode::WholeFile => {
+            for path in files_at(root, &tree, ".")? {
+                let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
+                selected.push(path, source);
+            }
+        }
+    }
+    if hasher.hash()? != tree {
+        return Err(GitError(
+            "the snapshot changed while selecting source files".to_owned(),
+        ));
+    }
+    selected.files.sort_by(|a, b| a.path.cmp(&b.path));
+    selected.unknown.sort();
+    Ok(selected)
+}
+
+enum Source {
+    Changed(String, String),
+    All(String),
+    Unknown,
+}
+
 const GITLINK: &str = "160000";
 const SYMLINK: &str = "120000";
 
@@ -495,9 +590,7 @@ fn text_lines(text: &str) -> Vec<String> {
 }
 
 fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
-    let base = base.replace("\r\n", "\n");
-    let head = head.replace("\r\n", "\n");
-    similar::TextDiff::from_lines(&base, &head)
+    similar::TextDiff::from_lines(base, head)
         .iter_all_changes()
         .filter(|change| change.tag() == similar::ChangeTag::Insert)
         .filter_map(|change| {
@@ -519,6 +612,40 @@ pub(crate) fn added_lines_matching(
 ) -> Result<Added, GitError> {
     let mut found = Vec::new();
     let mut unknown = Vec::new();
+    changed_sources(root, base, Some(changes), include, |path, source| {
+        let lines = match source {
+            Source::Changed(before, head) => {
+                inserted(&before.replace("\r\n", "\n"), &head.replace("\r\n", "\n"))
+            }
+            Source::All(text) => text_lines(&text)
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| (u32::try_from(index + 1).unwrap_or(u32::MAX), line))
+                .collect(),
+            Source::Unknown => {
+                unknown.push(path);
+                return;
+            }
+        };
+        found.extend(lines.into_iter().map(|(line, text)| AddedLine {
+            path: path.clone(),
+            line,
+            text,
+        }));
+    })?;
+    Ok(Added {
+        lines: found,
+        unknown,
+    })
+}
+
+fn changed_sources(
+    root: &Path,
+    base: &str,
+    changes: Option<&[Change]>,
+    include: impl Fn(&str) -> bool,
+    mut visit: impl FnMut(String, Source),
+) -> Result<(), GitError> {
     for entry in raw_entries(root, base)? {
         if !include(&entry.path) {
             continue;
@@ -532,7 +659,7 @@ pub(crate) fn added_lines_matching(
             _ => true,
         };
         if kind_unknown {
-            unknown.push(entry.path.clone());
+            visit(entry.path, Source::Unknown);
             continue;
         }
         let head = read_text(root, &entry.path)?;
@@ -542,42 +669,31 @@ pub(crate) fn added_lines_matching(
         } else {
             Some(String::new())
         };
-        match (before, head) {
-            (Some(before), Some(head)) => {
-                for (line, text) in inserted(&before, &head) {
-                    found.push(AddedLine {
-                        path: entry.path.clone(),
-                        line,
-                        text,
-                    });
-                }
-            }
-            _ => unknown.push(entry.path.clone()),
-        }
+        let source = match (before, head) {
+            (Some(before), Some(head)) => Source::Changed(before, head),
+            _ => Source::Unknown,
+        };
+        visit(entry.path, source);
     }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
-    let wanted: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let wanted = changes.map(|changes| {
+        changes
+            .iter()
+            .map(|change| change.path.as_str())
+            .collect::<BTreeSet<_>>()
+    });
     for path in split_nul(&untracked)? {
-        if !wanted.contains(path.as_str()) || !include(&path) {
+        if wanted
+            .as_ref()
+            .is_some_and(|set| !set.contains(path.as_str()))
+            || !include(&path)
+        {
             continue;
         }
-        match read_text(root, &path)? {
-            Some(text) => {
-                for (index, line) in text_lines(&text).into_iter().enumerate() {
-                    found.push(AddedLine {
-                        path: path.clone(),
-                        line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                        text: line,
-                    });
-                }
-            }
-            None => unknown.push(path),
-        }
+        let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
+        visit(path, source);
     }
-    Ok(Added {
-        lines: found,
-        unknown,
-    })
+    Ok(())
 }
 
 fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
