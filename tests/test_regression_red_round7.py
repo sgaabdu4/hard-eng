@@ -70,7 +70,7 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
             regression_red.check_regressions(
                 repository, base, [grp_lock], ["./dependencies-locked"], None
             )
-            is False
+            == []
         )
     assert called == []
 
