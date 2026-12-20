@@ -63,7 +63,7 @@ def next_read(project: Path, file: str, digest: str) -> tuple[bool, bool]:
     head = git(project, "rev-parse", "HEAD").strip()
     pairs = [("image-1.png", file, digest)]
     found, _, ends = look_ends.earlier_ends(
-        project, head, "", pairs, judged_rule_names(), {}, "", []
+        project, head, "", pairs, judged_rule_names(), {}, "", {}
     )
     return bool(found), "image-1.png" in ends.closing
 

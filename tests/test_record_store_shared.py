@@ -62,10 +62,10 @@ def test_a_fail_record_of_another_branch_is_no_recheck_item(tmp_path: Path) -> N
     git(first, "commit", "--allow-empty", "-qm", "next")
     next_head = git(first, "rev-parse", "HEAD").strip()
     items, _, _ = look_ends.earlier_ends(
-        first, next_head, "", pairs, [rule], {}, "", []
+        first, next_head, "", pairs, [rule], {}, "", {}
     )
     assert len(items) == 1
     unrelated, _, _ = look_ends.earlier_ends(
-        other, other_head, "", pairs, [rule], {}, "", []
+        other, other_head, "", pairs, [rule], {}, "", {}
     )
     assert unrelated == []
