@@ -1,0 +1,166 @@
+id: silent-drops
+language: Dart
+scope: owned-source
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        regex: '^\s*(?:!\s*[\w$]+\??\.ok|[\w$]+\??\.ok\s*==\s*false|[\w$]+\??\.(?:status|statusCode)\s*(?:>=\s*400|>\s*399|!=\s*200))\s*$'
+        has: {kind: identifier, pattern: $REPLY, stopBy: end}
+    - has:
+        field: consequence
+        regex: '^\s*\{?\s*(?:(?:return(?:\s+(?:null|false|\[\]|\{\}|\x27\x27|""))?|continue|break)\s*;)?\s*\}?$'
+    - any:
+        - follows: &reply
+            stopBy: end
+            has:
+              stopBy: end
+              regex: '=\s*(?:await\s+)?(?:[\w$]+\.)*(?:get|post|put|patch|delete|head|send)\s*\('
+              any:
+                - kind: initialized_variable_declaration
+                  has: {kind: identifier, pattern: $REPLY}
+                - kind: assignment_expression
+                  has: {kind: assignable_expression, has: {kind: identifier, pattern: $REPLY}}
+        - inside:
+            stopBy: {any: [{kind: function_body}, {kind: function_expression_body}]}
+            follows: *reply
+        - inside:
+            kind: function_expression
+            stopBy: end
+            has:
+              kind: formal_parameter_list
+              has: {kind: formal_parameter, has: {kind: identifier, pattern: $REPLY}}
+            inside:
+              kind: arguments
+              inside:
+                kind: call_expression
+                has:
+                  field: function
+                  regex: '(?s)(?:^|\.)(?:get|post|put|patch|delete|head|send)\s*\(.*\)\.then$'
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        final r = await http.get(url);
+        if (r.statusCode >= 400) return;
+        if (r.statusCode != 200) return null;
+      }
+    path: embedded/src/silent-drops-bad-0.dart
+    lines: [3, 4]
+  - source: |-
+      Future<void> f() async {
+        final r = await post(url);
+        if (!r.ok) return false;
+      }
+    path: embedded/src/silent-drops-bad-1.dart
+    lines: [3]
+  - source: |-
+      Future<void> f() async {
+        final r = await client.send(data);
+        if (r.status > 399) {}
+      }
+    path: embedded/src/silent-drops-bad-2.dart
+    lines: [3]
+  - source: |-
+      Future<void> f() async {
+        var r; r = await client.post(url); if (!r.ok) return;
+      }
+    path: src/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        http.get(url).then((r) { if (!r.ok) return; });
+      }
+    path: src/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final r = await put(url); if (other) { if (r.statusCode > 399) return; }
+      }
+    path: src/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        var r; try { r = await get(url); } catch (_) { rethrow; } if (!r.ok) return;
+      }
+    path: src/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final r = await http.get(url); if (r?.ok == false) return;
+      }
+    path: src/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final r = await get(url); if (!r.ok) return {};
+      }
+    path: src/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final r = await delete(url); if (!r.ok) return [];
+      }
+    path: src/view.dart
+    lines: [2]
+good:
+  - source: |-
+      Future<void> f() async {
+        final r = await http.get(url);
+        if (!r.ok) throw Error();
+      }
+    path: embedded/src/silent-drops-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async {
+        final r = local();
+        if (!r.ok) return;
+      }
+    path: embedded/src/silent-drops-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        if (!r.ok) return;
+      }
+    path: embedded/src/silent-drops-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        final r = await http.get(url);
+        if (!r.ok) { log(r); return; }
+      }
+    path: embedded/src/silent-drops-near-2.dart
+  - source: |-
+      Future<void> f() async {
+        final r = await http.delete(url); if (!x.ok) return;
+      }
+    path: src/view.dart
+  - source: |-
+      Future<void> f() async {
+        final r = await http.head(url); if (!r.ok) { throw Error(); }
+      }
+    path: src/view.dart
+  - source: |-
+      Future<void> f() async {
+        final r = local(); if (!r.ok) return;
+      }
+    path: src/view.dart
+  - source: |-
+      Future<void> f() async {
+        http.get(url).then((r) { if (!other.ok) return; });
+      }
+    path: src/view.dart
+  - source: |-
+      Future<void> f() async {
+        work().then((r) { if (!r.ok) return; });
+      }
+    path: src/view.dart
+  - source: |-
+      Future<void> f() async {
+        final r = await http.head(url); if (!r.ok) { /* trace */ return; }
+      }
+    path: src/view.dart
+  - source: |-
+      Future<void> f() async {
+        final r = await http.get(url); if (!r.ok) return r;
+      }
+    path: src/view.dart

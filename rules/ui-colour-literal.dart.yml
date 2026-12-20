@@ -1,0 +1,106 @@
+id: ui-colour-literal
+language: Dart
+scope: colour
+oncePerLine: true
+imports:
+  PALETTE: [Colors, 'package:flutter/material.dart.Colors', 'package:flutter/painting.dart.Colors']
+rule:
+  any:
+    - any: [{kind: call_expression}, {kind: const_object_expression}, {kind: new_expression}]
+      regex: '^(?:(?:const|new)\s+)?(?:[a-zA-Z_$][\w$]*\.)?Color(?:\(\s*0x|\.from(?:ARGB|RGBO)?\()'
+    - kind: member_expression
+      any:
+        - has:
+            field: object
+            kind: member_expression
+            regex: '\.transparent$'
+            has: {field: object, pattern: $PALETTE}
+        - has: {field: object, pattern: $PALETTE}
+      not: {regex: '\.transparent$'}
+---
+bad:
+  - source: |-
+      import 'other.dart' as material;
+      final a = material.Colors.red;
+    path: ui/swatch.dart
+    lines: [2]
+  - source: |-
+      final faded = Colors.transparent.withOpacity(0.5);
+    path: ui/screens/view.dart
+    lines: [1]
+  - source: |-
+      import 'package:flutter/material.dart' as material;
+      final a = material.Colors.red;
+    path: ui/swatch.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Color(0xff445566);
+        Colors.red;
+      }
+    path: embedded/ui/ui-colour-literal-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        Color.fromARGB(1,2,3,4);
+      }
+    path: embedded/ui/ui-colour-literal-bad-1.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        Color.fromRGBO(1,2,3,0.2);
+      }
+    path: embedded/ui/ui-colour-literal-bad-2.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Color(0xff000000);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        const Color.fromARGB(1,2,3,4);
+      }
+    path: embedded/ui/view.dart
+    lines: [2]
+  - source: |-
+      void f() { new Color(0xff000000); }
+    path: embedded/ui/view.dart
+    lines: [1]
+good:
+  - source: |-
+      Future<void> f() async {
+        theme.primary;
+      }
+    path: embedded/ui/ui-colour-literal-good-0.dart
+near:
+  - source: |-
+      import 'dart:core' as material;
+      final a = material.Colors.red;
+    path: ui/swatch.dart
+  - source: |-
+      Future<void> f() async {
+        Colors.transparent;
+      }
+    path: embedded/ui/ui-colour-literal-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        Color(value);
+      }
+    path: embedded/ui/ui-colour-literal-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        // Colors.red
+      }
+    path: embedded/ui/ui-colour-literal-near-2.dart
+  - source: |-
+      Future<void> f() async {
+        Color.new(0xFFFF0000);
+      }
+    path: embedded/ui/view.dart
+  - source: |-
+      Future<void> f() async {
+        const Color(value);
+      }
+    path: embedded/ui/view.dart

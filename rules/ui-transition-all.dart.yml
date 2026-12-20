@@ -1,0 +1,44 @@
+id: ui-transition-all
+language: Dart
+scope: web
+oncePerLine: true
+rule:
+  kind: string_literal
+  regex: '(?:^|[^\w-])transition-all(?:[^\w-]|$)|\btransition(?:-property|Property)?["'']?\s*:\s*["''`]?(?:[^;"''`,]*,\s*)?all(?:[^\w-]|$)'
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        use('transition-all');
+        use('transition: all 1s');
+      }
+    path: embedded/ui/ui-transition-all-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        use('transition-property: all');
+      }
+    path: embedded/ui/ui-transition-all-bad-1.dart
+    lines: [2]
+good:
+  - source: |-
+      Future<void> f() async {
+        use('transition: color 1s');
+      }
+    path: embedded/ui/ui-transition-all-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async {
+        use('transition-all-other');
+      }
+    path: embedded/ui/ui-transition-all-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        use('no-transition-all');
+      }
+    path: embedded/ui/ui-transition-all-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        // transition-all
+      }
+    path: embedded/ui/ui-transition-all-near-2.dart

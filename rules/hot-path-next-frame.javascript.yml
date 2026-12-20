@@ -1,0 +1,300 @@
+id: hot-path-next-frame
+language: JavaScript
+syntax: values
+oncePerLine: ALIAS
+unreadContext: '\btimers/promises\b'
+rule:
+  any:
+    - pattern: process.nextTick($$$)
+    - pattern: Promise.resolve().then($$$)
+    - pattern: await Promise.resolve()
+    - pattern: await null
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(?:(?:window|globalThis|self|global)\s*\.\s*)?(?:setImmediate|requestAnimationFrame|requestIdleCallback|queueMicrotask)$'
+    - all:
+        - any:
+            - has:
+                field: function
+                kind: member_expression
+                regex: '^(?:window|globalThis|self|global)\s*\.\s*setTimeout$'
+            - all:
+                - has:
+                    field: function
+                    pattern: setTimeout
+                - not:
+                    inside: &promise
+                      any: [{kind: program}, {kind: statement_block}]
+                      stopBy: end
+                      has:
+                        any:
+                          - kind: import_statement
+                            all:
+                              - has: &module
+                                  field: source
+                                  regex: &name '^["''`](?:node:)?timers/promises["''`]$'
+                              - has:
+                                  kind: import_specifier
+                                  regex: '^setTimeout$'
+                                  stopBy: end
+                          - kind: lexical_declaration
+                            has:
+                              kind: variable_declarator
+                              all:
+                                - has: &require
+                                    field: value
+                                    pattern: require($SOURCE)
+                                    has:
+                                      kind: arguments
+                                      has:
+                                        any: [{kind: string}, {kind: template_string}]
+                                        regex: *name
+                                - has:
+                                    field: name
+                                    kind: object_pattern
+                                    has:
+                                      kind: shorthand_property_identifier_pattern
+                                      regex: '^setTimeout$'
+        - any:
+            - pattern: $FN($F)
+            - pattern: $FN?.($F)
+            - pattern: $FN?.($F, $DELAY)
+            - pattern: $FN?.($F, $DELAY, $$$REST)
+            - pattern: $FN($F, $DELAY)
+            - pattern: $FN($F, $DELAY, $$$REST)
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            pattern: $TIMER
+        - any:
+            - pattern: $TIMER()
+            - pattern: $TIMER(undefined)
+            - pattern: $TIMER(undefined, $$$)
+            - pattern: $TIMER($DELAY)
+            - pattern: $TIMER($DELAY, $$$)
+        - any:
+            - all:
+                - has:
+                    field: function
+                    pattern: setTimeout
+                - inside: *promise
+            - has:
+                field: function
+                pattern: $ALIAS
+imports:
+  ALIAS: [timers/promises.setTimeout, node:timers/promises.setTimeout]
+constants:
+  DELAY: {below: 17}
+---
+bad:
+  - source: 'const {setTimeout: sleep} = require(`node:timers/promises`); sleep(0)'
+    lines: [1]
+  - source: |-
+      function f(){if (ready) { var delay=12; } setTimeout(run, delay)}
+    lines: [1]
+  - source: 'function f(){var delay=12; setTimeout(run, delay)}'
+    lines: [1]
+  - source: |-
+      async function load() { const { setTimeout } = require("node:timers/promises"); setTimeout() }
+    lines: [1]
+  - source: |-
+      setTimeout?.(run, 0)
+    lines: [1]
+  - source: |-
+      let d = 0; setTimeout(run, d)
+    lines: [1]
+  - source: 'setTimeout(run); setTimeout(run, 0)'
+    lines: [1, 1]
+  - source: 'const DELAY = 16; window.setTimeout(run, DELAY)'
+    lines: [1]
+  - source: 'setTimeout(run, 8 + 8)'
+    lines: [1]
+  - source: 'setTimeout(run, 4 * 4)'
+    lines: [1]
+  - source: 'setTimeout(run, 32 / 2)'
+    lines: [1]
+  - source: 'setTimeout(run, 2 ** 4)'
+    lines: [1]
+  - source: 'setTimeout(run, 19 % 3)'
+    lines: [1]
+  - source: 'setTimeout(run, 17 - 1)'
+    lines: [1]
+  - source: 'setTimeout(run, 16.5)'
+    lines: [1]
+  - source: 'setTimeout(run, -1)'
+    lines: [1]
+  - source: 'setTimeout(run, 0x10)'
+    lines: [1]
+  - source: 'setTimeout(run, 8, arg)'
+    lines: [1]
+  - source: 'setImmediate(run)'
+    lines: [1]
+  - source: 'requestAnimationFrame(run)'
+    lines: [1]
+  - source: 'requestIdleCallback(run)'
+    lines: [1]
+  - source: 'queueMicrotask(run)'
+    lines: [1]
+  - source: 'global.setTimeout(run)'
+    lines: [1]
+  - source: 'global.setTimeout(run, 16)'
+    lines: [1]
+  - source: 'global.setImmediate(run)'
+    lines: [1]
+  - source: 'global.requestAnimationFrame(run)'
+    lines: [1]
+  - source: 'global.requestIdleCallback(run)'
+    lines: [1]
+  - source: 'global.queueMicrotask(run)'
+    lines: [1]
+  - source: 'globalThis.setTimeout(run)'
+    lines: [1]
+  - source: 'globalThis.setTimeout(run, 16)'
+    lines: [1]
+  - source: 'globalThis.setImmediate(run)'
+    lines: [1]
+  - source: 'globalThis.requestAnimationFrame(run)'
+    lines: [1]
+  - source: 'globalThis.requestIdleCallback(run)'
+    lines: [1]
+  - source: 'globalThis.queueMicrotask(run)'
+    lines: [1]
+  - source: 'self.setTimeout(run)'
+    lines: [1]
+  - source: 'self.setTimeout(run, 16)'
+    lines: [1]
+  - source: 'self.setImmediate(run)'
+    lines: [1]
+  - source: 'self.requestAnimationFrame(run)'
+    lines: [1]
+  - source: 'self.requestIdleCallback(run)'
+    lines: [1]
+  - source: 'self.queueMicrotask(run)'
+    lines: [1]
+  - source: 'window.setTimeout(run)'
+    lines: [1]
+  - source: 'window.setTimeout(run, 16)'
+    lines: [1]
+  - source: 'window.setImmediate(run)'
+    lines: [1]
+  - source: 'window.requestAnimationFrame(run)'
+    lines: [1]
+  - source: 'window.requestIdleCallback(run)'
+    lines: [1]
+  - source: 'window.queueMicrotask(run)'
+    lines: [1]
+  - source: 'process.nextTick(run)'
+    lines: [1]
+  - source: 'Promise.resolve().then(run)'
+    lines: [1]
+  - source: 'await Promise.resolve()'
+    lines: [1]
+  - source: 'await null'
+    lines: [1]
+  - source: 'import { setTimeout } from "timers/promises"; setTimeout()'
+    lines: [1]
+  - source: 'import { setTimeout } from "timers/promises"; setTimeout(16)'
+    lines: [1]
+  - source: 'import { setTimeout } from "timers/promises"; setTimeout(undefined, 0)'
+    lines: [1]
+  - source: 'import { setTimeout as sleep } from "timers/promises"; sleep(16, arg)'
+    lines: [1]
+  - source: 'import { setTimeout as sleep } from "timers/promises"; setTimeout(run, 0)'
+    lines: [1]
+  - source: 'const { setTimeout } = require("timers/promises"); setTimeout()'
+    lines: [1]
+  - source: 'const { setTimeout } = require("timers/promises"); setTimeout(16)'
+    lines: [1]
+  - source: 'const { setTimeout } = require("timers/promises"); setTimeout(undefined, 0)'
+    lines: [1]
+  - source: 'const { setTimeout: sleep } = require("timers/promises"); sleep(16, arg)'
+    lines: [1]
+  - source: 'const { setTimeout: sleep } = require("timers/promises"); setTimeout(run, 0)'
+    lines: [1]
+  - source: 'import { setTimeout } from "node:timers/promises"; setTimeout()'
+    lines: [1]
+  - source: 'import { setTimeout } from "node:timers/promises"; setTimeout(16)'
+    lines: [1]
+  - source: 'import { setTimeout } from "node:timers/promises"; setTimeout(undefined, 0)'
+    lines: [1]
+  - source: 'import { setTimeout as sleep } from "node:timers/promises"; sleep(16, arg)'
+    lines: [1]
+  - source: 'import { setTimeout as sleep } from "node:timers/promises"; setTimeout(run, 0)'
+    lines: [1]
+  - source: 'const { setTimeout } = require("node:timers/promises"); setTimeout()'
+    lines: [1]
+  - source: 'const { setTimeout } = require("node:timers/promises"); setTimeout(16)'
+    lines: [1]
+  - source: 'const { setTimeout } = require("node:timers/promises"); setTimeout(undefined, 0)'
+    lines: [1]
+  - source: 'const { setTimeout: sleep } = require("node:timers/promises"); sleep(16, arg)'
+    lines: [1]
+  - source: 'const { setTimeout: sleep } = require("node:timers/promises"); setTimeout(run, 0)'
+    lines: [1]
+good:
+  - 'setTimeout(run, 500)'
+  - 'await Promise.all(tasks)'
+near:
+  - 'function f(){var delay=0; setTimeout(run, delay); delay+=10}'
+  - 'function f(){let delay=0; setTimeout(run, delay); delay+=10}'
+  - 'function a(){const {setTimeout: sleep} = require("node:timers/promises");} function b(){sleep(0)}'
+  - |-
+    function f(){let delay=0; function retry(){setTimeout(run, delay); delay+=10}}
+  - |-
+    function f(){if (ready) { let delay=0; } setTimeout(run, delay); delay+=10}
+  - |-
+    async function load() { const { setTimeout } = require("node:timers/promises"); setTimeout(17) }
+  - |-
+    const DELAY = 16;
+    export function f(x) {
+      switch (x) {
+        case 1:
+          const DELAY = 500;
+          setTimeout(run, DELAY);
+      }
+    }
+  - 'setTimeout(run, 17)'
+  - 'setTimeout(run, 8 + 9)'
+  - 'setTimeout(run, delay)'
+  - 'setTimeout(run, read())'
+  - 'setTimeout(run, "1")'
+  - 'setTimeout()'
+  - 'setTimeout(run, undefined)'
+  - 'setTimeout(run, 20, 0)'
+  - 'Promise.resolve(1).then(run)'
+  - 'await Promise.resolve(1)'
+  - 'await result'
+  - 'worker.nextTick(run)'
+  - 'worker.setTimeout(run, 0)'
+  - 'const delay = 8 + 8; setTimeout(run, delay)'
+  - 'worker.setImmediate(run)'
+  - 'worker.requestAnimationFrame(run)'
+  - 'worker.requestIdleCallback(run)'
+  - 'worker.queueMicrotask(run)'
+  - 'global.setTimeout(run, 17)'
+  - 'globalThis.setTimeout(run, 17)'
+  - 'self.setTimeout(run, 17)'
+  - 'window.setTimeout(run, 17)'
+  - 'import { setTimeout } from "timers/promises"; setTimeout(17)'
+  - 'import { setTimeout } from "timers/promises"; setTimeout(200, 0)'
+  - 'import { setTimeout } from "timers/promises"; setTimeout(delay)'
+  - 'import { setTimeout as sleep } from "timers/promises"; sleep(200, 0)'
+  - 'import { setTimeout as sleep } from "timers/promises"; setTimeout(run, 17)'
+  - 'const { setTimeout } = require("timers/promises"); setTimeout(17)'
+  - 'const { setTimeout } = require("timers/promises"); setTimeout(200, 0)'
+  - 'const { setTimeout } = require("timers/promises"); setTimeout(delay)'
+  - 'const { setTimeout: sleep } = require("timers/promises"); sleep(200, 0)'
+  - 'const { setTimeout: sleep } = require("timers/promises"); setTimeout(run, 17)'
+  - 'import { setTimeout } from "node:timers/promises"; setTimeout(17)'
+  - 'import { setTimeout } from "node:timers/promises"; setTimeout(200, 0)'
+  - 'import { setTimeout } from "node:timers/promises"; setTimeout(delay)'
+  - 'import { setTimeout as sleep } from "node:timers/promises"; sleep(200, 0)'
+  - 'import { setTimeout as sleep } from "node:timers/promises"; setTimeout(run, 17)'
+  - 'const { setTimeout } = require("node:timers/promises"); setTimeout(17)'
+  - 'const { setTimeout } = require("node:timers/promises"); setTimeout(200, 0)'
+  - 'const { setTimeout } = require("node:timers/promises"); setTimeout(delay)'
+  - 'const { setTimeout: sleep } = require("node:timers/promises"); sleep(200, 0)'
+  - 'const { setTimeout: sleep } = require("node:timers/promises"); setTimeout(run, 17)'

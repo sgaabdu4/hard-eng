@@ -1,0 +1,93 @@
+id: hot-path-bool-array
+language: TypeScript
+syntax: values
+rule:
+  any:
+    - pattern: new Array($N).fill($VALUE)
+    - pattern: Array($N).fill($VALUE)
+    - pattern: (new Array($N)).fill($VALUE)
+    - pattern: (Array($N)).fill($VALUE)
+    - pattern: Array.from($OBJECT, () => { return $VALUE })
+    - pattern: Array.from($OBJECT, () => $VALUE)
+    - pattern: "Array.from($OBJECT, (): $TYPE => { return $VALUE })"
+    - pattern: "Array.from($OBJECT, (): $TYPE => $VALUE)"
+    - pattern: Array.from($OBJECT, function () { return $VALUE })
+    - pattern: Array.from($OBJECT, function $NAME() { return $VALUE })
+    - pattern: new Array<$T>($N).fill($VALUE)
+    - pattern: Array<$T>($N).fill($VALUE)
+    - pattern: Array.from<$$$T>($OBJECT, () => $VALUE)
+    - pattern: Array($N).fill<$T>($VALUE)
+    - pattern: new Array($N).fill<$T>($VALUE)
+constraints:
+  OBJECT:
+    kind: object
+    has:
+      any:
+        - kind: shorthand_property_identifier
+          regex: '^length$'
+        - kind: pair
+          has:
+            field: key
+            regex: '^["'']?length["'']?$'
+  VALUE:
+    any:
+      - kind: "true"
+      - kind: "false"
+      - kind: parenthesized_expression
+        regex: '^\(\s*(true|false)\s*\)$'
+      - kind: as_expression
+        regex: '^(true|false)\s+as\b'
+---
+bad:
+  - source: |-
+      Array.from({length: n}, (): boolean => false)
+    lines: [1]
+  - source: |
+      new Array(n).fill(false)
+      new Array(8).fill(true)
+      Array(5).fill(false)
+      Array(n + 1).fill(true)
+      Array.from({length: n}, () => true)
+      Array.from({length: 4}, () => false)
+      Array.from({size: 3, length: n}, () => true)
+    lines: [1, 2, 3, 4, 5, 6, 7]
+  - source: |
+      new Array<boolean>(n).fill(false)
+      Array<boolean>(n).fill(true)
+      Array.from<boolean>({length: n}, () => true)
+    lines: [1, 2, 3]
+  - source: 'const length = 4; Array.from({ length }, () => false)'
+    lines: [1]
+  - source: 'Array.from({ length: 4 }, () => { return false })'
+    lines: [1]
+  - source: 'Array.from({length: n}, function () { return true })'
+    lines: [1]
+  - source: '(new Array(4)).fill(false)'
+    lines: [1]
+  - source: '(Array(n)).fill(true)'
+    lines: [1]
+  - source: 'Array.from({ "length": n }, () => true)'
+    lines: [1]
+  - source: 'new Array(n).fill((false))'
+    lines: [1]
+  - source: 'new Array(n).fill(false as boolean)'
+    lines: [1]
+  - source: 'Array(n).fill<boolean>(false)'
+    lines: [1]
+good:
+  - 'new Uint32Array(n)'
+  - 'Array.from(rows, row => row.active)'
+near:
+  - 'Array(n).fill(0)'
+  - 'new Array(n).fill(value)'
+  - 'Array(n).fill(false, 1)'
+  - 'Array.from({length: n}, () => enabled)'
+  - 'Array.from(values, () => true)'
+  - 'new Uint8Array(n).fill(false)'
+  - 'Array.from({length: 3}, x => false)'
+  - 'Array.from({length: 4}, (_, i) => false)'
+  - 'Array.from({length: 4}, () => { work(); return false })'
+  - 'Array.from({length: 4}, function (x) { return true })'
+  - 'Array.from({size: n}, () => true)'
+  - '(other(n)).fill(true)'
+  - 'new Array(n).fill(value as boolean)'

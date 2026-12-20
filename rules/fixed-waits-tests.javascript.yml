@@ -1,0 +1,79 @@
+id: fixed-waits-tests
+language: JavaScript
+scope: test-or-e2e
+unreadContext: '\b(?:for|while)\s*\('
+rule:
+  kind: call_expression
+  any:
+    - pattern: $PAGE.waitForTimeout($MS)
+    - pattern: $PAGE?.waitForTimeout($MS)
+    - pattern: waitForTimeout($MS)
+      inside: {kind: await_expression}
+    - all:
+        - pattern: $WAIT
+        - any:
+            - pattern: sleep($MS)
+              has:
+                kind: arguments
+                has: {kind: number}
+            - pattern: setTimeout($MS)
+              inside: {kind: await_expression}
+            - any:
+                - pattern: setTimeout($RESOLVE, $MS)
+                - pattern: globalThis.setTimeout($RESOLVE, $MS)
+                - pattern: window.setTimeout($RESOLVE, $MS)
+              inside:
+                stopBy: end
+                kind: new_expression
+                regex: '^new\s+Promise\('
+        - not: {regex: '\(\s*(?:\w+\s*,\s*)?0(?:\.0+)?\s*\)$'}
+  not:
+    all:
+      - regex: ',?\s*\d+\s*\)$'
+      - inside:
+          stopBy: end
+          any:
+            - kind: while_statement
+            - kind: do_statement
+            - kind: for_statement
+              regex: '\b(?:break|return)\b'
+when:
+  WAIT: uiTest
+---
+bad:
+  - source: |-
+      await page?.waitForTimeout(500)
+    path: tests/sample.js
+    lines: [1]
+  - source: |-
+      page.waitForTimeout(500);
+      await page.waitForTimeout(250)
+    path: tests/sample.js
+    lines: [1, 2]
+  - source: |-
+      import "react";
+      await sleep(10)
+    path: tests/sample.js
+    lines: [2]
+  - source: |-
+      import "react";
+      await setTimeout(20)
+    path: tests/sample.js
+    lines: [2]
+  - source: |-
+      import "react";
+      await new Promise(resolve => setTimeout(resolve, 100))
+    path: tests/sample.js
+    lines: [2]
+good:
+  - source: 'await page.waitForLoadState()'
+    path: tests/sample.js
+near:
+  - source: 'await sleep(10)'
+    path: tests/sample.js
+  - source: 'import "react"; await sleep(0)'
+    path: tests/sample.js
+  - source: 'import "react"; setTimeout(callback, 20)'
+    path: tests/sample.js
+  - source: 'import "react"; while (!ready()) { await sleep(10) }'
+    path: tests/sample.js

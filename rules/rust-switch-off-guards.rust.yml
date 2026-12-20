@@ -1,0 +1,112 @@
+id: rust-switch-off-guards
+language: rust
+scope: owned
+tokens: macroAttributes
+rule:
+  any:
+    - kind: token_tree
+      inside: {any: [{kind: macro_invocation}, {kind: macro_rule}]}
+    - any: [{kind: attribute_item}, {kind: inner_attribute_item}]
+      has:
+        kind: attribute
+        any:
+          - has: {kind: identifier, regex: '^cfg_attr$'}
+            all:
+              - has:
+                  stopBy: end
+                  kind: identifier
+                  any:
+                    - regex: '^ignore$'
+                    - regex: '^(allow|expect)$'
+                      precedes: {kind: token_tree, regex: '^\('}
+          - has: {kind: identifier, regex: '^cfg(?:_attr)?$'}
+            all:
+              - has:
+                  kind: identifier
+                  regex: '^not$'
+                  stopBy: end
+                  precedes: {kind: token_tree, regex: '^\(\s*clippy\s*\)$'}
+---
+bad:
+  - source: |-
+      macro_rules! tests { () => {
+        #[cfg_attr(flag = "a", ignore)] fn f() {}
+      } }
+    path: src/a.rs
+    lines: [2]
+  - source: |-
+      proptest! { #[cfg_attr(flag, ignore)] fn check() {} }
+    path: src/a.rs
+    lines: [1]
+  - source: |-
+      wrap! { #[cfg_attr(
+        all(a, b), allow(dead_code)
+      )] fn check() {} }
+    path: src/a.rs
+    lines: [1]
+  - source: |-
+      #[cfg_attr(test, allow(dead_code))]
+      fn f() {}
+      #[cfg_attr(feature = "a", ignore)]
+      fn g() {}
+    path: src/rust-switch-off-guards-bad-0.rs
+    lines: [1, 3]
+  - source: |-
+      #[cfg_attr(test, expect(unused))]
+      fn f() {}
+    path: src/rust-switch-off-guards-bad-1.rs
+    lines: [1]
+  - source: |-
+      #[cfg(not(clippy))]
+      fn f() {}
+    path: src/rust-switch-off-guards-bad-2.rs
+    lines: [1]
+  - source: |-
+      #![cfg_attr(test, allow(unused))]
+      fn f() {}
+    path: src/rust-switch-off-guards-bad-3.rs
+    lines: [1]
+  - source: |-
+      #[cfg_attr(
+          test,
+          allow(unused)
+      )]
+      fn f() {}
+    path: src/rust-switch-off-guards-bad-4.rs
+    lines: [1]
+good:
+  - source: |-
+      #[cfg(test)]
+      fn f() {}
+    path: src/rust-switch-off-guards-good-0.rs
+near:
+  - source: |-
+      wrap! { #![cfg_attr(flag = "a", doc = "example,ignore")] }
+    path: src/a.rs
+  - source: |-
+      wrap! { #[cfg_attr(flag, /* ignore */ derive(Clone))] }
+    path: src/a.rs
+  - source: |-
+      wrap! { /* #[cfg_attr(flag, ignore)] */ }
+    path: src/a.rs
+  - source: |-
+      wrap! { log("#[cfg_attr(flag, ignore)]"); }
+    path: src/a.rs
+  - source: |-
+      #[cfg_attr(test, derive(Clone))]
+      struct Item;
+    path: src/rust-switch-off-guards-near-0.rs
+  - source: |-
+      #[cfg(not(test))]
+      fn f() {}
+    path: src/rust-switch-off-guards-near-1.rs
+  - source: |-
+      fn check() {
+        let s = "#[cfg(not(clippy))]";
+      }
+    path: src/rust-switch-off-guards-near-2.rs
+  - source: |-
+      fn check() {
+        // #[cfg_attr(test, ignore)]
+      }
+    path: src/rust-switch-off-guards-near-3.rs

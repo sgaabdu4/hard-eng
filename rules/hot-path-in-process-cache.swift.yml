@@ -1,0 +1,31 @@
+id: hot-path-in-process-cache
+language: swift
+rule:
+  any: [{kind: call_expression}, {kind: constructor_expression}]
+  regex: '^NSCache(?:\s*<[^()]+>)?\s*\(\s*\)$'
+---
+bad:
+  - source: |-
+      func check() async throws {
+        let a = NSCache()
+        let b = NSCache<Key, Value>()
+      }
+    lines: [2, 3]
+good:
+  - |-
+    func check() async throws {
+      let cache = service.cache
+    }
+near:
+  - |-
+    func check() async throws {
+      let x = Cache()
+    }
+  - |-
+    func check() async throws {
+      let y = NSCache(name: "x")
+    }
+  - |-
+    func check() async throws {
+      let z = NSCacheFactory()
+    }

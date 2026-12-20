@@ -1,0 +1,71 @@
+id: hot-path-bool-array
+language: JavaScript
+syntax: values
+rule:
+  any:
+    - pattern: new Array($N).fill($VALUE)
+    - pattern: Array($N).fill($VALUE)
+    - pattern: (new Array($N)).fill($VALUE)
+    - pattern: (Array($N)).fill($VALUE)
+    - pattern: Array.from($OBJECT, () => { return $VALUE })
+    - pattern: Array.from($OBJECT, () => $VALUE)
+    - pattern: Array.from($OBJECT, function () { return $VALUE })
+    - pattern: Array.from($OBJECT, function $NAME() { return $VALUE })
+constraints:
+  OBJECT:
+    kind: object
+    has:
+      any:
+        - kind: shorthand_property_identifier
+          regex: '^length$'
+        - kind: pair
+          has:
+            field: key
+            regex: '^["'']?length["'']?$'
+  VALUE:
+    any:
+      - kind: "true"
+      - kind: "false"
+      - kind: parenthesized_expression
+        regex: '^\(\s*(true|false)\s*\)$'
+---
+bad:
+  - source: |
+      new Array(n).fill(false)
+      new Array(8).fill(true)
+      Array(5).fill(false)
+      Array(n + 1).fill(true)
+      Array.from({length: n}, () => true)
+      Array.from({length: 4}, () => false)
+      Array.from({size: 3, length: n}, () => true)
+    lines: [1, 2, 3, 4, 5, 6, 7]
+  - source: 'const length = 4; Array.from({ length }, () => false)'
+    lines: [1]
+  - source: 'Array.from({ length: 4 }, () => { return false })'
+    lines: [1]
+  - source: 'Array.from({length: n}, function () { return true })'
+    lines: [1]
+  - source: '(new Array(4)).fill(false)'
+    lines: [1]
+  - source: '(Array(n)).fill(true)'
+    lines: [1]
+  - source: 'Array.from({ "length": n }, () => true)'
+    lines: [1]
+  - source: 'new Array(n).fill((false))'
+    lines: [1]
+good:
+  - 'new Uint32Array(n)'
+  - 'Array.from(rows, row => row.active)'
+near:
+  - 'Array(n).fill(0)'
+  - 'new Array(n).fill(value)'
+  - 'Array(n).fill(false, 1)'
+  - 'Array.from({length: n}, () => enabled)'
+  - 'Array.from(values, () => true)'
+  - 'new Uint8Array(n).fill(false)'
+  - 'Array.from({length: 3}, x => false)'
+  - 'Array.from({length: 4}, (_, i) => false)'
+  - 'Array.from({length: 4}, () => { work(); return false })'
+  - 'Array.from({length: 4}, function (x) { return true })'
+  - 'Array.from({size: n}, () => true)'
+  - '(other(n)).fill(true)'

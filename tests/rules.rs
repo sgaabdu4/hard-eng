@@ -1,0 +1,413 @@
+use hard_eng::rules::Engine;
+
+#[test]
+fn documented_reads_preserve_the_only_write() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let mut failures = Vec::new();
+    let mut check = |path: &str, source: String, expected: &[u32]| -> Result<(), String> {
+        let rule = if path.ends_with(".py") || path.ends_with(".dart") {
+            "hot-path-regex-in-function"
+        } else {
+            "hot-path-next-frame"
+        };
+        let (hits, partial) = engine.scan([(path, source.as_str())])?.into_parts();
+        let lines = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some(rule))
+            .map(|h| h.line)
+            .collect::<Option<Vec<_>>>();
+        if lines.as_deref() != Some(expected) || !partial.is_empty() {
+            failures.push(format!(
+                "{path} expected {expected:?}, got {lines:?} {partial:?} {source:?}"
+            ));
+        }
+        Ok(())
+    };
+    for ext in ["js", "jsx", "ts", "tsx"] {
+        let mut web = |read: &str, expected: &[u32]| {
+            check(
+                &format!("src/a.{ext}"),
+                format!("let d = 0;\n{read}\nsetTimeout(run, d);"),
+                expected,
+            )
+        };
+        for read in [
+            "const v = d;",
+            "v = d;",
+            "d + 1;",
+            "if (d) {}",
+            "while (d) {}",
+            "d();",
+            "h(d);",
+            "d.toFixed();",
+            "a[d];",
+            "(d);",
+            "[d];",
+            "h({a: d});",
+            "d;",
+            "function g() { return d; }",
+            "h(`${d}`);",
+            "async function g() { await d; }",
+            "for (d; ; ) {}",
+            "for (; ; d) {}",
+            "for (let i = 0; i < d; i++) {}",
+            "for (const x of d) {}",
+            "new H(d);",
+            "new d();",
+            "const g = () => d;",
+            "h((x, d));",
+            "h(x ? d : 1);",
+            "h(...d);",
+            "h(a[d]);",
+            "h({d});",
+            "export { d };",
+            "export default d;",
+            "export { d as e };",
+            "export { d } from \"./x\";",
+            "export { e as d };",
+        ] {
+            web(read, &[3])?;
+        }
+        if matches!(ext, "jsx" | "tsx") {
+            web("h(<A v={d} />);", &[3])?;
+        }
+        if matches!(ext, "ts" | "tsx") {
+            for read in ["h(d as number);", "h(d satisfies number);", "h(d!);"] {
+                web(read, &[3])?;
+            }
+            web("export = d;", &[])?;
+        }
+        if ext == "ts" {
+            web("h(<number>d);", &[3])?;
+        }
+    }
+    for read in [
+        "v: str = p",
+        "v = p",
+        "p + q",
+        "if p: pass",
+        "while p: pass",
+        "p()",
+        "h(p)",
+        "p.upper()",
+        "a[p]",
+        "(p)",
+        "[p]",
+        "(p, 1)",
+        "p",
+        "def g(): return p",
+        "f'{p}'",
+        "async def g(): await p",
+        "for x in p: pass",
+        "[p for x in xs]",
+        "[x for x in xs if p]",
+        "[x for x in p]",
+        "{p for x in xs}",
+        "{x: p for x in xs}",
+        "(p for x in xs)",
+        "(x for x in xs if p)",
+        "xs[p:]",
+        "xs[:p]",
+        "def g(a=p): pass",
+        "h(k=p)",
+        "p if c else q",
+        "{p: 1}",
+        "{1: p}",
+        "f'{p}' 'x'",
+        "raise p",
+    ] {
+        check(
+            "src/a.py",
+            format!("import re\np = 'a'\n{read}\ndef f(): return re.compile(p)"),
+            &[4],
+        )?;
+    }
+    for read in [
+        "final x = p;",
+        "x = p;",
+        "p + q;",
+        "if (p) {}",
+        "p();",
+        "h(p);",
+        "p.length;",
+        "l[p];",
+        "final y = (p);",
+        "final l = [p];",
+        "p;",
+        "return p;",
+        "print('$p');",
+        "print('${p}');",
+        "await p;",
+        "for (final x in p) {}",
+        "final g = () => p;",
+        "h(k: p);",
+        "final c = b ? p : q;",
+        "final m = {1: p};",
+        "throw p;",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("var p = 'a';\ng() async {{ {read} }}\nf() => RegExp(p);"),
+            &[3],
+        )?;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for value in ["{p: 1}", "{h(p): 1}", "{p}", "{h(p)}"] {
+        let source = format!("var p = 'a'; void g() {{ final m = {value}; }} f() => RegExp(p);");
+        let (hits, partial) = engine.scan([("lib/a.dart", source.as_str())])?.into_parts();
+        assert!(partial.is_empty());
+        assert!(
+            !hits
+                .iter()
+                .any(|h| h.rule.as_deref() == Some("hot-path-regex-in-function")),
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn annotated_patterns_still_require_one_write() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (initial, branch, expected) in [
+        (" = 'ab'", "pass", true),
+        (" = 'ab'", "pattern = b'ab'", false),
+        (" = 'ab'", "pattern = get_pattern()", false),
+        ("", "pattern = b'ab'", false),
+    ] {
+        let source = format!(
+            "import re\ndef f(s):\n    pattern: str | bytes{initial}\n    if binary:\n        {branch}\n    return re.search(pattern,s)"
+        );
+        let (hits, partial) = engine
+            .scan([("src/view.py", source.as_str())])?
+            .into_parts();
+        assert!(partial.is_empty());
+        let actual = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some("hot-path-regex-in-function"))
+            .filter_map(|h| h.line)
+            .collect::<Vec<_>>();
+        assert_eq!(actual, if expected { vec![6] } else { vec![] }, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_second_write_in_a_handler_prevents_following_the_name() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let mut errors = Vec::new();
+    for (handler, expected) in [
+        ("pass", true),
+        ("head = b'other'", false),
+        ("head = other", false),
+        ("return", true),
+        ("raise", true),
+    ] {
+        let source = format!(
+            "import re\ndef f(s):\n    try:\n        head = b'abc'\n    except Exception:\n        {handler}\n    tail = b'def'\n    re.match(head + tail, s)\n    re.compile(head)"
+        );
+        let (hits, partial) = engine
+            .scan([("src/view.py", source.as_str())])?
+            .into_parts();
+        assert!(partial.is_empty());
+        let actual = hits
+            .iter()
+            .filter(|h| h.rule.as_deref() == Some("hot-path-regex-in-function"))
+            .filter_map(|h| h.line)
+            .collect::<Vec<_>>();
+        if actual != if expected { vec![8, 9] } else { vec![] } {
+            errors.push((handler, actual));
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+    Ok(())
+}
+
+#[test]
+fn promise_timer_alias_requires_a_literal_in_scope() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for path in ["src/testcase.js", "src/testcase.ts", "src/testcase.tsx"] {
+        for (text, count) in [
+            (
+                r#"const {setTimeout: sleep} = require("node:timers/promises"); sleep(0)"#,
+                1,
+            ),
+            (
+                "const {setTimeout: sleep} = require(`node:timers/promises`); sleep(0); sleep(0)",
+                1,
+            ),
+            (
+                "const {setTimeout: sleep} = require(`node:${path}`); sleep(0)",
+                0,
+            ),
+            (
+                "if (ready) {const {setTimeout: sleep} = require(`node:timers/promises`)} sleep(0)",
+                0,
+            ),
+        ] {
+            let (hits, partial) = engine.scan([(path, text)])?.into_parts();
+            assert!(partial.is_empty());
+            assert_eq!(
+                hits.iter()
+                    .filter(|h| h.rule.as_deref() == Some("hot-path-next-frame"))
+                    .count(),
+                count,
+                "{path} {text}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn long_loop_bodies_still_report_the_parse_line() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for n in [100, 101] {
+        let source = format!(
+            "for (const [x,y] of pairs) {{{}URL.parse(base); }}",
+            "\n".repeat(n)
+        );
+        for path in ["long.ts", "long.js"] {
+            let (hits, partial) = engine.scan([(path, source.as_str())])?.into_parts();
+            assert!(partial.is_empty());
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].rule.as_deref(), Some("hot-path-url-parse-in-loop"));
+            assert_eq!(
+                hits[0].line,
+                Some(u32::try_from(n + 1).map_err(|e| e.to_string())?)
+            );
+        }
+    }
+    Ok(())
+}
+
+fn annotated(id: &str) -> Option<&'static str> {
+    match id {
+        "regex-built-in-function-javascript" => Some("hot-path-regex-in-function"),
+        "bool-array-javascript" => Some("hot-path-bool-array"),
+        "in-process-cache-javascript" => Some("hot-path-in-process-cache"),
+        "whole-row-query-javascript" | "whole-row-sql" => Some("hot-path-whole-rows"),
+        "set-built-in-loop-javascript" => Some("hot-path-set-in-loop"),
+        "sequential-awaits-javascript" => Some("hot-path-sequential-awaits"),
+        "json-column-javascript" => Some("hot-path-json-column"),
+        "serial-bounded-helper-javascript" | "serial-bounded-helper-javascript-options" => {
+            Some("hot-path-serial-helper")
+        }
+        "next-frame-call-javascript" => Some("hot-path-next-frame"),
+        "url-parse-in-loop-javascript" | "url-parse-in-loop-javascript-destructuring" => {
+            Some("hot-path-url-parse-in-loop")
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn exact_annotated_lines_from_17f491410() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    for (file, fixture) in [
+        ("app.ts", include_str!("fixtures/rules/hot-path/app.ts.txt")),
+        (
+            "url_loops.ts",
+            include_str!("fixtures/rules/hot-path/url_loops.ts.txt"),
+        ),
+        (
+            "o1_loops.ts",
+            include_str!("fixtures/rules/hot-path/o1_loops.ts.txt"),
+        ),
+        (
+            "variant_javascript_ordered_nested_pairs.js",
+            include_str!("fixtures/rules/hot-path/variant_javascript_ordered_nested_pairs.js.txt"),
+        ),
+        (
+            "r10_c1_javascript.js",
+            include_str!("fixtures/rules/hot-path/r10_c1_javascript.js.txt"),
+        ),
+        (
+            "r10_c1_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r10_c1_typescript.ts.txt"),
+        ),
+        (
+            "r11_c1_javascript.js",
+            include_str!("fixtures/rules/hot-path/r11_c1_javascript.js.txt"),
+        ),
+        (
+            "r11_c1_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r11_c1_typescript.ts.txt"),
+        ),
+        (
+            "r12_generic_controls.ts",
+            include_str!("fixtures/rules/hot-path/r12_generic_controls.ts.txt"),
+        ),
+        (
+            "r13_visible_javascript.js",
+            include_str!("fixtures/rules/hot-path/r13_visible_javascript.js.txt"),
+        ),
+        (
+            "r13_visible_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r13_visible_typescript.ts.txt"),
+        ),
+        (
+            "r14_immutable_typescript.ts",
+            include_str!("fixtures/rules/hot-path/r14_immutable_typescript.ts.txt"),
+        ),
+        (
+            "timers.js",
+            include_str!("fixtures/rules/hot-path/timers.js.txt"),
+        ),
+        (
+            "timers.ts",
+            include_str!("fixtures/rules/hot-path/timers.ts.txt"),
+        ),
+        (
+            "timers_promises.js",
+            include_str!("fixtures/rules/hot-path/timers_promises.js.txt"),
+        ),
+        (
+            "timers_promises.ts",
+            include_str!("fixtures/rules/hot-path/timers_promises.ts.txt"),
+        ),
+        (
+            "timers_promises_alias.ts",
+            include_str!("fixtures/rules/hot-path/timers_promises_alias.ts.txt"),
+        ),
+    ] {
+        let mut expected = Vec::new();
+        let mut source = String::new();
+        for (index, line) in fixture.lines().enumerate() {
+            if let Some(id) = line
+                .split_once("ruleid: ")
+                .and_then(|(_, text)| text.split_whitespace().next())
+            {
+                if let Some(rule) = annotated(id) {
+                    expected.push((
+                        rule.to_owned(),
+                        u32::try_from(index + 2).map_err(|e| e.to_string())?,
+                    ));
+                }
+            } else {
+                source.push_str(line);
+            }
+            source.push('\n');
+        }
+        let mut actual = Vec::new();
+        let (hits, partial) = engine.scan([(file, source.as_str())])?.into_parts();
+        assert!(partial.is_empty(), "{partial:?}");
+        for hit in hits {
+            assert_eq!(hit.file, file);
+            actual.push((
+                hit.rule.ok_or("missing rule")?,
+                hit.line.ok_or("missing line")?,
+            ));
+        }
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected, "{file}");
+    }
+    Ok(())
+}

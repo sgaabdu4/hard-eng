@@ -1,0 +1,66 @@
+id: hot-path-sequential-awaits
+language: Python
+syntax: groups
+rule:
+  all:
+    - kind: expression_statement
+    - has: {kind: assignment, all: [{has: {field: left, pattern: $A}}, {has: {field: right, any: [{kind: await}, {any: [{kind: expression_list}, {kind: tuple}], has: {kind: await}}]}}]}
+    - precedes:
+        kind: expression_statement
+        has: {kind: assignment, all: [{has: {field: left, pattern: $B}}, {has: {field: right, any: [{kind: await}, {any: [{kind: expression_list}, {kind: tuple}], has: {kind: await}}]}}]}
+        not:
+          has:
+            kind: await
+            stopBy: end
+            has: {pattern: $A, stopBy: end, not: {inside: {kind: attribute, field: attribute}}}
+    - not:
+        all:
+          - has: {kind: assignment, has: {field: right, pattern: 'await $OWNER.$M($$$)'}}
+          - precedes:
+              has: {kind: assignment, has: {field: right, pattern: 'await $OWNER.$N($$$)'}}
+          - has:
+              kind: attribute
+              stopBy: end
+              has:
+                field: object
+                regex: '(?:[a-z](?:Session|Connection|Conn|Transaction|Cursor|Readline|Reader|Writer|Socket|Dialog|Lock|Mutex|Queue|Channel|Tx|Trx|Rl|Ws|Page)|(^|[._])(?i:session|connection|conn|transaction|cursor|readline|reader|writer|socket|dialog|lock|mutex|queue|channel|tx|trx|rl|ws|page))($|[^a-z])'
+---
+bad:
+  - source: |-
+      async def f():
+          x, y = await a(), 1
+          z = await b()
+    lines: [2]
+  - source: |-
+      async def f():
+          x = await a()
+          y = await b()
+          z = await c()
+    lines: [2, 3]
+  - source: |-
+      async def f():
+          x = await api.get(1)
+          y = await api.get(2)
+    lines: [2]
+good:
+  - |-
+    async def f():
+        return await gather(a(), b())
+near:
+  - |-
+    async def f():
+        x = await a()
+        y = await b(x.id)
+  - |-
+    async def f():
+        x = await a()
+        log(x)
+        y = await b()
+  - |-
+    async def f():
+        x = await session.get(1)
+        y = await session.get(2)
+  - |-
+    async def f():
+        x = await dbSession.get(1)
+        y = await dbSession.get(2)

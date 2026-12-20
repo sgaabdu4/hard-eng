@@ -1,0 +1,47 @@
+id: python-dead-code-ast
+language: Python
+scope: module
+rule:
+  all:
+    - kind: module
+    - not:
+        has:
+          not:
+            any:
+              - kind: comment
+              - kind: expression_statement
+                has:
+                  any:
+                    - &doc
+                      any: [{kind: string}, {kind: concatenated_string}]
+                      not: {regex: '(?i)^[bruf]*[bf]'}
+                    - kind: parenthesized_expression
+                      has: *doc
+                not:
+                  follows: {kind: expression_statement, stopBy: end}
+---
+bad:
+  - source: ''
+    lines: [1]
+  - source: |
+      # note
+    lines: [1]
+  - source: '"""A module."""'
+    lines: [1]
+  - source: "\n\n\"\"\"note\"\"\"\n"
+    lines: [1]
+  - source: "  \n\n"
+    lines: [1]
+  - source: ("only a docstring")
+    lines: [1]
+good:
+  - |-
+    """A module."""
+    value = 1
+near:
+  - pass
+  - b"bytes"
+  - f"{value}"
+  - |-
+    "a"
+    "b"

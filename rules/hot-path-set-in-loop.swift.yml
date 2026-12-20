@@ -1,0 +1,80 @@
+id: hot-path-set-in-loop
+language: swift
+rule:
+  kind: call_expression
+  regex: '^Set\s*\(\s*[^)\s]'
+  inside:
+    kind: statements
+    stopBy: {kind: for_statement}
+    inside: {kind: for_statement}
+  not:
+    has:
+      kind: simple_identifier
+      stopBy: end
+      any:
+        - pattern: $ITEM
+          inside: &loop
+            kind: for_statement
+            stopBy: {kind: for_statement}
+            has:
+              kind: pattern
+              has: {kind: simple_identifier, pattern: $ITEM, stopBy: end}
+        - pattern: $LOCAL
+          inside:
+            kind: statements
+            stopBy: {kind: for_statement}
+            has:
+              stopBy: {kind: for_statement}
+              any:
+                - kind: property_declaration
+                  has: {kind: pattern, has: {kind: simple_identifier, pattern: $LOCAL}}
+                - any: [{kind: if_statement}, {kind: guard_statement}]
+                  has: {kind: simple_identifier, pattern: $LOCAL, follows: {kind: value_binding_pattern}}
+              all:
+                - has:
+                    kind: simple_identifier
+                    stopBy: {kind: statements}
+                    any:
+                      - pattern: $ITEM
+                        inside: *loop
+                      - pattern: $BASE
+                        inside:
+                          kind: statements
+                          stopBy: {kind: for_statement}
+                          has:
+                            kind: property_declaration
+                            has: {kind: pattern, has: {kind: simple_identifier, pattern: $BASE}}
+                            all:
+                              - has:
+                                  kind: simple_identifier
+                                  pattern: $ITEM
+                                  stopBy: end
+                                  inside: *loop
+---
+bad:
+  - source: |-
+      func check() async throws {
+        for x in xs {
+          let a = Set(ids)
+          let b = Set(names)
+        }
+      }
+    lines: [3, 4]
+good:
+  - |-
+    func check() async throws {
+      let seen = Set(ids)
+    }
+near:
+  - |-
+    func check() async throws {
+      for x in xs { let a = Set(x) }
+    }
+  - |-
+    func check() async throws {
+      for x in xs { let y = x; let a = Set(y) }
+    }
+  - |-
+    func check() async throws {
+      for x in xs { let a = Set<String>() }
+    }

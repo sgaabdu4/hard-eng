@@ -1,0 +1,320 @@
+id: hot-path-url-parse-in-loop
+language: JavaScript
+syntax: values
+rule:
+  all:
+    - any:
+        - pattern: new URL($$$)
+        - pattern: URL.parse($$$)
+          not:
+            all:
+              - regex: '^URL\.parse\s*(?:<|\?)'
+              - inside: &destructured
+                  kind: for_in_statement
+                  stopBy: end
+                  has:
+                    field: left
+                    any: [{kind: object_pattern}, {kind: array_pattern}]
+        - pattern: $OWNER.URL.parse($$$)
+          inside: *destructured
+    - inside:
+        field: body
+        stopBy: end
+        any:
+          - kind: for_in_statement
+            regex: '^for\s*\(\s*(?:const|let|var)\s'
+            has:
+              field: body
+              kind: statement_block
+          - pattern: for (let $IDX = $START; $TEST; $NEXT) { $$$ }
+          - all:
+              - any:
+                  - kind: arrow_function
+                  - kind: function_expression
+              - any:
+                  - has:
+                      field: parameter
+                      kind: identifier
+                  - has:
+                      field: parameters
+                      has:
+                        regex: '\S'
+                        not:
+                          regex: '^[(),]$'
+              - inside:
+                  kind: arguments
+                  inside:
+                    kind: call_expression
+                    has:
+                      field: function
+                      kind: member_expression
+                      has:
+                        field: property
+                        regex: '^(map|flatMap|forEach|filter|some|every|find|findIndex|findLast|findLastIndex|reduce|reduceRight)$'
+    - pattern: $CALL
+constants:
+  CALL: loopIndependent
+---
+bad:
+  - source: |-
+      function outer(){function inner(){let r=window;for(let n of items){new URL(r.location.href)}} const r=e=>JSON.stringify(e)}
+    lines: [1]
+  - source: 'for (const x of xs) { new URL(base); URL.parse(base); }'
+    lines: [1, 1]
+  - source: 'for (const x of xs) { new URL(base) }'
+    lines: [1]
+  - source: 'for (let x of xs) { new URL(base) }'
+    lines: [1]
+  - source: 'for (const x in xs) { new URL(base) }'
+    lines: [1]
+  - source: 'for (let x in xs) { new URL(base) }'
+    lines: [1]
+  - source: 'for (let x=0; x<xs.length; x++) { new URL(base) }'
+    lines: [1]
+  - source: 'for (const [x,y] of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const [x,y,z] of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const {x} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const {x,y} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const {url:x} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const {x,url:y} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const {url:x,y} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (const {x,y,z} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let [x,y] of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let [x,y,z] of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let {x} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let {x,y} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let {url:x} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let {x,url:y} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let {url:x,y} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'for (let {x,y,z} of xs) { URL.parse(base) }'
+    lines: [1]
+  - source: 'xs.map((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.flatMap((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.forEach((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.filter((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.some((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.every((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.find((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.findIndex((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.findLast((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.findLastIndex((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.reduce((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.reduceRight((x, y) => URL.parse(base))'
+    lines: [1]
+  - source: 'xs.map((x,y) => { return new URL(base) })'
+    lines: [1]
+  - source: 'xs.map(function (x,y) { return new URL(base) })'
+    lines: [1]
+good:
+  - 'const parsed = new URL(base); for (const x of xs) { use(parsed, x) }'
+  - 'URL.parse(base)'
+near:
+  - 'for (const x of xs) { y = x.url; new URL(y) }'
+  - 'for (const x of xs) { const z = xs[x]; let y = z.url; new URL(y) }'
+  - 'for (const x of xs) { y = x.url; URL.parse(y) }'
+  - 'for (const x of xs) { const z = xs[x]; let y = z.url; URL.parse(y) }'
+  - 'for (let x of xs) { y = x.url; new URL(y) }'
+  - 'for (let x of xs) { const z = xs[x]; let y = z.url; new URL(y) }'
+  - 'for (let x of xs) { y = x.url; URL.parse(y) }'
+  - 'for (let x of xs) { const z = xs[x]; let y = z.url; URL.parse(y) }'
+  - 'for (const x in xs) { y = x.url; new URL(y) }'
+  - 'for (const x in xs) { const z = xs[x]; let y = z.url; new URL(y) }'
+  - 'for (const x in xs) { y = x.url; URL.parse(y) }'
+  - 'for (const x in xs) { const z = xs[x]; let y = z.url; URL.parse(y) }'
+  - 'for (let x in xs) { y = x.url; new URL(y) }'
+  - 'for (let x in xs) { const z = xs[x]; let y = z.url; new URL(y) }'
+  - 'for (let x in xs) { y = x.url; URL.parse(y) }'
+  - 'for (let x in xs) { const z = xs[x]; let y = z.url; URL.parse(y) }'
+  - 'xs.map((a,{x}) => new URL(x))'
+  - 'xs.map((a,[x,y]) => new URL(x))'
+  - 'xs.map((a,{p:x}) => new URL(x))'
+  - 'xs.map((x,y) => { let u=y.url; return new URL(u) })'
+  - 'xs.map(function (x,y) { let u=y.url; return new URL(u) })'
+  - |-
+    for(const {x} of xs){let page; if (ready) { page=x; } URL.parse(page.x.url)}
+  - |-
+    for(const {x} of xs){let page; page=x; URL.parse(page.x.url)}
+  - 'for (const {url:x} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const u=page[x].url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const u=this[x].url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const u=globalThis[x].url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const u=window[x].url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const page=x; const u=page.x.url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { let page; page=x; const u=page.x.url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { let a=x; const u=a.url; URL.parse(u); }'
+  - |-
+    for (const x in xs) { const before=0, z = xs[x]; const y = z.url; URL.parse(y) }
+  - |-
+    for (const x in xs) { const z = xs[x], y = z.url; URL.parse(y) }
+  - 'while (ready) { new URL(base) }'
+  - 'for (const x of xs) { new URLPattern(base) }'
+  - 'for (const x of xs) { parse(base) }'
+  - 'for (const x of xs) { URL.canParse(base) }'
+  - 'xs.then(x => URL.parse(base))'
+  - 'xs.map(() => URL.parse(base))'
+  - 'for (const x of xs) { new URL(x.url) }'
+  - 'for (const x of xs) { new URL(base,x) }'
+  - 'for (const x of xs) { const y = xs[x]; new URL(y) }'
+  - 'for (const x of xs) { let y = x.url; new URL(y) }'
+  - 'for (const x of xs) { const z = xs[x]; const y = z.url; new URL(y) }'
+  - 'for (const x of xs) { URL.parse(x.url) }'
+  - 'for (const x of xs) { URL.parse(base,x) }'
+  - 'for (const x of xs) { const y = xs[x]; URL.parse(y) }'
+  - 'for (const x of xs) { let y = x.url; URL.parse(y) }'
+  - 'for (const x of xs) { const z = xs[x]; const y = z.url; URL.parse(y) }'
+  - 'for (let x of xs) { new URL(x.url) }'
+  - 'for (let x of xs) { new URL(base,x) }'
+  - 'for (let x of xs) { const y = xs[x]; new URL(y) }'
+  - 'for (let x of xs) { let y = x.url; new URL(y) }'
+  - 'for (let x of xs) { const z = xs[x]; const y = z.url; new URL(y) }'
+  - 'for (let x of xs) { URL.parse(x.url) }'
+  - 'for (let x of xs) { URL.parse(base,x) }'
+  - 'for (let x of xs) { const y = xs[x]; URL.parse(y) }'
+  - 'for (let x of xs) { let y = x.url; URL.parse(y) }'
+  - 'for (let x of xs) { const z = xs[x]; const y = z.url; URL.parse(y) }'
+  - 'for (const x in xs) { new URL(x.url) }'
+  - 'for (const x in xs) { new URL(base,x) }'
+  - 'for (const x in xs) { const y = xs[x]; new URL(y) }'
+  - 'for (const x in xs) { let y = x.url; new URL(y) }'
+  - 'for (const x in xs) { const z = xs[x]; const y = z.url; new URL(y) }'
+  - 'for (const x in xs) { URL.parse(x.url) }'
+  - 'for (const x in xs) { URL.parse(base,x) }'
+  - 'for (const x in xs) { const y = xs[x]; URL.parse(y) }'
+  - 'for (const x in xs) { let y = x.url; URL.parse(y) }'
+  - 'for (const x in xs) { const z = xs[x]; const y = z.url; URL.parse(y) }'
+  - 'for (let x in xs) { new URL(x.url) }'
+  - 'for (let x in xs) { new URL(base,x) }'
+  - 'for (let x in xs) { const y = xs[x]; new URL(y) }'
+  - 'for (let x in xs) { let y = x.url; new URL(y) }'
+  - 'for (let x in xs) { const z = xs[x]; const y = z.url; new URL(y) }'
+  - 'for (let x in xs) { URL.parse(x.url) }'
+  - 'for (let x in xs) { URL.parse(base,x) }'
+  - 'for (let x in xs) { const y = xs[x]; URL.parse(y) }'
+  - 'for (let x in xs) { let y = x.url; URL.parse(y) }'
+  - 'for (let x in xs) { const z = xs[x]; const y = z.url; URL.parse(y) }'
+  - 'for (let x=0; x<xs.length; x++) { new URL(x.url) }'
+  - 'for (let x=0; x<xs.length; x++) { new URL(base,x) }'
+  - 'for (let x=0; x<xs.length; x++) { const y = xs[x]; new URL(y) }'
+  - 'for (let x=0; x<xs.length; x++) { let y = x.url; new URL(y) }'
+  - 'for (let x=0; x<xs.length; x++) { y = x.url; new URL(y) }'
+  - 'for (let x=0; x<xs.length; x++) { const z = xs[x]; const y = z.url; new URL(y) }'
+  - 'for (let x=0; x<xs.length; x++) { const z = xs[x]; let y = z.url; new URL(y) }'
+  - 'for (let x=0; x<xs.length; x++) { URL.parse(x.url) }'
+  - 'for (let x=0; x<xs.length; x++) { URL.parse(base,x) }'
+  - 'for (let x=0; x<xs.length; x++) { const y = xs[x]; URL.parse(y) }'
+  - 'for (let x=0; x<xs.length; x++) { let y = x.url; URL.parse(y) }'
+  - 'for (let x=0; x<xs.length; x++) { y = x.url; URL.parse(y) }'
+  - 'for (let x=0; x<xs.length; x++) { const z = xs[x]; const y = z.url; URL.parse(y) }'
+  - 'for (let x=0; x<xs.length; x++) { const z = xs[x]; let y = z.url; URL.parse(y) }'
+  - 'for (const x of new URL(base).links) { use(x) }'
+  - 'for (const [x,y] of new URL(base).links) { use(x,y) }'
+  - 'for (const x of URL.parse(base).links) { use(x) }'
+  - 'for (const [x,y] of URL.parse(base).links) { use(x,y) }'
+  - 'for (const [x,y] of xs) { new URL(x) }'
+  - 'for (const [x,y] of xs) { new URL(y) }'
+  - 'for (const [x,y,z] of xs) { new URL(x) }'
+  - 'for (const [x,y,z] of xs) { new URL(y) }'
+  - 'for (const [x,y,z] of xs) { new URL(z) }'
+  - 'for (const {x} of xs) { new URL(x) }'
+  - 'for (const {x,y} of xs) { new URL(x) }'
+  - 'for (const {x,y} of xs) { new URL(y) }'
+  - 'for (const {url:x} of xs) { new URL(x) }'
+  - 'for (const {x,url:y} of xs) { new URL(x) }'
+  - 'for (const {x,url:y} of xs) { new URL(y) }'
+  - 'for (const {url:x,y} of xs) { new URL(x) }'
+  - 'for (const {url:x,y} of xs) { new URL(y) }'
+  - 'for (const {x,y,z} of xs) { new URL(x) }'
+  - 'for (const {x,y,z} of xs) { new URL(y) }'
+  - 'for (const {x,y,z} of xs) { new URL(z) }'
+  - 'for (const {x} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (const {x} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (const {x,y} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (const {x,y} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (const {url:x} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (const [x,y] of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (const [x,y] of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (let x of new URL(base).links) { use(x) }'
+  - 'for (let [x,y] of new URL(base).links) { use(x,y) }'
+  - 'for (let x of URL.parse(base).links) { use(x) }'
+  - 'for (let [x,y] of URL.parse(base).links) { use(x,y) }'
+  - 'for (let [x,y] of xs) { new URL(x) }'
+  - 'for (let [x,y] of xs) { new URL(y) }'
+  - 'for (let [x,y,z] of xs) { new URL(x) }'
+  - 'for (let [x,y,z] of xs) { new URL(y) }'
+  - 'for (let [x,y,z] of xs) { new URL(z) }'
+  - 'for (let {x} of xs) { new URL(x) }'
+  - 'for (let {x,y} of xs) { new URL(x) }'
+  - 'for (let {x,y} of xs) { new URL(y) }'
+  - 'for (let {url:x} of xs) { new URL(x) }'
+  - 'for (let {x,url:y} of xs) { new URL(x) }'
+  - 'for (let {x,url:y} of xs) { new URL(y) }'
+  - 'for (let {url:x,y} of xs) { new URL(x) }'
+  - 'for (let {url:x,y} of xs) { new URL(y) }'
+  - 'for (let {x,y,z} of xs) { new URL(x) }'
+  - 'for (let {x,y,z} of xs) { new URL(y) }'
+  - 'for (let {x,y,z} of xs) { new URL(z) }'
+  - 'for (let {x} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (let {x} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (let {x,y} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (let {x,y} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (let {url:x} of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (let {url:x} of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'for (let [x,y] of xs) { const u=x.url; URL.parse(u); }'
+  - 'for (let [x,y] of xs) { const a=x; const u=a.url; URL.parse(u); }'
+  - 'xs.map((x, y) => URL.parse(y))'
+  - 'xs.flatMap((x, y) => URL.parse(y))'
+  - 'xs.forEach((x, y) => URL.parse(y))'
+  - 'xs.filter((x, y) => URL.parse(y))'
+  - 'xs.some((x, y) => URL.parse(y))'
+  - 'xs.every((x, y) => URL.parse(y))'
+  - 'xs.find((x, y) => URL.parse(y))'
+  - 'xs.findIndex((x, y) => URL.parse(y))'
+  - 'xs.findLast((x, y) => URL.parse(y))'
+  - 'xs.findLastIndex((x, y) => URL.parse(y))'
+  - 'xs.reduce((x, y) => URL.parse(y))'
+  - 'xs.reduceRight((x, y) => URL.parse(y))'
+  - 'xs.map(({p:x}) => new URL(x))'
+  - 'xs.map(([x,y]) => new URL(x))'
+  - 'xs.map(({x}) => new URL(x))'
+  - 'xs.map((x) => new URL(x))'
+  - 'xs.map((a,x) => new URL(x))'
+  - 'xs.map((x,y) => { let u=x.url; return new URL(u) })'
+  - 'xs.map((x,y) => { const u=x.url; return new URL(u) })'
+  - 'xs.map((x,y) => { const u=y.url; return new URL(u) })'
+  - 'xs.map(function (x,y) { let u=x.url; return new URL(u) })'
+  - 'xs.map(function (x,y) { const u=x.url; return new URL(u) })'
+  - 'xs.map(function (x,y) { const u=y.url; return new URL(u) })'
+  - 'for (const x of xs) { const {url} = x; URL.parse(url) }'
+  - 'for (const x of xs) { const {href:url} = x; URL.parse(url) }'
+  - 'for (const x of xs) { const [,url] = x; URL.parse(url) }'
+  - 'for (const [x,y] of xs) { "new URL(base)" }'
+  - 'for (const [x,y] of xs) { /* new URL(base) */ }'
+  - 'for (const [x,y] of xs) { /new URL(base)/ }'

@@ -1,0 +1,159 @@
+id: ai-sdk-retries
+language: Python
+scope: owned-source
+syntax: groups
+requiresImport: '^(?:from|import)\s+(?:@{ai_retries.PY_CLIENT_MODULES})\b'
+imports:
+  CTOR: [openai.OpenAI, openai.AsyncOpenAI, openai.AzureOpenAI, openai.AsyncAzureOpenAI,
+         anthropic.Anthropic, anthropic.AsyncAnthropic, anthropic.AnthropicBedrock, anthropic.AnthropicVertex]
+rule:
+  all:
+    - kind: call
+    - inside:
+        kind: assignment
+        field: right
+        has: {field: left, kind: identifier, pattern: $CLIENT}
+    - has: {field: function, pattern: $CTOR}
+    - not:
+        has:
+          field: arguments
+          has:
+            any:
+              - kind: dictionary_splat
+              - kind: keyword_argument
+                regex: '^max_retries\s*='
+                not: {regex: '=\s*[1-9][0-9]*$'}
+    - inside:
+        kind: module
+        stopBy: end
+        any:
+          - all:
+              - has:
+                  any: [{kind: import_statement}, {kind: import_from_statement}]
+                  regex: '^(from|import)\s+(@{ai_retries.PY_RETRY_MODULES})\b'
+                  stopBy: end
+              - has:
+                  stopBy: end
+                  any:
+                    - kind: decorated_definition
+                      all:
+                        - has: {kind: decorator, regex: '^@(tenacity\.|backoff\.)?(retry|on_exception|on_predicate)\b'}
+                        - has: &use
+                            kind: identifier
+                            pattern: $CLIENT
+                            not: {inside: {kind: attribute, field: attribute}}
+                            stopBy: end
+                    - kind: for_statement
+                      all:
+                        - has: {field: right, regex: '^(tenacity\.)?(Async)?Retrying\('}
+                        - has: *use
+          - has:
+              stopBy: end
+              any:
+                - kind: while_statement
+                - kind: for_statement
+                  has: {field: right, regex: '^range\('}
+              has:
+                kind: try_statement
+                stopBy: end
+                all:
+                  - has:
+                      field: body
+                      all:
+                        - has: *use
+                        - has: {any: [{kind: return_statement}, {kind: break_statement}], stopBy: end}
+                  - has:
+                      kind: except_clause
+                      not:
+                        has:
+                          kind: block
+                          has:
+                            kind: raise_statement
+                            not: {precedes: {regex: '.'}}
+---
+bad:
+  - source: |-
+      from openai import OpenAI
+      from tenacity import retry
+      client = OpenAI()
+      @retry()
+      def read(): return client.run()
+    lines: [3]
+  - source: |-
+      import anthropic
+      client = anthropic.Anthropic()
+      for i in range(3):
+          try:
+              client.run()
+              break
+          except Error:
+              continue
+    lines: [2]
+  - source: |-
+      from openai import OpenAI
+      from tenacity import retry
+      client = OpenAI()
+      @retry()
+      def read(): return client.run()
+      second = OpenAI()
+      @retry()
+      def write(): return second.run()
+    lines: [3, 6]
+  - source: |-
+      from openai import OpenAI as Client
+      from tenacity import retry
+      client = Client()
+      @retry
+      def f(): return client.run()
+    lines: [3]
+good:
+  - |-
+    from openai import OpenAI
+    from tenacity import retry
+    client = OpenAI(max_retries=0)
+    @retry()
+    def read(): return client.run()
+near:
+  - |-
+    from openai import OpenAI as Alias
+    from tenacity import retry
+    Alias = Other
+    client = Alias()
+    @retry
+    def f(): return client.run()
+  - |-
+    from openai import OpenAI
+    from tenacity import retry
+    client = OpenAI()
+    @retry()
+    def read(): return other.run()
+  - |-
+    import anthropic
+    client = anthropic.Anthropic()
+    for i in range(3):
+        try:
+            client.run()
+            break
+        except Error:
+            raise
+  - |-
+    import anthropic
+    client = anthropic.Anthropic()
+    for i in items:
+        try:
+            client.run()
+            break
+        except Error:
+            continue
+  - |-
+    from openai import OpenAI
+    from tenacity import retry
+    client = OpenAI()
+    @trace()
+    def read(): return client.run()
+  - |-
+    import openai
+    from tenacity import retry
+    client = OpenAI()
+    @retry
+    def f(): return client.run()

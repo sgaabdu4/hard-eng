@@ -1,0 +1,41 @@
+id: hot-path-serial-helper
+language: Python
+syntax: groups
+imports:
+  FUNCTION: ['*.map_with_concurrency']
+rule:
+  all:
+    - kind: call
+    - has: {field: function, pattern: $FUNCTION}
+    - any:
+        - has:
+            field: arguments
+            has:
+              kind: keyword_argument
+              has: &bound {field: name, regex: '^(width|limit|concurrency|maxConcurrency|max_concurrency)$'}
+              all: [{has: {field: value, kind: integer, regex: '^1$'}}]
+        - all:
+            - any: [{pattern: "$F($ITEMS, 1)"}, {pattern: "$F($ITEMS, 1, $$$)"}]
+            - not:
+                has:
+                  field: arguments
+                  has: {kind: keyword_argument, has: *bound}
+---
+bad:
+  - source: |-
+      from h import map_with_concurrency as mwc
+      def f():
+          return mwc(xs, 1)
+    lines: [3]
+  - source: |-
+      map_with_concurrency(xs, 1, f)
+      pool.map_with_concurrency(xs, f, width=1)
+    lines: [1, 2]
+  - source: map_with_concurrency(xs, f, max_concurrency=1)
+    lines: [1]
+good:
+  - map_with_concurrency(xs, 2, f)
+near:
+  - map_with_concurrency(xs, 1, f, limit=3)
+  - map_with_concurrency(xs, f, retries=1)
+  - other(xs, width=1)
