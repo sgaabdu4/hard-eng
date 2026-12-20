@@ -243,3 +243,44 @@ def test_a_bunx_tests_gate_stops_when_the_store_has_no_bunx(
     with pytest.raises(ValueError) as stop:
         run_gate_command("tests", ["bunx", "x"], tmp_path, 30, None, sys.stderr)
     assert f"the pinned Bun {BUN}" in str(stop.value)
+
+
+def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import bun_reach
+    import process_group
+    import ship_actions
+    import shipping
+    from gate_schedule import CI_LEAVES
+    from reports import quick_groups
+
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+
+    def policy(root: Path, required: bool = False) -> object:
+        del root, required
+        return object()
+
+    def leaves(root: Path, chosen: object) -> bool:
+        del root, chosen
+        return True
+
+    monkeypatch.setattr(shipping, "load_policy", policy)
+    monkeypatch.setattr(ship_actions, "base_leaves_checks_to_ci", leaves)
+    gate = {"name": "tests", "role": "tests", "command": ["bun", "test"]}
+    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
+
+    def asked(words: list[str]) -> list[str]:
+        quick, full = "--quick" in words, "--full" in words
+        owned = process_group.leaves_full_check_to_ci(tmp_path, quick, full, None)
+        chosen = quick_groups(tmp_path, [group], quick, ci_owned=owned)
+        return bun_reach.bun_tests_batch(chosen)
+
+    step = bun_reach.MISSING_PIN.split("`")[1].split()
+    try:
+        assert step[:3] == ["python3", ".hooks/hard-eng.py", "check"]
+        assert asked(step[2:]) == [f"bun@{BUN}"]
+        assert asked(["check"]) == []
+    finally:
+        CI_LEAVES.clear()
