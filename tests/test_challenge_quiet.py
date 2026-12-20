@@ -219,22 +219,43 @@ def stream_failure(reviewer: str, error: str) -> str:
     return "\n".join(json.dumps(row) for row in rows)
 
 
+def failing_look_reviewer(tmp_path: Path, reviewer: str, error: str) -> None:
+    warning = CLAUDE_WARNING if reviewer == "claude" else CODEX_WARNING
+    fake_cli(tmp_path / "bin", reviewer, stream_failure(reviewer, error), 1, warning)
+
+
 @pytest.mark.parametrize("kind", FAILURES)
 @pytest.mark.parametrize("reviewer", ["claude", "codex"])
 def test_a_failed_look_reviewer_names_the_error_of_its_stream_and_is_delayed(
-    branch: Path, tmp_path: Path, kind: str, reviewer: str
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    reviewer: str,
 ) -> None:
     error = FAILURES[kind]
-    warning = CLAUDE_WARNING if reviewer == "claude" else CODEX_WARNING
-    fake_cli(tmp_path / "bin", reviewer, stream_failure(reviewer, error), 1, warning)
-    folder = tmp_path / "work"
-    folder.mkdir()
-    result, problem, failed = look_reviewer.run_reviewer(
+    failing_look_reviewer(tmp_path, reviewer, error)
+    folder = only_installed(tmp_path, monkeypatch, reviewer)
+    ran = look_reviewer.run_first_reviewer(
         reviewer, folder, "Look at the pictures.", branch
     )
-    assert (result, failed) == (None, True)
-    assert problem == f"not done: {reviewer} exited 1: {error}"
-    challenge.note_reviewer_failure(
-        challenge.common_dir(branch), branch, reviewer, problem
-    )
+    assert ran == (reviewer, True, None, f"not done: {reviewer} exited 1: {error}", [])
     assert delay_kind(branch, reviewer) == kind
+
+
+def test_each_failed_look_reviewer_attempt_is_delayed_the_last_one_too(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_look_reviewer(tmp_path, "codex", FAILURES["auth"])
+    failing_look_reviewer(tmp_path, "claude", FAILURES["quota"])
+    folder = only_installed(tmp_path, monkeypatch, "codex", "claude")
+    ran = look_reviewer.run_first_reviewer(
+        "claude", folder, "Look at the pictures.", branch
+    )
+    earlier = f"not done: codex exited 1: {FAILURES['auth']}"
+    last = f"not done: claude exited 1: {FAILURES['quota']}"
+    assert ran == ("claude", True, None, last, [earlier])
+    assert (delay_kind(branch, "codex"), delay_kind(branch, "claude")) == (
+        "auth",
+        "quota",
+    )
