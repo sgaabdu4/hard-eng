@@ -1,10 +1,12 @@
-"""Faults of the measure that real pages hit: low contrast, text in a filled box and a pale tonal button."""
+"""Faults of the measure that real pages hit: low contrast, text in a filled box, a pale tonal button and control text under a bottom bar that a scroll clears."""
 
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from measure_pages import found, measure_page_text
 from ui_capture import WIDTHS, capture
+from view_pages import bar_page
 
 BUTTON = "min-height:44px;min-width:44px;font-size:16px;border:0"
 OVERLAY = "<div style='position:absolute;inset:0;pointer-events:none'></div>"
@@ -306,3 +308,23 @@ def test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_no
     assert count_at_each_width(tmp_path, site, browser, body, "competing-buttons") == [
         count
     ] * len(WIDTHS)
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        "<a href=/x>Filters</a>",
+        "<div role=tab tabindex=0>Filters</div>",
+        "<button><span>Filters</span></button>",
+    ],
+    ids=["link", "tab", "nested-button-label"],
+)
+def test_scrolling_can_clear_control_text_under_a_bottom_bar(
+    tmp_path: Path, site: str, browser: ModuleType, control: str
+) -> None:
+    counts = []
+    for height in (2000, 900):
+        page = bar_page(856, height=height).replace("<p>Recent activity</p>", control)
+        record = measure_page_text(tmp_path, site, browser, page, name=f"h{height}")
+        counts.append(len(found(record, "covered-text")))
+    assert counts == [0, 1]
