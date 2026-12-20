@@ -1,0 +1,34 @@
+id: hot-path-json-column
+language: Python
+rule:
+  any:
+    - pattern: JSONField($$$)
+    - pattern: $MODEL.JSONField($$$)
+    - pattern: sqlalchemy.JSON
+    - pattern: sqlalchemy.dialects.postgresql.JSONB
+    - kind: string
+      regex: '(?i)\bjsonb\b|->>|#>>'
+      inside:
+        any: [{kind: call}, {kind: assignment}, {kind: return_statement}]
+        stopBy: end
+constraints:
+  MODEL: {not: {regex: '^(serializers|forms|rest_framework\.serializers|django\.forms)$'}}
+---
+bad:
+  - source: |-
+      field = models.JSONField()
+      q = "select data->>key from t"
+    lines: [1, 2]
+  - source: |-
+      import sqlalchemy
+      col = sqlalchemy.JSON
+    lines: [2]
+good:
+  - field = models.TextField()
+near:
+  - field = serializers.JSONField()
+  - field = django.forms.JSONField()
+  - q = "select data from t"
+  - |-
+    def f():
+        """jsonb field"""

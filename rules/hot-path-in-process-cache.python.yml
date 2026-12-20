@@ -1,0 +1,82 @@
+id: hot-path-in-process-cache
+language: Python
+rule:
+  any:
+    - kind: import_statement
+      has: {field: name, regex: '^cachetools(\s+as\s+\w+)?$'}
+    - kind: import_from_statement
+      has: {field: module_name, regex: '^cachetools$'}
+    - all:
+        - pattern: $MODULE.$NAME
+        - has: {field: attribute, regex: &cache '^(cache|lru_cache|cached_property)$'}
+        - any:
+            - has: {field: object, regex: '^functools$'}
+            - inside:
+                kind: module
+                stopBy: end
+                has:
+                  kind: import_statement
+                  has:
+                    kind: aliased_import
+                    regex: '^functools\s+as\s+'
+                    has: {field: alias, pattern: $MODULE}
+    - all:
+        - kind: identifier
+        - pattern: $LOCAL
+        - any:
+            - inside: {kind: decorator}
+            - inside: {kind: call, field: function, inside: {kind: decorator}}
+            - regex: *cache
+              inside: {kind: call, field: function}
+        - inside:
+            kind: module
+            stopBy: end
+            has:
+              kind: import_from_statement
+              regex: '^from\s+functools\s+import'
+              has:
+                field: name
+                any:
+                  - pattern: $LOCAL
+                    regex: *cache
+                  - kind: aliased_import
+                    all:
+                      - has: {field: name, regex: *cache}
+                      - has: {field: alias, pattern: $LOCAL}
+---
+bad:
+  - source: |-
+      import cachetools
+      import functools
+      @functools.cache
+      def f(): pass
+    lines: [1, 3]
+  - source: |-
+      from functools import lru_cache
+      @lru_cache(maxsize=2)
+      def f(): pass
+    lines: [2]
+  - source: from cachetools import LRUCache
+    lines: [1]
+  - source: |-
+      from functools import lru_cache as memo
+      @memo(maxsize=2)
+      def f(): pass
+    lines: [2]
+  - source: |-
+      import functools as ft
+      @ft.cache
+      def f(): pass
+    lines: [2]
+good:
+  - from functools import partial
+near:
+  - from functools import lru_cache
+  - |-
+    @cache
+    def f(): pass
+  - other.cache()
+  - |-
+    from functools import partial as memo
+    @memo
+    def f(): pass
