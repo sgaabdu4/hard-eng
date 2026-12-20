@@ -699,3 +699,5 @@
 ["hot-path-next-frame","javascript","src/u20_decl_called_in_arrow.js","syntax","review local case u20 scheduling","function f(xs) {\n  let u = \"\";\n  for (const x of xs) {\n    function setU() { u = x.url; }\n    queueMicrotask(() => setU());\n    new URL(u);\n  }\n}\n",[5]]
 ["hot-path-regex-in-function","dart","lib/a.dart","syntax","review flow case hidden by local function","const p = 'a';\nvoid g() { void p() {} RegExp(p); }\nvoid f() { RegExp(p); }",[3]]
 ["hot-path-regex-in-function","dart","lib/a.dart","syntax","review flow case hidden by method","const p = 'a';\nclass C { void p() {} void f() { RegExp(p); } }\nvoid f() { RegExp(p); }",[3]]
+["hot-path-next-frame","typescript","src/a.ts","syntax","review flow case export as namespace d;","let d = 0;\nexport as namespace d;\nsetTimeout(run, d);",[3]]
+["hot-path-next-frame","typescript","src/a.tsx","syntax","review flow case export as namespace d;","let d = 0;\nexport as namespace d;\nsetTimeout(run, d);",[3]]
