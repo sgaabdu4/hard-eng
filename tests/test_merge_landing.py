@@ -249,3 +249,25 @@ def test_github_waits_out_a_rate_limit_and_a_new_run_proves_a_landed_merge(
             f"PASS ship merge: {_PR_URL} at {fixture.head}" in capsys.readouterr().out
         )
     assert waits == [15.0]
+
+
+def test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A host app can remove the task worktree soon after the merge, so a passed merge stage says where later steps run; the ready stage and a failed merge say nothing of it."""
+
+    def fail(_state: dict[str, str]) -> None:
+        raise ShippingError("glab query failed: 405 Method Not Allowed")
+
+    notice = "run later steps from the main checkout"
+    repo, url, _state, _calls = gitlab_merge_world(tmp_path, monkeypatch, fail)
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
+    assert ship_actions.run(repo, None, url, "ready", None, None) == 0
+    with pytest.raises(ShippingError, match="405 Method Not Allowed"):
+        ship_actions.run(repo, None, url, "merge", None, "rebase")
+    assert notice not in capsys.readouterr().out.lower()
+    (tmp_path / "landed").mkdir()
+    repo, url, _state, _calls = gitlab_merge_world(tmp_path / "landed", monkeypatch)
+    assert ship_actions.run(repo, None, url, "ready", None, None) == 0
+    assert ship_actions.run(repo, None, url, "merge", None, "rebase") == 0
+    assert capsys.readouterr().out.lower().count(notice) == 1
