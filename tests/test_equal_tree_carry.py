@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import challenge
+import challenge_carry
 import challenge_host
 import look
 import look_branch
@@ -13,9 +14,26 @@ import look_passes
 import look_records
 import push_text
 import pytest
+from challenge_bundle import DELTA_ROUND, review_closing
 from conftest import commit, git
 from project_files import keeping
-from test_challenge_carry import asked, carries, reviewed
+from test_challenge_carry import (
+    CI_HOOK_NAMES,
+    CONNECTED_SHAPES,
+    JS_RUST_FORMS,
+    REVIEW,
+    REVIEW_INPUT_NAMES,
+    asked,
+    carries,
+    moved,
+    on_main,
+    override_link_moved,
+    pin_moved,
+    project_skill_moved,
+    rebase_after_clean,
+    reviewed,
+)
+from test_challenge_delta_round import rebased_onto_base_files
 from test_look import (
     PNG,
     good_answer,
@@ -402,3 +420,123 @@ def test_a_release_head_reads_its_history_trees_once(
     monkeypatch.setattr(subprocess, "run", counting)
     run_look(project, "claude", images)
     assert len(walks) == 1
+
+
+SIGNIN = ".hooks/signin_tool.py"
+SAME_BRANCH = {
+    ".hooks/release_tool.py": "def run():\n    from signin_tool import signin\n\n    return signin()\n",
+    "tests/test_release_tool.py": "from release_tool import run\n\n\ndef test_run():\n    assert run() == 1\n",
+    "features/release/PLAN.md": "# Release\n",
+}
+SAME_BASE = {
+    SIGNIN: "def signin():\n    return 1\n\n\ndef refuse():\n    return 0\n",
+    "features/signin/PLAN.md": "# Sign-in\n",
+    "tests/test_signin_a.py": "from signin_tool import refuse\n\n\ndef test_a():\n    assert refuse() == 0\n",
+    "tests/test_signin_b.py": "def test_b():\n    assert True\n",
+    "tests/test_signin_c.py": "def test_c():\n    assert True\n",
+}
+
+
+def rebased_same_change(branch: Path, closing: list[str]) -> tuple[str, str]:
+    """A clean review of a hook, its test and its plan; then the base changes a hook that the branch imports, a plan and three tests, and the branch is rebased; the reviewed head and the base it covered."""
+    on_main(branch, {SIGNIN: "def signin():\n    return 1\n"}, "seed")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, SAME_BRANCH)
+    head = commit(branch, "release tool")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=closing)
+    on_main(branch, SAME_BASE, "sign-in")
+    git(branch, "rebase", "-q", "main")
+    return head, point
+
+
+def test_the_delta_round_after_a_same_change_rebase_onto_a_reached_hook_has_nothing_to_read(
+    branch: Path,
+) -> None:
+    _, old = rebased_same_change(branch, [])
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert challenge_carry._base_carry_reason(branch, old, point, head) is None
+    assert review_closing(branch, (head, point), "clean") == [DELTA_ROUND]
+
+
+Shape = Callable[[Path, Path, pytest.MonkeyPatch], object]
+
+
+def rebased_shape(
+    seed: dict[str, str], files: dict[str, str], move: dict[str, str]
+) -> Shape:
+    return lambda branch, _tmp, _patch: rebase_after_clean(branch, seed, files, move)
+
+
+def moved_shape(name: str) -> Shape:
+    return lambda branch, _tmp, _patch: (
+        reviewed(branch),
+        moved(branch, {name: "changed\n"}),
+    )
+
+
+BASE_ONLY_SHAPES: dict[str, Shape] = {
+    **{
+        f"connected-{n}": rebased_shape(*shape)
+        for n, shape in enumerate(CONNECTED_SHAPES)
+    },
+    **{f"review-input-{name}": moved_shape(name) for name in REVIEW_INPUT_NAMES},
+    **{f"ci-or-hook-{name}": moved_shape(name) for name in CI_HOOK_NAMES},
+    "project-skill": lambda branch, _tmp, _patch: project_skill_moved(branch),
+    "submodule-pin": lambda branch, _tmp, _patch: pin_moved(branch),
+    "override-link": lambda branch, _tmp, _patch: override_link_moved(branch),
+    **{
+        f"js-rust-{name}": rebased_shape(*case)
+        for name, case in zip(
+            JS_RUST_FORMS.kwargs["ids"], JS_RUST_FORMS.args[1], strict=True
+        )
+    },
+    "base-files-clean": lambda branch, tmp, patch: rebased_onto_base_files(
+        branch, tmp, patch, "VERDICT: clean"
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", list(BASE_ONLY_SHAPES))
+def test_the_delta_round_after_each_base_only_rebase_shape_has_nothing_to_read(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    """If a later change puts base lines into the delta round, this fails and the same-change carry of #1406 must be read again."""
+    BASE_ONLY_SHAPES[shape](branch, tmp_path, monkeypatch)
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert len(BASE_ONLY_SHAPES) == 40
+    assert review_closing(branch, (head, point), "clean") == [DELTA_ROUND]
+
+
+def test_a_same_change_rebase_with_an_open_point_left_still_gets_a_round(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_parts(branch, {"extra.py": "value = 2\n"})
+    first = commit(branch, "first")
+    point = git(branch, "merge-base", "HEAD", "main")
+    found = "extra.py:1 `must fix` the value is wrong\nVERDICT: findings"
+    challenge.save(branch, (first, point), "codex", ("findings", found), closing=[])
+    write_parts(branch, {"extra.py": "value = 3\n"})
+    fixed = commit(branch, "fix")
+    challenge.save(branch, (fixed, point), "codex", ("clean", REVIEW), closing=[])
+    challenge.store(branch, fixed).with_suffix(".txt").unlink()
+    on_main(branch, {".hooks/other_tool.py": "X = 1\n"}, "base hook")
+    git(branch, "rebase", "-q", "main")
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert review_closing(branch, (head, point), "clean")[0] == "extra.py:1"
+    assert not carries(branch, monkeypatch, capsys)
+
+
+def test_a_same_change_rebase_with_a_new_line_after_it_still_gets_a_round(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rebased_same_change(branch, [])
+    write_parts(
+        branch,
+        {".hooks/release_tool.py": SAME_BRANCH[".hooks/release_tool.py"] + "\nX = 1\n"},
+    )
+    commit(branch, "one more line")
+    assert not carries(branch, monkeypatch, capsys)
