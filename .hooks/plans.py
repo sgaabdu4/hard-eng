@@ -134,16 +134,20 @@ def report_stage(
     static: bool = False,
     ran: int = 1,
 ) -> None:
+    from gate_schedule import CI_LEAVES
+
+    owed = CI_LEAVES.owed if CI_LEAVES.is_set() else ()
     if failed:
         where = f" in {', '.join(sorted(gates))}" if gates else ""
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
-    elif ran == 0:
+        return
+    if ran == 0:
         print("Hard Eng: 0 gates ran; no gate verified this change.")
     elif stage == "Ready":
         print(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."
         )
-    elif stage == "Complete":
+    elif stage == "Complete" and not owed:
         print(
             STATIC_PASS
             if static
@@ -151,6 +155,8 @@ def report_stage(
             if quick
             else "Hard Eng: build checks passed — ready for ship; remote delivery is not verified by this check."
         )
+    if owed:
+        print(f"Hard Eng: no gate failed here; owed to CI: {', '.join(owed)}.")
 
 
 def field(content: str, name: str) -> str:
