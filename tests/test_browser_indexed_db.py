@@ -526,7 +526,11 @@ def test_signin_names_the_http_error_and_role_url(
     error = capsys.readouterr().err
     assert "HTTP 404" in error and "role URL" in error and "credential" not in error
     assert not role.exists()
-    app.page(tmp_path, "missing.html", "<p>Account</p>")
+    app.page(
+        tmp_path,
+        "missing.html",
+        '<p>Account</p><script>localStorage.setItem("fixture", "signed");</script>',
+    )
     assert app.signin(browser, tmp_path) == 0
 
 

@@ -153,6 +153,25 @@ for (const [name, stores] of wanted) {
 }
 return JSON.stringify(kept);
 })(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
+COUNT_JS = """(async () => {
+REQUEST_JS
+let records = 0;
+for (const { name } of await indexedDB.databases()) {
+  const opening = indexedDB.open(name);
+  opening.onupgradeneeded = () => opening.transaction.abort();
+  const db = await request(opening);
+  try {
+    const stores = [...db.objectStoreNames];
+    if (!stores.length) continue;
+    const transaction = db.transaction(stores);
+    const counts = await Promise.all(stores.map((store) => request(transaction.objectStore(store).count())));
+    records += counts.reduce((sum, count) => sum + count, 0);
+  } finally {
+    db.close();
+  }
+}
+return JSON.stringify([location.origin, records]);
+})()""".replace("REQUEST_JS", REQUEST_JS)
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
   .some((input) => input.checkVisibility(VISIBLE))"""
 
@@ -339,6 +358,52 @@ def check_saved(
     return not at_login
 
 
+def holds_nothing(saved: object) -> bool:
+    """A saved state with no cookie, no storage entry and no IndexedDB copy, so a later run restores nothing from it."""
+    if not isinstance(saved, dict) or saved.get("cookies") or COPY_KEY in saved:
+        return False
+    origins = saved.get("origins")
+    return not any(
+        isinstance(origin, dict)
+        and any(isinstance(value, list) and value for value in origin.values())
+        for origin in (origins if isinstance(origins, list) else [])
+    )
+
+
+def encrypted_holds_nothing(
+    step: Callable[..., str], state: Path, landing: str
+) -> bool:
+    """An encrypted state that the tool reads back with no cookie and no storage entry, from a page that holds no IndexedDB record; a failed read keeps the state. Only counts leave this function."""
+    parts = urlsplit(landing)
+    try:
+        shown = json.loads(step("state", "show", str(state), "--json"))
+        saved = shown["data"]["state"] if shown.get("success") is True else None
+        if not isinstance(saved, dict):
+            raise TypeError
+        if not holds_nothing(saved):
+            return False
+        match _reply(step, COUNT_JS, "IndexedDB records"):
+            case [origin, int() as records] if (
+                origin == f"{parts.scheme}://{parts.netloc}"
+            ):
+                return records == 0
+            case _:
+                raise TypeError
+    except (
+        AttributeError,
+        KeyError,
+        OSError,
+        TypeError,
+        ValueError,
+        subprocess.SubprocessError,
+    ):
+        print(
+            "browser: the saved state is encrypted and was not checked for content.",
+            file=sys.stderr,
+        )
+        return False
+
+
 def add_copy(state: Path, copy: IndexedDB) -> str:
     saved = _state_json(state)
     if saved is None:
@@ -444,6 +509,9 @@ def signin(root: Path, argv: list[str]) -> int:
                 step, Path(temporary) / state.name, landing
             )
             pending.chmod(0o600)
+            empty = pending.suffix == ".enc" and encrypted_holds_nothing(
+                step, pending, landing
+            )
         finally:
             run_tool(tool, folder, args.session, "auth", "delete", login)
             closed = run_tool(tool, folder, args.session, "close")
@@ -457,6 +525,10 @@ def signin(root: Path, argv: list[str]) -> int:
                 verify_page_state(step, pending, landing, role["url"], copy, skipped)
             finally:
                 run_tool(tool, folder, args.session, "close")
+        if empty or (pending.suffix == ".json" and holds_nothing(_state_json(pending))):
+            raise ValueError(
+                f"{incomplete} The app saved nothing that a later run can restore: no cookie, no storage and no IndexedDB copy."
+            )
         state = pending.replace(state.parent / pending.name)
     print(state)
     return 0
