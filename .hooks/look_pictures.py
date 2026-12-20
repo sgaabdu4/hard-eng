@@ -131,14 +131,6 @@ class Pictures:
         file, stored = _stored_picture(item)
         return self.picture(file, str(item.get("sha256") or ""), stored)
 
-    def set_renames(
-        self,
-        current: list[tuple[str, str]],
-        read: list[list[dict[str, object]]],
-        before: set[str],
-    ) -> None:
-        self.aliases.update(self.renames(current, read, before))
-
     def renames(
         self,
         current: list[tuple[str, str]],
