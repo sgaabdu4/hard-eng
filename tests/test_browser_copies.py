@@ -95,3 +95,28 @@ def test_a_copy_in_use_under_its_resolved_path_stays(
         browser_engine.remove_old_browsers("agent-browser", tmp_path, [command]) == []
     )
     assert used.is_dir()
+
+
+def test_cleanup_keeps_the_pinned_and_newer_shells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    major, _, rest = SHELL_VERSION.partition(".")
+    head, _, last = SHELL_VERSION.rpartition(".")
+    # Text order puts this newer version before the pinned one.
+    newer = f"{head}.1{'0' * len(last)}"
+    browsers = browser_engine.browsers_folder()
+    older, pinned, newest, other, unnumbered = names = [
+        f"chrome-headless-shell-{int(major) - 1}.{rest}",
+        f"chrome-headless-shell-{SHELL_VERSION}",
+        f"chrome-headless-shell-{newer}",
+        f"chrome-{newer}",
+        f"chrome-headless-shell-{newer}-partial",
+    ]
+    for name in names:
+        (browsers / name).mkdir(parents=True)
+
+    gone = browser_engine.remove_old_browsers("agent-browser", tmp_path, [])
+
+    assert sorted(path.name for path in gone) == sorted([older, other, unnumbered])
+    assert sorted(path.name for path in browsers.iterdir()) == sorted([pinned, newest])
