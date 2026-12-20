@@ -19,6 +19,7 @@ from look_answer import (
 from look_pictures import (
     Picture,
     Pictures,
+    carried,
     nearest_captures,
     same_picture,
     shown_picture,
@@ -271,18 +272,6 @@ def heads_before(
 
         return held_by(root, owners, point)
     return set()
-
-
-def branch_reads(root: Path, head: str, point: str) -> list[dict[str, object]]:
-    """The clean and findings records on this branch, newest first, of the heads after the branch point."""
-    records = [record for _, record in branch_records(root, head)]
-    before = heads_before(root, head, point, records)
-    return [record for record in records if str(record["head"]) not in before]
-
-
-def carried(item: Mapping[str, object]) -> bool:
-    """Whether an image entry was carried from an earlier record (see `look_records.combined`), so the read it holds is that record's, under the name that read used; the rename history and the design-delta read both leave it out."""
-    return "carried_from" in item
 
 
 def read_entries(

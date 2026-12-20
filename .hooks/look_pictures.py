@@ -12,6 +12,7 @@ Picture = tuple[str, str]
 Capture = dict[str, object]
 Captures = list[Capture]
 Read = tuple[dict[str, object], dict[str, object]]
+Held = list[tuple[dict[str, object], Picture]]
 DELTA_NOTICE = (
     "Hard Eng: look: the design documents changed since the read of {count} pictures "
     "whose own inputs are equal; each gets a design-delta read of the added and changed lines."
@@ -182,25 +183,44 @@ class Pictures:
                 links[file] = name
         return links
 
+    def held(self, records: list[dict[str, object]]) -> list[Held]:
+        """The entries that each record judged, with their pictures; a skipped entry was not judged."""
+        return [
+            [
+                (item, self.entry(item))
+                for item in cast(list[dict[str, object]], record.get("images", []))
+                if "skipped" not in item
+            ]
+            for record in records
+        ]
+
     @staticmethod
     def best_match(
-        picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
-    ) -> int | None:
-        fallback = None
+        picture: Picture, held: list[Held]
+    ) -> tuple[int, dict[str, object]] | None:
+        """The newest entry of this picture, carried or read, and the index of its record: it holds the design, the verdict and the points under which the branch last judged the picture. The same route goes before the same file name only (see `same_picture`)."""
+        fallback: tuple[int, dict[str, object]] | None = None
         for index, pictures in enumerate(held):
-            level = max(
-                (same_picture(each, picture) for _, each in pictures), default=0
-            )
-            if level == 2:
-                return index
-            if level and fallback is None:
-                fallback = index
+            levels = [(same_picture(each, picture), item) for item, each in pictures]
+            if exact := next((item for level, item in levels if level == 2), None):
+                return index, exact
+            near = next((item for level, item in levels if level), None)
+            if near and fallback is None:
+                fallback = index, near
         return fallback
+
+
+def carried(item: Mapping[str, object]) -> bool:
+    """Whether an image entry was carried from an earlier record (see `look_records.combined`): its verdict and points are those of the read that it carries, under the name that read used."""
+    return "carried_from" in item
 
 
 def _stored_picture(item: dict[str, object]) -> Picture:
     file = str(item.get("file"))
     shown = str(item.get("picture") or "")
+    if carried(item) and shown and not shown.startswith(f"{file} ") and shown != file:
+        name, _, route = shown.partition(" ")
+        return name, route
     return file, shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
 
 
@@ -242,28 +262,33 @@ def design_deltas(
     every: bool = False,
     links: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, "Delta"], dict[str, str]]:
-    """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. `links` are the rename links of the run (see `look_ends.rename_links`), so a renamed picture matches the read of its earlier name. With `every` (`look --all`) each picture gets a full read."""
+    """The design lines added or changed since the entry that last judged each picture on this branch, carried or read (see `_newest_reads`), when its own inputs equal that entry, by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. `links` are the rename links of the run (see `look_ends.rename_links`), so a renamed picture matches the read of its earlier name. With `every` (`look --all`) each picture gets a full read."""
     from look_records import unambiguous_keys
 
     wanted = unambiguous_keys(digests, keys)
-    single = {digest for digest in digests if digests.count(digest) == 1}
-    reads: dict[str, Read] = (
-        {}
+    open_ = (
+        set()
         if every
-        else _newest_reads(
-            root, head, point, single - _held_now(root, head, point, wanted)
-        )
+        else {digest for digest in digests if digests.count(digest) == 1}
+        - _held_now(root, head, point, wanted)
+    )
+    known = copy(Pictures.read(root))
+    known.aliases = dict(links or {})
+    reads = _newest_reads(
+        known,
+        root,
+        head,
+        point,
+        [(i.name, d) for i, d in zip(images, digests, strict=True) if d in open_],
     )
     if not reads:
         return {}, wanted
-    known = copy(Pictures.read(root))
-    known.aliases = dict(links or {})
     since: dict[tuple[str, str], list[tuple[int, str, dict[str, object]]]] = {}
     record_of = {digest: record for digest, (record, _) in reads.items()}
-    for index, (image, digest) in enumerate(zip(images, digests, strict=True)):
+    for index, digest in enumerate(digests):
         record, item = reads.get(digest, ({}, {}))
         old = str(record.get("design_doc") or "")
-        if item and old != design and _same_inputs(known, image.name, digest, item):
+        if item and old != design:
             since.setdefault((str(record["head"]), old), []).append(
                 (index, digest, item)
             )
@@ -346,34 +371,33 @@ def _covers(record: dict[str, object], item: dict[str, object], head: str) -> bo
 
 
 def _newest_reads(
-    root: Path, head: str, point: str, digests: set[str]
+    known: Pictures, root: Path, head: str, point: str, current: list[Picture]
 ) -> dict[str, Read]:
-    """The record and entry of the newest read on this branch of each of these digests; a newer entry that its run did not read, or skipped, or a record that holds the digest twice, leaves the digest with none. A carried entry is passed over, so the read that it carries decides, as in the rename history (see `look_ends.carried`)."""
-    from look_ends import branch_reads, carried
+    """The record and entry that last judged each of these pictures, (file name, digest) each (see `Pictures.best_match`), by digest. The picture has none unless that entry holds these bytes, is marked read, is the only entry of these bytes in its record, which is of a head after the branch point, and is the newest entry on the branch with these bytes, so an entry that its run skipped leaves it with none."""
+    from look_ends import heads_before
+    from look_records import branch_records
 
+    records = [record for _, record in branch_records(root, head)] if current else []
+    before = heads_before(root, head, point, records)
+    held = known.held(records)
+    newest: dict[str, int] = {}
+    for record in reversed(records):
+        for item in cast(list[dict[str, object]], record.get("images", [])):
+            newest[str(item.get("sha256"))] = id(item)
     found: dict[str, Read] = {}
-    seen: set[str] = set()
-    for record in branch_reads(root, head, point):
-        items = cast(list[dict[str, object]], record.get("images", []))
-        held = [str(item.get("sha256")) for item in items]
-        for item in items:
-            digest = str(item.get("sha256"))
-            if digest in digests and digest not in seen and not carried(item):
-                seen.add(digest)
-                if (
-                    item.get("read") is True
-                    and "skipped" not in item
-                    and held.count(digest) == 1
-                ):
-                    found[digest] = (record, item)
+    for file, digest in current:
+        judged = known.best_match(known.picture(file, digest), held)
+        record, item = (records[judged[0]], judged[1]) if judged else ({}, {})
+        entries = cast(list[dict[str, object]], record.get("images", []))
+        if (
+            item.get("sha256") == digest
+            and item.get("read") is True
+            and newest.get(digest) == id(item)
+            and [str(entry.get("sha256")) for entry in entries].count(digest) == 1
+            and str(record.get("head")) not in before
+        ):
+            found[digest] = (record, item)
     return found
-
-
-def _same_inputs(
-    known: "Pictures", file: str, digest: str, item: dict[str, object]
-) -> bool:
-    """Whether a stored entry shows the same picture as this file (see `same_picture`); the key holds the rest of its own inputs, its full measured values too."""
-    return bool(same_picture(known.entry(item), known.picture(file, digest)))
 
 
 def _delta_since(root: Path, owner: str, old: str) -> "Delta | None":
