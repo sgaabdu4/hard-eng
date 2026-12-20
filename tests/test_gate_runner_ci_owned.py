@@ -99,6 +99,96 @@ def test_a_local_complete_check_leaves_the_heavy_gates_to_ci(
     assert pushed.runs() == 1
 
 
+OWED = "Hard Eng: no gate failed here; owed to CI: suite, scan, speed."
+READY_FOR_SHIP = "Hard Eng: build checks passed — ready for ship; remote delivery is not verified by this check."
+
+
+@pytest.mark.parametrize(
+    ("key", "names", "problem"),
+    [
+        ("ci", list(HEAVY), False),
+        ("ci", list(HEAVY), True),
+        ("local", ["speed"], False),
+    ],
+)
+def test_the_check_names_the_gates_owed_to_ci(
+    project: Project,
+    capfd: pytest.CaptureFixture[str],
+    key: str,
+    names: list[str],
+    problem: bool,
+) -> None:
+    import failures
+
+    pushed = project(key, names)
+    if problem:
+        failures.add_problem(pushed.root, "credential", "no signing key")
+    assert pushed.check("--plan-stage", "Complete") == 0
+    lines = capfd.readouterr().out.splitlines()
+    readiness = [line for line in lines if "ready for ship" in line]
+    if key == "local":
+        assert lines[-1] == READY_FOR_SHIP
+        assert not [line for line in lines if "owed to CI" in line]
+        return
+    assert lines.count(OWED) == 1
+    assert readiness == []
+    assert ("  1 [credential] no signing key" in lines) is problem
+
+
+@pytest.mark.parametrize(
+    ("stage", "ran", "failed", "tail"),
+    [
+        (
+            "Ready",
+            3,
+            False,
+            [
+                "Hard Eng: planning checks passed — ready for build within the authorized scope.",
+                "Hard Eng: no gate failed here; owed to CI: suite.",
+            ],
+        ),
+        (None, 3, False, ["Hard Eng: no gate failed here; owed to CI: suite."]),
+        (
+            "Complete",
+            0,
+            False,
+            [
+                "Hard Eng: 0 gates ran; no gate verified this change.",
+                "Hard Eng: no gate failed here; owed to CI: suite.",
+            ],
+        ),
+        (
+            "Complete",
+            3,
+            True,
+            ["Hard Eng: verification failed in lint; the next stage is blocked."],
+        ),
+    ],
+)
+def test_each_stage_line_keeps_its_words_and_the_owed_line_follows(
+    capsys: pytest.CaptureFixture[str],
+    stage: str | None,
+    ran: int,
+    failed: bool,
+    tail: list[str],
+) -> None:
+    import gate_schedule
+    import plans
+    from gate_config import Gate, Group
+    from reports import leave_to_ci
+
+    suite: Gate = {"name": "suite", "role": "tests", "command": ["true"]}
+    groups: list[Group] = [{"path": ".", "checks": [suite]}]
+    gate_schedule.CI_LEAVES.set()
+    try:
+        assert leave_to_ci(groups) == [{"path": ".", "checks": []}]
+        capsys.readouterr()
+        plans.report_stage(failed, stage, ["lint"], ran=ran)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    assert capsys.readouterr().out.splitlines() == tail
+
+
 def test_a_ci_owned_local_check_starts_no_heavy_gate(project: Project) -> None:
     pushed = project("ci", ["speed"])
     assert pushed.check() == 0
