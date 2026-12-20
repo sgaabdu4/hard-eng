@@ -52,7 +52,7 @@ impl fmt::Display for Outcome {
 
 struct Change {
     name: &'static str,
-    old: Option<String>,
+    old: Option<Existing>,
     new: String,
 }
 
@@ -66,7 +66,11 @@ pub fn install(root: &Path) -> Result<Outcome, InstallError> {
     }
     let mut changes = Vec::new();
     let agents = read(root, "AGENTS.md")?;
-    let new = place("AGENTS.md", &marked_block(), agents.as_deref())?;
+    let new = place(
+        "AGENTS.md",
+        &marked_block(),
+        agents.as_ref().map(|old| old.text.as_str()),
+    )?;
     changes.push(Change {
         name: "AGENTS.md",
         old: agents,
@@ -74,7 +78,7 @@ pub fn install(root: &Path) -> Result<Outcome, InstallError> {
     });
     if let Some(old) = read(root, "AGENTS.override.md")? {
         let block = format!("{START}\n{OVERRIDE_BODY}{END}\n");
-        let new = place("AGENTS.override.md", &block, Some(&old))?;
+        let new = place("AGENTS.override.md", &block, Some(&old.text))?;
         changes.push(Change {
             name: "AGENTS.override.md",
             old: Some(old),
@@ -83,8 +87,9 @@ pub fn install(root: &Path) -> Result<Outcome, InstallError> {
     }
     let mut written = Vec::new();
     for change in changes {
-        if change.old.as_deref() != Some(change.new.as_str()) {
-            write_whole(root, change.name, &change.new).map_err(|error| {
+        if change.old.as_ref().map(|old| old.text.as_str()) != Some(change.new.as_str()) {
+            let mode = change.old.map(|old| old.permissions);
+            write_whole(root, change.name, &change.new, mode).map_err(|error| {
                 InstallError::new(
                     format!("cannot write {}: {error}.", change.name),
                     format!("make the folder writable, {AGAIN}"),
@@ -96,23 +101,54 @@ pub fn install(root: &Path) -> Result<Outcome, InstallError> {
     Ok(Outcome { written })
 }
 
-fn read(root: &Path, name: &str) -> Result<Option<String>, InstallError> {
-    let bytes = match fs::read(root.join(name)) {
-        Ok(bytes) => bytes,
+struct Existing {
+    text: String,
+    permissions: fs::Permissions,
+}
+
+fn unreadable(name: &str, error: &io::Error) -> InstallError {
+    InstallError::new(
+        format!("cannot read {name}: {error}."),
+        format!("make {name} a readable file, {AGAIN}"),
+    )
+}
+
+fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallError> {
+    let found = match fs::symlink_metadata(root.join(name)) {
+        Ok(found) => found,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(InstallError::new(
-                format!("cannot read {name}: {error}."),
-                format!("make {name} a readable file, {AGAIN}"),
-            ));
-        }
+        Err(error) => return Err(unreadable(name, &error)),
     };
-    String::from_utf8(bytes).map(Some).map_err(|_| {
+    if found.file_type().is_symlink() {
+        return Err(InstallError::new(
+            format!("{name} is a symbolic link, and install never reads or writes through a link."),
+            format!("replace the link with a plain file that holds the text, {AGAIN}"),
+        ));
+    }
+    if !found.is_file() {
+        return Err(InstallError::new(
+            format!("{name} is not a plain file."),
+            format!("move it away or replace it with a plain file, {AGAIN}"),
+        ));
+    }
+    Ok(Some(found))
+}
+
+fn read(root: &Path, name: &str) -> Result<Option<Existing>, InstallError> {
+    let Some(found) = plain_file(root, name)? else {
+        return Ok(None);
+    };
+    let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
+    let text = String::from_utf8(bytes).map_err(|_| {
         InstallError::new(
             format!("{name} is not valid UTF-8 text."),
             format!("save {name} as UTF-8, {AGAIN}"),
         )
-    })
+    })?;
+    Ok(Some(Existing {
+        text,
+        permissions: found.permissions(),
+    }))
 }
 
 fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, InstallError> {
@@ -186,7 +222,12 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
     Ok(format!("{block}{rest}"))
 }
 
-fn write_whole(root: &Path, name: &str, text: &str) -> io::Result<()> {
+fn write_whole(
+    root: &Path,
+    name: &str,
+    text: &str,
+    mode: Option<fs::Permissions>,
+) -> io::Result<()> {
     let temp = root.join(format!(
         ".{name}.hard-eng-{}-{}",
         std::process::id(),
@@ -198,6 +239,9 @@ fn write_whole(root: &Path, name: &str, text: &str) -> io::Result<()> {
         .open(&temp)
         .and_then(|mut file| {
             file.write_all(text.as_bytes())?;
+            if let Some(mode) = mode {
+                file.set_permissions(mode)?;
+            }
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temp, root.join(name)));
