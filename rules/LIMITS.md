@@ -102,7 +102,7 @@ The grammar can represent a non-variable name as its own token kind.
 
 | Grammar | Reads | Names that do not denote variables at this position |
 | --- | --- | --- |
-| Shared | Declaration values, assignment right sides, operands, conditions, calls and arguments, receivers, indices, grouping, collection values, expression statements, returns, interpolation and awaited expressions | Member names after a dot, labels, type names and import sources |
+| Shared | Declaration values, assignment right sides, operands, conditions, calls and arguments, receivers, indices, grouping, collection values (subject to the Dart exceptions below), expression statements, returns, interpolation and awaited expressions | Member names after a dot, labels, type names and import sources |
 | JavaScript and JSX | Initializers and increments in loop headers, iteration sources, constructor calls, arrow bodies, sequences, ternaries, spread, computed keys in subscripts, shorthand properties, export values and JSX expressions | Uncomputed property keys, binding keys in pairs, import names before an alias and export aliases |
 | TypeScript and TSX | Web reads, including `export { d }`, `export default d`, `export { d as e }` and `export = d`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names, type annotations and the namespace name in `export as namespace d` |
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
