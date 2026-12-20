@@ -152,6 +152,7 @@ def test_a_failed_reviewer_names_its_stdout_error_not_its_stderr_warning_and_is_
     branch: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     kind: str,
     error: str,
     reviewer: str,
@@ -161,14 +162,16 @@ def test_a_failed_reviewer_names_its_stdout_error_not_its_stderr_warning_and_is_
     if reviewer == "claude":
         fake_cli(tmp_path / "bin", "claude", error, 1, CLAUDE_WARNING)
     else:
-        fake_cli(tmp_path / "bin", "codex", "", 1, f"{CODEX_WARNING}ERROR: {error}\n")
+        fake_cli(tmp_path / "bin", "codex", "", 1, f"ERROR: {error}\n{CODEX_WARNING}")
     fake_cli(tmp_path / "bin", host, "Looks solid.\nVERDICT: clean")
     session_of(monkeypatch, host)
     assert challenge.challenge(branch, None, None) == 0
     shown = "ERROR: " + error if reviewer == "codex" else error
-    fresh = record_of(branch)["fresh"]
-    assert fresh.startswith(f"{reviewer} exited 1: {shown}")
-    assert "arning" not in fresh
+    other = "agy exited 1: agy not faked by this test"
+    line = (
+        f"Fresh {host} session reviewed, because: {reviewer} exited 1: {shown}; {other}"
+    )
+    assert line in capsys.readouterr().out.splitlines()
     assert delay_kind(branch, reviewer) == kind
 
 
