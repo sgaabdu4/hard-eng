@@ -284,7 +284,7 @@ def test_a_delta_round_names_only_the_diff_since_the_last_review(
     prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
     head = git(branch, "rev-parse", "HEAD")
     assert (
-        f"the change since the last review: `git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {last} {head}`"
+        f"the change since the last review: `git diff --no-ext-diff --no-renames --diff-algorithm=myers {last} {head}`"
         in prompt
     )
     assert f"`git diff {point} " not in prompt
@@ -447,7 +447,7 @@ def test_a_round_after_a_clean_review_and_new_code_is_a_delta_round(
     head = git(branch, "rev-parse", "HEAD")
     assert DELTA in prompt
     assert (
-        f"`git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {last} {head}`"
+        f"`git diff --no-ext-diff --no-renames --diff-algorithm=myers {last} {head}`"
         in prompt
     )
     assert WHOLE not in prompt
@@ -496,6 +496,29 @@ def test_a_changed_file_whose_name_no_finding_can_cite_gives_an_open_round(
     prompt = run(branch, tmp_path, "a new file", output)
     assert DELTA not in prompt
     assert record_of(branch)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize("second", [False, True], ids=["alone", "beside-a-finding"])
+@pytest.mark.parametrize("mark", ["", "`"], ids=["bare", "backticks"])
+def test_a_must_fix_in_backticks_after_a_bracketed_changed_place_keeps_the_delta_round_at_findings(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mark: str,
+    second: bool,
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 4, "line_4 = drop(4)\n")
+    output = (
+        f"(src/a.py:4) {mark}must fix{mark} the new call drops the result\n"
+        + ("src/a.py:3 worth fixing redundant check\n" if second else "")
+        + "VERDICT: findings"
+    )
+    prompt = run(branch, tmp_path, "a new call", output)
+    assert DELTA in prompt
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert challenge.UNPLACED_MUST_FIX in open_places
 
 
 BASE_LINES = (

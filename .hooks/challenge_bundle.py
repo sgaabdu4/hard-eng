@@ -36,6 +36,7 @@ from challenge import (
 from challenge_carry import SUBMODULES
 from challenge_tree import (
     LINE_OPTIONS,
+    PRINTED_OPTIONS,
     MergePatch,
     inherited_tips,
     new_lines,
@@ -62,7 +63,7 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
-SHOWN_DIFF = "git diff " + " ".join(LINE_OPTIONS)
+SHOWN_DIFF = "git diff " + " ".join(PRINTED_OPTIONS)
 DELTA_ROUND = "<delta round>"
 WRAPPED_PLACE = re.compile(
     rf"(?:^|(?<=[\s\]]))[(\[]((?=[^\s:]*[A-Za-z]){PLACE_PATH}:\d+)(?!\d)"

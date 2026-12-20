@@ -27,10 +27,7 @@ from look_ends import (
     decisions_of,
     ends_of,
 )
-from look_records import (
-    STORE,
-    changed_input,
-)
+from look_records import STORE, changed_input, unambiguous_keys
 from look_reviewer import (
     MEASURED_FILE,
     folder_proof,
@@ -69,7 +66,8 @@ PROMPT = (
     "as the last part of the line. A rule can have more than one fault. Report every "
     "fault of every rule that these images show, in this one reply, and never leave a "
     "fault that these images show for a later run. The first read of an image on a "
-    "branch is its open read: a later read may only keep or drop its points. Before you "
+    "branch is its open read. For [judgement] only, a later read may keep or drop "
+    "earlier points. Before you "
     "report a [judgement] point, decide which of four kinds it is. Real: a user who does "
     "normal work on this screen meets it, or it breaks a rule below; report it. Remote: "
     "it needs a state that normal use does not produce; leave it out. More than the "
@@ -523,7 +521,7 @@ def review(
     start: str,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
-    from look_pictures import capture_records, image_inputs, key_lines, measured_of
+    from look_pictures import Pictures, image_inputs, key_lines, measured_of
     from look_records import image_keys, shown_line
     from look_repair import finish
 
@@ -549,21 +547,18 @@ def review(
                 }
             )
         digests = [str(item["sha256"]) for item in listed]
-        for item, key in zip(
-            listed,
-            image_keys(root, scope, design_id, digests, unmeasured, decisions),
-            strict=True,
-        ):
+        filenames = [image.name for image in images]
+        known = Pictures.read(root)
+        files = known.files(root, head, digests, filenames)
+        keys = image_keys(root, scope, design_id, digests, unmeasured, decisions, files)
+        for item, key in zip(listed, keys, strict=True):
             item["inputs"] = key
-        ringed, values, notes = image_inputs(root, names, digests)
-        captures = capture_records(root)
+        ringed, values, notes = image_inputs(root, names, digests, files)
         frames = {
-            name: measured_of(captures, digest)
-            for name, digest in zip(names, digests, strict=True)
+            name: measured_of(known.captures, digest, file)
+            for name, digest, file in zip(names, digests, files, strict=True)
         }
-        pictures = [
-            (n, i.name, d) for n, i, d in zip(names, images, digests, strict=True)
-        ]
+        pictures = list(zip(names, filenames, digests, strict=True))
         items, earlier_fails, ends = earlier_ends(
             root, head, point, pictures, judged_names(unmeasured), frames, start
         )
@@ -648,15 +643,15 @@ def kept_verdict(
         return None
     if not isinstance(record, dict) or record.get("outcome") not in VERDICT_OUTCOMES:
         return None
-    wanted = dict(zip(digests, keys, strict=True))
     entries = record.get("images")
-    same = isinstance(entries, list) and all(
-        isinstance(item, dict)
-        and item.get("inputs") == wanted.get(str(item.get("sha256")))
-        and not (item.get("skipped") and item.get("sha256") in old)
+    if not isinstance(entries, list) or any(
+        not isinstance(item, dict)
+        or (item.get("skipped") and item.get("sha256") in old)
         for item in entries
-    )
-    return record if same and len(entries) == len(digests) else None
+    ):
+        return None
+    saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
+    return record if saved == sorted(zip(digests, keys, strict=True)) else None
 
 
 def held_from(
@@ -813,15 +808,15 @@ def look_command(root: Path, argv: list[str]) -> int:
     digests = [sha256(image.read_bytes()) for image in images]
     if stale := stale_problem(root, images, digests, head):
         raise ValueError(f"look: {stale}")
-    lacking = lacks_record(root, digests)
-    keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
+    lacking, names = lacks_record(root, digests), [image.name for image in images]
+    keys = image_keys(
+        root, scope, design_digest, digests, lacking, decisions, names, head
+    )
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, digests, keys, old)
-    base, covered = held_from(
-        root, head, point, kept, dict(zip(digests, keys, strict=True))
-    )
+    base, covered = held_from(root, head, point, kept, unambiguous_keys(digests, keys))
     if kept and (
         kept["outcome"] != "clean" or (covered >= set(digests) and not args.all)
     ):

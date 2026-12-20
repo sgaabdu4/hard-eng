@@ -496,10 +496,11 @@ def unplaced_must_fix(text: str) -> bool:
 
 
 def _placeless_point(line: str) -> bool:
-    """Whether `line` is no finding line and holds `must fix`, in any case and with no letter right after it, at its first letter or right after a place: text that ends in `:` and digits, then only closing marks, then one space. The first such marker decides: a word that is no label word must follow it, so a heading or a count is no point."""
+    """Whether `line` is no finding line and holds `must fix`, in any case and with no letter right after it, at its first letter or right after a place: text that ends in `:` and digits, then only closing marks, then one space, then only opening marks. The first such marker decides: a word that is no label word must follow it, so a heading or a count is no point."""
     first = next((index for index, char in enumerate(line) if char.isalpha()), 0)
     for at in (i for i in range(len(line)) if line[i : i + 8].lower() == "must fix"):
-        head = line[: at - 1].rstrip(")]`*_:") if line[at - 1 : at] == " " else ""
+        before = line[:at].rstrip("`*_")
+        head = before[:-1].rstrip(")]`*_:") if before.endswith(" ") else ""
         placed = head[-1:].isdigit() and head.rstrip("0123456789")[-1:] == ":"
         words = "".join(c if c.isalpha() else " " for c in line[at + 8 :].lower())
         if (at == first or placed) and not words[:1].isalpha():

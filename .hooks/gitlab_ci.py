@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from forge import is_gitlab_ci
+from forge import is_gitlab_ci, require_ci_checkout
 from gate_config import GateConfig
 
 GITLAB_CI_FILE = ".gitlab-ci.yml"
@@ -66,14 +66,11 @@ FORBIDDEN_VARS = frozenset(
         "PYTHONPATH",
         "PYTHONSTARTUP",
         "PYTHONHOME",
-        "GITLAB_CI",
         "CI",
         "CI_MERGE_REQUEST_DIFF_BASE_SHA",
-        "CI_COMMIT_BEFORE_SHA",
         "CI_COMMIT_SHA",
         "CI_PIPELINE_SOURCE",
         "CI_PROJECT_DIR",
-        "CI_PROJECT_PATH",
         "CI_NODE_INDEX",
         "CI_NODE_TOTAL",
     )
@@ -92,8 +89,8 @@ SHADOW_PATTERN = re.compile(
     r"|alias\s+(?:python3?|uv|mise|env)="
     r"|set\s+\+e\b|set\s+\+o\s+errexit\b)"
 )
-SCRIPT_VAR_ASSIGN = re.compile(
-    r"(?m)(?:^|[;&|]\s*)(?:export\s+)?([A-Z_][A-Z0-9_]*)=([^\n;&|]*)"
+TEXT_ASSIGNMENT = re.compile(
+    r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?=(?:\[[^\]]*\])?[+:]?=)"
 )
 SETUP_LINES = (
     "set -euo pipefail",
@@ -609,6 +606,22 @@ def _valid_gitlab_base_arg(command: str) -> bool:
     return True
 
 
+def _forbidden(name: str) -> bool:
+    from ship_record import GITLAB_RUN_FACTS
+
+    return name in FORBIDDEN_VARS or name in GITLAB_RUN_FACTS
+
+
+def _allowed_base_text(text: str, at: int) -> bool:
+    return any(
+        text.startswith(form, at)
+        and text[at + len(form) : at + len(form) + 1]
+        in ("", " ", "\t", "\n", ";", "&", "|")
+        for value in ALLOWED_BASE_VARS
+        for form in (f"BASE_SHA={value}", f'BASE_SHA="{value}"')
+    )
+
+
 def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
     from ci_jobs import without_comment
 
@@ -618,12 +631,23 @@ def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
         hits.append(
             f"{name}:1 {scope} shadows launcher commands or disables errexit: {FIX}"
         )
-    for match in SCRIPT_VAR_ASSIGN.finditer(cleaned):
-        var, rhs = match.group(1), match.group(2).strip().strip("\"'")
-        if var == "BASE_SHA" and rhs not in ALLOWED_BASE_VARS:
-            hits.append(f"{name}:1 {scope} assigns BASE_SHA to {rhs!r}: {FIX}")
-        elif var in FORBIDDEN_VARS and var != "PATH":
-            hits.append(f"{name}:1 {scope} overrides {var}: {FIX}")
+    joined = text.replace("\\\n", "")
+    for match in TEXT_ASSIGNMENT.finditer(joined):
+        var = match[1]
+        if var == "BASE_SHA":
+            if not _allowed_base_text(joined, match.start()):
+                hits.append(
+                    f"{name}:1 {scope} assigns BASE_SHA in a form that the check "
+                    f"does not accept; write it as the generated job writes it, "
+                    f"`{SETUP_LINES[-1]}`: {FIX}"
+                )
+        elif _forbidden(var) and var != "PATH":
+            hits.append(
+                f"{name}:1 {scope} holds `{var}=`, which sets or prints a variable "
+                f"that the check relies on; remove the assignment, or print the "
+                f'value without the `{var}=` form, for example `echo "value: ${var}"`: '
+                f"{FIX}"
+            )
     return hits
 
 
@@ -663,7 +687,7 @@ def _job_variable_hits(name: str, scope: str, body: dict[object, object]) -> lis
         return [f"{name}:1 {scope} uses unresolved !reference in variables: {FIX}"]
     hits: list[str] = []
     for key, value in variables.items():
-        if key in FORBIDDEN_VARS:
+        if _forbidden(key):
             hits.append(f"{name}:1 {scope} overrides {key}: {FIX}")
         elif key == "BASE_SHA" and str(value).strip() not in ALLOWED_BASE_VARS:
             hits.append(f"{name}:1 {scope} overrides BASE_SHA to {value!r}: {FIX}")
@@ -875,60 +899,6 @@ def gitlab_ci_check_gap(root: Path, sharded: bool = False) -> str | None:
         GITLAB_CI_FILE, path.read_text(), require_sharded=sharded
     )
     return hits[0] if hits else None
-
-
-def ci_job_repository(root: Path, workspace_var: str, repo_var: str) -> bool:
-    """Whether root belongs to the CI job's checked-out project."""
-    workspace = os.environ.get(workspace_var, "")
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if not workspace or not top:
-        return False
-    top_path, base = Path(top).resolve(), Path(workspace).resolve()
-    if top_path == base:
-        return True
-    name = os.environ.get(repo_var, "").lower()
-    origin = (
-        subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        .stdout.strip()
-        .lower()
-    )
-    return bool(
-        name
-        and base in top_path.parents
-        and origin.removesuffix(".git").endswith(("/" + name, ":" + name))
-    )
-
-
-def require_ci_checkout(
-    root: Path, sha_var: str, workspace_var: str, repo_var: str, fix_hint: str
-) -> None:
-    sha = os.environ.get(sha_var, "")
-    if not sha or not ci_job_repository(root, workspace_var, repo_var):
-        return
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if head != sha:
-        raise ValueError(
-            f"The checkout is at {head or 'no commit'}, not at {sha_var} {sha}, "
-            f"so the check would judge another tree; {fix_hint}"
-        )
 
 
 def resolve_push_base(

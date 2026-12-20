@@ -12,6 +12,19 @@ if TYPE_CHECKING:
 
     from challenge_tree import JoinComparison, MergePatch
 
+# The GitLab run facts that the shipped scope reads; gitlab_ci refuses a project file that sets one.
+GITLAB_RUN_FACTS = frozenset(
+    (
+        "GITLAB_CI",
+        "CI_MERGE_REQUEST_IID",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
+        "CI_MERGE_REQUEST_PROJECT_PATH",
+        "CI_COMMIT_BRANCH",
+        "CI_PROJECT_PATH",
+        "CI_COMMIT_BEFORE_SHA",
+        "CI_SERVER_HOST",
+    )
+)
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
 
@@ -122,13 +135,22 @@ def ci_target_branch() -> str:
 
 
 def _ci_repository() -> str:
+    """The project that this run names: for a GitLab merge request only its own project, so a fork's pipeline never names its fork."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return os.environ.get("GITHUB_REPOSITORY", "")
-    return ""
+    if os.environ.get("GITLAB_CI") != "true":
+        return ""
+    if os.environ.get("CI_MERGE_REQUEST_IID"):
+        return os.environ.get("CI_MERGE_REQUEST_PROJECT_PATH", "")
+    return os.environ.get("CI_PROJECT_PATH", "")
 
 
 def _policy_commit(target: str) -> str:
-    """The commit whose policy is in force for this GitHub Actions event: the target's tip for a PR, the commit before the push for a push; empty when the run names none."""
+    """The commit whose policy is in force for this CI event: the target's tip for a PR or merge request, the commit before the push for a push; empty when the run names none."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        if os.environ.get("CI_MERGE_REQUEST_IID"):
+            return "refs/remotes/origin/" + target
+        return os.environ.get("CI_COMMIT_BEFORE_SHA", "")
     if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         return "refs/remotes/origin/" + target
     try:
@@ -139,7 +161,7 @@ def _policy_commit(target: str) -> str:
 
 
 def shipped_scope(root: Path) -> tuple[str, str] | None:
-    """The CI target and the commit of the base repository's shipping-base ref, named by the policy in force for the CI event, so neither the head nor a push picks it; None, so the whole range is judged, outside GitHub Actions, when origin is not the run's base repository, when the target is the shipping base, or when a ref or the policy is missing."""
+    """The CI target and the commit of the base repository's shipping-base ref, named by the policy in force for the CI event, so neither the head nor a push picks it; None, so the whole range is judged, outside GitHub Actions and GitLab CI, when origin is not the run's base repository, when the target is the shipping base, or when a ref or the policy is missing."""
     from project_files import keep
 
     return keep("references", ("shipped scope", str(root)), lambda: _scope(root))
@@ -147,7 +169,7 @@ def shipped_scope(root: Path) -> tuple[str, str] | None:
 
 def _scope(root: Path) -> tuple[str, str] | None:
     from debt_change import committed_base
-    from forge import is_github_host, parse_remote_url, remote_origin_url
+    from forge import is_ci_host, parse_remote_url, remote_origin_url
 
     target, named = ci_target_branch(), _ci_repository()
     if not target or not named:
@@ -155,7 +177,7 @@ def _scope(root: Path) -> tuple[str, str] | None:
     parsed = parse_remote_url(remote_origin_url(root))
     if (
         parsed is None
-        or not is_github_host(parsed[1])
+        or not is_ci_host(parsed[1])
         or parsed[2].lower() != named.lower()
     ):
         return None

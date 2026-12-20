@@ -926,7 +926,7 @@ def require_ci_base(base: str | None, root: Path, *, ci_gates: bool = False) -> 
     if forge.is_gitlab_only():
         gitlab_ci.require_gitlab_ci_base(base, root)
     elif os.environ.get("GITHUB_ACTIONS") == "true":
-        gitlab_ci.require_ci_checkout(
+        forge.require_ci_checkout(
             root,
             "GITHUB_SHA",
             "GITHUB_WORKSPACE",

@@ -405,7 +405,8 @@ def test_cut_join_amendment_identifies_the_reviewed_range(
     head = git(root, "rev-parse", "HEAD")
     prompt = prompt_from_join_review(root, reviewed, scope)
     cut = next(line for line in prompt.splitlines() if line.startswith("[diff cut at "))
-    assert f"--indent-heuristic {reviewed[:12]} {head[:12]}`: app.py" in cut
+    command = "git diff --no-ext-diff --no-renames --diff-algorithm=myers"
+    assert f"`{command} {reviewed[:12]} {head[:12]}`: app.py" in cut
 
 
 @pytest.fixture

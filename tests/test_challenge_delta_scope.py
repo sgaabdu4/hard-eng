@@ -28,9 +28,7 @@ from test_join_review_workflow import find_join_error, refreshed_join
 
 type Round = Callable[[Path, Path, pytest.MonkeyPatch, bool], tuple[Path, str]]
 UNPLACED = "`must fix` The cache is never cleared.\n"
-LINE_OPTIONS = (
-    "--no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic"
-)
+PRINTED_OPTIONS = "--no-ext-diff --no-renames --diff-algorithm=myers"
 
 
 def first_round(
@@ -302,7 +300,7 @@ def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_c
     assert challenge.challenge(branch, first_review, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
     assert (
-        f"`git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {amended} {head}`"
+        f"`git diff --no-ext-diff --no-renames --diff-algorithm=myers {amended} {head}`"
         in prompt
     )
     assert "+line_2 = 2" in prompt
@@ -380,6 +378,18 @@ def test_the_command_of_the_cut_notice_adds_each_counted_line_of_a_moved_file(
     assert {place for place in counted_lines or [] if "moved.py" in place} <= added
 
 
+def test_each_printed_diff_option_is_a_counted_option(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 2, "line_2 = 22\n")
+    prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
+    task = prompt.split("the change since the last review: `")[1].split("`")[0]
+    printed = shlex.split(task)[2:-2]
+    assert set(printed) <= set(challenge_tree.ZERO_DIFF)
+    assert "--no-renames" in printed
+
+
 def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -398,12 +408,14 @@ def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
         "package.json:3 `must fix` the version skips a release\n"
         f"{challenge.CUT_READ}\nVERDICT: findings"
     )
+    last = git(branch, "rev-parse", "HEAD")
     prompt = run(branch, tmp_path, "bump the package", output)
+    head = git(branch, "rev-parse", "HEAD")
     assert "This is a delta round" in prompt
     assert "package-lock.json" in cut_note(prompt)
-    command = f"`git diff {LINE_OPTIONS} "
-    assert command in cut_note(prompt)
-    assert f"the change since the last review: {command}" in prompt
+    command = f"git diff {PRINTED_OPTIONS}"
+    assert f"`{command} {last[:12]} {head[:12]}`: " in cut_note(prompt)
+    assert f"the change since the last review: `{command} {last} {head}`" in prompt
     outcome, open_places, text = counted(branch)
     assert (outcome, open_places) == ("findings", ["package.json:3"])
     assert f"{challenge.NOT_COUNTED}src/other.py:2" in text
@@ -625,6 +637,35 @@ def test_the_shown_delta_diff_adds_only_counted_lines_whatever_the_diff_algorith
     assert shown_added(prompt)
     assert shown_added(prompt) <= set(counted)
     assert "--diff-algorithm=myers" in prompt
+
+
+def test_the_counted_and_shown_lines_keep_the_indent_heuristic_when_git_turns_it_off(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "app.py").write_text("value = 1\n\nif ready:\n")
+    run(branch, tmp_path, "the change", "VERDICT: clean")
+    last = git(branch, "rev-parse", "HEAD")
+    git(branch, "config", "diff.indentHeuristic", "false")
+    (branch / "app.py").write_text("value = 1\n\nif ready:\n    start()\nif ready:\n")
+    prompt = run(branch, tmp_path, "a second check", "VERDICT: clean")
+    head = git(branch, "rev-parse", "HEAD")
+    counted = challenge_tree.new_lines(branch, last, head, None)
+    assert counted == ["app.py:3", "app.py:4"]
+    assert shown_added(prompt) == set(counted)
+
+
+def test_the_counted_lines_ignore_a_text_conversion_driver_that_moves_lines(
+    branch: Path, tmp_path: Path
+) -> None:
+    (branch / "app.py").write_text("".join(f"value_{n} = {n}\n" for n in range(1, 6)))
+    last = commit(branch, "the change")
+    edit(branch, "app.py", 3, "value_3 = 30\n")
+    head = commit(branch, "the fix")
+    plain = challenge_tree.new_lines(branch, last, head, None)
+    (branch / ".git/info/attributes").write_text("*.py diff=drop\n")
+    git(branch, "config", "diff.drop.textconv", script(tmp_path, "drop", 'sed 1d "$1"'))
+    assert challenge_tree.new_lines(branch, last, head, None) == plain == ["app.py:3"]
 
 
 def test_the_open_delta_and_closing_round_prompts_define_each_weight_once(
