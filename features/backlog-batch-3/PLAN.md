@@ -4,18 +4,45 @@ Status: Ready
 
 ## Outcome + scope
 
-Five printed texts or refusals of Hard Eng now name a way out that works (issues 1416, 1395, 1398, 1464, 1471). Non-goals: a release step that collects reference lines (1398 suggestions 2 and 3), a pre-push gate that compares iOS lock files (1471 suggestion 2), reading the prepared update's rule list (1395 suggestion 1).
+Five printed texts or refusals of Hard Eng now name a way out that works (issues 1416, 1395, 1398, 1464, 1471). Put off, each with a Proposal row under Sources + coverage: 1398 suggestions 2 and 3, 1471 suggestion 2, 1395 suggestion 1; the plan check path of 1395 stays open.
 Journeys: N/A — Hard Eng has no app screens; each change is a printed line of a command.
 
 ## Sources + coverage
 
-Sources: N/A — the coordinator's brief of 2026-12-20 is the only source; it quotes the five issues and their acceptance words.
+Sources: issue 1416, read in full; issue 1395, read in full; issue 1398, read in full; issue 1464, read in full; issue 1471, read in full; the coordinator's brief for batch 3 of 20 Dec 2026 with the standing rules of the batch 1 brief, read in full; the coordinator's send-back on 1471 of 20 Dec 2026, read in full; the coordinator's ruling on the second reader of 20 Dec 2026, read in full
+Reviewer: A second reader read only the sources and this plan at `0ac405c15`. It found: no coverage rows (the Sources line said the brief was the only source); no row for the copy step of 1464 or for the reason in its line; no row for any case, for the nine closing words of 1398 or for the closed list of what may follow one; no proof that the 1416 reference had room and that no rule text was cut; 1395 marked done while the plan path of its reproduction stays open; no record whether a call reads the prepared update's rule list; no proof named for the token and prose edits of 1416; two acceptance lines that no source states. Each is repaired in the rows below; the two lines stay, each with its source.
+Deliverables: None
+
+- 1416 first way out: In scope — the refusal names dropping the edit first
+- 1416 refusal for a token edit and a prose edit: In scope — a token edit and a prose edit are both refused, as before
+- 1416 reference line, only with room, no other rule text cut: In scope — grows from 5,753 to 5,857 bytes
+- 1395 refusal names describing the rule in words: In scope — names describing the rule in words
+- 1395 reproduction through the plan check: Proposal — left open on this branch, because the brief says of the file that holds it "Do not change those files. If a fix needs one of them, stop that issue and report"; yes — user, standing authority of 2026-11-11 (the builder decides and does not wait), applied in the coordinator ruling of 20 Dec 2026
+- 1395 suggestion 1, accept IDs from the prepared update: Proposal — not built, because the brief allows it "only if one existing call already reads that list", and no call reads it (see the 1395 line under Acceptance + steps); yes — user, standing authority of 2026-11-11 (the builder decides and does not wait), applied in the coordinator ruling of 20 Dec 2026
+- 1398 refusal into a base that is not the default branch, naming the reference form: In scope — refuses a closing word
+- 1398 the nine closing words, in any case: In scope — each of the nine closing words of the issue, in lower, upper and mixed case
+- 1398 what may follow a closing word, as a closed list: In scope — only an optional colon, then spaces or tabs, then
+- 1398 near misses: In scope — near misses pass with no finding
+- 1398 a PR into the default branch keeps its closing lines: In scope — a closing line into the default branch
+- 1398 repository that merges by squash: In scope — the rule is the same in every repository
+- 1398 suggestions 2 and 3, a release step that collects reference lines and checks each issue is closed: Proposal — put off, because the brief names only the refusal for 1398 ("pr-text must refuse a closing word ... and name `Refs #N` as the form to use"); yes — user, standing authority of 2026-11-11 (the builder decides and does not wait), applied in the coordinator ruling of 20 Dec 2026
+- 1464 later steps from the main checkout, with the reason, in one line printed once on success: In scope — one line that gives the reason
+- 1464 copy needed ignored files out first: In scope — and the copy step
+- 1471 printed step refreshes the iOS lock files: In scope — The printed Flutter update step also refreshes iOS resolution
+- 1471 no iOS folder keeps today's text: In scope — a project with no iOS folder keeps today's text
+- 1471 a real iOS resolve needs a Mac: In scope — a real iOS resolve on a Mac is not checked
+- 1471 suggestion 2, a pre-push gate that compares the iOS lock files: Proposal — put off, because the brief names only the printed step for 1471 ("The printed Flutter update step must also refresh the iOS lock files"); yes — user, standing authority of 2026-11-11 (the builder decides and does not wait), applied in the coordinator ruling of 20 Dec 2026
+- Send-back on 1471, the bump still runs the pub upgrade off a Mac: In scope — off a Mac it still runs the pub upgrade
+- Send-back on 1471, the steps file names the Mac step: In scope — its steps file holds one line that says the iOS lock files are not refreshed
+- Send-back on 1471, a failed iOS refresh on a Mac: In scope — a failed iOS refresh keeps the listed pub upgrade
+- Brief end, no check becomes weaker: In scope — an unknown project rule ID gets no such hint
+- Brief end, no hook becomes slower: In scope — touch code that a hook runs
 
 ## Repository context
 
 Owners: `.hooks/plan_coverage.py` (`EDIT_REFUSAL`) and `.agents/skills/he/references/ui-source.md` for 1416; `.hooks/requirement_registry.py` (`validate_requirements`) for 1395; `.hooks/pr_text.py` (`pull_problem`, `ready_problem`, `local_body_problems`) and a new `.hooks/closing_words.py` for 1398, because `pr_text.py` holds 992 lines and the rule would take it past 1,000; `.hooks/ship_actions.py` (`run`) for 1464; `.hooks/freshness.py` (`repair_text`) for 1471.
 Same cause: each fault is a printed text that names no way out that works. The plan acceptance refusal in `.hooks/plans.py` ("acceptance names unknown, retired or untested requirements") has the same gap for 1395; another builder owns that file in this batch, so it stays open and the report names it.
-Single source: the closing words list lives only in `closing_words.py`; the merge notice text only in `ship_actions.py`; the iOS refresh command reuses the `flutter build ios --config-only` form that `regression_red.py` already runs.
+Single source: the closing words list lives only in `closing_words.py`; the merge notice text only in `ship_actions.py`; the iOS refresh command, its printed sentence and its steps-file line live only in `freshness.py`, and `dependency_bump.py` imports them; the command reuses the form that `regression_red.py` already runs.
 
 ## Decisions + authorization
 
@@ -25,13 +52,22 @@ Authority: Autonomous — the coordinator's brief names the five issues, their o
 
 ## Acceptance + steps
 
-- [x] Regression: 1416, "the refusal text names the three ways out in that order; the refusal itself is unchanged for a token edit and for a prose edit" → `tests/test_design_edit.py::test_the_design_md_refusal_names_dropping_the_edit_first` fails before the fix in `.hooks/plan_coverage.py` and `.agents/skills/he/references/ui-source.md`; the reference line says the same in the fewest words.
-- [x] Regression: 1395, "Or its refusal says: describe the rule in words until the update lands" → `tests/test_requirements.py::test_an_unknown_hard_eng_id_names_describing_the_rule_in_words` fails before the fix in `.hooks/requirement_registry.py`; an unknown project rule ID gets no such hint.
-- [x] Regression: 1398, "pr-text refuses a closing word ... before an issue number when the PR base is not the default branch. The refusal names Refs #N." → `tests/test_closing_words.py::test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused` fails before the fix in `.hooks/pr_text.py` and `.hooks/closing_words.py`.
+- [x] Regression: 1416, the refusal names dropping the edit first, then a value that DESIGN.md already holds, then the person's yes → `tests/test_design_edit.py::test_the_design_md_refusal_names_dropping_the_edit_first` fails before the fix in `.hooks/plan_coverage.py` and `.agents/skills/he/references/ui-source.md`
+- [x] 1416: a token edit and a prose edit are both refused, as before → `tests/test_design_edit.py::test_a_design_md_edit_with_no_recorded_yes_is_refused` (a text line, a colour, a deleted line) and `tests/test_design_edit.py::test_the_design_md_refusal_names_dropping_the_edit_first` (a text line, a colour)
+- [x] 1416: the reference adds one sentence of 20 words; ui-source.md grows from 5,753 to 5,857 bytes, under the 36,000 that Codex reads, and a word diff against develop shows no removed text → `tests/test_skill_links.py::test_an_oversized_reference_fails_unless_a_submodule_owns_it` holds the limit
+- [x] Regression: 1395, the refusal of an unknown HE ID names describing the rule in words until the update lands; an unknown project rule ID gets no such hint (source: the brief's "No check becomes weaker", as no other refusal changes) → `tests/test_requirements.py::test_an_unknown_hard_eng_id_names_describing_the_rule_in_words` fails before the fix in `.hooks/requirement_registry.py`
+- [ ] 1395 is partly fixed: the issue's reproduction (a plan cites the ID, the push is refused) also goes through the plan acceptance check in .hooks/plans.py, whose refusal still names no way out; another branch holds that file, so it stays open here. No existing call reads the prepared update's rule list: `REQUIREMENT_FILES` at .hooks/requirement_registry.py line 24 names only the installed registry files, and `registry_entries` (line 148) reads only those → N/A — the open part waits for the branch that holds the file
+- [x] Regression: 1398, pr-text refuses a closing word before an issue reference when the PR base is not the default branch, and names the reference form → `tests/test_closing_words.py::test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused` fails before the fix in `.hooks/pr_text.py` and `.hooks/closing_words.py`
+- [x] 1398: each of the nine closing words of the issue, in lower, upper and mixed case, is refused → `tests/test_closing_words.py::test_each_closing_word_of_github_is_refused_in_any_case`
+- [x] 1398: after a closing word, the rule reads only an optional colon, then spaces or tabs, then an issue number or an owner/repo issue number; each of these is refused → `tests/test_closing_words.py::test_what_may_follow_a_closing_word_is_refused`; a dash, a word, a reference with no digit, two colons and no space each pass → `tests/test_closing_words.py::test_a_thing_just_outside_the_closed_list_passes`
 - [x] 1398 near misses pass with no finding: the closing word in a code span, a closing word with no issue number, a reference line, a closing line into the default branch → `tests/test_closing_words.py::test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes`
-- [x] Regression: 1464, "After ship --stage merge, print one fact: run later steps from the main checkout" → `tests/test_merge_landing.py::test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkout` fails before the fix in `.hooks/ship_actions.py`; no line after the ready stage or after a failed merge.
-- [x] Regression: 1471, "The printed Flutter update step also refreshes iOS resolution" → `tests/test_freshness_steps.py::test_the_flutter_update_step_refreshes_the_ios_lock_files_only_with_an_ios_folder` fails before the fix in `.hooks/freshness.py`; a project with no iOS folder keeps today's text.
-- [x] 1471: the local bump command still reads the Flutter steps → `tests/test_dependency_bump.py::test_the_bump_reads_the_flutter_step_with_the_ios_refresh`
+- [x] 1398 limit: in a repository that merges by squash, the rule is the same in every repository (coordinator ruling of 20 Dec 2026) → N/A — a stated limit under Risks + recovery, with no code
+- [x] Regression: 1464, after a passed merge stage, one line that gives the reason and the copy step, printed once, and nothing after the ready stage or a failed merge → `tests/test_merge_landing.py::test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkout` fails before the fix in `.hooks/ship_actions.py`; it asserts the whole line
+- [x] Regression: 1471, The printed Flutter update step also refreshes iOS resolution, and a project with no iOS folder keeps today's text → `tests/test_freshness_steps.py::test_the_flutter_update_step_refreshes_the_ios_lock_files_only_with_an_ios_folder` fails before the fix in `.hooks/freshness.py`; a real iOS resolve on a Mac is not checked
+- [x] 1471: the local bump command still reads the Flutter steps; off a Mac it still runs the pub upgrade, as before the iOS step (source: the coordinator's send-back on 1471) → `tests/test_dependency_bump.py::test_the_bump_reads_the_flutter_step_with_the_ios_refresh`
+- [x] Regression: 1471 repair, off a Mac the bump runs the pub upgrade, passes, and its steps file holds one line that says the iOS lock files are not refreshed and names the Mac command → `tests/test_dependency_bump.py::test_off_a_mac_the_bump_runs_the_update_and_lists_the_ios_step_for_a_mac` fails before the fix in `.hooks/dependency_bump.py`
+- [x] Regression: 1471 repair, on a Mac a failed iOS refresh keeps the listed pub upgrade, names the failure for a person and fails the job → `tests/test_dependency_bump.py::test_a_failed_ios_refresh_on_a_mac_keeps_the_update_and_lists_the_failure` fails before the fix in `.hooks/dependency_bump.py`
+- [ ] Hook paths: the fixes of 1416, 1395 and 1471 touch code that a hook runs; they add no process start, and 1471 adds one folder check only when a Flutter package is stale → N/A — the coordinator times hook work
 
 ## Baseline + execution
 
@@ -43,6 +79,8 @@ Execution: One builder, issues in the brief's order: a red test commit, then a f
 
 The closing words rule can refuse a pull request body that passed before. Recovery: write the reference form, or revert the fix commit.
 
+Limit: in a repository that merges by squash, the PR text can become the commit message, and a closing word there closes the issue when that commit reaches the default branch. The rule still refuses a closing word in a PR into another base, the same in every repository; the release PR's closing lines close the issue instead. No code handles this case.
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.
@@ -50,7 +88,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: Each red test failed on the code before its fix and passes after it. Focused runs: 240, 391 and 623 passed, plus 28 after the test moves. `check --base origin/develop --static` and `--quick`: every gate passed; each exits 1 only because the plan is Ready, not Complete. Commit order check: no problem. Not checked: a real iOS resolve on a Mac; the rest shard; hook timing (`hook_work.py`).
+Evidence: Each red test failed on the code before its fix and passes after it. Focused runs: 240, 391 and 623 passed, plus 28 after the test moves; the 1471 bump repair 423 passed. `check --base origin/develop --static` and `--quick`: every gate passed; each exits 1 only because the plan is Ready, not Complete. Commit order check: no problem. Not checked: a real iOS resolve on a Mac; the rest shard; hook timing (`hook_work.py`).
 E2E: N/A — each change is a printed line of a command, proved by the tests above.
 Real service: N/A — no service is called; a real iOS resolve needs a Mac and is not checked.
 AI calls: N/A — no AI call.
