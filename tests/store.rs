@@ -1514,6 +1514,186 @@ fn a_warm_check_starts_no_bun_process_and_preserves_the_switch_off_scan() -> Fin
     Ok(())
 }
 
+#[test]
+fn check_jobs_see_raw_bytes_and_modes_that_git_normalizes() -> Fine {
+    let repo = ready("store-check-raw")?;
+    own_install(&repo)?;
+    write(&repo.root, ".gitattributes", "*.ts text\n")?;
+    git(&repo.root, &["config", "core.fileMode", "false"])?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    let hasher = hard_eng::git::TreeHasher::new(&repo.root);
+    let tree = hasher.hash()?;
+    let file = repo.root.join(MONEY);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(hasher.hash()?, tree);
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    repo.edit(MONEY, |body| body.replace('\n', "\r\n"))?;
+    assert_eq!(hasher.hash()?, tree);
+    let out = repo.run("check")?;
+    for name in CHECKED {
+        assert!(
+            matches!(
+                record_of(&repo, name)?.evidence,
+                Evidence::ToolReport { .. }
+            ),
+            "{name}: {}",
+            say(&out)
+        );
+    }
+    let warm = repo.records(CHECKED)?;
+    fs::rename(repo.store(), repo.xdg.join("aside"))?;
+    let cold = repo.run("check")?;
+    assert_eq!(out.status.code(), cold.status.code());
+    for (name, record) in warm {
+        assert_eq!(record.result, record_of(&repo, &name)?.result);
+    }
+    Ok(())
+}
+
+#[test]
+fn check_jobs_decline_extensionless_inheritance() -> Fine {
+    let repo = ready("store-check-implicit")?;
+    own_install(&repo)?;
+    repo.append(".gitignore", "\n/local\n")?;
+    write(
+        &repo.root,
+        "packages/shared/src/jsconfig.json",
+        r#"{"extends":"../../../local"}"#,
+    )?;
+    write(&repo.root, "local.json", "{}")?;
+    change(&repo)?;
+    for content in ["{}", "{ }", "{ }"] {
+        write(&repo.root, "local", content)?;
+        check_store(&repo, false)?;
+        assert!(entries(&repo).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn check_jobs_share_a_key_only_with_the_same_program_build() -> Fine {
+    let repo = ready("store-check-build")?;
+    own_install(&repo)?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    let variant = std::env::var_os("HARD_ENG_RULE_VARIANT");
+    let binary = variant
+        .clone()
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_hard-eng").into());
+    for hit in [variant.is_none(), true] {
+        let out = Command::new(&binary)
+            .args([
+                "check",
+                "--base",
+                &repo.base,
+                "--records",
+                hard_eng::git::path_text(&repo.records)?,
+            ])
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .current_dir(&repo.root)
+            .output()?;
+        assert!(out.status.success(), "{}", say(&out));
+        for name in CHECKED {
+            assert_eq!(
+                matches!(record_of(&repo, name)?.evidence, Evidence::StoreHit { .. }),
+                hit,
+                "{name}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn type_check_names_empty_folders_and_nested_installs() -> Fine {
+    let repo = ready("store-check-nested")?;
+    own_install(&repo)?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    let local = repo.root.join("packages/shared/src/node_modules/local");
+    let value = local.join("index.d.ts");
+    let tree = hard_eng::git::TreeHasher::new(&repo.root);
+    let before = tree.hash()?;
+    for step in 0..4 {
+        match step {
+            0 => fs::create_dir_all(&local)?,
+            1 => fs::write(&value, "export declare const n: 1;\n")?,
+            2 => fs::write(&value, "export declare const n: 2;\n")?,
+            _ => fs::remove_dir_all(&local)?,
+        }
+        assert_eq!(before, tree.hash()?);
+        let out = repo.run("check")?;
+        assert!(out.status.success(), "{}", say(&out));
+        assert!(matches!(
+            record_of(&repo, "js-types")?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+        check_store(&repo, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_type_check_with_nested_git_metadata_cannot_hit() -> Fine {
+    let repo = ready("store-check-sub")?;
+    own_install(&repo)?;
+    let nested = repo.root.join("nested");
+    fs::create_dir(&nested)?;
+    git(&nested, &["init", "-q"])?;
+    fs::write(nested.join("data"), "one")?;
+    git(&nested, &["add", "data"])?;
+    git(&nested, &["commit", "-qm", "data"])?;
+    git(&repo.root, &["add", "nested"])?;
+    change(&repo)?;
+    for body in ["one", "one", "two"] {
+        fs::write(nested.join("data"), body)?;
+        let out = repo.run("check")?;
+        assert!(out.status.success(), "{}", say(&out));
+        assert!(matches!(
+            record_of(&repo, "js-types")?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clean_filter_cannot_hide_a_new_lint_finding() -> Fine {
+    let repo = ready("store-check-clean")?;
+    own_install(&repo)?;
+    git(
+        &repo.root,
+        &["config", "filter.constant.clean", "printf constant"],
+    )?;
+    write(&repo.root, ".gitattributes", "*.ts filter=constant\n")?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    let tree = hard_eng::git::TreeHasher::new(&repo.root);
+    let before = tree.hash()?;
+    repo.append(MONEY, "\nexport var fail = 1;\n")?;
+    assert_eq!(before, tree.hash()?);
+    let out = repo.run("check")?;
+    assert!(
+        !out.status.success() && say(&out).contains("eslint(no-var)"),
+        "{}",
+        say(&out)
+    );
+    for name in CHECKED {
+        assert!(matches!(
+            record_of(&repo, name)?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+    }
+    Ok(())
+}
+
 const COVER: &str = "changed-lines-covered";
 const EVIDENCE: &str = "changed-lines-covered.evidence.json";
 const TYPES: &str = "packages/shared/src/types.ts";
