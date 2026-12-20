@@ -913,6 +913,8 @@ def _carry_clean(
         rebased = start
     if reason := _base_carry_reason(root, old, point, rebased):
         return carry_to(root, record, revision, point, head, reason=reason)
+    if rebased != revision:
+        return {}
     return _carry_empty_delta(root, record, revision, point, head)
 
 
