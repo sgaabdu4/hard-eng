@@ -65,6 +65,7 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             "export default d;",
             "export { d as e };",
             "export { d } from \"./x\";",
+            "export { d as e } from \"./x\";",
             "export { e as d };",
         ] {
             web(read, &[3])?;

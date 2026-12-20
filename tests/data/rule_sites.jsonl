@@ -701,3 +701,7 @@
 ["hot-path-regex-in-function","dart","lib/a.dart","syntax","review flow case hidden by method","const p = 'a';\nclass C { void p() {} void f() { RegExp(p); } }\nvoid f() { RegExp(p); }",[3]]
 ["hot-path-next-frame","typescript","src/a.ts","syntax","review flow case export as namespace d;","let d = 0;\nexport as namespace d;\nsetTimeout(run, d);",[3]]
 ["hot-path-next-frame","typescript","src/a.tsx","syntax","review flow case export as namespace d;","let d = 0;\nexport as namespace d;\nsetTimeout(run, d);",[3]]
+["hot-path-next-frame","javascript","src/a.js","syntax","review flow case export { d as e } from \"./x\";","let d = 0;\nexport { d as e } from \"./x\";\nsetTimeout(run, d);",[3]]
+["hot-path-next-frame","javascript","src/a.jsx","syntax","review flow case export { d as e } from \"./x\";","let d = 0;\nexport { d as e } from \"./x\";\nsetTimeout(run, d);",[3]]
+["hot-path-next-frame","typescript","src/a.ts","syntax","review flow case export { d as e } from \"./x\";","let d = 0;\nexport { d as e } from \"./x\";\nsetTimeout(run, d);",[3]]
+["hot-path-next-frame","typescript","src/a.tsx","syntax","review flow case export { d as e } from \"./x\";","let d = 0;\nexport { d as e } from \"./x\";\nsetTimeout(run, d);",[3]]
