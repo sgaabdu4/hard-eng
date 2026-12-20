@@ -227,11 +227,15 @@ pub fn run_as(
         base: &loaded.base,
         changes: &loaded.changes,
     };
-    if matches!(reuse.named, Some(Err(_)))
-        && let Some(reason) = &note
-    {
-        fs::write(dir.join("result-store.txt"), reason).map_err(io)?;
-    }
+    let change = match (&reuse.store, &reuse.named) {
+        (Some(store), Some(Ok(named))) => named.change(store, reuse.hit),
+        _ => None,
+    };
+    let reason = note
+        .as_deref()
+        .filter(|_| matches!(reuse.named, Some(Err(_))) || reuse.refused)
+        .or(change.as_deref());
+    work::store_reason(&dir, reason)?;
     let finished = [tested, covered];
     for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
         if hit {
@@ -327,11 +331,12 @@ struct Reuse {
     named: Option<Result<Named, Unnamed>>,
     hit: bool,
     damaged: Option<String>,
+    refused: bool,
 }
 
 enum Saved {
     Stored,
-    Refused(&'static str),
+    Refused(String),
 }
 
 impl Reuse {
@@ -362,6 +367,7 @@ impl Reuse {
                 named,
                 hit: false,
                 damaged: None,
+                refused: false,
             },
         ))
     }
@@ -437,7 +443,7 @@ impl Reuse {
     }
 
     fn finish(
-        &self,
+        &mut self,
         loaded: &work::Loaded,
         ran: Option<&Ran>,
         outcome: &Outcome,
@@ -477,39 +483,45 @@ impl Reuse {
         };
         match save(store, &named.key, ran, loaded) {
             Ok(Saved::Stored) => finish(format!("result store: {miss}, stored, key {}", named.key)),
-            Ok(Saved::Refused(why)) => refused(why),
+            Ok(Saved::Refused(why)) => {
+                self.refused = true;
+                refused(&why)
+            }
             Err(error) => refused(&error.0),
         }
     }
 }
 
-fn named_sources(loaded: &work::Loaded, folder: &str, bytes: &[u8]) -> bool {
-    let Ok(top) = git::repository(&loaded.root) else {
-        return false;
-    };
-    let Some(files) = std::str::from_utf8(bytes)
+fn named_sources(loaded: &work::Loaded, folder: &str, bytes: &[u8]) -> Result<(), String> {
+    let invalid = || "R4: cannot verify lcov.info".to_owned();
+    let top = git::repository(&loaded.root).map_err(|_| invalid())?;
+    let files = std::str::from_utf8(bytes)
         .ok()
         .and_then(|s| report::read_lcov(s).ok())
-    else {
-        return false;
-    };
+        .ok_or_else(invalid)?;
     let cwd = loaded.root.join(folder);
-    files.iter().all(|source| {
-        let Ok(file) = cwd.join(&source.file).canonicalize() else {
-            return false;
-        };
-        if !file.starts_with(&top) || file.starts_with(top.join(".git")) || !file.is_file() {
-            return false;
+    for source in files {
+        let outside = || format!("R4: source {:?} is outside the test key", source.file);
+        let file = cwd
+            .join(&source.file)
+            .canonicalize()
+            .map_err(|_| outside())?;
+        if !file.starts_with(&top)
+            || file.starts_with(top.join(".git"))
+            || !file.is_file()
+            || file.ancestors().any(|dir| {
+                dir.file_name().is_some_and(|name| name == "node_modules")
+                    && dir
+                        .parent()
+                        .and_then(|p| p.strip_prefix(&loaded.root).ok())
+                        .and_then(Path::to_str)
+                        .is_some_and(|p| p.is_empty() || loaded.head_packages.contains(p))
+            })
+        {
+            return Err(outside());
         }
-        !file.ancestors().any(|dir| {
-            dir.file_name().is_some_and(|name| name == "node_modules")
-                && dir
-                    .parent()
-                    .and_then(|p| p.strip_prefix(&loaded.root).ok())
-                    .and_then(Path::to_str)
-                    .is_some_and(|p| p.is_empty() || loaded.head_packages.contains(p))
-        })
-    })
+    }
+    Ok(())
 }
 
 fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Saved, CheckError> {
@@ -517,7 +529,7 @@ fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Sa
     let mut outputs = Vec::new();
     for start in &ran.starts {
         let Some(code) = start.code.filter(|code| *code == 0) else {
-            return Ok(Saved::Refused("a start did not exit with 0"));
+            return Ok(Saved::Refused("a start did not exit with 0".to_owned()));
         };
         let junit = fs::read(&start.junit).map_err(io)?;
         let lcov = match fs::read(&start.lcov) {
@@ -527,15 +539,14 @@ fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Sa
         };
         let holds = |bytes: &[u8]| bytes.windows(needle.len()).any(|part| part == needle);
         if holds(&junit) || lcov.as_deref().is_some_and(holds) {
-            return Ok(Saved::Refused("an output holds the checkout path"));
-        }
-        if lcov
-            .as_deref()
-            .is_some_and(|bytes| !named_sources(loaded, &start.folder, bytes))
-        {
             return Ok(Saved::Refused(
-                "coverage sources cannot all be found in the test key",
+                "an output holds the checkout path".to_owned(),
             ));
+        }
+        if let Some(bytes) = &lcov
+            && let Err(why) = named_sources(loaded, &start.folder, bytes)
+        {
+            return Ok(Saved::Refused(why));
         }
         outputs.push(Output { code, junit, lcov });
     }

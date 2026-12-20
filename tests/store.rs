@@ -377,6 +377,44 @@ fn nested_project(name: &str) -> Result<Repo, Box<dyn Error>> {
 }
 
 #[test]
+fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() -> Fine {
+    for command in ["verify", "check"] {
+        let repo = ready(&format!("store-why-{command}"))?;
+        change(&repo)?;
+        let a = "node_modules/.cache/a";
+        let b = "node_modules/.cache/b";
+        for path in [b, a] {
+            write(&repo.root, path, "old")?;
+        }
+        assert!(repo.run(command)?.status.success());
+        fs::remove_dir_all(&repo.records)?;
+        for path in [b, a] {
+            write(&repo.root, path, "new")?;
+        }
+        assert!(repo.run(command)?.status.success());
+        let path = records_dir(&repo)?.join("result-store.txt");
+        let why = fs::read_to_string(&path)?;
+        assert_eq!(why.trim(), format!("result store: miss (S2: {a})"));
+        assert!(repo.run(command)?.status.success());
+        assert!(!path.exists());
+        for dir in ["node_modules/.bun", "packages/shared/node_modules/.bun"] {
+            let other = repo.root.join(dir).join("extra@file+secret");
+            fs::create_dir_all(&other)?;
+            assert!(repo.run(command)?.status.success());
+            let why = fs::read_to_string(&path)?;
+            assert!(
+                why.contains("S1 list 2") && why.contains("extra") && !why.contains("secret"),
+                "{why}"
+            );
+            fs::remove_dir(&other)?;
+            assert!(repo.run(command)?.status.success());
+            assert!(!path.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_sibling_edit_in_the_same_repository_cannot_reuse_a_pass() -> Fine {
     let repo = nested_project("store-sibling")?;
     passed(&repo)?;
@@ -415,6 +453,11 @@ fn a_coverage_source_outside_the_repository_keeps_both_results_unstored() -> Fin
     value_test(&repo, "../../../../lib/value.ts")?;
     let first = passed(&repo)?;
     let report = String::from_utf8(lcov_of(&repo)?)?;
+    let why = fs::read_to_string(records_dir(&repo)?.join("result-store.txt"))?;
+    assert!(
+        why.contains("R4") && why.contains("../lib/value.ts"),
+        "{why}"
+    );
     assert!(
         report
             .lines()
@@ -1353,7 +1396,10 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
     fs::create_dir_all(hoisted.root.join("node_modules/left-pad"))?;
     fs::write(hoisted.root.join("node_modules/left-pad/index.js"), "")?;
     change(&hoisted)?;
-    root_run_passes_without_store_use(&hoisted, "left-pad in a node_modules folder is not a link")?;
+    root_run_passes_without_store_use(
+        &hoisted,
+        "S1 list 2: left-pad in a node_modules folder is not a link",
+    )?;
 
     let outside = ready("store-unnamed-link")?;
     let target = scratch("store-unnamed-link-target")?.join("outside.txt");
@@ -1362,7 +1408,7 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
     change(&outside)?;
     root_run_passes_without_store_use(
         &outside,
-        "the link packages/shared/outside.txt points outside the project",
+        "R2: the link packages/shared/outside.txt points outside the project",
     )?;
 
     let package = ready("store-unnamed-extends")?;

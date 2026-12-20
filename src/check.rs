@@ -154,8 +154,17 @@ pub fn run_as(
     let mut format_findings = false;
     let mut finished = Vec::new();
     let mut compiled = BTreeSet::new();
+    let mut reason = None;
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
-        let saved = context.reusable(name);
+        let saved = match context.reusable(name).transpose() {
+            Ok(saved) => saved,
+            Err(key::Unnamed(why)) => {
+                if store.is_some() {
+                    reason.get_or_insert_with(|| format!("result store: not used ({why})"));
+                }
+                None
+            }
+        };
         let restored = match (&store, &saved) {
             (Some(store), Some(entry)) => entry.restore(store, name)?,
             _ => None,
@@ -182,7 +191,7 @@ pub fn run_as(
             });
         }
         if let Some(entry) = &saved {
-            job.inputs.clone_from(&entry.key);
+            job.inputs.clone_from(&entry.named.key);
         }
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
@@ -197,7 +206,7 @@ pub fn run_as(
         if entry.is_some()
             && context
                 .reusable(job.name)
-                .is_none_or(|new| new.key != job.inputs)
+                .is_none_or(|new| !new.is_ok_and(|new| new.named.key == job.inputs))
         {
             return Ok(Summary {
                 passed: false,
@@ -219,7 +228,7 @@ pub fn run_as(
             };
             work::write_record_with(&context.stamp(), &job, evidence)?;
         } else {
-            if let (Some(store), Some(_)) = (&store, entry)
+            if let (Some(store), Some(_)) = (&store, &entry)
                 && !job.skipped
                 && job.outcome == Outcome::Pass
                 && let Some(bytes) = context.saved_report(&job, &compiled)
@@ -230,6 +239,11 @@ pub fn run_as(
                 let _ = store.save_report(&job.inputs, &bytes);
             }
             write_record(&context.stamp(), &job)?;
+        }
+        if let (Some(store), Some(entry)) = (&store, entry)
+            && let Some(change) = entry.named.change(store, hit)
+        {
+            reason.get_or_insert(change);
         }
     }
     if passed {
@@ -258,11 +272,8 @@ pub fn run_as(
             crate::git::shown(&context.dir)
         ));
     }
-    if store.is_some()
-        && let Err(key::Unnamed(why)) = key::dependencies(&context.root, &context.head_packages)
-    {
-        let note = format!("result store: not used ({why})");
-        fs::write(context.dir.join("result-store.txt"), &note).map_err(io)?;
+    work::store_reason(&context.dir, reason.as_deref())?;
+    if let Some(note) = reason {
         lines.push(note);
     }
     Ok(Summary { passed, lines })
@@ -276,14 +287,14 @@ struct TypeReport {
 }
 
 struct Reusable {
-    key: String,
+    named: key::Named,
     evidence: PathBuf,
     format: Format,
 }
 
 impl Reusable {
     fn restore(&self, store: &Store, name: &'static str) -> Result<Option<Job>, CheckError> {
-        let Lookup::Report(bytes) = store.lookup(&self.key) else {
+        let Lookup::Report(bytes) = store.lookup(&self.named.key) else {
             return Ok(None);
         };
         let bytes = if name == jobs::TYPES {
@@ -307,7 +318,7 @@ impl Reusable {
             outcome,
             skipped: false,
             evidence: self.evidence.clone(),
-            inputs: self.key.clone(),
+            inputs: self.named.key.clone(),
         }))
     }
 }
@@ -340,7 +351,7 @@ impl Context<'_> {
         .ok()
     }
 
-    fn reusable(&self, name: &str) -> Option<Reusable> {
+    fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
         let count = self.lintable.len();
         let type_rules;
         let (file, format, flags, rules) = match name {
@@ -383,12 +394,13 @@ impl Context<'_> {
             packages: &self.head_packages,
             files: &self.lintable,
         };
-        let key = key::check(&inputs, name, &flags, rules).ok()?;
-        Some(Reusable {
-            key,
-            evidence: self.dir.join(file),
-            format,
-        })
+        Some(
+            key::check(&inputs, name, &flags, rules).map(|named| Reusable {
+                named,
+                evidence: self.dir.join(file),
+                format,
+            }),
+        )
     }
 
     fn stamp(&self) -> Stamp<'_> {

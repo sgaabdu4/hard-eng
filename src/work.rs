@@ -448,6 +448,17 @@ fn pick_packages(
     ))
 }
 
+pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), CheckError> {
+    let path = dir.join("result-store.txt");
+    if let Some(why) = reason {
+        return fs::write(path, why.replace(['\n', '\r'], " ")).map_err(io);
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
+        _ => Ok(()),
+    }
+}
+
 pub fn unique() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

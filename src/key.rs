@@ -31,6 +31,52 @@ pub struct Named {
     pub key: String,
     pub files: usize,
     packages: BTreeSet<String>,
+    other_inputs: String,
+    extras: BTreeMap<String, String>,
+}
+
+impl Named {
+    pub(crate) fn change(&self, store: &crate::store::Store, hit: bool) -> Option<String> {
+        let dir = store.dir().join("install-inputs");
+        let path = dir.join(&self.other_inputs);
+        let previous = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok());
+        if self.extras.is_empty() && previous.is_none() {
+            return None;
+        }
+        if previous.as_ref() != Some(&self.extras)
+            && store.dir().join(&self.key).is_dir()
+            && fs::create_dir_all(&dir).is_ok()
+        {
+            let temp = store.dir().join(format!(
+                "incoming-{}-{}",
+                std::process::id(),
+                work::unique()
+            ));
+            if let Ok(bytes) = serde_json::to_vec(&self.extras)
+                && fs::write(&temp, bytes).is_ok()
+            {
+                let _ = fs::rename(temp, &path);
+            }
+        }
+        if hit {
+            return None;
+        }
+        let prior = previous.or_else(|| {
+            store
+                .dir()
+                .join(&self.other_inputs)
+                .is_dir()
+                .then(BTreeMap::new)
+        })?;
+        let changed = prior
+            .keys()
+            .chain(self.extras.keys())
+            .filter(|path| prior.get(*path) != self.extras.get(*path))
+            .min()?;
+        Some(format!("result store: miss (S2: {changed})"))
+    }
 }
 
 pub struct Start<'a> {
@@ -49,12 +95,34 @@ pub struct Inputs<'a> {
     pub left_out: &'a [PathBuf],
 }
 
+#[derive(Default)]
 struct Text {
     body: String,
     files: usize,
+    extras: BTreeMap<String, String>,
 }
 
 impl Text {
+    fn finish(mut self, packages: BTreeSet<String>) -> Named {
+        let other_inputs = sha256_hex(self.body.as_bytes());
+        let key = if self.extras.is_empty() {
+            other_inputs.clone()
+        } else {
+            for (path, digest) in &self.extras {
+                self.body
+                    .push_str(&format!("install {path:?} {digest:?}\n"));
+            }
+            sha256_hex(self.body.as_bytes())
+        };
+        Named {
+            key,
+            files: self.files,
+            packages,
+            other_inputs,
+            extras: self.extras,
+        }
+    }
+
     fn line(&mut self, words: &[&str]) {
         for word in words {
             self.body.push_str(&format!("{word:?} "));
@@ -79,7 +147,7 @@ fn text_of(path: &Path) -> Result<&str, Unnamed> {
     git::path_text(path).map_err(|error| unnamed(error.0))
 }
 
-pub(crate) struct Pin {
+struct Pin {
     name: String,
     version: String,
     required: bool,
@@ -165,7 +233,7 @@ fn package_name(key: &str) -> String {
     }
 }
 
-pub(crate) fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<Pins, Unnamed> {
+fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<Pins, Unnamed> {
     for other in [
         "bun.lockb",
         "package-lock.json",
@@ -253,19 +321,12 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn finish(mut self, tree: &str) -> Named {
         self.text.line(&["tree", tree]);
-        Named {
-            key: sha256_hex(self.text.body.as_bytes()),
-            files: self.text.files,
-            packages: self.packages,
-        }
+        self.text.finish(self.packages)
     }
 }
 
 pub fn snapshot(inputs: &Inputs<'_>) -> Result<Snapshot, Unnamed> {
-    let mut text = Text {
-        body: String::new(),
-        files: 0,
-    };
+    let mut text = Text::default();
     header(inputs, &mut text);
     above_root(inputs.root)?;
     let packages = graph::packages(inputs.root);
@@ -291,10 +352,7 @@ pub fn coverage(
     test: &Named,
     reports: &[(String, PathBuf)],
 ) -> Result<String, Unnamed> {
-    let mut text = Text {
-        body: String::new(),
-        files: 0,
-    };
+    let mut text = Text::default();
     text.line(&[FORMAT, "job", jobs::COVERED, "rules", "1"]);
     text.line(&["test", &test.key]);
     text.line(&["base-to-tree", &loaded.base, &loaded.diff_identity]);
@@ -343,16 +401,8 @@ pub struct Check<'a> {
     pub files: &'a [String],
 }
 
-pub fn check(
-    inputs: &Check<'_>,
-    job: &str,
-    flags: &[&str],
-    rules: &str,
-) -> Result<String, Unnamed> {
-    let mut text = Text {
-        body: String::new(),
-        files: 0,
-    };
+pub fn check(inputs: &Check<'_>, job: &str, flags: &[&str], rules: &str) -> Result<Named, Unnamed> {
+    let mut text = Text::default();
     text.line(&[FORMAT, "job", job, "rules", "1", rules]);
     tool_header(&mut text, inputs.bun, flags, &[]);
     text.line(&["tree", inputs.tree]);
@@ -377,7 +427,7 @@ pub fn check(
     if job == jobs::TYPES || root != top {
         folders(&top, root, None, &mut text)?;
     }
-    Ok(sha256_hex(text.body.as_bytes()))
+    Ok(text.finish(BTreeSet::new()))
 }
 
 fn kept_value(name: &str) -> String {
@@ -519,11 +569,17 @@ fn walk(
                         .is_ok_and(|p| p.starts_with(root.join(prefix)))
                 {
                     return Err(unnamed(format!(
-                        "the link {relative} points outside the project"
+                        "R2: the link {relative} points outside the project"
                     )));
                 }
-                text.body
-                    .push_str(&link_line(root, &relative, separate_installs.is_none())?)
+                let rule = if Path::new(&relative).starts_with(prefix) {
+                    "R2"
+                } else {
+                    "R3"
+                };
+                let line = link_line(root, &relative, separate_installs.is_none())
+                    .map_err(|Unnamed(why)| unnamed(format!("{rule}: {why}")))?;
+                text.body.push_str(&line);
             }
             Kind::Folder => {
                 text.line(&["folder", &relative]);
@@ -750,7 +806,7 @@ fn installed(
     names_in(root, "node_modules", text, Layout::Modules, &mut pins)?;
     if !root.join("node_modules/.bun").is_dir() {
         return Err(unnamed(
-            "node_modules has no .bun folder, so nothing of Bun's isolated layout is installed",
+            "S1 list 2: node_modules has no .bun folder, so nothing of Bun's isolated layout is installed",
         ));
     }
     if let Some(pin) = pins.values().find(|pin| pin.required) {
@@ -807,6 +863,10 @@ fn listing(dir: &Path) -> Result<Vec<(String, Kind)>, Unnamed> {
     Ok(found)
 }
 
+fn install_link(root: &Path, path: &str) -> Result<String, Unnamed> {
+    link_line(root, path, true).map_err(|Unnamed(why)| unnamed(format!("R2: {why}")))
+}
+
 enum Layout<'a> {
     Modules,
     Store,
@@ -824,7 +884,7 @@ fn names_in(
 ) -> Result<(), Unnamed> {
     let folder = root.join(dir);
     if matches!(layout, Layout::Modules) && folder.is_symlink() {
-        text.line(&["install", &link_line(root, dir, true)?]);
+        text.line(&["install", &install_link(root, dir)?]);
         return Ok(());
     }
     for (name, kind) in listing(&folder)? {
@@ -836,15 +896,15 @@ fn names_in(
             continue;
         }
         if kind == Kind::Link {
-            text.line(&["install", &link_line(root, &path, true)?]);
+            text.line(&["install", &install_link(root, &path)?]);
             continue;
         }
         let next = match layout {
-            Layout::Modules if path == "node_modules/.bun" => Layout::Store,
+            Layout::Modules if name == ".bun" => Layout::Store,
             Layout::Modules if name.starts_with('@') => Layout::Modules,
             Layout::Modules if kind == Kind::Folder && !name.starts_with('.') => {
                 return Err(unnamed(format!(
-                    "{name} in a node_modules folder is not a link, so the install is not Bun's isolated layout"
+                    "S1 list 2: {name} in a node_modules folder is not a link, so the install is not Bun's isolated layout"
                 )));
             }
             Layout::Store => Layout::Modules,
@@ -857,10 +917,17 @@ fn names_in(
         };
         if !matches!(next, Layout::Registry) {
             if kind == Kind::Folder {
-                text.line(&["folder", &path]);
+                let link_folder = matches!(layout, Layout::Modules | Layout::Wrapper(_))
+                    && (name == ".bin" || name.starts_with('@'));
+                if matches!(next, Layout::Contents) && !link_folder {
+                    text.extras.insert(path.clone(), "folder".to_owned());
+                } else {
+                    text.line(&["folder", &path]);
+                }
             } else {
                 let (digest, mode) = digest_of(&root.join(&path))?;
-                text.line(&["file", &path, &format!("{mode:o}"), &digest]);
+                text.extras
+                    .insert(path.clone(), format!("{mode:o} {digest}"));
                 text.files += 1;
             }
         }
