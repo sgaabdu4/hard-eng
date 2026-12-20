@@ -1,6 +1,6 @@
 # Browser cleanup keeps the pinned and newer headless shells
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -35,13 +35,13 @@ Authority: Autonomous — the coordinator's message in this session: "File it as
 
 ## Acceptance + steps
 
-- [ ] Regression: A revision that pins shell version V removes shell copies with a version lower than V, and keeps V and each newer version → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` fails on develop (V plus 1 is removed) and passes after the change to `.hooks/browser_engine.py`.
-- [ ] Red test first: a folder with V minus 1, V, V plus 1 and one other browser copy; after cleanup only V and V plus 1 remain → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` builds V minus 1, V and V plus 1 from `SHELL_VERSION`, a `chrome-` copy and a copy with the shell name and no number version; it fails on develop and passes after the fix.
-- [ ] Versions compare as numbers, not as text: a newer copy whose last part has more digits than the pinned one stays → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` (its V plus 1 has one more digit in its last part, so text order would put it before V).
-- [ ] A copy whose name is not the shell name plus a number version is removed as today → the same test (both such copies go), and `tests/test_browser_copies.py::test_old_browser_copies_go_unless_pinned_or_in_use` passes unchanged.
-- [ ] A copy in use stays, and the markers go, as today → `tests/test_browser_copies.py::test_old_browser_copies_go_unless_pinned_or_in_use` and `tests/test_browser_copies.py::test_a_copy_in_use_under_its_resolved_path_stays` pass unchanged.
-- [ ] Both callers, the browser command after a shell install and ship cleanup, use the changed function → N/A — read in `.hooks/browser.py` and `.hooks/worktree_cleanup.py`: each calls `remove_old_browsers` with no rule of its own, so the test of that function covers both.
-- [ ] Hook timing of the stop, pre-push, session and guard hooks stays the same → N/A — a timing, not a test: `hook_work.py --base origin/develop` on the standard case and an installed project must give counts head <= base for each hook with a verdict; the result is in Verification. No hook calls `remove_old_browsers`, and the new code runs only inside it.
+- [x] Regression: A revision that pins shell version V removes shell copies with a version lower than V, and keeps V and each newer version → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` fails on develop (V plus 1 is removed) and passes after the change to `.hooks/browser_engine.py`.
+- [x] Red test first: a folder with V minus 1, V, V plus 1 and one other browser copy; after cleanup only V and V plus 1 remain → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` builds V minus 1, V and V plus 1 from `SHELL_VERSION`, a `chrome-` copy and a copy with the shell name and no number version; it fails on develop and passes after the fix.
+- [x] Versions compare as numbers, not as text: a newer copy whose last part has more digits than the pinned one stays → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` (its V plus 1 has one more digit in its last part, so text order would put it before V).
+- [x] A copy whose name is not the shell name plus a number version is removed as today → the same test (both such copies go), and `tests/test_browser_copies.py::test_old_browser_copies_go_unless_pinned_or_in_use` passes unchanged.
+- [x] A copy in use stays, and the markers go, as today → `tests/test_browser_copies.py::test_old_browser_copies_go_unless_pinned_or_in_use` and `tests/test_browser_copies.py::test_a_copy_in_use_under_its_resolved_path_stays` pass unchanged.
+- [x] Both callers, the browser command after a shell install and ship cleanup, use the changed function → N/A — read in `.hooks/browser.py` and `.hooks/worktree_cleanup.py`: each calls `remove_old_browsers` with no rule of its own, so the test of that function covers both.
+- [x] Hook timing of the stop, pre-push, session and guard hooks stays the same → N/A — a timing, not a test: `hook_work.py --base origin/develop` on the standard case and an installed project must give counts head <= base for each hook with a verdict; the result is in Verification. No hook calls `remove_old_browsers`, and the new code runs only inside it.
 
 ## Baseline + execution
 
@@ -60,12 +60,12 @@ N/A — no screen changes; browser cleanup is a command-line step.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red first: `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells` failed on develop code, because cleanup removed the V plus 1 shell copy, and passed with the fix. With versions compared as text, the same test failed. At the reviewed head `b981388e95`: `tests/test_browser_copies.py` and `tests/test_browser_engine.py`, 36 passed; with the other tests that reach the browser engine (`tests/test_parallel_installs.py`, `tests/test_worktree_cleanup.py`, `tests/test_storage_hygiene.py`, `tests/test_tool_pins.py`, `tests/test_browser_sandbox.py`), 148 passed; `tests/test_browser.py` and `tests/test_browser_signin.py`, which import helpers from the engine test file, load without errors. Semgrep performance and Python rules and the hot-path check on `.hooks/browser_engine.py`: 0 findings. `check --base origin/develop` at the Ready plan: every gate passed; tests, performance and security run in the CI shards. `challenge`: plain, run by a new Codex session on gpt-6.3-astra; clean at `b981388e95`. `hook_work.py`, standard case at the same hook code: stop and pre-push counts head <= base: yes, CPU inside the control band: yes. An installed project: session, guard and guard-sibling yes; stop and pre-push gave no verdict, as that project has no change to check.
 E2E: N/A — no user journey; the tests build browser folders in a temporary home.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) Fault on develop (#1579): a cleanup from an older checkout deleted the shell that develop pins, found when a ship cleanup ran from an older checkout → `tests/test_browser_copies.py::test_cleanup_keeps_the_pinned_and_newer_shells`. (2) `check` refused the first commit set: the new test took `tests/test_browser_engine.py` to 1002 lines (HE-FILE-LENGTH) → None — the gate caught it before push; the cleanup tests moved to their own file in their own commit. (3) `check` then refused an old plan that named a moved test by its old path → None — the gate caught it; the three old plans now name the new path. (4) `check` refused two acceptance rows with no test name or N/A reason → None — the plan check caught it at its own stage. (5) The second reader found 14 points, 13 accepted → None — the reader step caught them before build.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
