@@ -728,15 +728,42 @@ def test_a_plan_carry_then_a_rebase_onto_a_hook_change_carries_as_a_same_change_
     carries_as_a_same_change_rebase(branch)
 
 
+def walked_shape(linked: Path, shape: str) -> str:
+    """The move log of the branch `linked` in one shape; the revision that the walk is asked about."""
+    write_parts(linked, {"extra.py": "value = 2\n"})
+    first = commit(linked, "first")
+    write_parts(linked, {"extra.py": "value = 3\n"})
+    if shape.startswith("newest-reset"):
+        git(linked, "switch", "-q", "--detach")
+        rebuilt = commit(linked, "rebuilt")
+        git(linked, "branch", "-f", "linked", rebuilt)
+        git(linked, "switch", "-q", "linked")
+        return rebuilt if shape == "newest-reset-is-asked" else first
+    head = commit(linked, "second")
+    if shape == "detached":
+        git(linked, "switch", "-q", "--detach")
+    return head
+
+
+@pytest.mark.parametrize(
+    ("shape", "limit"),
+    [
+        ("newest-reset-is-asked", 0),
+        ("newest-reset-not-asked", 0),
+        ("entries", 1),
+        ("detached", 0),
+    ],
+)
 def test_one_review_walk_in_a_linked_worktree_finds_the_review_folder_at_most_once(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shape: str,
+    limit: int,
 ) -> None:
     linked = tmp_path / "linked"
     git(branch, "worktree", "add", "-q", "-b", "linked", str(linked))
-    write_parts(linked, {"extra.py": "value = 2\n"})
-    commit(linked, "first")
-    write_parts(linked, {"extra.py": "value = 3\n"})
-    head = commit(linked, "second")
+    asked = walked_shape(linked, shape)
     starts: list[list[str]] = []
     real: Callable[..., object] = subprocess.Popen
 
@@ -744,15 +771,8 @@ def test_one_review_walk_in_a_linked_worktree_finds_the_review_folder_at_most_on
         starts.append([str(part) for part in args] if isinstance(args, list) else [])
         return real(args, *rest, **keywords)
 
-    def folder_starts() -> int:
-        found = sum("--git-common-dir" in args for args in starts)
-        starts.clear()
-        return found
-
     monkeypatch.setattr(subprocess, "Popen", counting)
-    walked = challenge_carry.last_completed_review(linked, head), folder_starts()
-    git(linked, "switch", "-q", "--detach")
-    starts.clear()
-    unwalked = challenge_carry.last_completed_review(linked, head), folder_starts()
+    walked = challenge_carry.last_completed_review(linked, asked)
     monkeypatch.setattr(subprocess, "Popen", real)
-    assert (walked, unwalked) == ((("", {}), 1), (("", {}), 0))
+    folders = sum("--git-common-dir" in args for args in starts)
+    assert (walked, folders) == (("", {}), limit)
