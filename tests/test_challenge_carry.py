@@ -90,9 +90,9 @@ def carries_as_a_same_change_rebase(branch: Path) -> None:
     """After `carries` gave the clean result: no reviewer request was made, and the head carries only because its delta round has nothing to read."""
     head = git(branch, "rev-parse", "HEAD")
     assert challenge_host.requests(branch) == []
-    assert (
-        challenge_host.finished(branch, head)["carried_reason"] == "same-change-rebase"
-    )
+    record = challenge_host.finished(branch, head)
+    assert record["outcome"] == "clean"
+    assert record["carried_reason"] == "same-change-rebase"
 
 
 @pytest.fixture
