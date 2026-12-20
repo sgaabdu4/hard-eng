@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import conftest
 import pytest
@@ -205,6 +207,20 @@ def test_two_runs_without_a_base_folder_each_get_their_own_and_remove_it(
     output, _ = third.communicate(timeout=240)
     assert third.returncode == 0, output
     assert Path(base_rows(tmp_path)[-1]["base"]) == given.resolve()
+
+
+def test_a_worker_or_a_caller_keeps_its_base_folder_and_a_plain_run_gets_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def chosen(basetemp: str | None, *, worker: bool) -> str | None:
+        monkeypatch.setattr(conftest, "IN_WORKER", worker)
+        config = SimpleNamespace(option=SimpleNamespace(basetemp=basetemp))
+        conftest.pytest_configure(cast("pytest.Config", config))
+        return config.option.basetemp
+
+    assert chosen("given", worker=False) == "given"
+    assert chosen(None, worker=True) is None
+    assert chosen(None, worker=False) == str(conftest.SEAL / "t")
 
 
 def test_the_sweep_keeps_a_live_owners_folder_an_old_name_a_link_and_a_file(
