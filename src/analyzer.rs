@@ -187,6 +187,7 @@ impl Packages {
 fn directives(
     entry: &Path,
     app: &Path,
+    repository: &Path,
     packages: &Packages,
     seen: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
@@ -196,7 +197,10 @@ fn directives(
             continue;
         }
         for dir in file.ancestors().skip(1) {
-            if dir == app || packages.roots.contains(dir) {
+            if dir == app
+                || packages.roots.contains(dir)
+                || (dir.starts_with(repository) && !dir.starts_with(app))
+            {
                 break;
             }
             for name in [CONFIG, "pubspec.yaml"] {
@@ -235,7 +239,7 @@ struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
-    fn key(&self, mut inspect: impl FnMut(&Path, &Packages)) -> Result<String, String> {
+    fn key(&self, mut inspect: impl FnMut(&Path, &Path, &Packages)) -> Result<String, String> {
         let top = git::repository(self.root).map_err(|e| e.0)?;
         let prefix = self.root.strip_prefix(&top).map_err(|e| e.to_string())?;
         let mut packages = packages(self.root)?;
@@ -292,7 +296,7 @@ impl Inputs<'_> {
                         && path.starts_with(prefix)
                         && path.extension().is_some_and(|ext| ext == "dart")
                     {
-                        inspect(&dir.join(path), &packages);
+                        inspect(&dir.join(path), &top, &packages);
                     }
                     Ok(())
                 })
@@ -332,7 +336,7 @@ pub(crate) fn run(
         base: &base,
         store,
     };
-    let mut key = inputs.key(|_, _| {});
+    let mut key = inputs.key(|_, _, _| {});
     let hit = if let (Some(store), Ok(key)) = (store, &key)
         && let Lookup::Report(bytes) = store.lookup(key)
     {
@@ -356,9 +360,9 @@ pub(crate) fn run(
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
         let mut refusal = None;
         let mut seen = BTreeSet::new();
-        let after = |file: &Path, packages: &Packages| {
+        let after = |file: &Path, repository: &Path, packages: &Packages| {
             if store.is_some() && refusal.is_none() {
-                refusal = directives(file, &root, packages, &mut seen).err();
+                refusal = directives(file, &root, repository, packages, &mut seen).err();
             }
         };
         if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
