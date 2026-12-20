@@ -348,6 +348,12 @@ def test_each_spelling_of_an_automatic_worker_count_gets_the_cap(
     ("role", "command", "variables", "memory", "reads"),
     [
         ("lint", AUTO, {}, 4 * GIB, 0),
+        ("tests", ["tool", "-n", "auto"], {}, 4 * GIB, 0),
+        ("tests", ["pytest"], {}, 4 * GIB, 0),
+        ("tests", ["pytest", "-n", "4"], {}, 4 * GIB, 0),
+        ("tests", [*AUTO, "-n", "4"], {}, 4 * GIB, 0),
+        ("tests", [*AUTO, "--maxprocesses=3"], {}, 4 * GIB, 1),
+        ("tests", [*AUTO, "--maxprocesses", "3"], {}, 4 * GIB, 1),
         ("tests", AUTO, {}, None, 1),
         ("tests", AUTO, {}, 16 * GIB, 1),
         ("tests", [*AUTO[:3], "--directory", "app", *AUTO[3:]], {}, 4 * GIB, 1),
@@ -400,6 +406,26 @@ def test_a_settings_file_beside_the_test_paths_that_caps_the_workers_keeps_the_c
         (tmp_path / folder).mkdir()
     (tmp_path / "b" / "pytest.ini").write_text("[pytest]\naddopts = --maxprocesses=1\n")
     command = ["pytest", "-n", "auto", "a", "b"]
+    assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
+
+
+def test_a_doctest_file_that_the_path_reader_does_not_take_keeps_the_command(
+    tmp_path: Path, plain: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --maxprocesses=1\n")
+    for folder in ("tests", "docs"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "tests" / "pytest.ini").write_text("[pytest]\n")
+    (tmp_path / "docs" / "usage.txt").write_text(">>> 1\n1\n")
+    command = ["pytest", "-n", "auto", "tests", "docs/usage.txt"]
+    assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
+
+
+def test_an_argument_file_that_the_path_reader_does_not_take_keeps_the_command(
+    tmp_path: Path, plain: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "ci-args.txt").write_text("-o\naddopts=--maxprocesses=1\n")
+    command = ["pytest", "-n", "auto", "@ci-args.txt"]
     assert gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0] == [command]
 
 
