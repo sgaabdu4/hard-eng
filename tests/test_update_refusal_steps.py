@@ -264,6 +264,8 @@ def test_the_printed_step_ends_a_setup_refusal_over_other_bytes(
     assert step.startswith("move or rename them, then rerun setup"), refused.stderr
     assert ".mcp.json" in named.split(", "), named
     assert (target / ".mcp.json").read_text() == PRIVATE_MCP
+    assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
+    assert ".mcp.json" in (target / update_runner.RESULT_FILE).read_text()
     for name in named.split(", "):
         (target / name).rename(target / f"{name}.mine")
     rerun = subprocess.run(
