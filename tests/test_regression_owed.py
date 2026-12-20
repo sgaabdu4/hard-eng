@@ -1,10 +1,13 @@
 """Each regression candidate that a check does not prove is named as owed, with its reason (#1634)."""
 
+import json
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 import gate_schedule
@@ -12,6 +15,7 @@ import process_group
 import project_files
 import pytest
 import regression_red
+import test_shards
 from conftest import commit, git
 from gate_config import Gate, Group
 from plan_order import RegressionCandidate, order_problem
@@ -21,7 +25,9 @@ from test_regression_red import (
     _stub_finish_check,
     _write_py_report,
 )
+from test_shards import project_groups
 
+shard_project = test_shards.shard_project
 TEST = "tests/test_calc.py"
 TAX = f"{TEST}::test_tax"
 RATE = f"{TEST}::test_rate"
@@ -132,13 +138,33 @@ def test_an_unsupported_language_owes_the_proof(owe: Owe, fix: str) -> None:
 
 
 def test_a_gate_of_another_shard_owes_the_proof_to_that_shard(
-    owe: Owe, fix: str
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    out = owe([_python_group(part="2")], [_cand(fix)], shard="1")
-    reason = (
-        "its tests gate ./tests@shard runs in shard 2; the job of shard 2 proves it"
+    groups = project_groups(2)
+    config = json.dumps({"packages": groups, "shared": []})
+    (shard_project / "hard-eng.gates.json").write_text(config)
+    with (shard_project / ".git/config").open("a") as settings:
+        settings.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
+    fix = commit(shard_project, "fix")
+    chosen = process_group.select_gate(groups, None, "1", groups)
+    names = ["tests/test_b.py", "tests/check_c.py"]
+    files = frozenset({"lib.py"})
+    cands = [RegressionCandidate(n, "test_it", "test_it", files, fix) for n in names]
+    owed = partial(_owed, shard_project, capsys, monkeypatch, chosen, cands)
+    unknown = (
+        "the report of its tests gate ./tests@shard holds no passing result for it "
+        "from this check"
     )
-    assert out == _expect(reason, TAX)
+    assert owed(shard="1") == _expect(unknown, *(f"{n}::test_it" for n in names))
+    gate = chosen[0]["checks"][0]
+    assert runner.run_gate(chosen[0], gate, 300, threading.Lock(), groups) is False
+    assert owed(shard="1") == [
+        "Hard Eng: regression proof owed: 2 tests run in shard 2; that job proves them.",
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
 
 
 def test_a_failed_install_owes_the_proof(
@@ -299,11 +325,6 @@ def test_a_gate_with_no_language_owes_the_proof(owe: Owe, fix: str) -> None:
     cand = RegressionCandidate("src/lib.rs", "test_tax", "test_tax", files, fix)
     reason = "the group of its tests gate ./tests names no language"
     assert owe(groups, [cand]) == _expect(reason, "src/lib.rs::test_tax")
-
-
-def test_a_gate_outside_this_shard_job_owes_the_proof(owe: Owe, fix: str) -> None:
-    out = owe([_python_group()], [_cand(fix)], shard="1")
-    assert out == _expect("its tests gate ./tests does not run in this shard job", TAX)
 
 
 def test_an_owed_case_is_named_by_its_full_plan_node(
