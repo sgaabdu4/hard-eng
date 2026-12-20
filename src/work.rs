@@ -364,8 +364,10 @@ pub struct TempFolder(PathBuf);
 
 impl TempFolder {
     pub fn create(prefix: &str) -> Result<TempFolder, CheckError> {
-        let path = git::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), unique()));
-        fs::create_dir_all(&path).map_err(io)?;
+        let parent = git::temp_dir();
+        fs::create_dir_all(&parent).map_err(io)?;
+        let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+        fs::create_dir(&path).map_err(io)?;
         Ok(TempFolder(path))
     }
 
@@ -500,9 +502,12 @@ pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), Check
 }
 
 pub fn unique() -> u128 {
-    std::time::SystemTime::now()
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos())
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    (nanos << u64::BITS) | u128::from(NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 pub fn tool_command(program: &Path, root: &Path) -> Command {
