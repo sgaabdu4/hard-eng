@@ -8,6 +8,8 @@
 
 ## Limits
 
+- Each tree hash removes its temporary Git index before returning, including on an ordinary error. A forced kill during the copy or Git commands can still leave that index or its lock in the temporary folder. Later checks do not scan for abandoned copies.
+
 - Linux verification at 50,000 installed files varied with load. On eight CPUs the initial one-minute load averages across builds ranged from 6.91 to 13.44. Four workers at load 8.36 took 87.785 ms median and 123.168 ms worst. Eight workers at load 6.91 took 89.456 ms median and 119.458 ms worst. Both medians met 100 ms. In the interleaved repeat at load 15.32 to 14.86, four workers took 140.557 ms median and 167.199 ms worst. Eight took 104.212 ms median and 160.979 ms worst. Neither measure met 100 ms on that repeat. See [Linux timings](README.md#warm-verification-on-linux) for all sizes.
 
 - The inspection graph keeps whole package jobs. A runtime reader of another package must declare that dependency. An imported file can also be read through a worker, preload or file operation that leaves no import edge.

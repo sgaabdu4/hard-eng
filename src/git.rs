@@ -798,6 +798,7 @@ impl TreeHasher {
         refuse_hidden(&top)?;
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
+        let _copy = IndexCopy(&self.index);
         match fs::copy(&real, &self.index) {
             Ok(_) => keep_index_time(&real, &self.index)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
@@ -819,9 +820,11 @@ fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
         .set_modified(fs::metadata(real)?.modified()?)
 }
 
-impl Drop for TreeHasher {
+struct IndexCopy<'a>(&'a Path);
+
+impl Drop for IndexCopy<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.index);
+        let _ = fs::remove_file(self.0);
     }
 }
 
