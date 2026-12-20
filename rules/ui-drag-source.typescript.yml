@@ -4,7 +4,7 @@ scope: web
 rule:
   any:
     - kind: call_expression
-      regex: '^useSensors\s*\('
+      regex: '(^|\.)useSensors\s*\('
       not:
         inside:
           kind: program

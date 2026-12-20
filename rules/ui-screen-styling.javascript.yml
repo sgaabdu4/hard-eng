@@ -16,7 +16,7 @@ rule:
       regex: '(?:^|\s)(?:[\w-]+:)*-?(?:(?:p[xytrblse]?|m[xytrblse]?|space-[xy]|gap(?:-[xy])?|inset(?:-[xy])?|top|right|bottom|left|w|h|min-[wh]|max-[wh]|size|basis|bg|text|font|leading|tracking|rounded|border|shadow|ring|outline|divide|opacity|overflow|z|flex|grid|grid-cols|grid-rows|(?:col|row)-(?:span|start|end)|items|justify|self|place|order|grow|shrink|cursor|transition|duration|ease|scale|translate|rotate|fill|stroke|from|via|to|whitespace|break|select|pointer-events|aspect|object|align)-[\w/.\[\]()%-]+|rounded|border|shadow|ring|outline|flex|inline-flex|grid|inline-grid|grow|shrink|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|static|transition|truncate|sr-only)(?:\s|$)'
       any:
         - inside: {stopBy: end, regex: '^class(Name)?\s*='}
-        - inside: {stopBy: end, kind: call_expression, regex: '^(cn|clsx|classNames|twMerge)\s*\('}
+        - inside: {stopBy: end, kind: call_expression, regex: '(^|\.)(cn|clsx|classNames|twMerge)\s*(?:<[^>]+>)?(?:\?\.)?\s*\('}
         - regex: '(?:^|\s)[\w-]+:\S|^-?(?:p[xytrblse]?|m[xytrblse]?|gap|space|w|h|size|min|max|text|bg|rounded|border|shadow|font|leading|tracking|opacity|inset|translate|scale|rotate|basis|grid|ring|outline|duration|aspect)-(?:.*[\d\[]|(?:xs|sm|base|md|lg|xl|full|screen|auto|none|px|min|max|fit)$)'
           inside:
             stopBy: end
