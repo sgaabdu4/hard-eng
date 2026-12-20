@@ -16,7 +16,6 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             .filter(|h| h.rule.as_deref() == Some(rule))
             .map(|h| h.line)
             .collect::<Option<Vec<_>>>();
-        println!("{path} {source:?} lines {lines:?} partial {partial:?}");
         if lines.as_deref() != Some(expected) || !partial.is_empty() {
             failures.push(format!(
                 "{path} expected {expected:?}, got {lines:?} {partial:?} {source:?}"
@@ -219,7 +218,6 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
     for value in ["{p: 1}", "{h(p): 1}", "{p}", "{h(p)}"] {
         let source = format!("var p = 'a'; void g() {{ final m = {value}; }} f() => RegExp(p);");
         let (hits, partial) = engine.scan([("lib/a.dart", source.as_str())])?.into_parts();
-        println!("{value} findings {hits:?} partial {partial:?}");
         assert!(partial.is_empty());
         assert!(
             !hits
