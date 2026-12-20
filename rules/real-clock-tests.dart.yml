@@ -1,0 +1,77 @@
+id: real-clock-tests
+language: Dart
+scope: test
+oncePerLine: READ
+rule:
+  kind: member_expression
+  regex: '^DateTime\s*\.\s*(?:now|timestamp)$'
+  has: {kind: identifier, regex: '^(?:now|timestamp)$', pattern: $READ}
+---
+bad:
+  - source: |-
+      Future<void> f() async {
+        DateTime.now();
+        DateTime.timestamp();
+      }
+    path: embedded/test/real-clock-tests-bad-0.dart
+    lines: [2, 3]
+  - source: |-
+      Future<void> f() async {
+        DateTime.now(); DateTime.timestamp();
+      }
+    path: test/view_test.dart
+    lines: [2, 2]
+  - source: |-
+      Future<void> f() async {
+        final clock = DateTime.now;
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final clock = DateTime.timestamp;
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        DateTime.now().toUtc();
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      Future<void> f() async {
+        final f = () => DateTime.now();
+      }
+    path: test/view_test.dart
+    lines: [2]
+  - source: |-
+      void f() { DateTime.now(); DateTime.now(); }
+    path: test/view_test.dart
+    lines: [1]
+  - source: |-
+      void f() { DateTime.timestamp(); DateTime.timestamp(); }
+    path: test/view_test.dart
+    lines: [1]
+good:
+  - source: |-
+      Future<void> f() async {
+        clock.now();
+      }
+    path: embedded/test/real-clock-tests-good-0.dart
+near:
+  - source: |-
+      Future<void> f() async {
+        // DateTime.now()
+      }
+    path: embedded/test/real-clock-tests-near-0.dart
+  - source: |-
+      Future<void> f() async {
+        print('DateTime.timestamp()');
+      }
+    path: embedded/test/real-clock-tests-near-1.dart
+  - source: |-
+      Future<void> f() async {
+        DateTime(2020);
+      }
+    path: embedded/test/real-clock-tests-near-2.dart

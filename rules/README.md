@@ -33,7 +33,9 @@ near: ['bad(1)']
 Run `cargo test --lib rules` to check all the examples.
 
 Use `oncePerLine: true` for checks that report only once per source
-line. By default the result contains every matching node.
+line. A capture name such as `oncePerLine: READ` keeps one match per
+distinct captured text on each line. Matches without that capture
+remain separate. By default the result contains every matching node.
 
 ## Matching expressions
 

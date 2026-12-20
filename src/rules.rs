@@ -15,9 +15,16 @@ pub use scope::Context;
 
 const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum OncePerLine {
+    Enabled(bool),
+    Capture(String),
+}
+
 struct Rule {
     syntax: Syntax,
-    once_per_line: bool,
+    once_per_line: OncePerLine,
     scope: Scope,
     when: std::collections::BTreeMap<String, scope::Condition>,
     config: RuleConfig<Language>,
@@ -131,10 +138,10 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
     let once_per_line = yaml
         .as_object_mut()
         .and_then(|obj| obj.remove("oncePerLine"))
-        .map(serde_json::from_value::<bool>)
+        .map(serde_json::from_value::<OncePerLine>)
         .transpose()
         .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+        .unwrap_or(OncePerLine::Enabled(false));
     let syntax = yaml
         .as_object_mut()
         .and_then(|obj| obj.remove("syntax"))
@@ -184,6 +191,11 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
                 let patterns = text.split_once("\n---\n").map_or(text, |(rule, _)| rule);
                 format!("rule {} ({lang}): {e:?}\n{patterns}", config.id)
             })?;
+        if let OncePerLine::Capture(name) = &once_per_line
+            && !compiled.matcher.defined_vars().contains(name.as_str())
+        {
+            return Err(format!("unbound line capture {name}"));
+        }
         for var in when.keys() {
             if !compiled.matcher.defined_vars().contains(var.as_str()) {
                 return Err(format!("unbound scope capture {var}"));
@@ -196,7 +208,7 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
         }
         let rule = Rule {
             syntax,
-            once_per_line,
+            once_per_line: once_per_line.clone(),
             scope,
             when: when.clone(),
             config: compiled,
@@ -283,6 +295,7 @@ fn parse(lang: Language, source: &str) -> Result<Tree, String> {
 
 fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<Vec<u32>, String> {
     let expressions = Tree::doc(tree.root().get_doc().with(rule.syntax));
+    let mut seen = std::collections::BTreeSet::new();
     let mut result = expressions
         .root()
         .find_all(&rule.config.matcher)
@@ -303,6 +316,13 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
                     .is_none_or(|node| condition.accepts(node))
             })
         })
+        .filter(|m| match &rule.once_per_line {
+            OncePerLine::Capture(name) => m
+                .get_env()
+                .get_match(name)
+                .is_none_or(|key| seen.insert((m.start_pos().line(), key.text().into_owned()))),
+            OncePerLine::Enabled(_) => true,
+        })
         .map(|m| {
             // The Python module node starts after leading whitespace.
             if rule.scope == Scope::Module && m.parent().is_none() {
@@ -311,7 +331,7 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
             u32::try_from(m.start_pos().line() + 1).map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, String>>()?;
-    if rule.once_per_line {
+    if matches!(rule.once_per_line, OncePerLine::Enabled(true)) {
         result.dedup();
     }
     Ok(result)
