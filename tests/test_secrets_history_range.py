@@ -39,7 +39,7 @@ def test_history_scan_covers_only_commits_a_known_base_lacks(
 SINCE = "Secret history scan covers commits since "
 WIDE = (
     "Secret history scan covers every remote branch, every tag and HEAD, as no base "
-    "resolved; `--base <remote default branch>` scans only this branch's commits.\n"
+    "resolved; `check --base <remote default branch>` scans only this branch's commits.\n"
 )
 KEY = "AKIA" + "IOSFODNN7EXAMPLQ\n"
 
