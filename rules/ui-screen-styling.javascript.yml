@@ -1,0 +1,52 @@
+id: ui-screen-styling
+language: JavaScript
+scope: screen
+rule:
+  any:
+    - kind: import_statement
+      has:
+        field: source
+        regex: '\.(css|scss|less)["'']$'
+    - pattern: require($FILE)
+    - kind: property_identifier
+      regex: '^style$'
+      inside: {regex: '^style\s*='}
+    - kind: string_fragment
+      regex: '(?:^|\s)(?:[\w-]+:)*-?(?:(?:p[xytrblse]?|m[xytrblse]?|space-[xy]|gap(?:-[xy])?|inset(?:-[xy])?|top|right|bottom|left|w|h|min-[wh]|max-[wh]|size|basis|bg|text|font|leading|tracking|rounded|border|shadow|ring|outline|divide|opacity|overflow|z|flex|grid|grid-cols|grid-rows|(?:col|row)-(?:span|start|end)|items|justify|self|place|order|grow|shrink|cursor|transition|duration|ease|scale|translate|rotate|fill|stroke|from|via|to|whitespace|break|select|pointer-events|aspect|object|align)-[\w/.\[\]()%-]+|rounded|border|shadow|ring|outline|flex|inline-flex|grid|inline-grid|grow|shrink|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|static|transition|truncate|sr-only)(?:\s|$)'
+      any:
+        - inside: {stopBy: end, regex: '^class(Name)?\s*='}
+        - inside: {stopBy: end, kind: call_expression, regex: '^(cn|clsx|classNames|twMerge)\s*\('}
+        - regex: ':|^-?(?:p[xytrblse]?|m[xytrblse]?|gap|space|w|h|size|min|max|text|bg|rounded|border|shadow|font|leading|tracking|opacity|inset|translate|scale|rotate|basis|grid|ring|outline|duration|aspect)-(?:.*[\d\[]|(?:xs|sm|base|md|lg|xl|full|screen|auto|none|px|min|max|fit)$)'
+          inside:
+            stopBy: end
+            any: [{kind: variable_declarator}, {kind: pair}, {kind: return_statement}]
+          not:
+            inside:
+              stopBy: end
+              kind: arguments
+constraints:
+  FILE:
+    regex: '\.(css|scss|less)["'']$'
+---
+bad:
+  - source: |-
+      import "./a.css";
+      const x=<Box className="p-4" style={s}/>
+    lines: [1, 2, 2]
+  - source: 'const x=clsx("hover:bg-red-500")'
+    lines: [1]
+  - source: 'require("./a.scss")'
+    lines: [1]
+  - source: 'const a="p-4"'
+    lines: [1]
+good:
+  - 'const x=<Box tone="quiet"/>'
+near:
+  - 'const x=<Box className="brand"/>'
+  - 'import "./file.js"'
+  - 'const x=<Box title="flex"/>'
+  - 'const x=<Box className="h pl from top row col size"/>'
+  - 'record("left-out", result)'
+  - 'const a="bg-accent"'
+  - 'const a="transition-opacity"'
+  - 'const labels={fixed:"fixed price"}'

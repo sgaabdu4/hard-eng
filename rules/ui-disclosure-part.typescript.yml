@@ -1,0 +1,37 @@
+id: ui-disclosure-part
+language: TypeScript
+scope: screen
+rule:
+  any:
+    - kind: identifier
+      regex: '^details$'
+      inside: {field: name, regex: '^<details\b'}
+    - kind: property_identifier
+      regex: '^aria-expanded$'
+      inside:
+        inside:
+          regex: '^<[\w.]'
+          not:
+            regex: '\baria-haspopup\b|\brole\s*=\s*\{?\s*["'']combobox'
+          any:
+            - regex: '(?i)chevron|caret|expand_?(more|less)|arrow-?down|angle-?down|[▾▼⌄]'
+            - inside:
+                regex: '(?i)^<[\w.][\s\S]*(chevron|caret|expand_?(more|less)|arrow-?down|angle-?down|[▾▼⌄])'
+---
+bad:
+  - source: |-
+      const el=<><details/>
+      <details>more</details></>
+    lines: [1, 2]
+  - source: 'const x=<Toggle aria-expanded={on}><ChevronDown/></Toggle>'
+    lines: [1]
+  - source: 'const x=<Toggle aria-expanded={on} icon="caret"/>'
+    lines: [1]
+good:
+  - 'const x=<Disclosure/>'
+near:
+  - 'const x=<Toggle aria-expanded={on} aria-haspopup="menu"><Chevron/></Toggle>'
+  - 'const x=<Toggle role="combobox" aria-expanded={on}>▾</Toggle>'
+  - 'const x=<Toggle aria-expanded={on}>more</Toggle>'
+  - 'const x=<Details/>'
+  - 'const s="<details>"'
