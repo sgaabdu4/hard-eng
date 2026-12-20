@@ -777,6 +777,20 @@ def print_result(
         print("\n".join([*findings_lines(record), note, *block_lines(record)]))
 
 
+def head_and_tree(root: Path) -> list[str]:
+    """The head and its tree; on a detached HEAD, first one line that a history rewrite drops the earlier reads that no kept commit or equal tree links."""
+    head, tree, ref = git_text(
+        root, "rev-parse", "HEAD", "HEAD^{tree}", "--symbolic-full-name", "HEAD"
+    ).split()
+    if ref == "HEAD":
+        print(
+            "look: HEAD is detached, so an earlier read counts only through a commit that HEAD holds "
+            "or a commit with the same tree; check out the branch before you rewrite its history, "
+            "or the rewrite drops those reads."
+        )
+    return [head, tree]
+
+
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
     from look_passes import base_point, branch_point, with_passes
@@ -793,7 +807,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     if (submode := _submode_result(root, args)) is not None:
         return submode
     images = image_files(args.images)
-    head, tree = git_text(root, "rev-parse", "HEAD", "HEAD^{tree}").split()
+    head, tree = head_and_tree(root)
     keep("run", ("trees", str(root), head), dict).setdefault(head, tree)
     rel_plan, scope, plan_digest, decisions = plan_inputs(root, args.plan, head)
     design, design_digest = design_text(root), design_hash(root)
