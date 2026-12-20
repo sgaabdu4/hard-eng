@@ -53,6 +53,52 @@ def test_a_renamed_picture_gets_the_design_delta_read_of_its_kept_name(
     assert renamed == kept
 
 
+def carried_chain(home: Path, project: Path, last: str) -> tuple[dict, str]:
+    """r-390.png read clean, a removed design line holds it back as s-390.png, then an added line and the name `last`; the record and prompt of that third run."""
+    from test_look_rename import KEPT, NEW, capture, design, first_read, move, new_item
+
+    image = first_read(home, project)
+    design(project, KEPT)
+    image = move(image, project, "s-390.png")
+    held = run_look(project, "codex", [image])
+    assert held["outcome"] == "clean" and "carried_from" in held["images"][0]
+    design(project, KEPT, NEW)
+    if last == image.name:
+        capture(image, project)
+    else:
+        image = move(image, project, last)
+    log = install_agent(home, "claude", 1, new_item(NEW.rstrip(".")))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "codex", [image])
+    return record, prompt_text(log).replace(str(home), "HOME")
+
+
+def test_a_rename_after_a_carried_rename_counts_a_quoted_new_item(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_rename import NEW
+
+    record, _ = carried_chain(tmp_path, project, "t-390.png")
+    assert record["outcome"] == "findings"
+    (line,) = [rule for rule in record["rules"] if rule.startswith("Design system:")]
+    assert f'"{NEW.rstrip(".")}"' in line
+    assert record.get("not_counted", []) == []
+
+
+def test_a_rename_after_a_carried_rename_reads_as_its_kept_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ends = []
+    for last in ("s-390.png", "t-390.png"):
+        home = tmp_path / last.partition("-")[0]
+        home.mkdir()
+        record, prompt = carried_chain(home, look_project(home, monkeypatch), last)
+        ends.append((record["outcome"], record["rules"], prompt))
+    kept, renamed = ends
+    assert DELTA_NOTE in kept[2]
+    assert renamed == kept
+
+
 def test_a_renamed_an_untouched_and_a_new_picture_each_get_their_read(
     tmp_path: Path, project: Path
 ) -> None:
