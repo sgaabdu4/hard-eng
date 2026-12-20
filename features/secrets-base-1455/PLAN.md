@@ -82,6 +82,7 @@ Single source: the wide range → one `gitleaks_scan` constant, used by the load
 Blockers: None
 Handoff: Approval
 Authority: Autonomous — the coordinator's builder brief of 20 Dec 2026 authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
+Review declined: tests/test_secrets_history_range.py:69 the adoption regression does not run a judged update that selects the history gate and prove that a new secret blocks adoption :: this branch changes only the base that `adopt` gives to the loader (one line of `gate_runner.adopt`) and the moment when the scan resolves its range; which gates a judged update runs and the refusal of a failed secrets gate are unchanged and keep their own tests (`tests/test_debt_update.py::test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed`, `tests/test_debt.py::test_tests_lockfiles_and_secrets_never_become_debt`); the stub test proves the arguments of the one changed call, and the scan test runs the real scan through the same loader with those arguments, so the two tests join at that call
 
 ## Acceptance + steps
 
