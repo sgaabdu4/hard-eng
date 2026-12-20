@@ -259,15 +259,19 @@ def test_a_passed_merge_stage_says_once_to_run_later_steps_from_the_main_checkou
     def fail(_state: dict[str, str]) -> None:
         raise ShippingError("glab query failed: 405 Method Not Allowed")
 
-    notice = "run later steps from the main checkout"
+    notice = (
+        "Run later steps from the main checkout, because a host app can remove the "
+        "task worktree after the merge. Copy the ignored files you need out of the "
+        "task worktree first."
+    )
     repo, url, _state, _calls = gitlab_merge_world(tmp_path, monkeypatch, fail)
     monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
     assert ship_actions.run(repo, None, url, "ready", None, None) == 0
     with pytest.raises(ShippingError, match="405 Method Not Allowed"):
         ship_actions.run(repo, None, url, "merge", None, "rebase")
-    assert notice not in capsys.readouterr().out.lower()
+    assert "main checkout" not in capsys.readouterr().out
     (tmp_path / "landed").mkdir()
     repo, url, _state, _calls = gitlab_merge_world(tmp_path / "landed", monkeypatch)
     assert ship_actions.run(repo, None, url, "ready", None, None) == 0
     assert ship_actions.run(repo, None, url, "merge", None, "rebase") == 0
-    assert capsys.readouterr().out.lower().count(notice) == 1
+    assert capsys.readouterr().out.splitlines().count(notice) == 1
