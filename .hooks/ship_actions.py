@@ -78,8 +78,10 @@ OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
 TIDY_PROGRAM = (
-    "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
-    "from stale_updates import tidy; tidy(Path.cwd(), forced=True)"
+    "import shutil, sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\n"
+    "try:\n    from stale_updates import tidy\n"
+    "    tidy(Path.cwd(), forced=True, session=Path(sys.argv[2]))\n"
+    "finally:\n    shutil.rmtree(sys.argv[1], ignore_errors=True)\n"
 )
 
 
@@ -881,15 +883,28 @@ def pass_review(shipment: Shipment) -> None:
     record_ship(s.root, number, s.head_sha, s.method, s.delivery_target)
 
 
-def start_tidy(root: Path) -> None:
-    """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
+def start_tidy(task: Path) -> None:
+    """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it; it runs in the main checkout from a copy of this code, with the base interpreter behind any virtual environment, no site packages and a temporary folder outside `task`, and keeps `task`, so cleanup can remove `task` while it runs. A base interpreter inside `task` starts nothing; the daily tidy comes later."""
+    from dart_pubspec import safe_temp_base
     from update_runner import TIDY_LOG, lock_file
 
-    log = lock_file(root).with_name(TIDY_LOG)
+    python = os.path.realpath(getattr(sys, "_base_executable", "") or sys.executable)
+    if Path(python).is_relative_to(task.resolve()):
+        return
+    outside = safe_temp_base(task)
+    code = tempfile.mkdtemp(prefix="hard-eng-tidy-code-", dir=outside)
+    shutil.copytree(
+        Path(__file__).parent,
+        code,
+        ignore=shutil.ignore_patterns("__pycache__"),
+        dirs_exist_ok=True,
+    )
+    log = lock_file(task).with_name(TIDY_LOG)
     with log.open("a") as output:
         subprocess.Popen(
-            [sys.executable, "-I", "-c", TIDY_PROGRAM, str(Path(__file__).parent)],
-            cwd=root,
+            [python, "-I", "-S", "-c", TIDY_PROGRAM, code, str(task)],
+            cwd=worktrees(task)[0]["worktree"],
+            env={**os.environ, "TMPDIR": outside},
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
