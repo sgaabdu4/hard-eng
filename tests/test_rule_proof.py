@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import gzip
 import json
 import os
@@ -25,6 +26,40 @@ class Proof(unittest.TestCase):
             compare([], [self.row], digest([]))
         with self.assertRaisesRegex(ValueError, 'ruling'):
             compare([self.item], [[*self.row[:-2], 'ruled', '2026-12-20 round 3']], digest([]))
+
+    @contextmanager
+    def other_repository(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = {'PATH': os.environ['PATH']}
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, env=env)
+
+            git('init', '-q')
+            bare = git('config', '--local', 'core.bare')
+            try:
+                yield root, dict(env, GIT_DIR=str(root / '.git'),
+                                 GIT_INDEX_FILE=str(root / '.git/index'))
+            finally:
+                self.assertEqual((git('rev-list', '--all'), git('ls-files', '--stage'),
+                                  git('config', '--local', 'core.bare')), (b'', b'', bare))
+
+    def test_pre_push_clears_git_variables_before_running_the_checkout_gate(self):
+        with self.other_repository() as (root, env), tempfile.TemporaryDirectory() as cwd:
+            gate = root / 'gate.sh'
+            gate.write_text('#!/bin/sh\nenv\n')
+            gate.chmod(0o755)
+            env.update(GIT_WORK_TREE=str(root), GIT_COMMON_DIR=str(root / '.git'), BASE_SHA='keep')
+            output = subprocess.check_output([proof.ROOT / '.githooks/pre-push'], cwd=cwd, env=env,
+                                             text=True)
+            self.assertIn('BASE_SHA=keep', output.splitlines())
+            self.assertEqual([line.split('=', 1)[0] for line in output.splitlines()
+                              if line.startswith('GIT_')], [])
+
+    def test_scratch_commits_leave_the_callers_repository_untouched(self):
+        with self.other_repository() as (_, env), patch.dict(os.environ, env, clear=True):
+            self.test_rewriting_both_answers_cannot_forge_the_reference()
 
     def test_rewriting_both_answers_cannot_forge_the_reference(self):
         with tempfile.TemporaryDirectory() as folder:
