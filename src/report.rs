@@ -449,10 +449,19 @@ fn file_count(text: &str) -> Option<usize> {
     if text == "1 file" {
         return Some(1);
     }
-    text.strip_suffix(" files")?
-        .parse()
-        .ok()
-        .filter(|n: &usize| *n > 1)
+    let raw = text.strip_suffix(" files")?;
+    if let Some((first, rest)) = raw.split_once(',')
+        && (first.is_empty()
+            || first.len() > 3
+            || first.starts_with('0')
+            || !first.bytes().all(|c| c.is_ascii_digit())
+            || !rest
+                .split(',')
+                .all(|group| group.len() == 3 && group.bytes().all(|c| c.is_ascii_digit())))
+    {
+        return None;
+    }
+    raw.replace(',', "").parse().ok().filter(|n: &usize| *n > 1)
 }
 
 fn check_summary(line: &str, errors: usize) -> bool {

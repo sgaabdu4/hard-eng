@@ -1577,6 +1577,64 @@ fn format_of_a_file_name_that_looks_like_a_failure_line_gives_no_count()
     Ok(())
 }
 
+#[test]
+fn grouped_file_counts_in_real_bun_type_reports() -> Result<(), Box<dyn Error>> {
+    use hard_eng::report::{Format, Outcome as Report, read};
+    let dir = scratch("check-grouped-count")?;
+    let bun = tool_path("bun")?;
+    fs::write(
+        dir.join("tsconfig.json"),
+        r#"{"compilerOptions":{"noEmit":true,"types":[]}}"#,
+    )?;
+    for i in 0..1001 {
+        fs::write(dir.join(format!("item{i}.ts")), "export const item = 1;\n")?;
+    }
+    let report = dir.join("summary.txt");
+    for valid in [true, false] {
+        if !valid {
+            fs::write(dir.join("item0.ts"), "export const item: number = 'bad';\n")?;
+        }
+        let out = hard_eng::work::tool_command(&bun, &dir)
+            .args([
+                "--config=/dev/null",
+                "check",
+                "--no-script",
+                "--no-pretty",
+                "--all",
+                "-p",
+                "tsconfig.json",
+            ])
+            .output()?;
+        let summary = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.success(), valid, "{summary}");
+        let count = summary
+            .split_whitespace()
+            .find(|word| word.starts_with("1,"))
+            .ok_or_else(|| format!("expected a grouped count in {summary}"))?;
+        fs::write(&report, &summary)?;
+        let result = read(&Format::BunCheck, out.status.code(), &report);
+        if valid {
+            assert_eq!(result, Report::Pass);
+            for broken in ["1,01", "1,,001", "0,001", "1,00x", "1000,001", ",001"] {
+                fs::write(&report, summary.replace(count, broken))?;
+                assert!(
+                    matches!(
+                        read(&Format::BunCheck, Some(0), &report),
+                        Report::Invalid(_)
+                    ),
+                    "{broken}"
+                );
+            }
+        } else {
+            assert!(
+                matches!(result, Report::Findings { count: 1, .. }),
+                "{result:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn plant_incremental_cache(repo: &Repo, config: &str, info: &str) -> Result<(), Box<dyn Error>> {
     let bun = tool_path("bun")?;
     let made = Command::new(&bun)
