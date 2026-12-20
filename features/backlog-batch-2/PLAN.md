@@ -33,7 +33,7 @@ Authority: Autonomous — the coordinator's brief for backlog batch 2 orders the
 
 ## Acceptance + steps
 
-- [ ] Logic: the gap and row test gives one exact gap whatever the machine's `sans-serif` font: the page pins the text edge and the control edge with fixed widths, and the test asserts the exact gap, not a range → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text` passes with DejaVu Sans and with a second font family.
+- [x] Logic: the gap and row test gives one exact gap whatever the machine's `sans-serif` font: the page pins the text edge and the control edge with fixed widths, and the test asserts the exact gap, not a range → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text` passes with DejaVu Sans and with a second font family. Before: `assert 150 < 141` (DejaVu Sans) and `assert 150 < 108` (DejaVu Sans Mono). After: `11 passed` with DejaVu Sans, DejaVu Sans Mono and DejaVu Serif as `sans-serif`; the Mono run also showed that the `Call landlord` gap moved with the font (`996 > 1000` failed), so that row is pinned too.
 - [ ] Regression: two direct runs at the same time with no `--basetemp` get two base folders, each removed when its run ends, and a caller's `--basetemp` still wins → `tests/test_seal_folders.py::test_two_runs_without_a_base_folder_each_get_their_own_and_remove_it`, fixed in `tests/conftest.py`.
 - [ ] Regression: the subagent rule tells a builder to wait for a background run's end notice and, with no notice, to start a background run that ends on the condition; it has no foreground poll, and the file does not grow → `tests/test_polling.py::test_the_subagent_rule_waits_on_a_background_run_and_never_polls`, fixed in `.claude/rules/subagents.md`.
 - [ ] Regression: `check --gate` on a Fallow gate that reads coverage reads the coverage proof from the configured gate group, not from the narrowed one-gate group → `tests/test_fallow_resolved.py::test_a_single_gate_run_reads_the_coverage_proof_from_the_configured_group`, fixed in `.hooks/resolved_settings.py`.
@@ -59,7 +59,7 @@ N/A — tests, rule text and check code only; no visible UI.
 ## Verification
 
 Result: Pending
-Evidence: Pending — focused tests per fix, then static and quick checks.
+Evidence: #1529 — `uv run pytest tests/test_look_reach_browser.py` under three `FONTCONFIG_FILE` mappings of `sans-serif`: `11 passed` each; the other ten tests assert classes and wide margins, and passed under all three fonts.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI or paid-media call.

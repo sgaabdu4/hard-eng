@@ -10,11 +10,12 @@ from test_browser import plain_step, session
 BUTTON = "min-height:44px;min-width:100px;font-size:16px"
 PAGE = (
     "<!doctype html><html lang=en><title>Reach</title>"
-    "<style>body{margin:0;font:16px sans-serif}.row{display:flex;justify-content:space-between;align-items:center}</style>"
+    "<style>body{margin:0;font:16px sans-serif}.row{display:flex;justify-content:space-between;align-items:center}"
+    ".pin>span{width:150px;text-align:right;white-space:nowrap}.pin>button{width:120px;box-sizing:border-box}</style>"
     "<body><main>"
     "<h1>Units</h1>"
-    f"<div class=row style='width:340px'><span>412 3rd Ave</span><button style='{BUTTON}'>Call tenant</button></div>"
-    f"<div class=row style='width:1200px'><span>Unit 4</span><button style='{BUTTON}'>Call landlord</button></div>"
+    f"<div class='row pin' style='width:340px'><span>412 3rd Ave</span><button style='{BUTTON}'>Call tenant</button></div>"
+    f"<div class='row pin' style='width:1200px'><span>Unit 4</span><button style='{BUTTON}'>Call landlord</button></div>"
     f"<div style='width:1200px'><span>Unit 5</span> <button style='{BUTTON}'>Open unit</button></div>"
     "<table style='width:1200px'><tr><td><a href='#'>Unit 6</a></td><td style='width:900px'></td>"
     f"<td><button style='{BUTTON}'>Pay rent</button></td></tr></table>"
@@ -51,9 +52,9 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
     rows = {item["at"]: item for item in record["measured"]["reach"]}
     assert rows["Call tenant"]["row"] == 340
     assert rows["Call tenant"]["to"] == "412 3rd Ave"
-    assert 150 < rows["Call tenant"]["gap"] < 250
+    assert rows["Call tenant"]["gap"] == 340 - 120 - 150
     assert rows["Call landlord"]["row"] == 1200
-    assert rows["Call landlord"]["gap"] > 1000
+    assert rows["Call landlord"]["gap"] == 1200 - 120 - 150
     assert rows["Open unit"]["gap"] < 20
     assert rows["Pay rent"]["to"] == "Unit 6"
     assert 1180 < rows["Pay rent"]["row"] <= 1200
