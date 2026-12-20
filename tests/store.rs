@@ -283,6 +283,26 @@ fn a_sibling_is_in_the_key_whether_untracked_or_ignored() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_coverage_source_outside_the_repository_keeps_both_results_unstored() -> Fine {
+    let repo = ready("store-report-outside")?;
+    let other = repo.root.with_file_name("lib");
+    write(&other, "value.ts", "export const value = 1;\n")?;
+    value_test(&repo, "../../../../lib/value.ts")?;
+    let first = passed(&repo)?;
+    let report = String::from_utf8(lcov_of(&repo)?)?;
+    assert!(
+        report
+            .lines()
+            .any(|s| s.starts_with("SF:") && s.ends_with("lib/value.ts"))
+    );
+    write(&other, "value.ts", "export const value = 2;\n")?;
+    assert_fresh_failure(&repo)?;
+    assert!(first.contains("not stored"), "{first}");
+    assert!(entries(&repo).is_empty());
+    Ok(())
+}
+
 fn entries(repo: &Repo) -> Vec<String> {
     let Ok(listing) = fs::read_dir(repo.store()) else {
         return Vec::new();

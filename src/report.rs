@@ -210,7 +210,7 @@ fn parse_lcov(text: &str) -> Result<Parsed, String> {
     Ok(parsed)
 }
 
-fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
+pub(crate) fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
     const KNOWN: [&str; 10] = [
         "TN:", "FN:", "FNDA:", "FNF:", "FNH:", "BRDA:", "BRF:", "BRH:", "VER:", "FNL:",
     ];

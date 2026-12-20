@@ -483,6 +483,35 @@ impl Reuse {
     }
 }
 
+fn named_sources(loaded: &work::Loaded, folder: &str, bytes: &[u8]) -> bool {
+    let Ok(top) = git::repository(&loaded.root) else {
+        return false;
+    };
+    let Some(files) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| report::read_lcov(s).ok())
+    else {
+        return false;
+    };
+    let cwd = loaded.root.join(folder);
+    files.iter().all(|source| {
+        let Ok(file) = cwd.join(&source.file).canonicalize() else {
+            return false;
+        };
+        if !file.starts_with(&top) || file.starts_with(top.join(".git")) || !file.is_file() {
+            return false;
+        }
+        !file.ancestors().any(|dir| {
+            dir.file_name().is_some_and(|name| name == "node_modules")
+                && dir
+                    .parent()
+                    .and_then(|p| p.strip_prefix(&loaded.root).ok())
+                    .and_then(Path::to_str)
+                    .is_some_and(|p| p.is_empty() || loaded.head_packages.contains(p))
+        })
+    })
+}
+
 fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Saved, CheckError> {
     let needle = loaded.root.as_os_str().as_encoded_bytes();
     let mut outputs = Vec::new();
@@ -499,6 +528,14 @@ fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Sa
         let holds = |bytes: &[u8]| bytes.windows(needle.len()).any(|part| part == needle);
         if holds(&junit) || lcov.as_deref().is_some_and(holds) {
             return Ok(Saved::Refused("an output holds the checkout path"));
+        }
+        if lcov
+            .as_deref()
+            .is_some_and(|bytes| !named_sources(loaded, &start.folder, bytes))
+        {
+            return Ok(Saved::Refused(
+                "coverage sources cannot all be found in the test key",
+            ));
         }
         outputs.push(Output { code, junit, lcov });
     }
