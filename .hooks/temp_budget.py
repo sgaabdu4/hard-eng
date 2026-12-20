@@ -67,10 +67,11 @@ def capped_command(
     import process_group
 
     process_group.TRACKING.cap = None
-    if role not in CAP_ROLES or "pytest" not in command:
+    if role not in CAP_ROLES or "pytest" not in command or not automatic_count(command):
         return command
-    start = len(command) - command[::-1].index("pytest")
-    arguments = command[start:]
+    from shard_discovery import pytest_addopts, runner_arguments
+
+    arguments = runner_arguments(command)
     if "PYTEST_XDIST_AUTO_NUM_WORKERS" in environment or not automatic_count(arguments):
         return command
     try:
@@ -84,13 +85,12 @@ def capped_command(
     memory = available_memory_bytes()
     if memory is None:
         return command
-    from shard_discovery import pytest_addopts
-
     if any(word.startswith(OWN_SETTINGS[0]) for word in pytest_addopts(directory)[1]):
         return command
     from gate_memory import worker_cap
 
     process_group.TRACKING.cap = cap = worker_cap(memory)
+    start = len(command) - len(arguments)
     return [*command[:start], f"--maxprocesses={cap}", *arguments]
 
 
