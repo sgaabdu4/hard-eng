@@ -332,7 +332,9 @@ def test_sampler_rate_allows_the_larger_measured_spread(
     assert hook_work.noise(counted, "sampler reads") == 4
     line = hook_work.verdict("pre-push", counted, timing, None)
     assert f"counts head <= base: {expected}" in line
-    assert ("sampler reads per scan above the allowed spread" in line) == (expected == "no")
+    assert ("sampler reads per scan above the allowed spread" in line) == (
+        expected == "no"
+    )
 
 
 def test_sampler_verdict_uses_the_counts_in_the_table(tmp_path: Path) -> None:
