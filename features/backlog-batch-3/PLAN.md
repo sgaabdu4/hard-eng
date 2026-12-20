@@ -54,7 +54,7 @@ Evidence: Each red test failed on the code before its fix and passes after it. F
 E2E: N/A — each change is a printed line of a command, proved by the tests above.
 Real service: N/A — no service is called; a real iOS resolve needs a Mac and is not checked.
 AI calls: N/A — no AI call.
-Retro: Pending — written at task end.
+Retro: Escaped bugs: each of the five faults passed the tests gate on its PR, because no test read the printed text or the refusal for that case; the gate is the tests gate, and each Regression row above names the case that fails before its fix. Two new test files would have passed 1,000 lines; HE-FILE-LENGTH caught it, and the tests moved to sibling files → None — the existing check worked.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
