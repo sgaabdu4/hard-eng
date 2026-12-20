@@ -385,7 +385,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let folder = crate::work::TempFolder::create("aged-tree")?;
-        let root = folder.path().join("node_modules");
+        let root = folder.path().canonicalize()?.join("node_modules");
         fs::create_dir(&root)?;
         for name in ["one", "two", "extra"] {
             let path = root.join(name);
