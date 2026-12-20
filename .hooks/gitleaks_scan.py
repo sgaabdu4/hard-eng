@@ -17,7 +17,7 @@ FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACC
 PUSHABLE = "--log-opts=--remotes --tags HEAD"
 WIDE_HISTORY = (
     "Secret history scan covers every remote branch, every tag and HEAD, as no base "
-    "resolved; `--base <remote default branch>` scans only this branch's commits."
+    "resolved; `check --base <remote default branch>` scans only this branch's commits."
 )
 
 BIOME_CONFIG = "BIOME_CONFIG_PATH"
