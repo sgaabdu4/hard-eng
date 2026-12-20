@@ -79,13 +79,11 @@ def test_a_closing_word_into_a_base_that_is_not_the_default_branch_is_refused(
 @pytest.mark.parametrize(
     ("line", "base"),
     [
-        ("A check now reads `Closes #12` as a closing line.", "develop"),
-        ("```\nCloses #12\n```", "develop"),
         ("Closes the gap that the old check left.", "develop"),
         ("Refs #12", "develop"),
         ("Closes #12", "main"),
     ],
-    ids=["code-span", "code-block", "no-number", "reference", "default-base"],
+    ids=["no-number", "reference", "default-base"],
 )
 def test_a_closing_line_that_github_ignores_or_that_reaches_the_default_branch_passes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str, base: str
@@ -134,8 +132,32 @@ def test_what_may_follow_a_closing_word_is_refused(line: str, reference: str) ->
 
 @pytest.mark.parametrize(
     "line",
-    ["Closes - #12", "Closes issue #12", "Closes #x12", "Closes:: #12", "Closes#12"],
-    ids=["dash", "word", "no-digit", "two-colons", "no-space"],
+    [
+        "Closes - #12",
+        "Closes issue #12",
+        "Closes #x12",
+        "Closes:: #12",
+        "Closes#12",
+        "Fixes `parse()` #12",
+    ],
+    ids=["dash", "word", "no-digit", "two-colons", "no-space", "code-between"],
 )
 def test_a_thing_just_outside_the_closed_list_passes(line: str) -> None:
     assert closing_problems(f"{line}\n", "develop", lambda: "main") == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "A check now reads `Closes #12` as a closing line.\n",
+        "```\nCloses #12\n```\n",
+        "<!-- Closes #12 -->\n",
+        "Write `Refs #12,\nnot Closes #12` in the body.\n",
+        "The parser now accepts `<!--`.\nFixes #12\n",
+    ],
+    ids=["inline-code", "fence", "comment", "wrapped-span", "quoted-comment-opener"],
+)
+def test_a_closing_word_is_refused_anywhere_in_the_body(body: str) -> None:
+    """The check reads the raw body, not Markdown; a quoted example writes `#N`, not a real issue number."""
+    (problem,) = closing_problems(body, "develop", lambda: "main")
+    assert "Refs #12" in problem
