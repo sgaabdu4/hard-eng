@@ -1117,7 +1117,7 @@ fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
     )
 }
 
-const CHECKED: &[&str] = &["js-lint"];
+const CHECKED: &[&str] = &["js-lint", "js-format"];
 
 fn check_store(repo: &Repo, hit: bool) -> Fine {
     if repo.records.exists() {
@@ -1332,6 +1332,25 @@ fn a_new_bun_pin_misses_stored_checks() -> Fine {
     pin_misses("store-check-pin", CHECKED, |options| {
         hard_eng::check::run_as(options, Writer::DeveloperMachine {}, None)
     })
+}
+
+#[test]
+fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fine {
+    let repo = ready("store-format-failure")?;
+    repo.append(LIST, "\nexport const  counter=1\n")?;
+    for _ in 0..2 {
+        let out = repo.run("check")?;
+        assert!(!out.status.success());
+        assert!(say(&out).contains("list.ts format"));
+        let record = record_of(&repo, "js-format")?;
+        assert_eq!(record.result, Outcome::Failure);
+        assert!(!repo.store().join(record.inputs).exists());
+    }
+    let out = ws::hard_eng(&repo.root, &["format", "--base", &repo.base])?;
+    assert!(out.status.success(), "{}", say(&out));
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    Ok(())
 }
 
 const COVER: &str = "changed-lines-covered";

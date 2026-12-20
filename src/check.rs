@@ -291,6 +291,12 @@ impl Context<'_> {
     fn reusable(&self, name: &str) -> Option<Reusable> {
         let count = self.lintable.len();
         let (file, format, flags, rules) = match name {
+            jobs::FORMAT if count > 0 => (
+                FORMAT_REPORT,
+                Format::BunFmt(count),
+                [FORMAT_ARGS, &[FORMAT_MODE, "--"]].concat(),
+                "",
+            ),
             jobs::LINT if count > 0 => (
                 LINT_REPORT,
                 Format::BunLint(count),
@@ -367,6 +373,8 @@ fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, 
 }
 
 const CONFIG: &str = "--config=/dev/null";
+const FORMAT_REPORT: &str = "js-format.txt";
+const FORMAT_MODE: &str = "--check";
 const FORMAT_ARGS: &[&str] = &[
     CONFIG,
     "fmt",
@@ -455,8 +463,8 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     if context.lintable.is_empty() {
         return skipped(context, NAME, "no changed JavaScript or TypeScript file");
     }
-    let run = exec(context, &format_args("--check", &context.lintable))?;
-    let evidence = context.dir.join("js-format.txt");
+    let run = exec(context, &format_args(FORMAT_MODE, &context.lintable))?;
+    let evidence = context.dir.join(FORMAT_REPORT);
     fs::write(&evidence, [run.stdout, run.stderr].concat()).map_err(io)?;
     Ok(Job {
         name: NAME,
