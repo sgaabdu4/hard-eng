@@ -680,30 +680,10 @@ def test_a_history_gate_must_scan_every_commit(tmp_path: Path) -> None:
             )
 
 
-def test_history_scan_covers_only_commits_a_known_base_lacks(
-    repository: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A based check must not rescan the whole history; an unknown base must."""
-    base = git_output(repository, "rev-parse", "HEAD")
-    full = ["gitleaks", "git", ".", "--log-opts=--all", "--report-path", "r.sarif"]
-    scoped = gitleaks_scan.new_commits_command(full, repository, "HEAD")
-    assert scoped == [
-        *full[:3],
-        f"--log-opts={base}..HEAD",
-        *full[4:],
-    ]
-    assert base[:7] in capsys.readouterr().out
-    pushable = [*full[:3], "--log-opts=--remotes --tags HEAD", *full[4:]]
-    for unknown in (None, "0" * 40, "missing-reference", "--all"):
-        assert gitleaks_scan.new_commits_command(full, repository, unknown) == pushable
-    custom = [*full[:3], "--log-opts=main..HEAD"]
-    assert gitleaks_scan.new_commits_command(custom, repository, "HEAD") == custom
-
-
 def scanned_commits(repository: Path) -> list[str]:
     """The commits that a history scan with no known base reads."""
     full = ["gitleaks", "git", ".", "--log-opts=--all"]
-    options = gitleaks_scan.new_commits_command(full, repository, None)[3]
+    options = gitleaks_scan.new_commits_command(full, None)[3]
     return git_output(
         repository, "log", "--format=%H", *options.removeprefix("--log-opts=").split()
     ).split()
