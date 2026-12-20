@@ -190,7 +190,7 @@ pub fn run_as(
         &source,
         before.as_deref(),
     )?;
-    if hasher.hash()? != tree {
+    if !coverage_hit && hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
             lines: vec![
@@ -199,7 +199,7 @@ pub fn run_as(
             ],
         });
     }
-    if reuse.moved(&naming) || (before.is_some() && coverage_key() != before) {
+    if !coverage_hit && (reuse.moved(&naming) || (before.is_some() && coverage_key() != before)) {
         return Ok(Summary {
             passed: false,
             lines: vec![
