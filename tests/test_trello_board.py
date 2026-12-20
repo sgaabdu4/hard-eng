@@ -35,6 +35,8 @@ from trello_fixtures import (
     load_claim,
     load_mods,
     make_project,
+    paste,
+    save_both_secrets,
     second_machine,
 )
 
@@ -546,12 +548,6 @@ def test_an_upload_body_holds_each_file(project: Project, tmp_path: Path) -> Non
     assert b'name="name"\r\n\r\nProof' in body
 
 
-def paste(folder: Path, name: str, value: str) -> str:
-    pasted = folder / name
-    pasted.write_text(value + "\n")
-    return str(pasted)
-
-
 def test_save_secret_fills_the_main_checkout_from_a_worktree(
     project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -560,8 +556,7 @@ def test_save_secret_fills_the_main_checkout_from_a_worktree(
     worktree = tmp_path / "worktree"
     git(project.main, "worktree", "add", "-q", str(worktree))
     monkeypatch.chdir(worktree)
-    for name, value in (("TRELLO_KEY", KEY), ("TRELLO_TOKEN", TOKEN)):
-        saved = project.run("save-secret", name, paste(tmp_path, name, value))
+    for name, value, saved in save_both_secrets(project, tmp_path):
         assert saved.code == 0, saved.text
         assert saved.payload == {"saved": name}
         assert value not in saved.text
@@ -607,8 +602,7 @@ def test_the_refusal_of_an_unignored_secrets_file_names_a_step_that_works(
     assert refused.code == 1
     assert "save-secret" in str(refused.payload["error"])
     assert ".gitignore" not in str(refused.payload["error"])
-    for name, value in (("TRELLO_KEY", KEY), ("TRELLO_TOKEN", TOKEN)):
-        saved = project.run("save-secret", name, paste(tmp_path, name, value))
+    for _, _, saved in save_both_secrets(project, tmp_path):
         assert saved.code == 0, saved.text
     assert project.run("probe").code == 0
 

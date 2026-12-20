@@ -17,6 +17,7 @@ from trello_fakes import (
     FakeTrello,
     Mods,
     Project,
+    Result,
     make_card,
 )
 
@@ -135,3 +136,16 @@ def make_project(
     monkeypatch.setattr(mods.api, "pause", waits.append)
     monkeypatch.setattr(load_health(), "merged_pulls", serve_pulls([]))
     return Project(main, fake, mods, capsys, waits, real)
+
+
+def paste(folder: Path, name: str, value: str) -> str:
+    pasted = folder / name
+    pasted.write_text(value + "\n")
+    return str(pasted)
+
+
+def save_both_secrets(project: Project, folder: Path) -> list[tuple[str, str, Result]]:
+    return [
+        (name, value, project.run("save-secret", name, paste(folder, name, value)))
+        for name, value in (("TRELLO_KEY", KEY), ("TRELLO_TOKEN", TOKEN))
+    ]
