@@ -1,6 +1,7 @@
 """The review ends in few rounds: the reviewer lists every fault and one mistake in several places once, asks what the outcome does not need, and the working session fixes every place and adds no machinery."""
 
 import re
+import shlex
 from pathlib import Path
 
 import challenge
@@ -389,6 +390,29 @@ def test_the_cut_note_of_a_change_with_thousands_of_files_gives_their_count_and_
     assert len(prompt.encode()) < challenge_bundle.PROMPT_LIMIT_BYTES
 
 
+def test_the_command_of_a_counted_cut_note_prints_each_full_path(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suffix = (
+        "lib/src/features/counter/presentation/notifiers/counter_notifier_{:04}.dart"
+    )
+    for package in ("alpha", "beta"):
+        for index in range(2500):
+            path = branch / "packages" / package / suffix.format(index)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"final value = {index};\n")
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    found = re.fullmatch(
+        r"\[diff cut at \d+ bytes; it cuts or leaves out \d+ files; `(.+)` lists them\]",
+        note,
+    )
+    assert found, note
+    listing = git(branch, *shlex.split(found[1])[1:]).splitlines()
+    for package in ("alpha", "beta"):
+        assert f"packages/{package}/{suffix.format(0)}" in listing
+
+
 def test_a_cut_note_with_too_many_names_for_its_share_gives_the_count_and_the_command() -> (
     None
 ):
@@ -566,4 +590,3 @@ def test_the_cited_rules_part_keeps_to_its_own_cap(branch: Path) -> None:
     assert len(rules.encode()) < challenge_bundle.RULES_BYTES
     assert f"{held[0]}: {REGISTRIES[HE]}" in rules
     assert cited.split("Prepared diff", 1)[1] == uncited.split("Prepared diff", 1)[1]
-
