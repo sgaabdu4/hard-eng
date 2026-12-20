@@ -80,23 +80,25 @@ def test_count_diagnostics_group_random_folders_and_pid_files(
 ) -> None:
     body = """control = '-control-case' in os.getcwd()
     part = 'abcdefgh' if control else 'ijklmnop'
-    temporary = Path(os.environ['TMPDIR']) / f'hard-eng-push-{part}'
-    temporary.mkdir(exist_ok=True)
+    import tempfile
+    root = Path(tempfile.gettempdir())
+    temporary = root / f'hard-eng-pushes-{os.getuid()}' / f'hard-eng-push-{part}'
+    temporary.mkdir(parents=True, exist_ok=True)
     for _ in range(2 if control else 1):
         (temporary / 'result.log').open('a').close()
-        (temporary.parent / f'gate-times.json.{os.getpid()}.tmp').open('a').close()"""
+        (root / f'hard-eng-gate-times.json.{os.getpid()}.tmp').open('a').close()"""
     source, base, head = hooks_repository(tmp_path, body, base_body=body)
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
     paths = [line for line in lines if line.startswith("    ")]
     assert paths == [
-        "    temp '/gate-times.json.<pid>.tmp': base 1, control 2",
-        "    temp '/hard-eng-push-<id>/result.log': base 1, control 2",
+        "    temp '/hard-eng-gate-times.json.<pid>.tmp': base 1, control 2",
+        f"    temp '/hard-eng-pushes-{os.getuid()}/hard-eng-push-<id>/result.log': base 1, control 2",
     ]
 
 
-@pytest.mark.parametrize("word", ["entries", "jscpd", "fallow", "mutation", "sample"])
+@pytest.mark.parametrize("word", ["entries", "jscpd", "fallow", "mutation", "gate"])
 def test_generated_report_folders_leave_only_the_extra_tracked_open(
     word: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -211,14 +213,67 @@ def test_measure_ignores_the_callers_gate_store(
     )
 
 
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        pytest.param("/hard-eng-pushes-42/hard-eng-push-<id>/project/features/workflow", id="tidy_guards.py:563+ship_actions.py:455"),
+        pytest.param("/hard-eng-entries-<id>/report", id="gitleaks_entries.py:157"),
+        pytest.param("/hard-eng-gitleaks-<id>/report", id="gitleaks_scan.py:333"),
+        pytest.param("/hard-eng-gate-<id>/report", id="gitleaks_scan.py:412"),
+        pytest.param("/hard-eng-jscpd-<id>/report", id="reports.py:730"),
+        pytest.param("/hard-eng-fallow-<id>/report", id="fallow_resolved.py:121"),
+        pytest.param("/hard-eng-mutation-<id>/report", id="mutation.py:542"),
+        pytest.param("/hard-eng-dart-parser-<id>/classify.dart", id="dart_coverage.py:108"),
+        pytest.param("/tmp<id>/pipe", id="semgrep/commands/scan.py:1067"),
+        pytest.param("/tmp<id>.txt", id="dependency_bump.py:67"),
+        pytest.param("/tmp<id>.json", id="semgrep/core_runner.py:980"),
+        pytest.param("/tmp<id>.yaml", id="semgrep/core_runner.py:1435"),
+        pytest.param("/semgrep-<id>.yaml", id="semgrep/rule_lang.py:739"),
+        pytest.param("/semgrep-<id>.json", id="semgrep/rule_lang.py:778"),
+        pytest.param("/.semgrep/settings<id>.yml", id="semgrep/settings.py:123"),
+        pytest.param("/hard-eng-gate-times.json.<pid>.tmp", id="gate_times.py:222"),
+        pytest.param("/module.pyc.<id>", id="importlib/_bootstrap_external.py:205"),
+        pytest.param("/hard-eng-pushes-42/hard-eng-push-<id>/project/.git/hard-eng/gate-cache/hard-eng-gate-times.json.<pid>.tmp", id="ship_actions.py:458+gate_times.py:222"),
+    ],
+)
+def test_known_temporary_places_compare_equal(pattern: str) -> None:
+    records: hook_work.OpenCounts = Counter(
+        ("temp ", pattern.replace("<id>", number).replace("<pid>", number))
+        for number in ("12345678", "87654321")
+    )
+    assert hook_work.open_groups(records) == {("temp ", pattern): 2}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/abcdefgh",
+        "/abcdefgh/report",
+        "/hard-eng-sample-abcdefgh/report",
+        "/hard-eng-push-abcdefgh/project/report",
+        "/elsewhere/hard-eng-entries-abcdefgh/report",
+        "/hard-eng-pushes-X/hard-eng-push-abcdefgh/project/report",
+        "/elsewhere/module.pyc.12345",
+        "/elsewhere/hard-eng-gate-times.json.123.tmp",
+        "/tmpabcdefgh.unknown",
+        "/semgrep-abcdefgh.unknown",
+    ],
+)
+def test_other_names_stay_literal(name: str) -> None:
+    push = "/hard-eng-pushes-42/hard-eng-push-abcdefgh/project"
+    records: hook_work.OpenCounts = Counter({("temp ", name): 1, ("temp ", push + name): 2})
+    assert hook_work.open_groups(records) == {
+        ("temp ", name): 1,
+        ("temp ", "/hard-eng-pushes-42/hard-eng-push-<id>/project" + name): 2,
+    }
+
+
 def test_groups_temporary_bytecode_settings_and_directory_probes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     records: hook_work.OpenCounts = Counter(
         {
-            ("temp ", "/cdfk2s9n"): 1,
-            ("temp ", "/f4ypyzx1"): 1,
             ("temp ", "/module.pyc.123456"): 1,
             ("temp ", "/module.pyc.678901"): 1,
             ("", str(tmp_path / ".semgrep/settings43byy43l.yml")): 1,
@@ -229,10 +284,10 @@ def test_groups_temporary_bytecode_settings_and_directory_probes(
         }
     )
     assert hook_work.open_groups(records) == {
-        ("temp ", "/<id>"): 2,
         ("temp ", "/module.pyc.<id>"): 2,
         ("temp ", "/.semgrep/settings<id>.yml"): 2,
-        ("temp ", "/other-prefix-<id>/report"): 2,
+        ("temp ", "/other-prefix-abcdefgh/report"): 1,
+        ("temp ", "/other-prefix-ijklmnop/report"): 1,
         ("clone ", "/coverage"): 1,
     }
 
