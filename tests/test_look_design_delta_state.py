@@ -10,6 +10,7 @@ from test_look import (
     look_project,
     make_images,
     next_head,
+    prompt_text,
     run_look,
 )
 from test_look_design_delta import (
@@ -96,3 +97,56 @@ def test_a_skipped_picture_beside_a_carried_rename_keeps_the_next_rename_counted
     record = run_look(project, "codex", [image])
     assert record["outcome"] == "findings"
     assert f'"{NEW.rstrip(".")}"' in fail_line(record, "Design system")
+
+
+def test_a_first_design_document_gives_a_design_delta_read_of_all_its_lines(
+    tmp_path: Path, project: Path
+) -> None:
+    from conftest import commit
+    from test_look_design_delta import DELTA_NOTE
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "start")
+    image = make_images(project, 1)[0]
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    first = run_look(project, "claude", [image])
+    assert first["outcome"] == "clean" and "design_doc" not in first
+    (project / "DESIGN.md").write_text(f"# Design\n\n## Overview\n{ADDED}\n")
+    commit(project, "design")
+    counted = item(1, "status chip", ADDED)
+    record, prompt = next_round(tmp_path, project, [image], {"Alignment": counted})
+    assert DELTA_NOTE in prompt and ADDED in prompt
+    assert counted in fail_line(record, "Alignment")
+
+
+@pytest.mark.parametrize("first", ["phone", "tablet"])
+def test_an_open_point_on_one_of_two_same_named_files_counts_again_in_any_order(
+    tmp_path: Path, project: Path, first: str
+) -> None:
+    from test_look_design_delta import answer
+
+    designed(project)
+    images = {}
+    for folder in ("phone", "tablet"):
+        (project / folder).mkdir()
+        images[folder] = project / folder / "settings.png"
+        images[folder].write_bytes(PNG + folder.encode())
+    order = [images[first], *(path for name, path in images.items() if name != first)]
+    frame = order.index(images["tablet"]) + 1
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    assert run_look(project, "claude", order)["outcome"] == "clean"
+    add_line(project)
+    point = item(frame, "status chip", ADDED)
+    record, _ = next_round(tmp_path, project, order, {"Alignment": point})
+    assert point in fail_line(record, "Alignment")
+    add_line(project, line="Rows keep their filler number.")
+    still = f"Recheck R1: still shown. {point}"
+    log = install_agent(tmp_path, "claude", 2, answer(2, {"Alignment": point}, still))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", order)
+    recheck = (
+        f"R1: Alignment: Fail — {point} Fix: change it. (frames: image-{frame}.png)"
+    )
+    assert recheck in prompt_text(log)
+    assert record["outcome"] == "findings"
+    assert point in fail_line(record, "Alignment")
