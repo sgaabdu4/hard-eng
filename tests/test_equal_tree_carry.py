@@ -460,6 +460,49 @@ def test_the_delta_round_after_a_same_change_rebase_onto_a_reached_hook_has_noth
     assert review_closing(branch, (head, point), "clean") == [DELTA_ROUND]
 
 
+@pytest.mark.parametrize(
+    "closing", [[], [".hooks/release_tool.py:2"]], ids=["open-round", "closing-round"]
+)
+def test_a_same_change_rebase_with_nothing_to_read_gives_the_clean_result_with_no_reviewer(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    closing: list[str],
+) -> None:
+    old, _ = rebased_same_change(branch, closing)
+    head = git(branch, "rev-parse", "HEAD")
+    code, shown = asked(branch, monkeypatch, capsys)
+    assert code == 0
+    assert f"Independent review by codex at {head}: clean" in shown
+    assert challenge_host.requests(branch) == []
+    assert (
+        f"Carried from the clean review at {old}: the branch change is unchanged "
+        "and the delta round has nothing to read."
+    ) in shown
+    record = challenge_host.finished(branch, head)
+    assert (record["carried_from"], record["carried_reason"]) == (
+        old,
+        "same-change-rebase",
+    )
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert push_text._has_clean_challenge(branch, head, point)
+    assert challenge.shipping_note(branch, head, verdict=(False, "big")) == (
+        f"Independent review by codex, carried from {old[:12]} across a rebase "
+        f"with nothing new to read: clean{', closing round' if closing else ''}"
+    )
+
+
+def test_a_plan_commit_after_a_same_change_carry_still_carries(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rebased_same_change(branch, [])
+    assert carries(branch, monkeypatch, capsys)
+    write_parts(branch, {"features/release/PLAN.md": "# Release\n\nRecorded CI.\n"})
+    planned = commit(branch, "record ci")
+    assert carries(branch, monkeypatch, capsys)
+    assert challenge_host.finished(branch, planned)["carried_reason"] == "plan-only"
+
+
 Shape = Callable[[Path, Path, pytest.MonkeyPatch], object]
 
 
