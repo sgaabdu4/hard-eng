@@ -33,13 +33,14 @@ Single source: One restore path for both capture and plain opens, and one compar
 Blockers: None
 Authority: Autonomous implementation in the assigned branch, including local commits and tests. Delivery is for the coordinator.
 Decision: The IndexedDB copy can add a pass. It can never add a refusal that develop lacks.
+Review declined: .hooks/browser_signin.py:187 a failed password retry shown with HTTP 200 at another address than the role URL is saved as a sign-in :: coordinator ruling, review round 2: Hard Eng has no fact about a website that tells a failed-login form from another form; the form test that round 1 asked for refused valid sign-ins in round 2 (an account settings form, a hidden dialog) and still passed a hidden username input, so it is removed. Sign-in still fails if the landing page answers HTTP 400 or higher, if a password field remains visible at the login place after the wait, or if reopening a different landing address returns to the login place. A later capture using the role's saved state still fails when it requests another page and lands at the login place, where `refuse_sign_in_page` refuses it.
 Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state/<role>.json`. With a copy, intercept the saved origins before loading native state into a fresh browser. Write IndexedDB on the placeholder, wait for the transactions to commit, remove the placeholder routes, then open the app. The pinned tool restored localStorage, sessionStorage and an HttpOnly cookie without sending the intercepted requests to the app.
 Decision: the owner waived the hook-work measure for this release on 19 Dec 2026: "can we just skip the timing check and get them released pls". The measure gave no verdict for the pre-push entry, so that entry is recorded as not measured, never as passed. Every other check, the independent review and CI stay.
 
 ## Acceptance + steps
 
 - [x] Regression: A fresh session verifies what signin saved. When the page returns to login, report what the saved state can hold and give the recovery steps → `tests/test_browser_signin.py::test_signin_refuses_unrestorable_login`, `.hooks/browser_signin.py`.
-- [x] An unsuccessful login gets its own failure, a late redirect gets time to finish, and a landing at the login URL without the sign-in form reports that the check cannot tell → `tests/test_browser_signin.py::test_signin_waits_and_distinguishes_the_login_result`.
+- [x] Sign-in waits for a late redirect. A password field still visible at the login URL after the wait signals failure. If the page stays there without a visible password field, the check is inconclusive → `tests/test_browser_signin.py::test_signin_waits_and_distinguishes_the_login_result`.
 - [x] A fresh sign-in opens the landing origin and path without its query or fragment. It removes the old file before the attempt and publishes the new file atomically at mode 600 → `tests/test_browser_signin.py::test_signin_uses_only_the_landing_path_and_replaces_state`.
 - [x] IndexedDB is copied only for the signed-in origin. Capture reports the difference between localhost and the loopback IP once and keeps all three images → `tests/test_browser_signin.py::test_signin_saves_only_landing_origin`.
 - [x] Capture notes an unrelated host only when restoring a copy. Sibling hosts pass quietly → `tests/test_browser_indexed_db.py::test_capture_checks_related_hosts`.
@@ -82,7 +83,7 @@ Decision: the owner waived the hook-work measure for this release on 19 Dec 2026
 - [x] The hand-steps position refusal points to signin for reusable sign-in state → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
 - [x] The guide lists the stores that signin keeps → N/A — inspect the sentence and check the skill package with skill links and Biome.
 - [x] A login page that replaces its form with a progress message can finish a late redirect before the state is saved → `tests/test_browser_indexed_db.py::test_signin_waits_for_a_form_free_redirect`.
-- [x] A rejected login that renders the form on the submit path publishes no state → `tests/test_browser_indexed_db.py::test_signin_rejects_the_form_on_the_submit_path`.
+- [x] A closed dialog at the login address leaves the sign-in check inconclusive when CSS visibility or opacity hides its password field. Sign-in saves the cookie → `tests/test_browser_indexed_db.py::test_signin_ignores_a_closed_dialog_at_the_login_address`.
 - [x] A skipped copy and an inconclusive login check each give their own message → `tests/test_browser_indexed_db.py::test_cookie_signin_at_login_address_with_empty_database`.
 - [x] Login checks ignore host case and default ports and distinguish a different port → `tests/test_browser_indexed_db.py::test_login_place_matches_browser_origins`.
 - [x] SIGTERM during a plain restore unwinds the active routes and closes the session → `tests/test_browser_indexed_db.py::test_plain_restore_cleans_up_on_sigterm`.
