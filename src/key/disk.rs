@@ -378,6 +378,65 @@ fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Resu
 mod tests {
     use super::{Entry, Index, Stat, fs};
 
+    #[test]
+    fn pin_rereads_a_file_within_the_clock_grain() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("pin-age")?;
+        let sdk = folder.path().join("install");
+        fs::create_dir(&sdk)?;
+        let root = sdk.as_path();
+        let store = super::Store::new(folder.path().join("store"));
+        let file = root.join("sdk");
+        fs::write(&file, "bytes")?;
+        let files = [("sdk".to_owned(), file.clone())];
+        let calls = std::cell::Cell::new(0);
+        let digest = || {
+            super::Disk::pin(root, &store, &files, || {
+                calls.set(calls.get() + 1);
+                crate::tools::content_hash(root)
+            })
+        };
+        let initial = digest()?;
+        let path = store.stats(root).with_extension("pin");
+        let mut index = Index::load(&path).ok_or("missing pin index")?;
+        let stat = Stat::read(&file).map_err(|e| e.0)?;
+        index.written = stat.ctime.0.max(stat.mtime.0) + 1;
+        index.save(&path);
+        assert_eq!(digest()?, initial);
+        assert_eq!(calls.get(), 2, "recent pin reused");
+        index.written += 1;
+        index.save(&path);
+        assert_eq!(digest()?, initial);
+        assert_eq!(calls.get(), 2, "stable pin reread");
+        Ok(())
+    }
+
+    #[test]
+    fn pin_rejects_an_edit_during_hashing() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("pin-edit")?;
+        let sdk = folder.path().join("install");
+        fs::create_dir(&sdk)?;
+        let root = sdk.as_path();
+        let store = super::Store::new(folder.path().join("store"));
+        let file = root.join("sdk");
+        fs::write(&file, "before")?;
+        let files = [("sdk".to_owned(), file.clone())];
+        let result = super::Disk::pin(root, &store, &files, || {
+            let hash = crate::tools::content_hash(root)?;
+            fs::write(&file, "after").map_err(|e| crate::tools::ToolsError::Io(e.to_string()))?;
+            Ok(hash)
+        });
+        assert!(
+            result.is_err_and(|e| e.to_string().contains("sdk changed while reading")),
+            "edit during pin hashing was accepted"
+        );
+        assert!(!store.stats(root).with_extension("pin").exists());
+        assert_eq!(
+            super::Disk::pin(root, &store, &files, || crate::tools::content_hash(root))?,
+            crate::tools::content_hash(root)?
+        );
+        Ok(())
+    }
+
     fn check_aged_tree_edit(
         prefix: &str,
         edit: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
