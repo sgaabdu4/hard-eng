@@ -3,7 +3,87 @@
 import os
 import shlex
 import shutil
+import subprocess
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gate_config import Group
+
+TEST_ROLES = frozenset({"tests", "tests-behind-utc"})
+BUN_NAMES = frozenset({"bun", "bunx"})
+MISSING_PIN = (
+    "The tests gate makes coverage only with the pinned Bun {pin}, and the tool store "
+    "has no bun of it; the gate's own {name} is Bun {found}. Run "
+    "`python3 .hooks/hard-eng.py check --full` once with a network connection to "
+    "install the pinned tools."
+)
+INCOMPLETE_PIN = (
+    "The tests gate makes coverage only with the pinned Bun {pin}, and the tool "
+    "store's Bun {pin} is incomplete: its bun is absent or cannot run. Remove "
+    "the folder `{folder}`, then run `python3 .hooks/hard-eng.py check --full` once "
+    "with a network connection to install the pinned tools."
+)
+
+
+def starts_bun_tests(role: object, command: list[str]) -> bool:
+    return role in TEST_ROLES and bool(command) and Path(command[0]).name in BUN_NAMES
+
+
+def pinned_bun() -> tuple[str, Path]:
+    """The one Bun version that makes coverage, and its folder in the tool store."""
+    from project_files import shared_tool_folder
+    from tool_setup import TOOL_VERSIONS, native_data_dir
+
+    pin = TOOL_VERSIONS["bun"]
+    return pin, native_data_dir(shared_tool_folder()) / "installs" / "bun" / pin / "bin"
+
+
+def bun_tests_batch(groups: Iterable["Group"]) -> list[str]:
+    """The pinned Bun joins the tool batch when a selected tests gate starts Bun."""
+    if not any(
+        starts_bun_tests(gate.get("role"), gate["command"])
+        for group in groups
+        for gate in group["checks"]
+    ):
+        return []
+    return [f"bun@{pinned_bun()[0]}"]
+
+
+def without_store_bun(paths: list[str]) -> list[str]:
+    """The store folders that a tool batch adds to the check's PATH, less the pinned Bun: the check keeps its own Bun, and only a tests gate gets the store's."""
+    from tool_setup import TOOL_VERSIONS
+
+    folder = os.path.join(os.sep, "installs", "bun", TOOL_VERSIONS["bun"], "bin")
+    return [path for path in paths if not path.endswith(folder)]
+
+
+def pinned_test_command(
+    command: list[str], directory: Path, environment: dict[str, str]
+) -> list[str]:
+    """A tests gate that starts Bun runs the store's `bun`, `bunx` as `bun x`, with the store first on PATH for its children, as CI does."""
+    pin, folder = pinned_bun()
+    program, name = folder / "bun", Path(command[0]).name
+    if program.is_file() and os.access(program, os.X_OK):
+        environment["PATH"] = os.pathsep.join([str(folder), environment["PATH"]])
+        return [str(program), *(["x"] if name == "bunx" else []), *command[1:]]
+    if folder.parent.is_dir():
+        raise ValueError(INCOMPLETE_PIN.format(pin=pin, folder=folder.parent))
+    try:
+        answer = subprocess.run(
+            [command[0], "--version"],
+            cwd=directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        found = answer.stdout.strip() or "none"
+    except OSError:
+        found = "none"
+    raise ValueError(MISSING_PIN.format(pin=pin, name=name, found=found))
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:

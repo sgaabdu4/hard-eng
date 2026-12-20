@@ -499,7 +499,7 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
         expected.remove(".hooks/browser_indexed_db.py")
     assert reached == expected
     setup_names = {"bun_node", "link_bun_outside_mise", "native_browser_within"}
-    setup_names.add("shared_tool_folder")
+    setup_names |= {"shared_tool_folder", "without_store_bun"}
     assert tool_setup_reached_names() == setup_names
     assert not extras & capture_fresh.TAKING_FILES
     assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES

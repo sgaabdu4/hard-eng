@@ -15,7 +15,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
-from bun_reach import bun_node, link_bun_outside_mise
+from bun_reach import (
+    bun_node,
+    bun_tests_batch,
+    link_bun_outside_mise,
+    without_store_bun,
+)
 from fallow_report import native_scanner_command, partial_required_scan
 from gate_config import Gate, Group
 from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
@@ -359,7 +364,8 @@ def _group_executables(root: Path, groups: list[Group]) -> tuple[set[str], set[s
 def required_native_packages(root: Path, groups: list[Group]) -> list[str]:
     _, executables = _group_executables(root, groups)
     executables.discard("uv")
-    return sorted(package_spec(name) for name in executables & PACKAGES.keys())
+    native = sorted(package_spec(name) for name in executables & PACKAGES.keys())
+    return native + bun_tests_batch(groups)
 
 
 def provision_tools(
@@ -380,6 +386,7 @@ def provision_tools(
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
+    selected += bun_tests_batch(groups)
     if selected and offline is not None:
         provision_batch(selected, timeout, offline=offline)
     elif selected:
@@ -671,7 +678,7 @@ def _resolve_offline(
     ):
         return False
     previous_path = os.environ["PATH"]
-    os.environ["PATH"] = os.pathsep.join([*paths, previous_path])
+    os.environ["PATH"] = os.pathsep.join([*without_store_bun(paths), previous_path])
     if not broken_tools(
         batch, data_directory, timeout, all_tools=all_tools or bool(paths)
     ):
@@ -913,7 +920,8 @@ def parsed_tool_paths(output: str, data_directory: Path) -> list[str]:
 
 def export_tool_paths(output: str, data_directory: Path) -> list[str]:
     tool_paths = parsed_tool_paths(output, data_directory)
-    os.environ["PATH"] = os.pathsep.join([*tool_paths, os.environ["PATH"]])
+    added = without_store_bun(tool_paths)
+    os.environ["PATH"] = os.pathsep.join([*added, os.environ["PATH"]])
     return tool_paths
 
 

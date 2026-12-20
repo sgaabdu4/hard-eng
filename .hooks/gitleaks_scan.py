@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import IO
 
+from bun_reach import pinned_test_command, starts_bun_tests
 from gate_config import Gate, Group
 from process_group import run_in_group
 from project_files import GIT_LISTING, SANDBOX_UV_TOOLS
@@ -405,6 +406,14 @@ ROLE_ENVIRONMENT = {
 }
 
 
+def with_pinned_bun(
+    role: object, command: list[str], directory: Path, environment: dict[str, str]
+) -> list[str]:
+    if not starts_bun_tests(role, command):
+        return command
+    return pinned_test_command(command, directory, environment)
+
+
 def run_gate_command(
     role: object,
     command: list[str],
@@ -426,6 +435,7 @@ def run_gate_command(
             command_uv_env(command, environment, directory=directory) or environment
         )
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
+    command = with_pinned_bun(role, command, directory, environment)
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":
             from update import github_token
