@@ -137,7 +137,7 @@ pub fn run_as(
             lines: vec!["hard-eng verify: pass, no file changed".into()],
         });
     }
-    if !loaded.root.join("node_modules").is_dir() {
+    if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
         return Err(CheckError(format!(
             "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
             crate::git::shown(&loaded.root)
@@ -230,7 +230,7 @@ pub fn run_as(
         changes: &loaded.changes,
     };
     let change = match (&reuse.store, &reuse.named) {
-        (Some(store), Some(Ok(named))) => named.change(store, reuse.hit),
+        (Some(_), Some(Ok(named))) => named.change(reuse.hit),
         _ => None,
     };
     let reason = note
@@ -300,30 +300,33 @@ struct Naming<'a> {
 }
 
 impl Naming<'_> {
-    fn snapshot(&self) -> Result<key::Snapshot, Unnamed> {
+    fn snapshot(&self, store: Option<&Store>) -> Result<key::Snapshot, Unnamed> {
         let bun = self
             .options
             .tools
             .bun
             .content_hash()
             .map_err(|error| Unnamed(error.0))?;
-        key::snapshot(&key::Inputs {
-            root: &self.loaded.root,
-            base: &self.loaded.base,
-            bun: &bun,
-            flags: &BUN_FLAGS,
-            packages: self.owners,
-            starts: self
-                .plans
-                .iter()
-                .map(|plan| key::Start {
-                    folder: &plan.folder,
-                    paths: &plan.paths,
-                    expected: &plan.expected,
-                })
-                .collect(),
-            left_out: &self.left_out,
-        })
+        key::snapshot(
+            &key::Inputs {
+                root: &self.loaded.root,
+                base: &self.loaded.base,
+                bun: &bun,
+                flags: &BUN_FLAGS,
+                packages: self.owners,
+                starts: self
+                    .plans
+                    .iter()
+                    .map(|plan| key::Start {
+                        folder: &plan.folder,
+                        paths: &plan.paths,
+                        expected: &plan.expected,
+                    })
+                    .collect(),
+                left_out: &self.left_out,
+            },
+            store,
+        )
     }
 }
 
@@ -354,7 +357,7 @@ impl Reuse {
         };
         let (tree, named) = std::thread::scope(|scope| {
             let git = scope.spawn(|| hasher.hash());
-            let disk = (!naming.plans.is_empty()).then(|| naming.snapshot());
+            let disk = (!naming.plans.is_empty()).then(|| naming.snapshot(store.as_ref()));
             let tree = git
                 .join()
                 .map_err(|_| CheckError("Git snapshot failed".into()))??;
@@ -441,7 +444,7 @@ impl Reuse {
     fn moved(&self, naming: &Naming<'_>, tree: &str) -> bool {
         self.key().is_some_and(|before| {
             !naming
-                .snapshot()
+                .snapshot(self.store.as_ref())
                 .is_ok_and(|after| after.finish(tree).key == before)
         })
     }
@@ -510,18 +513,7 @@ fn named_sources(loaded: &work::Loaded, folder: &str, bytes: &[u8]) -> Result<()
             .join(&source.file)
             .canonicalize()
             .map_err(|_| outside())?;
-        if !file.starts_with(&top)
-            || file.starts_with(top.join(".git"))
-            || !file.is_file()
-            || file.ancestors().any(|dir| {
-                dir.file_name().is_some_and(|name| name == "node_modules")
-                    && dir
-                        .parent()
-                        .and_then(|p| p.strip_prefix(&loaded.root).ok())
-                        .and_then(Path::to_str)
-                        .is_some_and(|p| p.is_empty() || loaded.head_packages.contains(p))
-            })
-        {
+        if !file.starts_with(&top) || file.starts_with(top.join(".git")) || !file.is_file() {
             return Err(outside());
         }
     }

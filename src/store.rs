@@ -8,6 +8,20 @@ const FORMAT: u32 = 1;
 const MANIFEST: &str = "manifest.json";
 pub const COVERAGE: &str = "changed-lines-covered.evidence.json";
 
+pub(crate) fn results(data: &Path) -> PathBuf {
+    data.join("store")
+}
+pub(crate) fn bookings(data: &Path) -> PathBuf {
+    data.join("bookings")
+}
+pub(crate) fn child_guard(dir: &Path, id: &str) -> PathBuf {
+    dir.join(sha256_hex(id.as_bytes()))
+}
+pub(crate) const LOCK: &str = "lock";
+pub(crate) const TABLE: &str = "table.json";
+pub(crate) const BACKUP: &str = "backup.json";
+pub(crate) const WRITING: &str = "writing";
+
 pub struct Store {
     dir: PathBuf,
 }
@@ -77,8 +91,19 @@ impl Store {
         Store { dir }
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
+    pub(crate) fn stats(&self, root: &Path) -> PathBuf {
+        self.dir
+            .with_file_name("install-stat")
+            .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
+    }
+
+    pub(crate) fn save_stats(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let temp = path.with_file_name(format!("writing-{}-{}", std::process::id(), unique()));
+        fs::write(&temp, bytes)?;
+        fs::rename(temp, path)
     }
 
     pub fn lookup(&self, key: &str) -> Lookup {

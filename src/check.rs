@@ -57,6 +57,8 @@ pub use crate::verify::Tools;
 pub type Options = work::Options<Tools>;
 
 struct Context<'a> {
+    disk: std::cell::OnceCell<Result<key::Disk, key::Unnamed>>,
+    store: Option<&'a Store>,
     writer: Writer,
     root: PathBuf,
     base: String,
@@ -135,7 +137,9 @@ pub fn run_as(
     let tree = hasher.hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
-    let context = Context {
+    let mut context = Context {
+        disk: std::cell::OnceCell::new(),
+        store: store.as_ref(),
         writer,
         root,
         base,
@@ -206,6 +210,12 @@ pub fn run_as(
         }
         finished.push((job, hit, saved));
     }
+    if finished
+        .iter()
+        .any(|(_, hit, entry)| !hit && entry.is_some())
+    {
+        context.disk.take();
+    }
     for (job, _, entry) in &finished {
         if entry.is_some()
             && context
@@ -244,8 +254,8 @@ pub fn run_as(
             }
             write_record(&context.stamp(), &job)?;
         }
-        if let (Some(store), Some(entry)) = (&store, entry)
-            && let Some(change) = entry.named.change(store, hit)
+        if let (Some(_), Some(entry)) = (&store, entry)
+            && let Some(change) = entry.named.change(hit)
         {
             reason.get_or_insert(change);
         }
@@ -333,13 +343,14 @@ impl Context<'_> {
             return fs::read(&job.evidence).ok();
         }
         let mut files = BTreeSet::new();
+        let top = git::repository(&self.root).ok()?;
         for file in compiled {
             if file.starts_with("bundled:///libs/") {
                 files.insert(file.clone());
                 continue;
             }
             let target = fs::canonicalize(file).ok()?;
-            let relative = target.strip_prefix(&self.root).ok()?;
+            let relative = target.strip_prefix(&top).ok()?;
             if relative.starts_with(".git") || !target.is_file() {
                 return None;
             }
@@ -390,12 +401,18 @@ impl Context<'_> {
             _ => return None,
         };
         let hash = self.bun.content_hash().ok()?;
+        let disk = match self.disk.get_or_init(|| {
+            key::Disk::read(&self.root, self.store, std::slice::from_ref(&self.dir))
+        }) {
+            Ok(disk) => disk,
+            Err(error) => return Some(Err(error.clone())),
+        };
         let inputs = key::Check {
             root: &self.root,
             tree: &self.tree,
             base: &self.base,
             bun: &hash,
-            packages: &self.head_packages,
+            disk,
             files: &self.lintable,
         };
         Some(

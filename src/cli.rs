@@ -208,7 +208,7 @@ fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
     let resolved = Rc::clone(installed);
     verify::Tools {
         bun: work::Tool::pinned(move || resolved.path("bun"), move || pinned.pin("bun")),
-        store: Some(installed.data.join("store")),
+        store: Some(crate::store::results(&installed.data)),
     }
 }
 

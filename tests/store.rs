@@ -129,14 +129,18 @@ fn external_dependency(name: &str, spec: &str) -> Fine {
     value_test(&repo, "ext")?;
     let first = passed(&repo)?;
     if spec == "link:ext" {
+        assert!(note(&first).contains("outside"), "{first}");
+        assert!(note(&passed(&repo)?).contains("outside"));
         write(&ext, "next", "export const value = 2;\n")?;
         fs::rename(ext.join("next"), source)?;
     } else {
+        assert!(first.contains("miss, stored"), "{first}");
+        assert!(passed(&repo)?.contains("result store: hit"));
         write(&ext, "index.ts", "export const value = 2;\n")?;
     }
     assert_eq!(fs::read_to_string(installed)?, "export const value = 2;\n");
     assert_fresh_failure(&repo)?;
-    assert!(first.contains("ext") && !first.contains(spec), "{first}");
+    assert!(!first.contains(spec), "{first}");
     Ok(())
 }
 
@@ -194,141 +198,65 @@ fn indirect_and_stale_local_packages_cannot_reuse_a_pass() -> Fine {
         let relative = installed.strip_prefix(&repo.root)?.to_str().ok_or("path")?;
         value_test(&repo, &format!("../../../{relative}"))?;
         let first = passed(&repo)?;
+        assert!(first.contains("miss, stored"), "{case} {first}");
+        assert!(passed(&repo)?.contains("result store: hit"));
         write(&fork, "index.js", "export const value = 2;\n")?;
         assert_eq!(fs::read_to_string(installed)?, "export const value = 2;\n");
         assert_fresh_failure(&repo)?;
-        assert!(first.contains(name) && !first.contains("fork"), "{first}");
+        assert!(!first.contains("fork"), "{first}");
     }
     Ok(())
 }
 
 #[test]
-fn an_indirect_lock_entry_and_the_installed_identity_are_both_required() -> Fine {
-    let repo = ready("indirect-pin")?;
+fn every_job_sees_installed_bytes_even_with_restored_mtime() -> Fine {
+    let repo = ready("installed-bytes")?;
+    let path = "node_modules/.bun/bun-types@1.4.5/node_modules/bun-types/probe.js";
+    write(&repo.root, path, "export const value = 1;")?;
     change(&repo)?;
-    let path = repo.root.join("bun.lock");
-    let original = hard_eng::jsonc::parse(&fs::read_to_string(&path)?).ok_or("lock")?;
-    for case in [
-        "integrity",
-        "removed",
-        "patch",
-        "second",
-        "version",
-        "name",
-        "absent",
-    ] {
-        let mut lock = original.clone();
-        let package = repo
-            .root
-            .join("node_modules/.bun/bun-types@1.4.5/node_modules/bun-types/package.json");
-        let old = fs::read(&package)?;
-        let other = repo.root.join("package-lock.json");
-        match case {
-            "integrity" => lock["packages"]["bun-types"][3] = "".into(),
-            "removed" => {
-                lock["packages"]
-                    .as_object_mut()
-                    .ok_or("pins")?
-                    .remove("bun-types");
-            }
-            "patch" => lock["patchedDependencies"]["bun-types@1.4.5"] = "secret.patch".into(),
-            "second" => fs::write(&other, "{}")?,
-            "absent" => {
-                lock["packages"]["missing"] = serde_json::json!([
-                    "missing@1.0.0",
-                    "",
-                    {},
-                    original["packages"]["bun-types"][3]
-                ])
-            }
-            _ => {
-                let mut manifest: serde_json::Value = serde_json::from_slice(&old)?;
-                manifest[case] = "other".into();
-                fs::write(&package, manifest.to_string())?;
-            }
-        }
-        fs::write(&path, lock.to_string())?;
-        for _ in 0..2 {
-            let out = passed(&repo)?;
-            assert!(
-                note(&out).starts_with("not used") && !out.contains("secret.patch"),
-                "{case}: {out}"
-            );
-        }
-        fs::write(&package, old)?;
-        if other.exists() {
-            fs::remove_file(other)?;
-        }
-    }
-    fs::write(path, original.to_string())?;
-    assert!(passed(&repo)?.contains("miss, stored"));
-    assert!(passed(&repo)?.contains("result store: hit"));
-    Ok(())
-}
-
-#[test]
-fn only_local_workspaces_and_integrity_pinned_registry_dependencies_allow_storage() -> Fine {
-    let repo = ready("store-dependency-kinds")?;
-    change(&repo)?;
-    let lock = fs::read_to_string(repo.root.join("bun.lock"))?;
-    for dir in ["", "packages/shared"] {
-        let manifest = repo.root.join(dir).join("package.json");
-        let original = fs::read_to_string(&manifest)?;
-        for (name, spec, allowed) in [
-            ("@types/bun", "1.4.5", true),
-            ("@types/bun", "^1", true),
-            ("@types/bun", "latest", true),
-            ("@types/bun", ">=1", true),
-            ("@fixture/app-two", "workspace:*", true),
-            ("ext", "link:ext", false),
-            ("ext", "file:./local", false),
-            ("ext", "file:../ext", false),
-            ("ext", "../ext", false),
-            ("ext", "git+https://example.invalid/pkg", false),
-            ("ext", "https://example.invalid/pkg.tgz", false),
-            ("@fixture/app-two", "workspace:../../../ext", false),
-            ("ext", "unknown:private", false),
-        ] {
-            let mut package: serde_json::Value = serde_json::from_str(&original)?;
-            package["devDependencies"][name] = spec.into();
-            fs::write(&manifest, package.to_string())?;
-            let mut locked = hard_eng::jsonc::parse(&lock).ok_or("lock")?;
-            locked["workspaces"][dir]["devDependencies"][name] = spec.into();
-            if !allowed {
-                locked["packages"][name] = serde_json::json!([format!("{name}@{spec}")]);
-            }
-            fs::write(repo.root.join("bun.lock"), locked.to_string())?;
-            let first = passed(&repo)?;
-            let second = passed(&repo)?;
-            assert_eq!(
-                note(&second).starts_with("hit"),
-                allowed,
-                "{dir} {spec}: {first} {second}"
-            );
-            if !allowed {
-                let why = fs::read_to_string(records_dir(&repo)?.join("result-store.txt"))?;
-                assert!(why.contains(name) && !why.contains(spec), "{why}");
-                assert_eq!(why.lines().count(), 1);
-            }
-            fs::remove_dir_all(&repo.records)?;
-        }
-        fs::write(manifest, original)?;
-    }
-    let mut unpinned = hard_eng::jsonc::parse(&lock).ok_or("lock")?;
-    unpinned["packages"]["@types/bun"][3] = "".into();
-    fs::write(repo.root.join("bun.lock"), unpinned.to_string())?;
-    for command in ["verify", "check"] {
-        for _ in 0..2 {
+    let jobs = [
+        "js-test",
+        "changed-lines-covered",
+        "js-format",
+        "js-lint",
+        "js-types",
+    ];
+    for (step, hit) in [false, true, false, true].into_iter().enumerate() {
+        for command in ["verify", "check"] {
             let out = repo.run(command)?;
-            assert!(say(&out).contains("@types/bun"), "{}", say(&out));
-            for record in repo
-                .records(&["js-test", "js-format", "js-lint", "js-types"])?
-                .values()
-            {
-                assert!(matches!(record.evidence, Evidence::ToolReport { .. }));
-            }
-            fs::remove_dir_all(&repo.records)?;
+            assert!(out.status.success(), "{}", say(&out));
         }
+        let records = repo.records(&jobs)?;
+        assert_eq!(records.len(), jobs.len());
+        for (job, record) in &records {
+            assert_eq!(
+                matches!(record.evidence, Evidence::StoreHit { .. }),
+                hit,
+                "{job}"
+            );
+        }
+        if step == 1 {
+            let file = repo.root.join(path);
+            let mtime = fs::metadata(&file)?.modified()?;
+            fs::write(&file, "export const value = 2;")?;
+            fs::File::open(file)?.set_modified(mtime)?;
+        }
+        fs::remove_dir_all(&repo.records)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_and_added_package_files_cannot_hide_a_failure() -> Fine {
+    for tail in ["extra.js", "node_modules/inner/index.js"] {
+        let repo = ready("installed-failure")?;
+        let path = format!("node_modules/.bun/bun-types@1.4.5/node_modules/bun-types/{tail}");
+        write(&repo.root, &path, "export const value = 1;")?;
+        value_test(&repo, &format!("../../../{path}"))?;
+        assert!(passed(&repo)?.contains("miss, stored"));
+        assert!(passed(&repo)?.contains("result store: hit"));
+        write(&repo.root, &path, "export const value = 2;")?;
+        assert_fresh_failure(&repo)?;
     }
     Ok(())
 }
@@ -381,6 +309,7 @@ fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() ->
     for command in ["verify", "check"] {
         let repo = ready(&format!("store-why-{command}"))?;
         change(&repo)?;
+        fs::create_dir_all(repo.root.join("packages/shared/node_modules/.bun"))?;
         let a = "node_modules/.cache/a";
         let b = "node_modules/.cache/b";
         for path in [b, a] {
@@ -398,14 +327,13 @@ fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() ->
         assert!(repo.run(command)?.status.success());
         assert!(!path.exists());
         for dir in ["node_modules/.bun", "packages/shared/node_modules/.bun"] {
-            let other = repo.root.join(dir).join("extra@file+secret");
+            let other = repo.root.join(dir).join("added-folder");
             fs::create_dir_all(&other)?;
             assert!(repo.run(command)?.status.success());
             let why = fs::read_to_string(&path)?;
-            assert!(
-                why.contains("S1 list 2") && why.contains("extra") && !why.contains("secret"),
-                "{why}"
-            );
+            assert!(why.contains("S2") && why.contains("added-folder"), "{why}");
+            assert!(repo.run(command)?.status.success());
+            assert!(!path.exists());
             fs::remove_dir(&other)?;
             assert!(repo.run(command)?.status.success());
             assert!(!path.exists());
@@ -429,6 +357,17 @@ fn sibling_environment_and_hoisted_executable_links_are_named() -> Fine {
         fs::create_dir_all(link.parent().ok_or("parent")?)?;
         std::os::unix::fs::symlink(target, &link)?;
         let said = passed(&repo)?;
+        if target.starts_with("..") {
+            assert!(note(&said).starts_with("miss, stored"), "{said}");
+            assert!(passed(&repo)?.contains("result store: hit"));
+            write(
+                top,
+                "web/node_modules/tool/main.js",
+                "export const value=2;",
+            )?;
+            assert!(passed(&repo)?.contains("miss, stored"));
+            continue;
+        }
         assert!(note(&said).starts_with("not used"), "{said}");
         let why = fs::read_to_string(records_dir(&repo)?.join("result-store.txt"))?;
         assert!(
@@ -871,10 +810,8 @@ fn a_changed_install_listing_is_a_miss() -> Fine {
     assert!(note(&warm).starts_with("hit"), "{warm}");
     fs::create_dir(modules.join(".bun/extra@1.0.0"))?;
     let said = passed(&first)?;
-    assert!(
-        note(&said).starts_with("not used") && said.contains("extra"),
-        "{said}"
-    );
+    assert!(note(&said).starts_with("miss, stored"), "{said}");
+    assert!(passed(&first)?.contains("result store: hit"));
     Ok(())
 }
 
@@ -958,7 +895,7 @@ fn each_named_value_changes_the_key() -> Fine {
                 }],
                 left_out: &[],
             };
-            snapshot(&inputs).map(|found| found.finish(tree).key)
+            snapshot(&inputs, None).map(|found| found.finish(tree).key)
         };
     let base_key = key(&["test"], "a", "b", "t", "", &paths).map_err(|why| why.0)?;
     let others = [
@@ -1423,10 +1360,12 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
     fs::create_dir_all(hoisted.root.join("node_modules/left-pad"))?;
     fs::write(hoisted.root.join("node_modules/left-pad/index.js"), "")?;
     change(&hoisted)?;
-    root_run_passes_without_store_use(
-        &hoisted,
-        "S1 list 2: left-pad in a node_modules folder is not a link",
-    )?;
+    assert!(passed(&hoisted)?.contains("miss, stored"));
+    assert!(passed(&hoisted)?.contains("result store: hit"));
+    let parent = hoisted.root.parent().ok_or("parent")?;
+    fs::create_dir(parent.join("node_modules"))?;
+    let said = passed(&hoisted)?;
+    assert!(note(&said).contains("node_modules lies above"), "{said}");
 
     let outside = ready("store-unnamed-link")?;
     let target = scratch("store-unnamed-link-target")?.join("outside.txt");
@@ -2532,4 +2471,24 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_damaged_stat_file_never_hides_an_edit() -> Fine {
+    let repo = ready("damaged-stat")?;
+    let path = "node_modules/extra/index.js";
+    write(&repo.root, path, "export const value = 1;")?;
+    value_test(&repo, "../../../node_modules/extra/index.js")?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    assert!(passed(&repo)?.contains("result store: hit"));
+    let file = fs::read_dir(repo.xdg.join("hard-eng/install-stat"))?
+        .next()
+        .ok_or("stat cache")??
+        .path();
+    fs::write(&file, "damaged")?;
+    assert!(passed(&repo)?.contains("result store: hit"));
+    assert!(fs::metadata(&file)?.len() > 64);
+    fs::write(&file, "damaged")?;
+    write(&repo.root, path, "export const value = 2;")?;
+    assert_fresh_failure(&repo)
 }

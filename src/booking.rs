@@ -3,7 +3,7 @@ mod linux;
 mod tests;
 
 use crate::work::{CheckError, io, unique};
-use crate::{jobs, tools};
+use crate::{jobs, store, tools};
 use linux::Process;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -125,10 +125,10 @@ impl Scheduler {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.dir.join("lock"))?;
+            .open(self.dir.join(store::LOCK))?;
         lock.lock()?;
-        let table = self.dir.join("table.json");
-        let backup = self.dir.join("backup.json");
+        let table = self.dir.join(store::TABLE);
+        let backup = self.dir.join(store::BACKUP);
         let read = |path: &Path| -> sys::Result<Option<Table>> {
             match fs::read(path) {
                 Ok(data) => Ok(serde_json::from_slice(&data).ok()),
@@ -149,7 +149,7 @@ impl Scheduler {
         let result = change(&mut state)?;
         let data = serde_json::to_vec(&state)?;
         for path in [table, backup] {
-            let temp = self.dir.join("writing");
+            let temp = self.dir.join(store::WRITING);
             fs::write(&temp, &data)?;
             fs::rename(temp, path)?;
         }
@@ -242,7 +242,7 @@ pub struct Booking<'a> {
 }
 
 fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
-    let path = dir.join(tools::sha256_hex(id.as_bytes()));
+    let path = store::child_guard(dir, id);
     let file = match File::open(&path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
@@ -265,10 +265,7 @@ impl Booking<'_> {
                 .leases
                 .get_mut(&self.id)
                 .ok_or_else(|| sys::Error::other("lost memory booking"))?;
-            let path = self
-                .scheduler
-                .dir
-                .join(tools::sha256_hex(self.id.as_bytes()));
+            let path = store::child_guard(&self.scheduler.dir, &self.id);
             let guard = File::options()
                 .read(true)
                 .write(true)
@@ -339,9 +336,7 @@ pub fn run<T>(
     job: &str,
     start: impl FnOnce(&Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
-    let dir = tools::data_dir_from_env()
-        .map_err(|e| CheckError(e.to_string()))?
-        .join("bookings");
+    let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     let scheduler = Scheduler {
         dir,
         facts: linux::machine,
