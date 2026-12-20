@@ -11,7 +11,6 @@ SWIFT_LOCK = (
     "its fix changes Podfile.lock or Package.resolved, and Hard Eng does not run "
     "a Swift test before such a fix"
 )
-NO_HEAD = "the report of its tests gate holds no passing result for it from this check"
 PASSES = "a check in which it passes proves it"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 Candidate = tuple[str, str, str, frozenset[str], str]
@@ -54,6 +53,14 @@ def no_gate() -> str:
     if CI_LEAVES.is_set():
         return "this check left its tests gates to CI; the CI run proves it"
     return "no tests gate ran in this check"
+
+
+def no_head(owners: list[tuple[Group, Gate]]) -> str:
+    keys = ", ".join(gate_key(group, gate, None) for group, gate in owners)
+    held = f"report of its tests gate {keys} holds"
+    if len(owners) > 1:
+        held = f"reports of its tests gates {keys} hold"
+    return f"the {held} no passing result for it from this check"
 
 
 def no_parent(fix: str) -> str:
