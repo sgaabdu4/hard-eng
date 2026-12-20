@@ -127,19 +127,23 @@ def test_a_first_design_document_gives_a_design_delta_read_of_all_its_lines(
     assert counted in fail_line(record, "Alignment")
 
 
-@pytest.mark.parametrize("first", ["phone", "tablet"])
-def test_an_open_point_on_one_of_two_same_named_files_counts_again_in_any_order(
-    tmp_path: Path, project: Path, first: str
+def tablet_point_again(
+    tmp_path: Path, project: Path, first: str, last: str, phone: bytes = b""
 ) -> None:
+    """The tablet's open point counts in a later read with the other first, and new `phone` bytes when given."""
     from test_look_design_delta import answer
 
     images, order = two_folders(tmp_path, project, first)
-    frame = order.index(images["tablet"]) + 1
     add_line(project)
-    point = item(frame, "status chip", ADDED)
+    point = item(order.index(images["tablet"]) + 1, "status chip", ADDED)
     record, _ = next_round(tmp_path, project, order, {"Alignment": point})
     assert point in fail_line(record, "Alignment")
     add_line(project, line="Rows keep their filler number.")
+    if phone:
+        images["phone"].write_bytes(PNG + phone)
+    order = sorted(images.values(), key=lambda path: path.parent.name != last)
+    frame = order.index(images["tablet"]) + 1
+    point = item(frame, "status chip", ADDED)
     still = f"Recheck R1: still shown. {point}"
     log = install_agent(tmp_path, "claude", 2, answer(2, {"Alignment": point}, still))
     log.unlink(missing_ok=True)
@@ -150,3 +154,18 @@ def test_an_open_point_on_one_of_two_same_named_files_counts_again_in_any_order(
     assert recheck in prompt_text(log)
     assert record["outcome"] == "findings"
     assert point in fail_line(record, "Alignment")
+
+
+@pytest.mark.parametrize("first", ["phone", "tablet"])
+def test_an_open_point_on_one_of_two_same_named_files_counts_again_in_any_order(
+    tmp_path: Path, project: Path, first: str
+) -> None:
+    tablet_point_again(tmp_path, project, first, first)
+
+
+@pytest.mark.parametrize("first", ["phone", "tablet"])
+@pytest.mark.parametrize("last", ["phone", "tablet"])
+def test_a_recaptured_file_never_takes_the_open_point_of_its_same_named_twin(
+    tmp_path: Path, project: Path, first: str, last: str
+) -> None:
+    tablet_point_again(tmp_path, project, first, last, b"recaptured phone")
