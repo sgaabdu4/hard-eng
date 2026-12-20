@@ -759,6 +759,31 @@ def test_the_ruff_line_reads_the_judged_settings_of_a_gate_whose_command_selects
     assert short_sentences(lines)
 
 
+def test_two_judged_gates_with_one_label_print_the_group_qualifier(
+    tmp_path: Path,
+) -> None:
+    import resolved_settings
+
+    root = project(tmp_path, "")
+    branches = [*COMPLEXITY[:4], "--extend-select", "PLR0912"]
+    package: Group = {
+        "path": ".",
+        "language": "python",
+        "checks": [{"name": "lint", "role": "lint", "command": LINT[:6]}],
+    }
+    shared: Group = {
+        "path": ".",
+        "checks": [{"name": "lint", "role": "lint", "command": branches}],
+    }
+    with keeping("references"):
+        validate_resolved(root, [package, shared], 900, asked=READY)
+        lines = KEPT["references"].get(resolved_settings.LIMIT_LINES, [])
+    assert lines == [
+        "Hard Eng limits, Ruff: lint.mccabe.max-complexity 10, lint.pylint.max-branches 12, lint.pylint.max-statements 50 (gates: lint (python:.)).",
+        "Hard Eng limits, Ruff: lint.pylint.max-branches 12 (gates: lint (shared:.)).",
+    ]
+
+
 TOOLS = ("ruff", "fallow", "dart-decimate")
 
 
