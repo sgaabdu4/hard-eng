@@ -31,7 +31,7 @@ rule:
                             all:
                               - has: &module
                                   field: source
-                                  regex: &name '^["''](?:node:)?timers/promises["'']$'
+                                  regex: &name '^["''`](?:node:)?timers/promises["''`]$'
                               - has:
                                   kind: import_specifier
                                   regex: '^setTimeout$'
@@ -46,7 +46,7 @@ rule:
                                     has:
                                       kind: arguments
                                       has:
-                                        kind: string
+                                        any: [{kind: string}, {kind: template_string}]
                                         regex: *name
                                 - has:
                                     field: name

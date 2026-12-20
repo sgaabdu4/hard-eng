@@ -18,7 +18,9 @@ enum Literal {
 impl Condition {
     pub(super) fn accepts(&self, node: &Node) -> bool {
         let value = if node.kind() == "identifier" {
-            initializer(node).and_then(|v| literal(&v))
+            initializer(node)
+                .filter(|v| !v.get_inner_node().asserted())
+                .and_then(|v| literal(&v))
         } else {
             fold(node, 0)
         };
@@ -62,12 +64,12 @@ fn literal(n: &Node) -> Option<Literal> {
 }
 
 fn fold(n: &Node, depth: usize) -> Option<Literal> {
-    if depth > 64 {
+    if depth > 64 || (depth > 0 && n.get_inner_node().asserted()) {
         return None;
     }
     let eval = |child: Node| fold(&child, depth + 1);
     match n.kind().as_ref() {
-        "parenthesized_expression" | "as_expression" | "satisfies_expression" => eval(
+        "parenthesized_expression" | "as_expression" => eval(
             n.children()
                 .find(|c| c.is_named() && c.kind() != "comment")?,
         ),
