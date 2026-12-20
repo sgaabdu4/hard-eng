@@ -213,8 +213,9 @@ def refuse_untracked_overlap(
     repair: bool,
     *,
     ignored_only: bool,
+    written: frozenset[str] = frozenset(),
 ) -> None:
-    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
+    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them. A file that already holds the bytes the update writes there loses nothing. Files that this setup run wrote lose nothing either, so they alone pass; beside another file they are named too, since the next run writes them again from the checkout that the person fixed."""
     from update import local_state
 
     changed = subprocess.check_output(
@@ -239,6 +240,9 @@ def refuse_untracked_overlap(
         if line.startswith(states)
     ]
     if found:
+        same = landed_bytes(root, landed, found)
+        found = [name for name in found if name not in same]
+    if not set(found) <= written:
         from hook_chain import SETUP_COMMAND
         from update_runner import remember_failure, update_attempt
 
@@ -250,6 +254,36 @@ def refuse_untracked_overlap(
         if not repair:
             remember_failure(root, update_attempt(tip, revision), error)
         raise error
+
+
+def landed_bytes(root: Path, landed: str, names: list[str]) -> set[str]:
+    """The names whose plain file holds the same bytes as the file that `landed` puts there, read in one git call."""
+    files = [
+        name
+        for name in names
+        if (root / name).is_file() and not (root / name).is_symlink()
+    ]
+    if not files:
+        return set()
+    batch = "".join(f"{landed}:{name}\n" for name in files).encode()
+    listed = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input=batch,
+        capture_output=True,
+        check=True,
+    ).stdout
+    same = set()
+    for name in files:
+        header, _, listed = listed.partition(b"\n")
+        kind = header.split()
+        if len(kind) != 3:
+            continue
+        size = int(kind[2])
+        if kind[1] == b"blob" and listed[:size] == (root / name).read_bytes():
+            same.add(name)
+        listed = listed[size + 1 :]
+    return same
 
 
 SETUP_WRITABLE_NAMES = frozenset(
