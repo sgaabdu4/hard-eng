@@ -76,6 +76,7 @@ hot-path-whole-rows.typescript	ts,mts,cts	not applicable, reference tests intrin
 hot-path-whole-rows.tsx	tsx	not applicable, reference tests intrinsic syntax or method spelling without an import requirement	wrapper	group,optional,type	before,around,after,file-wide	comment
 pbt-guards.dart	dart	not applicable, reference checks syntax or test context, not an imported target	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
 pbt-guards.javascript	js,jsx,mjs,cjs	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment
+pbt-guards.json	json	not applicable, matches literal data or command tokens	mapping	compact,sorted	before,around,after,file-wide	string
 pbt-guards.python	py,pyi	assignment,def,dotted,import,member,module alias,rename,star	wrapper	group,f-string	before,around,after,file-wide	comment
 pbt-guards.rust	rs	not applicable, reference checks literal spellings without resolving imports	wrapper	binding,raw,call	before,around,after,file-wide	comment
 pbt-guards.typescript	ts,mts,cts	alias,member,namespace,rename	wrapper	group,optional,type	before,around,after,file-wide	comment
@@ -119,6 +120,7 @@ ui-drag-source.tsx	tsx	alias,member,namespace,rename	wrapper	group,optional,type
 ui-duplicate-react-key.javascript	jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
 ui-duplicate-react-key.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
 ui-loading-states.javascript	js,jsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional	before,around,after,file-wide	comment
+ui-loading-states.json	arb	not applicable, matches literal data or command tokens	mapping	compact,sorted	before,around,after,file-wide	string
 ui-loading-states.tsx	tsx	not applicable, matches markup, property values or style tokens independent of imports	wrapper	group,optional,type	before,around,after,file-wide	comment
 ui-screen-styling.dart	dart	not applicable, matches markup, property values or style tokens independent of imports	wrapper	new,typed,arrow,string	before,around,after,file-wide	comment
 ui-screen-styling.javascript	js,jsx	alias,member,namespace,rename	wrapper	group,optional	before,around,after,file-wide	comment

@@ -22,6 +22,7 @@ fn paths(source: &str, suffixes: &str) -> Result<Vec<String>, String> {
 
 fn wrapper(lang: Lang, s: &str) -> String {
     match lang {
+        Lang::Json => format!(r#"{{"value":{s}}}"#),
         Lang::Html => format!("<main>{s}</main>"),
         Lang::Python => format!(
             "if ready:\n{}",
@@ -46,6 +47,7 @@ fn wrapper(lang: Lang, s: &str) -> String {
 }
 fn literal(lang: Lang, s: &str) -> String {
     match lang {
+        Lang::Json => Value::String(s.to_owned()).to_string(),
         Lang::Html => format!("<!-- {} -->", s.replace("--", " ")),
         Lang::Css => format!("/* {} */", s.replace("*/", " ")),
         _ => {
@@ -63,6 +65,7 @@ fn literal(lang: Lang, s: &str) -> String {
 }
 fn errors(lang: Lang, s: &str) -> [String; 4] {
     let (error, open) = match lang {
+        Lang::Json => ("]", "["),
         Lang::Html => ("</>", "<main title=\""),
         Lang::Python => ("broken = )", "def broken( ["),
         Lang::Dart | Lang::Swift => ("var broken = ;", "void broken( {\n}"),
@@ -122,10 +125,15 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                 .remove(key.as_str())
                 .ok_or_else(|| format!("missing dimensions for {key}"))?;
             if cols[4] != "before,around,after,file-wide"
-                || cols[5] != "comment"
+                || cols[5]
+                    != if lang == Lang::Json {
+                        "string"
+                    } else {
+                        "comment"
+                    }
                 || cols[2]
                     != match lang {
-                        Lang::Yaml => "mapping",
+                        Lang::Yaml | Lang::Json => "mapping",
                         Lang::Css => "selector",
                         _ => "wrapper",
                     }
@@ -139,6 +147,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                         Lang::Rust => "binding,raw,call",
                         Lang::Yaml => "quote,sequence",
                         Lang::Css => "selector,spacing",
+                        Lang::Json => "compact,sorted",
                         Lang::Html => "quote,element",
                     }
             {

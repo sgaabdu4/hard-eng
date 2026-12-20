@@ -239,6 +239,10 @@ hot-path-whole-rows	web	error	around	engine	partial	21	80f1b6b7109d1b3e80fb152e6
 hot-path-whole-rows	web	error	file-wide	engine	partial	15	db3e203b303008a91a43420a9c74fbe1d0daf4690e28d68d55f56bec716499d7	intact subtree in a partial file
 pbt-guards	dart	error	around	reference	partial	10	e29aa28c5bac4762fec31b14697201e547f05bb2378cf2ef88580c98e929b389	reference reports inside an unread range
 pbt-guards	dart	error	file-wide	reference	partial	10	88ca33d69f280ded440fbd5dacce862e9f5874b668e056beef7b326983f64f26	reference reports inside an unread range
+pbt-guards	json	error	after	engine	partial	1	d4f051216de7e3db136a5561b33b5d33f68a1a13915c8bc1e76d964dbff3e1a0	intact subtree in a partial file
+pbt-guards	json	error	around	engine	partial	1	b2e973400276aa0c0814af9d1ee7d49d89bbbaa8efff7efab694f55401fff3c9	intact subtree in a partial file
+pbt-guards	json	error	before	engine	partial	1	66c7459b9a4ad7790d033aa14d8e7e3a96473103e0bc40215641d32331386941	intact subtree in a partial file
+pbt-guards	json	error	file-wide	engine	partial	1	e9c8e3186568c06622000f05d4104c3c4291471aec2dbbadb428a3dc5cebd29c	intact subtree in a partial file
 pbt-guards	py	error	around	both	partial	1	3e87b3caf4d16c7667306481076e8a6212513db3fce1c70fc0454530918fefff	different recovery boundaries
 pbt-guards	py	error	file-wide	both	partial	2	bb00594d37ee11a144fc4f2ba0aaff729a7057a9f37c2f511b25d75963b875c3	different recovery boundaries
 pbt-guards	web	edit	optional call	engine	whole	3	0df893ed542e43d11ca4c0a385f952841775f38efd24bd0ab9050b9d05f86214	optional assertion through a renamed import
@@ -409,6 +413,9 @@ ui-duplicate-react-key	web	error	before	reference	partial	4	dae1968ac64261ec470d
 ui-duplicate-react-key	web	error	file-wide	reference	partial	4	f782538e517ff06e97113d0cb4fbb9fdde27f0eac7993b0cae40d662fb36e0b9	reference reports inside an unread range
 ui-duplicate-react-key	web	path	near	reference	whole	4	9b06d342b18d5f6df7b47884cea7ddc396191af6377e82ce93ea4b582bacada0	dynamic sibling keys
 ui-duplicate-react-key	web	syntax	near	reference	whole	4	e62274f5ab54bd8b3c79ff1620b84ebdc02471761801ca088e059fe7400287d9	dynamic sibling keys
+ui-loading-states	arb	error	after	engine	partial	3	e06b749534fc0c64f2631cd9523cfdc494a700a0b7681588bbc93caa74a3b3f6	intact subtree in a partial file
+ui-loading-states	arb	error	around	engine	partial	3	b387377ea2024197a41ef7e6051c3bf04f8fade4d6de0ccc1bde10fac98ab11c	intact subtree in a partial file
+ui-loading-states	arb	error	before	engine	partial	3	8e12cb1d3f7804f7f7104ab3158a080cecfc2beed2e4f19153c2390313fc3477	intact subtree in a partial file
 ui-loading-states	web	enclosing	bad	both	whole	8	5424e00dbe5845dee37d63ee3038be21dac5a2711f66dc2e728b3e6cda2ef41b	branch line versus enclosing line
 ui-loading-states	web	error	around	both	partial	8	3534483f26954d7f77e4ca189c27bfaed44357345e9713131816a823327e7ed9	different recovery boundaries
 ui-loading-states	web	error	before	both	partial	8	e9d69e02bbdef15e7a07f37fccd79262bf0dbe6ceeb5ea37c942ed478c57a23e	different recovery boundaries

@@ -85,6 +85,8 @@ impl Scope {
         let token = matches!(ext, "js" | "ts" | "dart" | "swift") && theme(path);
         match self {
             Self::Owned | Self::Journey => true,
+            Self::Localization => ext == "arb" && !test(path),
+            Self::Json => ext == "json",
             Self::Workflow | Self::Pipeline => {
                 (matches!(ext, "yaml" | "yml")
                     && Path::new(path).parent() == Some(Path::new(".github/workflows")))

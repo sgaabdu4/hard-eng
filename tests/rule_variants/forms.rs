@@ -99,6 +99,16 @@ pub(super) fn edits(language: &str, source: &str) -> Result<Vec<String>, String>
     } else if language == "html" {
         result.push(format!("<main>{source}</main>"));
         result.push(source.replace('"', "'"));
+    } else if language == "json" {
+        let mut value: serde_json::Value =
+            serde_json::from_str(source).map_err(|e| e.to_string())?;
+        result.push(value.to_string());
+        result.push(serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+        result.push(serde_json::json!({"outer": value}).to_string());
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("another".into(), 7.into());
+            result.push(value.to_string());
+        }
     }
     result.retain(|text| text != source);
     result.sort();

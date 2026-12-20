@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn source_suffixes_limit_json_rules() -> Result<(), String> {
+    for (scope, included, excluded) in [
+        ("json", "src/config.json", "src/labels.arb"),
+        ("localization", "src/labels.arb", "src/config.json"),
+    ] {
+        let text = format!(
+            r#"id: sample
+language: json
+scope: {scope}
+rule: {{kind: document, regex: 'bad'}}
+---
+bad:
+  - source: '"bad"'
+    lines: [1]
+good: ['"good"']
+near: ['"ok"']
+"#
+        );
+        let engine = Engine::load(&[("sample.json.yml", &text)])?;
+        let input = r#""bad""#;
+        let result = engine.scan([(included, input), (excluded, input)])?;
+        assert!(result.partial_files.is_empty());
+        assert_eq!(result.findings.len(), 1);
+        assert_eq!(result.findings[0].file, included);
+    }
+    Ok(())
+}
+
+#[test]
 fn intact_matches_survive_a_file_wide_error() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for (file, rule, line, source) in [
@@ -141,6 +170,8 @@ near: ['"ok"']
 #[test]
 fn source_suffixes_select_their_own_grammar() -> Result<(), String> {
     for (language, extension, root, bad, good) in [
+        ("json", "json", "document", r#""bad""#, r#""good""#),
+        ("json", "arb", "document", r#""bad""#, r#""good""#),
         (
             "html",
             "html",
