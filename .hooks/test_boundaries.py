@@ -704,6 +704,19 @@ def _title_matches(
     return False
 
 
+def grouped_name(name: str) -> tuple[tuple[str, ...], str] | None:
+    if " > " not in name and " › " not in name:
+        return None
+    parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
+    return parts[:-1], parts[-1]
+
+
+def ends_with_groups(groups: tuple[str, ...], need_groups: tuple[str, ...]) -> bool:
+    return (
+        len(groups) >= len(need_groups) and groups[-len(need_groups) :] == need_groups
+    )
+
+
 def match_test_title(
     text: str, name: str, *, is_dart: bool, require_caps: bool = True
 ) -> str | None:
@@ -712,22 +725,17 @@ def match_test_title(
     for groups, title, _, _, _ in decls:
         if title == name:
             return " ".join([*groups, name])
-    if " > " in name or " › " in name:
-        parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
-        need_groups, leaf = parts[:-1], parts[-1]
+    if grouped := grouped_name(name):
+        need_groups, leaf = grouped
         for groups, title, is_bt, span, table_arg in decls:
-            if (
-                len(groups) >= len(need_groups)
-                and groups[-len(need_groups) :] == need_groups
-                and _title_matches(
-                    text,
-                    title,
-                    span,
-                    table_arg,
-                    leaf,
-                    allow_template=is_dart or is_bt,
-                    require_caps=require_caps,
-                )
+            if ends_with_groups(groups, need_groups) and _title_matches(
+                text,
+                title,
+                span,
+                table_arg,
+                leaf,
+                allow_template=is_dart or is_bt,
+                require_caps=require_caps,
             ):
                 return " ".join([*groups, leaf])
         return None
@@ -827,13 +835,10 @@ def has_todo_placeholder(text: str, name: str) -> bool:
     if match_test_title(text, name, is_dart=False) is not None:
         return False
     decls = _extract_declarations(text, JS_GROUPS, todo_only=True)
-    if " > " in name or " › " in name:
-        parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
-        need_groups, leaf = parts[:-1], parts[-1]
+    if grouped := grouped_name(name):
+        need_groups, leaf = grouped
         return any(
-            title == leaf
-            and len(groups) >= len(need_groups)
-            and groups[-len(need_groups) :] == need_groups
+            title == leaf and ends_with_groups(groups, need_groups)
             for groups, title, _, _, _ in decls
         )
     return any(title == name for _, title, _, _, _ in decls)
