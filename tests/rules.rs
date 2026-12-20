@@ -16,6 +16,7 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             .filter(|h| h.rule.as_deref() == Some(rule))
             .map(|h| h.line)
             .collect::<Option<Vec<_>>>();
+        println!("{path} {source:?} lines {lines:?} partial {partial:?}");
         if lines.as_deref() != Some(expected) || !partial.is_empty() {
             failures.push(format!(
                 "{path} expected {expected:?}, got {lines:?} {partial:?} {source:?}"
@@ -148,6 +149,16 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
         check(
             "lib/a.dart",
             format!("var p = 'a';\ng() async {{ {read} }}\nf() => RegExp(p);"),
+            &[3],
+        )?;
+    }
+    for scope in [
+        "void g() { void p() {} RegExp(p); }",
+        "class C { void p() {} f() => RegExp(p); }",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("var p = 'a';\n{scope}\nf() => RegExp(p);"),
             &[3],
         )?;
     }
