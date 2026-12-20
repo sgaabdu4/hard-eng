@@ -480,7 +480,11 @@ fn record_of(repo: &Repo, job: &str) -> Result<Record, Box<dyn Error>> {
 
 fn records_dir(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
     let mut found = fs::read_dir(&repo.records)?;
-    Ok(found.next().ok_or("no records folder")??.path())
+    let dir = found.next().ok_or("no records folder")??.path();
+    if found.next().is_some() {
+        return Err("more than one records folder".into());
+    }
+    Ok(dir)
 }
 
 fn junit_of(repo: &Repo) -> Result<Vec<u8>, Box<dyn Error>> {
