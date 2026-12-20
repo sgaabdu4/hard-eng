@@ -1,16 +1,18 @@
 """A reviewer that prints a quota line and then goes quiet is a quota failure and the next reviewer takes over, never a clean review."""
 
 import json
+import os
 import stat
 import sys
 import time
 from pathlib import Path
 
 import challenge
+import challenge_host
 import challenge_quiet
 import look_reviewer
 import pytest
-from conftest import fake_cli, git, gone
+from conftest import SEAL, fake_cli, git, gone
 from test_challenge import big, record_of
 
 QUOTA_THEN_QUIET = """#!{python}
@@ -163,6 +165,37 @@ def test_a_failed_reviewer_names_its_stdout_error_not_its_stderr_warning_and_is_
     assert fresh.startswith(f"{reviewer} exited 1: {shown}")
     assert "arning" not in fresh
     assert delay_kind(branch, reviewer) == kind
+
+
+def only_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *reviewers: str
+) -> Path:
+    """Only `reviewers` are installed agent programs; the folder for the pictures."""
+    for name in {"claude", "codex", "agy"} - set(reviewers):
+        (tmp_path / "bin" / name).unlink(missing_ok=True)
+    paths = [
+        tmp_path / "bin",
+        SEAL,
+        Path(sys.executable).parent,
+        Path("/usr/bin"),
+        Path("/bin"),
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, paths)))
+    folder = tmp_path / "work"
+    folder.mkdir()
+    return folder
+
+
+def test_a_host_that_is_the_only_reviewer_and_fails_is_delayed_by_a_local_challenge(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    fake_cli(tmp_path / "bin", "claude", FAILURES["quota"], 1, CLAUDE_WARNING)
+    only_installed(tmp_path, monkeypatch, "claude")
+    session_of(monkeypatch, "claude")
+    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 1
+    assert challenge.delay_path(challenge.common_dir(branch)).is_file()
+    assert delay_kind(branch, "claude") == "quota"
 
 
 def stream_failure(reviewer: str, error: str) -> str:
