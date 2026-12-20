@@ -216,14 +216,19 @@ def test_measure_ignores_the_callers_gate_store(
 @pytest.mark.parametrize(
     "pattern",
     [
-        pytest.param("/hard-eng-pushes-42/hard-eng-push-<id>/project/features/workflow", id="tidy_guards.py:563+ship_actions.py:455"),
+        pytest.param(
+            "/hard-eng-pushes-42/hard-eng-push-<id>/project/features/workflow",
+            id="tidy_guards.py:563+ship_actions.py:455",
+        ),
         pytest.param("/hard-eng-entries-<id>/report", id="gitleaks_entries.py:157"),
         pytest.param("/hard-eng-gitleaks-<id>/report", id="gitleaks_scan.py:333"),
         pytest.param("/hard-eng-gate-<id>/report", id="gitleaks_scan.py:412"),
         pytest.param("/hard-eng-jscpd-<id>/report", id="reports.py:730"),
         pytest.param("/hard-eng-fallow-<id>/report", id="fallow_resolved.py:121"),
         pytest.param("/hard-eng-mutation-<id>/report", id="mutation.py:542"),
-        pytest.param("/hard-eng-dart-parser-<id>/classify.dart", id="dart_coverage.py:108"),
+        pytest.param(
+            "/hard-eng-dart-parser-<id>/classify.dart", id="dart_coverage.py:108"
+        ),
         pytest.param("/tmp<id>/pipe", id="semgrep/commands/scan.py:1067"),
         pytest.param("/tmp<id>.txt", id="dependency_bump.py:67"),
         pytest.param("/tmp<id>.json", id="semgrep/core_runner.py:980"),
@@ -233,7 +238,10 @@ def test_measure_ignores_the_callers_gate_store(
         pytest.param("/.semgrep/settings<id>.yml", id="semgrep/settings.py:123"),
         pytest.param("/hard-eng-gate-times.json.<pid>.tmp", id="gate_times.py:222"),
         pytest.param("/module.pyc.<id>", id="importlib/_bootstrap_external.py:205"),
-        pytest.param("/hard-eng-pushes-42/hard-eng-push-<id>/project/.git/hard-eng/gate-cache/hard-eng-gate-times.json.<pid>.tmp", id="ship_actions.py:458+gate_times.py:222"),
+        pytest.param(
+            "/hard-eng-pushes-42/hard-eng-push-<id>/project/.git/hard-eng/gate-cache/hard-eng-gate-times.json.<pid>.tmp",
+            id="ship_actions.py:458+gate_times.py:222",
+        ),
     ],
 )
 def test_known_temporary_places_compare_equal(pattern: str) -> None:
@@ -261,7 +269,9 @@ def test_known_temporary_places_compare_equal(pattern: str) -> None:
 )
 def test_other_names_stay_literal(name: str) -> None:
     push = "/hard-eng-pushes-42/hard-eng-push-abcdefgh/project"
-    records: hook_work.OpenCounts = Counter({("temp ", name): 1, ("temp ", push + name): 2})
+    records: hook_work.OpenCounts = Counter(
+        {("temp ", name): 1, ("temp ", push + name): 2}
+    )
     assert hook_work.open_groups(records) == {
         ("temp ", name): 1,
         ("temp ", "/hard-eng-pushes-42/hard-eng-push-<id>/project" + name): 2,

@@ -4,6 +4,7 @@ import compileall
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,52 @@ DOCS = {
     "PRODUCT.md": "# Product\n\n## Users\n\nDevelopers who measure hook work.\n\n## Problem\n\nA hook change needs a case that a real hook accepts.\n\n## Product Purpose\n\nA small project for hook work runs.\n\n## Boundaries\n\nNo app code and no outside service.\n",
     "DESIGN.md": "# Design\n\n## Overview\n\nNo screens.\n\n## Components\n\nNone.\n\n## Do's and Don'ts\n\nKeep the case small.\n",
 }
+
+
+PUSH_COPY = re.compile(r"^(/hard-eng-pushes-[0-9]+/hard-eng-push-)[a-z0-9_]{8}(?=/|$)")
+SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
+GATE_TIMES = re.compile(
+    r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
+)
+TEMP_FOLDERS = (
+    "hard-eng-entries-",
+    "hard-eng-gitleaks-",
+    "hard-eng-gate-",
+    "hard-eng-jscpd-",
+    "hard-eng-fallow-",
+    "hard-eng-mutation-",
+    "hard-eng-dart-parser-",
+    "tmp",
+)
+OPEN_GROUPS = {
+    "": ((re.compile(r"^(/proc/)[0-9]+(?=/)"), r"\g<1><pid>"),),
+    "clone ": ((GATE_TIMES, r"\g<1><pid>"),),
+    "~": ((SETTINGS_ID, "<id>"),),
+    "temp ": (
+        (re.compile(r"^(/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"), r"\g<1><pid>"),
+        (re.compile(r"^(/[^/]+\.pyc\.)[0-9]+$"), r"\g<1><id>"),
+        (SETTINGS_ID, "<id>"),
+        (re.compile(r"^(/tmp)[a-z0-9_]{8}(?=\.(?:json|yaml|txt)$)"), r"\g<1><id>"),
+        (re.compile(r"^(/semgrep-)[a-z0-9_]{8}(?=\.(?:json|yaml)$)"), r"\g<1><id>"),
+        (
+            re.compile(r"^(/(?:" + "|".join(TEMP_FOLDERS) + r"))[a-z0-9_]{8}(?=/|$)"),
+            r"\g<1><id>",
+        ),
+    ),
+}
+
+
+def grouped_open_name(scope: str, name: str) -> str:
+    if scope == "temp " and (copy := PUSH_COPY.match(name)):
+        rest = name[copy.end() :]
+        if rest.startswith("/project/"):
+            rest = "/project" + grouped_open_name(
+                "clone ", rest.removeprefix("/project")
+            )
+        return copy[1] + "<id>" + rest
+    for pattern, replacement in OPEN_GROUPS.get(scope, ()):
+        name = pattern.sub(replacement, name)
+    return name
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
