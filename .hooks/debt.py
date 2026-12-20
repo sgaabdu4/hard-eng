@@ -856,20 +856,11 @@ def schedule_problems(
     return []
 
 
-class RuleFindings(ValueError):
-    """Rule findings of a change, with the changed paths that the check still needs."""
-
-    def __init__(self, entries: list[str], changed: set[str]) -> None:
-        super().__init__("\n".join(entries))
-        self.entries = entries
-        self.changed = changed
-
-
 def checked_rules(
     root: Path, base: str | None, screens: bool, quick: bool, stage: str | None
 ) -> tuple[set[str], list[str]]:
     """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file, a bad base and a waiting mark stop first. The quick check stops at once. The debt rule judges a follow-up update push from its branch point; the changed-line rules keep `base`."""
-    from comments import validate_rules
+    from comments import RuleFindings, validate_rules
 
     if quick:
         require_shrink(root, debt_point(root, base), full=False)
