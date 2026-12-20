@@ -121,6 +121,11 @@ FAILURES = {
     "auth": "Not logged in. Please run /login",
     "connection": "Connection error: the network is unreachable",
 }
+REPORTED = [
+    ("quota", "You've hit your weekly limit"),
+    ("auth", "Invalid API key"),
+    ("auth", "OAuth token has expired"),
+]
 CLAUDE_WARNING = "Warning: Code Mode (experimental) isn't available. Starting with the ordinary tools.\n"
 CODEX_WARNING = "warning: Model metadata for `gpt-x` not found.\n"
 
@@ -139,7 +144,7 @@ def delay_kind(branch: Path, reviewer: str) -> str:
     return delays[reviewer]["kind"]
 
 
-@pytest.mark.parametrize("kind", FAILURES)
+@pytest.mark.parametrize(("kind", "error"), [*FAILURES.items(), *REPORTED])
 @pytest.mark.parametrize(
     ("reviewer", "host"), [("claude", "codex"), ("codex", "claude")]
 )
@@ -148,11 +153,11 @@ def test_a_failed_reviewer_names_its_stdout_error_not_its_stderr_warning_and_is_
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
+    error: str,
     reviewer: str,
     host: str,
 ) -> None:
     big(branch)
-    error = FAILURES[kind]
     if reviewer == "claude":
         fake_cli(tmp_path / "bin", "claude", error, 1, CLAUDE_WARNING)
     else:
