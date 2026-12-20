@@ -140,6 +140,7 @@ rule:
                 kind: statement_block
                 has:
                   kind: try_statement
+                  stopBy: {any: [{kind: arrow_function}, {kind: function_expression}, {kind: function_declaration}]}
                   all:
                     - has:
                         field: body
@@ -158,6 +159,21 @@ rule:
                             regex: '^\{\s*throw\b[^;]*;?\s*\}$'
 ---
 bad:
+  - source: |-
+      import OpenAI from "openai";
+      const client = new OpenAI();
+      export async function ask() {
+        for (let i = 0; i < 3; i++) {
+          if (i > 0) {
+            try {
+              return await client.chat.completions.create({ model: "m", messages: [] });
+            } catch (e) {
+              last = e;
+            }
+          }
+        }
+      }
+    lines: [2]
   - source: |-
       import Client from "openai";
       import retry from "p-retry";

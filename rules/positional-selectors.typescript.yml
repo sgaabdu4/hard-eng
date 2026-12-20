@@ -3,7 +3,15 @@ language: TypeScript
 scope: test-or-e2e
 rule:
   any:
-    - pattern: $TARGET.nth($INDEX)
+    - all:
+        - pattern: $TARGET.nth($INDEX)
+        - any:
+            - has:
+                field: function
+                has:
+                  field: object
+                  regex: '\.(locator|getBy\w+|frameLocator)\s*\('
+            - pattern: $NTH
     - pattern: $PAGE.mouse.click($X, $Y)
     - pattern: mouse.click($X, $Y)
     - kind: string_fragment
@@ -17,8 +25,11 @@ rule:
             pattern: $LOOKUP
 when:
   LOOKUP: uiSelector
+  NTH: uiSelector
 ---
 bad:
+  - source: 'import "playwright"; list.nth(1)'
+    lines: [1]
   - source: |-
       page.locator("li:nth-child(2)");
       page.locator("//ul/li[2]")
@@ -32,6 +43,8 @@ bad:
 good:
   - 'page.getByRole("button")'
 near:
+  - |-
+    expect(list.nth(1)).toBe(2)
   - 'page.locator("button")'
   - 'page.locator("//ul/li[@role]")'
   - 'page.locator(".button")'

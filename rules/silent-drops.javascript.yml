@@ -16,7 +16,7 @@ rule:
         field: consequence
         regex: '^\s*\{?\s*(?:(?:return(?:\s+(?:null|undefined|false|\[\]|\{\}|''''|""|void 0))?|continue|break)\s*;?)?\s*\}?\s*$'
     - any:
-        - follows:
+        - follows: &reply
             stopBy: end
             any:
               - has:
@@ -41,6 +41,9 @@ rule:
                         field: right
                         regex: *fetch
         - inside:
+            stopBy: *boundary
+            follows: *reply
+        - inside:
             stopBy: end
             any:
               - pattern: ($REPLY) => { $$$ }
@@ -57,6 +60,9 @@ rule:
                   regex: *fetch
 ---
 bad:
+  - source: |-
+      async function f(){const res = await fetch(url); if (ready) { if(!res.ok) return null; }}
+    lines: [1]
   - source: |-
       async function f(){let res; try { res = await fetch(url); } catch(e) { throw e; } if (!res.ok) return null;}
     lines: [1]
