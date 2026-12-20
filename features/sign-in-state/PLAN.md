@@ -120,10 +120,10 @@ N/A — browser CLI behavior with no change to rendered application screens.
 ## Verification
 
 Result: Pending
-Evidence: The focused run covers both sign-in test files and the cases left unfinished in the earlier run. Both Regression tests loaded and failed by assertion on the earlier pre-fix tree. Final verification is pending.
+Evidence: On the code reviewed in round 3, 703 focused tests passed across 26 files. All 5 static gates, 7 quick gates and 22 gates in the rest shard passed. The three commands exited 1 because the plan was still Ready. Both regression tests passed and each failed by assertion when replayed on the tree before its fix. Three real-browser tests passed in `tests/test_browser_signin.py` — `test_indexeddb_wait_capture_restores_every_start`, `test_indexeddb_click_capture_restores_each_width` and `test_indexeddb_measure_restores_on_the_first_step`. Independent review found 9 blocking points in round 1 and 3 in round 2. We removed the form check outside the login address that drew the round 2 findings. Round 3 was clean.
 Capture times: The earlier fixture run recorded three interleaved wall times in `capture-timing.log`. They were 8.616 s, 8.821 s and 8.862 s without the copy, and 8.524 s, 8.221 s and 8.305 s with it. The focused suite was active during the measurement.
 Hook work: not measured, waived by the owner; not passed.
-E2E: Required — run signin, capture and measure against a local fixture that reads IndexedDB when its script starts.
+E2E: Passed — 3 tests signed in to a local page that reads IndexedDB when its script starts. With the saved state, the first read saw the sign-in on all 21 opens in the wait capture and at all 3 widths in the click capture. Two fresh sessions measured the signed-in page and produced matching position records.
 Real service: N/A — the browser runs against a local synthetic app.
 AI calls: N/A — storage and page setup are deterministic.
 Retro: Pending.
