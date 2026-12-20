@@ -251,7 +251,7 @@ def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch
         "PATH", f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
     )
     monkeypatch.setattr(os, "cpu_count", eight_cpus)
-    monkeypatch.setattr(process_group.TRACKING, "cap", None, raising=False)
+    monkeypatch.setitem(vars(process_group.TRACKING), "cap", None)
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
     return monkeypatch
 
