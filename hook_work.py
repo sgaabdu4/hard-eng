@@ -29,6 +29,7 @@ from hook_work_case import (
     extract_tree,
     git,
     resolve,
+    share_tool_store,
     standard_case,
 )
 
@@ -329,17 +330,6 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
         env["PYTHONPATH"] = os.pathsep.join(path)
         env["HOOK_WORK_OUT"] = str(counts)
     return env
-
-
-def share_tool_store(temporary: Path) -> None:
-    """A clone's own temp folder links to the tool folder that a real run on this machine uses, so the hook finds its installed tools."""
-    from tool_setup import shared_tool_folder
-
-    store = shared_tool_folder()
-    link = temporary / store.name
-    if not link.is_symlink():
-        store.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(store, target_is_directory=True)
 
 
 def alive(process: int) -> bool:
