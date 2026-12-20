@@ -394,7 +394,12 @@ def test_a_rebase_onto_base_files_hunts_no_base_line(
 ) -> None:
     rebased_onto_base_files(branch, tmp_path, monkeypatch, last)
     head = git(branch, "rev-parse", "HEAD")
-    assert challenge_carry.carried(branch, head) == {}
+    found = challenge_carry.carried(branch, head)
+    if last != FIRST:
+        assert found["outcome"] == "clean"
+        assert found["carried_reason"] == "same-change-rebase"
+        return
+    assert found == {}
     output = (
         "base_code.py:2 `must fix` the base reads a missing name\n"
         ".hooks/challenge_host.py:1 `must fix` the host value is wrong\n"

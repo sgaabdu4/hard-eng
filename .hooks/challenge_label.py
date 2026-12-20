@@ -15,6 +15,7 @@ CARRIED_LABELS = {
     "hard-eng-update": "across a Hard Eng update",
     "plan-only": "across plan/docs-only commits",
     "disjoint-rebase": "across a disjoint rebase",
+    "same-change-rebase": "across a rebase with nothing new to read",
 }
 
 
