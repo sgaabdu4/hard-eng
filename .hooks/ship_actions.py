@@ -885,11 +885,12 @@ def pass_review(shipment: Shipment) -> None:
 
 def start_tidy(task: Path) -> None:
     """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it; it runs in the main checkout from a copy of this code, with the base interpreter behind any virtual environment, no site packages and a temporary folder outside `task`, and keeps `task`, so cleanup can remove `task` while it runs. A base interpreter inside `task` starts nothing; the daily tidy comes later."""
-    from dart_pubspec import safe_temp_base
+    from dart_pubspec import _dir_identity, _is_under_dir, safe_temp_base
     from update_runner import TIDY_LOG, lock_file
 
     python = os.path.realpath(getattr(sys, "_base_executable", "") or sys.executable)
-    if Path(python).is_relative_to(task.resolve()):
+    task_root = task.resolve()
+    if _is_under_dir(Path(python), task_root, _dir_identity(task_root)):
         return
     outside = safe_temp_base(task)
     code = tempfile.mkdtemp(prefix="hard-eng-tidy-code-", dir=outside)
