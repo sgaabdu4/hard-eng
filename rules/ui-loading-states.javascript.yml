@@ -1,0 +1,76 @@
+id: ui-loading-states
+language: JavaScript
+scope: loading
+rule:
+  any:
+    - any: [{kind: string_fragment}, {kind: jsx_text}]
+      regex: '^\s*Loading\b|\b[Ll]oading(?:\.\.\.|…|&hellip;)\s*$'
+      not:
+        inside:
+          stopBy: end
+          regex: '^(?:aria-[\w-]+|ariaLabel|semanticsLabel|semanticLabel)\s*[=:]|^(?:console|logger)\.\w+\('
+    - pattern: $BRANCH
+      any:
+        - kind: ternary_expression
+          has:
+            field: condition
+            regex: &pending '^\(?\s*(?:[\w$?.]*[Ll]oading|[\w$?.]*[Pp]ending)\s*\)?$|={2,3}\s*["''](?:pending|loading)["'']'
+          any:
+            - has:
+                field: consequence
+                regex: '^\s*\(?\s*(?:<|null\b|false\b|undefined\b)'
+                not: &skeleton {regex: '[Ss]keleton|[Ss]himmer|animate-pulse'}
+            - all:
+                - has: {field: alternative, regex: &frame '<(?:header|nav|h1)\b'}
+                - has: {field: consequence, not: {regex: *frame}}
+        - kind: if_statement
+          has: {field: condition, regex: *pending}
+          all:
+            - has:
+                field: consequence
+                regex: '^\{?\s*return\s*\(?\s*(?:<|null\b|false\b|undefined\b)'
+                not: *skeleton
+        - kind: binary_expression
+          regex: '&&\s*\(?\s*<'
+          has: {field: left, regex: *pending}
+          not: *skeleton
+        - kind: jsx_opening_element
+          regex: '^<(?:React\.)?Suspense\b'
+          has:
+            kind: jsx_attribute
+            regex: '^fallback\s*='
+            not: *skeleton
+        - kind: jsx_element
+          regex: '^<\w*(?:Skeleton|Shimmer)\w*\b'
+          has: {stopBy: end, kind: jsx_opening_element, regex: *frame}
+      not:
+        inside:
+          stopBy: end
+          kind: jsx_element
+          regex: '^<(button|[A-Z]\w*Button|Button)\b'
+
+when:
+  BRANCH: {exceptStemSuffix: button}
+---
+bad:
+  - source: |-
+      const label="Loading...";
+      const x=<p>Loading…</p>
+    lines: [1, 2]
+  - source: 'const a=loading ? <Spinner/> : <List/>'
+    lines: [1]
+  - source: 'function View(){if (isLoading) return <Spin/>; return <List/>}'
+    lines: [1]
+  - source: 'const a = loading ? <CardSkeleton/> : <header><List/></header>'
+    lines: [1]
+  - source: 'const x=<Suspense fallback={null}><Page/></Suspense>'
+    lines: [1]
+  - source: 'const x=loading && <Spinner/>'
+    lines: [1]
+good:
+  - 'const a=loading ? <RowSkeleton/> : <List/>'
+near:
+  - 'const a=selected ? <Spinner/> : <List/>'
+  - 'const a=<span aria-label="Loading..."/>'
+  - 'const label="Finished loading"'
+  - 'const x=<Suspense fallback={<RowSkeleton/>}><Page/></Suspense>'

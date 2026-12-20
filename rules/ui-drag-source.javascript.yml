@@ -1,0 +1,85 @@
+id: ui-drag-source
+language: JavaScript
+scope: web
+rule:
+  any:
+    - kind: call_expression
+      regex: '^useSensors\s*\('
+      not:
+        inside:
+          kind: program
+          stopBy: end
+          has:
+            stopBy: end
+            kind: identifier
+            regex: '^KeyboardSensor$'
+    - kind: identifier
+      regex: '^(?:input|textarea|(?:[A-Z]\w*)?(?:Input|TextField|TextArea|Textarea))$'
+      inside:
+        field: name
+        regex: '^<\w'
+        not: {regex: '\btype\s*=\s*["''](?:checkbox|radio|hidden|file|range)["'']'}
+        inside:
+          stopBy: end
+          regex: '^<[\w.]+\b[^>]*(?:\sdraggable\b|\bref=\{set\w*NodeRef\})[^>]*>[\s\S]*</'
+          not: {regex: '\bdraggable\s*=\s*[\{"'']false[\}"'']'}
+    - any:
+        - kind: string_fragment
+          regex: '(?:^|\s)(?:touch-none|scroll-smooth)(?:$|\s)|touch-action\s*:\s*none|scroll-behavior\s*:\s*smooth'
+        - kind: pair
+          regex: '^(?:touchAction\s*:\s*["'']none|scrollBehavior\s*:\s*["'']smooth)'
+      inside:
+        stopBy: end
+        regex: '(?i)^<[^>]*\b(list|item|row|card|ul|ol|li|tr|tbody|sortable|draggable|dropzone|reorder|reorderable)\b'
+        not: {regex: '(?i)\b(handle|grip|grabber)\b'}
+      all:
+        - any:
+            - regex: 'touch'
+            - inside: {kind: program, stopBy: end, regex: '(?i)drag|reorder|sortable|arrayMove|splice\(|drop|swap'}
+    - any:
+        - kind: property_identifier
+          regex: '(?i)^on(pointer|mouse|touch)move$'
+        - kind: string_fragment
+          regex: '(?i)^(pointer|mouse|touch)move$'
+          inside: {stopBy: end, kind: call_expression, regex: 'addEventListener\('}
+      inside:
+        kind: program
+        stopBy: end
+        all:
+          - regex: '\b(?:client|page|screen|offset|movement)[XY]\b'
+          - regex: 'translate|\.style\.(?:top|left|transform)|\b(?:top|left)\s*[:=]'
+          - regex: '(?i)drag'
+          - regex: '(?i)reorder|sortable|arrayMove|splice\(|moveBefore\(|insertBefore\(|drop|swap'
+          - not:
+              has:
+                stopBy: end
+                any:
+                  - kind: import_statement
+                  - kind: call_expression
+                    regex: '^(require|import)\('
+                all:
+                  - regex: '["''](?:@dnd-kit/|@atlaskit/pragmatic-drag-and-drop|sortablejs|vue-draggable-plus|svelte-dnd-action|@angular/cdk|react-aria|@react-aria/dnd|@formkit/drag-and-drop|@hello-pangea/dnd|@shopify/draggable)'
+---
+bad:
+  - source: |-
+      useSensors(pointer);
+      useSensors(touch)
+    lines: [1, 2]
+  - source: 'const el=<div draggable><input/></div>'
+    lines: [1]
+  - source: 'const el=<div className="list touch-none"/>'
+    lines: [1]
+  - source: 'const el=<div className="drag list scroll-smooth"/>'
+    lines: [1]
+  - source: 'const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
+    lines: [1]
+  - source: 'const x=<ul style={{touchAction:"none"}}/>'
+    lines: [1]
+good:
+  - 'useSensors(KeyboardSensor)'
+near:
+  - 'const el=<div draggable={false}><input/></div>'
+  - 'const el=<div draggable><input type="checkbox"/></div>'
+  - 'const el=<div className="list handle touch-none"/>'
+  - 'const el=<div onPointerMove={hover}/>'
+  - 'import {useSortable} from "@dnd-kit/sortable"; const el=<div onPointerMove={e => dragReorder(e.clientX, translate)}/>'
