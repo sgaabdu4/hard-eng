@@ -1,0 +1,38 @@
+id: hot-path-regex-in-function
+language: Python
+rule:
+  all:
+    - kind: call
+    - has: {field: function, regex: '^re\.(compile|match|fullmatch|search|sub|subn|split|findall|finditer)$'}
+    - has:
+        field: arguments
+        has:
+          any: [{kind: string}, {kind: concatenated_string}]
+          not:
+            any:
+              - follows: {regex: '.', stopBy: end, not: {regex: '^\($'}}
+              - has: {kind: interpolation, stopBy: end}
+    - inside: {kind: function_definition, stopBy: end}
+---
+bad:
+  - source: |-
+      import re
+      def parse(s):
+          re.search(r"abc", s)
+          return re.compile("a" "b")
+    lines: [3, 4]
+good:
+  - |-
+    import re
+    compiled = re.compile("ok")
+near:
+  - |-
+    def parse(p):
+        return re.compile(p)
+  - |-
+    def parse(p):
+        return re.compile(f"{p}x")
+  - |-
+    def parse(p):
+        return other.search("s", p)
+  - 'def f(pattern): return re.match(pattern, "abc")'

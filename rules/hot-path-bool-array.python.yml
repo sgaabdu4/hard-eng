@@ -1,0 +1,21 @@
+id: hot-path-bool-array
+language: Python
+rule:
+  any:
+    - pattern: '[False] * $N'
+    - pattern: '[True] * $N'
+    - pattern: '$N * [False]'
+    - pattern: '$N * [True]'
+---
+bad:
+  - source: |-
+      flags = [False] * n
+      bits = 8 * [True]
+    lines: [1, 2]
+  - source: pair = [True] * n, n * [False]
+    lines: [1, 1]
+good:
+  - flags = bytearray(n)
+near:
+  - flags = [0] * n
+  - flags = [False, True] * n
