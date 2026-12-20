@@ -10,15 +10,11 @@ CLOSING = re.compile(
     r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)\b",
     re.IGNORECASE,
 )
-INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 
 
 def closing_problems(body: str, base: str, default: Callable[[], str]) -> list[str]:
-    """Each closing word before an issue reference in a pull request into `base`; `default` gives the default branch and runs only after a match; empty when either branch is unknown."""
-    from pr_text import CODE_FENCE, HTML_COMMENT
-
-    text = INLINE_CODE.sub("", HTML_COMMENT.sub("", CODE_FENCE.sub("", body)))
-    found = list(CLOSING.finditer(text))
+    """Each closing word before an issue reference in a pull request into `base`, read in the raw body, code and comments too; `default` gives the default branch and runs only after a match; empty when either branch is unknown."""
+    found = list(CLOSING.finditer(body))
     for prefix in ("refs/", "heads/", "remotes/", "origin/"):
         base = base.removeprefix(prefix)
     if not found or base in ("", "HEAD"):
