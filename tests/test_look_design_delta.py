@@ -770,7 +770,10 @@ def test_an_added_line_after_an_old_measured_item_makes_it_count_in_the_delta_re
     add_line(project)
     recaptured(project, images[0])
     capsys.readouterr()
-    record, _ = next_round(tmp_path, project, images, {"Alignment": NOT_CENTRED})
+    record, prompt = next_round(tmp_path, project, images, {"Alignment": NOT_CENTRED})
+    note = delta_note_of(prompt, "image-1.png")
+    assert f"DESIGN.md: {ADDED}" in note
+    assert "Report each item of a measured kind that these pictures show." in note
     assert record["outcome"] == "findings"
     assert NOT_CENTRED in fail_line(record, "Alignment")
     assert not_counted(record) == []
@@ -871,3 +874,23 @@ def test_an_untouched_picture_gets_the_changed_lines_in_its_design_delta_read(
     note = delta_note_of(prompt, "image-1.png")
     assert f"DESIGN.md: {CENTRED}" in note
     assert "Report each item of a measured kind that these pictures show." in note
+
+
+def test_a_mixed_run_gives_the_untouched_picture_its_changed_lines(
+    tmp_path: Path, project: Path
+) -> None:
+    import ui_measure
+    from test_look_old_measured import LEFT
+
+    picture = old_item_round(tmp_path, project)[0]
+    add_line(project, line=CENTRED)
+    recaptured(project, picture)
+    wide = picture.with_name("wide.png")
+    wide.write_bytes(PNG + b"wide")
+    ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    _, prompt = next_round(tmp_path, project, [picture, wide], {})
+    assert FULL in prompt
+    note = delta_note_of(prompt, "image-1.png")
+    assert f"DESIGN.md: {CENTRED}" in note
+    assert "Report each item of a measured kind that these pictures show." in note
+    assert delta_note_of(prompt, "image-2.png") == ""
