@@ -881,7 +881,6 @@ def pass_review(shipment: Shipment) -> None:
     record_ship(s.root, number, s.head_sha, s.method, s.delivery_target)
 
 
-@keeping("records")
 def start_tidy(root: Path) -> None:
     """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
     from update_runner import TIDY_LOG, lock_file
@@ -898,6 +897,7 @@ def start_tidy(root: Path) -> None:
         )
 
 
+@keeping("records")
 def run(
     coordinator: Path,
     plan: str | None,
