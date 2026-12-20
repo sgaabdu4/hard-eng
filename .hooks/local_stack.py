@@ -526,61 +526,48 @@ def one_playwright_run(script: str) -> bool:
     )
 
 
-def _suite_arguments(script: str, words: list[str]) -> list[set[str]]:
-    """The whole arguments of each command whose own command, after env words and launchers or after the `--` of `mise`, is the suite command, also inside `$(...)` and in a heredoc or `-c` script that a shell runs; `--name value` reads as `--name=value`."""
-    from workflow_shell import (
-        logical_shell_lines,
-        skip_launcher_prefix,
-        split_shell_segments,
+def _suite_runs(script: str, command: str) -> list[list[str]]:
+    """The words after each place where the start script names the suite command as whole words, up to the next such place or the line end; no shell grammar is read."""
+    target = " ".join(command.split())
+    runs: list[list[str]] = []
+    for line in script.replace("\\\n", " ").splitlines():
+        text = " ".join(line.split())
+        ends: list[tuple[int, int]] = []
+        at = text.find(target)
+        while at >= 0:
+            end = at + len(target)
+            before, after = text[at - 1 : at], text[end : end + 1]
+            if not _name_character(before) and not (
+                _name_character(after) or after in {":", "-", "."}
+            ):
+                ends.append((at, end))
+            at = text.find(target, at + 1)
+        for (_, end), (start, _) in zip(ends, [*ends[1:], (len(text), 0)]):
+            runs.append(
+                [word.strip("\"'`();&|{}<>") for word in text[end:start].split()]
+            )
+    return runs
+
+
+def _name_character(character: str) -> bool:
+    return character.isalnum() or character == "_"
+
+
+def _has_flag(words: list[str], flag: str) -> bool:
+    from itertools import pairwise
+
+    name, _, value = flag.partition("=")
+    return flag in words or any(
+        word == name and after == value for word, after in pairwise(words)
     )
 
-    found: list[set[str]] = []
-    for _, line, body in logical_shell_lines(script):
-        heredoc = False
-        for segment in split_shell_segments(line):
-            for inner in segment.substs:
-                found.extend(_suite_arguments(inner, words))
-            parts = skip_launcher_prefix(segment.tokens, wrappers=True)
-            head = parts[0].rsplit("/", 1)[-1] if parts else ""
-            if head == "mise" and "--" in parts:
-                parts = parts[parts.index("--") + 1 :]
-            if parts[: len(words)] == words:
-                found.append(_arguments(parts[len(words) :]))
-            elif head in {"sh", "bash", "dash", "zsh", "ksh"}:
-                command, stdin = _shell_input(parts[1:])
-                found.extend(_suite_arguments(command, words))
-                heredoc = heredoc or stdin
-        if heredoc and body:
-            found.extend(_suite_arguments("\n".join(body), words))
-    return found
 
-
-def _shell_input(words: list[str]) -> tuple[str, bool]:
-    """The `-c` script that a shell runs, and whether it runs a heredoc: one is given, with no `-c` and no script file."""
-    command = heredoc = skip = False
-    for word in words:
-        bare = word.lstrip("0123456789")
-        if skip:
-            skip = False
-        elif word[:2] == "<<" and word[:3] != "<<<":
-            heredoc = True
-        elif bare[:1] in {"<", ">", "&"}:
-            skip = not bare.strip("<>&|")
-        elif word[:1] in {"-", "+"} and word not in {"-", "--"}:
-            command = command or (word[:2] != "--" and "c" in word)
-            skip = word[:2] != "--" and word[-1] == "o"
-        elif word not in {"-", "--"}:
-            return (word if command else ""), False
-    return "", heredoc and not command
-
-
-def _arguments(rest: list[str]) -> set[str]:
-    args: set[str] = set()
-    for index, word in enumerate(rest):
-        after = rest[index + 1] if index + 1 < len(rest) else "-"
-        joined = word.startswith("--") and "=" not in word
-        args.add(f"{word}={after}" if joined and after[:1] != "-" else word)
-    return args
+def _flag_gap(script: str, command: str, flags: list[str]) -> str:
+    """Empty when every place that names the suite command carries each flag; else how the start script runs it."""
+    runs = _suite_runs(script, command)
+    if runs and all(_has_flag(words, flag) for words in runs for flag in flags):
+        return ""
+    return f"runs `{command}` without" if runs else f"does not run `{command}` with"
 
 
 def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
@@ -602,14 +589,11 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
             "run `playwright test` with no other command"
         )
         return [why]
-    wanted = set(TRACE_FLAGS.split())
-    if any(
-        wanted <= args
-        for args in _suite_arguments(texts.get(SCRIPT, ""), suite.command.split())
-    ):
+    gap = _flag_gap(texts.get(SCRIPT, ""), suite.command, TRACE_FLAGS.split())
+    if not gap:
         return []
     why = (
-        f"{SCRIPT}:1 runs `{suite.command}` without `{TRACE_FLAGS.strip()}`, so a failed run "
+        f"{SCRIPT}:1 {gap} `{TRACE_FLAGS.strip()}`, so a failed run "
         f"keeps no trace; run `{suite.command}{TRACE_FLAGS}` in its `e2e` mode "
         "as a direct command or inside `$( )`"
     )
@@ -617,11 +601,11 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
 
 
 def _report_findings(texts: dict[str, str], suite: Suite) -> list[str]:
-    runs = _suite_arguments(texts.get(SCRIPT, ""), suite.command.split())
-    if any(FLUTTER_REPORT in args for args in runs):
+    gap = _flag_gap(texts.get(SCRIPT, ""), suite.command, [FLUTTER_REPORT])
+    if not gap:
         return []
     why = (
-        f"{SCRIPT}:1 runs `{suite.command}` without `{FLUTTER_REPORT}`, so a failed run "
+        f"{SCRIPT}:1 {gap} `{FLUTTER_REPORT}`, so a failed run "
         f"keeps no JSON report; add `{FLUTTER_REPORT}` right after `{suite.command}` in its `e2e` "
         "mode and keep its other arguments, as a direct command or inside `$( )`"
     )

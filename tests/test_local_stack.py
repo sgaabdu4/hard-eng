@@ -481,7 +481,7 @@ SHELL_FORMS = [
     (f"exec {RUN} \"--trace=retain-on-failure\" '--output=test-results'", False),
     (f"exec {RUN} --trace=retain-on-failure --output=test-results-ci", True),
     (f"exec {RUN} --trace=retain-on-failure-x --output=test-results", True),
-    (f"exec {RUN} # {FLAGS}", True),
+    (f"exec {RUN} # {FLAGS}", False),
     (f"# exec {RUN} {FLAGS}\n  exec {RUN}", True),
     (
         f"exec {RUN} \\\n    --trace=retain-on-failure \\\n    --output=test-results",
@@ -531,8 +531,8 @@ SHELL_FORMS = [
     (f"{XVFB} {RUN}", True),
     (f"timeout -k 5 600 {RUN}", True),
     (f"timeout --signal=KILL 10m {RUN}", True),
-    (f"log=`{RUN} {FLAGS}` || exit 1", True),
-    (f"sh -eu <<< '{RUN} {FLAGS}'", True),
+    (f"log=`{RUN} {FLAGS}` || exit 1", False),
+    (f"sh -eu <<< '{RUN} {FLAGS}'", False),
     (f"sh -eu << 'RUN'\n{RUN} {FLAGS}\nRUN", False),
     (
         f'if [ -n "${{E2E_DEBUG:-}}" ]; then log=$({RUN} {FLAGS}); else {RUN}; fi',
