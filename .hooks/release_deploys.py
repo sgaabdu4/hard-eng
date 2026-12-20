@@ -559,7 +559,7 @@ def stops(condition: str, stop: Callable[[str], bool]) -> bool:
     )
 
 
-def sides(arm: str, release: str) -> list[tuple[str, str, str | None]]:
+def compared(arm: str, release: str) -> list[tuple[str, str, str | None]]:
     """The operator, each side and the branch or word that the other side names: a quoted word, or the release branch for a default-branch name."""
     op = "!=" if "!=" in arm else "==" if "==" in arm else ""
     left, _, right = (part.strip() for part in arm.partition(op)) if op else ("", "", "")
@@ -584,7 +584,7 @@ def github_stop(arm: str, event: str, release: str, default: str) -> bool:
         return False
     if excludes_event(arm.replace('"', "'"), event):
         return True
-    for op, side, name in sides(arm, release):
+    for op, side, name in compared(arm, release):
         if name is not None and op == "!=" and side in BASE_SIDES:
             return name == release
         if name is not None and op == "==" and side in REF_SIDES:
@@ -595,7 +595,7 @@ def github_stop(arm: str, event: str, release: str, default: str) -> bool:
 
 def gitlab_arm(arm: str, release: str) -> bool | None:
     """Whether a rule arm holds for a merge request into the release branch, where GitLab sets no `$CI_COMMIT_BRANCH`; None when the reader cannot tell."""
-    for op, side, name in sides(arm, release):
+    for op, side, name in compared(arm, release):
         if side == "$CI_COMMIT_BRANCH" and op == "==":
             return False
         if name is not None and side in (SOURCE, TARGET):
