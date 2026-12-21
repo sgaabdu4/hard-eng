@@ -844,3 +844,380 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
     assert_eq!(counts[1].0, 8);
     Ok(())
 }
+
+type Edit = fn(&mut World, &Commits) -> Result<(), Box<dyn Error>>;
+
+enum Then {
+    Gap,
+    Prior(fn(&mut Prior)),
+}
+
+struct FactRow {
+    fact: &'static str,
+    edit: Edit,
+    then: Then,
+}
+
+fn no_record(prior: &mut Prior, found: Found) {
+    prior.found = found;
+    prior.scope = Vec::new();
+}
+
+fn record_blob(commits: &Commits, names: &[(&str, &str)]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut files = Vec::new();
+    for (file, job) in names {
+        let record = written_record(
+            job,
+            Class::Tree,
+            commits,
+            &facts_of(Earlier::Passed),
+            Outcome::Success,
+        )?;
+        files.push(((*file).to_owned(), record.to_json()?.into_bytes()));
+    }
+    zip_of(&files)
+}
+
+fn fact_rows() -> Vec<FactRow> {
+    vec![
+        FactRow {
+            fact: "the run list is cut short",
+            edit: |w, _| {
+                w.runs["total_count"] = json!(2);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the run names another commit",
+            edit: |w, c| {
+                w.runs["workflow_runs"][0]["head_sha"] = json!(c.base);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the run is not complete",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["status"] = json!("in_progress");
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the run names no request",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["pull_requests"] = Value::Null;
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the run names two requests",
+            edit: |w, _| {
+                let pull = w.runs["workflow_runs"][0]["pull_requests"][0].clone();
+                w.runs["workflow_runs"][0]["pull_requests"] = json!([pull.clone(), pull]);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the request head is another commit",
+            edit: |w, c| {
+                w.runs["workflow_runs"][0]["pull_requests"][0]["head"]["sha"] = json!(c.base);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the request targets another branch",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["pull_requests"][0]["base"]["ref"] = json!("feature");
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the request targets the release branch",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["pull_requests"][0]["base"]["ref"] =
+                    json!(RELEASE_BRANCH);
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.stage = Stage::ReleaseRequest),
+        },
+        FactRow {
+            fact: "the run names no tree",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["head_commit"] = Value::Null;
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the run tree is not the tree of its commit",
+            edit: |w, c| {
+                w.runs["workflow_runs"][0]["head_commit"]["tree_id"] =
+                    json!(tree(c, &c.other_tree)?);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job is named twice",
+            edit: |w, _| {
+                let check = w.jobs["jobs"][0].clone();
+                w.jobs = json!({"total_count": 3, "jobs": [check.clone(), check, w.jobs["jobs"][1].clone()]});
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job names another commit",
+            edit: |w, c| {
+                w.jobs["jobs"][0]["head_sha"] = json!(c.base);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job names no attempt",
+            edit: |w, _| {
+                if let Some(job) = w.jobs["jobs"][0].as_object_mut() {
+                    job.remove("run_attempt");
+                }
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job ran an older attempt than the run",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["run_attempt"] = json!(2);
+                Ok(())
+            },
+            then: Then::Prior(|p| {
+                p.witness.newest_attempt = 2;
+                no_record(p, Found::NoArtifact);
+            }),
+        },
+        FactRow {
+            fact: "the host job has no conclusion",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["conclusion"] = Value::Null;
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job has an unknown conclusion",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["conclusion"] = json!("stale");
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job timed out",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["conclusion"] = json!("timed_out");
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.job_conclusion = Outcome::Failure),
+        },
+        FactRow {
+            fact: "the host job waits for an action",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["conclusion"] = json!("action_required");
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.job_conclusion = Outcome::Failure),
+        },
+        FactRow {
+            fact: "the host job is neutral",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["conclusion"] = json!("neutral");
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.job_conclusion = Outcome::Neutral),
+        },
+        FactRow {
+            fact: "the host job lists no steps",
+            edit: |w, _| {
+                if let Some(job) = w.jobs["jobs"][0].as_object_mut() {
+                    job.remove("steps");
+                }
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the host job has an empty step list",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["steps"] = json!([]);
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.ran_steps = false),
+        },
+        FactRow {
+            fact: "a step is still in progress",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["steps"][1]["status"] = json!("in_progress");
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.ran_steps = false),
+        },
+        FactRow {
+            fact: "a step has no conclusion",
+            edit: |w, _| {
+                w.jobs["jobs"][0]["steps"][1]["conclusion"] = Value::Null;
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.ran_steps = false),
+        },
+        FactRow {
+            fact: "the merge base is another commit",
+            edit: |w, c| {
+                w.compare["merge_base_commit"]["sha"] = json!(c.other_base);
+                Ok(())
+            },
+            then: Then::Prior(|p| p.witness.head_holds_base = false),
+        },
+        FactRow {
+            fact: "the compare reply names no merge base",
+            edit: |w, _| {
+                if let Some(compare) = w.compare.as_object_mut() {
+                    compare.remove("merge_base_commit");
+                }
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the artifact list is cut short",
+            edit: |w, _| {
+                w.artifacts["total_count"] = json!(3);
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
+            fact: "the record artifact is expired",
+            edit: |w, _| {
+                w.artifacts["artifacts"][0]["expired"] = json!(true);
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Expired)),
+        },
+        FactRow {
+            fact: "two record artifacts have the name",
+            edit: |w, _| {
+                let first = w.artifacts["artifacts"][0].clone();
+                let second = w.artifacts["artifacts"][1].clone();
+                w.artifacts =
+                    json!({"total_count": 3, "artifacts": [first.clone(), first, second]});
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Ambiguous)),
+        },
+        FactRow {
+            fact: "the record artifact belongs to another run",
+            edit: |w, _| {
+                w.artifacts["artifacts"][0]["workflow_run"]["id"] = json!(RUN + 1);
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
+        },
+        FactRow {
+            fact: "the record artifact names another attempt",
+            edit: |w, _| {
+                w.artifacts["artifacts"][0]["name"] = json!("records-check-2");
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::NoArtifact)),
+        },
+        FactRow {
+            fact: "the archive is not a zip",
+            edit: |w, _| {
+                w.blob = b"not a zip".to_vec();
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
+        },
+        FactRow {
+            fact: "the job file holds a record of another job",
+            edit: |w, c| {
+                w.blob = record_blob(c, &[("records/js-lint.json", TYPES)])?;
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::NoArtifact)),
+        },
+        FactRow {
+            fact: "the archive holds two records of the job",
+            edit: |w, c| {
+                w.blob = record_blob(
+                    c,
+                    &[("records/js-lint.json", LINT), ("other/js-lint.json", LINT)],
+                )?;
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Ambiguous)),
+        },
+    ]
+}
+
+#[test]
+fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_stage_rules()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-facts")?;
+    let state = Arc::new(Mutex::new(World::default()));
+    let fake = stand_in(Arc::clone(&state))?;
+    let host = host_at(fake.address());
+    let candidates = vec![commits.head.clone()];
+    let spec = wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?;
+    let specs = vec![spec];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let mut wrong = Vec::new();
+    let rows = fact_rows();
+    for row in &rows {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        (row.edit)(&mut changed, &commits)?;
+        if let Ok(mut current) = state.lock() {
+            *current = changed;
+        }
+        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let got = words(&plan(&now, &specs, &gathered.priors));
+        let mut oracle = BTreeMap::new();
+        let gap_wanted = match row.then {
+            Then::Gap => true,
+            Then::Prior(change) => {
+                let mut prior = oracle_prior(&commits, LINT, Class::Tree, Earlier::Passed)?;
+                change(&mut prior);
+                oracle.insert(LINT.to_owned(), vec![prior]);
+                false
+            }
+        };
+        let expected = words(&plan(&now, &specs, &oracle));
+        if gathered.gaps.is_empty() == gap_wanted {
+            wrong.push(format!("{}: gaps {:?}", row.fact, gathered.gaps));
+        }
+        if got != expected || expected.iter().any(|word| word.contains("covered")) {
+            wrong.push(format!("{}: got {got:?}, want {expected:?}", row.fact));
+        }
+    }
+    assert_eq!(rows.len(), 33);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
