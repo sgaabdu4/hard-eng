@@ -1695,38 +1695,46 @@ fn stopped(pid: u32) -> Result<bool, Box<dyn Error>> {
 }
 
 #[cfg(target_os = "linux")]
-fn stopped_after_the_whole_read(pid: u32, root: &Path) -> Result<bool, Box<dyn Error>> {
+fn holds_override(pid: u32, root: &Path) -> Result<Option<u64>, Box<dyn Error>> {
     let file = fs::canonicalize(root.join(OVERRIDE))?;
-    let size = fs::metadata(&file)?.len();
     for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
         let entry = entry?;
-        if !fs::read_link(entry.path()).is_ok_and(|target| target == file) {
-            continue;
+        if fs::read_link(entry.path()).is_ok_and(|target| target == file) {
+            return Ok(Some(entry.file_name().to_str().ok_or("fd name")?.parse()?));
         }
-        let fd: u64 = entry.file_name().to_str().ok_or("fd name")?.parse()?;
-        let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}"))?;
-        let pos: u64 = info
-            .lines()
-            .find_map(|line| line.strip_prefix("pos:"))
-            .ok_or("fdinfo pos")?
-            .trim()
-            .parse()?;
-        let call = fs::read_to_string(format!("/proc/{pid}/syscall"))?;
-        let args: Vec<u64> = call
-            .split_whitespace()
-            .skip(1)
-            .take(3)
-            .map(|arg| u64::from_str_radix(arg.trim_start_matches("0x"), 16))
-            .collect::<Result<_, _>>()?;
-        return Ok(pos == size
-            && matches!(args[..], [call_fd, _, asked] if call_fd == fd && asked >= size));
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[cfg(target_os = "linux")]
-fn inside_the_reread(seen: &Seen, _pid: u32, _root: &Path) -> Result<bool, Box<dyn Error>> {
-    Ok(!seen.moved(OVERRIDE))
+fn stopped_after_the_whole_read(pid: u32, root: &Path) -> Result<bool, Box<dyn Error>> {
+    let Some(fd) = holds_override(pid, root)? else {
+        return Ok(false);
+    };
+    let size = fs::metadata(root.join(OVERRIDE))?.len();
+    let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}"))?;
+    let pos: u64 = info
+        .lines()
+        .find_map(|line| line.strip_prefix("pos:"))
+        .ok_or("fdinfo pos")?
+        .trim()
+        .parse()?;
+    let call = fs::read_to_string(format!("/proc/{pid}/syscall"))?;
+    let args: Vec<u64> = call
+        .split_whitespace()
+        .skip(1)
+        .take(3)
+        .map(|arg| u64::from_str_radix(arg.trim_start_matches("0x"), 16))
+        .collect::<Result<_, _>>()?;
+    Ok(pos == size && matches!(args[..], [call_fd, _, asked] if call_fd == fd && asked >= size))
+}
+
+#[cfg(target_os = "linux")]
+fn inside_the_reread(seen: &Seen, pid: u32, root: &Path) -> Result<bool, Box<dyn Error>> {
+    Ok(seen.opens >= 2
+        && seen.closes < 2
+        && !seen.moved(OVERRIDE)
+        && holds_override(pid, root)?.is_some())
 }
 
 #[cfg(target_os = "linux")]
