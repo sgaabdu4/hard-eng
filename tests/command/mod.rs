@@ -1,7 +1,7 @@
 use hard_eng::work::TempFolder;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
@@ -18,11 +18,18 @@ pub fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn bun_dir() -> io::Result<PathBuf> {
+    if let Some(home) = std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
+        return Ok(PathBuf::from(home).join("hard-eng/tools/bun"));
+    }
+    Ok(hard_eng::tools::data_dir_from_env()
+        .map_err(io::Error::other)?
+        .join("tools/bun"))
+}
+
 fn data() -> io::Result<TempFolder> {
     let data = TempFolder::create("test-data").map_err(io::Error::other)?;
-    let bun = hard_eng::tools::data_dir_from_env()
-        .map_err(io::Error::other)?
-        .join("tools/bun");
+    let bun = bun_dir()?;
     if bun.try_exists()? {
         link_tree(&bun, &data.path().join("hard-eng/tools/bun"))?;
     }

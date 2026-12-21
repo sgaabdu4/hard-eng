@@ -14,7 +14,7 @@ pub fn ran_in_child() -> Result<bool, Box<dyn Error>> {
     }
     let data = super::scratch::scratch(&folder)?;
     super::ws::link_tree(
-        &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
+        &super::ws::command::bun_dir()?,
         &data.join("hard-eng/tools/bun"),
     )?;
     let child = Command::new(std::env::current_exe()?)

@@ -570,6 +570,43 @@ mod tests {
     }
 
     #[test]
+    fn a_late_file_in_a_large_folder_is_checked_before_reusing_the_digest()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("large-folder")?;
+        let root = folder.path().join("install");
+        fs::create_dir(&root)?;
+        for i in 0..300 {
+            fs::write(root.join(i.to_string()), "old")?;
+        }
+        let mut entries = Vec::new();
+        super::walk(&root, std::path::Path::new(""), "", &mut entries, 1).map_err(|e| e.0)?;
+        assert_eq!(entries.len(), 300);
+        let late = entries.last().ok_or("empty install")?;
+        assert!(late.needs_stat(), "no deferred file after the first batch");
+        let file = root.join(&late.path);
+        let time = fs::metadata(&file)?.modified()?;
+        let store = super::Store::new(folder.path().join("store"));
+        let digest = |cache| super::Disk::directory(&root, cache, |_| Ok(())).map_err(|e| e.0);
+        let first = digest(Some(&store))?;
+        let path = store.stats(&root);
+        let mut index = Index::load(&path).ok_or("missing index")?;
+        index.written += 2;
+        index.save(&path);
+        assert_eq!(digest(Some(&store))?, first);
+        assert_eq!(
+            Index::load(&path).ok_or("missing index")?.written,
+            index.written,
+            "the unchanged folder was rehashed"
+        );
+        fs::write(&file, "new")?;
+        fs::File::open(&file)?.set_modified(time)?;
+        let next = digest(Some(&store))?;
+        assert_ne!(next, first, "missed the late rewrite");
+        assert_eq!(next, digest(None)?);
+        Ok(())
+    }
+
+    #[test]
     fn aged_tree_misses_after_file_removal() -> Result<(), Box<dyn std::error::Error>> {
         check_aged_tree_edit("aged-remove", |root| fs::remove_file(root.join("extra")))
     }

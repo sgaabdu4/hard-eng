@@ -242,6 +242,33 @@ pub fn data_dir(xdg: Option<&str>, home: Option<&str>) -> Result<PathBuf, ToolsE
 
 pub fn data_dir_from_env() -> Result<PathBuf, ToolsError> {
     let xdg = std::env::var("XDG_DATA_HOME").ok();
+    #[cfg(debug_assertions)]
+    if let Some(guard) = std::env::var_os("HARD_ENG_TEST_GUARD") {
+        let root = xdg.as_deref().map(Path::new);
+        let caller = std::env::var_os("HARD_ENG_TEST_DATA_HOME");
+        if xdg.as_deref().is_none_or(str::is_empty)
+            || root == Some(Path::new(&guard))
+            || root == caller.as_deref().map(Path::new)
+        {
+            let mut line = std::env::args_os()
+                .map(|arg| {
+                    let name = Path::new(&arg).file_name().unwrap_or_default();
+                    name.as_encoded_bytes().escape_ascii().to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            line.push('\n');
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(Path::new(&guard).join("accessed"))
+                .and_then(|mut file| file.write_all(line.as_bytes()))
+                .map_err(|e| ToolsError::Io(format!("cannot record a test data lookup: {e}")))?;
+            return Err(ToolsError::Io(
+                "a test used the caller's data folder. Give it a private XDG_DATA_HOME".into(),
+            ));
+        }
+    }
     let home = std::env::var("HOME").ok();
     data_dir(xdg.as_deref(), home.as_deref())
 }

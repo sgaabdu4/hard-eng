@@ -367,6 +367,10 @@ impl TempFolder {
         let parent = git::temp_dir();
         fs::create_dir_all(&parent).map_err(io)?;
         let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+        Self::create_at(path)
+    }
+
+    fn create_at(path: PathBuf) -> Result<Self, CheckError> {
         fs::create_dir(&path).map_err(io)?;
         Ok(TempFolder(path))
     }
@@ -380,6 +384,19 @@ impl Drop for TempFolder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn a_temp_folder_cannot_take_over_an_existing_directory() -> Result<(), CheckError> {
+    let owner = TempFolder::create("already-held")?;
+    let marker = owner.path().join("owned");
+    fs::write(&marker, "live").map_err(io)?;
+    assert!(
+        TempFolder::create_at(owner.path().to_owned()).is_err(),
+        "a second holder took over a live folder"
+    );
+    assert_eq!(fs::read_to_string(marker).map_err(io)?, "live");
+    Ok(())
 }
 
 #[test]
@@ -502,18 +519,29 @@ pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), Check
 }
 
 pub fn unique() -> u128 {
+    let (nanos, counter) = unique_parts();
+    (nanos << u64::BITS) | u128::from(counter)
+}
+
+pub(crate) fn unique_parts() -> (u128, u64) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    (nanos << u64::BITS) | u128::from(NEXT.fetch_add(1, Ordering::Relaxed))
+    (nanos, NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 pub fn tool_command(program: &Path, root: &Path) -> Command {
     let mut command = Command::new(program);
     command.current_dir(root).env_clear();
     for name in KEPT_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    #[cfg(debug_assertions)]
+    for name in ["HARD_ENG_TEST_GUARD", "HARD_ENG_TEST_DATA_HOME"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }

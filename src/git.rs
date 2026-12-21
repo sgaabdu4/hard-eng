@@ -789,18 +789,191 @@ pub struct TreeHasher {
     index: PathBuf,
 }
 
+#[test]
+fn simultaneous_hashers_have_distinct_indexes() -> Result<(), GitError> {
+    let start = std::sync::Barrier::new(2);
+    let pair = || {
+        (0..200)
+            .map(|_| {
+                start.wait();
+                TreeHasher::new(Path::new(".")).index
+            })
+            .collect::<Vec<_>>()
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let other = scope.spawn(pair);
+        (pair(), other.join())
+    });
+    let right = right.map_err(|_| GitError("hasher thread failed".into()))?;
+    let distinct = left.into_iter().zip(right).filter(|(a, b)| a != b).count();
+    assert_eq!(distinct, 200, "simultaneous hashers shared an index name");
+    Ok(())
+}
+
+#[cfg(test)]
+fn guard_test_repo() -> Result<(crate::work::TempFolder, TreeHasher), Box<dyn std::error::Error>> {
+    let folder = crate::work::TempFolder::create("guard-loss")?;
+    let root = folder.path().join("repo");
+    fs::create_dir(&root)?;
+    assert!(
+        crate::work::tool_command(Path::new("git"), &root)
+            .args(["init", "-q"])
+            .status()?
+            .success()
+    );
+    fs::write(root.join("file"), "content")?;
+    let hasher = TreeHasher {
+        root,
+        index: folder.path().join("index"),
+    };
+    Ok((folder, hasher))
+}
+
+#[test]
+fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let expected = TreeHasher::new(&hasher.root).hash()?;
+    let mut attempts = Vec::new();
+    let result = hasher.hash_with(|guard| {
+        let file = fs::File::create_new(guard)?;
+        attempts.push(guard.to_owned());
+        if attempts.len() == 1 {
+            fs::remove_file(guard)?;
+            fs::write(guard, "replacement")?;
+        }
+        Ok(file)
+    });
+    assert_eq!(result?, expected);
+    assert_eq!(attempts.len(), 2, "used a replaced guard");
+    assert_ne!(attempts[0], attempts[1]);
+    assert_eq!(fs::read_to_string(&attempts[0])?, "replacement");
+    let mut lost = BTreeSet::new();
+    let result = TreeHasher::new(&hasher.root).hash_with(|guard| {
+        let file = fs::File::create_new(guard)?;
+        if lost.len() < 12 {
+            fs::remove_file(guard)?;
+            assert!(lost.insert(guard.to_owned()));
+        }
+        Ok(file)
+    });
+    assert_eq!(result?, expected);
+    assert_eq!(lost.len(), 12);
+    Ok(())
+}
+
+#[test]
+fn cleanup_holding_the_guard_keeps_it_while_the_hash_retries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let expected = hasher.hash()?;
+    let mut held = None;
+    let result = hasher.hash_with(|guard| {
+        let file = fs::File::create_new(guard)?;
+        if held.is_none() {
+            let other = fs::File::open(guard)?;
+            other.lock()?;
+            held = Some(other);
+        }
+        Ok(file)
+    });
+    assert_eq!(result?, expected);
+    assert!(
+        hasher.index.with_added_extension("guard").exists(),
+        "deleted a busy guard"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_preexisting_guard_forces_a_new_name() -> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let expected = hasher.hash()?;
+    let guard = hasher.index.with_added_extension("guard");
+    fs::write(&guard, "owned")?;
+    assert_eq!(hasher.hash()?, expected);
+    assert_eq!(fs::read_to_string(guard)?, "owned");
+    Ok(())
+}
+
+#[test]
+fn a_creation_error_names_the_guard_and_previous_losses() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_folder, hasher) = guard_test_repo()?;
+    let mut attempts = 0;
+    let mut last = PathBuf::new();
+    let result = hasher.hash_with(|guard| {
+        attempts += 1;
+        if attempts <= 2 {
+            let file = fs::File::create_new(guard)?;
+            fs::remove_file(guard)?;
+            return Ok(file);
+        }
+        assert_eq!(attempts, 3, "retried a missing temporary folder");
+        last = guard.to_owned();
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing folder",
+        ))
+    });
+    let message = result.err().ok_or("accepted a missing folder")?.to_string();
+    for word in [shown(&last).as_str(), "lost 2", "removed", "missing folder"] {
+        assert!(message.contains(word), "{message}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let folder = crate::work::TempFolder::create("guard-lock")?;
+    let index = folder.path().join("index");
+    let guard = index.with_added_extension("guard");
+    fs::File::create_new(&guard)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_PATH)
+        .open(&guard)?;
+    assert!(IndexCopy::lock(index.clone(), file.try_clone()?, false).is_err());
+    assert!(
+        guard.exists(),
+        "cleanup deleted another owner's guard on a lock error"
+    );
+    assert!(IndexCopy::lock(index, file, true).is_err());
+    assert!(!guard.exists(), "left an unlocked guard after a lock error");
+    Ok(())
+}
+
+#[test]
+fn two_indexes_in_the_same_clock_tick_have_different_names() {
+    assert_ne!(index_name(42, 123, 0), index_name(42, 123, 1));
+}
+
+fn index_name(pid: u32, nanos: u128, counter: u64) -> String {
+    format!("hard-eng-index-{pid}-{nanos}{counter:020}")
+}
+
+fn index_path() -> PathBuf {
+    let (nanos, counter) = crate::work::unique_parts();
+    temp_dir().join(index_name(std::process::id(), nanos, counter))
+}
+
 impl TreeHasher {
     pub fn new(root: &Path) -> TreeHasher {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
         TreeHasher {
             root: root.to_owned(),
-            index: temp_dir().join(format!("hard-eng-index-{}-{nanos}", std::process::id())),
+            index: index_path(),
         }
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
+        self.hash_with(|guard| fs::File::create_new(guard))
+    }
+
+    fn hash_with(
+        &self,
+        create: impl FnMut(&Path) -> std::io::Result<fs::File>,
+    ) -> Result<String, GitError> {
         static CLEANUP: std::sync::Once = std::sync::Once::new();
         CLEANUP.call_once(remove_abandoned_indexes);
         let top = repository(&self.root)?;
@@ -808,18 +981,18 @@ impl TreeHasher {
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
-        let _copy = IndexCopy::lock(&self.index, true)
-            .map_err(|e| GitError(format!("the temporary index cannot be locked: {e}")))?;
-        match fs::copy(&real, &self.index) {
-            Ok(_) => keep_index_time(&real, &self.index)
+        let copy = IndexCopy::acquire(self.index.clone(), create)?;
+        let path = &copy.path;
+        match fs::copy(&real, path) {
+            Ok(_) => keep_index_time(&real, path)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(&self.index);
+                let _ = fs::remove_file(path);
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(&top, &["add", "-A", "--", "."], Some(&self.index))?;
-        let out = git(&self.root, &["write-tree"], Some(&self.index))?;
+        git(&top, &["add", "-A", "--", "."], Some(path))?;
+        let out = git(&self.root, &["write-tree"], Some(path))?;
         Ok(utf8(&out)?.trim().to_owned())
     }
 }
@@ -831,26 +1004,65 @@ fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
         .set_modified(fs::metadata(real)?.modified()?)
 }
 
-struct IndexCopy<'a> {
-    path: &'a Path,
+struct IndexCopy {
+    path: PathBuf,
     _guard: fs::File,
 }
 
-impl<'a> IndexCopy<'a> {
-    fn lock(path: &'a Path, create: bool) -> std::io::Result<Self> {
+impl IndexCopy {
+    fn acquire(
+        mut path: PathBuf,
+        mut create: impl FnMut(&Path) -> std::io::Result<fs::File>,
+    ) -> Result<Self, GitError> {
+        use std::io::ErrorKind::{AlreadyExists, NotFound, WouldBlock};
+        let mut losses = 0_u64;
+        let mut last = "";
+        loop {
+            let guard = path.with_added_extension("guard");
+            let failure = |action: &str, error: std::io::Error| {
+                let mut message = format!(
+                    "cannot {action} temporary index guard {}: {error}",
+                    shown(&guard)
+                );
+                if losses > 0 {
+                    message.push_str(&format!(
+                        ". Previous attempts lost {losses}. The last {last}."
+                    ));
+                }
+                GitError(message)
+            };
+            last = match create(&guard) {
+                Err(e) if e.kind() == AlreadyExists => "name was already in use",
+                Err(e) => return Err(failure("create", e)),
+                Ok(file) => match Self::lock(path, file, true) {
+                    Ok(copy) => return Ok(copy),
+                    Err(e) if e.kind() == NotFound => "guard was removed or replaced",
+                    Err(e) if e.kind() == WouldBlock => "guard was locked by another process",
+                    Err(e) => return Err(failure("lock", e)),
+                },
+            };
+            losses += 1;
+            path = index_path();
+        }
+    }
+
+    fn lock(path: PathBuf, file: fs::File, created: bool) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         // Git replaces the index inode, so the lock needs a stable sibling.
         let guard = path.with_added_extension("guard");
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(create)
-            .open(&guard)?;
-        file.try_lock()?;
+        let locked = file.try_lock();
         let held = file.metadata()?;
-        let named = fs::symlink_metadata(guard)?;
+        let named = fs::symlink_metadata(&guard)?;
         if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) {
-            return Err(std::io::Error::other("temporary index guard changed"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "temporary index guard changed",
+            ));
         }
+        if created && matches!(locked, Err(fs::TryLockError::Error(_))) {
+            let _ = fs::remove_file(guard);
+        }
+        locked?;
         Ok(Self { path, _guard: file })
     }
 }
@@ -874,15 +1086,20 @@ fn remove_abandoned_indexes() {
             && !owner.is_empty()
             && owner.bytes().all(|b| b.is_ascii_digit())
             && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && let Ok(file) = fs::OpenOptions::new().write(true).open(entry.path())
         {
-            drop(IndexCopy::lock(&entry.path().with_extension(""), false));
+            drop(IndexCopy::lock(
+                entry.path().with_extension(""),
+                file,
+                false,
+            ));
         }
     }
 }
 
-impl Drop for IndexCopy<'_> {
+impl Drop for IndexCopy {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.path);
+        let _ = fs::remove_file(&self.path);
         let _ = fs::remove_file(self.path.with_added_extension("lock"));
         let _ = fs::remove_file(self.path.with_added_extension("guard"));
     }
