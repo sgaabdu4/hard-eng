@@ -179,7 +179,7 @@ fn a_text_that_is_not_one_whole_reply_is_never_an_empty_list() {
 fn a_list_in_place_of_an_object_is_refused_at_each_level() {
     let place = r#"{"file":"src/a.rs","line":7}"#;
     let other = r#"{"file":"src/b.rs","line":null}"#;
-    let finding = format!(r#"[{place},[{other}],"must_fix","c","t","r"]"#);
+    let finding = format!(r#"[null,{place},[{other}],"must_fix","c","t","r"]"#);
     for text in [
         "[[]]".to_string(),
         format!("[[{FINDING}]]"),
