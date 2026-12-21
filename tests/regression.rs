@@ -1,4 +1,6 @@
-use hard_eng::regression::{Base, Choice, Commit, Fault, Row, Test, choose};
+use hard_eng::regression::{
+    Base, Choice, Commit, Fault, Row, Run, Side, State, Test, choose, prove,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const NAME: &str = "keeps_the_total";
@@ -460,5 +462,54 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
         "{} of {size} differ, first: {}",
         wrong.len(),
         wrong[0]
+    );
+}
+
+const RUNS: [Run; 7] = [
+    Run::FailedByTest,
+    Run::Passed,
+    Run::DidNotStart,
+    Run::NotListed,
+    Run::Skipped,
+    Run::TimedOut,
+    Run::NotRun,
+];
+
+#[test]
+fn every_pair_of_runs_has_one_stated_meaning() {
+    let sides = [(Side::Replay, Run::FailedByTest), (Side::Head, Run::Passed)];
+    let mut counts = [0; 3];
+    for replay in RUNS {
+        for head in RUNS {
+            let got = prove(replay, head);
+            let runs = [replay, head];
+            let faults: Vec<_> = sides
+                .iter()
+                .zip(runs)
+                .filter(|((_, wanted), run)| ![*wanted, Run::NotRun].contains(run))
+                .map(|((side, _), run)| (*side, run))
+                .collect();
+            let (count, want) = match (replay, head) {
+                (Run::FailedByTest, Run::Passed) => (0, State::Proved),
+                (Run::NotRun, Run::NotRun) => (2, State::Owed(vec![Side::Replay, Side::Head])),
+                (Run::NotRun, Run::Passed) => (2, State::Owed(vec![Side::Replay])),
+                (Run::FailedByTest, Run::NotRun) => (2, State::Owed(vec![Side::Head])),
+                _ => (1, State::Failed(faults)),
+            };
+            counts[count] += 1;
+            assert_eq!(
+                got, want,
+                "{replay:?} at the replay tree, {head:?} at the head"
+            );
+        }
+    }
+    assert_eq!(counts, [1, 45, 3], "proved, failed, owed");
+}
+
+#[test]
+fn a_test_that_did_not_start_before_the_fix_is_no_proof() {
+    assert_eq!(
+        prove(Run::DidNotStart, Run::Passed),
+        State::Failed(vec![(Side::Replay, Run::DidNotStart)])
     );
 }
