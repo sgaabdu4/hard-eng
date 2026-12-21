@@ -654,7 +654,7 @@ def held_from(
     kept: dict[str, object] | None,
     wanted: dict[str, str],
 ) -> tuple[dict[str, object], set[str]]:
-    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; any other record holds back what `covering_record` covers once it is cut to the images with a counted pass, so a record whose images have a read is not passed over for one that covers more."""
+    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; the other records hold back what `covering_record` covers once each is cut to the images with a counted pass."""
     from look_passes import held_back
     from look_records import covering_record
 
@@ -667,16 +667,6 @@ def held_from(
         lambda record, covered: held_back(root, head, point, record, covered),
     )
     return found if found else ({}, set())
-
-
-def announce_carry(
-    base: dict[str, object], head: str, tree: str, covered: set[str]
-) -> None:
-    """Name the earlier commit with the tree of this head when its record holds images back."""
-    if covered and (source := base.get("head")) != head and base.get("tree") == tree:
-        print(
-            f"Hard Eng: look: carried across an equal tree from {source}: the code is the same."
-        )
 
 
 def rerun_refusal(
@@ -793,7 +783,7 @@ def head_and_tree(root: Path) -> list[str]:
 
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
-    from look_passes import base_point, branch_point, with_passes
+    from look_passes import announce_carry, base_point, branch_point, with_passes
     from look_records import (
         combined,
         lacks_record,

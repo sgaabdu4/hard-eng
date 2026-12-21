@@ -325,7 +325,9 @@ def covering_record(
     wanted: dict[str, str],
     narrow: Callable[[dict[str, object], set[str]], set[str]],
 ) -> tuple[dict[str, object], set[str]] | None:
-    """The clean or findings record of an earlier head on this branch that covers the most images with the wanted key (image digest to key), and the digests it covers. For each digest, only the newest record that holds it with that key decides, in the order of `_newest_paths`: an older record never covers an image that a newer record failed or did not read, and a record of this head holds its images without covering them. A findings record covers only the images that no Fail item names first, and never the whole set. `narrow` cuts the digests that a record covers before the records are ranked."""
+    """The clean or findings records of this branch that cover images with the wanted key (image digest to key), as one record (see `look_passes.joined`), and the digests it covers. For each digest, only the newest record that holds it with that key decides, in the order of `_newest_paths`: an older record never covers an image that a newer record failed or did not read, and a record of this head for the same images covers none, since the new record takes its place. A findings record covers only the images that no Fail item names first, and never the whole set. `narrow` cuts the digests that a record covers before the records are joined."""
+    from look_passes import joined
+
     decided: set[str] = set()
     wanted_keys = set(wanted)
     found: list[tuple[int, dict[str, object], set[str]]] = []
@@ -342,7 +344,8 @@ def covering_record(
         ]
         if not entries:
             continue
-        if record.get("head") == head and not partial:
+        same = {str(item.get("sha256")) for item in images} == wanted_keys
+        if record.get("head") == head and same and not partial:
             decided.update(str(item["sha256"]) for item in entries)
             continue
         failing = set() if outcome == "clean" or partial else failing_images(record)
@@ -363,8 +366,7 @@ def covering_record(
         whole = (outcome == "findings" or partial) and covered >= wanted_keys
         if covered and not whole:
             found.append((path.stat().st_mtime_ns, record, covered))
-    best = max(found, key=lambda row: (len(row[2]), row[0]), default=None)
-    return (best[1], best[2]) if best else None
+    return joined(root, found, wanted_keys)
 
 
 @dataclass
@@ -458,7 +460,7 @@ def combined(
     kept = {
         str(item["sha256"]): {
             **item,
-            "carried_from": base.get("head"),
+            "carried_from": base.get("head") or item.get("carried_from"),
             "carried_heads": _carried_heads(item, base, root, index),
         }
         for item in cast(list[dict[str, object]], base.get("images", []))
@@ -478,7 +480,7 @@ def combined(
 
         carry_uncounted(record, base, covered)
     if fresh is None:
-        for key in ("plan", "plan_sha256", "disputes"):
+        for key in ("plan", "plan_sha256", "disputes", "parts"):
             record.pop(key, None)
     return record
 

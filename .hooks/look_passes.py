@@ -5,7 +5,7 @@ from typing import cast
 
 from look_answer import part_item
 from look_pictures import Pictures, carried, same_picture
-from look_records import _same, branch_records, failing_images
+from look_records import _carried_heads, _same, branch_records, failing_images
 
 type Record = dict[str, object]
 
@@ -354,6 +354,54 @@ def held_back(
         and counted(root, head, point, entry_passes(base, entries[digest])) >= NEEDED
         and disputes_hold(root, head, base, entries[digest])
     }
+
+
+def joined(
+    root: Path, found: list[tuple[int, Record, set[str]]], wanted: set[str]
+) -> tuple[Record, set[str]] | None:
+    """One record for the pictures that these records cover, (file time, record, digests) each, and those digests. Each entry keeps the head, the passes, the disputes and the items that did not count of its own record; `parts` holds the records. The clean record that covers the most pictures gives the rest, so when no picture is left to read its verdict stands. With no clean record nothing gives a verdict for the whole set: then the one record that covers the most is used alone, and the other pictures are read."""
+    if not found:
+        return None
+    covered = {digest for _, _, digests in found for digest in digests}
+    clean = [row for row in found if row[1].get("outcome") == "clean"]
+    alone = len(found) == 1 or (not clean and covered >= wanted)
+    best = max(found if alone else clean or found, key=lambda r: (len(r[2]), r[0]))
+    if alone:
+        return best[1], best[2]
+    from look_ends import carry_uncounted
+
+    images = [
+        {
+            **item,
+            "passes": entry_passes(record, item),
+            "carried_from": record.get("head"),
+            "carried_heads": _carried_heads(item, record, root),
+        }
+        for _, record, digests in found
+        for item in cast(list[Record], record["images"])
+        if str(item.get("sha256")) in digests
+    ]
+    disputes: list[Record] = []
+    moved: list[object] = []
+    for _, record, digests in found:
+        disputes += carried_disputes(record, digests)
+        part: Record = {"images": images}
+        carry_uncounted(part, record, digests)
+        moved += cast(list[object], part.get("not_counted", []))
+    whole = ("head", "tree", "carried_from", "not_counted")
+    base = {key: value for key, value in best[1].items() if key not in whole}
+    base |= {"images": images, "disputes": disputes}
+    base |= {"not_counted": moved} if moved else {}
+    return {**base, "parts": [record for _, record, _ in found]}, covered
+
+
+def announce_carry(base: Record, head: str, tree: str, covered: set[str]) -> None:
+    """Name each earlier commit with the tree of this head whose record holds images back."""
+    for record in cast(list[Record], base.get("parts", [base])) if covered else []:
+        if (source := record.get("head")) != head and record.get("tree") == tree:
+            print(
+                f"Hard Eng: look: carried across an equal tree from {source}: the code is the same."
+            )
 
 
 def short_images(root: Path, head: str, point: str, record: dict[str, object]) -> int:
