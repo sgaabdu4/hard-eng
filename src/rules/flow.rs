@@ -27,6 +27,17 @@ fn enclosing(n: &Node) -> Option<usize> {
     n.ancestors().find(function).map(|a| a.node_id())
 }
 
+fn dart_constructor(n: &Node) -> bool {
+    n.lang() == &Language::Dart
+        && matches!(
+            n.kind().as_ref(),
+            "constructor_signature"
+                | "constant_constructor_signature"
+                | "factory_constructor_signature"
+                | "redirecting_factory_constructor_signature"
+        )
+}
+
 fn dart_signature_scope<'a>(signature: &Node<'a>) -> Option<(Node<'a>, Scope)> {
     signature.ancestors().find_map(|n| match n.kind().as_ref() {
         "local_function_declaration" => {
@@ -265,7 +276,8 @@ impl<'a> Bindings<'a> {
                     if python { Scope::Python } else { Scope::Block },
                     None,
                 ),
-                "function_signature" | "getter_signature" => {
+                _ if dart_constructor(&n) => bind("parameters", Scope::Parameter, None),
+                "function_signature" | "getter_signature" | "setter_signature" => {
                     bind("parameters", Scope::Parameter, None);
                     if n.lang() == &Language::Dart
                         && let Some(name) = n.field("name")
@@ -358,6 +370,16 @@ impl<'a> Bindings<'a> {
                     continue;
                 }
                 Scope::Assign => None,
+                Scope::Parameter if n.kind() == "setter_signature" || dart_constructor(n) => {
+                    Some(n.ancestors().find(|a| {
+                        matches!(
+                            a.kind().as_ref(),
+                            "member_declaration"
+                                | "setter_declaration"
+                                | "external_setter_declaration"
+                        )
+                    })?)
+                }
                 Scope::Parameter => Some(if function(n) {
                     n.clone()
                 } else {
@@ -619,7 +641,10 @@ fn known_position(id: &Node, target: bool) -> bool {
             }
             "if_statement" | "while_statement" | "do_statement" => !direct || field("condition"),
             "pair_pattern" => !direct || field("key"),
-            "constant_pattern" | "labeled_statement" => id.lang() == &Language::Dart,
+            "constant_pattern" | "labeled_statement" | "setter_signature" => {
+                id.lang() == &Language::Dart
+            }
+            _ if dart_constructor(&parent) => true,
             "export_statement" => {
                 !direct
                     || field("value")
