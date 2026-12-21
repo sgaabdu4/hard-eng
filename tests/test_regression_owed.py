@@ -1,6 +1,7 @@
 """Each regression candidate that a check does not prove is named as owed, with its reason (#1634)."""
 
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -10,7 +11,9 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+import bun_reach
 import gate_schedule
+import plans
 import process_group
 import project_files
 import pytest
@@ -19,7 +22,10 @@ import test_shards
 from conftest import commit, git
 from gate_config import Gate, Group
 from plan_order import RegressionCandidate, order_problem
+from reports import quick_groups
+from test_plan_order import PLAN, write
 from test_regression_red import (
+    _fix_plan,
     _python_group,
     _setup_calc_fix,
     _stub_finish_check,
@@ -110,6 +116,248 @@ def _bare() -> list[Group]:
 def _one(language: str, command: list[str]) -> list[Group]:
     gate = cast(Gate, {"name": "tests", "role": "tests", "command": command})
     return [cast(Group, {"path": ".", "language": language, "checks": [gate]})]
+
+
+BunRow = Callable[[int | None, int], tuple[str, int, list[str], list[str]]]
+BUN_ROW = "tests/calc.test.ts::tax"
+PROVED = "Hard Eng: regression proofs: 1 proved, 0 failed, 0 owed."
+FAILED = "Hard Eng: regression proofs: 0 proved, 1 failed, 0 owed."
+
+
+def _configure(repo: Path, groups: list[Group]) -> None:
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": groups, "shared": []})
+    )
+
+
+def _ci_check(
+    repo: Path,
+    base: str,
+    groups: list[Group],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> tuple[int, list[str]]:
+    report = plans.report_stage
+    _stub_finish_check(monkeypatch)
+    monkeypatch.setattr(plans, "report_stage", report)
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    with project_files.keeping("references"), (repo / ".git/lock").open("w+") as lock:
+        assert order_problem(repo, base) is None
+        kept = quick_groups(repo, groups, quick=False, ci_owned=True)
+        capsys.readouterr()
+        try:
+            failed = process_group.finish_check(
+                lock,
+                repo,
+                base,
+                (None, frozenset(), 0.0, True),
+                (False, "Complete", [], [], []),
+                (False, False, None, None, kept),
+            )
+        finally:
+            gate_schedule.CI_LEAVES.clear()
+    return int(failed), capsys.readouterr().out.splitlines()
+
+
+@pytest.fixture
+def bun_row(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> BunRow:
+    store = repository.parent / "store"
+    store.mkdir()
+    program = store / "bun"
+    program.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$0.log"\nexec "$REAL_BUN" "$@"\n'
+    )
+    program.chmod(0o755)
+    log = store / "bun.log"
+    monkeypatch.setenv("REAL_BUN", str(shutil.which("bun")))
+    monkeypatch.setattr(bun_reach, "pinned_bun", lambda: ("pin", store))
+    groups = _one("javascript", ["bun", "test"])
+    groups[0]["checks"][0]["report"] = {"type": "lcov-tests", "tests": "suite.xml"}
+    _configure(repository, groups)
+    (repository / "suite.xml").write_text("keep")
+
+    def run(old: int | None, new: int) -> tuple[str, int, list[str], list[str]]:
+        if old is not None:
+            write(repository, "calc.ts", f"export const tax = {old};\n")
+        base = commit(repository, "base")
+        row = f"- [ ] Regression: tax is wrong; `calc.ts` → `{BUN_ROW}`"
+        write(repository, PLAN, _fix_plan(row))
+        commit(repository, "plan")
+        write(
+            repository,
+            "tests/calc.test.ts",
+            'import { expect, test } from "bun:test";\n'
+            'import { tax } from "../calc";\n'
+            'test("tax", () => { expect(tax).toBe(2); });\n',
+        )
+        before = commit(repository, "test tax")
+        write(repository, "calc.ts", f"export const tax = {new} + 0;\n")
+        commit(repository, "fix tax")
+        code, out = _ci_check(repository, base, groups, monkeypatch, capsys)
+        assert (repository / "suite.xml").read_text() == "keep"
+        starts = log.read_text().splitlines() if log.exists() else []
+        return before[:12], code, out, starts
+
+    return run
+
+
+def _refusal(code: int, out: list[str], message: str) -> None:
+    assert (code, out) == (
+        1,
+        [
+            f"FAIL {message}",
+            FAILED,
+            "Hard Eng: every failure of this run (1):",
+            f"  regression proof failed: {message}",
+            "Hard Eng: verification failed; 1 failure that is not a gate is listed "
+            "above; the next stage is blocked.",
+        ],
+    )
+
+
+def test_ci_rejects_a_test_that_passes_before_the_fix(bun_row: BunRow) -> None:
+    before, code, out, _ = bun_row(2, 2)
+    _refusal(
+        code,
+        out,
+        f"`{BUN_ROW}` passes on the code before the fix at `{before}`; "
+        "it does not reproduce the bug.",
+    )
+
+
+def test_ci_rejects_a_missing_import_before_the_fix(bun_row: BunRow) -> None:
+    before, code, out, _ = bun_row(None, 2)
+    _refusal(
+        code,
+        out,
+        f"`{BUN_ROW}` could not start on the pre-fix tree at `{before}` "
+        "(exit 1): Cannot find module '../calc'",
+    )
+
+
+def test_ci_rejects_a_failure_at_the_head(bun_row: BunRow, repository: Path) -> None:
+    _, code, out, runs = bun_row(0, 1)
+    _refusal(
+        code,
+        out,
+        f"`{BUN_ROW}` fails at the head, so it cannot prove the fix; "
+        "make it pass at the head first.",
+    )
+    assert runs == [str(repository.resolve())]
+
+
+def test_ci_proves_a_good_row(bun_row: BunRow, repository: Path) -> None:
+    _, code, out, runs = bun_row(0, 2)
+    assert (code, out[0]) == (0, PROVED)
+    assert len(runs) == 2
+    assert runs[0] == str(repository.resolve())
+    assert runs[1] != runs[0]
+
+
+def test_local_proof_keeps_its_output_and_starts(
+    repository: Path,
+    owe: Owe,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    base, _ = _setup_calc_fix(
+        repository,
+        "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(1) == 2\n",
+        "def total(x: int) -> int:\n    return x * 2\n",
+    )
+    fix = git(repository, "rev-parse", "HEAD")
+    _write_py_report(repository, TEST, ["test_tax"])
+    starts: list[list[str]] = []
+    assert owe([_python_group()], [_cand(fix)], watch=starts) == [PROVED]
+    assert [cmd[0] for cmd in starts] == ["git"] * 4 + [sys.executable, "git"]
+    code, out = _ci_check(repository, base, [_python_group()], monkeypatch, capsys)
+    assert (code, out[0]) == (0, PROVED)
+
+
+@pytest.mark.parametrize("xcode", [False, True])
+def test_ci_owes_an_unavailable_runner(
+    repository: Path, owe: Owe, fix: str, monkeypatch: pytest.MonkeyPatch, xcode: bool
+) -> None:
+    path = "Tests/TaxTests.swift" if xcode else TEST
+    cand = RegressionCandidate(path, "test_tax", "test_tax", frozenset({"tax"}), fix)
+    if xcode:
+        monkeypatch.setattr(sys, "platform", "linux")
+        groups = _one("swift", ["xcodebuild", "test"])
+    else:
+        groups = _one("python", ["absent-python", "-m", "pytest"])
+    _configure(repository, groups)
+    gate_schedule.CI_LEAVES.set()
+    try:
+        out = owe(_bare(), [cand])
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    reason = (
+        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
+        "code before the fix"
+    )
+    assert out == _expect(reason, f"{path}::test_tax")
+
+
+@pytest.mark.parametrize("groups", [[], [_python_group(cmd=["pytest", "other"])]])
+def test_ci_rejects_an_unprovable_row(
+    repository: Path, owe: Owe, fix: str, groups: list[Group]
+) -> None:
+    _configure(repository, groups)
+    gate_schedule.CI_LEAVES.set()
+    try:
+        out = owe(_bare(), [_cand(fix)], fails=True)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    assert out == [
+        f"FAIL `{TAX}`: no tests gate of this check runs tests at its path in its language.",
+        FAILED,
+    ]
+
+
+def test_ci_reports_each_blocked_candidate_once(
+    repository: Path, owe: Owe, fix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = git(repository, "rev-list", "--max-parents=0", "HEAD")
+    write(repository, TEST, "def test_tax():\n    assert 2 > 1\n")
+    _write_py_report(repository, TEST, ["test_rate"])
+    swift = RegressionCandidate(
+        "Tests/Tax.swift", "testTax", "testTax", frozenset({"Package.resolved"}), fix
+    )
+    groups = [_python_group(), *_one("swift", ["swift", "test"])]
+    _configure(repository, groups)
+    gate_schedule.CI_LEAVES.set()
+    try:
+        out = owe(
+            _bare(), [_cand(root), swift, _cand(fix, "test_rate"), swift], fails=True
+        )
+        monkeypatch.setitem(process_group.INSTALLS, "python:.", False)
+        install = owe(_bare(), [_cand(fix)], fails=True)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    assert out == [
+        f"FAIL `{TAX}`: its fix commit {root[:12]} has no parent commit.",
+        (
+            "FAIL `Tests/Tax.swift::testTax`: its fix changes Podfile.lock or "
+            "Package.resolved, and Hard Eng does not run a Swift test before such a fix."
+        ),
+        (
+            f"FAIL `{RATE}` fails at the head, so it cannot prove the fix; "
+            "make it pass at the head first."
+        ),
+        "Hard Eng: regression proofs: 0 proved, 3 failed, 0 owed.",
+    ]
+    assert install == [
+        (
+            f"FAIL `{TAX}`: the install or code generation of . failed in this check; "
+            "a check after it passes proves it."
+        ),
+        FAILED,
+    ]
 
 
 def test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run(
