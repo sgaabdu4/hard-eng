@@ -3,6 +3,7 @@
 import os
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from gate_config import JsonValue
@@ -18,6 +19,15 @@ NOT_COVERED = (
 
 Record = dict[str, JsonValue]
 Local = tuple[str, int, str]
+
+
+@dataclass
+class _Step:
+    """A covering commit of the walk: its head, its merged request on a base push, and whether the head is shown to contain the base before it."""
+
+    head: str
+    pull: Record | None
+    contained: bool
 
 
 def reuse_command(root: Path, job: str, base: str) -> int:
@@ -41,7 +51,7 @@ def _answer(root: Path, job: str, base: str) -> tuple[bool, str]:
     if covered is None:
         return False, NOT_COVERED
     try:
-        return _evidence(root, job, local, *covered)
+        return _evidence(root, job, local, covered)
     except (ValueError, OSError) as error:
         return False, f"the lookup failed: {error}."
 
@@ -111,8 +121,7 @@ def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
     return None
 
 
-def _covering(root: Path, base: str) -> tuple[str, tuple[str, ...]] | None:
-    """The covering commit and the events whose runs tested its tree: a request run tested a merge with its base, which only a base push's head is shown to contain."""
+def _covering(root: Path, base: str) -> _Step | None:
     from ci_usage import covering_revision, reuse_case
     from shipping import load_policy
 
@@ -120,34 +129,28 @@ def _covering(root: Path, base: str) -> tuple[str, tuple[str, ...]] | None:
     case = None if policy is None else reuse_case(root, policy["base"])
     if case is None or case[2] is not None:
         return None
-    head = covering_revision(root, base, case[0], case[1], contained_only=True)
-    return head, ("push",) if case[1] else EVENTS
+    return _Step(*covering_revision(root, base, case[0], case[1], any_base=True))
 
 
-def _evidence(
-    root: Path, job: str, local: Local, head: str, events: tuple[str, ...]
-) -> tuple[bool, str]:
+def _evidence(root: Path, job: str, local: Local, step: _Step) -> tuple[bool, str]:
     """The newest allowed run on `head` decides; a record that skipped a step leads back at most two steps to the run that did the work."""
     from shipping import _run_identity, _text, newest_run
 
-    repository, current, workflow = local
+    repository, current, _workflow = local
     left_out = {current: "is this run"}
-    runs, back = _runs(root, repository, head), 0
+    runs, back = _runs(root, repository, step.head), 0
     while True:
         refused: list[str] = []
         kept = [
-            run
-            for run in runs
-            if not _left_out(
-                refused, run, repository, head, left_out, (workflow, events)
-            )
+            run for run in runs if not _left_out(refused, run, local, step, left_out)
         ]
         if not kept:
             return False, (
-                f"no earlier run on {head} counts: {'; '.join(refused) or 'none found'}."
+                f"no earlier run on {step.head} counts: "
+                f"{'; '.join(refused) or 'none found'}."
             )
         run = newest_run(kept)
-        done, reason, skipped = _judged(root, repository, run, job, head)
+        done, reason, skipped = _judged(root, repository, run, job, step.head)
         if done and back:
             reason = f"{reason[:-1]}, {back} step{'s' if back > 1 else ''} back."
         if done or not skipped or back == MAX_STEPS_BACK:
@@ -157,10 +160,10 @@ def _evidence(
             left_out[_run_identity(run, "id")] = "did not do the work"
             continue
         try:
-            head = _pushed_head(root, repository, run, head)
+            step = _pushed_step(root, repository, run, step.head)
         except ValueError as error:
             return False, f"step {back} back has no covering commit: {error}."
-        runs, events = _runs(root, repository, head), EVENTS
+        runs = _runs(root, repository, step.head)
 
 
 def _runs(root: Path, repository: str, head: str) -> list[Record]:
@@ -175,20 +178,15 @@ def _runs(root: Path, repository: str, head: str) -> list[Record]:
 
 
 def _left_out(
-    refused: list[str],
-    run: Record,
-    repository: str,
-    head: str,
-    left_out: dict[int, str],
-    allowed: tuple[str, tuple[str, ...]],
+    refused: list[str], run: Record, local: Local, step: _Step, left_out: dict[int, str]
 ) -> bool:
-    why = _refused_run(run, repository, head, left_out, allowed)
+    why = _refused_run(run, local, step, left_out)
     if why:
         refused.append(why)
     return why is not None
 
 
-def _pushed_head(root: Path, repository: str, run: Record, revision: str) -> str:
+def _pushed_step(root: Path, repository: str, run: Record, revision: str) -> _Step:
     """The merged request head of the push that `run` tested; the push's check suite records its previous base."""
     from ci_usage import covering_revision
     from shipping import ShippingError, _json, _object, _sha, _text, gh
@@ -199,21 +197,25 @@ def _pushed_head(root: Path, repository: str, run: Record, revision: str) -> str
     reply = gh(root, "api", f"repos/{repository}/check-suites/{suite}")
     before = _object(_json(reply, "check suite"), "check suite").get("before")
     branch = _text(run, "head_branch", "workflow run")
-    return covering_revision(
-        root, _sha(before, "check suite"), f"refs/heads/{branch}", "", True, revision
+    return _Step(
+        *covering_revision(
+            root,
+            _sha(before, "check suite"),
+            f"refs/heads/{branch}",
+            "",
+            True,
+            revision,
+        )
     )
 
 
 def _refused_run(
-    run: Record,
-    repository: str,
-    head: str,
-    left_out: dict[int, str],
-    allowed: tuple[str, tuple[str, ...]],
+    run: Record, local: Local, step: _Step, left_out: dict[int, str]
 ) -> str | None:
+    """Why a run on the step's head is not evidence before its record is read; a request run tested a merge of the head with its base."""
     from shipping import _object, _repo, _run_identity, _sha, _text
 
-    workflow, events = allowed
+    repository, _current, workflow = local
     run_id = _run_identity(run, "id")
     if run_id in left_out:
         return f"run {run_id} {left_out[run_id]}"
@@ -229,9 +231,16 @@ def _refused_run(
     for failed, why in (
         (sides[0] != repository, f"is in {sides[0]}"),
         (sides[1] != repository, f"has its head in {sides[1]}"),
-        (sha != head, f"is on {sha}"),
-        (event not in events, f"was started by {event}"),
+        (sha != step.head, f"is on {sha}"),
+        (event not in EVENTS, f"was started by {event}"),
         (path != workflow, f"is from {path}"),
+        (
+            event == "pull_request" and not step.contained,
+            (
+                "is a request run, which tested a merge with a base that "
+                f"{step.head} is not shown to contain"
+            ),
+        ),
     ):
         if failed:
             return f"run {run_id} {why}"
