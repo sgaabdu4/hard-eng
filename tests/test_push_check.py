@@ -990,5 +990,5 @@ def test_a_full_check_prints_the_commit_warning_near_the_cap(
         git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
     monkeypatch.setattr(runner, "ROOT", repository)
     with keeping("references"):
-        runner.before_gates([], False, None)
+        runner.before_gates([], False, None, "")
     assert "this branch has 80 commits" in capsys.readouterr().out
