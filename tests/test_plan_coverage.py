@@ -81,6 +81,18 @@ DOCUMENT_FORMS = (
     "https://example.org/pull/12.5",
 )
 WRAPPERS = ("{}", "_{}_", "*{}*", "**{}**", "`{}`", "({})", "{},", "{}.", "**{}.**")
+PROSE_WRAPS = (
+    "(see {})",
+    "(see {}).",
+    "({})",
+    "<{}>",
+    "[{}]",
+    "*{}*",
+    "_{}_",
+    '"{}"',
+    "'{}'",
+    *("{}" + mark for mark in ".,;:!?"),
+)
 
 
 def dressings(form: str) -> Iterator[tuple[str, bool]]:
@@ -161,6 +173,51 @@ def source_errors(text: str, request: bool) -> list[str]:
             else "Observe the configured command exit",
         }
     )
+
+
+@pytest.mark.parametrize("request_only", [False, True])
+@pytest.mark.parametrize("wrapper", PROSE_WRAPS)
+@pytest.mark.parametrize(
+    "citation",
+    (
+        "https://example.org/issues/12",
+        "https://example.org/brief",
+        "/issues/12",
+        "/pull/12",
+        "#12",
+    ),
+)
+def test_marks_around_a_citation(
+    citation: str, wrapper: str, request_only: bool
+) -> None:
+    wrapped = wrapper.format(citation)
+    for prefix in ("", "#13 and "):
+        assert source_errors(prefix + wrapped, request_only) == source_errors(
+            prefix + citation, request_only
+        )
+
+
+def test_marks_never_hide_an_unreadable_link() -> None:
+    for wrapper, request_only in product(PROSE_WRAPS, (False, True)):
+        errors = source_errors(wrapper.format("]("), request_only)
+        assert any(LINK_REPAIR in error for error in errors)
+
+
+def test_bare_url_keeps_balanced_parentheses(monkeypatch: pytest.MonkeyPatch) -> None:
+    import plan_coverage
+
+    targets: list[str] = []
+    original = plan_coverage.cite_target
+
+    def record(target: str, found: list[int | None]) -> None:
+        targets.append(target)
+        original(target, found)
+
+    monkeypatch.setattr(plan_coverage, "cite_target", record)
+    path = "example.org/docs_(v2_(draft))"
+    for wrapper in PROSE_WRAPS:
+        assert source_errors(wrapper.format(f"https://{path}"), True) == [DOCUMENT]
+    assert targets == [path] * len(PROSE_WRAPS)
 
 
 @pytest.mark.parametrize("request_only", [False, True])
