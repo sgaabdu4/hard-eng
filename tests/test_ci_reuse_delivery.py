@@ -422,6 +422,48 @@ def _release_commits(root: Path, case: str) -> tuple[str, str, str]:
     return base, first, _native(root, "rev-parse", "HEAD")
 
 
+def _push_host(
+    monkeypatch: pytest.MonkeyPatch,
+    head: str,
+    runs: list[dict[str, object]],
+    suites: dict[int, tuple[str, str]],
+) -> None:
+    def github(_root: Path, *args: str) -> str:
+        endpoint = args[-1]
+        if endpoint.endswith(f"/commits/{head}/check-runs?per_page=100&filter=all"):
+            return json.dumps([{"total_count": 1, "check_runs": [_check(head)]}])
+        if "/check-suites/" in endpoint:
+            after, prior = suites[int(endpoint.rsplit("/", 1)[1])]
+            return json.dumps({"after": after, "before": prior, "head_branch": "main"})
+        if endpoint.endswith("&event=push&per_page=100"):
+            found = [run for run in runs if f"head_sha={run['head_sha']}&" in endpoint]
+            return json.dumps([{"total_count": len(found), "workflow_runs": found}])
+        assert endpoint.endswith("/jobs?per_page=100")
+        step = {
+            "name": "Run required checks",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        job = {"name": "build", "steps": [step], "conclusion": "success"}
+        return json.dumps([{"total_count": 1, "jobs": [job]}])
+
+    monkeypatch.setattr(shipping, "gh", github)
+
+
+def _push_run(number: int, sha: str, **changes: object) -> dict[str, object]:
+    return {
+        "id": number,
+        "check_suite_id": number + 1,
+        "path": ".github/workflows/ci.yml",
+        "event": "push",
+        "head_branch": "main",
+        "head_sha": sha,
+        "conclusion": "success",
+        "status": "completed",
+        "run_attempt": 1,
+    } | changes
+
+
 def _release_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> tuple[Path, str, list[dict[str, object]]]:
@@ -435,19 +477,9 @@ def _release_range(
     result = "cancelled" if case == "cancelled" else "failure"
     if case in {"clean", "secret", "message"}:
         result = "success"
-    runs: list[dict[str, object]] = [
-        {
-            "id": number,
-            "check_suite_id": number + 1,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "head_branch": "main",
-            "head_sha": sha,
-            "conclusion": conclusion,
-            "status": "completed",
-            "run_attempt": 1,
-        }
-        for number, sha, conclusion in [(10, first, result), (20, head, "success")]
+    runs = [
+        _push_run(10, first, conclusion=result),
+        _push_run(20, head),
     ]
     if case == "other-branch":
         runs.append({**runs[0], "head_branch": "other"})
@@ -457,28 +489,7 @@ def _release_range(
         before = "f" * 40
     suites = {21: (head, before), 11: (first, base)}
 
-    def github(_root: Path, *args: str) -> str:
-        endpoint = args[-1]
-        if endpoint.endswith(f"/commits/{head}/check-runs?per_page=100&filter=all"):
-            return json.dumps([{"total_count": 1, "check_runs": [_check(head)]}])
-        if "/check-suites/" in endpoint:
-            after, prior = suites[int(endpoint.rsplit("/", 1)[1])]
-            return json.dumps({"after": after, "before": prior, "head_branch": "main"})
-        if endpoint.endswith("&event=push&per_page=100"):
-            if case == "unreadable":
-                raise shipping.ShippingError("push history unavailable")
-            found = [run for run in runs if f"head_sha={run['head_sha']}&" in endpoint]
-            return json.dumps([{"total_count": len(found), "workflow_runs": found}])
-        assert endpoint.endswith("/actions/runs/20/attempts/1/jobs?per_page=100")
-        step = {
-            "name": "Run required checks",
-            "status": "completed",
-            "conclusion": "success" if case == "full" else "skipped",
-        }
-        job = {"name": "build", "steps": [step], "conclusion": "success"}
-        return json.dumps([{"total_count": 1, "jobs": [job]}])
-
-    monkeypatch.setattr(shipping, "gh", github)
+    _push_host(monkeypatch, head, runs, suites)
     return root, base, runs
 
 
@@ -491,7 +502,6 @@ def _release_range(
         "red",
         "docs",
         "unrelated",
-        "skipped",
         "unreadable",
         "missing",
         "gap",
@@ -499,7 +509,6 @@ def _release_range(
         "full",
         "other-branch",
         "outside",
-        "older",
         "other-workflow",
     ],
 )
@@ -510,18 +519,22 @@ def test_release_requires_covered_pushes(
     case: str,
 ) -> None:
     root, base, runs = _release_range(tmp_path, monkeypatch, case)
-    if case == "missing":
+    if case == "unreadable":
+        monkeypatch.setattr(
+            shipping,
+            "_push_runs",
+            Mock(side_effect=shipping.ShippingError("push history unavailable")),
+        )
+    elif case == "missing":
         runs[0]["head_branch"] = "other"
     elif case == "pending":
         runs[0]["status"] = "in_progress"
     elif case == "outside":
         runs[0]["head_sha"] = base
-    elif case == "older":
-        runs[1]["id"] = 9
     elif case == "other-workflow":
         runs[1]["path"] = ".github/workflows/other.yml"
     answer = reused_pull_request(root, base)
-    if case in {"full", "other-branch", "outside"}:
+    if case in {"other-branch", "outside"}:
         assert answer == _native(root, "rev-parse", "HEAD")
     else:
         assert answer is None
@@ -530,14 +543,131 @@ def test_release_requires_covered_pushes(
             "missing": "base push history is incomplete",
             "gap": "base push history is incomplete",
             "pending": "base push history is incomplete",
-        }.get(
-            case,
-            f"push run 10 ended {runs[0]['conclusion']} without a later full pass on its tree",
-        )
+            "other-workflow": "base push history is incomplete",
+        }.get(case, f"push run 10 ended {runs[0]['conclusion']}")
         assert (
             capsys.readouterr().out
             == f"{RETRY}the earlier checks do not cover this PR: {reason}\n"
         )
+
+
+Pushes = tuple[list[dict[str, object]], dict[int, tuple[str, str]], list[str]]
+
+
+def _no_run(pushes: Pushes) -> None:
+    del pushes[0][1]
+
+
+def _only_another_file(pushes: Pushes) -> None:
+    pushes[0][1]["path"] = ".github/workflows/other.yml"
+
+
+def _another_file_failed(pushes: Pushes) -> None:
+    runs, suites, shas = pushes
+    other = {"path": ".github/workflows/other.yml"}
+    runs.append(_push_run(40, shas[2], conclusion="failure", **other))
+    runs.append(_push_run(50, shas[2], conclusion=None, status="queued", **other))
+    suites |= {41: (shas[2], "f" * 40), 51: (shas[2], "f" * 40)}
+
+
+def _passed_rerun(pushes: Pushes) -> None:
+    pushes[0][1]["run_attempt"] = 2
+
+
+def _another_file_jumps_over_a_failure(pushes: Pushes) -> None:
+    runs, suites, shas = pushes
+    runs[1]["conclusion"] = "failure"
+    runs.append(_push_run(40, shas[3], path=".github/workflows/other.yml"))
+    suites[41] = (shas[3], shas[0])
+
+
+def _failed_head_below_an_older_pass(pushes: Pushes) -> None:
+    pushes[0][2]["conclusion"] = "failure"
+    pushes[0][0]["id"] = 60
+
+
+def _failed_beside_a_newer_pass(pushes: Pushes) -> None:
+    runs, suites, shas = pushes
+    runs[1]["conclusion"] = "failure"
+    runs.append(_push_run(40, shas[2]))
+    suites[41] = (shas[2], shas[1])
+
+
+def _pass_before_a_failure_with_one_id(pushes: Pushes) -> None:
+    runs, _, shas = pushes
+    runs.append(_push_run(30, shas[3], conclusion="failure"))
+
+
+def _another_push_in_the_suite(pushes: Pushes) -> None:
+    _, suites, shas = pushes
+    suites[31] = (shas[2], shas[1])
+
+
+INCOMPLETE = "base push history is incomplete"
+PLACES = {"middle": 1, "head": 2}
+ENDS = ["success", "failure", "cancelled", "skipped", "timed_out", None]
+
+
+def _ended(place: int, conclusion: str | None, pushes: Pushes) -> None:
+    status = "completed" if conclusion else "in_progress"
+    pushes[0][place] |= {"conclusion": conclusion, "status": status}
+
+
+def _end_reason(place: int, conclusion: str | None) -> str | None:
+    if conclusion is None:
+        return INCOMPLETE
+    number = 10 * (place + 1)
+    return None if conclusion == "success" else f"push run {number} ended {conclusion}"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        pytest.param(
+            partial(_ended, place, conclusion),
+            _end_reason(place, conclusion),
+            id=f"{name}-{conclusion or 'running'}",
+        )
+        for name, place in PLACES.items()
+        for conclusion in ENDS
+    ]
+    + [
+        (_no_run, INCOMPLETE),
+        (_only_another_file, INCOMPLETE),
+        (_another_file_failed, None),
+        (_passed_rerun, None),
+        (_another_file_jumps_over_a_failure, "push run 20 ended failure"),
+        (_failed_head_below_an_older_pass, "push run 30 ended failure"),
+        (_failed_beside_a_newer_pass, "push run 20 ended failure"),
+        (_pass_before_a_failure_with_one_id, "push run 30 ended failure"),
+        (_another_push_in_the_suite, INCOMPLETE),
+    ],
+)
+def test_each_release_push_needs_its_own_pass(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[Pushes], None],
+    reason: str | None,
+) -> None:
+    """Three pushes with one tree, so a later push always holds the files of an earlier one."""
+    pr = _release_pr(tmp_path, monkeypatch)
+    shas = [_native(pr.root, "rev-parse", "HEAD")]
+    for number in range(3):
+        _native(pr.root, "commit", "-q", "--allow-empty", "-m", f"Push {number}")
+        shas.append(_native(pr.root, "rev-parse", "HEAD"))
+    runs = [_push_run(10 * place, shas[place]) for place in (1, 2, 3)]
+    suites = {10 * place + 1: (shas[place], shas[place - 1]) for place in (1, 2, 3)}
+    pr.pull["head"]["sha"] = shas[3]
+    pr.event_path.write_text(json.dumps({"pull_request": pr.pull}))
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", "org/repo/.github/workflows/ci.yml@ref")
+    _push_host(monkeypatch, shas[3], runs, suites)
+    change((runs, suites, shas))
+    answer = reused_pull_request(pr.root, shas[0])
+    printed = (
+        f"{RETRY}the earlier checks do not cover this PR: {reason}\n" if reason else ""
+    )
+    assert (answer, capsys.readouterr().out) == (None if reason else shas[3], printed)
 
 
 def test_uncovered_release_runs_checks(
