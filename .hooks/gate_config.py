@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from dependency_graph import (
+    changed_entries,
     cycle_members,
     dependency_review_guidance,
     expand_dependents,
@@ -482,10 +483,8 @@ def changed_packages(
 
 
 def runs_checks(root: Path, base: str, name: str) -> bool:
-    """Hard Eng's runner, rules and gate list, or CI that runs or ran them."""
-    if name == "hard-eng.gates.json" or name.startswith(
-        (".hooks/", ".agents/skills/he/")
-    ):
+    """Hard Eng's runner and rules, or CI that runs or ran them."""
+    if name.startswith((".hooks/", ".agents/skills/he/")):
         return True
     if not name.startswith((".github/", ".gitlab/")) and name != ".gitlab-ci.yml":
         return False
@@ -526,6 +525,11 @@ def packages_for(
             for path, prefixes in inputs.items()
             if any(Path(name).is_relative_to(prefix) for prefix in prefixes)
         }
+        if name == "hard-eng.gates.json":
+            if isinstance(entries := changed_entries(root, base), str):
+                return entries
+            selected.update(entries, consumers)
+            continue
         matches = [path for path in by_path if Path(name).is_relative_to(path)]
         language = by_path[max(matches, key=len)].get("language") if matches else None
         if not consumers and (
