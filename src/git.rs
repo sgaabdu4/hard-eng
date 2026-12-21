@@ -260,7 +260,7 @@ pub fn shell_word(path: &Path) -> String {
     if plain && !text.is_empty() {
         text
     } else {
-        format!("$'{}'", path.as_os_str().as_encoded_bytes().escape_ascii())
+        format!("'{}'", text.replace('\'', "'\\''"))
     }
 }
 

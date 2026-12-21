@@ -76,13 +76,6 @@ struct Change {
 }
 
 pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
-    if !fs::metadata(root).is_ok_and(|found| found.is_dir()) {
-        return Err(InstallError::new(
-            format!("{} is not a folder.", shown(root)),
-            "run `hard-eng install` in the project's root folder, or pass that folder with `hard-eng install --root <dir>`."
-                .into(),
-        ));
-    }
     apply(root).map_err(|error| InstallError {
         next: format!("{}, then run `{command}` again.", error.next),
         ..error
@@ -90,6 +83,15 @@ pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
 }
 
 fn apply(root: &Path) -> Result<Outcome, InstallError> {
+    if !fs::metadata(root).is_ok_and(|found| found.is_dir()) {
+        return Err(InstallError::new(
+            format!("{} is not a folder.", shown(root)),
+            format!(
+                "make {} the project's folder: create it, or first move away what is there",
+                shown(root)
+            ),
+        ));
+    }
     for (name, pointer) in CLAUDE_POINTERS {
         claude_pointer(root, name, pointer)?;
     }

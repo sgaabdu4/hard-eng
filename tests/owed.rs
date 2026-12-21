@@ -362,8 +362,7 @@ fn owed_commands_quote_the_base_and_keep_both_folders() {
         Some(Path::new("source folder")),
         Some(Path::new("record folder")),
     );
-    let quoted =
-        "hard-eng verify --base $'HEAD~1' --root $'source folder' --records $'record folder'";
+    let quoted = "hard-eng verify --base 'HEAD~1' --root 'source folder' --records 'record folder'";
     assert_eq!(lines[0].state, owed(Why::NoRecord, quoted));
     assert_eq!(
         lines[1].state,
