@@ -6,6 +6,7 @@ import subprocess
 import sys
 import venv
 from collections.abc import Iterator
+from itertools import product
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -59,24 +60,66 @@ def _proof_packages(repository: Path, failure: str, relation: str) -> list[Group
         write(
             repository, "a/pyproject.toml", '[tool.uv.workspace]\nmembers=["member"]\n'
         )
-        write(repository, "a/uv.lock", "")
         groups.append(owner)
-    elif relation == "independent":
+    elif relation != "own":
         owner = _python_group("b")
         owner["checks"].insert(
             0, {"name": "install", "role": "lockfiles", "command": ["uv", "sync"]}
         )
         groups.append(owner)
+        if relation == "pending-sync":
+            write(
+                repository,
+                "b/pyproject.toml",
+                '[tool.uv.workspace]\nmembers=["member"]\n',
+            )
+            groups.append(_python_group("b/member"))
+        elif relation == "pending-generate":
+            owner["checks"].insert(
+                1, {"name": "generate", "role": "generated", "command": ["generate"]}
+            )
     for group in groups:
         group["depends_on"] = []
+        if any(gate["role"] == "lockfiles" for gate in group["checks"]):
+            write(repository, f"{group['path']}/uv.lock", "")
     _configure(repository, groups)
     return groups
 
 
-@pytest.mark.parametrize("state", ["passed", "failed", "missing"])
-@pytest.mark.parametrize("relation", ["own", "workspace", "independent"])
-@pytest.mark.parametrize("failure", ["install", "lockfile"])
-@pytest.mark.parametrize("mode", ["ci", "local"])
+def _pending_setup(repository: Path, selected: list[Group], relation: str) -> None:
+    ran: list[str] = []
+
+    def run(group: Group, gate: Gate) -> bool:
+        ran.append(f"{group['path']}/{gate['name']}")
+        failed = group["path"] == "a"
+        process_group.note_install(
+            process_group.install_key(group), gate["role"], failed
+        )
+        return failed
+
+    if relation == "pending-generate":
+        selected.reverse()
+    checks = [(group, gate) for group in selected for gate in group["checks"]]
+    assert (
+        gate_schedule.run_checks(checks, run, selected, report_root=repository) is None
+    )
+    expected = ["b/install"] if relation == "pending-generate" else []
+    assert ran == [*expected, "a/lockfile"]
+
+
+@pytest.mark.parametrize(
+    "mode,failure,relation,state",
+    [
+        *product(
+            ["ci", "local"],
+            ["install", "lockfile"],
+            ["own", "workspace", "independent"],
+            ["passed", "failed", "missing"],
+        ),
+        ("ci", "lockfile", "pending-sync", "missing"),
+        ("ci", "lockfile", "pending-generate", "passed"),
+    ],
+)
 def test_proof_prerequisites(
     repository: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -89,19 +132,19 @@ def test_proof_prerequisites(
     groups = _proof_packages(repository, failure, relation)
     first, owner = groups[0], groups[-1]
     pkg = owner["path"]
-    if relation != "workspace":
-        write(repository, f"{pkg}/uv.lock", "")
     path = f"{pkg}/{TEST}"
-    write(repository, path, "def test_tax(): assert True\n")
+    source = "from generated import tax\n" if relation == "pending-generate" else ""
+    write(repository, path, source + "def test_tax(): assert True\n")
     commit(repository, "test")
     write(repository, f"{pkg}/calc.py", "tax = 1\n")
     fix = commit(repository, "fix")
     _write_py_report(repository, path, ["test_tax"], pkg=pkg)
     installs = {"python:a": False} if relation == "independent" else {}
-    if state != "missing":
+    if state != "missing" and relation != "pending-generate":
         provider = first if relation == "workspace" else owner
         installs[process_group.install_key(provider)] = state == "passed"
     monkeypatch.setattr(proof_owner, "INSTALLS", installs)
+    monkeypatch.setattr(process_group, "INSTALLS", installs)
     asked: list[tuple[str, str, str]] = []
 
     def intercept(
@@ -126,7 +169,7 @@ def test_proof_prerequisites(
         gate_config.validate_package_services(
             repository,
             owner,
-            {(repository / "a", "python"): first},
+            {(repository / g["path"], "python"): g for g in groups},
             {},
             {"vulnerabilities", "freshness", "security"},
         )
@@ -138,6 +181,8 @@ def test_proof_prerequisites(
         ]
         selected = quick_groups(repository, groups, quick=False, ci_owned=mode == "ci")
         try:
+            if relation.startswith("pending-"):
+                _pending_setup(repository, selected, relation)
             problems = proof_owner.check_regressions(
                 repository, fix, selected, failed, None
             )
@@ -148,21 +193,56 @@ def test_proof_prerequisites(
             gate_schedule.CI_LEAVES.clear()
     out = capsys.readouterr().out.splitlines()
     assert out.count(f"  gate failed: a/{failure}") == 1
-    if relation == "independent" and state == "passed":
-        phases = ["head", "before"] if mode == "ci" else ["before"]
-        assert asked == [(phase, "b", f"{TEST}::test_tax") for phase in phases]
+    if mode == "local" and relation == "independent" and state == "passed":
+        assert asked == [("before", "b", f"{TEST}::test_tax")]
         assert PROVED in out
     else:
         assert asked == []
         reason = (
             "the install or code generation of b failed in this check; a check after it passes proves it"
-            if relation == "independent"
+            if mode == "local" and relation == "independent"
             else "a lockfile gate failed in this check; a check in which it passes proves it"
         )
         assert _expect(reason, f"{path}::test_tax") == [
             line for line in out if line.startswith("Hard Eng: regression proof")
         ]
     assert not problems
+
+
+def test_ci_stops_at_an_order_error_after_a_cached_push(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from branch_cache import remember, state_key
+    from test_plan_order import PLAN, ROW, plan
+
+    bad = "- [ ] Pin: N/A — no file"
+    base, _ = _setup_calc_fix(
+        repository,
+        "def test_tax(): pass\n",
+        "def total(x): return x * 2\n",
+        f"- [ ] Regression: `{TEST}::test_tax` fixes `src/calc.py`\n{bad}",
+    )
+    other = "features/z/PLAN.md"
+    write(repository, other, plan().replace(ROW, bad))
+    commit(repository, "second pin")
+    remember(state_key(repository, base, plans.plan_files(repository)))
+    proofs = Mock(return_value=[])
+    monkeypatch.setattr(proof_owner, "_ci_proofs", proofs)
+    capsys.readouterr()
+    gate_schedule.CI_LEAVES.set()
+    try:
+        errors = proof_owner.check_regressions(repository, base, _bare(), [], None)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    proofs.assert_not_called()
+    assert len(errors) == 1
+    assert (
+        errors[0].startswith(f"{PLAN}: a Pin row")
+        and f"; {other}: a Pin row" in errors[0]
+    )
+    assert capsys.readouterr().out == f"FAIL {errors[0]}\n"
 
 
 @pytest.mark.parametrize(
