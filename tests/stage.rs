@@ -448,6 +448,7 @@ fn each_reason_has_its_own_word() {
         Reason::ScopeNotHeld,
         Reason::ScopeUnknown,
         Reason::EmptyScope,
+        Reason::EmptyFact,
         Reason::StoreHit,
         Reason::LiveJob,
         Reason::StagingOnRelease,
@@ -503,6 +504,80 @@ fn a_repository_name_that_differs_only_in_ascii_case_is_the_same_repository() {
         planted(|_, _, prior| prior.witness.repo = "Example/App".into()),
         vec![covered("lint", "200", 1)]
     );
+}
+
+type PlantedChange = fn(&mut Now, &mut JobSpec, &mut Prior);
+
+fn as_diff_over_an_empty_base(now: &mut Now, spec: &mut JobSpec, prior: &mut Prior) {
+    spec.class = Class::Diff;
+    now.base = String::new();
+    prior.witness.inputs = Some(identity(spec, TREE, ""));
+    if let Found::Record(record) = &mut prior.found {
+        record.inputs = identity(spec, TREE, "");
+    }
+}
+
+#[test]
+fn an_empty_required_fact_runs_the_job() {
+    let rows: [(&str, PlantedChange); 16] = [
+        ("wanted repository", |now, _, _| now.repo = String::new()),
+        ("wanted workflow", |now, _, _| now.workflow = String::new()),
+        ("wanted run id", |now, _, _| now.run_id = String::new()),
+        ("wanted tree", |now, _, _| now.tree = String::new()),
+        ("wanted job", |_, spec, _| spec.name = String::new()),
+        ("wanted scope entry", |_, spec, _| {
+            spec.scope.push(String::new())
+        }),
+        ("diff base on both sides", as_diff_over_an_empty_base),
+        ("host repository", |_, _, prior| {
+            prior.witness.repo = String::new()
+        }),
+        ("host workflow", |_, _, prior| {
+            prior.witness.workflow = String::new()
+        }),
+        ("host run id", |_, _, prior| {
+            prior.witness.run_id = String::new()
+        }),
+        ("host job", |_, _, prior| prior.witness.job = String::new()),
+        ("host tree", |_, _, prior| {
+            prior.witness.tree = String::new()
+        }),
+        ("host scope entry", |_, _, prior| {
+            if let Some(scope) = &mut prior.witness.scope {
+                scope.push(String::new());
+            }
+        }),
+        ("both repositories", |now, _, prior| {
+            now.repo = String::new();
+            prior.witness.repo = String::new();
+        }),
+        ("both workflows", |now, _, prior| {
+            now.workflow = String::new();
+            prior.witness.workflow = String::new();
+            if let Found::Record(record) = &mut prior.found {
+                record.writer = Writer::CiRun {
+                    workflow: String::new(),
+                    run_id: "200".into(),
+                    attempt: 1,
+                };
+            }
+        }),
+        ("one empty scope unit everywhere", |_, spec, prior| {
+            spec.scope = vec![String::new()];
+            prior.witness.scope = Some(vec![String::new()]);
+            prior.scope = vec![String::new()];
+        }),
+    ];
+    for (fact, change) in rows {
+        assert_eq!(
+            planted(change),
+            vec![run(
+                if fact == "wanted job" { "" } else { "lint" },
+                Reason::EmptyFact
+            )],
+            "{fact}"
+        );
+    }
 }
 
 #[test]
