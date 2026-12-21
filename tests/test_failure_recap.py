@@ -740,6 +740,46 @@ def test_only_the_failed_install_owes_its_proof(
         assert [item.path for item in replay.call_args.args[2]] == [paths[good]]
 
 
+def test_adopt_stops_at_the_failed_install(
+    runner: ModuleType,
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def gate(role: str, code: str) -> Gate:
+        return {"name": role, "role": role, "command": [sys.executable, "-c", code]}
+
+    lock = gate("lockfiles", "raise SystemExit(1)")
+    generate = gate("generated", "print('generate')")
+    suite = gate("tests", "print('suite')")
+    suite["report"] = {"type": "python-tests", "tests": "j.xml", "coverage": "c.json"}
+    groups: list[Group] = [
+        {"path": "a", "checks": [lock], "depends_on": []},
+        {**test_shards.pytest_group("b", [generate, suite]), "depends_on": []},
+    ]
+    (repository / "a").mkdir()
+    write(repository, "b/lib.py", "value = 1\n")
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": groups, "shared": []}),
+    )
+    commit(repository, "two packages")
+    monkeypatch.setattr(runner, "ROOT", repository)
+    monkeypatch.setattr(runner, "provision_tools", _nothing)
+    monkeypatch.setattr(gate_config, "load_groups", test_shards.serve(groups))
+    monkeypatch.setattr(process_group, "INSTALLS", {})
+    with patch.object(subprocess, "Popen", wraps=subprocess.Popen) as starts:
+        assert runner.adopt() == 1
+    commands = [call.args[0] for call in starts.call_args_list]
+    gates = [g["command"] for g in (lock, generate, suite)]
+    assert [cmd[-1] for cmd in commands if cmd in gates] == ["raise SystemExit(1)"]
+    assert (
+        "Dependency setup failed; remaining checks were not run."
+        in capsys.readouterr().out.splitlines()
+    )
+
+
 def test_a_clean_run_keeps_its_output_and_starts(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
