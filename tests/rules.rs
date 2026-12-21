@@ -258,6 +258,70 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             "void g(Object x, String s) { switch (x) {\ncase String p when RegExp(p).hasMatch(s): break; } }",
             &[],
         ),
+        (
+            "void g() { mark: print(p); }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        (
+            "void g(List<String> l) { outer: for (var s in l) { RegExp(p).hasMatch(s); } }",
+            &[2],
+        ),
+        (
+            "void g(Object x) { switch (x) {\ncase String p when RegExp(p).hasMatch(p):\nvoid p() {} p(); } }",
+            &[],
+        ),
+        (
+            "void g(Object x) { if (x case String p when RegExp(p).hasMatch(p)) {} }",
+            &[],
+        ),
+        (
+            "void g(Object x) { if (x case String p when RegExp(p).hasMatch(p)) {\nRegExp(p);\n} else { RegExp(p); } }",
+            &[4],
+        ),
+        (
+            "bool g(Object x) => switch (x) {\nString p when RegExp(p).hasMatch(p) => RegExp(p).hasMatch(p),\n_ => false };",
+            &[],
+        ),
+        (
+            "void g(Object x) { switch (x) {\ncase int _ when RegExp(p).hasMatch('a'): break;\ncase String p: RegExp(p); } }",
+            &[3],
+        ),
+        (
+            "class C { set p(String v) {} }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        ("class C { C.p(); }\nvoid f() { RegExp(p); }", &[3]),
+        (
+            "class B { String get p => 'b'; }\nclass C extends B { set p(String v) {} void g() { RegExp(p); } }\nvoid f() { RegExp(p); }",
+            &[4],
+        ),
+        (
+            "bool g(Object x) => switch (x) {\nString p when RegExp(p).hasMatch(p) => RegExp(p).hasMatch(p),\n_ => RegExp(p).hasMatch('a') };",
+            &[4],
+        ),
+        (
+            "abstract class C { set q(String p); }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        ("class C { C.p(); void g() { RegExp(p); } }", &[2]),
+        (
+            "class C { set q(String p) { RegExp(p); } }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        (
+            "class C { C.q(String p) { RegExp(p); } }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        ("class C { const C.p(); }\nvoid f() { RegExp(p); }", &[3]),
+        (
+            "class C { C(); factory C.p() => C(); }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        (
+            "class C { C(); factory C.p() = C; }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        ("class C { C.p(String p); }\nvoid f() { RegExp(p); }", &[3]),
     ] {
         check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
     }
