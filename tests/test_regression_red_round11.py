@@ -25,6 +25,8 @@ from gate_config import Gate, Group
 from test_plan_order import PLAN, ROW, plan, write
 from test_regression_red import _stub_finish_check
 
+import proof_owner
+
 
 def test_r11_ci_swift_split_xcode_target_skip_and_bundle_lookup(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -39,7 +41,7 @@ def test_r11_ci_swift_split_xcode_target_skip_and_bundle_lookup(
         calls.append("ran")
         return []
 
-    monkeypatch.setattr(regression_red, "regression_red_problems", _record)
+    monkeypatch.setattr("proof_owner.regression_red_problems", _record)
     _stub_finish_check(monkeypatch)
     monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
     monkeypatch.setenv("CI", "true")
@@ -265,7 +267,7 @@ def test_r11_pytest_config_root_isolation_and_no_duplicate_state_key(
         project_files.KEPT["references"][
             ("regression_targets", str(repository), base)
         ] = []
-        assert regression_red.check_regressions(repository, base, [grp], [], None) == []
+        assert proof_owner.check_regressions(repository, base, [grp], [], None) == []
     assert key_calls == []
 
 

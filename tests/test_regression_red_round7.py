@@ -11,6 +11,8 @@ import pytest
 from gate_config import Gate, Group
 from test_plan_order import commit, git, write
 
+import proof_owner
+
 
 def test_r7_gate_passed_record_and_marker_split_ownership(
     repository: Path, monkeypatch: pytest.MonkeyPatch
@@ -67,7 +69,7 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
     with keeping("references"):
         plan_order.order_problem(repository, base)
         assert (
-            regression_red.check_regressions(
+            proof_owner.check_regressions(
                 repository, base, [grp_lock], ["./dependencies-locked"], None
             )
             == []

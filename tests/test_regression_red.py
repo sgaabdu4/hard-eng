@@ -746,7 +746,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
         ]
 
     repro_refused: list[object] = []
-    monkeypatch.setattr(regression_red, "regression_red_problems", fake_red)
+    monkeypatch.setattr("proof_owner.regression_red_problems", fake_red)
     _stub_finish_check(monkeypatch, repro_refused)
 
     lock_file = (repository / ".git/hard-eng-test-lock").open("w+")

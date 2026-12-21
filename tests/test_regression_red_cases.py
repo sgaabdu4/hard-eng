@@ -112,7 +112,7 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
             ran.append("ran")
             return ["fail"]
 
-        monkeypatch.setattr(regression_red, "regression_red_problems", _forbid)
+        monkeypatch.setattr("proof_owner.regression_red_problems", _forbid)
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
         assert not _run_finish(["hard-eng.py", "check", "--related-tests"])
         assert ran == []

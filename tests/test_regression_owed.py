@@ -62,6 +62,8 @@ def _owed(
     watch: list[list[str]] | None = None,
     fails: bool = False,
 ) -> list[str]:
+    import proof_owner
+
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     base = git(repo, "rev-parse", "HEAD")
     capsys.readouterr()
@@ -78,7 +80,7 @@ def _owed(
 
         monkeypatch.setattr(subprocess, "Popen", counting)
         try:
-            found = regression_red.check_regressions(repo, base, groups, failed, shard)
+            found = proof_owner.check_regressions(repo, base, groups, failed, shard)
         finally:
             monkeypatch.setattr(subprocess, "Popen", real)
         assert bool(found) is fails
@@ -792,6 +794,8 @@ def test_an_owed_case_is_named_by_its_full_plan_node(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import proof_owner
+
     rows = "\n".join(
         f"- [ ] Regression: {why}; `src/calc.py` → `{TEST}::test_total[{case}]`"
         for why, case in (("zero", "zero"), ("dup", "zero"), ("pos", "positive"))
@@ -809,7 +813,7 @@ def test_an_owed_case_is_named_by_its_full_plan_node(
     capsys.readouterr()
     with project_files.keeping("references"):
         assert order_problem(repository, base) is None
-        found = regression_red.check_regressions(
+        found = proof_owner.check_regressions(
             repository, base, [_python_group()], [], None
         )
     assert (found, capsys.readouterr().out.splitlines()) == (
