@@ -32,7 +32,13 @@ from regression_red import (
     swift_lock,
     xcode_summary,
 )
-from regression_reports import py_source_selector, report_names_file, resolve_head_node
+from regression_reports import (
+    UNNAMED,
+    UnnamedTest,
+    py_source_selector,
+    report_names_file,
+    resolve_head_node,
+)
 from regression_swift import XCODE_RESULT_BUNDLE
 
 NARROW_FLAGS = (
@@ -139,8 +145,6 @@ def _head_node(
     ran = run_proof(
         cmd, cwd, env, timeout, scratch / XCODE_RESULT_BUNDLE if xcode else report, lang
     )
-    if ran.returncode:
-        return None
     check: Gate = {
         **gate,
         "command": cmd,
@@ -151,9 +155,11 @@ def _head_node(
     if xcode:
         summary = xcode_summary(scratch / XCODE_RESULT_BUNDLE, cwd, env, timeout)
         if summary.returncode:
-            return None
+            raise UnnamedTest
+        check["report"]["type"] = "xcode-tests"
         report.write_text(summary.stdout)
-    return resolve_head_node(root, group, check, cand.path, node, cwd=cwd)
+    resolved = resolve_head_node(root, group, check, cand.path, node, cwd=cwd)
+    return None if ran.returncode else resolved
 
 
 def _head_target(
@@ -182,10 +188,7 @@ def _head_target(
         return f"{name}: {run_recap.no_parent(cand.fix_sha)}."
 
     def missing(detail: str) -> None:
-        tally.owe(
-            f"its tests gate {gate_key(group, gate, None)} gave no result on the pre-fix tree {detail}",
-            cand,
-        )
+        tally.owe(f"its tests gate {gate_key(group, gate, None)} {detail}", cand)
         tally.ran -= 1
 
     return Target(
@@ -257,6 +260,8 @@ def _ci_target(
         return _head_target(root, owners[0], cand, timeout, tally)
     except NeedsXcode:
         tally.owe(f"its tests gate {key} needs Xcode on macOS", cand)
+    except UnnamedTest:
+        tally.owe(f"its tests gate {key} at the head: {UNNAMED}", cand)
     except NoResult as error:
         tally.owe(f"its tests gate {key} gave no result at the head {error}", cand)
     return None

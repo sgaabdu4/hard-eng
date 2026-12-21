@@ -578,7 +578,7 @@ def test_pre_fix_test_identity(
                 args, 0, '{"failedTests":1,"passedTests":0}'
             )
         if runner == "xcode":
-            (tmp_path / regression_red.XCODE_RESULT_BUNDLE).mkdir()
+            (tmp_path / regression_red.XCODE_RESULT_BUNDLE).mkdir(exist_ok=True)
         if runner == "swift":
             Path(args[args.index("--xunit-output") + 1]).write_text(
                 f'<testsuite><testcase name="{name}"><failure/></testcase></testsuite>'
@@ -593,5 +593,19 @@ def test_pre_fix_test_identity(
 
     monkeypatch.setattr(regression_red, "run_in_group", run)
     problem = regression_red._run_one_target(tree, tree, item, 60)
-    assert missing == ([] if name == "tax" else ["its result does not name this test"])
+    assert missing == (
+        []
+        if name == "tax"
+        else ["on the pre-fix tree: its result does not name this test"]
+    )
     assert problem is None
+    monkeypatch.setattr(
+        proof_owner, "build_run", Mock(return_value=(cmd[:2], {}, tree))
+    )
+    monkeypatch.setattr(sys, "platform", "darwin")
+    cand = RegressionCandidate(path, "tax", "tax", frozenset(), "fix")
+    if name == "tax":
+        assert proof_owner._head_node(tree, group, gate, cand, tmp_path, 60) is None
+    else:
+        with pytest.raises(regression_reports.UnnamedTest):
+            proof_owner._head_node(tree, group, gate, cand, tmp_path, 60)

@@ -38,6 +38,11 @@ from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
 
 Selection = tuple[Path, Group, Gate, str]
+UNNAMED = "its result does not name this test"
+
+
+class UnnamedTest(Exception):
+    pass
 
 
 def _shard_has_file(root: Path, group: Group, part: str, test_path: str) -> bool:
@@ -253,6 +258,8 @@ def _py_junit_resolve(
     matched, mods, cls_part = _py_cases(
         root, group, gate, xml_root, rel, test_path, node, cwd
     )
+    if cwd is not None and not matched:
+        raise UnnamedTest
     if not matched or not all(
         c.find("failure") is None
         and c.find("error") is None
@@ -602,6 +609,8 @@ def resolve_head_node(
     if since is not None and rep_path.stat().st_mtime < since - 1.0:
         return None
     kind = report.get("type", "") if isinstance(report, dict) else ""
+    if cwd is not None and (group.get("language") == "dart" or kind == "xcode-tests"):
+        return _stream_head((root, group, gate, node), rep_path, rel, test_path)
     if kind == "dart-tests":
         return node if _dart_head_proven(root, rep_path, rel, test_path, node) else None
     if kind == "xcode-tests":
@@ -612,13 +621,41 @@ def resolve_head_node(
             )
             else None
         )
+    return _junit_head((root, group, gate, node), rep_path, rel, test_path, cwd)
+
+
+def _stream_head(selected: Selection, report: Path, rel: str, path: str) -> str | None:
+    root, group, gate, node = selected
+    if group.get("language") == "dart":
+        events = dart_events(report)
+        if _dart_selected(root, events, rel, path, node, True):
+            return node
+        if _dart_selected(root, events, rel, path, node, False):
+            return None
+    else:
+        if _xcode_head_proven(root, group, gate, report, rel, path, node, None):
+            return node
+        if _xcode_selected(selected, rel, path, "Failed", None):
+            return None
+    raise UnnamedTest
+
+
+def _junit_head(
+    selected: Selection, rep_path: Path, rel: str, test_path: str, cwd: Path | None
+) -> str | None:
+    root, group, gate, node = selected
+    kind = gate.get("report", {}).get("type")
     try:
         xml_root = junit_root(rep_path)
-    except (OSError, ValueError, ET.ParseError):
+    except (OSError, ValueError, ET.ParseError) as error:
+        if cwd is not None:
+            raise UnnamedTest from error
         return None
     if kind == "python-tests" or group.get("language") == "python":
         return _py_junit_resolve(root, group, gate, xml_root, rel, test_path, node, cwd)
     matched = _generic_cases(root, group, xml_root, rel, test_path, node)
+    if cwd is not None and not matched:
+        raise UnnamedTest
     return (
         node
         if matched
@@ -682,7 +719,7 @@ def judge_xcode_summary(
             "Failed" if failed else "Passed",
             None,
         ):
-            passed = failed = None
+            raise UnnamedTest
         if type(failed) is int and failed > 0:
             return None
         if type(passed) is int and passed > 0 and failed == 0:
@@ -690,6 +727,8 @@ def judge_xcode_summary(
                 f"`{path}::{name}` passes on the code before the fix at "
                 f"`{short}`; it does not reproduce the bug."
             )
+    if selected:
+        raise UnnamedTest
     return (
         f"`{path}::{name}` did not run and fail on the pre-fix tree at "
         f"`{short}`: no completed test verdict in Xcode result bundle"
@@ -744,10 +783,9 @@ def judge_outcome(
     short = pre_fix[:12]
     if lang == "dart":
         verdict = dart_json_verdict(output)
-        if (
-            selected
-            and verdict
-            and not _dart_selected(
+        if selected and (
+            not verdict
+            or not _dart_selected(
                 selected[0],
                 dart_event_lines(output),
                 _rel_to(path, selected[1]["path"]),
@@ -756,7 +794,7 @@ def judge_outcome(
                 verdict == "pass",
             )
         ):
-            verdict = None
+            raise UnnamedTest
         if verdict == "fail":
             return None
         if verdict == "pass" and copies:
@@ -808,6 +846,8 @@ def judge_junit(
         xml_root = junit_root(junit_path)
     except (OSError, ValueError, ET.ParseError):
         xml_root = None
+    if selected and xml_root is None:
+        raise UnnamedTest
     if xml_root is not None:
         cases = xml_root.findall(".//testcase")
         if selected:
@@ -819,17 +859,8 @@ def judge_junit(
                 )
             else:
                 cases = _generic_cases(root, group, xml_root, rel, path, node)
-            if (
-                lang == "javascript"
-                and not cases
-                and (failure := xml_root.find(".//failure[@type='ResolveMessage']"))
-                is not None
-            ):
-                detail = (failure.get("message") or "").partition(" from ")[0]
-                return (
-                    f"`{path}::{name}` could not start on the pre-fix tree "
-                    f"at `{short}` (exit {returncode}): {detail}"
-                )
+            if not cases:
+                raise UnnamedTest
         elif lang == "javascript" and exact is not None:
             cases = [
                 c
