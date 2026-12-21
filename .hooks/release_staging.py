@@ -1,6 +1,7 @@
 """No request into the release branch starts a staging deploy job, or a job that needs one, in a GitHub workflow or a GitLab pipeline: read from the document that PyYAML loads, with only exact pass forms, and a value of another shape refused as unread."""
 
 import re
+from collections import Counter
 from collections.abc import Callable
 
 from release_deploys import VALUE, Node, staging
@@ -419,6 +420,7 @@ def workflow_made(
 
 def gitlab_staging(
     name: str,
+    text: str,
     loaded: tuple[dict[object, object], dict[str, dict[object, object]]],
     release: str,
     default: str,
@@ -453,7 +455,9 @@ def gitlab_staging(
             way = f"a merge request into `{release}`"
             what, sure = role(job, deploy, needs, kinds)
             unread = stop is None and not unsure(job, deploy, needs)
-            fix = done + gitlab_fix(data, job, jobs[job], release, sure and not unread)
+            fix = done + gitlab_fix(
+                text, data, job, jobs[job], release, sure and not unread
+            )
             found[job] = staging_finding(name, job, what, way, unread, fix)
     joined = chains(found, needs)
     return [hit + together(joined[job]) for job, hit in found.items()]
@@ -538,17 +542,49 @@ def staging_finding(
     return f"{name}: job `{job}` {what} on {way}{unread and ', and the reader cannot read its trigger or condition as one that stops such a request' or ''}; {fix}"
 
 
+def inside(node: object) -> list[object]:
+    import yaml
+
+    if isinstance(node, yaml.MappingNode):
+        return [part for pair in node.value for part in pair]
+    return list(node.value) if isinstance(node, yaml.SequenceNode) else []
+
+
+def written(text: str, path: tuple[str, ...]) -> object:
+    """The file's YAML node at the key path when it is written at that place: neither it nor an item of it is a `!reference` or an alias; else None."""
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return None
+    reached: Counter[int] = Counter()
+    stack: list[object] = [root]
+    while stack:
+        node = stack.pop()
+        reached[id(node)] += 1
+        stack += inside(node) if reached[id(node)] == 1 else []
+    found: object = root
+    for key in path:
+        found = (
+            next((v for k, v in found.value if k.value == key), None)
+            if isinstance(found, yaml.MappingNode)
+            else None
+        )
+    items = list(found.value) if isinstance(found, yaml.SequenceNode) else []
+    for node in [found, *items]:
+        if not isinstance(node, yaml.Node) or reached[id(node)] > 1:
+            return None
+        if node.tag == "!reference":
+            return None
+    return found
+
+
 def condition_style(text: str, job: str) -> str | None:
     """How the job's `if` is written in the file: None for a plain value, else its quote or block mark."""
     import yaml
 
-    node = yaml.compose(text, Loader=yaml.SafeLoader)
-    for key in ("jobs", job, "if"):
-        node = (
-            next((v for k, v in node.value if k.value == key), None)
-            if isinstance(node, yaml.MappingNode)
-            else None
-        )
+    node = written(text, ("jobs", job, "if"))
     return node.style if isinstance(node, yaml.ScalarNode) else "?"
 
 
@@ -582,20 +618,27 @@ def github_fix(
 
 
 def gitlab_fix(
+    text: str,
     data: dict[object, object],
     job_id: str,
     job: dict[object, object],
     release: str,
     read: bool,
 ) -> str:
-    """Exact lines only for a job that the reader read whole, whose limits are its own readable `rules`, or that has no limits and no template; else the rule in words."""
+    """Exact lines only for a job that the reader read whole, whose limits are its own readable `rules`, written as a list at the job, or that has no limits and no template; else the rule in words."""
+    import yaml
+
     rule = f'if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"'
     own = data.get(job_id)
     own = own if isinstance(own, dict) else {}
     limits = {"rules", "only", "except", "when"}
     above = templates(data, own) if read else None
     if above is not None and not any(limits & t.keys() for t in above):
-        if limits & job.keys() == {"rules"} and readable(own.get("rules")):
+        if (
+            limits & job.keys() == {"rules"}
+            and readable(own.get("rules"))
+            and isinstance(written(text, (job_id, "rules")), yaml.SequenceNode)
+        ):
             return f"Put these lines first under its `rules:`: `- {rule}` and `  when: never`"
         if not limits & job.keys() and "extends" not in own:
             return f"Give it these `rules:` lines: `- {rule}`, `  when: never` and `- when: on_success`"
@@ -632,5 +675,5 @@ def staging_hits(
             else []
         )
     if name == ".gitlab-ci.yml":
-        return gitlab_staging(name, loaded, release, default, done)
+        return gitlab_staging(name, text, loaded, release, default, done)
     return github_staging(name, text, loaded, release, done)
