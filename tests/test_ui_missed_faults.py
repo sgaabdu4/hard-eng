@@ -460,8 +460,15 @@ PAINTS = {
     "unpainted": "",
     "invisible-picture": f'.card{{background:url("{PICTURE}") center/cover;opacity:0}}',
     "small-picture-at-the-right": f'.card{{background:url("{PICTURE}") right center / 24px no-repeat}}',
+    "cover-picture-no-repeat": f'.card{{background:url("{PICTURE}") center/cover no-repeat}}',
+    "contain-picture-no-repeat": f'.card{{background:url("{PICTURE}") center/contain no-repeat}}',
 }
-UNCOVERED = ("unpainted", "invisible-picture", "small-picture-at-the-right")
+UNCOVERED = (
+    "unpainted",
+    "invisible-picture",
+    "small-picture-at-the-right",
+    "contain-picture-no-repeat",
+)
 TARGETS = {
     "link": "<a href=/x>Filters</a>",
     "button": "<button>Filters</button>",
