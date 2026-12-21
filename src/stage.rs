@@ -113,6 +113,7 @@ pub enum Reason {
     ScopeNotHeld,
     ScopeUnknown,
     EmptyScope,
+    EmptyFact,
     StoreHit,
     LiveJob,
     StagingOnRelease,
@@ -146,6 +147,7 @@ impl Reason {
             Reason::ScopeNotHeld => "scope-not-held",
             Reason::ScopeUnknown => "scope-unknown",
             Reason::EmptyScope => "empty-scope",
+            Reason::EmptyFact => "empty-fact",
             Reason::StoreHit => "store-hit",
             Reason::LiveJob => "live-job",
             Reason::StagingOnRelease => "staging-on-release",
@@ -197,6 +199,7 @@ fn check(holds: bool, reason: Reason) -> Result<(), Reason> {
 
 pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     let witness = &prior.witness;
+    check(!has_empty_fact(now, job, witness), Reason::EmptyFact)?;
     check(now.source_holds_base, Reason::BaseNotInSource)?;
     check(
         witness.repo.eq_ignore_ascii_case(&now.repo),
@@ -275,6 +278,25 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
         !matches!(record.evidence, Evidence::StoreHit { .. }),
         Reason::StoreHit,
     )
+}
+
+fn has_empty_fact(now: &Now, job: &JobSpec, witness: &Witness) -> bool {
+    let facts = [
+        &now.repo,
+        &now.workflow,
+        &now.run_id,
+        &now.tree,
+        &job.name,
+        &witness.repo,
+        &witness.workflow,
+        &witness.run_id,
+        &witness.job,
+        &witness.tree,
+    ];
+    facts.iter().any(|fact| fact.is_empty())
+        || job.scope.iter().any(String::is_empty)
+        || witness.scope.iter().flatten().any(String::is_empty)
+        || (job.class == Class::Diff && now.base.is_empty())
 }
 
 pub fn plan(now: &Now, jobs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) -> Vec<Verdict> {
