@@ -13,10 +13,10 @@ const END_MARK: &str = "<!-- hard-eng:end";
 const BODY: &str = include_str!("../text/block.md");
 const OVERRIDE_BODY: &str =
     "Read and follow [shared instructions](AGENTS.md) before repository work.\n";
-const CLAUDE_POINTERS: [(&str, &str); 3] = [
-    ("CLAUDE.md", "@AGENTS.md"),
-    (".claude/CLAUDE.md", "@../AGENTS.md"),
-    ("CLAUDE.local.md", "@AGENTS.md"),
+const CLAUDE_POINTERS: [(&str, &[&str]); 3] = [
+    ("CLAUDE.md", &["@AGENTS.md", "@./AGENTS.md"]),
+    (".claude/CLAUDE.md", &["@../AGENTS.md"]),
+    ("CLAUDE.local.md", &["@AGENTS.md", "@./AGENTS.md"]),
 ];
 
 pub fn marked_block() -> String {
@@ -190,20 +190,54 @@ fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallEr
     Ok(Some(found))
 }
 
-fn claude_pointer(root: &Path, name: &str, pointer: &str) -> Result<(), InstallError> {
+fn claude_pointer(root: &Path, name: &str, pointers: &[&str]) -> Result<(), InstallError> {
+    let pointer = pointers.first().copied().unwrap_or_default();
+    if fs::symlink_metadata(root.join(name)).is_ok_and(|found| found.file_type().is_symlink()) {
+        return Err(InstallError::new(
+            format!(
+                "{name} is a symbolic link. Install does not follow it, so it cannot tell what Claude Code reads there."
+            ),
+            format!(
+                "remove the link, or replace it with a plain file that holds only the line {pointer}"
+            ),
+        ));
+    }
     if plain_file(root, name)?.is_none() {
         return Ok(());
     }
     let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
-    if bytes.trim_ascii() == pointer.as_bytes() {
+    let is_pointer = |line: &[u8]| pointers.iter().any(|p| line.trim_ascii() == p.as_bytes());
+    if name == "CLAUDE.local.md" {
+        let before_fence = bytes.split(|byte| *byte == b'\n').take_while(|line| {
+            let line = line.trim_ascii_start();
+            !(line.starts_with(b"```") || line.starts_with(b"~~~") || line.starts_with(b"<!--"))
+        });
+        if before_fence.clone().any(is_pointer) {
+            return Ok(());
+        }
+        return Err(InstallError::new(
+            format!(
+                "{name} has no line {pointer} before its first fenced block or comment, so Claude Code reads it in place of AGENTS.md."
+            ),
+            format!(
+                "keep its private lines and add the line {pointer} as its first line, or remove {name}"
+            ),
+        ));
+    }
+    if is_pointer(&bytes) {
         return Ok(());
     }
+    let imports = if name == ".claude/CLAUDE.md" {
+        " and check each relative @ import path, because a path resolves from the folder of the file that holds it"
+    } else {
+        ""
+    };
     Err(InstallError::new(
         format!(
             "{name} holds other text than the one line {pointer}, so Claude Code reads it in place of AGENTS.md."
         ),
         format!(
-            "move its rules into AGENTS.md, leave only the line {pointer} in {name} or remove it"
+            "move its shared rules into AGENTS.md{imports}; then leave only the line {pointer} in {name}, or remove {name}"
         ),
     ))
 }
