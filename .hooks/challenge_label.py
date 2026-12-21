@@ -1,19 +1,42 @@
 """How a stored review and repair advice are shown."""
 
 FIX_RULES = (
-    "Verify each finding against source first. Check reachability, broken rules and unneeded parts. "
-    "In a repair round, fix or decline only the listed `must fix` points and remove dead code. "
-    "No new behaviour, no fix of a base fault, no rebase onto an unmerged branch. "
-    "`must fix` needs a fix or a decline; a `worth fixing` point does not block. Record it after merge. "
-    "Name the mistake and fix every place in the change that has it, once in shared code if possible. "
-    "Keep fixes minimal: a check in the faulty code and a test are fine, and a new mode, option, "
-    "fallback or stored state is not. If a fix needs one, or the part is unneeded, remove the part "
-    "or ask the user. If you cannot tell whether the outcome needs a part, keep it and ask. "
-    "Trace failing and normal cases through changed functions and callers. "
-    "For disproved points, cases outside a heuristic's documented scope or user refusals, add "
-    "`Review declined: <file:line> <finding> :: <reason>` to a changed plan, with every file:line "
-    "of the finding before the `::`. For an owner's choice, add `Decision: <choice> — <the owner's "
-    "words and a date>` to ux_reference instead. It answers a finding citing that plan line."
+    "Verify each finding against source first: a real one is a fault that the source "
+    "shows and real use can reach, a project rule that the source breaks, or a part "
+    "that the source shows the intended outcome does not need. `must fix` needs a fix or a "
+    "decline; a `worth fixing` point does not block, so record it as a follow-up after "
+    "the merge. In this round, fix or decline each listed `must fix` point. Name each "
+    "mistake that you fix, then fix every place in the change that has it, also a place "
+    "that the reviewer did not cite: each place, or once in the code they share. Remove "
+    "dead code, and make no other repair. Add no new behaviour beyond the intended "
+    "outcome, and do no rebase onto an unmerged branch. A finding can cite a line that "
+    "this change did not change. If the base gives the same fault with no part of this "
+    "change, decline the finding in a `Review declined` line with that evidence. If this "
+    "change made the fault reachable, fix the change. Fix a fault in a part that "
+    "the intended outcome needs with the smallest correct change: a check in the "
+    "faulty code and a test are fine, and a new mode, option, fallback or stored "
+    "state is not. When the smallest correct fix would need one of those, or the "
+    "intended outcome does not need the part that holds the fault, remove the part "
+    "that holds the fault or ask the user. When you cannot tell whether the outcome "
+    "needs a part, keep it and ask the user. After a fix, trace the failing case and "
+    "the normal path through each changed function and its callers, and remove what "
+    "the fix left unused. For a finding that is disproved, outside a heuristic's "
+    "documented scope, or that the user chose not to repair, add `Review declined: "
+    "<file:line> <finding> :: <reason>` to a plan this branch changes, with every "
+    "file:line of the finding before the `::`. For an owner's product choice, add one "
+    "`Decision: <choice> — <the owner's words and a date>` line to the plan's "
+    "ux_reference section instead; a finding that cites that line (`<plan>:<line>`) "
+    "is answered by it."
+)
+ORIGINS = (
+    "Each count is of cited `must fix` places with a file and a line, sorted by where "
+    "the cited line came from. The counts also hold places that this round marks as not "
+    "counted, and no `must fix` without a place. Made by a repair: the branch changed the "
+    "line after the last reviewed head. First change: the branch changed the line, but "
+    "not after the last reviewed head. Made by a join: the branch did not change the "
+    "line, and the base changed it after the last review. Base: the branch did not "
+    "change the line, and the base did not change it after the last review. In the "
+    "first round, each place is first change or base."
 )
 ROUNDS = "This change has had {count} review rounds with findings. "
 GENERAL = (
@@ -22,12 +45,22 @@ GENERAL = (
     "the part or ask the user, and add no more code to it."
 )
 REPEATED = (
-    "Stop case repairs in {files}. Name the one cause. "
-    'Write one closed rule for the whole input family, with "every other case exactly as the base". '
-    "List the counterexamples. Prove the rule with one generated table "
-    "using expected values from a run on the base branch, or remove the added part."
+    "These files had a `must fix` in this review and in the review before it: {files}. "
+    "Stop case repairs in these files: a case repair is one fix for one example. "
+    "Find the cause that those findings share. Write one rule for it: which inputs "
+    "change, and what each of them gives; every other input as on the base. List the "
+    "counterexamples: the examples that beat the earlier fixes. Prove the rule with "
+    "one generated table. Its rows are the counterexamples, the edges of the rule and "
+    "inputs outside the rule. Expected values for an intended change come from the "
+    "requirement. All other expected values come from a run of the same inputs on the "
+    "base branch. A finding in these files that does not share the cause gets its own "
+    "fix, as usual. If no rule fits, remove the added part, or ask the user if the "
+    "outcome needs it."
 )
-MOVE_LIMIT = "Limit: a fault that moved to another file is not seen."
+MOVE_LIMIT = (
+    "The repeated-file check compares the file names of two reviews in a row. "
+    "It cannot see the same fault after the fault moves to another file."
+)
 
 
 def repair_advice(count: int, repeated: set[str], origins: object) -> None:
@@ -40,6 +73,7 @@ def repair_advice(count: int, repeated: set[str], origins: object) -> None:
         print(
             f"Placed must fix: {later}{origins['first_change']} first change, {origins['base']} base."
         )
+        print(ORIGINS)
     else:
         print("Placed must fix: Git could not determine origins.")
     print(FIX_RULES)
