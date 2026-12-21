@@ -1012,12 +1012,12 @@ fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::
         .read(true)
         .custom_flags(nix::libc::O_PATH)
         .open(&guard)?;
-    assert!(IndexCopy::lock(index.clone(), file.try_clone()?, false).is_err());
+    assert!(IndexCopy::lock(index.clone(), file.try_clone()?, None).is_err());
     assert!(
         guard.exists(),
         "cleanup deleted another owner's guard on a lock error"
     );
-    assert!(IndexCopy::lock(index, file, true).is_err());
+    assert!(IndexCopy::lock(index, file, Some(&mut LostGuards::default())).is_err());
     assert!(!guard.exists(), "left an unlocked guard after a lock error");
     Ok(())
 }
@@ -1087,12 +1087,43 @@ struct IndexCopy {
     _guard: fs::File,
 }
 
+#[derive(Default)]
+struct LostGuards(Vec<(PathBuf, fs::Metadata)>);
+
+impl Drop for LostGuards {
+    fn drop(&mut self) {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
+        for (guard, original) in &self.0 {
+            // Compare open files even when the filesystem reports a different inode by name.
+            let reopen = || {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+                    .open(guard)
+                    .ok()
+                    .filter(|f| {
+                        f.metadata()
+                            .is_ok_and(|m| identity(&m) == identity(original))
+                    })
+            };
+            if let Some(file) = reopen()
+                && file.try_lock().is_ok()
+                && reopen().is_some()
+            {
+                let _ = fs::remove_file(guard);
+            }
+        }
+    }
+}
+
 impl IndexCopy {
     fn acquire(
         mut path: PathBuf,
         mut create: impl FnMut(&Path) -> std::io::Result<fs::File>,
     ) -> Result<Self, GitError> {
         use std::io::ErrorKind::{AlreadyExists, NotFound, WouldBlock};
+        let mut lost = LostGuards::default();
         let mut losses = 0_u64;
         let mut last = "";
         loop {
@@ -1112,7 +1143,7 @@ impl IndexCopy {
             last = match create(&guard) {
                 Err(e) if e.kind() == AlreadyExists => "name was already in use",
                 Err(e) => return Err(failure("create", e)),
-                Ok(file) => match Self::lock(path, file, true) {
+                Ok(file) => match Self::lock(path, file, Some(&mut lost)) {
                     Ok(copy) => return Ok(copy),
                     Err(e) if e.kind() == NotFound => "guard was removed or replaced",
                     Err(e) if e.kind() == WouldBlock => "guard was locked by another process",
@@ -1120,11 +1151,21 @@ impl IndexCopy {
                 },
             };
             losses += 1;
+            if losses == 10_000 {
+                return Err(GitError(format!(
+                    "cannot acquire temporary index guard {} after {losses} losses. The last {last}.",
+                    shown(&guard)
+                )));
+            }
             path = index_path();
         }
     }
 
-    fn lock(path: PathBuf, file: fs::File, created: bool) -> std::io::Result<Self> {
+    fn lock(
+        path: PathBuf,
+        file: fs::File,
+        created: Option<&mut LostGuards>,
+    ) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         // Git replaces the index inode, so the lock needs a stable sibling.
         let guard = path.with_added_extension("guard");
@@ -1132,13 +1173,24 @@ impl IndexCopy {
         let held = file.metadata()?;
         let named = fs::symlink_metadata(&guard)?;
         if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) {
+            if let Some(lost) = created
+                && held.nlink() != 0
+            {
+                lost.0.push((guard, held));
+            }
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "temporary index guard changed",
             ));
         }
-        if created && matches!(locked, Err(fs::TryLockError::Error(_))) {
-            let _ = fs::remove_file(guard);
+        if let Some(lost) = created {
+            match &locked {
+                Err(fs::TryLockError::WouldBlock) => lost.0.push((guard, held)),
+                Err(fs::TryLockError::Error(_)) => {
+                    let _ = fs::remove_file(guard);
+                }
+                Ok(()) => {}
+            }
         }
         locked?;
         Ok(Self { path, _guard: file })
@@ -1166,11 +1218,7 @@ fn remove_abandoned_indexes() {
             && entry.file_type().is_ok_and(|kind| kind.is_file())
             && let Ok(file) = fs::OpenOptions::new().write(true).open(entry.path())
         {
-            drop(IndexCopy::lock(
-                entry.path().with_extension(""),
-                file,
-                false,
-            ));
+            drop(IndexCopy::lock(entry.path().with_extension(""), file, None));
         }
     }
 }
