@@ -372,6 +372,10 @@ EDGES = {
         "<button class='k ic hl'><span class=sr>Go</span></button>",
         TIGHT,
     ),
+    "picture-in-a-boxless-link": (
+        f'<section><a href=/x style=display:contents><img class=k src="{PICTURE}"></a></section>',
+        "",
+    ),
 }
 
 
