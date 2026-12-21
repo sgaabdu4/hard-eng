@@ -257,16 +257,21 @@ def _targets(
     for cand in cands:
         path, leaf, node, files, fix_sha = cand
         owners = _ranked_owners(path, eligible, root)
-        if not owners:
-            _no_owner(root, cand, (executed, blocks), shard, tally)
-            continue
-        if owners[0][0].get("language") == "swift" and any(
-            PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"} for f in files
+        if (
+            owners
+            and owners[0][0].get("language") == "swift"
+            and any(
+                PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"}
+                for f in files
+            )
         ):
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
-        if (chosen := _pick_owner(root, owners, path, node, since)) is None:
-            tally.missing(root, owners, cand, shard)
+        if (
+            not owners
+            or (chosen := _pick_owner(root, owners, path, node, since)) is None
+        ):
+            _no_owner(root, cand, (executed, blocks, owners), shard, tally)
             continue
         if (pre_fix := _parent_commit(root, fix_sha)) is None:
             tally.owe(run_recap.no_parent(fix_sha), cand)
@@ -291,17 +296,18 @@ def _targets(
 def _no_owner(
     root: Path,
     cand: RegressionCandidate,
-    gates: tuple[list[tuple[Group, Gate]], list[str | None]],
+    gates: tuple[list[tuple[Group, Gate]], list[str | None], list[tuple[Group, Gate]]],
     shard: str | None,
     tally: run_recap.Tally,
 ) -> None:
-    executed, blocks = gates
+    executed, blocks, owners = gates
     if not executed:
         tally.owe(run_recap.no_gate(), cand)
     elif not (ranked := _ranked_owners(cand.path, executed, root)):
         tally.owe(run_recap.NO_OWNER, cand)
+    elif not (why := blocks[executed.index(ranked[0])]):
+        tally.missing(root, owners, cand, shard)
     elif not tally.other_job(root, ranked[0], cand, shard):
-        why = blocks[executed.index(ranked[0])] or ""
         tally.owe(run_recap.blocked(why, *ranked[0]), cand)
 
 
