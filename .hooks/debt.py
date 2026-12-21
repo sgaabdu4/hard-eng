@@ -544,7 +544,7 @@ def judged_late(
     except ValueError as error:
         from run_recap import raised
 
-        raised(kept, *refused, str(error))
+        raised(kept, *refused, error)
         raise
     finally:
         LATE.clear()
