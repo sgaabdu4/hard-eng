@@ -380,3 +380,46 @@ def test_a_field_or_a_drawn_button_under_a_filled_block_still_touches(
         tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + shapes + css
     )
     assert len(found) == 1
+
+
+PAINT = ".bar{background:none}.paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:none}"
+STRETCHED = (
+    ".s{position:relative;display:block}.s::after{content:'';position:absolute;inset:0}"
+)
+LAYER = ".card{position:absolute;top:846px;inset-inline:0;height:40px;background:#fff}.card div{height:100%}"
+COVERS = {
+    "click-through-paint": (900, PAINT, "<a href=/x>Filters</a>", 1),
+    "hit-is-an-enclosing-link": (
+        2000,
+        STRETCHED,
+        "<a href=/x class=s><span>Filters</span></a>",
+        0,
+    ),
+    "hit-is-the-text": (2000, "", "<a href=/x>Filters</a>", 0),
+    "unpainted-hit-in-a-painted-layer": (
+        2000,
+        LAYER,
+        "<a href=/x>Filters</a><div class=card><div></div></div>",
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("height", "css", "control", "count"), COVERS.values(), ids=COVERS
+)
+def test_one_rule_decides_whether_control_text_under_a_bar_is_covered(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    height: int,
+    css: str,
+    control: str,
+    count: int,
+) -> None:
+    page = bar_page(856, height=height, style=css).replace(
+        "<p>Recent activity</p>", control
+    )
+    page = page.replace("<span>Menu", "<div class=paint></div><span>Menu")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert len(found(record, "covered-text")) == count
