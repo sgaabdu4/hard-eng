@@ -137,6 +137,25 @@ fn attempt_of(spec: &JobSpec, attempt: u32, newest: u32, passed: bool) -> Prior 
     prior
 }
 
+fn every_order(entries: [Prior; 3]) -> Vec<Vec<Prior>> {
+    [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ]
+    .iter()
+    .map(|order| order.iter().map(|&index| entries[index].clone()).collect())
+    .collect()
+}
+
+fn with_found(mut prior: Prior, found: Found) -> Prior {
+    prior.found = found;
+    prior
+}
+
 fn planted(change: impl FnOnce(&mut Now, &mut JobSpec, &mut Prior)) -> Vec<Verdict> {
     let mut now = release_request();
     let mut spec = job("lint", Class::Tree);
@@ -796,6 +815,35 @@ fn two_records_for_one_run_attempt_and_job_run_the_job() {
             plan(&release_request(), std::slice::from_ref(&spec), &priors),
             vec![run("lint", Reason::RecordAmbiguous)]
         );
+    }
+}
+
+#[test]
+fn two_records_and_the_readers_ambiguous_form_give_one_verdict() {
+    let spec = job("lint", Class::Tree);
+    let passed = base_push_prior(&spec);
+    let failed = attempt_of(&spec, 1, 1, false);
+    let other_run = trusted(&spec, Stage::TaskRequest, "100", TASK_BASE);
+    let ambiguous = with_found(passed.clone(), Found::Ambiguous);
+    let mut no_artifact = with_found(passed.clone(), Found::NoArtifact);
+    no_artifact.witness.run_id = "150".into();
+    let cases = [
+        (
+            "passed and failed",
+            [passed.clone(), failed, other_run.clone()],
+        ),
+        ("two passed", [passed.clone(), passed, other_run.clone()]),
+        ("ambiguous", [ambiguous, other_run, no_artifact]),
+    ];
+    for (case, entries) in cases {
+        for list in every_order(entries) {
+            let priors = BTreeMap::from([(spec.name.clone(), list)]);
+            assert_eq!(
+                plan(&release_request(), std::slice::from_ref(&spec), &priors),
+                vec![run("lint", Reason::RecordAmbiguous)],
+                "{case}"
+            );
+        }
     }
 }
 
