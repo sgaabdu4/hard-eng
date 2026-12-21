@@ -42,10 +42,13 @@ LAUNCH = re.compile(
 )
 HARD_ENG = re.compile(r"(?<![\w.-])hard-eng\.py(?![\w.-])")
 REUSE = re.compile(r"(?<![\w.-])reuse(?![\w.-])")
-PLAIN = "write the reuse step in the plain form."
+PLAIN = (
+    "write the reuse command in a step's `run`, "
+    "exactly as in ci-reuse.md, with only `--job <job key>`."
+)
 EXTRA = re.compile(r"--job [\w-]+(?:[;|&>]|\s+(?!--job\b))")
 GATE = re.compile(r"steps\.([A-Za-z_][\w-]*)\.outputs\.reused\s*!=\s*'true'")
-SECRET = "remove outside secrets or run this job without reuse."
+SECRET = "use no secret except `secrets.GITHUB_TOKEN`, or run this job without reuse."
 OUTSIDE = re.compile(r"(?!secrets\.GITHUB_TOKEN(?![\w.-]))(?i:\bsecrets\b)")
 Node = dict[object, object]
 
@@ -99,7 +102,7 @@ def _gated(value: object, step_id: str) -> bool:
 
 def _keys(where: str, node: Node, allowed: set[str]) -> list[str]:
     return [
-        f"{where}: remove {key} or run this job without reuse."
+        f"{where}: remove the `{key}` key or run this job without reuse."
         for key in node
         if key not in allowed
     ]
@@ -114,10 +117,15 @@ def _step_hits(where: str, step: Node, offset: int, step_id: str) -> list[str]:
             f"{where}: move the step that names hard-eng.py to a job without reuse."
         )
     if offset <= 0 and "if" in step:
-        position = "before" if offset < 0 else "from"
-        hits.append(f"{where}: remove if {position} the reuse step.")
+        reason = (
+            "steps before the reuse step always run"
+            if offset < 0
+            else "the reuse step always runs"
+        )
+        hits.append(f"{where}: remove the `if` key: {reason}.")
     if offset > 0 and step_id and not _gated(step.get("if"), step_id):
-        hits.append(f"{where}: use only if: steps.{step_id}.outputs.reused != 'true'.")
+        gate = f"steps.{step_id}.outputs.reused != 'true'"
+        hits.append(f"{where}: set this step's `if` to exactly `{gate}`.")
     return hits
 
 
@@ -149,7 +157,10 @@ def _job_hits(
         hits.append(f"{at}: give the reuse step an id.")
         step_id = ""
     if first == len(steps) - 1:
-        hits.append(f"{at}: put at least one gated work step after reuse.")
+        hits.append(
+            f"{at}: add a work step after the reuse step. Set its `if` to exactly "
+            "`steps.<id>.outputs.reused != 'true'`, with the `id` of the reuse step."
+        )
     for index, item in enumerate(steps):
         hits.extend(
             _step_hits(f"{where} step {index + 1}", item, index - first, step_id)

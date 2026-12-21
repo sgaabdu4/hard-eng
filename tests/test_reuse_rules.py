@@ -787,7 +787,7 @@ def test_command_alias(tmp_path: Path) -> None:
             f"run: {TEST}",
             f"continue-on-error: true\n        run: {TEST}",
             "SSS",
-            f"{WORK}: remove continue-on-error or run this job without reuse.",
+            f"{WORK}: remove the `continue-on-error` key or run this job without reuse.",
         ),
         (
             f"run: {TEST}",
