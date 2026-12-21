@@ -196,6 +196,9 @@ impl<'a> Bindings<'a> {
                         match owner.kind().as_ref() {
                             "pattern_variable_declaration" => map.add(&n, name, Scope::Block, None),
                             "if_statement" => {
+                                if let Some(guard) = owner.field("guard") {
+                                    map.add(&guard, name.clone(), Scope::Region, None);
+                                }
                                 if let Some(body) = owner.field("consequence") {
                                     map.add(&body, name, Scope::Region, None);
                                 }
