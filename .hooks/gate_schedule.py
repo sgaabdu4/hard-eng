@@ -985,7 +985,7 @@ def run_checks(
                                 waiting = independent_tests(
                                     report_root,
                                     ordered,
-                                    ordered[index][0],
+                                    ordered[index][1],
                                     waiting,
                                     finished,
                                 )

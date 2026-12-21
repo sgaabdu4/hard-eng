@@ -323,24 +323,24 @@ def require_swift_groups(
             )
 
 
-def parent_roles(
+def parent_groups(
     directory: Path, by_directory: dict[tuple[Path, str], Group]
-) -> set[str]:
-    """Roles a Flutter app supplies to the Swift group in its ios/ or macos/ folder."""
+) -> list[Group]:
+    """Groups that supply roles to the Swift group in its ios/ or macos/ folder."""
     from project_setup import workspace_matches, workspace_members
 
     app = directory.parent
     parent = by_directory.get((app, "dart"))
     if directory.name not in PLATFORMS or parent is None:
-        return set()
-    roles = {gate.get("role", "") for gate in parent["checks"]}
+        return []
+    groups = [parent]
     for owner in app.parents:
         workspace = by_directory.get((owner, "dart"))
         if workspace is not None and workspace_matches(
             str(app.relative_to(owner)), workspace_members(owner, "dart")
         ):
-            roles |= {gate.get("role", "") for gate in workspace["checks"]}
-    return roles
+            groups.append(workspace)
+    return groups
 
 
 def unscanned(group: Group, project: SwiftProject) -> list[str]:
