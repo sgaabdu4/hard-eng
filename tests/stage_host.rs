@@ -3241,3 +3241,93 @@ fn a_candidate_or_request_base_that_is_not_a_lowercase_commit_id_reaches_no_call
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
+
+fn walkable(structs: &BTreeMap<String, Vec<(String, String)>>, text: &str) -> bool {
+    let plain = |inner: &str| {
+        matches!(inner, "String" | "u64" | "u32" | "bool") || structs.contains_key(inner)
+    };
+    let wrapped = ["Option<Vec<", "Option<", "Vec<"]
+        .into_iter()
+        .find_map(|open| {
+            let close = ">".repeat(open.matches('<').count());
+            text.strip_prefix(open)
+                .and_then(|rest| rest.strip_suffix(close.as_str()))
+        });
+    plain(wrapped.unwrap_or(text))
+}
+
+fn field_line(line: &str) -> bool {
+    let renamed = line
+        .strip_prefix("#[serde(rename = \"")
+        .and_then(|rest| rest.strip_suffix("\")]"))
+        .is_some_and(|name| !name.contains(['"', ',']));
+    let field = line
+        .strip_prefix("pub ")
+        .unwrap_or(line)
+        .strip_suffix(',')
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(key, kind)| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+                && !kind.is_empty()
+        });
+    renamed || field
+}
+
+#[test]
+fn every_reply_type_is_one_the_field_parser_walks() {
+    let source = include_str!("../src/host.rs");
+    let structs = struct_fields(source);
+    let mut reachable: Vec<String> = ["Runs", "Jobs", "Compared", "Artifacts"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut wrong = Vec::new();
+    let mut index = 0;
+    while let Some(name) = reachable.get(index).cloned() {
+        index += 1;
+        let Some(fields) = structs.get(&name) else {
+            wrong.push(format!("{name}: no struct that the field parser reads"));
+            continue;
+        };
+        for (key, text) in fields {
+            if !walkable(&structs, text) {
+                wrong.push(format!(
+                    "{name}.{key}: {text} is not a type the field parser walks"
+                ));
+            }
+            let inner = text
+                .trim_start_matches("Option<")
+                .trim_start_matches("Vec<")
+                .trim_end_matches('>');
+            if structs.contains_key(inner) && !reachable.iter().any(|seen| seen == inner) {
+                reachable.push(inner.to_owned());
+            }
+        }
+    }
+    let mut current: Option<&str> = None;
+    for line in source.lines().map(str::trim) {
+        if let Some(name) = line
+            .strip_prefix("pub struct ")
+            .or_else(|| line.strip_prefix("struct "))
+            .and_then(|rest| rest.strip_suffix(" {"))
+        {
+            current = Some(name);
+            continue;
+        }
+        let Some(name) = current else {
+            continue;
+        };
+        if line == "}" {
+            current = None;
+        } else if reachable.iter().any(|seen| seen == name) && !field_line(line) {
+            wrong.push(format!(
+                "{name}: the field parser cannot read the line {line:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(reachable.len(), 17, "{reachable:?}");
+}
