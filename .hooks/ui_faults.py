@@ -87,6 +87,7 @@ const inkEdge = (el, bottom) => {
   const side = bottom ? "Bottom" : "Top";
   for (const n of [el, ...el.querySelectorAll("*")]) {
     if (!info.has(n) || preview(n) || (n.closest("svg") !== null && n.tagName !== "svg")) continue;
+    if (n !== el && el.contains(n.parentElement.closest(CONTROLS))) continue;
     const lines = n.matches(CONTROLS) ? textLines(n, side) : null, firm = !!lines || hard(n, side);
     if (!firm && !hasText(n)) continue;
     const v = lines ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
