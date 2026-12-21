@@ -719,6 +719,14 @@ def test_a_fix_with_no_parent_owes_the_proof(owe: Owe, repository: Path) -> None
     assert out == _expect(f"its fix commit {root[:12]} has no parent commit", TAX)
 
 
+def test_a_missing_fix_owes_the_proof(owe: Owe, repository: Path) -> None:
+    _write_py_report(repository, TEST, ["test_tax"])
+    missing = "1" * 40
+    assert owe([_python_group()], [_cand(missing)]) == _expect(
+        f"its fix commit {missing[:12]} has no parent commit", TAX
+    )
+
+
 def test_a_failed_lockfile_gate_owes_every_proof(owe: Owe, fix: str) -> None:
     lock = cast(Gate, {"name": "locked", "role": "lockfiles", "command": ["true"]})
     group = _python_group()
