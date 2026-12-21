@@ -271,12 +271,11 @@ def _compared_tree(comparison: dict[str, JsonValue], side: str) -> str | None:
 def _pull_request_head(
     root: Path,
     repository: str,
-    base: str,
+    base: str | None,
     branch: str,
     revision: str = "HEAD",
-    any_base: bool = False,
 ) -> tuple[str, str]:
-    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; `any_base` takes a head that does not contain `base`."""
+    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; a base of None takes the head whatever its base."""
     from shipping import ShippingError, _compare, _json, _object, _sha, _text, gh, git
 
     revision = git(root, "rev-parse", revision).strip()
@@ -295,7 +294,7 @@ def _pull_request_head(
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
     head = heads.pop()
-    comparison = None if any_base else _compare(root, repository, base, head)
+    comparison = None if base is None else _compare(root, repository, base, head)
     if comparison is not None and comparison.get("status") not in {
         "ahead",
         "identical",
@@ -339,13 +338,12 @@ def _release_revision(event: dict[str, JsonValue], base_branch: str) -> str | No
 
 def covering_revision(
     root: Path,
-    base: str,
+    base: str | None,
     ref: str,
     release: str,
-    any_base: bool = False,
     revision: str = "HEAD",
 ) -> str:
-    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a ShippingError says why none is."""
+    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a base of None takes the merged head whatever its base; a ShippingError says why none is."""
     from shipping import ShippingError, _repo, _sha, git
 
     if git(root, "status", "--porcelain"):
@@ -354,10 +352,9 @@ def covering_revision(
         head, tree = _pull_request_head(
             root,
             _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow"),
-            _sha(base, "push base"),
+            None if base is None else _sha(base, "push base"),
             ref.removeprefix("refs/heads/"),
             revision,
-            any_base,
         )
     else:
         head = release

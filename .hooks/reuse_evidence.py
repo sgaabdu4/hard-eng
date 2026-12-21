@@ -29,8 +29,8 @@ class _Step:
     release: bool
 
 
-def reuse_command(root: Path, job: str, base: str) -> int:
-    reused, reason = _answer(root, job, base)
+def reuse_command(root: Path, job: str) -> int:
+    reused, reason = _answer(root, job)
     value = "true" if reused else "false"
     print(f"reused={value}\nReason: {BREAKS.sub(' ', reason)}", flush=True)
     if output := os.environ.get("GITHUB_OUTPUT"):
@@ -39,12 +39,12 @@ def reuse_command(root: Path, job: str, base: str) -> int:
     return 0
 
 
-def _answer(root: Path, job: str, base: str) -> tuple[bool, str]:
+def _answer(root: Path, job: str) -> tuple[bool, str]:
     local = _local(root, job)
     if isinstance(local, str):
         return False, local
     try:
-        covered = _covering(root, base)
+        covered = _covering(root)
     except (ValueError, OSError) as error:
         return False, f"no covering commit: {error}."
     if covered is None:
@@ -120,7 +120,7 @@ def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
     return None
 
 
-def _covering(root: Path, base: str) -> _Step | None:
+def _covering(root: Path) -> _Step | None:
     from ci_usage import covering_revision, reuse_case
     from shipping import load_policy
 
@@ -128,8 +128,7 @@ def _covering(root: Path, base: str) -> _Step | None:
     case = None if policy is None else reuse_case(root, policy["base"])
     if case is None or case[2] is not None:
         return None
-    head = covering_revision(root, base, case[0], case[1], any_base=True)
-    return _Step(head, bool(case[1]))
+    return _Step(covering_revision(root, None, case[0], case[1]), bool(case[1]))
 
 
 def _evidence(root: Path, job: str, local: Local, step: _Step) -> tuple[bool, str]:
@@ -157,7 +156,7 @@ def _evidence(root: Path, job: str, local: Local, step: _Step) -> tuple[bool, st
             return done, reason
         back += 1
         try:
-            step = _pushed_step(root, repository, run, step.head)
+            step = _pushed_step(root, run, step.head)
         except ValueError as error:
             return False, f"step {back} back has no covering commit: {error}."
         runs = _runs(root, repository, step.head)
@@ -183,20 +182,13 @@ def _left_out(
     return why is not None
 
 
-def _pushed_step(root: Path, repository: str, run: Record, revision: str) -> _Step:
-    """The merged request head of the push that `run` tested; the push's check suite records its previous base."""
+def _pushed_step(root: Path, run: Record, revision: str) -> _Step:
+    """The merged request head of the push that `run` tested."""
     from ci_usage import covering_revision
-    from shipping import ShippingError, _json, _object, _sha, _text, gh
+    from shipping import _text
 
-    suite = run.get("check_suite_id")
-    if type(suite) is not int or suite <= 0:
-        raise ShippingError("workflow run has no valid check_suite_id")
-    reply = gh(root, "api", f"repos/{repository}/check-suites/{suite}")
-    before = _object(_json(reply, "check suite"), "check suite").get("before")
     branch = _text(run, "head_branch", "workflow run")
-    head = covering_revision(
-        root, _sha(before, "check suite"), f"refs/heads/{branch}", "", True, revision
-    )
+    head = covering_revision(root, None, f"refs/heads/{branch}", "", revision)
     return _Step(head, False)
 
 
