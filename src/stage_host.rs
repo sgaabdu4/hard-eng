@@ -93,7 +93,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
             .gaps
             .push(gap("the job list is missing or cut short"));
     };
-    let Ok(merge_base) = host.merge_base(ask.repo, &request.base, head) else {
+    let Ok(merge_base) = host.merge_base(ask.repo, &request.base, &run.head_sha) else {
         return gathered.gaps.push(gap("the merge base is missing"));
     };
     let Ok(artifacts) = host.artifacts(ask.repo, run.id) else {
@@ -101,7 +101,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
             .gaps
             .push(gap("the artifact list is missing or cut short"));
     };
-    let scope = git::changed_between(ask.root, &request.base, head, "").ok();
+    let scope = git::changed_between(ask.root, &request.base, &run.head_sha, "").ok();
     if scope.is_none() {
         gathered
             .gaps
@@ -128,7 +128,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
             gathered.gaps.push(job_gap("no host job runs this job"));
             continue;
         };
-        let facts = match job_facts(&host_jobs, host_job, head) {
+        let facts = match job_facts(&host_jobs, host_job, &run.head_sha) {
             Ok(facts) => facts,
             Err(fact) => {
                 gathered.gaps.push(job_gap(fact));
@@ -188,9 +188,6 @@ fn pick_run(ask: &Ask, host: &Host, head: &str) -> Result<Run, &'static str> {
         .filter(|run| run.path == ask.workflow && run.event == "pull_request")
         .max_by_key(|run| run.id)
         .ok_or("no request run of the workflow names this commit")?;
-    if run.head_sha != head {
-        return Err("the run names another commit");
-    }
     let own = run
         .head_repository
         .as_ref()
@@ -205,11 +202,7 @@ fn pick_run(ask: &Ask, host: &Host, head: &str) -> Result<Run, &'static str> {
 }
 
 fn request_of(ask: &Ask, run: &Run) -> Result<Request, &'static str> {
-    let pulls = run
-        .pull_requests
-        .as_deref()
-        .ok_or("the run names no request")?;
-    let [pull] = pulls else {
+    let Some([pull]) = run.pull_requests.as_deref() else {
         return Err("the run names no single request");
     };
     if pull.head.sha != run.head_sha {
