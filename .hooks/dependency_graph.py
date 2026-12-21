@@ -30,6 +30,15 @@ def inside(group: Group, folder: Group) -> bool:
     return path == parent or parent in path.parents
 
 
+def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
+    return (
+        inside(first, second)
+        or inside(second, first)
+        or second["path"] in reach.get(first["path"], ())
+        or first["path"] in reach.get(second["path"], ())
+    )
+
+
 def service_grants(
     root: Path,
     group: Group,
