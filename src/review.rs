@@ -218,7 +218,13 @@ impl<'a> Ledger<'a> {
         let mut round = Round::new();
         for finding in &reply.findings {
             let number = match finding.point {
-                Some(number) => self.named(number, known, &round)?,
+                Some(number) => {
+                    self.open(number, known, Fault::UnknownPoint)?;
+                    if holds(&round, number) {
+                        return Err(Fault::PointNamedTwice(number));
+                    }
+                    number
+                }
                 None => {
                     let next = NonZeroU32::MIN.saturating_add(self.given);
                     self.given += 1;
@@ -231,17 +237,20 @@ impl<'a> Ledger<'a> {
         Ok(())
     }
 
-    fn named(&self, number: NonZeroU32, known: u32, round: &Round) -> Result<NonZeroU32, Fault> {
+    fn open(
+        &self,
+        number: NonZeroU32,
+        known: u32,
+        unknown: fn(NonZeroU32) -> Fault,
+    ) -> Result<(), Fault> {
         if number.get() > known {
-            Err(Fault::UnknownPoint(number))
+            Err(unknown(number))
         } else if self.declined.contains(&number) {
             Err(Fault::DeclinedPoint(number))
         } else if !self.rounds.last().is_some_and(|last| holds(last, number)) {
             Err(Fault::ClosedPoint(number))
-        } else if holds(round, number) {
-            Err(Fault::PointNamedTwice(number))
         } else {
-            Ok(number)
+            Ok(())
         }
     }
 
@@ -255,9 +264,7 @@ impl<'a> Ledger<'a> {
     }
 
     fn decline(&mut self, decline: &Decline) -> Result<(), Fault> {
-        if decline.point.get() > self.given {
-            return Err(Fault::DeclineOfUnknownPoint(decline.point));
-        }
+        self.open(decline.point, self.given, Fault::DeclineOfUnknownPoint)?;
         if decline.reason.trim().is_empty() {
             return Err(Fault::DeclineWithoutReason(decline.point));
         }
