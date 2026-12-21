@@ -18,6 +18,43 @@ def test_a_look_run_prints_how_many_pictures_it_held_back_and_sent(
     assert "Hard Eng: look: sent 1 of 2 pictures to the reviewer; held back 1" in lines
 
 
+def test_the_summary_line_accounts_for_every_picture(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import re
+
+    import ui_measure
+    from conftest import commit
+    from test_look import (
+        good_answer,
+        install_agent,
+        make_images,
+        next_head,
+        run_look,
+    )
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "inputs")
+    read, refused, new = make_images(project, 3)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", [read])
+    next_head(project)
+    copy = read.with_name("copy.png")
+    copy.write_bytes(read.read_bytes())
+    found: list[dict[str, object]] = [{"rule": "text-size", "at": "DD-48230"}]
+    ui_measure.write_record(project, refused, 390, found, "/home")
+    capsys.readouterr()
+    run_look(project, "claude", [read, copy, refused, new])
+    lines = capsys.readouterr().out.splitlines()
+    (line,) = [line for line in lines if "pictures to the reviewer" in line]
+    assert line == (
+        "Hard Eng: look: sent 1 of 4 pictures to the reviewer; held back 2; "
+        "1 not sent because of measured findings"
+    )
+    sent, total, *others = map(int, re.findall(r"\d+", line))
+    assert sent + sum(others) == total
+
+
 def two_answer_reviewer(
     tmp_path: Path, first: str, second: str, reads: int = 1
 ) -> Path:
