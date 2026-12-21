@@ -379,7 +379,7 @@ def test_shard_weights_balance_by_committed_times_and_weigh_unknown_files(
     ]
 
 
-def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
+def test_shard_times_writes_the_mean_of_the_runs_and_names_a_file_no_run_has(
     tmp_path: Path,
 ) -> None:
     import shards
@@ -405,9 +405,7 @@ def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
         runs.append(run.parent)
     assert shards.shard_times_command(tmp_path, runs) == 0
     assert json.loads((tmp_path / shards.SHARD_TIMES_FILE).read_text()) == {
-        "tests/test_a.py": 5000,
-        "tests/test_b.py": 5000,
-        "tests/test_c.py": 5000,
+        "tests/test_a.py": 5000
     }
 
 
