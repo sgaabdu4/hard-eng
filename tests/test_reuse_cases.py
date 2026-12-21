@@ -1,6 +1,7 @@
 """The repair rules of `reuse`: closed name forms, local checks first, the whole record, two output lines, and which run tested which tree (#1617)."""
 
 import itertools
+import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -164,8 +165,112 @@ def test_a_name_that_cannot_give_the_job_is_not_refused(
 ) -> None:
     asked = _release(tmp_path, monkeypatch)
     asked.workflow(JOBS | CANNOT[case])
+    _called(asked, {"shared.yml": {"build": PLAIN}})
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[:1] == ["reused=true"], lines
+
+
+def _called(asked: Asked, files: dict[str, object]) -> None:
+    folder = asked.root / ".github/workflows"
+    for name, jobs in files.items():
+        text = jobs if isinstance(jobs, str) else json.dumps({"jobs": jobs})
+        (folder / name).write_text(text)
+        with (asked.root / ".git/info/exclude").open("a") as exclude:
+            exclude.write(f"/.github/workflows/{name}\n")
+
+
+INNER = "./.github/workflows/inner.yml"
+DEEP = "./.github/workflows/deep.yml"
+NESTED = {
+    f"{depth}-{holds}": (
+        {"shared.yml": {JOB if holds == "key" else "unit": PLAIN}}
+        if depth == "one-level"
+        else {
+            "shared.yml": {"inner": {"uses": INNER}},
+            "inner.yml": {JOB if holds == "key" else "unit": PLAIN},
+        },
+        None
+        if holds == "no-key"
+        else f"Reason: job shared calls {SHARED if depth == 'one-level' else INNER}, which has a job {JOB}.",
+    )
+    for depth in ("one-level", "two-levels")
+    for holds in ("key", "no-key")
+}
+CALLS: dict[str, tuple[str, dict[str, object], str | None]] = {
+    **{case: (SHARED, files, reason) for case, (files, reason) in NESTED.items()},
+    "past-two-levels": (
+        SHARED,
+        {
+            "shared.yml": {"inner": {"uses": INNER}},
+            "inner.yml": {"deep": {"uses": DEEP}},
+            "deep.yml": {"unit": PLAIN},
+        },
+        "Reason: job shared calls workflows more than 2 levels deep.",
+    ),
+    "another-repository": (
+        "acme/other/.github/workflows/ci.yml@main",
+        {},
+        "Reason: job shared calls acme/other/.github/workflows/ci.yml@main, which is not a local file of this checkout.",
+    ),
+    "uses-with-an-expression": (
+        "./.github/workflows/${{ inputs.file }}",
+        {},
+        "Reason: job shared calls ./.github/workflows/${{ inputs.file }}, which is not a local file of this checkout.",
+    ),
+    "missing-file": (
+        "./.github/workflows/gone.yml",
+        {},
+        "Reason: job shared calls ./.github/workflows/gone.yml, which is missing.",
+    ),
+    "not-valid-yaml": (
+        SHARED,
+        {"shared.yml": "jobs: ["},
+        f"Reason: job shared calls {SHARED}, which is not valid YAML.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CALLS)
+def test_an_asking_job_that_a_called_workflow_can_also_run_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    uses, files, reason = CALLS[case]
+    asked = _release(tmp_path, monkeypatch)
+    asked.workflow(JOBS | {"shared": {"uses": uses}})
+    _called(asked, files)
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    if reason is None:
+        assert lines[:1] == ["reused=true"], lines
+    else:
+        assert (lines, asked.calls) == (["reused=false", reason], [])
+
+
+@pytest.mark.parametrize("inner", ["test", "unit"])
+def test_an_inner_job_cannot_take_the_top_level_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inner: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    monkeypatch.setenv("GITHUB_JOB", "test")
+    asked.workflow({"test": PLAIN, "integration": {"uses": SHARED}})
+    _called(asked, {"shared.yml": {inner: PLAIN}})
+    skipped = [{**STEPS[0], "conclusion": "skipped"}, *STEPS[1:]]
+    asked.jobs(_job(name="test"), _job(name=f"integration / {inner}", steps=skipped))
+    _code, lines = _reuse(monkeypatch, capsys, asked, "test")
+    if inner == "test":
+        assert lines == [
+            "reused=false",
+            f"Reason: job integration calls {SHARED}, which has a job test.",
+        ]
+        assert asked.calls == []
+    else:
+        assert lines[0] == "reused=true"
+        assert len(asked.calls) == 2
 
 
 ASKED = ("a-b", "ba_")
@@ -175,18 +280,19 @@ LASTS = ("", "b", "-b", "b ", " b", "a", "_")
 
 
 def _fills(asked: str) -> list[str]:
-    letters = sorted(set(asked))
-    return [
-        "".join(fill)
-        for size in range(len(asked) + 1)
-        for fill in itertools.product(letters, repeat=size)
-    ]
+    return sorted(
+        {
+            asked[start:end]
+            for start in range(len(asked) + 1)
+            for end in range(start, len(asked) + 1)
+        }
+    )
 
 
 def _collision(
     parts: tuple[str, ...], asked: str, caller: bool
 ) -> tuple[str, ...] | None:
-    # A fill that gives the name without spaces is a piece of it, so these fills are every case.
+    # Dropping spaces from a fill keeps a trimmed match, and a fill with no space is a piece of the name.
     for fill in itertools.product(_fills(asked), repeat=len(parts) - 1 + caller):
         text = "".join(
             itertools.chain.from_iterable(
@@ -199,32 +305,36 @@ def _collision(
 
 
 def test_the_name_rule_refuses_exactly_the_names_that_can_give_the_job() -> None:
-    shapes = [(first, last) for first in FIRSTS for last in LASTS]
+    shapes = [
+        *[(first, last) for first in FIRSTS for last in LASTS],
+        *[
+            (first, middle, last)
+            for first in FIRSTS
+            for middle in MIDDLES
+            for last in LASTS
+        ],
+    ]
     rows = [
         (asked, parts, caller)
         for asked in ASKED
-        for parts, caller in [
-            *[(shape, False) for shape in shapes],
-            *[(shape, True) for shape in shapes],
-            *[
-                ((first, middle, last), False)
-                for first in FIRSTS
-                for middle in MIDDLES
-                for last in LASTS
-            ],
-        ]
+        for parts in shapes
+        for caller in (False, True)
     ]
     wrong = []
     for asked, parts, caller in rows:
-        other = {"name": "${{ matrix.x }}".join(parts)} | (
-            {"uses": SHARED} if caller else {}
+        gaps = ("${{ matrix.x }}", "${{ matrix.y }}")[: len(parts) - 1]
+        name = "".join(
+            itertools.chain.from_iterable(
+                itertools.zip_longest(parts, gaps, fillvalue="")
+            )
         )
+        other = {"name": name} | ({"uses": SHARED} if caller else {})
         refusal = _name_refusal({asked: {}, "build": other}, asked)
         fill = _collision(parts, asked, caller)
         expected = None if fill is None else "job build has a name with an expression."
         if refusal != expected:
             wrong.append((other["name"], caller, asked, fill, refusal))
-    assert (len(rows), wrong) == (686, [])
+    assert (len(rows), wrong) == (1176, [])
 
 
 def _push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
