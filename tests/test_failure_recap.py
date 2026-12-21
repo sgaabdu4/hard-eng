@@ -794,9 +794,18 @@ def test_adopt_stops_at_the_failed_install(
     )
 
 
+@pytest.mark.parametrize(("ci", "expected_starts"), [(False, 11), (True, 12)])
 def test_a_clean_run_keeps_its_output_and_starts(
-    repository: Path, capsys: pytest.CaptureFixture[str]
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    ci: bool,
+    expected_starts: int,
 ) -> None:
+    if ci:
+        monkeypatch.setenv("CI", "true")
+    else:
+        monkeypatch.delenv("CI", raising=False)
     base, _ = _history(repository, correct=True)
     _write_py_report(repository, CALC, ["test_tax"])
     failed, out, starts = _checked(repository, base, [_python_group()], capsys)
@@ -805,4 +814,4 @@ def test_a_clean_run_keeps_its_output_and_starts(
         "Hard Eng: regression proofs: 1 proved, 0 failed, 0 owed.",
         "Hard Eng: planning checks passed — ready for build within the authorized scope.",
     ]
-    assert starts == 11
+    assert starts == expected_starts
