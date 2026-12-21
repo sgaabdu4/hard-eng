@@ -14,11 +14,11 @@ import project_setup
 import pytest
 from conftest import SOURCE
 from gate_config import Gate, GateConfig, Group, parse_config, validate_gate
-from process_group import parallel_hint
 from python_setup import (
     import_configuration,
     import_contract_gap,
     leave_out_children,
+    parallel_hint,
     pyrefly_gap,
 )
 from scope_check import requires_python

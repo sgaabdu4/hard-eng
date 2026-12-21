@@ -8,7 +8,7 @@ import fallow_settings
 import pytest
 import reports
 from gate_config import Gate, JsonObject, JsonValue
-from process_group import parallel_hint
+from python_setup import parallel_hint
 from test_gate_tools import clean_typescript_report as clean_fallow_report
 from test_reports import REPORTS
 
