@@ -1,0 +1,169 @@
+# Run regression proofs when CI owns tests (#1634)
+
+Status: Ready
+
+## Outcome + scope
+
+Run each available regression test before a push in the default check. Keep full suites in CI.
+Journeys: N/A — command-line check with no app or cross-channel journey.
+
+## Sources + coverage
+
+Sources: Issue #1634 including its comment, read in full; batch 24 builder brief, read in full.
+Reviewer: The second reader found the rebuild row belonged to another branch, the batch 16 rows needed preservation proof, and coverage lacked cost by language, both refusals, local comparison, S2 boundaries, hook and edit limits, verification and handover details. Repaired those rows. No invented rule found. Confirmed the authority in AGENTS.md.
+Deliverables: None
+
+- Issue 1634 item 1: In scope — Every candidate ends in one of three states that the run prints: proved, failed, or owed with its reason and the place that will run it. No candidate drops with no line.
+- Issue 1634 item 4, default check: In scope — A proof whose inputs changed runs before the push, also when tests are left to CI
+- Issue 1634 comment 1: In scope — the end of a failed check lists every failure of the run, and the final line counts the failures that are not gates.
+- Issue #1634, "The rebuild branch has no regression proof yet; its plan needs a row for it.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "You build one slice (S1 of the prevention design)".
+- Issue #1634, "Swift measurement": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "seconds and process starts per proof for Bun and for pytest, head run and pre-fix run.".
+- Brief end 1: In scope — Under CI ownership the default `check` runs each candidate's proof: the test once at the head on the checkout, then on the tree before the fix, with the judges that exist (`_run_group` and the verdict words stay unchanged).
+- Brief tests, weak test: In scope — A CI-owned Bun project with one `Regression:` row whose test passes before its fix: today the owed line and exit 0; after, the FAIL line and exit 1.
+- Brief tests, load failure: In scope — The twin: a test that imports a file that the fix adds gives "could not start".
+- Brief end 2: In scope — A test that fails at the head prints ``FAIL `<path>::<test>` fails at the head, so it cannot prove the fix; make it pass at the head first.`` and fails the check.
+- Brief tests, count: In scope — A good row: proved, counted in batch 16's count line, exit 0.
+- Brief end 3: In scope — A candidate that cannot run here (no runner for the language on this machine, an Xcode test off macOS) stays owed with batch 16's line.
+- Brief end 3, reasons: In scope — Nothing else stays owed in this path: list each owed reason of batch 16 and say for each whether this slice still gives it under CI ownership and why.
+- Brief end 4: In scope — Bun proofs use the pinned Bun of the tool store (`bun_reach.pinned_bun`), not the `bun` on PATH.
+- Brief end 5: In scope — With local test ownership nothing changes: same output, same process starts.
+- Issue 1634 limits: In scope — No new option turns any of this off. A real red proof stays required. No hook gets slower.
+- Brief closed rules, owner: In scope — The owner of "which proofs this check runs" is one new module, `.hooks/proof_owner.py` (the design's name).
+- Brief closed rules, move: In scope — `check_regressions` and `_full_order_candidates` move there whole in their own commit before any behaviour change.
+- Brief commands, imports: In scope — A new `.hooks` module, if one is truly needed, must join `known_first_party` in the import sort settings.
+- Brief closed rules, hook: In scope — No hook reaches this code (a quick, static, single-gate or push check does not run proofs).
+- Brief closed rules, settings: In scope — No new option, setting or dependency.
+- Brief closed rules, timing: In scope — Cost stated in the plan and the report, measured on a scratch project: seconds and process starts per proof for Bun and for pytest, head run and pre-fix run.
+- Brief shared limits: In scope — No check becomes weaker. Name the tests that prove the old stops still stop. No suppression, no skip marker, no ignore comment, no allowlist entry, no baseline.
+- Brief output: In scope — Every line that a fix prints has a test of its words.
+- Brief privacy: In scope — No project, client or person name and no local path in a test, the plan, a commit message or a fixture.
+- Brief verification: In scope — Never run the whole test suite. Never run `check --full` on the Hard Eng checkout.
+- Brief handoff: In scope — Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`.
+- Issue #1634, "A deferred plan fault does not stop the skipped-test report or the proofs of other rows.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "Slice S2 (another builder, branch `fix/independent-failures-1634`) changes `.hooks/process_group.py` near the call of `check_regressions`, `.hooks/plan_order_full.py` and the failed lockfile gate lines of `check_regressions`: do not change those lines".
+- Issue #1634, "One bad row does not hide the other rows of its plan.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "Slice S2 (another builder, branch `fix/independent-failures-1634`) changes `.hooks/process_group.py` near the call of `check_regressions`, `.hooks/plan_order_full.py` and the failed lockfile gate lines of `check_regressions`: do not change those lines".
+- Issue #1634, "or the push names it as missing.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "No hook reaches this code (a quick, static, single-gate or push check does not run proofs).".
+- Issue #1634, "A proof result is stored by its real inputs and used again when none changed.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "No proof result is stored in this slice (that is S3).".
+- Issue #1634, "Row faults that need no test run are reported at the first run after the row or its fix commit exists, at no added cost for a hook run with nothing to judge.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "No hook reaches this code (a quick, static, single-gate or push check does not run proofs).".
+- Issue #1634, "A duplicate-code finding does not wait for CI when the tool can find it with no coverage file.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "You build one slice (S1 of the prevention design)".
+- Issue #1634, "One run reports every failure that does not depend on another.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), Coordinator ruling, 20 Dec 2026, brief: "You build one slice (S1 of the prevention design)".
+
+- Issue #1634 comment, design section 2: In scope — It needs the cost measured for Dart and Bun first.
+- Brief end 1: In scope — A test that passes before its fix fails the check with today's words. A test that cannot start before the fix fails with today's words.
+- Brief tests: In scope — Local ownership: output and process starts equal `origin/develop`.
+- Brief S2: In scope — do not change those lines
+- Brief closed rules: In scope — add no line to either; a move makes room.
+- Brief closed rules: In scope — No proof result is stored in this slice (that is S3).
+- Brief closed rules: In scope — no added import, process or file read on any hook path.
+- Brief shared limits: In scope — Added work is allowed only when it is the fix itself and runs only in the fixed case; every other run costs the same.
+- Brief shared limits: In scope — No new check, no new option, no new dependency.
+- Brief forms: In scope — list the forms and give each a test row or a row that says it is open.
+- Brief edits: In scope — No code comment unless one terse line of "why" is needed. Never rewrite a whole file: small exact edits.
+- Brief removal: In scope — Remove dead old code only in the functions you touch, and only with proof that nothing calls it.
+- Brief flow 3: In scope — the regression test is the prevention.
+- Brief flow 4: In scope — a test commit that is red on the unchanged code (run it, keep the failing output in your log), then a fix commit that makes it green.
+- Brief flow 4: In scope — A failing assertion must not print a mapping built from the process environment: assert on the one value.
+- Brief flow 5: In scope — After each fix run only its focused tests
+- Brief flow 6: In scope — Repair every finding in its own commit, also one that is not from your change.
+- Brief size: In scope — at most 20 commits on the branch.
+- Brief size: In scope — check the size of each file you change
+- Brief handover: In scope — Keep it current after each part.
+- Brief report: In scope — The functions moved and the line counts before and after; each owed reason and its state now; the printed lines word for word; the measured cost; the hook counts; which commands reach the new code.
+- Brief final: In scope — The branch head and the commit count.
+- Brief final: In scope — For each issue: the red test name with one line of its failing output, the fix commit, the files changed, the focused tests run with pass counts, and whether the fix touches a hook path.
+- Brief final: In scope — For each issue: which stated faults are now gone and which stay open, in words that I can post on the issue.
+- Brief final: In scope — What the second reader found and what you changed for it.
+- Brief final: In scope — The static and quick results with exit codes and log paths, and the commit order line.
+- Brief final: In scope — Anything you dropped, with the reason. What you did not check.
+
+## Repository context
+
+Owners: `.hooks/process_group.py` calls the proof check after gates. `.hooks/reports.py` drops tests gates when CI owns them. `.hooks/regression_red.py` needs a passing head report.
+Same cause: Batch 16 helped by naming owed proofs but never ran the omitted tests. Searched all calls of check_regressions and regression_red_problems. Only finish_check selects this path, shared by all four languages.
+Single source: Searched .hooks and tests for proof owners, runner commands and verdicts. proof_owner selects proofs, regression_commands builds commands, bun_reach owns the pin, regression_reports judges and run_recap counts. No second copy.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Batch 24 brief authorizes local commits for S1 only. The coordinator owns review and delivery.
+
+## Acceptance + steps
+
+- [ ] Logic: Every candidate ends in one of three states that the run prints: proved, failed, or owed with its reason and the place that will run it. No candidate drops with no line. (Issue 1634 item 1) → `tests/test_regression_owed.py::test_ci_proves_a_good_row` and `tests/test_regression_owed.py::test_the_count_line_counts_proved_failed_and_owed_once` preserve batch 16.
+- [ ] Regression: A proof whose inputs changed runs before the push, also when tests are left to CI (Issue 1634 item 4, default check) → `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` Fixed files `.hooks/proof_owner.py`, `.hooks/regression_red.py`, `.hooks/regression_commands.py` and `.hooks/regression_js_dart.py`.
+- [ ] Logic: the end of a failed check lists every failure of the run, and the final line counts the failures that are not gates. (Issue 1634 comment 1) → `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` preserves the batch 16 recap.
+- [ ] Logic: Under CI ownership the default `check` runs each candidate's proof: the test once at the head on the checkout, then on the tree before the fix, with the judges that exist (`_run_group` and the verdict words stay unchanged). (Brief end 1) → `tests/test_regression_owed.py::test_ci_proves_a_good_row`
+- [ ] Logic: A CI-owned Bun project with one `Regression:` row whose test passes before its fix: today the owed line and exit 0; after, the FAIL line and exit 1. (Brief tests, weak test) → `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix`
+- [ ] Regression: The twin: a test that imports a file that the fix adds gives "could not start". (Brief tests, load failure) → `tests/test_regression_owed.py::test_ci_rejects_a_missing_import_before_the_fix` Fixed files `.hooks/proof_owner.py`, `.hooks/regression_red.py`, `.hooks/regression_commands.py` and `.hooks/regression_js_dart.py`.
+- [ ] Regression: A test that fails at the head prints ``FAIL `<path>::<test>` fails at the head, so it cannot prove the fix; make it pass at the head first.`` and fails the check. (Brief end 2) → `tests/test_regression_owed.py::test_ci_rejects_a_failure_at_the_head` Fixed files `.hooks/proof_owner.py`, `.hooks/regression_red.py`, `.hooks/regression_commands.py` and `.hooks/regression_js_dart.py`.
+- [ ] Regression: A good row: proved, counted in batch 16's count line, exit 0. (Brief tests, count) → `tests/test_regression_owed.py::test_ci_proves_a_good_row` Fixed files `.hooks/proof_owner.py`, `.hooks/regression_red.py`, `.hooks/regression_commands.py` and `.hooks/regression_js_dart.py`.
+- [ ] Logic: A candidate that cannot run here (no runner for the language on this machine, an Xcode test off macOS) stays owed with batch 16's line. (Brief end 3) → `tests/test_regression_owed.py::test_ci_owes_an_unavailable_runner`
+- [ ] Logic: Nothing else stays owed in this path: list each owed reason of batch 16 and say for each whether this slice still gives it under CI ownership and why. (Brief end 3, reasons) → `tests/test_regression_owed.py::test_ci_rejects_an_unprovable_row`
+- [ ] Logic: Bun proofs use the pinned Bun of the tool store (`bun_reach.pinned_bun`), not the `bun` on PATH. (Brief end 4) → `tests/test_regression_owed.py::test_ci_proves_a_good_row`
+- [ ] Logic: With local test ownership nothing changes: same output, same process starts. (Brief end 5) → `tests/test_regression_owed.py::test_local_proof_keeps_its_output_and_starts`
+- [ ] Logic: No new option turns any of this off. A real red proof stays required. No hook gets slower. (Issue 1634 limits) → `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix`
+- [ ] Logic: The owner of "which proofs this check runs" is one new module, `.hooks/proof_owner.py` (the design's name). (Brief closed rules, owner) → N/A — The two owners have 996 and 999 lines. Inspect the move and sizes.
+- [ ] Logic: `check_regressions` and `_full_order_candidates` move there whole in their own commit before any behaviour change. (Brief closed rules, move) → N/A — Compare function text and check history.
+- [ ] Logic: A new `.hooks` module, if one is truly needed, must join `known_first_party` in the import sort settings. (Brief commands, imports) → N/A — Check import settings and run the gates.
+- [ ] Logic: No hook reaches this code (a quick, static, single-gate or push check does not run proofs). (Brief closed rules, hook) → N/A — Run hook_work.py against develop and compare imports, opens, starts, regex compiles, calls and CPU.
+- [ ] Logic: No new option, setting or dependency. (Brief closed rules, settings) → N/A — Inspect the diff.
+- [ ] Logic: Cost stated in the plan and the report, measured on a scratch project: seconds and process starts per proof for Bun and for pytest, head run and pre-fix run. (Brief closed rules, timing) → N/A — Time the real runs and count process starts.
+- [ ] Logic: No check becomes weaker. Name the tests that prove the old stops still stop. No suppression, no skip marker, no ignore comment, no allowlist entry, no baseline. (Brief shared limits) → N/A — Inspect the diff and report the focused results.
+- [ ] Logic: Every line that a fix prints has a test of its words. (Brief output) → `tests/test_regression_owed.py::test_ci_rejects_a_failure_at_the_head`
+- [ ] Logic: No project, client or person name and no local path in a test, the plan, a commit message or a fixture. (Brief privacy) → N/A — Scan additions and commit subjects.
+- [ ] Logic: Never run the whole test suite. Never run `check --full` on the Hard Eng checkout. (Brief verification) → N/A — Run focused files, static, quick and order checks.
+- [ ] Logic: Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`. (Brief handoff) → N/A — Check history and report locally.
+
+- [ ] Logic: It needs the cost measured for Dart and Bun first. (Issue #1634 comment, design section 2) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: A test that passes before its fix fails the check with today's words. A test that cannot start before the fix fails with today's words. (Brief end 1) → `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` and `tests/test_regression_owed.py::test_ci_rejects_a_missing_import_before_the_fix`
+- [ ] Logic: Local ownership: output and process starts equal `origin/develop`. (Brief tests) → `tests/test_regression_owed.py::test_local_proof_keeps_its_output_and_starts`
+- [ ] Logic: do not change those lines (Brief S2) → N/A — inspect the unchanged S2 condition, plan ordering and lockfile branch.
+- [ ] Logic: add no line to either; a move makes room. (Brief closed rules) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: No proof result is stored in this slice (that is S3). (Brief closed rules) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: no added import, process or file read on any hook path. (Brief closed rules) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: Added work is allowed only when it is the fix itself and runs only in the fixed case; every other run costs the same. (Brief shared limits) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: No new check, no new option, no new dependency. (Brief shared limits) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: list the forms and give each a test row or a row that says it is open. (Brief forms) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: No code comment unless one terse line of "why" is needed. Never rewrite a whole file: small exact edits. (Brief edits) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: Remove dead old code only in the functions you touch, and only with proof that nothing calls it. (Brief removal) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: the regression test is the prevention. (Brief flow 3) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: a test commit that is red on the unchanged code (run it, keep the failing output in your log), then a fix commit that makes it green. (Brief flow 4) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: A failing assertion must not print a mapping built from the process environment: assert on the one value. (Brief flow 4) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: After each fix run only its focused tests (Brief flow 5) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: Repair every finding in its own commit, also one that is not from your change. (Brief flow 6) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: at most 20 commits on the branch. (Brief size) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: check the size of each file you change (Brief size) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: Keep it current after each part. (Brief handover) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: The functions moved and the line counts before and after; each owed reason and its state now; the printed lines word for word; the measured cost; the hook counts; which commands reach the new code. (Brief report) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: The branch head and the commit count. (Brief final) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: For each issue: the red test name with one line of its failing output, the fix commit, the files changed, the focused tests run with pass counts, and whether the fix touches a hook path. (Brief final) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: For each issue: which stated faults are now gone and which stay open, in words that I can post on the issue. (Brief final) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: What the second reader found and what you changed for it. (Brief final) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: The static and quick results with exit codes and log paths, and the commit order line. (Brief final) → N/A — check the diff, history, logs and handover against the brief.
+- [ ] Logic: Anything you dropped, with the reason. What you did not check. (Brief final) → N/A — check the diff, history, logs and handover against the brief.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On develop at `76821cd44`, uv run pytest on the five files that name check_regressions or _full_order_candidates passed all 60 cases. Draft plan validation passed. Design section 2 measured Bun at 0.005 to 0.007 s at head and 0.053 s before the fix, Flutter at 1.04 to 1.09 s and 5.11 to 5.87 s. Swift unmeasured.
+Execution: One builder. One second reader before the plan commit. Move the functions unchanged, commit failing tests, then fix. Check focused files, static, quick, hook work and commit order. The coordinator runs the rest shard and review.
+
+## Risks + recovery
+
+One extra head run and a pre-fix run per candidate can take time. Keep reports in temporary storage. Revert the fix and its tests together to return to owed lines.
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Awaiting measured Bun and pytest costs and focused results.
+E2E: N/A — no user journey.
+Real service: N/A — no outside service called.
+AI calls: N/A — no model calls.
+Retro: Escaped bug #1634, tests gate. Reproduce with `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` and verify a valid row.
+
+Delivery target: Merge
+Delivery: Pending — the coordinator owns the PR, CI and merge.
