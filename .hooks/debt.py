@@ -37,7 +37,7 @@ NEVER_FINDINGS = re.compile(
 )
 # Rule headers about secrets and switched-off checks; the empty header is a setup step.
 NEVER_RULES = frozenset(
-    {"HE-NO-SWITCH-OFF", "CI secret upload", "CI production deploy", ""}
+    {"HE-NO-SWITCH-OFF", "CI secret upload", "CI production deploy", "CI reuse", ""}
 )
 PRS = 10
 ADOPT = "`python3 .hooks/hard-eng.py adopt`"
