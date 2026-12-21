@@ -290,22 +290,22 @@ def _did_the_work(
     steps = record.get("steps")
     if not isinstance(steps, list) or not steps:
         raise ShippingError("workflow job has no steps")
+    faults: list[str] = []
+    skipped: list[str] = []
     for item in steps:
         step = _object(item, "workflow job step")
         name = _text(step, "name", "workflow job step")
         if (ended := _text(step, "conclusion", "workflow job step")) == "skipped":
-            return (
-                False,
-                f"{where} skipped the step {name}, so it did not do the work.",
-                True,
+            skipped.append(
+                f"{where} skipped the step {name}, so it did not do the work."
             )
-        if ended != "success":
-            return False, f"{where} has the step {name} that ended {ended}.", False
+        elif ended != "success":
+            faults.append(f"{where} has the step {name} that ended {ended}.")
     completed = _text(record, "completed_at", "workflow job")
     if time.time() - _timestamp(completed, "workflow job") > MAX_AGE_DAYS * 86400:
-        return (
-            False,
-            f"{where} ended at {completed}, more than {MAX_AGE_DAYS} days ago.",
-            False,
+        faults.append(
+            f"{where} ended at {completed}, more than {MAX_AGE_DAYS} days ago."
         )
+    if faults or skipped:
+        return False, (faults or skipped)[0], not faults
     return True, f"{where} did its work on {head}, which has this tree.", False
