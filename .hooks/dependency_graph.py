@@ -576,7 +576,7 @@ def gate_entries(text: str | None) -> tuple[dict[str, str], list[tuple[str, str]
         if key != "packages"
     }
     return settings, [
-        (str(group["path"]), json.dumps(group, sort_keys=True))
+        (f"{group['path']}", json.dumps(group, sort_keys=True))
         for group in config["packages"]
     ]
 
@@ -600,7 +600,7 @@ def changed_entries(root: Path, base: str) -> set[str] | str:
     if moved := [k for k in keys if settings_before.get(k) != settings.get(k)]:
         return f"{name} changes a setting of every package: {', '.join(sorted(moved))}."
     if unknown := keys - GateConfig.__annotations__.keys():
-        return f"{name} holds a setting that Hard Eng does not know: {', '.join(sorted(unknown))}."
+        return f"{name} holds a setting with no package scope: {', '.join(sorted(unknown))}."
     old, new = dict(before), dict(after)
     if gone := old.keys() - new.keys():
         return f"{name} no longer lists {', '.join(sorted(gone))}."

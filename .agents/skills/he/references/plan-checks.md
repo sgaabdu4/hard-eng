@@ -20,6 +20,12 @@ Plan-only edits after a matching passed baseline → use the same stage command 
 
 The check validates structure + declarations, not evidence truth, approval, relevance or delivery chronology. A passing Draft/Ready run is not implementation completion. Baseline Exception is rejected. If the Ready or Complete command fails, return the same plan to Draft with the actual blocker; do not replace failure with N/A or leave a false Ready/Complete claim. Starting failures follow [baseline repair](#baseline-repair); build regressions stay in their current effort. Neither route may weaken checks to bypass actual findings.
 
+## Affected selection
+
+- A `hard-eng.gates.json` change selects the packages whose own entries changed or are new, the package whose folder holds the file, and each package that names the file in `impact_inputs`. Dependents follow as for any changed file.
+- Every package is selected when the file has a removed or renamed entry, a change outside `packages`, a setting that Hard Eng gives no package scope, a side that cannot be read, another package order, or only new spaces or key order. The check prints the cause.
+- Before push, Python and Dart tests, chained scripts and packages whose coverage a Fallow gate reuses stay full.
+
 ## Cited CI run
 
 The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked from this machine: Hard Eng asks GitHub about the run with the call that `ship ready` makes, so `gh` must be signed in. Write the run URL as `https://github.com/<owner>/<repo>/actions/runs/<id>`, with no `/attempts` or `/job` ending. The cite passes only when all of these hold:
