@@ -14,6 +14,7 @@ from change_size import judged_point
 from dart_test_report import dart_event_lines
 from dependency_graph import failed_locks, gate_failed, setup_block
 from gate_config import TEST_FOLDERS, Gate, Group
+from gate_schedule import Check
 from gate_times import gate_budget
 from plan_order import RegressionCandidate
 from process_group import install_key, run_in_group
@@ -179,8 +180,12 @@ def _gate_path_score(root: Path, group: Group, gate: Gate, rel: PurePosixPath) -
 
 
 def _ranked_owners(
-    test_path: str, test_groups: list[tuple[Group, Gate]], root: Path
+    test_path: str,
+    test_groups: list[tuple[Group, Gate]],
+    root: Path,
+    scores: dict[tuple[str, int], int] | None = None,
 ) -> list[tuple[Group, Gate]]:
+    scores = {} if scores is None else scores
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
     scored: list[tuple[tuple[int, int], int, Group, Gate]] = []
@@ -191,7 +196,10 @@ def _ranked_owners(
         depth = 0 if pkg == PurePosixPath(".") else len(pkg.parts)
         if depth != 0 and not rel.is_relative_to(pkg):
             continue
-        p_score = _gate_path_score(root, group, gate, rel)
+        key = (group["path"], id(gate))
+        if key not in scores:
+            scores[key] = _gate_path_score(root, group, gate, rel)
+        p_score = scores[key]
         if p_score < 0:
             continue
         scored.append(((depth, p_score), -idx, group, gate))
@@ -267,14 +275,15 @@ def _targets(
     found: list[Target] = []
     for cand in cands:
         path, leaf, node, files, fix_sha = cand
+        scores: dict[tuple[str, int], int] = {}
         if (
             locks
-            and (ranked := _ranked_owners(path, executed, root))
+            and (ranked := _ranked_owners(path, executed, root, scores))
             and install_key(ranked[0][0]) in locks
         ):
             tally.owe(run_recap.LOCKFILE, cand)
             continue
-        owners = _ranked_owners(path, eligible, root)
+        owners = _ranked_owners(path, eligible, root, scores)
         if owners and swift_lock(owners[0][0], files):
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
@@ -282,7 +291,8 @@ def _targets(
             not owners
             or (chosen := _pick_owner(root, owners, path, node, since)) is None
         ):
-            _no_owner(root, cand, (executed, blocks, owners), shard, tally)
+            ranked = _ranked_owners(path, executed, root, scores)
+            _no_owner(root, cand, (executed, blocks, owners, ranked), shard, tally)
             continue
         if (pre_fix := _parent_commit(root, fix_sha)) is None:
             tally.owe(run_recap.no_parent(fix_sha), cand)
@@ -307,14 +317,14 @@ def _targets(
 def _no_owner(
     root: Path,
     cand: RegressionCandidate,
-    gates: tuple[list[tuple[Group, Gate]], list[str | None], list[tuple[Group, Gate]]],
+    gates: tuple[list[Check], list[str | None], list[Check], list[Check]],
     shard: str | None,
     tally: run_recap.Tally,
 ) -> None:
-    executed, blocks, owners = gates
+    executed, blocks, owners, ranked = gates
     if not executed:
         tally.owe(run_recap.no_gate(), cand)
-    elif not (ranked := _ranked_owners(cand.path, executed, root)):
+    elif not ranked:
         tally.owe(run_recap.NO_OWNER, cand)
     elif not (why := blocks[executed.index(ranked[0])]):
         tally.missing(root, owners, cand, shard)
