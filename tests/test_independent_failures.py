@@ -807,6 +807,42 @@ def test_a_fix_that_only_a_merge_commit_holds_counts(
     assert _faults(repository, base) == []
 
 
+PROSE = ["/api/v1/tax", "../secret"]
+
+
+@pytest.mark.parametrize("word", PROSE)
+def test_a_row_with_only_a_prose_path_word_gets_the_row_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    row = f"- [x] Regression: the total skips tax; `{word}` → `{TEST}::test_tax`"
+    base = _rows_and_test(repository, monkeypatch, row)
+    assert _faults(repository, base) == [NO_FILE]
+
+
+@pytest.mark.parametrize("late", [True, False], ids=["late", "first"])
+@pytest.mark.parametrize("word", PROSE)
+def test_a_prose_path_word_beside_a_fixed_file_keeps_the_order_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, word: str, late: bool
+) -> None:
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    base = git(repository, "rev-parse", "HEAD")
+    row = f"- [x] Regression: the total skips tax; `{word}` and `{FIX}` → `{TEST}::test_tax`"
+    write(repository, {PLAN: fix_plan(row)})
+    commit(repository, "plan")
+    steps = [{FIX: "x = 1\n"}, {TEST: TAX_TEST}]
+    shas: list[str] = []
+    for files in steps if late else steps[::-1]:
+        write(repository, files)
+        shas.append(commit(repository, ", ".join(files)))
+    key = ("regression_targets", str(repository), base)
+    with project_files.keeping("references"):
+        assert _faults(repository, base) == ([LATE] if late else [])
+        wanted = [
+            RegressionCandidate(TEST, "test_tax", "test_tax", frozenset({FIX}), shas[1])
+        ]
+        assert project_files.KEPT["references"][key] == ([] if late else wanted)
+
+
 @pytest.mark.parametrize("argv", ["check", "stop"])
 def test_blockers_text_and_bad_coverage_rows_give_both_reports_in_one_run(
     repository: Path,
