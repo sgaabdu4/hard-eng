@@ -358,6 +358,63 @@ def test_a_single_gate_run_of_a_coverage_reader_is_refused_in_every_layout(
 
 
 @pytest.mark.parametrize(
+    ("packages", "asked", "answer"),
+    [
+        (
+            "two",
+            ["--only-language", "javascript"],
+            REFUSAL.format(name=READER, full=""),
+        ),
+        (
+            "two",
+            [],
+            (
+                "Gate dead-code-duplicates matches multiple gates: "
+                "web/dead-code-duplicates, app/dead-code-duplicates; "
+                "pass one of those selectors."
+            ),
+        ),
+        ("one", [], REFUSAL.format(name=READER, full="")),
+        (
+            "one",
+            ["--quick"],
+            (
+                "Unknown gate: dead-code-duplicates. Available gates: "
+                "web/format-lint, web/focused-tests, web/typing-style, web/types"
+            ),
+        ),
+    ],
+    ids=["two-languages-filtered", "two-matches", "one-match", "quick"],
+)
+def test_the_refusal_judges_the_gate_that_the_run_selects(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    packages: str,
+    asked: list[str],
+    answer: str,
+) -> None:
+    """The name resolves after the language filter, as the run resolves it: a JavaScript filter leaves the one JavaScript reader beside a Dart one, which is refused; with no filter, two matches get the selector's own answer; a quick run keeps no reader, so the selector answers there too."""
+    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
+    (web / "calls.txt").write_text("1")
+    if packages == "two":
+        config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+        app: dict[str, object] = {"path": "app", "depends_on": [], "checks": [SCAN]}
+        if asked:
+            app["language"] = "dart"
+        config["packages"].append(app)
+        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+        (tmp_path / "app").mkdir()
+    words = [".hooks/hard-eng.py", "check", *asked, "--gate", "dead-code-duplicates"]
+    with pytest.raises(ValueError) as refused:
+        entry_point(runner, monkeypatch, words)
+    assert str(refused.value) == answer
+    assert "Language filter" not in capsys.readouterr().out
+    assert fallow_runs(tmp_path) == []
+
+
+@pytest.mark.parametrize(
     ("fallow", "folder", "absent"),
     [(True, "", False), (False, "", False), (True, "", True), (True, "web", False)],
     ids=["fallow", "no-fallow", "absent-on-disk", "package-in-a-folder"],
