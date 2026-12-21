@@ -15,6 +15,57 @@ LINES = {
 }
 
 
+@pytest.mark.parametrize(
+    ("folder", "account", "prefix"),
+    [
+        ("home", "sample/brief.md", ""),
+        ("Users", "sample", "Brief: "),
+        ("Users", "sample/notes", "file://"),
+        ("home", "7sample", "("),
+        ("Users", "_a.b-c", "`"),
+    ],
+)
+def test_home_folder_in_a_plan(
+    tmp_path: Path, folder: str, account: str, prefix: str
+) -> None:
+    name = "features/x/PLAN.md" if not prefix else "plan.md"
+    root = switch_root(tmp_path, name, "Title\n" if prefix else "")
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"Title\n{prefix}/{folder}/{account}\n")
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, "HEAD")
+    assert str(error.value) == (
+        f"{name}:2 holds a home-folder path; write the path relative to the project, or as `~/…`"
+    )
+    path.write_text("Title\n~/brief.md\nnotes/brief.md\n")
+    validate_suppressions(root, "HEAD")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "~/x",
+        "$HOME/x",
+        "/home/<name>/x",
+        "lib/features/home/a.dart",
+        "notes/Users/x",
+        *[f"{prefix}/home/x" for prefix in "1_.~-"],
+        *[f"/Users/{name}" for name in ("", ".a", "-a")],
+    ],
+)
+def test_a_plan_can_name_a_folder_without_a_home_path(tmp_path: Path, line: str) -> None:
+    root = switch_root(tmp_path, "PLAN.md", "Title\n")
+    (root / "PLAN.md").write_text(f"Title\n{line}\n")
+    validate_suppressions(root, "HEAD")
+
+
+def test_a_container_can_use_an_absolute_home_folder(tmp_path: Path) -> None:
+    root = switch_root(tmp_path, "Dockerfile", "")
+    (root / "Dockerfile").write_text("WORKDIR /home/" + "node/app\n")
+    validate_suppressions(root, "HEAD")
+
+
 @pytest.mark.parametrize("name", sorted(LINES))
 def test_a_changed_line_with_a_one_piece_key_is_refused(
     tmp_path: Path, name: str
