@@ -19,14 +19,12 @@ from release_fixture import (
     UNLOADED,
     UNREAD,
     WORKFLOW,
-    fixed,
     gates,
     github,
     gitlab,
     hits,
     journeys,
     on_default,
-    printed,
     refused_on_request,
     released_root,
 )
@@ -42,13 +40,20 @@ def test_a_staging_deploy_that_a_release_request_starts_is_refused_on_github(
         (
             ".github/workflows/staging.yml: job `deploy` deploys to staging on a pull request into `main`; "
             "that commit already deployed to staging and ran its journeys on the `develop` push. "
-            "Set the job's condition to `if: github.base_ref != 'main'`. If the job also runs checks "
+            "Make `github.base_ref != 'main'` one top-level `&&` part of the job's whole condition, "
+            "in a form that YAML loads. If another job shares the job's lines through an alias, "
+            "`!reference`, `extends` or a template, change them so that only the jobs that must not "
+            "run on the release request get the guard. If the job also runs checks "
             "that the release request needs, move the deploy steps to a job of their own first"
         ),
         (
             ".github/workflows/staging.yml: job `journeys` runs after the staging deploy job `deploy` "
             "on a pull request into `main`; that commit already deployed to staging and ran its journeys "
-            "on the `develop` push. Set the job's condition to `if: github.base_ref != 'main'`. If the job "
+            "on the `develop` push. "
+            "Make `github.base_ref != 'main'` one top-level `&&` part of the job's whole condition, "
+            "in a form that YAML loads. If another job shares the job's lines through an alias, "
+            "`!reference`, `extends` or a template, change them so that only the jobs that must not "
+            "run on the release request get the guard. If the job "
             "also runs checks that the release request needs, move the deploy steps to a job of their own first"
         ),
     ]
@@ -64,15 +69,22 @@ def test_a_staging_deploy_that_a_release_request_starts_is_refused_on_gitlab(
         (
             ".gitlab-ci.yml: job `deploy` deploys to staging on a merge request into `main`; "
             "that commit already deployed to staging and ran its journeys on the `develop` push. "
-            'Put these lines first under its `rules:`: `- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` '
-            "and `  when: never`. Change `deploy` and `journeys` together, as a job whose needed job "
+            'Give it `rules:` whose first item is `if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` '
+            "with `when: never`, then rules that keep the pipelines it runs in and the `when` it runs with now, "
+            "and remove its `only` and `except`, also those it takes from a template. "
+            "If another job shares the job's lines through an alias, `!reference`, `extends` or a template, "
+            "change them so that only the jobs that must not run on the release request get the guard. "
+            "Change `deploy` and `journeys` together, as a job whose needed job "
             "is absent from the pipeline is an error"
         ),
         (
             ".gitlab-ci.yml: job `journeys` runs after the staging deploy job `deploy` on a merge request "
             "into `main`; that commit already deployed to staging and ran its journeys on the `develop` push. "
-            "Give it these `rules:` lines: "
-            '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"`, `  when: never` and `- when: on_success`. '
+            'Give it `rules:` whose first item is `if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` '
+            "with `when: never`, then rules that keep the pipelines it runs in and the `when` it runs with now, "
+            "and remove its `only` and `except`, also those it takes from a template. "
+            "If another job shares the job's lines through an alias, `!reference`, `extends` or a template, "
+            "change them so that only the jobs that must not run on the release request get the guard. "
             "Change `deploy` and `journeys` together, as a job whose needed job is absent from the pipeline is an error"
         ),
     ]
@@ -579,79 +591,6 @@ def test_without_pyyaml_the_staging_rule_leaves_the_file_to_the_run_that_has_it(
     assert hits(released, name, text) == []
 
 
-def kept_events(before: str, after: str, hit: str) -> None:
-    """The printed lines change only the job's condition, and the new condition holds wherever the old one held but on a request into the release branch."""
-    import yaml
-
-    job = hit.split("`")[1]
-    old, new = yaml.safe_load(before), yaml.safe_load(after)
-    old_job, new_job = (
-        (old["jobs"][job], new["jobs"][job])
-        if hit.startswith(WORKFLOW)
-        else (old[job], new[job])
-    )
-    key = "if" if hit.startswith(WORKFLOW) else "rules"
-    was, now = old_job.pop(key, None), new_job.pop(key)
-    assert (old, old_job) == (new, new_job)
-    if key == "if":
-        guard = "github.base_ref != 'main'"
-        inner = (
-            None if was is None else was.removeprefix("${{").removesuffix("}}").strip()
-        )
-        assert now == (guard if inner is None else f"${{{{ ({inner}) && {guard} }}}}")
-    else:
-        never = {
-            "if": '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"',
-            "when": "never",
-        }
-        assert now == [never, *(was or [{"when": "on_success"}])]
-
-
-@pytest.mark.parametrize("default", ["main", "develop"])
-@pytest.mark.parametrize(
-    ("name", "text"),
-    [
-        (WORKFLOW, github()),
-        (
-            WORKFLOW,
-            github(
-                PR,
-                "github.event_name != 'schedule'",
-                extra=journeys(condition="always()"),
-            ),
-        ),
-        (WORKFLOW, github(PR, "${{ github.actor != 'bot' }}")),
-        (PIPELINE, gitlab(f"  rules:\n{MR_RULE}")),
-        (
-            PIPELINE,
-            gitlab("") + "journeys:\n  needs: [deploy]\n  script: ./journeys.sh\n",
-        ),
-    ],
-    ids=[
-        "github-no-condition",
-        "github-condition-and-always",
-        "github-whole-expression",
-        "gitlab-rules",
-        "gitlab-no-rules",
-    ],
-)
-def test_the_printed_lines_make_the_refused_job_pass(
-    released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, default: str
-) -> None:
-    import yaml
-
-    on_default(monkeypatch, default)
-    found = hits(released, name, text)
-    assert len(found) == text.count("needs:") + 1
-    for hit in found:
-        lines = printed(hit)
-        assert yaml.safe_load("\n".join(lines)) is not None
-        after = fixed(text, hit)
-        kept_events(text, after, hit)
-        text = after
-    assert hits(released, name, text) == []
-
-
 @pytest.mark.parametrize(
     ("name", "text", "fix"),
     [
@@ -703,7 +642,7 @@ def test_the_printed_lines_make_the_refused_job_pass(
         "gitlab-reference-rules",
     ],
 )
-def test_a_job_whose_exact_lines_the_check_cannot_print_gets_the_rule_in_words(
+def test_each_refused_shape_gets_the_rule_in_words(
     released: Path, name: str, text: str, fix: str
 ) -> None:
     found = hits(released, name, text)

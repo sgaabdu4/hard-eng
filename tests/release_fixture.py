@@ -29,19 +29,21 @@ CHECKS = (
     ". If the job also runs checks that the release request needs, "
     "move the deploy steps to a job of their own first"
 )
+SHARED = (
+    ". If another job shares the job's lines through an alias, `!reference`, `extends` "
+    "or a template, change them so that only the jobs that must not run on the release "
+    "request get the guard"
+)
 GITHUB_WORDS = (
     "Make `github.base_ref != 'main'` one top-level `&&` part of the job's whole condition, "
-    "in a form that YAML loads" + CHECKS
-)
-GITLAB_RULES_FIX = (
-    "Put these lines first under its `rules:`: "
-    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` and `  when: never`'
+    "in a form that YAML loads" + SHARED + CHECKS
 )
 GITLAB_MOVE_FIX = (
     'Give it `rules:` whose first item is `if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` '
     "with `when: never`, then rules that keep the pipelines it runs in and the `when` it runs with now, "
-    "and remove its `only` and `except`, also those it takes from a template"
+    "and remove its `only` and `except`, also those it takes from a template" + SHARED
 )
+NEEDS_UNREAD = ", and the reader cannot read its `needs`"
 UNLOADED = "the reader cannot load this file, so it cannot tell which jobs a request into `main` starts; make the file load as YAML"
 
 
@@ -100,41 +102,6 @@ ON_PUSH = '    - if: $CI_PIPELINE_SOURCE == "push"\n'
 def on_default(monkeypatch: pytest.MonkeyPatch, default: str) -> None:
     monkeypatch.setenv("GITLAB_CI", "true")
     monkeypatch.setenv("CI_DEFAULT_BRANCH", default)
-
-
-def printed(hit: str) -> list[str]:
-    """The lines that a refusal tells the person to add, in order."""
-    fix = hit.split(DONE)[1].split(". Change ")[0].split(". If the job")[0]
-    return [part for i, part in enumerate(fix.split("`")) if i % 2 and part != "rules:"]
-
-
-def fixed(text: str, hit: str) -> str:
-    """The text with the lines that `hit` prints added to its job, as a person adds them."""
-    job, lines = hit.split("`")[1], printed(hit)
-    on_github = hit.startswith(WORKFLOW)
-    header, end = (f"  {job}:", 2) if on_github else (f"{job}:", 0)
-    first = "Put these lines first" in hit
-    out: list[str] = []
-    inside = False
-    for line in text.split("\n"):
-        if line == header:
-            inside = True
-            out.append(line)
-            out += (
-                [f"    {lines[0]}"]
-                if on_github
-                else []
-                if first
-                else ["  rules:", *(f"    {part}" for part in lines)]
-            )
-            continue
-        inside = inside and not (line and len(line) - len(line.lstrip()) <= end)
-        if inside and on_github and line.startswith("    if:"):
-            continue
-        out.append(line)
-        if inside and first and line == "  rules:":
-            out += [f"    {part}" for part in lines]
-    return "\n".join(out)
 
 
 def staging_jobs(found: list[str]) -> list[str]:
