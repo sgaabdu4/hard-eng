@@ -201,7 +201,8 @@ def coordinator_errors(
 
 
 SOURCE_START = re.compile(
-    r"\[[^\[\]\n]*\]\(|https?://|(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])"
+    r"\[[^\[\]\n]*\]\(|https?://|/(?:issues|pull)/[0-9]+(?![^/#\s.,;:!?\])*_`])"
+    r"|(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])"
 )
 ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?:/|$)")
 
