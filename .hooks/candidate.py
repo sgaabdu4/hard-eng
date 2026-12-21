@@ -123,7 +123,7 @@ def candidate_command(root: Path, base: str, members: Sequence[str]) -> int:
         if merged is None:
             code = 1
             print(
-                f"{member[0]}: does not join; it shares no history with the base {branch}."
+                f"{member[0]}: does not join; Git finds no history here that it shares with the base {branch}."
             )
         elif merged[1]:
             code = 1
