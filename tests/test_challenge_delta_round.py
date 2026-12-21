@@ -22,14 +22,15 @@ DELTA = "This is a delta round"
 WHOLE = "Read the whole change"
 NO_NEW_LINE = "No branch line is new since the last review"
 ORIGINS = (
-    "Each count is of cited `must fix` places with a file and a line, sorted by where "
-    "the cited line came from. The counts also hold places that this round marks as not "
-    "counted, and no `must fix` without a place. Made by a repair: the branch changed the "
+    "Each count is of `must fix` lines that cite a file and a line. Each such line counts "
+    "once, at its first cited place, sorted by where that cited line came from. The counts "
+    "also hold lines that this round marks as not counted, and no `must fix` line without "
+    "a place. Made by a repair: the branch changed the "
     "line after the last reviewed head. First change: the branch changed the line, but "
     "not after the last reviewed head. Made by a join: the branch did not change the "
     "line, and the base changed it after the last review. Base: the branch did not "
-    "change the line, and the base did not change it after the last review. In the "
-    "first round, each place is first change or base."
+    "change the line, and the base did not change it after the last review. In a review "
+    "with no earlier review record, each place is first change or base."
 )
 
 
