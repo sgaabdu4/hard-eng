@@ -9,7 +9,7 @@ import challenge_host
 import challenge_label
 import pytest
 from conftest import git
-from test_challenge import big
+from test_challenge import big, record_of
 from test_challenge_closing_scope import save_checked_review
 from test_challenge_delta_round import counted, edit, reviewed, run
 from test_challenge_host import ASKER, PLAIN, session
@@ -220,3 +220,33 @@ def test_a_finding_line_with_no_weight_blocks(
     outcome, open_places, _ = counted(branch)
     assert outcome == "findings"
     assert open_places == ["src/b.py:9"]
+
+
+@pytest.mark.parametrize(
+    ("origins", "line"),
+    [
+        ("absent", ""),
+        (None, "Placed must fix: Git could not determine origins.\n"),
+    ],
+)
+def test_an_old_record_prints_no_origins_and_a_git_failure_keeps_its_line(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    origins: str | None,
+    line: str,
+) -> None:
+    point = "src/a.py:3 `must fix` the list is read while it is empty"
+    head = first(branch, tmp_path, monkeypatch, f"{point}\nVERDICT: findings")
+    record = {
+        key: value for key, value in record_of(branch).items() if key != "origins"
+    }
+    if origins is None:
+        record["origins"] = None
+    capsys.readouterr()
+    assert challenge.say_fix(branch, head, record) == 1
+    assert capsys.readouterr().out == (
+        "Blocking: 1 must fix point is open. Fix or decline each one:\n"
+        f"{point}\n{line}{challenge_label.FIX_RULES}\n"
+    )
