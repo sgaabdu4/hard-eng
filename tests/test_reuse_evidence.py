@@ -355,6 +355,37 @@ def test_the_equal_tree_arm_asks_two_questions_for_each_check(
     assert _equal_tree_reason(push, capsys, runs) == reason
 
 
+FAILED_WORDS = CHECK_STATES["failed"][1]
+
+
+@pytest.mark.parametrize(
+    ("runs", "reason"),
+    [
+        ([(OWN_SUITE, "failed"), (OWN_SUITE, "passed")], ""),
+        ([(OWN_SUITE, "passed"), (OWN_SUITE, "failed")], FAILED_WORDS),
+        (
+            [(OWN_SUITE, "failed"), (OWN_SUITE, "passed"), (PUSH_SUITE, "failed")],
+            FAILED_WORDS,
+        ),
+        ([(None, "passed")], NOT_PROVEN),
+    ],
+)
+def test_the_newest_own_run_of_a_check_decides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    runs: list[tuple[int | None, str]],
+    reason: str,
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    checks = [
+        _check(push.head, id=number, **CHECK_STATES[state][0])
+        | {"check_suite": suite and {"id": suite}}
+        for number, (suite, state) in enumerate(runs, 1)
+    ]
+    assert _equal_tree_reason(push, capsys, checks) == reason
+
+
 @pytest.mark.parametrize(
     ("suite", "reason"), [(OWN_SUITE, ""), (PUSH_SUITE, NOT_PROVEN)]
 )
