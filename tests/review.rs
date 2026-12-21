@@ -1,5 +1,6 @@
 use hard_eng::review::{
-    Changed, Decline, Fault, Finding, Kind, Loop, Origins, Place, Reply, Round, Step, decide,
+    Changed, Decision, Decline, Fault, Finding, Kind, Loop, Origins, Place, Reply, Round, Step,
+    decide,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -408,4 +409,255 @@ fn the_origins_count_each_must_fix_of_the_newest_round_once_at_its_first_place()
     assert_eq!(origins(&rounds, &[12, 20], &[]), Ok(expected));
     let settled = [decline("a.rs", 12, "c", "why")];
     assert_eq!(origins(&rounds, &[12, 20], &settled), Ok(expected));
+}
+
+fn approach(files: &[&str]) -> Result<Step, Fault> {
+    Ok(Step::ChangeApproach {
+        files: files.iter().map(|file| file.to_string()).collect(),
+    })
+}
+
+fn musts(files: &[&str], claim: &str) -> Round {
+    let findings: Vec<Finding> = files.iter().map(|file| must(file, 3, claim)).collect();
+    read(&findings)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sign {
+    A,
+    B,
+    Both,
+    Clean,
+    Carried,
+}
+
+fn patterns(length: usize) -> Vec<Vec<Sign>> {
+    (0..length).fold(vec![vec![]], |shorter, _| {
+        shorter
+            .iter()
+            .flat_map(|pattern| {
+                [Sign::A, Sign::B, Sign::Both, Sign::Clean, Sign::Carried].map(|sign| {
+                    let mut longer = pattern.clone();
+                    longer.push(sign);
+                    longer
+                })
+            })
+            .collect()
+    })
+}
+
+fn expected(before: Option<Sign>, newest: Sign) -> Result<Step, Fault> {
+    let repair = Ok(Step::Repair);
+    let clean = Ok(Step::Clean);
+    match (before, newest) {
+        (None, Sign::A) => repair,
+        (None, Sign::B) => repair,
+        (None, Sign::Both) => repair,
+        (None, Sign::Clean) => clean,
+        (Some(Sign::A), Sign::A) => approach(&["a.rs"]),
+        (Some(Sign::A), Sign::B) => repair,
+        (Some(Sign::A), Sign::Both) => approach(&["a.rs"]),
+        (Some(Sign::A), Sign::Clean) => clean,
+        (Some(Sign::B), Sign::A) => repair,
+        (Some(Sign::B), Sign::B) => approach(&["b.rs"]),
+        (Some(Sign::B), Sign::Both) => approach(&["b.rs"]),
+        (Some(Sign::B), Sign::Clean) => clean,
+        (Some(Sign::Both), Sign::A) => approach(&["a.rs"]),
+        (Some(Sign::Both), Sign::B) => approach(&["b.rs"]),
+        (Some(Sign::Both), Sign::Both) => approach(&["a.rs", "b.rs"]),
+        (Some(Sign::Both), Sign::Clean) => clean,
+        (Some(Sign::Clean), Sign::A) => repair,
+        (Some(Sign::Clean), Sign::B) => repair,
+        (Some(Sign::Clean), Sign::Both) => repair,
+        (Some(Sign::Clean), Sign::Clean) => clean,
+        (Some(Sign::Carried), _) | (_, Sign::Carried) => Err(Fault::NoRound),
+    }
+}
+
+#[test]
+fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
+    let mut rows = 0;
+    for pattern in (1..=4).flat_map(patterns) {
+        let rounds: Vec<Round> = pattern
+            .iter()
+            .enumerate()
+            .map(|(index, sign)| {
+                let claim = format!("claim {index}");
+                match sign {
+                    Sign::A => musts(&["a.rs"], &claim),
+                    Sign::B => musts(&["b.rs"], &claim),
+                    Sign::Both => musts(&["b.rs", "a.rs"], &claim),
+                    Sign::Clean => read(&[]),
+                    Sign::Carried => Round::Carried,
+                }
+            })
+            .collect();
+        let read_rounds: Vec<Sign> = pattern
+            .iter()
+            .copied()
+            .filter(|sign| *sign != Sign::Carried)
+            .collect();
+        let wanted = match read_rounds.as_slice() {
+            [] => Err(Fault::NoRound),
+            [only] => expected(None, *only),
+            [.., before, newest] => expected(Some(*before), *newest),
+        };
+        assert_eq!(step(&rounds, &[]), wanted, "{pattern:?}");
+        rows += 1;
+    }
+    assert_eq!(rows, 5 + 25 + 125 + 625);
+}
+
+#[test]
+fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
+    let change = touched(&["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"]);
+    let a = |claim| musts(&["a.rs"], claim);
+    for (row, rounds, wanted) in [
+        (
+            "three unrelated files in each round",
+            vec![
+                musts(&["a.rs", "b.rs", "c.rs"], "1"),
+                musts(&["d.rs", "e.rs", "f.rs"], "2"),
+            ],
+            Ok(Step::Repair),
+        ),
+        (
+            "rounds 1 and 3",
+            vec![a("1"), musts(&["b.rs"], "2"), a("3")],
+            Ok(Step::Repair),
+        ),
+        (
+            "a clean round between",
+            vec![a("1"), read(&[]), a("3")],
+            Ok(Step::Repair),
+        ),
+        (
+            "a carried result between",
+            vec![a("1"), Round::Carried, a("2")],
+            approach(&["a.rs"]),
+        ),
+        (
+            "a carried result after a clean round between",
+            vec![a("1"), read(&[]), Round::Carried, a("3")],
+            Ok(Step::Repair),
+        ),
+    ] {
+        let input = Loop {
+            rounds,
+            change: change.clone(),
+            declines: vec![],
+        };
+        assert_eq!(
+            decide(&input).map(|decision| decision.step),
+            wanted,
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn a_must_fix_of_every_origin_counts_for_the_repeated_file() {
+    let mut change = touched(&["a.rs"]);
+    change.insert(
+        "a.rs".into(),
+        Changed {
+            branch: lines(&[10]),
+            repair: lines(&[20]),
+        },
+    );
+    for (line, origin) in [(20, REPAIR), (10, FIRST), (30, BASE), (0, NO_PLACE)] {
+        let decision = decide(&Loop {
+            rounds: vec![
+                read(&[must("a.rs", 5, "1")]),
+                read(&[must("a.rs", line, "2")]),
+            ],
+            change: change.clone(),
+            declines: vec![],
+        });
+        assert_eq!(
+            decision,
+            approach(&["a.rs"]).map(|step| Decision {
+                step,
+                origins: origin
+            }),
+            "line {line}"
+        );
+    }
+}
+
+#[test]
+fn a_file_that_left_the_change_is_not_named_and_its_open_point_still_blocks() {
+    let rounds = vec![musts(&["a.rs", "b.rs"], "1"), musts(&["a.rs", "b.rs"], "2")];
+    for (files, wanted) in [
+        (&["a.rs", "b.rs"][..], approach(&["a.rs", "b.rs"])),
+        (&["b.rs"][..], approach(&["b.rs"])),
+        (&["c.rs"][..], Ok(Step::Repair)),
+        (&[][..], Ok(Step::Repair)),
+    ] {
+        let decision = decide(&Loop {
+            rounds: rounds.clone(),
+            change: touched(files),
+            declines: vec![],
+        });
+        assert_eq!(decision.map(|decision| decision.step), wanted, "{files:?}");
+    }
+}
+
+#[test]
+fn a_must_fix_counts_for_the_repeated_file_in_every_file_that_it_lists() {
+    let both = |claim| finding(Kind::MustFix, place("b.rs", 3), &[place("a.rs", 0)], claim);
+    let only = must("a.rs", 3, "a");
+    for rounds in [
+        [read(&[both("1")]), read(std::slice::from_ref(&only))],
+        [read(&[only]), read(&[both("2")])],
+    ] {
+        assert_eq!(step(&rounds, &[]), approach(&["a.rs"]));
+    }
+}
+
+#[test]
+fn only_an_open_must_fix_makes_a_file_repeated() {
+    let first = must("a.rs", 3, "1");
+    let second = must("a.rs", 3, "2");
+    let other = must("b.rs", 3, "2");
+    let worth = finding(Kind::WorthFixing, place("a.rs", 3), &[], "w");
+    let rounds = [
+        read(std::slice::from_ref(&first)),
+        read(&[second, other.clone()]),
+    ];
+    assert_eq!(step(&rounds, &[]), approach(&["a.rs"]));
+    for claim in ["1", "2"] {
+        let settled = [decline("a.rs", 3, claim, "why")];
+        assert_eq!(step(&rounds, &settled), Ok(Step::Repair), "{claim}");
+    }
+    let worth_last = [
+        read(&[first.clone()]),
+        read(&[worth.clone(), other.clone()]),
+    ];
+    assert_eq!(step(&worth_last, &[]), Ok(Step::Repair));
+    let worth_first = [read(&[worth, other]), read(&[first])];
+    assert_eq!(step(&worth_first, &[]), Ok(Step::Repair));
+}
+
+#[test]
+fn no_count_of_rounds_ends_the_loop_with_an_open_must_fix() {
+    let mut one_file = vec![];
+    let mut turns = vec![];
+    for round in 1..=100 {
+        let claim = format!("claim {round}");
+        one_file.push(musts(&["a.rs"], &claim));
+        turns.push(musts(
+            &[if round % 2 == 0 { "a.rs" } else { "b.rs" }],
+            &claim,
+        ));
+        let wanted = if round == 1 {
+            Ok(Step::Repair)
+        } else {
+            approach(&["a.rs"])
+        };
+        assert_eq!(step(&one_file, &[]), wanted, "round {round}");
+        assert_eq!(step(&turns, &[]), Ok(Step::Repair), "round {round}");
+    }
+    one_file.push(read(&[]));
+    assert_eq!(step(&one_file, &[]), Ok(Step::Clean));
 }
