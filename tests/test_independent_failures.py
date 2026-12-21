@@ -360,6 +360,12 @@ def test_progress_skips_a_moved_historical_plan(
     assert not failed, lines
 
 
+def _remember_push(repository: Path, base: str) -> None:
+    key = branch_cache.state_key(repository, base, plans.plan_files(repository))
+    branch_cache.remember(key)
+    assert branch_cache.passed(key)
+
+
 @pytest.mark.parametrize("cached", [False, True], ids=["full", "cached"])
 def test_two_rows_for_one_late_test_count_once(
     repository: Path,
@@ -377,9 +383,7 @@ def test_two_rows_for_one_late_test_count_once(
     write(repository, {TEST: "def test_tax():\n    assert True\n"})
     commit(repository, "late regression test")
     if cached:
-        key = branch_cache.state_key(repository, base, plans.plan_files(repository))
-        branch_cache.remember(key)
-        assert branch_cache.passed(key)
+        _remember_push(repository, base)
     failed, lines, _ = _checked(repository, base, [], capsys)
     assert failed
     assert f"{BLOCK} (1):" in lines, lines
@@ -487,9 +491,7 @@ def test_each_fault_has_one_entry(
     write(repository, content)
     commit(repository, "two plan faults")
     if cached:
-        key = branch_cache.state_key(repository, base, plans.plan_files(repository))
-        branch_cache.remember(key)
-        assert branch_cache.passed(key)
+        _remember_push(repository, base)
     failed, lines, _ = _checked(repository, base, [], capsys)
     assert failed
     assert f"{BLOCK} (2):" in lines, lines
