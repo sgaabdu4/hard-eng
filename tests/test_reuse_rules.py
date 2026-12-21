@@ -69,6 +69,8 @@ def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
         "on: push\njobs: {}",
         "name: reuse\njobs: {}",
         "name: reusable\njobs: {}",
+        "name: hard-eng.py reuse\njobs: {}",
+        "# hard-eng.py reuse --job tests\njobs: {}",
         "jobs: {a: {steps: [{run: echo reuse}]}}",
         "jobs: {a: {steps: [{run: hard-eng.py check --name reuse}]}}",
         "jobs: {a: {steps: [{run: hard-eng.py reusable}]}}",
@@ -76,10 +78,11 @@ def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
     ],
 )
 def test_no_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    def unexpected_load(_: str) -> None:
+        pytest.fail("parsed unrelated YAML")
+
     monkeypatch.setitem(sys.modules, "reuse_rules", None)
-    monkeypatch.setattr(
-        yaml, "safe_load", lambda _: pytest.fail("parsed unrelated YAML")
-    )
+    monkeypatch.setattr(yaml, "safe_load", unexpected_load)
     _check(tmp_path, text)
 
 
@@ -95,6 +98,11 @@ def test_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_job_key(tmp_path: Path) -> None:
+    _check(
+        tmp_path,
+        _change("  tests:", "  off:"),
+        f"{WORKFLOW} job False: quote the job key so YAML reads it as text.",
+    )
     _check(
         tmp_path,
         _change("jobs:", "jobs:\n  off: {}"),
@@ -211,6 +219,7 @@ def test_gate(tmp_path: Path, gate: str) -> None:
 
 def test_gate_uses_the_given_id(tmp_path: Path) -> None:
     _check(tmp_path, _example().replace("prior", "unit-job"))
+    _check(tmp_path, _change(LAST, LAST + LAST))
 
 
 BAD_GATES = [
@@ -368,6 +377,12 @@ def test_gitlab(tmp_path: Path) -> None:
         name=name,
     )
     _check(tmp_path, text.replace("reuse", "reusable"), name=name)
+    _check(
+        tmp_path,
+        f"before_script:\n  - {COMMAND}\n",
+        f"{name} before_script: remove reuse. It works only on GitHub Actions.",
+        name=name,
+    )
 
 
 @pytest.mark.parametrize(
@@ -433,8 +448,12 @@ def test_records(
         "steps": results,
         "completed_at": "2026-01-01T00:00:00Z",
     }
-    reply = json.dumps([{"total_count": 1, "jobs": [record]}])
-    monkeypatch.setattr(shipping, "gh", lambda *_: reply)
+
+    def jobs(root: Path, *args: str) -> str:
+        assert args[-1] == "repos/org/repo/actions/runs/7/attempts/1/jobs?per_page=100"
+        return json.dumps([{"total_count": 1, "jobs": [record]}])
+
+    monkeypatch.setattr(shipping, "gh", jobs)
     monkeypatch.setattr(time, "time", lambda: 1767225601)
     done, _, back = reuse_evidence._judged(tmp_path, "org/repo", run, "tests", "head")
     assert (done, back) == ("K" not in conclusions, "K" in conclusions)
