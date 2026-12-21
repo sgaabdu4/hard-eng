@@ -38,6 +38,9 @@ def test_example(tmp_path: Path) -> None:
     assert "](ci-reuse.md)" in line
     block = _example()
     assert "hard-eng.py reuse --job " in block
+    note = "      # Install uv here, as this project's Hard Eng job does.\n"
+    assert block.index("      - uses: actions/checkout@") < block.index(note)
+    assert block.index(note) < block.index("      - id: prior")
     assert yaml.safe_load(block)["jobs"]["tests"]["permissions"]["checks"] == "read"
     assert workflow_kinds(tmp_path, {WORKFLOW: block}, set()) == []
 
@@ -45,6 +48,8 @@ def test_example(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "words",
     [
+        "`ubuntu-latest` has the GitHub CLI and not uv: install uv before the reuse "
+        "step, as the project's Hard Eng job does.",
         "Steps before the reuse step have no `if`.",
         "Give the reuse step an `id`.",
         "`if: steps.<id>.outputs.reused != 'true'`",
