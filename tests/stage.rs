@@ -495,16 +495,56 @@ fn a_host_job_that_did_not_run_its_steps_runs_again() {
 #[test]
 fn a_request_run_whose_head_lacked_its_base_runs_again() {
     let spec = job("lint", Class::Tree);
-    let base_push = now(Stage::BasePush, "200", PUSH_BASE);
-    for (held, verdict) in [
-        (true, covered("lint", "100", 1)),
-        (false, run("lint", Reason::HeadLacksBase)),
+    let requests = [
+        (
+            now(Stage::BasePush, "200", PUSH_BASE),
+            Stage::TaskRequest,
+            "100",
+            TASK_BASE,
+        ),
+        (
+            now(Stage::ReleasePush, "400", RELEASE_BASE),
+            Stage::ReleaseRequest,
+            "300",
+            RELEASE_BASE,
+        ),
+    ];
+    for (current, stage, run_id, base) in requests {
+        for (held, verdict) in [
+            (true, covered("lint", run_id, 1)),
+            (false, run("lint", Reason::HeadLacksBase)),
+        ] {
+            let mut prior = trusted(&spec, stage, run_id, base);
+            prior.witness.head_holds_base = held;
+            let priors = BTreeMap::from([(spec.name.clone(), vec![prior])]);
+            assert_eq!(
+                plan(&current, std::slice::from_ref(&spec), &priors),
+                vec![verdict],
+                "{stage:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_first_trusted_prior_covers_and_else_the_first_reason_is_given() {
+    let spec = job("lint", Class::Tree);
+    let release_push = now(Stage::ReleasePush, "400", RELEASE_BASE);
+    let mut other_tree = trusted(&spec, Stage::ReleaseRequest, "300", RELEASE_BASE);
+    other_tree.witness.tree = "tree-2".into();
+    let mut other_repo = trusted(&spec, Stage::TaskRequest, "100", TASK_BASE);
+    other_repo.witness.repo = "example/other".into();
+    let trusted_push = trusted(&spec, Stage::BasePush, "200", PUSH_BASE);
+    for (list, verdict) in [
+        (
+            vec![other_tree.clone(), trusted_push],
+            covered("lint", "200", 1),
+        ),
+        (vec![other_tree, other_repo], run("lint", Reason::OtherTree)),
     ] {
-        let mut prior = trusted(&spec, Stage::TaskRequest, "100", TASK_BASE);
-        prior.witness.head_holds_base = held;
-        let priors = BTreeMap::from([(spec.name.clone(), vec![prior])]);
+        let priors = BTreeMap::from([(spec.name.clone(), list)]);
         assert_eq!(
-            plan(&base_push, std::slice::from_ref(&spec), &priors),
+            plan(&release_push, std::slice::from_ref(&spec), &priors),
             vec![verdict]
         );
     }
@@ -618,6 +658,10 @@ fn an_earlier_scope_that_does_not_hold_the_wanted_scope_runs_again() {
     );
     assert_eq!(
         planted(|_, _, prior| prior.scope.push("unit-c".into())),
+        vec![covered("lint", "200", 1)]
+    );
+    assert_eq!(
+        planted(|_, spec, _| spec.scope = Vec::new()),
         vec![covered("lint", "200", 1)]
     );
 }
