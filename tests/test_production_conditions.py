@@ -394,6 +394,8 @@ def test_review_families(released: Path, form: str) -> None:
         if "broken: [" in text:
             continue
         way = EXPECTED.get(label)
+        if label == "2.4 opened" and form == "inline":
+            way = None
         if form == "folded" and label in {
             "1.2 workflow",
             "1.2 job",
@@ -443,4 +445,39 @@ def test_inline_rules_and_folded_needs(released: Path, form: str) -> None:
     )
     assert release_hits(released, {name: text}) == [
         f"{name}: job `ship` deploys to production on {PULL}; only a push to `main` may start it"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "way"),
+    [
+        (
+            WORKFLOW,
+            workflow("block", f"{MAIN_REF} || ({REQUEST} || {MAIN_REF})", ON_PR)[1],
+            PULL,
+        ),
+        (WORKFLOW, deploy("  push:\n    branches: [main,\n      develop]\n"), DEV_PUSH),
+        (
+            GITLAB,
+            pipeline("inline", "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH")[1],
+            DEV_PUSH,
+        ),
+        (
+            GITLAB,
+            "ship:\n  environment: production\n  rules:\n    - {if: '$CI_COMMIT_BRANCH == \"develop\"'}\n",
+            ANY,
+        ),
+        (
+            GITLAB,
+            pipeline("block", f'{LAB_MAIN} || ($CI_PIPELINE_SOURCE=="push")')[1],
+            ANY,
+        ),
+    ],
+)
+def test_grouped_or_inline_structure(
+    released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, way: str
+) -> None:
+    on_default(monkeypatch, "develop")
+    assert release_hits(released, {name: text}) == [
+        f"{name}: job `ship` deploys to production on {way}; only a push to `main` may start it"
     ]
