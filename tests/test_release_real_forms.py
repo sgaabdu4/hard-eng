@@ -4,11 +4,9 @@ from pathlib import Path
 
 import pytest
 from release_fixture import (
-    CHECKS,
     DONE,
     GITHUB_WORDS,
     GITLAB_MOVE_FIX,
-    GITLAB_RULES_FIX,
     MR_RULE,
     NEVER_ON_MAIN,
     PIPELINE,
@@ -16,13 +14,11 @@ from release_fixture import (
     UNREAD,
     WORKFLOW,
     chain,
-    fixed,
     github,
     gitlab,
     hits,
     journeys,
     on_default,
-    printed,
     released_root,
     staging_jobs,
 )
@@ -311,21 +307,20 @@ def test_a_real_github_form_gets_its_verdict(
     assert staging_jobs(found) == jobs
 
 
-def test_the_real_github_refusal_prints_the_line_that_makes_it_pass(
+def test_the_real_github_refusal_names_the_form_that_makes_it_pass(
     released: Path,
 ) -> None:
     text = REAL_GITHUB["form-3"]
-    [hit] = [
-        hit for hit in hits(released, WORKFLOW, text) if " deploys to staging " in hit
-    ]
-    assert printed(hit) == [
-        (
-            "if: ${{ ((!cancelled()) && (github.event_name != 'pull_request' || "
-            "github.event.pull_request.head.repo.full_name == github.repository)) && github.base_ref != 'main' }}"
-        )
-    ]
-    assert hit.endswith(CHECKS)
-    assert staging_jobs(hits(released, WORKFLOW, fixed(text, hit))) == []
+    found = hits(released, WORKFLOW, text)
+    [hit] = [hit for hit in found if " deploys to staging " in hit]
+    assert hit.endswith(DONE + GITHUB_WORDS)
+    condition = "github.event.pull_request.head.repo.full_name == github.repository)"
+    after = hits(
+        released,
+        WORKFLOW,
+        text.replace(condition, condition + " && github.base_ref != 'main'"),
+    )
+    assert after == [other for other in found if other != hit]
 
 
 REAL_RULES = (
@@ -362,11 +357,46 @@ def test_the_real_gitlab_jobs_are_refused_together_and_pass_once_all_three_are_f
     found = hits(released, PIPELINE, REAL_GITLAB)
     assert staging_jobs(found) == ["deploy1", "deploy2", "journeys"]
     together = chain("deploy1", "deploy2", "journeys")
-    assert all(hit.endswith(DONE + GITLAB_RULES_FIX + together) for hit in found)
+    assert all(hit.endswith(DONE + GITLAB_MOVE_FIX + together) for hit in found)
     assert UNREAD not in "".join(found)
-    first = fixed(REAL_GITLAB, found[0])
+    first = guarded(REAL_GITLAB, "deploy1")
     assert staging_jobs(hits(released, PIPELINE, first)) == ["deploy2", "journeys"]
     text = REAL_GITLAB
-    for hit in found:
-        text = fixed(text, hit)
+    for job in ("deploy1", "deploy2", "journeys"):
+        text = guarded(text, job)
     assert hits(released, PIPELINE, text) == []
+
+
+def guarded(text: str, job: str) -> str:
+    """The pipeline with the named first rule added to the job's own `rules`, by hand."""
+    at = text.index("  rules:\n", text.index(f"\n{job}:\n")) + len("  rules:\n")
+    return text[:at] + NEVER_ON_MAIN + text[at:]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "jobs"),
+    [
+        (PIPELINE, REAL_GITLAB, ["deploy1", "deploy2", "journeys"]),
+        (WORKFLOW, REAL_GITHUB["form-3"], ["deploy"]),
+    ],
+    ids=["gitlab", "github"],
+)
+def test_each_ci_file_loads_once_in_the_staging_rule(
+    released: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    text: str,
+    jobs: list[str],
+) -> None:
+    from yaml.composer import Composer
+
+    parses: list[str] = []
+    real = Composer.get_single_node
+
+    def counted(composer: Composer) -> object:
+        parses.append(name)
+        return real(composer)
+
+    monkeypatch.setattr(Composer, "get_single_node", counted)
+    assert staging_jobs(hits(released, name, text)) == jobs
+    assert parses == [name]

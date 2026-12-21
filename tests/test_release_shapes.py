@@ -1,23 +1,21 @@
-"""The staging rule reads each GitLab job, a pages job too, judges a value of another type as unread, and prints exact GitLab lines only for rules written at the job (#1617)."""
+"""The staging rule reads each GitLab job, a pages job too, judges a value of another type as unread, and gives each refusal the rule in words, never lines to insert (#1617)."""
 
 from pathlib import Path
 
 import pytest
 from release_fixture import (
     DONE,
-    GITLAB_MOVE_FIX,
-    GITLAB_RULES_FIX,
     MR_PIPELINE,
     MR_RULE,
+    NEEDS_UNREAD,
     NEVER_ON_MAIN,
     PIPELINE,
     PR,
+    SHARED,
     UNREAD,
     WORKFLOW,
-    fixed,
     github,
     gitlab,
-    printed,
     released_root,
     staging_jobs,
 )
@@ -64,6 +62,7 @@ def test_each_key_that_the_gitlab_reader_leaves_out_is_no_job_by_the_keyword_ref
     assert set(GITLAB_GLOBAL_KEYS) == set(GLOBAL_BY_SOURCE)
 
 
+WORDS = ("Make `github.base_ref != 'main'` ", "Give it `rules:` whose first item ")
 TYPES = {
     "true": "true",
     "false": "false",
@@ -139,8 +138,7 @@ def test_a_value_of_another_type_is_unread_and_never_an_error(
     heads = [hit.split(DONE)[0] for hit in found]
     assert len(heads) == 1
     assert UNREAD in heads[0] or "as the reader cannot read its `" in heads[0]
-    assert "Set the job's condition" not in found[0]
-    assert "Put these lines first" not in found[0]
+    assert found[0].split(DONE)[1].startswith(WORDS)
 
 
 @pytest.mark.parametrize(
@@ -172,47 +170,17 @@ ORIGINS = {
     "alias": gitlab(
         "  rules: *shared\n", MR_PIPELINE + ".lists:\n  mr: &shared\n" + MR_RULE
     ),
-    "extends": gitlab("  extends: .common\n", MR_PIPELINE + COMMON),
-    "included-template": gitlab(
-        "  extends: .remote\n", MR_PIPELINE + "include:\n  - local: templates.yml\n"
-    ),
     "item-alias": gitlab(
         "  rules:\n    - *mr\n",
         MR_PIPELINE
         + '.items:\n  - &mr\n    if: $CI_PIPELINE_SOURCE == "merge_request_event"\n',
     ),
-    "job-alias": MR_PIPELINE
-    + ".base: &base\n  environment: staging\n  script: ./deploy.sh\n"
-    + f"  rules:\n{MR_RULE}deploy: *base\n",
+    "extends": gitlab("  extends: .common\n", MR_PIPELINE + COMMON),
+    "included-template": gitlab(
+        "  extends: .remote\n", MR_PIPELINE + "include:\n  - local: templates.yml\n"
+    ),
     "plain-list": gitlab(f"  rules:\n{MR_RULE}"),
 }
-
-
-@pytest.mark.parametrize("origin", ORIGINS)
-def test_exact_gitlab_lines_print_only_for_rules_written_at_the_job(
-    released: Path, origin: str
-) -> None:
-    found = staging_hits_of(released, PIPELINE, ORIGINS[origin])
-    assert len(found) == 1
-    fix = found[0].split(DONE)[1]
-    want = GITLAB_RULES_FIX if origin == "plain-list" else GITLAB_MOVE_FIX
-    assert fix.startswith(want)
-
-
-def test_a_github_job_written_as_an_alias_gets_the_rule_in_words(
-    released: Path,
-) -> None:
-    text = (
-        github(PR, "github.actor != 'bot'").replace(
-            "  deploy:\n", "  deploy: &deploy\n"
-        )
-        + "  again: *deploy\n"
-    )
-    found = staging_hits_of(released, WORKFLOW, text)
-    assert len(found) == 2
-    assert all(hit.split(DONE)[1].startswith("Make ") for hit in found)
-
-
 OTHER_GITHUB = (
     "  review:\n    runs-on: ubuntu-latest\n    environment: preview\n"
     "    steps:\n      - run: ./review.sh\n"
@@ -224,33 +192,179 @@ OTHER_GITLAB = (
     "guarded:\n  environment: staging\n  script: ./guarded.sh\n"
     f"  rules:\n{NEVER_ON_MAIN}{MR_RULE}"
 )
-EXACT = {
-    "github-no-condition": (WORKFLOW, github(extra=OTHER_GITHUB)),
+GUARD = "    if: github.base_ref != 'main'\n"
+BOT = "    if: github.actor != 'bot'\n"
+BOT_GUARDED = "    if: github.actor != 'bot' && github.base_ref != 'main'\n"
+DEPLOY_RULES = "  script: ./deploy.sh\n  rules:\n"
+SHARED_RULES = (
+    MR_PIPELINE
+    + f"deploy:\n  environment: staging\n{DEPLOY_RULES}{MR_RULE}"
+    + "review:\n  environment: preview\n  script: ./review.sh\n"
+    + "  rules: !reference [deploy, rules]\n"
+    + "copy:\n  extends: deploy\n"
+    + "lint:\n  script: ./lint.sh\n  rules: !reference [deploy, rules]\n"
+    + f"other:\n  environment: preview\n  script: ./other.sh\n  rules:\n{MR_RULE}"
+)
+INLINE_NEVER = (
+    "[{if: '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == \"main\"', when: never}, "
+    "{when: on_success}]"
+)
+PASS_FORMS = {
+    "github-alias-with-no-condition": (
+        WORKFLOW,
+        github(PR).replace("  deploy:\n", "  deploy: &deploy\n")
+        + "  again: *deploy\n"
+        + OTHER_GITHUB,
+        [("  deploy: &deploy\n", "  deploy: &deploy\n" + GUARD)],
+        {"deploy", "again"},
+    ),
+    "gitlab-rules-shared-by-reference-and-extends": (
+        PIPELINE,
+        SHARED_RULES,
+        [
+            (DEPLOY_RULES, DEPLOY_RULES + NEVER_ON_MAIN),
+            (
+                "./lint.sh\n  rules: !reference [deploy, rules]\n",
+                f"./lint.sh\n  rules:\n{MR_RULE}",
+            ),
+        ],
+        {"deploy", "review", "copy"},
+    ),
+    "github-unread-needs": (
+        WORKFLOW,
+        github(PR, "github.actor != 'bot'", extra=OTHER_GITHUB).replace(
+            "    environment: staging\n    steps:\n      - run: ./deploy.sh\n",
+            "    needs: {build: true}\n"
+            "    environment: staging\n    steps:\n      - run: ./deploy.sh\n",
+        ),
+        [(BOT, BOT_GUARDED)],
+        {"deploy"},
+    ),
+    "gitlab-unread-needs": (
+        PIPELINE,
+        gitlab(f"  needs: build\n  rules:\n{MR_RULE}")
+        + "build:\n  script: ./build.sh\n"
+        + OTHER_GITLAB,
+        [("  needs: build\n  rules:\n", "  needs: build\n  rules:\n" + NEVER_ON_MAIN)],
+        {"deploy"},
+    ),
+    "gitlab-inline-rules": (
+        PIPELINE,
+        gitlab("  rules: [{when: on_success}]\n") + OTHER_GITLAB,
+        [("  rules: [{when: on_success}]\n", f"  rules: {INLINE_NEVER}\n")],
+        {"deploy"},
+    ),
+    "github-no-condition": (
+        WORKFLOW,
+        github(extra=OTHER_GITHUB),
+        [("  deploy:\n", "  deploy:\n" + GUARD)],
+        {"deploy"},
+    ),
     "github-plain-condition": (
         WORKFLOW,
         github(PR, "github.actor != 'bot'", extra=OTHER_GITHUB),
+        [(BOT, BOT_GUARDED)],
+        {"deploy"},
     ),
-    "github-whole-expression": (
-        WORKFLOW,
-        github(PR, "${{ github.actor != 'bot' }}", extra=OTHER_GITHUB),
+    "gitlab-own-rules": (
+        PIPELINE,
+        gitlab(f"  rules:\n{MR_RULE}") + OTHER_GITLAB,
+        [(DEPLOY_RULES, DEPLOY_RULES + NEVER_ON_MAIN)],
+        {"deploy"},
     ),
-    "gitlab-own-rules": (PIPELINE, gitlab(f"  rules:\n{MR_RULE}") + OTHER_GITLAB),
-    "gitlab-no-rules": (PIPELINE, gitlab("") + OTHER_GITLAB),
+    "gitlab-no-rules": (
+        PIPELINE,
+        gitlab("") + OTHER_GITLAB,
+        [
+            (
+                "  script: ./deploy.sh\n",
+                DEPLOY_RULES + NEVER_ON_MAIN + "    - when: on_success\n",
+            )
+        ],
+        {"deploy"},
+    ),
 }
 
 
-def by_job(found: list[str]) -> dict[str, str]:
-    return {hit.split("`")[1]: hit for hit in found}
+def refused(found: list[str]) -> set[str]:
+    return {hit.split("`")[1] for hit in found}
 
 
-@pytest.mark.parametrize("case", EXACT)
-def test_the_printed_lines_of_one_job_change_only_that_job(
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [(PIPELINE, text) for text in ORIGINS.values()]
+    + [(name, text) for name, text, _, _ in PASS_FORMS.values()],
+    ids=[*ORIGINS, *PASS_FORMS],
+)
+def test_every_staging_refusal_gives_the_rule_in_words(
+    released: Path, name: str, text: str
+) -> None:
+    found = staging_hits_of(released, name, text)
+    assert found
+    for hit in found:
+        fix = hit.split(DONE)[1]
+        assert fix.startswith(WORDS)
+        assert SHARED in fix
+        assert "lines first" not in fix
+        assert "Set the job's condition" not in fix
+        assert "Give it these" not in fix
+
+
+@pytest.mark.parametrize("case", PASS_FORMS)
+def test_the_named_pass_form_makes_the_job_pass_and_keeps_every_other_verdict(
     released: Path, case: str
 ) -> None:
-    name, text = EXACT[case]
-    before = by_job(staging_hits_of(released, name, text))
-    assert sorted(before) == ["deploy", "review"]
-    assert printed(before["deploy"])
-    assert not before["deploy"].split(DONE)[1].startswith(("Make ", "Give it `rules:`"))
-    after = by_job(staging_hits_of(released, name, fixed(text, before["deploy"])))
-    assert after == {"review": before["review"]}
+    name, text, edits, jobs = PASS_FORMS[case]
+    before = refused(staging_hits_of(released, name, text))
+    assert jobs <= before
+    assert before - jobs
+    for old, new in edits:
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    assert refused(staging_hits_of(released, name, text)) == before - jobs
+
+
+BUILD = "  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./build.sh\n"
+
+
+def needing(value: str, name: str) -> str:
+    if name == WORKFLOW:
+        return (
+            github(PR, "github.actor != 'bot'").replace(
+                "    environment:", f"    needs: {value}\n    environment:"
+            )
+            + BUILD
+        )
+    return (
+        gitlab(f"  needs: {value}\n  rules:\n{MR_RULE}")
+        + "build:\n  script: ./build.sh\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "unread"),
+    [
+        (WORKFLOW, "{build: true}", True),
+        (PIPELINE, "build", True),
+        (WORKFLOW, "build", False),
+        (WORKFLOW, "[build]", False),
+        (PIPELINE, "[build]", False),
+        (PIPELINE, "[{job: build, optional: true}]", False),
+    ],
+    ids=[
+        "github-mapping",
+        "gitlab-string",
+        "github-string",
+        "github-list",
+        "gitlab-list",
+        "gitlab-optional-job",
+    ],
+)
+def test_an_unread_needs_value_is_named_and_a_valid_one_is_read(
+    released: Path, name: str, value: str, unread: bool
+) -> None:
+    [hit] = staging_hits_of(released, name, needing(value, name))
+    head = hit.split(DONE)[0]
+    assert head.split("`")[1] == "deploy"
+    assert head.endswith(NEEDS_UNREAD) == unread
+    assert UNREAD not in head
