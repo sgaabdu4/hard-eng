@@ -757,6 +757,27 @@ def test_a_ticked_row_in_each_form_of_the_row_reader_is_judged(
     assert _faults(repository, base) == [NO_FILE]
 
 
+@pytest.mark.parametrize("shipped", [True, False], ids=["shipped", "unshipped"])
+def test_a_row_that_the_shipping_base_holds_gets_no_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, shipped: bool
+) -> None:
+    import ship_record
+
+    row = f"- [x] Regression: the total skips tax; `total` → `{TEST}::test_tax`"
+    base = git(repository, "rev-parse", "HEAD")
+    if shipped:
+        _rows_and_test(repository, monkeypatch, row)
+        tip = git(repository, "rev-parse", "HEAD")
+    else:
+        write(repository, {"src/old.py": "x = 0\n"})
+        tip = commit(repository, "shipped")
+        _rows_and_test(repository, monkeypatch, row)
+    write(repository, {"src/other.py": "y = 1\n"})
+    commit(repository, "after the shipping base")
+    monkeypatch.setattr(ship_record, "shipped_scope", Mock(return_value=("main", tip)))
+    assert _faults(repository, base) == ([] if shipped else [NO_FILE])
+
+
 @pytest.mark.parametrize("argv", ["check", "stop"])
 def test_blockers_text_and_bad_coverage_rows_give_both_reports_in_one_run(
     repository: Path,
