@@ -331,7 +331,10 @@ def shard_needs_dart(
         and part.isdecimal()
         and isinstance(count, int)
     ):
-        names = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
+        again = second_run_files(root, group, gate, gate["command"], base, sizes)
+        names = split(shard_weights(root, group, base, sizes, again), count)[
+            int(part) - 1
+        ]
     else:
         names = sorted(sizes)
     return any(_code_uses_dart(base / name) for name in names)
