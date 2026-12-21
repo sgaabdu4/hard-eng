@@ -77,6 +77,13 @@ struct Change {
 }
 
 pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
+    if root.as_os_str().is_empty() {
+        return Err(InstallError::new(
+            "The root is empty.".into(),
+            "run `hard-eng install --root <project folder>` with the path of the project folder."
+                .into(),
+        ));
+    }
     apply(root).map_err(|error| InstallError {
         next: format!("{}, then run `{command}` again.", error.next),
         ..error
