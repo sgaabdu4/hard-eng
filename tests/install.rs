@@ -834,3 +834,46 @@ fn following_the_claude_link_advice_installs() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_root_reached_through_a_link_installs_into_the_real_folder() -> Tested {
+    let base = scratch::scratch("install-linked-root")?;
+    fs::create_dir_all(base.join("real/project"))?;
+    symlink("real/project", base.join("direct"))?;
+    symlink("real", base.join("above"))?;
+    for given in ["direct", "above/project"] {
+        fs::remove_file(base.join("real/project/AGENTS.md")).ok();
+        installed(&base.join(given))?;
+        assert_eq!(
+            read(&base, "real/project/AGENTS.md")?,
+            marked_block(),
+            "{given}"
+        );
+        assert!(
+            fs::symlink_metadata(base.join("direct"))?
+                .file_type()
+                .is_symlink()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_linked_claude_folder_is_read_only_to_check_its_file() -> Tested {
+    let base = scratch::scratch("install-linked-claude-folder")?;
+    support::write(&base, "shared/CLAUDE.md", "# Shared rules\n")?;
+    fs::create_dir(base.join("project"))?;
+    symlink("../shared", base.join("project/.claude"))?;
+    let before = tree(&base)?;
+    let said = refused(&base.join("project"), "a linked .claude folder")?;
+    assert!(said.contains(".claude/CLAUDE.md"), "{said}");
+    assert_eq!(tree(&base)?, before);
+    let rule_link = scratch::scratch("install-rule-link-words")?;
+    symlink("elsewhere.md", rule_link.join("AGENTS.md"))?;
+    let said = refused(&rule_link, "a linked AGENTS.md")?;
+    assert!(
+        said.contains("never writes through a link and never reads a rule file through one"),
+        "{said}"
+    );
+    Ok(())
+}
