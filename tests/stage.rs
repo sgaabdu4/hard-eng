@@ -579,3 +579,51 @@ fn a_record_of_another_tree_runs_again() {
         vec![run("lint", Reason::OtherTree)]
     );
 }
+
+#[test]
+fn an_earlier_scope_that_does_not_hold_the_wanted_scope_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.scope = vec!["unit-a".into()]),
+        vec![run("lint", Reason::ScopeNotHeld)]
+    );
+    assert_eq!(
+        planted(|_, _, prior| prior.scope = Vec::new()),
+        vec![run("lint", Reason::ScopeNotHeld)]
+    );
+    assert_eq!(
+        planted(|_, _, prior| prior.scope.push("unit-c".into())),
+        vec![covered("lint", "200", 1)]
+    );
+}
+
+#[test]
+fn a_record_scope_wider_than_the_host_scope_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.scope = vec!["unit-a".into()]),
+        vec![run("lint", Reason::ScopeNotHeld)]
+    );
+}
+
+#[test]
+fn a_store_hit_record_runs_again() {
+    assert_eq!(
+        planted_record(|record| record.evidence = Evidence::StoreHit {
+            path: "reports/lint.json".into(),
+            key: "key-1".into(),
+        }),
+        vec![run("lint", Reason::StoreHit)]
+    );
+}
+
+#[test]
+fn a_base_that_the_source_lacks_runs_every_tree_and_diff_job() {
+    assert_eq!(
+        release_push_case(false),
+        vec![
+            run("lint", Reason::BaseNotInSource),
+            run("release-source", Reason::BaseNotInSource),
+            run("ship", Reason::LiveJob),
+            run("live-look", Reason::LiveJob),
+        ]
+    );
+}
