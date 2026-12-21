@@ -1,6 +1,7 @@
 """CI proofs use the same test, gate and runner as the suite."""
 
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from test_regression_owed import (
     _one,
 )
 from test_regression_red import _python_group, _setup_calc_fix
+
+import proof_owner
 
 
 @pytest.mark.parametrize(
@@ -149,3 +152,81 @@ def test_uv_rights(repository: Path, head: bool, offline: bool) -> None:
         assert "--offline" in cmd and "--no-sync" in cmd
         assert "--upgrade-package" not in cmd
     assert [cmd[i + 1] for i, word in enumerate(cmd) if word == "--with"] == tools
+
+
+def _launch_case(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str, before: bool
+) -> RegressionCandidate:
+    if before:
+        monkeypatch.setattr(proof_owner, "_head_node", lambda *args: args[3].node)
+    if case in {"shell", "setup", "exit"}:
+        store = repository.parent / "store"
+        store.mkdir()
+        monkeypatch.setattr(bun_reach, "pinned_bun", lambda: ("pin", store))
+        if case == "exit":
+            runner = store / "bun"
+            runner.write_text("#!/bin/sh\nexit 127\n")
+            runner.chmod(0o755)
+        prefix = "missing-setup" if case == "setup" else "mkdir -p coverage"
+        groups = _one("javascript", ["sh", "-c", f"{prefix} && bun test"])
+        path, name = "tests/tax.test.ts", "tax"
+        write(repository, path, 'test("tax", () => {});\n')
+    else:
+        commands = {
+            "outer": ["absent-python", "-m", "pytest"],
+            "module": [sys.executable, "-I", "-S", "-m", "pytest"],
+            "other": [sys.executable, "-m", "missing_module", "pytest"],
+            "unknown": [sys.executable, "-m", "unittest"],
+        }
+        groups = [_python_group(cmd=commands[case])]
+        path, name = TEST, "test_tax"
+        write(repository, path, "def test_tax():\n    assert False\n")
+    _configure(repository, groups)
+    commit(repository, "test tax")
+    write(repository, "calc", "fixed\n")
+    return RegressionCandidate(
+        path, name, name, frozenset({"calc"}), commit(repository, "fix")
+    )
+
+
+@pytest.mark.parametrize("case", ["outer", "module", "shell"])
+@pytest.mark.parametrize("before", [False, True])
+def test_missing_runner(
+    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, case: str, before: bool
+) -> None:
+    cand = _launch_case(repository, monkeypatch, case, before)
+    reason = (
+        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
+        "code before the fix"
+    )
+    assert ci(_bare(), [cand]) == _expect(reason, f"{cand.path}::{cand.node}")
+
+
+@pytest.mark.parametrize(
+    "case,before",
+    [
+        ("unknown", False),
+        ("other", False),
+        ("setup", False),
+        ("exit", False),
+        ("other", True),
+        ("setup", True),
+        ("exit", True),
+    ],
+)
+def test_launch_failure(
+    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, case: str, before: bool
+) -> None:
+    cand = _launch_case(repository, monkeypatch, case, before)
+    out = ci(_bare(), [cand], fails=True)
+    name = f"`{cand.path}::{cand.node}`"
+    if before:
+        assert out[0].startswith(
+            f"FAIL {name} did not run and fail on the pre-fix tree"
+        )
+    else:
+        assert out[0] == (
+            f"FAIL {name} fails at the head, so it cannot prove the fix; "
+            "make it pass at the head first."
+        )
+    assert out[-1] == owed.FAILED
