@@ -509,9 +509,13 @@ def _diff_header_paths(line: str) -> tuple[str, ...]:
     return (rest[:half],) if same and rest[:half] == rest[half + 3 :] else ()
 
 
-def _note_gone(line: str, header: tuple[str, ...], gone: dict[str, str]) -> None:
+def _note_gone(
+    line: str, header: tuple[str, ...], gone: dict[str, str], born: set[str] | None
+) -> None:
     if line.startswith("deleted file mode ") and header:
         gone[header[0]] = ""
+    elif line.startswith("new file mode ") and header and born is not None:
+        born.add(header[-1])
     elif line.startswith("rename from "):
         gone[_unquote_path(line[12:])] = ""
     elif line.startswith("rename to ") and gone:
@@ -523,8 +527,9 @@ def changed_lines(
     joins: dict[str, list[int]] | None = None,
     files: set[str] | None = None,
     gone: dict[str, str] | None = None,
+    born: set[str] | None = None,
 ) -> ChangedLines:
-    """Added and removed (line number, text) pairs per file of a zero-context diff; `gone` maps each path the diff deletes to "" and each path it renames to its new path."""
+    """Added and removed (line number, text) pairs per file of a zero-context diff; `gone` maps each path the diff deletes to "" and each path it renames to its new path, and `born` gets each path the diff adds."""
     added: dict[str, list[tuple[int, str]]] = {}
     removed: dict[str, list[tuple[int, str]]] = {}
     name, old, new, in_hunk = "", 0, 0, False
@@ -551,7 +556,7 @@ def changed_lines(
         ):
             name = header_path(line[4:])
         elif not in_hunk and gone is not None:
-            _note_gone(line, header, gone)
+            _note_gone(line, header, gone, born)
         if files is not None and not in_hunk:
             files.update(_diff_header_paths(line))
     return added, removed

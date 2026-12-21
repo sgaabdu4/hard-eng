@@ -292,14 +292,17 @@ def finding_origins(
     deleted: dict[str, str] = {}
     repaired: dict[str, str] = {}
     based: dict[str, str] = {}
+    born: set[str] = set()
     branch = _changed_lines(root, base, revision, deleted)
     repairs = _changed_lines(root, last, revision, repaired) if last else {}
-    joins = _base_changes(root, last, base, based) if last else {}
+    joins = _base_changes(root, last, base, (based, born)) if last else {}
     if branch is None or repairs is None or joins is None:
         return None
     for place in places:
         name, _, line = place.rpartition(":")
-        if name in repaired and name not in based:
+        if (name in repaired and name not in based) or (
+            name in deleted and name in born
+        ):
             kind = "repair"
         elif name in deleted:
             kind = "first_change"
@@ -324,14 +327,14 @@ def _line_origin(
 
 
 def _base_changes(
-    root: Path, last: str, base: str, gone: dict[str, str]
+    root: Path, last: str, base: str, paths: tuple[dict[str, str], set[str]]
 ) -> dict[str, Change] | None:
     record = json.loads(store(root, last).with_suffix(".json").read_text())
     cover = record.get("covers")
     previous = review_tree(cover) or cover
     if not previous:
         return None
-    return _changed_lines(root, previous, base, gone) if previous != base else {}
+    return _changed_lines(root, previous, base, *paths) if previous != base else {}
 
 
 def _uncitable(names: Iterable[str]) -> bool:
@@ -355,9 +358,13 @@ def _reviewed_line(number: int, since: Change) -> int:
 
 
 def _changed_lines(
-    root: Path, start: str, revision: str, gone: dict[str, str] | None = None
+    root: Path,
+    start: str,
+    revision: str,
+    gone: dict[str, str] | None = None,
+    born: set[str] | None = None,
 ) -> dict[str, Change] | None:
-    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff. `gone` gets each path that the diff deletes."""
+    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff. `gone` gets each path that the diff deletes, and `born` each path that it adds."""
     from challenge_carry import SUBMODULES
     from comments import changed_lines
 
@@ -373,7 +380,7 @@ def _changed_lines(
         return None
     beside: dict[str, list[int]] = {}
     names: set[str] = set()
-    added, removed = changed_lines(listed.stdout, beside, names, gone)
+    added, removed = changed_lines(listed.stdout, beside, names, gone, born)
     names |= {*added, *removed, *beside}
     return {
         name: (
