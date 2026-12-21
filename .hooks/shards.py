@@ -27,6 +27,7 @@ from shard_discovery import (
 )
 
 SHARD_TIMES_FILE = "hard-eng.shard-times.json"
+SLOW_PERCENTILE = 90
 DART_TEST_USAGE = re.compile(
     r"\b(?:from\s+dart_coverage\b|import\s+dart_coverage\b"
     r"|text_readers\.read\(\s*['\"]dart['\"]"
@@ -160,7 +161,7 @@ def shard_weights(
     sizes: dict[str, int],
     repeated: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
-    """Use committed deterministic millisecond weights when present, scaling size for new files; a file that CI runs a second time counts twice."""
+    """Use committed deterministic millisecond weights when present; a file with no time weighs the 90th percentile of them, and a file that CI runs a second time counts twice."""
     weights = scaled_weights(_load_shard_times(root, group, base), sizes)
     return {
         name: weight * 2 if name in repeated else weight
@@ -197,12 +198,9 @@ def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, in
     }
     if not known:
         return sizes
-    total_ms = sum(known.values())
-    total_bytes = max(sum(sizes[name] for name in known), 1)
-    return {
-        name: known[name] if name in known else max(1, (size * total_ms) // total_bytes)
-        for name, size in sizes.items()
-    }
+    ordered = sorted(times.values())
+    slow = ordered[(SLOW_PERCENTILE * len(ordered) + 99) // 100 - 1]
+    return {name: known.get(name, slow) for name in sizes}
 
 
 def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float]:
