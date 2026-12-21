@@ -162,8 +162,10 @@ def test_a_job_that_did_its_work_on_this_tree_is_reused(
     code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines == [
         "reused=true",
-        f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {asked.head}, "
-        "which has this tree.",
+        (
+            f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {asked.head}, "
+            "which has this tree."
+        ),
     ]
     assert code == 0
     assert asked.calls == [
@@ -586,8 +588,10 @@ def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
     code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines == [
         "reused=true",
-        f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
-        "which has this tree, 1 step back.",
+        (
+            f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
+            "which has this tree, 1 step back."
+        ),
     ]
     assert code == 0
     assert len(asked.calls) == 8
@@ -597,8 +601,10 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
     "a-real-run-two-steps-back": (
         lambda asked: None,
         "reused=true",
-        f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
-        "which has this tree, 2 steps back.",
+        (
+            f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
+            "which has this tree, 2 steps back."
+        ),
         12,
     ),
     "a-covered-job-at-each-depth": (
