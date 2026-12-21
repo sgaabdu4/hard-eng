@@ -4,8 +4,8 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-import change_size
 import fold as fold_module
+import plan_parent
 import pytest
 from challenge import earlier_reviews, store
 from conftest import commit, git
@@ -151,7 +151,7 @@ def test_a_fold_that_adds_a_history_problem_is_refused(
     def rules(root: Path, point: str | None) -> list[Callable[[], object]]:
         return [rule]
 
-    monkeypatch.setattr(change_size, "_history", rules)
+    monkeypatch.setattr(plan_parent, "history_jobs", rules)
     with pytest.raises(ValueError, match="a history rule broke"):
         fold(repository, base, 2)
     assert git(repository, "rev-parse", "HEAD") == head
