@@ -218,13 +218,16 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
 def unchanged_words(
     branch: Branch, plan: str, row: OrderedRow, added: int | None
 ) -> list[str]:
-    """A file word of a Regression row whose test the branch adds names a file that a commit of the branch changes (#1611)."""
+    """A file word of a Regression row whose test the branch adds is a path of the project or of a branch commit (#1611); a path whose fix is not committed yet waits for it."""
     path, _, node, files = row
-    lost = [w for w in sorted(files) if all(w not in c.files for c in branch.commits)]
-    if added is None or not lost or branch.before_update(added):
+    if added is None:
+        return []
+    unchanged = files.difference(*(c.files for c in branch.commits))
+    lost = sorted(w for w in unchanged if not (branch.root / w).exists())
+    if not lost or branch.before_update(added):
         return []
     named = ", ".join(f"`{word}`" for word in lost)
-    fault = f"names {named}, which no commit of this branch changes"
+    fault = f"names {named}, which is no path of the project or of a branch commit"
     return [f"{plan}: the Regression row of `{path}::{node}` {fault}; {FIXED_PATH}"]
 
 
