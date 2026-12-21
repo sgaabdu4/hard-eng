@@ -81,7 +81,7 @@ const textLines = (el, side) => {
   const lines = lineBoxes(ownText(el));
   return lines.length ? lines : null;
 };
-const hard = (el, side) => el.matches("img,svg,video,canvas,hr") || (el.matches(CONTROLS) && !textLines(el, side)) || (box.has(el) && drawsSide(el, side));
+const hard = (el, side) => el.matches(CONTROLS + ",img,svg,video,canvas,hr") || (box.has(el) && drawsSide(el, side));
 const inkEdge = (el, bottom) => {
   let edge = null;
   const side = bottom ? "Bottom" : "Top";
