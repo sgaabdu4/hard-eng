@@ -2,12 +2,14 @@
 
 import json
 import random
+import re
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import ci_jobs
 import gate_config
 import pytest
 import shards
@@ -57,6 +59,9 @@ def file_name(name: str) -> str:
 def short_name(path: str) -> str:
     folder, _, leaf = path.removeprefix("tests/").removesuffix(".py").rpartition("/")
     return f"{folder + '/' if folder else ''}{leaf.removeprefix('test_')}"
+
+
+TEN = {file_name(f"t{number:02d}"): number * 1000 for number in range(1, 11)}
 
 
 def build(
@@ -167,13 +172,22 @@ def test_the_split_and_the_second_run_read_the_change_list_once(
 def test_a_file_with_no_recorded_time_weighs_the_90th_percentile(
     tmp_path: Path,
 ) -> None:
-    ten = {file_name(f"t{number:02d}"): number * 1000 for number in range(1, 11)}
-    (tmp_path / shards.SHARD_TIMES_FILE).write_text(json.dumps(ten))
+    (tmp_path / shards.SHARD_TIMES_FILE).write_text(json.dumps(TEN))
     for size in (1, 10**6):
-        sizes = {name: 100 for name in ten} | {file_name("new"): size}
+        sizes = {name: 100 for name in TEN} | {file_name("new"): size}
         weights = shards.shard_weights(tmp_path, pytest_group(".", []), tmp_path, sizes)
         assert weights[file_name("new")] == 9000
         assert weights[file_name("t05")] == 5000
+
+
+def test_a_deleted_file_with_a_slow_time_does_not_move_the_weight_of_a_new_file(
+    tmp_path: Path,
+) -> None:
+    gone = {**TEN, file_name("gone"): 999999}
+    (tmp_path / shards.SHARD_TIMES_FILE).write_text(json.dumps(gone))
+    sizes = {name: 100 for name in TEN} | {file_name("new"): 1}
+    weights = shards.shard_weights(tmp_path, pytest_group(".", []), tmp_path, sizes)
+    assert weights[file_name("new")] == 9000
 
 
 def test_one_changed_byte_moves_no_file(
@@ -192,11 +206,15 @@ def refuse(*_: object, **__: object) -> None:
     raise AssertionError("the split reads no clock, network or random source")
 
 
-def git(folder: Path, *words: str) -> None:
+def git(folder: Path, *words: str) -> str:
     identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
-    subprocess.run(
-        ["git", *identity, *words], cwd=folder, check=True, capture_output=True
-    )
+    return subprocess.run(
+        ["git", *identity, *words],
+        cwd=folder,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
 
 
 def test_two_runs_on_one_commit_give_equal_lists_on_every_shard(
@@ -305,48 +323,7 @@ def test_shard_times_names_nothing_when_every_file_has_a_time(
     )
 
 
-def test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import ci_setup
-
-    build(tmp_path, SIZES, TIMES)
-    (tmp_path / "uv.lock").write_text("")
-    (tmp_path / ".hooks").mkdir()
-    (tmp_path / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
-    (tmp_path / file_name("beta")).write_text("import dart_coverage\n")
-    group = pytest_group(".", [shard_gate(3)])
-    group["checks"][0]["command"] = ["uv", "run", "pytest"]
-
-    def with_dart(*base: str) -> list[str]:
-        return [
-            part
-            for part in ("1", "2", "3")
-            if "dart@latest"
-            in ci_setup.impact_tools(
-                tmp_path, shards.shard_groups([group], part), [group], *base
-            )
-        ]
-
-    judge_against(monkeypatch, tmp_path, "", set())
-    assert with_dart() == ["3"]
-    judge_against(monkeypatch, tmp_path, "main", {file_name("beta")})
-    assert with_dart() == ["2"]
-    monkeypatch.setitem(KEPT, "references", {})
-    assert with_dart("main") == ["2"]
-
-
-@pytest.mark.parametrize("base", ["0123456789abcdef0123456789abcdef01234567", "main"])
-def test_the_split_counts_twice_the_files_that_the_second_run_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
-) -> None:
-    import gitleaks_scan
-    from zone_rerun import rerun_behind_utc
-
-    build(tmp_path, SIZES, TIMES)
-    changed = {file_name("beta"), file_name("delta"), "lib.py"}
-    judge_against(monkeypatch, tmp_path, base, changed)
-    group = pytest_group(".", [shard_gate(3)])
+def watch_repeated(monkeypatch: pytest.MonkeyPatch) -> list[frozenset[str]]:
     counted: list[frozenset[str]] = []
     real_weights = shards.shard_weights
 
@@ -360,6 +337,195 @@ def test_the_split_counts_twice_the_files_that_the_second_run_runs(
         counted.append(repeated)
         return real_weights(root, group, base, sizes, repeated)
 
+    monkeypatch.setattr(shards, "shard_weights", spy)
+    return counted
+
+
+def dart_project(root: Path) -> gate_config.Group:
+    build(root, SIZES, TIMES)
+    (root / "uv.lock").write_text("")
+    (root / ".hooks").mkdir()
+    (root / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
+    (root / file_name("beta")).write_text("import dart_coverage\n")
+    group = pytest_group(".", [shard_gate(3)])
+    group["checks"][0]["command"] = ["uv", "run", "pytest"]
+    return group
+
+
+def dart_parts(root: Path, group: gate_config.Group, *base: str) -> list[str]:
+    import ci_setup
+
+    return [
+        part
+        for part in ("1", "2", "3")
+        if "dart@latest"
+        in ci_setup.impact_tools(
+            root, shards.shard_groups([group], part), [group], *base
+        )
+    ]
+
+
+def test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group = dart_project(tmp_path)
+    judge_against(monkeypatch, tmp_path, "", set())
+    assert dart_parts(tmp_path, group) == ["3"]
+    judge_against(monkeypatch, tmp_path, "main", {file_name("beta")})
+    assert dart_parts(tmp_path, group) == ["2"]
+    monkeypatch.setitem(KEPT, "references", {})
+    assert dart_parts(tmp_path, group, "main") == ["2"]
+
+
+def test_a_repository_reached_through_a_link_gets_the_answers_of_its_real_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    link.symlink_to(real)
+    group = dart_project(real)
+    counted = watch_repeated(monkeypatch)
+    seen = {}
+    for root in (real, link):
+        counted.clear()
+        judge_against(monkeypatch, root, "main", {file_name("beta")})
+        seen[root.name] = (lists(root), dart_parts(root, group), set(counted))
+    twice = {frozenset({file_name("beta")})}
+    assert seen == {
+        "real": (BETA_TWICE, ["2"], twice),
+        "link": (BETA_TWICE, ["2"], twice),
+    }
+
+
+class Starts:
+    counting = False
+    count = 0
+
+
+STARTS = Starts()
+BASE_STARTS = {"none": 4, "source": 3, "test": 3, "both": 3}
+CHANGES: dict[str, dict[str, str]] = {
+    "none": {},
+    "source": {"app.py": "A = 2\n"},
+    "test": {file_name("beta"): "import dart_coverage\n" + "#" * 800},
+    "both": {
+        "app.py": "A = 2\n",
+        file_name("beta"): "import dart_coverage\n" + "#" * 800,
+    },
+}
+OUTPUT_LINE = re.compile(r"[a-z_]+=\S.*")
+
+
+def count_starts(event: str, _arguments: tuple[object, ...]) -> None:
+    if STARTS.counting and event == "subprocess.Popen":
+        STARTS.count += 1
+
+
+sys.addaudithook(count_starts)
+
+
+def never_proven(*_: object, **__: object) -> bool:
+    return False
+
+
+def impact_project(root: Path, lock: bool, monkeypatch: pytest.MonkeyPatch) -> str:
+    for name in (
+        "GITHUB_ACTIONS",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_JOB",
+        "CI_NODE_INDEX",
+        "CI_JOB_NAME",
+        "GITLAB_CI",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    plain_settings(monkeypatch)
+    build(root, SIZES, TIMES)
+    (root / "hard-eng.gates.json").write_text(json.dumps(suite_config(3)))
+    (root / "uv.lock").write_text("")
+    (root / "app.py").write_text("A = 1\n")
+    if lock:
+        (root / ".hooks").mkdir()
+        (root / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
+    for words in (
+        ("init", "-q", "-b", "main"),
+        ("add", "-A"),
+        ("commit", "-qm", "one"),
+    ):
+        git(root, *words)
+    return git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("kind", ["present", "unknown", "empty", "zero"])
+def test_impact_prints_only_output_lines_for_every_base(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    first = impact_project(tmp_path, True, monkeypatch)
+    base = {"present": first, "unknown": "deadbeef" * 5, "empty": "", "zero": "0" * 40}
+    for name, text in CHANGES["both"].items():
+        (tmp_path / name).write_text(text)
+    capsys.readouterr()
+    for job in ("1", "rest", None):
+        assert (
+            ci_jobs.impact_outputs(
+                tmp_path, base[kind], never_proven, ci_jobs.NO_LANGUAGES, job
+            )
+            == 0
+        )
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.partition("=")[0] for line in lines] == [
+            "docs_only",
+            "tools",
+            "runner",
+            "apple",
+        ], job
+        assert all(OUTPUT_LINE.fullmatch(line) for line in lines), job
+
+
+@pytest.mark.parametrize("lock", [True, False], ids=["with the lock", "without it"])
+def test_impact_starts_no_more_processes_than_the_base(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lock: bool,
+) -> None:
+    base = impact_project(tmp_path, lock, monkeypatch)
+    over = {}
+    for change, edits in CHANGES.items():
+        (tmp_path / "app.py").write_text("A = 1\n")
+        (tmp_path / file_name("beta")).write_text("#" * SIZES["beta"])
+        for name, text in edits.items():
+            (tmp_path / name).write_text(text)
+        for job in ("1", "rest", None):
+            STARTS.count = 0
+            STARTS.counting = True
+            ci_jobs.impact_outputs(
+                tmp_path, base, never_proven, ci_jobs.NO_LANGUAGES, job
+            )
+            STARTS.counting = False
+            capsys.readouterr()
+            if STARTS.count > BASE_STARTS[change]:
+                over[f"{job} / {change}"] = (STARTS.count, BASE_STARTS[change])
+    assert over == {}
+
+
+@pytest.mark.parametrize("base", ["0123456789abcdef0123456789abcdef01234567", "main"])
+def test_the_split_counts_twice_the_files_that_the_second_run_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    import gitleaks_scan
+    from zone_rerun import rerun_behind_utc
+
+    build(tmp_path, SIZES, TIMES)
+    changed = {file_name("beta"), file_name("delta"), "lib.py"}
+    judge_against(monkeypatch, tmp_path, base, changed)
+    group = pytest_group(".", [shard_gate(3)])
+    counted = watch_repeated(monkeypatch)
     ran: list[list[str]] = []
 
     def stand_in(
@@ -368,7 +534,6 @@ def test_the_split_counts_twice_the_files_that_the_second_run_runs(
         ran.append(command)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(shards, "shard_weights", spy)
     monkeypatch.setattr(gitleaks_scan, "run_gate_command", stand_in)
     for part in ("1", "2", "3"):
         chosen = shards.shard_groups([group], part)[0]
