@@ -788,6 +788,8 @@ fn usage_and_preparation_errors_end_without_a_pass() -> Fine {
 #[test]
 fn analyzer_counts_success_failure_and_no_change() -> Fine {
     let mut repo = ws::repo("owed-dart", false)?;
+    git_probe(&repo, "exit 1")?;
+    let probe = repo.root.with_file_name("bin");
     let sdk = repo.root.with_file_name("sdk");
     let dart = sdk.join("bin/dart");
     fs::create_dir_all(sdk.join("bin"))?;
@@ -824,7 +826,23 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
         "0 passed here, 1 failed: dart-analyze, 0 owed"
     );
     fs::remove_dir(record)?;
-    executable(&dart, "echo >> main.dart")?;
+    let out = repo.run_with_env(
+        "check",
+        &[(
+            "PATH",
+            &format!("{}:{path}", hard_eng::git::path_text(&probe)?),
+        )],
+    )?;
+    assert!(ws::text(&out.stderr).contains("git add failed"));
+    assert_eq!(
+        last(&out, 1, false),
+        "0 passed here, 1 failed: dart-analyze, 0 owed"
+    );
+    executable(
+        &dart,
+        r#"echo >> main.dart
+echo '{"version":1,"diagnostics":[]}'"#,
+    )?;
     let moved = last(&run()?, 1, false);
     assert!(
         moved.starts_with(
