@@ -130,6 +130,8 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
         jobs = workflow_jobs(yaml.safe_load((root / uses).read_text(encoding="utf-8")))
     except yaml.YAMLError:
         return f"{uses}, which is not valid YAML."
+    if not all(isinstance(key, str) for key in jobs):
+        return f"{uses}, which has a job key that is not a plain string."
     if job in jobs:
         return f"{uses}, which has a job {job}."
     for inner in jobs.values():
