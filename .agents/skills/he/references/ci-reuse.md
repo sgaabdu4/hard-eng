@@ -1,11 +1,14 @@
 # Reuse a passed job on GitHub Actions
 
-Only a heavy job whose result depends solely on the tree may ask. If the work fits an existing Hard Eng gate or local-stack job, put it there without adding a `reuse` step.
+Add a `reuse` step only to a heavy job whose result depends only on the files in the commit. If a Hard Eng gate or local-stack job fits the work, put it there with no `reuse` step.
 Never add `reuse` to deploys, staging journeys, live checks, Hard Eng’s own gate jobs, matrix jobs or called workflows.
 
-Use a runner with uv and the GitHub CLI. Keep setup unconditional. Match `--job` to the job key and put this exact `if` on every later step.
+The job needs uv and the GitHub CLI. The `ubuntu-latest` software list shows the GitHub CLI and not uv, so install uv before the reuse step.
+Pass `--job` the job key. Omit the job `name`, or set it to the job key. Steps before the reuse step have no `if`.
+Give the reuse step an `id`. Each later step has only `if: steps.<id>.outputs.reused != 'true'`, with that `id`.
+Read no secret except `secrets.GITHUB_TOKEN`, in the job or workflow `env`.
 Remove commented reuse commands and move other steps that name `hard-eng.py` to a job without reuse.
-The check misses commands hidden by YAML escapes inside a word or assembled at run time from variables, expressions or script files.
+Write each `hard-eng.py` command as plain text. `check` cannot see a command built from variables, expressions, scripts or YAML escapes.
 
 ```yaml
 name: Tests
@@ -36,5 +39,6 @@ jobs:
         run: ./scripts/test.sh
 ```
 
+`check` needs the reuse step, its `id`, the job key and the `if` lines. `fetch-depth`, `GH_TOKEN` and `permissions` serve the command.
 GitHub records a skipped step when the earlier run covers this tree. Hard Eng follows that record back to the run that did the work.
-A skip inside a script can look like fresh success. A second condition can hide a real pass.
+Skip work only through the step's `if`, never inside a script, and add no second condition.
