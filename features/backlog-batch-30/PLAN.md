@@ -106,7 +106,7 @@ Deliverables: None
 
 Owners: At the branch point, `.hooks/ci_usage.py:352` is the sole caller of `_pull_request_head`. Lines 665 and 373 reach it on a push through `covering_revision`. A real release merge (#1662) has a previous base outside the head, with the same tree as the merge base. Two tests use this arm, `tests/test_ci_usage.py:546` and `tests/test_reuse_evidence.py:271`. The job command calls `covering_revision` at `.hooks/reuse_evidence.py:288` and `:348` with no base. It refuses request runs and checks the push job itself.
 Same cause: #1617 left the existing proof unchanged. Searched covering callers, delivery-only reuse, job evidence, impact and check. Only the push proof uses the equal-base exception. Both impact and check can skip the release history.
-Single source: Keep host proof in `.hooks/ci_usage.py`, check selection in `.hooks/shipping.py` and reuse the history and attribution owners in `.hooks/gitleaks_scan.py` and `.hooks/commit_attribution.py`. Searched hooks and workflows for other copies.
+Single source: Keep host proof in `.hooks/ci_usage.py`, check selection in `.hooks/shipping.py` and reuse the history and attribution owners in `.hooks/gitleaks_scan.py` and `.hooks/commit_attribution.py`. Searched hooks and workflows for other copies. The release proof follows the previous push in each host check suite. The impact and check paths share its result through the existing per-command references.
 
 ## Decisions + authorization
 
@@ -187,10 +187,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: #1639 failed first on the reverted base. The focused CI usage, delivery reuse and job evidence tests now pass 220 cases. The ordinary request makes no host calls and a contained push makes four.
+Evidence: #1639 failed first on the reverted base. The focused CI usage, delivery reuse and job evidence tests now pass 220 cases. The ordinary request makes no host calls and a contained push makes four. #1640 failed first on a green tip after a failed push and on skipped history. All 24 release cases passed. All three changed test files passed 244 cases with CI set. A current task request still asks nothing.
 E2E: N/A — no interactive journey, exercise CI decisions with local Git and stubbed host replies.
 Real service: Required — GitHub Actions: compare the changed host reads with real branch and workflow records before completion.
 AI calls: N/A — no model calls in CI proof.
-Retro: #1639 escaped the test gate. Kept tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass and its equal-tree neighbor. The reader corrections are covered by the plan review. #1640 still needs a regression.
+Retro: #1639 escaped the test gate. Kept tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass and its equal-tree neighbor. The reader corrections are covered by the plan review. #1640 escaped the same gate. Kept tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes and tests/test_ci_reuse_delivery.py::test_proven_release_checks_history. The fallback test now runs a gate. The existing lint, type and plan checks caught local edits.
 Delivery target: Merge
 Delivery: Pending — required remote proof.

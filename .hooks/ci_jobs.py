@@ -248,13 +248,13 @@ def impact_outputs(
     from ci_mise_cache import mise_store_kept, proven_outputs
     from ci_setup import push_base, require_ci_base
     from dependency_graph import DOCS_ROLES
-    from gate_config import affected_groups, parse_config
+    from gate_config import affected_groups, config_groups, parse_config
     from gate_times import STORE_VARIABLE
-    from project_files import keeping
+    from project_files import KEPT, keeping
 
     require_ci_base(base, root)
     base = push_base(root, base) or base
-    done = carried = False
+    done = carried = history = False
     kept_store = bool(os.environ.get(STORE_VARIABLE))
     mise_kept = mise_store_kept()
     is_shard = str(shard).isdecimal() or bool(os.environ.get("CI_NODE_INDEX"))
@@ -269,6 +269,7 @@ def impact_outputs(
         keeping("references", "listings"),
     ):
         done = proven(base, judge=None)
+        history = ("release", str(root)) in KEPT["references"] and not is_shard
         if done and not is_shard:
             from debt_change import judged_update
 
@@ -290,17 +291,14 @@ def impact_outputs(
             root, base, shard, languages, carried, mise_kept, is_shard, skip_carry
         )
         print(
-            "docs_only=true\nproven=true\nrunner="
+            f"docs_only=true\nproven={'false' if history else 'true'}\nrunner="
             + impact_runner([])
             + f"\napple={str(apple).lower()}"
             + tail
         )
         return 0
     config = parse_config((root / "hard-eng.gates.json").read_text())
-    groups: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
-    ]
+    groups = config_groups(config)
     with redirect_stdout(sys.stderr):
         selected = affected_groups(root, groups, base)
         needed = language_groups(selected, languages)
