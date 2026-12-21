@@ -351,6 +351,19 @@ def test_a_changed_package_folder_runs_the_proof_again(
     assert [project.check(), project.check()] == [True, False]
 
 
+def test_a_variable_of_a_script_in_another_folder_runs_the_proof_again(
+    case: Callable[[str], Case],
+) -> None:
+    project = case("javascript")
+    script = {"scripts": {"unit": "bun test --flag=$INNER_FLAG"}}
+    write(project.repo, "app/package.json", json.dumps(script))
+    project.folder, project.command = ".", ["bun", "--cwd=app", "run", "unit"]
+    project.patch.setenv("INNER_FLAG", "1")
+    assert [project.check(), project.check()] == [True, False]
+    project.patch.setenv("INNER_FLAG", "2")
+    assert [project.check(), project.check()] == [True, False]
+
+
 def _amend_plan(case: Case) -> None:
     write(case.repo, PLAN, "plan, amended\n")
     git(case.repo, "add", PLAN)
