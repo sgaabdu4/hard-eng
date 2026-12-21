@@ -3,7 +3,7 @@
 import re
 from collections.abc import Callable
 
-from release_deploys import node_of, parsed, staging
+from release_deploys import VALUE, Node, staging
 
 GLOB_MARKS = set("*?[+!")
 COMPARISON = re.compile(r"\s*([A-Za-z_][\w.-]*)\s*(==|!=)\s*'((?:[^']|'')*)'\s*")
@@ -22,7 +22,12 @@ def ci_document(
         from gitlab_ci import gitlab_pipeline
 
         return gitlab_pipeline(text)
-    document = (parsed(text) or (None,))[0]
+    import yaml
+
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
     if not isinstance(document, dict):
         return None
     jobs = document.get("jobs")
@@ -34,7 +39,14 @@ def ci_document(
 
 
 def is_staging(job: dict[object, object]) -> bool:
-    return staging(node_of(job.get("environment")))
+    """Whether the job's environment names staging or preview, read by the environment reader that the production rule uses."""
+    value = job.get("environment")
+    node: Node = (
+        {VALUE: "", **{str(k): {VALUE: str(v)} for k, v in value.items()}}
+        if isinstance(value, dict)
+        else {VALUE: "" if value is None else str(value)}
+    )
+    return staging(node)
 
 
 def names(value: object) -> list[str]:
