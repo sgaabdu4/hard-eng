@@ -7,7 +7,7 @@ The evidence covers Linux. Each row distinguishes the production job from an iso
 | File graph, machine store, booking table and report reader work together | Not proven | The file graph is for inspection. It keeps the package selection and can add packages. No stored job is narrowed by the file graph. |
 | The machine store shares passing results | Proven | The round 6 repair run of `cargo test --locked --test store second_worktree` passed all four cases. Five TypeScript jobs restored reports. In the pure Dart trial the first worktree stored a pass and the second hit twice. |
 | The booking table admits work and recovers leases | Proven | In the two-worktree Linux sweep with a 1,536 MiB ceiling, 15 of 19 arrivals waited. The trial killed five parents. No process was killed for memory and no lease remained. Lint and format each reused their own peak across three file lists in two projects. The observer caught a short reservation and a missing lease removal. |
-| A no-change run starts no tool and ends under 0.1 s | Not proven | The real copy had no warm Bun starts. Flutter had no warm Dart start. At 50,000 files the four- and eight-worker medians met 100 ms at loads of 8.36 and 6.91 on eight CPUs. Both worst times exceeded it. At load 15.32 to 14.86 the [repeat](../README.md#warm-verification-on-linux) missed both targets even at eight workers (104.212 ms median, 160.979 worst). Git still runs. |
+| A no-change run starts no tool and ends under 0.1 s | Not proven | The [parallel directory trial](#parallel-directory-trial) met the time target on all 20 hits in the standard 50,000-file fixture. No job tool started. Git still ran 19 times per trace. The earlier [repeat under heavier load](../README.md#warm-verification-on-linux) missed the target. The new build has no repeat at that load. |
 | Two worktrees of one tree share each stored job result | Proven | Five TypeScript jobs and the pure Dart control hit across worktrees. The generated Flutter app also hit in a linked worktree using the same external packages. |
 | A job kind excluded from storage stays uncached | Proven | The switch-off scan ran on a warm store. Four invalid analyzer reports each ran twice without a hit. |
 | A shared package test hit supplies its coverage file to changed-line cover | Proven | For both covered and uncovered edits the restored LCOV bytes and the coverage verdict matched the forced run. |
@@ -43,6 +43,27 @@ Each size had 20 warm runs with an aged digest index. Load is the one-minute ave
 | 8 | 5,000 | 18.713 | 26.358 | 0 | 7.414 | 7.07 |
 | 8 | 50,000 | 89.456 | 119.458 | 4 | 72.688 | 6.91 |
 | 8 | 200,000 | 248.237 | 312.596 | 20 | 215.882 | 6.54 |
+
+### Parallel directory trial
+
+The earlier walk listed and sorted the tree before it checked file metadata. When a saved index exists, the new walk splits sibling folders between workers and checks metadata while decoding that index. In a folder with more than 256 regular files, workers share the remaining file checks after the walk. It still checks every path, link and file. A complete match reuses the tree digest without copying each file digest.
+
+The comparison ran `SIZE=<files> python3 s3-time.py <trial> s3-newbase s3-newhead` on eight Linux CPUs at nice level +15 under the shared lock. The two release builds were `345f30ca7` and `f0452d02f`. They ran `hard-eng verify --base HEAD --records <folder>` on the same generated fixture, alternating which build went first. Each build had two empty-store runs after the files aged, 20 hits and three separate process traces per size and layout. The standard fixture added files in folders of 100. A second layout put all generated files in one folder. Load is the one-minute average at the first hit. Times are milliseconds. CPU is median user and system time together, including children.
+
+| Files | Build | Load | Cold runs | Warm median | Worst | Above 100 ms | Walk median | Worst walk | CPU |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5,000 | Before | 8.43 | 133.944, 139.999 | 17.291 | 22.110 | 0 | 6.330 | 10.265 | 30.918 |
+| 5,000 | After | 8.43 | 131.388, 135.018 | 18.564 | 27.736 | 0 | 7.739 | 11.383 | 29.678 |
+| 50,000 | Before | 9.42 | 321.001, 298.766 | 66.977 | 96.237 | 0 | 49.782 | 81.788 | 165.687 |
+| 50,000 | After | 9.42 | 272.785, 287.016 | 54.366 | 81.018 | 0 | 40.066 | 61.218 | 155.174 |
+| 50,000 flat | Before | 6.67 | 305.400, 404.948 | 67.895 | 161.167 | 2 | 50.610 | 129.560 | 167.267 |
+| 50,000 flat | After | 6.67 | 312.879, 389.949 | 65.644 | 95.046 | 0 | 50.457 | 75.872 | 160.849 |
+| 200,000 | Before | 7.23 | 1139.366, 969.354 | 278.693 | 357.452 | 20 | 244.553 | 323.551 | 637.463 |
+| 200,000 | After | 7.23 | 945.733, 902.764 | 212.861 | 333.244 | 20 | 185.446 | 303.497 | 589.295 |
+
+At 50,000 files in the standard layout the warm median improved by a factor of 1.232. The cold median fell from 309.883 to 279.901 ms. With the generated files in one folder the gain was smaller, a factor of 1.034. At 5,000 files the warm median and worst time rose. At 200,000 files every hit exceeded 100 ms.
+
+All 24 traces showed 19 Git starts and no job tool. Both jobs passed throughout. The JUnit cases, LCOV bytes and coverage evidence agreed with the cold control for each fixture. Every hit restored the exact JUnit bytes of its source run. Two separate trials checked a file among 32 sibling folders and a file beyond the first 256 in one folder. Changing each saved metadata field or the clock boundary forced a fresh read. Changing the installed bytes while restoring size and modification time failed the test that read them.
 
 ## Offline Flutter trial
 
