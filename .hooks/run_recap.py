@@ -38,6 +38,14 @@ class Tally:
         path, _, node, _, fix = cand
         self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{node}"
 
+    def other_job(
+        self, root: Path, owner: tuple[Group, Gate], cand: Candidate, shard: str | None
+    ) -> bool:
+        path, _, node, _, fix = cand
+        if part := other_shard(root, *owner, path, shard):
+            self.elsewhere.setdefault(int(part), set()).add((path, node, fix))
+        return part is not None
+
     def missing(
         self,
         root: Path,
@@ -45,10 +53,7 @@ class Tally:
         cand: Candidate,
         shard: str | None,
     ) -> None:
-        path, _, node, _, fix = cand
-        if part := other_shard(root, *owners[0], path, shard):
-            self.elsewhere.setdefault(int(part), set()).add((path, node, fix))
-        else:
+        if not self.other_job(root, owners[0], cand, shard):
             self.owe(no_head(owners), cand)
 
     def report(self, failed: int) -> None:
