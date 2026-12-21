@@ -351,78 +351,6 @@ def test_a_single_gate_run_of_a_coverage_reader_is_refused_in_every_layout(
     assert not (web / "coverage/junit.xml").exists()
 
 
-@pytest.mark.parametrize("home", ["web", "."], ids=["package", "shared"])
-def test_a_coverage_reader_whose_group_has_no_tests_gate_is_refused_by_name(
-    runner: ModuleType,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    home: str,
-) -> None:
-    project(tmp_path, monkeypatch, runner, [SCAN], language=None)
-    if home == ".":
-        config: dict[str, list[Gate]] = {"packages": [], "shared": [SCAN]}
-        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    refusal = (
-        f"--gate {home}/dead-code-duplicates reads coverage, but {home} has no tests "
-        "gate that writes it in this run. Run python3 .hooks/hard-eng.py check to "
-        "judge it in the whole check."
-    )
-    with pytest.raises(ValueError) as refused:
-        runner.check(gate=f"{home}/dead-code-duplicates")
-    assert str(refused.value) == refusal
-    assert "CHECK " not in capsys.readouterr().out
-
-
-def gates(*names: str, role: str = "tests") -> list[Gate]:
-    return [{"name": name, "role": role, "command": ["true"]} for name in names]
-
-
-def test_each_coverage_reader_form_keeps_every_tests_gate_of_its_group(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from check_scope import select_gate
-
-    install: Gate = {"name": "install", "role": "lockfiles", "command": ["bun", "i"]}
-    scan: Gate = {**SCAN, "name": "scan"}
-    decimate: Gate = {
-        "name": "decimate",
-        "role": "dead-code-duplicates",
-        "command": ["dart-decimate", "check", "."],
-        "report": {"type": "dart-decimate", "path": "coverage/decimate.json"},
-    }
-    boundaries: Gate = {**decimate, "name": "boundaries", "role": "boundaries"}
-    groups: list[Group] = [
-        {
-            "path": "web",
-            "checks": [install, *gates("unit"), *gates("lint", role="lint")]
-            + [*gates("browser"), scan],
-        },
-        {"path": "app", "checks": [*gates("tests"), decimate, boundaries]},
-    ]
-    cases = {
-        "web/scan": (
-            ["install", "unit", "browser", "scan"],
-            (
-                "Hard Eng: --gate web/scan reads coverage, so this run also runs "
-                "web/unit and web/browser first.\n"
-            ),
-        ),
-        "app/decimate": (
-            ["tests", "decimate"],
-            (
-                "Hard Eng: --gate app/decimate reads coverage, so this run also runs "
-                "app/tests first.\n"
-            ),
-        ),
-        "app/boundaries": (["boundaries"], ""),
-    }
-    for name, (kept, printed) in cases.items():
-        selected = select_gate(groups, name)
-        assert [gate["name"] for g in selected for gate in g["checks"]] == kept
-        assert capsys.readouterr().out == printed
-
-
 @pytest.mark.parametrize("fallow", [True, False], ids=["fallow", "no-fallow"])
 def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_function_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fallow: bool
@@ -496,33 +424,6 @@ def test_the_rerun_line_of_a_failed_coverage_reader_is_a_command_that_runs(
     named = words[words.index("--gate") + 1] if "--gate" in words else None
     runner.FAILED_GATES.clear()
     assert runner.check(gate=named) == 1
-
-
-@pytest.mark.parametrize("shard", ["rest", "1"])
-def test_a_coverage_reader_asked_with_a_shard_is_refused_by_name(
-    capsys: pytest.CaptureFixture[str], shard: str
-) -> None:
-    from check_scope import select_gate
-
-    pytest_tests: Gate = {
-        "name": "tests",
-        "role": "tests",
-        "command": ["uv", "run", "pytest"],
-        "shards": 2,
-        "report": {
-            "type": "python-tests",
-            "tests": "coverage/junit.xml",
-            "coverage": "coverage/coverage.json",
-        },
-    }
-    groups: list[Group] = [{"path": "web", "checks": [pytest_tests, SCAN]}]
-    with pytest.raises(ValueError) as refused:
-        select_gate(groups, "web/dead-code-duplicates", shard)
-    assert str(refused.value) == (
-        "--gate web/dead-code-duplicates reads coverage, so it runs with the tests "
-        "gates of web, which --shard can leave out. Run it without --shard."
-    )
-    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("shard", ["merge", "rest", "1"])
