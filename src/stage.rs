@@ -331,17 +331,10 @@ fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
             job: name,
             why: Reason::LiveJob,
         },
-        (Class::Tree | Class::Diff, _)
-            if has_twin(priors)
-                || priors.iter().any(|prior| {
-                    matches!(prior.found, Found::Ambiguous) && earlier_record(now, job, prior)
-                }) =>
-        {
-            Verdict::Run {
-                job: name,
-                why: Reason::RecordAmbiguous,
-            }
-        }
+        (Class::Tree | Class::Diff, _) if ambiguous(now, job, priors) => Verdict::Run {
+            job: name,
+            why: Reason::RecordAmbiguous,
+        },
         (Class::Tree | Class::Diff, _) => {
             let mut first = None;
             for prior in priors {
@@ -366,13 +359,17 @@ fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
     }
 }
 
-fn has_twin(priors: &[Prior]) -> bool {
-    priors.iter().enumerate().any(|(index, prior)| {
-        priors.iter().skip(index + 1).any(|other| {
-            other.witness.run_id == prior.witness.run_id
-                && other.witness.attempt == prior.witness.attempt
-                && other.witness.job == prior.witness.job
-        })
+fn ambiguous(now: &Now, job: &JobSpec, priors: &[Prior]) -> bool {
+    let held: Vec<&Prior> = priors
+        .iter()
+        .filter(|prior| earlier_record(now, job, prior))
+        .collect();
+    held.iter().enumerate().any(|(index, prior)| {
+        matches!(prior.found, Found::Ambiguous)
+            || held.iter().skip(index + 1).any(|other| {
+                other.witness.run_id == prior.witness.run_id
+                    && other.witness.attempt == prior.witness.attempt
+            })
     })
 }
 
@@ -380,4 +377,5 @@ fn earlier_record(now: &Now, job: &JobSpec, prior: &Prior) -> bool {
     now.stage.earlier().contains(&prior.witness.stage)
         && prior.witness.run_id != now.run_id
         && prior.witness.job == job.name
+        && matches!(prior.found, Found::Record(_) | Found::Ambiguous)
 }
