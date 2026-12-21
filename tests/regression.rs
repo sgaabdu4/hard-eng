@@ -1,5 +1,5 @@
 use hard_eng::regression::{
-    Base, Choice, Commit, Fault, Row, Run, Side, State, Test, choose, prove,
+    Base, Choice, Commit, Fault, Line, Row, Run, Side, State, Test, choose, lines, prove,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -511,5 +511,47 @@ fn a_test_that_did_not_start_before_the_fix_is_no_proof() {
     assert_eq!(
         prove(Run::DidNotStart, Run::Passed),
         State::Failed(vec![(Side::Replay, Run::DidNotStart)])
+    );
+}
+
+fn line(id: &str, choice: Choice) -> Line {
+    Line {
+        id: id.into(),
+        choice,
+    }
+}
+
+#[test]
+fn a_bad_row_leaves_the_line_of_the_good_row_unchanged_issue_1634() {
+    let mut good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    good.id = "good".into();
+    let mut bad = good.clone();
+    bad.id = "bad".into();
+    bad.fixes = set(&["add_total"]);
+    let mut old = row(FIRST, &[FIRST], &[]);
+    old.id = "old".into();
+    old.at_base = true;
+    let good_line = line("good", replay(1, FIRST));
+    let bad_line = line(
+        "bad",
+        Choice::Faulty(vec![
+            Fault::FixNeverChanged(texts(&["add_total"])),
+            Fault::NoFixAfterStart,
+        ]),
+    );
+    let old_line = line("old", Choice::Settled);
+    assert_eq!(lines(&[]), vec![]);
+    assert_eq!(
+        lines(&[bad.clone(), good.clone(), old.clone(), bad.clone()]),
+        vec![
+            bad_line.clone(),
+            good_line.clone(),
+            old_line.clone(),
+            bad_line.clone()
+        ]
+    );
+    assert_eq!(
+        lines(&[old, good, bad]),
+        vec![old_line, good_line, bad_line]
     );
 }
