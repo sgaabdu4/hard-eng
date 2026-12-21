@@ -2,16 +2,20 @@
 
 import os
 import shutil
+import subprocess
 import sys
 import time
 import venv
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import Mock
 
 import bun_reach
 import gate_schedule
 import pytest
 import regression_commands
+import regression_red
+import regression_reports
 import test_regression_owed as owed
 from conftest import commit
 from plan_order import RegressionCandidate
@@ -381,3 +385,63 @@ def test_wrong_result(
             == f"FAIL `{owed.TAX}` fails at the head, so it cannot prove the fix; make it pass at the head first."
         )
     assert out[-1] == owed.FAILED
+
+
+@pytest.mark.parametrize("runner", ["dart", "xcode", "swift"])
+@pytest.mark.parametrize("name", ["tax", "other"])
+def test_pre_fix_test_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: str, name: str
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    lang = "dart" if runner == "dart" else "swift"
+    path = "test/calc_test.dart" if lang == "dart" else "Tests/Calc.swift"
+    cmd = ["xcodebuild" if runner == "xcode" else runner, "test"]
+    group = _one(lang, cmd)[0]
+    gate = group["checks"][0]
+    missing: list[str] = []
+    item = regression_red.Target(
+        path,
+        "tax",
+        "tax",
+        frozenset(),
+        "before",
+        group,
+        gate,
+        on_missing=missing.append,
+    )
+    monkeypatch.setattr(regression_red, "build_run", Mock(return_value=(cmd, {}, tree)))
+    nodes = [
+        {
+            "nodeType": "Test Case",
+            "nodeIdentifier": f"Tests/Calc/{name}()",
+            "result": "Failed",
+        }
+    ]
+    monkeypatch.setattr(
+        regression_reports, "_xcode_test_nodes", Mock(return_value=(nodes, tree))
+    )
+
+    def run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[0] == "xcrun":
+            return subprocess.CompletedProcess(
+                args, 0, '{"failedTests":1,"passedTests":0}'
+            )
+        if runner == "xcode":
+            (tmp_path / regression_red.XCODE_RESULT_BUNDLE).mkdir()
+        if runner == "swift":
+            Path(args[args.index("--xunit-output") + 1]).write_text(
+                f'<testsuite><testcase name="{name}"><failure/></testcase></testsuite>'
+            )
+        events = (
+            '{"type":"suite","suite":{"id":1,"path":"test/calc_test.dart"}}\n'
+            '{"type":"testStart","test":{"id":2,"suiteID":1,"name":"' + name + '"}}\n'
+            '{"type":"testDone","testID":2,"result":"failure","hidden":false,"skipped":false}\n'
+            '{"type":"done","success":false}\n'
+        )
+        return subprocess.CompletedProcess(args, 1, events)
+
+    monkeypatch.setattr(regression_red, "run_in_group", run)
+    problem = regression_red._run_one_target(tree, tree, item, 60)
+    assert missing == []
+    assert (problem is None) == (name == "tax")
