@@ -1,9 +1,26 @@
 """CI proofs use the same test, gate and runner as the suite."""
 
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
+import bun_reach
+import gate_schedule
 import pytest
-from test_regression_owed import PROVED, TEST, _ci_check
+import test_regression_owed as owed
+from conftest import commit
+from plan_order import RegressionCandidate
+from test_plan_order import write
+from test_regression_owed import (
+    PROVED,
+    TEST,
+    Owe,
+    _bare,
+    _ci_check,
+    _configure,
+    _expect,
+    _one,
+)
 from test_regression_red import _python_group, _setup_calc_fix
 
 
@@ -31,3 +48,74 @@ def test_pytest_selector(
     )
     code, out = _ci_check(repository, base, [_python_group()], monkeypatch, capsys)
     assert (code, out[0]) == (0, PROVED)
+
+
+fix = owed.fix
+
+
+@pytest.fixture
+def ci(owe: Owe) -> Iterator[Owe]:
+    gate_schedule.CI_LEAVES.set()
+    try:
+        yield owe
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+
+
+owe = owed.owe
+
+
+@pytest.mark.parametrize("folder", ["integration", "unit"])
+def test_bun_gate_by_folder(
+    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    bun = shutil.which("bun")
+    assert bun
+    monkeypatch.setattr(bun_reach, "pinned_bun", lambda: ("pin", Path(bun).parent))
+    group = _one("javascript", ["bun", "test"])[0]
+    group["path"] = "web"
+    group["checks"] = []
+    for name in ["unit", "integration"]:
+        preload = f"./{name}.ts"
+        write(repository, f"web/{name}.ts", f'process.env.SUITE = "{name}";\n')
+        command = ["bun", "test", "--preload", preload, f"tests/{name}"]
+        gate = _one("javascript", command)[0]["checks"][0]
+        gate["name"] = name
+        group["checks"].append(gate)
+    _configure(repository, [group])
+    path = f"web/tests/{folder}/tax.test.ts"
+    write(repository, "web/calc.ts", "export const tax = 1;\n")
+    write(
+        repository,
+        path,
+        'import { test, expect } from "bun:test";\n'
+        'import { tax } from "../../calc";\n'
+        f'if (process.env.SUITE !== "{folder}") throw Error("wrong suite");\n'
+        'test("tax", () => expect(tax).toBe(2));\n',
+    )
+    commit(repository, "test tax")
+    write(repository, "web/calc.ts", "export const tax = 2;\n")
+    sha = commit(repository, "fix tax")
+    cand = RegressionCandidate(path, "tax", "tax", frozenset({"web/calc.ts"}), sha)
+    starts: list[list[str]] = []
+    assert ci(_bare(), [cand], watch=starts) == [PROVED]
+    runs = [cmd for cmd in starts if "--preload" in cmd]
+    assert [cmd[cmd.index("--preload") + 1] for cmd in runs] == [f"./{folder}.ts"] * 2
+
+
+@pytest.mark.parametrize("package", [".", "edge"])
+def test_deno_package(repository: Path, ci: Owe, fix: str, package: str) -> None:
+    groups = _one("deno", ["deno", "test"])
+    groups[0]["path"] = package
+    if package != ".":
+        groups = [*_one("javascript", ["bun", "test"]), *groups]
+        for group in groups:
+            group["depends_on"] = []
+    _configure(repository, groups)
+    path = (Path(package) / "tests/tax_test.ts").as_posix()
+    write(repository, path, 'Deno.test("tax", () => {});\n')
+    cand = RegressionCandidate(path, "tax", "tax", frozenset({"calc.ts"}), fix)
+    starts: list[list[str]] = []
+    reason = f"Hard Eng has no run before the fix for deno tests of {package}/tests"
+    assert ci(_bare(), [cand], watch=starts) == _expect(reason, f"{path}::tax")
+    assert starts == []
