@@ -122,6 +122,20 @@ def test_two_rule_refusals_are_two_entries_and_count_as_two(
         *(f"  rule refusal: {rule.splitlines()[0]}" for rule in rules),
         f"Hard Eng: verification failed; {TWO}; {BLOCKED}",
     ]
+    assert debt.refused_at_end(rules)
+    err = capsys.readouterr().err.splitlines()
+    assert [line for line in err if line.startswith("Hard Eng: ")] == [
+        f"Hard Eng: {rule.splitlines()[0]}" for rule in rules
+    ]
+
+
+def test_a_failed_run_with_nothing_to_list_prints_no_block(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plans.report_stage(True, None, [], others=([], [], [], [], False))
+    assert capsys.readouterr().out.splitlines() == [
+        "Hard Eng: verification failed; the next stage is blocked."
+    ]
 
 
 def test_two_plans_with_no_journeys_line_are_two_entries_and_count_as_two(
