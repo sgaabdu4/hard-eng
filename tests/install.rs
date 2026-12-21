@@ -1081,3 +1081,270 @@ fn a_folder_or_a_link_at_a_claude_place_is_refused_with_move_it_away() -> Tested
     }
     Ok(())
 }
+
+type Step = fn(&Path) -> Tested;
+
+const MARKER_REPAIR: &str = "keep your own text and remove every Hard Eng marker from the file: each piece of text from <!-- hard-eng:start or <!-- hard-eng:end to the next --> or to the end of its line. Remove the old block text too if it is not yours";
+
+fn plant(root: &Path, name: &str, bytes: &[u8]) -> Tested {
+    if let Some(parent) = root.join(name).parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(root.join(name), bytes)?;
+    Ok(())
+}
+
+fn without_markers(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    loop {
+        let next = ["<!-- hard-eng:start", "<!-- hard-eng:end"]
+            .iter()
+            .filter_map(|mark| rest.find(mark))
+            .min();
+        let (Some(at), Some(before)) = (next, next.and_then(|at| rest.get(..at))) else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(before);
+        let from = rest.get(at..).unwrap_or_default();
+        let line_end = from.find('\n').unwrap_or(from.len());
+        let close = from.find("-->").map(|close| close + 3);
+        let cut = close.filter(|close| *close <= line_end).unwrap_or(line_end);
+        rest = from.get(cut..).unwrap_or_default();
+    }
+}
+
+fn remove_markers(root: &Path, name: &str) -> Tested {
+    let text = fs::read_to_string(root.join(name))?;
+    fs::write(root.join(name), without_markers(&text))?;
+    Ok(())
+}
+
+fn marker_rows() -> Vec<(&'static str, String)> {
+    let changed = owned("old line\n").replace("old line", "old lime");
+    vec![
+        (
+            "two start markers",
+            format!("{START}\nmine\n{START}\nmore\n"),
+        ),
+        (
+            "two blocks with plain ends",
+            format!("{START}\nmine\n{END}\n{START}\nmore\n{END}\n"),
+        ),
+        ("two starts and no end", format!("{START}\n{START}\nmine\n")),
+        ("a lone start", format!("{START}\nmine\n")),
+        ("a lone end", format!("mine\n{END}\n")),
+        ("an end before a start", format!("{END}\nmine\n{START}\n")),
+        (
+            "a block below line 1",
+            format!("mine\n```\n{START}\nexample\n{END}\n```\n"),
+        ),
+        (
+            "text beside the start marker",
+            format!("{START} own words\nmine\n"),
+        ),
+        (
+            "text beside the start and a lone end",
+            format!("{START} own words\nmine\n{END}\n"),
+        ),
+        ("a plain end marker", format!("{START}\nmine\n{END}\n")),
+        ("a changed byte", changed),
+        (
+            "a far end marker",
+            format!("{START}\n# Own rules\n- mine\n{END}\n"),
+        ),
+    ]
+}
+
+fn next_step(said: &str) -> &str {
+    said.split_once("Next step: ")
+        .and_then(|(_, next)| next.split_once(", then run `"))
+        .map_or("", |(next, _)| next)
+}
+
+fn follow_row(
+    case: &str,
+    root: &Path,
+    given: &Path,
+    repair: impl FnOnce() -> Tested,
+) -> Result<String, Box<dyn Error>> {
+    let said = refused_at(given, root, case)?;
+    repair()?;
+    let mut before = tree(root)?;
+    follow(&said, given)?;
+    let mut after = tree(root)?;
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        let kept = before.remove(Path::new(name));
+        let now = after.remove(Path::new(name));
+        if let Some(Entry::File(kept)) = kept {
+            let Some(Entry::File(now)) = now else {
+                return Err(format!("{case}: {name} is gone").into());
+            };
+            assert!(now.ends_with(&kept), "{case}: {name} lost bytes");
+        }
+    }
+    assert_eq!(after, before, "{case}: other bytes changed");
+    Ok(said)
+}
+
+#[test]
+fn every_marker_refusal_gives_one_repair_and_following_it_installs() -> Tested {
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        for (case, text) in marker_rows() {
+            let root = scratch::scratch("install-table-marker")?;
+            plant(&root, name, text.as_bytes())?;
+            let case = format!("{name}: {case}");
+            let said = follow_row(&case, &root, &root, || remove_markers(&root, name))?;
+            assert_eq!(next_step(&said), MARKER_REPAIR, "{case}");
+            assert!(
+                read(&root, name)?.contains("mine") || case.contains("changed"),
+                "{case}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_other_refusal_of_install_is_followed_to_a_pass() -> Tested {
+    let rows: Vec<(&str, Step, Step)> = vec![
+        (
+            "a byte order mark in AGENTS.md",
+            |root| plant(root, "AGENTS.md", "\u{feff}# Own\n".as_bytes()),
+            |root| plant(root, "AGENTS.md", b"# Own\n"),
+        ),
+        (
+            "a byte order mark in AGENTS.override.md",
+            |root| plant(root, "AGENTS.override.md", "\u{feff}# Own\n".as_bytes()),
+            |root| plant(root, "AGENTS.override.md", b"# Own\n"),
+        ),
+        (
+            "AGENTS.md is not UTF-8",
+            |root| plant(root, "AGENTS.md", b"own \xff line\n"),
+            |root| {
+                let bytes = fs::read(root.join("AGENTS.md"))?;
+                let valid: Vec<u8> = bytes
+                    .utf8_chunks()
+                    .flat_map(|c| c.valid().bytes())
+                    .collect();
+                plant(root, "AGENTS.md", &valid)
+            },
+        ),
+        (
+            "AGENTS.md as a live link",
+            |root| {
+                plant(root, "shared.md", b"own\n")?;
+                Ok(symlink("shared.md", root.join("AGENTS.md"))?)
+            },
+            |root| Ok(fs::remove_file(root.join("AGENTS.md"))?),
+        ),
+        (
+            "AGENTS.override.md as a dangling link",
+            |root| Ok(symlink("missing.md", root.join("AGENTS.override.md"))?),
+            |root| Ok(fs::remove_file(root.join("AGENTS.override.md"))?),
+        ),
+        (
+            "AGENTS.md as a folder",
+            |root| plant(root, "AGENTS.md/kept.md", b"own\n"),
+            |root| Ok(fs::rename(root.join("AGENTS.md"), root.join("moved-away"))?),
+        ),
+        (
+            "CLAUDE.md with rules",
+            |root| plant(root, "CLAUDE.md", b"# Shared rules\n- keep tests green\n"),
+            |root| {
+                let rules = fs::read(root.join("CLAUDE.md"))?;
+                plant(root, "AGENTS.md", &rules)?;
+                plant(root, "CLAUDE.md", b"@AGENTS.md\n")
+            },
+        ),
+        (
+            ".claude/CLAUDE.md with a relative import",
+            |root| {
+                plant(root, ".claude/docs/rules.md", b"- a nested rule\n")?;
+                plant(root, ".claude/CLAUDE.md", b"See @docs/rules.md\n")
+            },
+            |root| {
+                let rules = fs::read_to_string(root.join(".claude/CLAUDE.md"))?;
+                plant(
+                    root,
+                    "AGENTS.md",
+                    rules.replace("@docs/", "@.claude/docs/").as_bytes(),
+                )?;
+                plant(root, ".claude/CLAUDE.md", b"@../AGENTS.md\n")
+            },
+        ),
+        (
+            "CLAUDE.local.md with no pointer",
+            |root| plant(root, "CLAUDE.local.md", b"# My sandbox\n"),
+            |root| {
+                let private = fs::read(root.join("CLAUDE.local.md"))?;
+                plant(
+                    root,
+                    "CLAUDE.local.md",
+                    &[b"@AGENTS.md\n".as_slice(), &private].concat(),
+                )
+            },
+        ),
+        (
+            "CLAUDE.md as a folder",
+            |root| plant(root, "CLAUDE.md/kept.md", b"own\n"),
+            |root| Ok(fs::rename(root.join("CLAUDE.md"), root.join("moved-away"))?),
+        ),
+        (
+            ".claude/CLAUDE.md as a live link",
+            |root| {
+                plant(root, "target.md", b"# rules\n")?;
+                fs::create_dir_all(root.join(".claude"))?;
+                Ok(symlink("../target.md", root.join(".claude/CLAUDE.md"))?)
+            },
+            |root| Ok(fs::remove_file(root.join(".claude/CLAUDE.md"))?),
+        ),
+        (
+            "CLAUDE.local.md as a dangling link",
+            |root| Ok(symlink("missing.md", root.join("CLAUDE.local.md"))?),
+            |root| Ok(fs::remove_file(root.join("CLAUDE.local.md"))?),
+        ),
+    ];
+    for (case, setup, repair) in rows {
+        let root = scratch::scratch("install-table-other")?;
+        setup(&root)?;
+        follow_row(case, &root, &root, || repair(&root))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_unreadable_and_root_refusals_are_followed_to_a_pass() -> Tested {
+    let root = scratch::scratch("install-table-unreadable")?;
+    plant(&root, "AGENTS.md", b"own\n")?;
+    fs::set_permissions(root.join("AGENTS.md"), fs::Permissions::from_mode(0o000))?;
+    let out = install(&root)?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(next_step(&said), "make AGENTS.md a readable file", "{said}");
+    fs::set_permissions(root.join("AGENTS.md"), fs::Permissions::from_mode(0o644))?;
+    follow(&said, &root)?;
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\nown\n", marked_block())
+    );
+    for (given, repair) in [("file", true), ("missing", false)] {
+        let base = scratch::scratch(&format!("install-table-root-{given}"))?;
+        if repair {
+            plant(&base, given, b"a file\n")?;
+        }
+        let project = base.join(given);
+        let said = refused_at(&project, &base, given)?;
+        if repair {
+            fs::rename(&project, base.join("moved-away"))?;
+        }
+        fs::create_dir(&project)?;
+        follow(&said, &project)?;
+        assert_eq!(read(&project, "AGENTS.md")?, marked_block());
+        if repair {
+            assert_eq!(read(&base, "moved-away")?, "a file\n");
+        }
+    }
+    Ok(())
+}
