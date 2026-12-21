@@ -30,7 +30,19 @@ const MODE_BITS: u32 = 0o7777;
 const EXTENDS_LIMIT: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unnamed(pub String, pub(crate) Repair);
+pub struct Unnamed(pub String, pub(crate) Repair, pub(crate) Part);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    Digest,
+    Settings,
+}
+
+impl Unnamed {
+    fn in_settings(self) -> Self {
+        Self(self.0, self.1, Part::Settings)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Repair {
@@ -60,7 +72,7 @@ pub(crate) enum Repair {
 
 impl Repair {
     pub(crate) fn refuse(self, why: impl Into<String>) -> Unnamed {
-        Unnamed(why.into(), self)
+        Unnamed(why.into(), self, Part::Digest)
     }
 }
 
@@ -172,7 +184,7 @@ impl Disk {
 pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, Unnamed> {
     let mut text = Text::default();
     header(inputs, &mut text);
-    let closure = dependencies(inputs.root, inputs.packages)?;
+    let closure = dependencies(inputs.root, inputs.packages).map_err(Unnamed::in_settings)?;
     let disk = Disk::read(inputs.root, store, inputs.left_out)?;
     text.disk(&disk);
     settings(
@@ -180,7 +192,8 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
         inputs.starts.iter().map(|start| start.folder),
         &closure,
         &mut text,
-    )?;
+    )
+    .map_err(Unnamed::in_settings)?;
     Ok(Snapshot {
         text,
         packages: closure,
@@ -189,6 +202,14 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
 }
 
 pub fn coverage(
+    loaded: &work::Loaded,
+    test: &Named,
+    reports: &[(String, PathBuf)],
+) -> Result<String, Unnamed> {
+    coverage_key(loaded, test, reports).map_err(Unnamed::in_settings)
+}
+
+fn coverage_key(
     loaded: &work::Loaded,
     test: &Named,
     reports: &[(String, PathBuf)],
@@ -262,8 +283,13 @@ pub(crate) fn check(
     text.line(&["base", inputs.base]);
     let root = inputs.root;
     text.disk(inputs.disk);
+    check_settings(root, inputs.files, &mut text).map_err(Unnamed::in_settings)?;
+    Ok(text.finish(BTreeSet::new()))
+}
+
+fn check_settings(root: &Path, files: &[String], text: &mut Text) -> Result<(), Unnamed> {
     let mut dirs = BTreeSet::from([String::new()]);
-    for path in inputs.files {
+    for path in files {
         text.line(&["path", path]);
         for dir in Path::new(path).ancestors().skip(1) {
             dirs.insert(text_of(dir)?.to_owned());
@@ -271,9 +297,8 @@ pub(crate) fn check(
     }
     let mut wanted = config_paths(root, &dirs)?;
     wanted.extend(env_files(root, "")?);
-    wanted.extend(inputs.files.iter().cloned());
-    write_settings(root, &wanted, &mut text)?;
-    Ok(text.finish(BTreeSet::new()))
+    wanted.extend(files.iter().cloned());
+    write_settings(root, &wanted, text)
 }
 
 fn kept_value(name: &str) -> String {
@@ -352,10 +377,13 @@ pub(crate) fn test_settings<'a>(
     packages: &BTreeSet<String>,
     starts: impl Iterator<Item = &'a str>,
 ) -> Result<(), Unnamed> {
-    let closure = dependencies(&loaded.root, packages)?;
-    let mut text = Text::default();
-    settings(&loaded.root, starts, &closure, &mut text)?;
-    coverage_sources(loaded, &closure, &mut text)
+    dependencies(&loaded.root, packages)
+        .and_then(|closure| {
+            let mut text = Text::default();
+            settings(&loaded.root, starts, &closure, &mut text)?;
+            coverage_sources(loaded, &closure, &mut text)
+        })
+        .map_err(Unnamed::in_settings)
 }
 
 fn settings<'a>(
