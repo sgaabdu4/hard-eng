@@ -145,16 +145,28 @@ Document.prototype.createElement = function (...args) {
   return el;
 };
 const loads = (s) => made.has(s) && !counted.has(s) && s.isConnected && s.hasAttribute("src") && !s.noModule && RUNS.test((s.getAttribute("type") || "").trim().toLowerCase());
+const empty = new WeakSet();
+const count = (s) => {
+  counted.add(s);
+  empty.delete(s);
+  tracked(s, ["load", "error"], scripts);
+};
 new MutationObserver((records) => {
-  for (const record of records) for (const node of record.addedNodes) {
-    if (!(node instanceof Element)) continue;
-    for (const s of node.localName === "script" ? [node] : node.getElementsByTagName("script")) {
-      if (!loads(s)) continue;
-      counted.add(s);
-      tracked(s, ["load", "error"], scripts);
+  for (const record of records) {
+    if (empty.has(record.target)) {
+      if (record.type === "childList") empty.delete(record.target);
+      else if (loads(record.target)) count(record.target);
+      continue;
+    }
+    for (const node of record.addedNodes) {
+      if (!(node instanceof Element)) continue;
+      for (const s of node.localName === "script" ? [node] : node.getElementsByTagName("script")) {
+        if (loads(s)) count(s);
+        else if (made.has(s) && s.isConnected && !s.hasAttribute("src") && !s.text) empty.add(s);
+      }
     }
   }
-}).observe(document, { childList: true, subtree: true });
+}).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
 if (window.IDBFactory && window.IDBDatabase) {
   const realDbOpen = IDBFactory.prototype.open;
   IDBFactory.prototype.open = function (...args) { return tracked(realDbOpen.apply(this, args), ["success", "error"]); };
