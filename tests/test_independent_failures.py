@@ -24,7 +24,7 @@ from gate_times import gate_key
 from plan_order import RegressionCandidate
 from test_debt import ruff_lint
 from test_failure_recap import BLOCK, TWO, _checked
-from test_plan_order import ROW, plan
+from test_plan_order import FIX, PLAN, REGRESSION, ROW, TEST, fix_plan, plan
 from test_regression_red import _python_group, _write_py_report
 from test_regression_red_round10 import _bun_group
 from test_swift import app_config, flutter_app, monorepo_app, write
@@ -333,6 +333,46 @@ def test_only_the_broken_test_gate_owes_a_proof(
             ),
             "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
         ]
+
+
+def test_progress_skips_a_moved_historical_plan(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = repository / "features/old"
+    write(old, {"PLAN.md": "# Historical plan\n"})
+    base = commit(repository, "plan before stages")
+    old.rename(repository / "features/archive")
+    write(repository, {PLAN: plan()})
+    commit(repository, "archive the old plan alongside a current plan")
+    failed, lines, _ = _checked(repository, base, [], capsys)
+    assert not failed, lines
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["full", "cached"])
+def test_two_rows_for_one_late_test_count_once(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    cached: bool,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    other = "src/total.py"
+    write(
+        repository, {PLAN: fix_plan(f"{REGRESSION}\n{REGRESSION.replace(FIX, other)}")}
+    )
+    commit(repository, "one regression test covers two files")
+    write(repository, {FIX: "x = 1\n", other: "y = 1\n"})
+    commit(repository, "fix both files")
+    write(repository, {TEST: "def test_tax():\n    assert True\n"})
+    commit(repository, "late regression test")
+    if cached:
+        key = branch_cache.state_key(repository, base, plans.plan_files(repository))
+        branch_cache.remember(key)
+        assert branch_cache.passed(key)
+    failed, lines, _ = _checked(repository, base, [], capsys)
+    assert failed
+    assert f"{BLOCK} (1):" in lines, lines
+    category = "regression proof failed" if cached else "plan fault"
+    assert f"  {category}: {PLAN}: regression first" in lines[-2]
 
 
 FAULTS = {
