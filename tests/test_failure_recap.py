@@ -43,6 +43,8 @@ def _finish(
     scope: tuple[bool, bool, str | None, str | None] = (False, False, None, None),
     push: str | None = None,
     refused: tuple[Sequence[str], Sequence[str]] = ((), ()),
+    *,
+    ci: bool = False,
 ) -> list[str]:
     def red(*_args: object, **_kwargs: object) -> list[str]:
         return list(proofs)
@@ -54,7 +56,10 @@ def _finish(
     monkeypatch.setattr(process_group, "save_installed", _nothing)
     monkeypatch.setattr(process_group, "record_pass", _nothing)
     monkeypatch.setattr(process_group, "ci_duties", no_edits)
-    monkeypatch.setattr(process_group, "ci_repro_note", _nothing)
+    if ci:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    else:
+        monkeypatch.setattr(process_group, "ci_repro_note", _nothing)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     if push is None:
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
@@ -215,22 +220,63 @@ def test_a_raised_update_judgement_reaches_the_block_with_the_failed_gate(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    base, _ = update_project(runner, shard_project, monkeypatch, None, False)
-    record = json.loads((shard_project / DEBT_FILE).read_text())
-    del record["gates"]["app/swift-lint"]
-    (shard_project / DEBT_FILE).write_text(json.dumps(record))
-    git(shard_project, "commit", "-qam", "a Swift gate with no record")
+    base = _no_record(runner, shard_project, monkeypatch)
     block, problems = _late_block(runner, base, capsys)
+    assert "lacks 1 it finds" in problems[0]
+    assert block == _no_record_block(problems[0])
+
+
+def _no_record(runner: ModuleType, root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    base, _ = update_project(runner, root, monkeypatch, None, False)
+    record = json.loads((root / DEBT_FILE).read_text())
+    del record["gates"]["app/swift-lint"]
+    (root / DEBT_FILE).write_text(json.dumps(record))
+    git(root, "commit", "-qam", "a Swift gate with no record")
+    return base
+
+
+def _no_record_block(problem: str) -> list[str]:
     rule = (
         "HE-DEBT-SHRINK-ONLY: a new hard-eng.debt.json starts with one schedule of "
         "its 1 lines and prs 0; run `python3 .hooks/hard-eng.py adopt`"
     )
-    assert "lacks 1 it finds" in problems[0]
-    assert block == [
+    return [
         f"{BLOCK} (3):",
         "  gate failed: app/swift-lint",
         f"  rule refusal: {rule}",
-        f"  update judgement failed: {problems[0]}",
+        f"  update judgement failed: {problem}",
+    ]
+
+
+def test_on_ci_a_raised_judgement_prints_the_repro_line_then_the_block_last(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _no_record(runner, shard_project, monkeypatch)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    out, problems = _late_run(runner, base, capsys)
+    start = out.index(f"{BLOCK} (3):")
+    repro = [n for n, line in enumerate(out) if line.startswith("Hard Eng CI repro: ")]
+    assert (repro, out[start:]) == ([start - 1], _no_record_block(problems[0]))
+    assert "lacks 1 it finds" in problems[0]
+
+
+def test_on_ci_a_failed_run_prints_the_repro_line_before_the_block(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    assert _finish(repository, capsys, monkeypatch, [LINT], ci=True)[-4:] == [
+        (
+            f"Hard Eng CI repro: base={base}; rules=full ({LINT}); local: "
+            f"python3 .hooks/hard-eng.py check --base {base} --full"
+        ),
+        f"{BLOCK} (1):",
+        f"  gate failed: {LINT}",
+        f"Hard Eng: verification failed in {LINT}; {BLOCKED}",
     ]
 
 
@@ -257,15 +303,21 @@ def test_one_update_judgement_with_two_problems_gives_two_block_lines(
     )
 
 
-def _late_block(
+def _late_run(
     runner: ModuleType, base: str, capsys: pytest.CaptureFixture[str]
 ) -> tuple[list[str], list[str]]:
     capsys.readouterr()
     with pytest.raises(ValueError) as raised:
         runner.check(base=base, verify_plan=False, languages=APPLE, full=True)
-    out = capsys.readouterr().out.splitlines()
+    return capsys.readouterr().out.splitlines(), str(raised.value).splitlines()
+
+
+def _late_block(
+    runner: ModuleType, base: str, capsys: pytest.CaptureFixture[str]
+) -> tuple[list[str], list[str]]:
+    out, problems = _late_run(runner, base, capsys)
     start = next((n for n, line in enumerate(out) if line.startswith(BLOCK)), len(out))
-    return out[start:], str(raised.value).splitlines()
+    return out[start:], problems
 
 
 @pytest.mark.parametrize(
