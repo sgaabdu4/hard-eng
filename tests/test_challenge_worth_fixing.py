@@ -239,7 +239,7 @@ def test_an_old_record_prints_no_origins_and_a_git_failure_keeps_its_line(
 ) -> None:
     point = "src/a.py:3 `must fix` the list is read while it is empty"
     head = first(branch, tmp_path, monkeypatch, f"{point}\nVERDICT: findings")
-    record = {
+    record: dict[str, object] = {
         key: value for key, value in record_of(branch).items() if key != "origins"
     }
     if origins is None:
