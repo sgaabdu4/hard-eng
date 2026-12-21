@@ -246,7 +246,7 @@ def test_ci_rejects_a_test_that_passes_before_the_fix(bun_row: BunRow) -> None:
     )
 
 
-def test_ci_owes_a_missing_import_before_the_fix(bun_row: BunRow) -> None:
+def test_ci_rejects_a_missing_import_before_the_fix(bun_row: BunRow) -> None:
     _, code, out, _ = bun_row(None, 2)
     assert code == 0
     assert out[:2] == _expect(
