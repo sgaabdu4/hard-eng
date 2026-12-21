@@ -865,7 +865,7 @@ fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::
         .read(true)
         .custom_flags(nix::libc::O_PATH)
         .open(&guard)?;
-    assert!(IndexCopy::lock(&index, file).is_err());
+    assert!(IndexCopy::lock(&index, file, true).is_err());
     assert!(!guard.exists(), "left an unlocked guard after a lock error");
     Ok(())
 }
@@ -907,7 +907,7 @@ impl TreeHasher {
         let mut retries = 3;
         let _copy = loop {
             match create(&path.with_added_extension("guard"))
-                .and_then(|file| IndexCopy::lock(&path, file))
+                .and_then(|file| IndexCopy::lock(&path, file, true))
             {
                 Ok(copy) => break copy,
                 Err(e)
@@ -950,19 +950,23 @@ struct IndexCopy<'a> {
 }
 
 impl<'a> IndexCopy<'a> {
-    fn lock(path: &'a Path, file: fs::File) -> std::io::Result<Self> {
+    fn lock(path: &'a Path, file: fs::File, created: bool) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         // Git replaces the index inode, so the lock needs a stable sibling.
         let guard = path.with_added_extension("guard");
-        file.try_lock()?;
+        let locked = file.try_lock();
         let held = file.metadata()?;
-        let named = fs::symlink_metadata(guard)?;
+        let named = fs::symlink_metadata(&guard)?;
         if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "temporary index guard changed",
             ));
         }
+        if created && matches!(locked, Err(fs::TryLockError::Error(_))) {
+            let _ = fs::remove_file(guard);
+        }
+        locked?;
         Ok(Self { path, _guard: file })
     }
 }
@@ -988,7 +992,11 @@ fn remove_abandoned_indexes() {
             && entry.file_type().is_ok_and(|kind| kind.is_file())
             && let Ok(file) = fs::OpenOptions::new().write(true).open(entry.path())
         {
-            drop(IndexCopy::lock(&entry.path().with_extension(""), file));
+            drop(IndexCopy::lock(
+                &entry.path().with_extension(""),
+                file,
+                false,
+            ));
         }
     }
 }
