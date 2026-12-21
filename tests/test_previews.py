@@ -34,6 +34,8 @@ def test_notes_artifact_page_calls(payload: object) -> None:
     assert "permissionDecision" not in output
     note = output["additionalContext"]
     assert note.startswith("HE-REAL-APP-PREVIEW")
+    assert "do not publish a hand-made mock" in note
+    assert '<!-- redesign: "their words" -->' in note
 
 
 @pytest.mark.parametrize(
@@ -76,3 +78,123 @@ def test_installed_command_adds_the_note(tmp_path: Path) -> None:
         check=False,
     )
     assert (outside.returncode, outside.stdout, outside.stderr) == (0, "", "")
+
+
+ASKED = "The orders page is ugly.\nShow me something  totally different."
+
+
+def typed(text: str) -> dict[str, object]:
+    return {"type": "user", "message": {"role": "user", "content": text}}
+
+
+def dialog(question: str, answer: str) -> list[dict[str, object]]:
+    call = {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "AskUserQuestion",
+        "input": {"questions": [{"question": question}]},
+    }
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "answered"}
+    return [
+        {"type": "assistant", "message": {"content": [call]}},
+        {
+            "type": "user",
+            "message": {"content": [result]},
+            "toolUseResult": {"answers": {question: answer}},
+        },
+    ]
+
+
+def published(tmp_path: Path, quote: str, log: list[dict[str, object]] | None) -> str:
+    """What the hook prints for a page that quotes `quote`, in a session with this log."""
+    page = tmp_path / "mock.html"
+    page.write_text(f'<title>Mockup</title>\n<!-- redesign: "{quote}" -->\n<p>Orders')
+    payload = artifact(action="publish", file_path=str(page))
+    if log is not None:
+        session = tmp_path / "session.jsonl"
+        session.write_text("".join(json.dumps(row) + "\n" for row in log))
+        payload["transcript_path"] = str(session)
+    return run(payload, HOOK)
+
+
+@pytest.mark.parametrize(
+    ("quote", "log"),
+    [
+        ("show me something totally different", [typed(ASKED)]),
+        ("Show me something\ntotally different.", [typed("Hello"), typed(ASKED)]),
+        ("a free new look", dialog("Small change?", "No, a free new look")),
+        ("yes", dialog("Do you want a free redesign mockup?", "Yes, please")),
+        ("Yes.", dialog("Do you want a free redesign mockup?", "Yes.")),
+        ("请重新设计这个页面", [typed("请重新设计这个页面，谢谢")]),
+        ("ออกแบบหน้านี้ใหม่", [typed("ช่วยออกแบบหน้านี้ใหม่หน่อย")]),
+        ("I don't like this look", [typed("I don\u2019t like this look, redo it")]),
+        ("a new look &amp; feel", [typed("Try a new look & feel here")]),
+        ("mach es scho\u0308ner bitte", [typed("Mach es sch\u00f6ner bitte")]),
+    ],
+    ids=[
+        "typed",
+        "other-line-break",
+        "dialog-answer",
+        "dialog-yes",
+        "yes-with-a-stop",
+        "chinese",
+        "thai",
+        "curly-apostrophe",
+        "html-ampersand",
+        "accent-in-two-parts",
+    ],
+)
+def test_words_that_the_person_typed_allow_a_free_mockup(
+    tmp_path: Path, quote: str, log: list[dict[str, object]]
+) -> None:
+    output = json.loads(published(tmp_path, quote, log))["hookSpecificOutput"]
+    assert "permissionDecision" not in output
+    note = output["additionalContext"]
+    assert "do not publish a hand-made mock" not in note
+    assert "real components" in note and "before and after" in note
+
+
+@pytest.mark.parametrize(
+    ("quote", "log"),
+    [
+        ("show me a full redesign", [typed(ASKED)]),
+        ("ugly", [typed(ASKED)]),
+        ("", [typed(ASKED)]),
+        ("设计", [typed("请重新设计这个页面，谢谢")]),
+        ("show me something", [{**typed(ASKED), "isSidechain": True}]),
+        ("yes", dialog("Shall I move the button?", "Yes")),
+        ("yes", dialog("Do you want a free redesign mockup?", "No, yes to the button")),
+        (
+            "show me something totally different",
+            [
+                {
+                    "type": "assistant",
+                    "message": {"content": [{"type": "text", "text": ASKED}]},
+                },
+                typed("Move the save button to the left."),
+            ],
+        ),
+    ],
+    ids=[
+        "never-typed",
+        "one-word",
+        "empty",
+        "two-chinese-signs",
+        "prompt-of-a-subagent",
+        "other-yes",
+        "a-no",
+        "words-of-the-agent",
+    ],
+)
+def test_a_redesign_that_the_person_did_not_ask_for_is_refused(
+    tmp_path: Path, quote: str, log: list[dict[str, object]]
+) -> None:
+    output = json.loads(published(tmp_path, quote, log))["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+    assert "HE-REAL-APP-PREVIEW" in output["permissionDecisionReason"]
+
+
+def test_a_quote_with_no_session_log_gets_the_rule(tmp_path: Path) -> None:
+    quote = "show me something totally different"
+    output = json.loads(published(tmp_path, quote, None))["hookSpecificOutput"]
+    assert "do not publish a hand-made mock" in output["additionalContext"]

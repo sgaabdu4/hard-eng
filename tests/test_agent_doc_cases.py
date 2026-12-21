@@ -125,6 +125,7 @@ QUESTION_REFERENCES = {
     "update-removed-lines": "/tmp/project/.agents/skills/he/references/requirements.md",
     "debt-record-switch-off": "/tmp/project/.agents/skills/he/references/switch-offs.md",
     "traefik-network-label": "/tmp/project/.agents/skills/he/references/env-config.md",
+    "capture-load-shapes": "/tmp/project/.agents/skills/e2e/references/browser.md",
 }
 
 

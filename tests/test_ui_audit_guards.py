@@ -762,7 +762,7 @@ def test_display_heading_custom_select_sticky_sidebar_and_parallel_fetches_pass(
         "<div style='height:880px;padding-left:16px'>Nav</div>"
         "<button style='min-height:44px;min-width:100px;font-size:16px'>Sign out</button></aside>"
         "<main style='height:1800px;padding:16px'>"
-        "<h1 style='font-size:48px;font-weight:400;margin:0'>Overview</h1>"
+        "<h1 style='font-size:48px;font-weight:400;margin:0;overflow-wrap:anywhere'>Overview</h1>"
         "<p>Body copy at medium weight.</p>"
         "<label>Role <select aria-label='Role' style='appearance:none;-webkit-appearance:none;width:84px;height:44px;padding:0 4px;font-size:16px'>"
         "<option selected>Manager</option></select></label>"
