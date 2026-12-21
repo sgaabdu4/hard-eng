@@ -5,6 +5,7 @@ Never add `reuse` to deploys, staging journeys, live checks, Hard Eng’s own ga
 
 Use a runner with uv and the GitHub CLI. Keep setup unconditional. Match `--job` to the job key and put this exact `if` on every later step.
 Remove commented reuse commands and move other steps that name `hard-eng.py` to a job without reuse.
+The check misses commands hidden by YAML escapes inside a word or assembled at run time from variables, expressions or script files.
 
 ```yaml
 name: Tests
@@ -19,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read # Read earlier job records.
+      checks: read # Verify check runs on the commit.
       contents: read # Check out the tree.
       pull-requests: read # Find the merged pull request.
     steps:
