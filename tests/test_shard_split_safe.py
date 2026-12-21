@@ -12,6 +12,7 @@ import gate_config
 import pytest
 import shards
 from project_files import KEPT
+from test_shard_workflow import suite_config
 from test_shards import pytest_group, shard_gate
 
 COMMAND = [sys.executable, "-m", "pytest", "--junitxml=j.xml"]
@@ -192,3 +193,64 @@ def test_unchanged_families_keep_the_lists_of_the_base_branch(
     build(tmp_path, {**SIZES, **sizes}, times)
     judge_against(monkeypatch, tmp_path, base, changed)
     assert lists(tmp_path) == expected
+
+
+NAMES = "{} test file(s) have no recorded time; give shard-times a CI run that ran them:\n"
+
+
+def times_project(root: Path, previous: dict[str, int]) -> None:
+    (root / "hard-eng.gates.json").write_text(json.dumps(suite_config(2)))
+    (root / "tests").mkdir()
+    for name, size in (("a", 100), ("b", 100), ("c", 300)):
+        (root / f"tests/test_{name}.py").write_text("x" * size)
+    (root / shards.SHARD_TIMES_FILE).write_text(json.dumps(previous))
+
+
+def test_shard_times_names_each_file_with_no_recorded_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    times_project(tmp_path, {"tests/test_a.py": 9, "tests/test_gone.py": 9})
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "j.xml").write_text(
+        '<testsuites><testsuite name="pytest">'
+        '<testcase classname="tests.test_a" name="one" time="5.0"/>'
+        "</testsuite></testsuites>"
+    )
+    assert shards.shard_times_command(tmp_path, [run]) == 0
+    assert capsys.readouterr().out == (
+        f"Wrote 1 weights to {shards.SHARD_TIMES_FILE}: 1 from the runs, 0 kept, "
+        "1 removed.\n" + NAMES.format(2) + "  tests/test_b.py\n  tests/test_c.py\n"
+    )
+    written = json.loads((tmp_path / shards.SHARD_TIMES_FILE).read_text())
+    assert written == {"tests/test_a.py": 5000}
+
+
+def test_shard_times_asked_with_no_run_names_each_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    times_project(
+        tmp_path,
+        {"tests/test_a.py": 9000, "tests/test_b.py": 4000, "tests/test_gone.py": 9},
+    )
+    assert shards.shard_times_command(tmp_path, []) == 0
+    assert capsys.readouterr().out == (
+        f"Wrote 2 weights to {shards.SHARD_TIMES_FILE}: 0 from the runs, 2 kept, "
+        "1 removed.\n" + NAMES.format(1) + "  tests/test_c.py\n"
+    )
+    written = json.loads((tmp_path / shards.SHARD_TIMES_FILE).read_text())
+    assert written == {"tests/test_a.py": 9000, "tests/test_b.py": 4000}
+
+
+def test_shard_times_names_nothing_when_every_file_has_a_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    times_project(
+        tmp_path,
+        {"tests/test_a.py": 9, "tests/test_b.py": 9, "tests/test_c.py": 9},
+    )
+    assert shards.shard_times_command(tmp_path, []) == 0
+    assert capsys.readouterr().out == (
+        f"Wrote 3 weights to {shards.SHARD_TIMES_FILE}: 0 from the runs, 3 kept, "
+        "0 removed.\n"
+    )
