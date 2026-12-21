@@ -904,7 +904,11 @@ def write_istanbul(lcov: Path, directory: Path) -> None:
         from fallow_resolved import committed
 
         if committed(directory, istanbul):
-            return
+            name = os.path.relpath(istanbul, directory)
+            raise ValueError(
+                f"{name} is tracked by Git, but Hard Eng writes this map from each "
+                f"Bun test run. Remove it from Git and ignore it: `git rm --cached {name}`."
+            )
     # A map written after this lcov came from the same test run; only an older one is stale.
     if istanbul.exists() and istanbul.stat().st_mtime_ns < lcov.stat().st_mtime_ns:
         istanbul.unlink()
