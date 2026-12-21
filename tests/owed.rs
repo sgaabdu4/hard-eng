@@ -1,3 +1,5 @@
+mod scratch;
+mod ws;
 use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
 use ast_grep_language::SupportLang;
 use hard_eng::jobs::{self, Expected};
@@ -5,6 +7,8 @@ use hard_eng::owed::{self, Line, State, Why, command, end_line};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -456,5 +460,320 @@ fn commands_match_binary_usage_and_include_the_given_base() -> Result<(), Box<dy
         }
     }
     assert_eq!(command("unknown", BASE, None, None), None);
+    Ok(())
+}
+
+type Fine = Result<(), Box<dyn Error>>;
+const MONEY: &str = "packages/shared/src/money.ts";
+const EDIT: &str = "\nexport const touched = 1;\n";
+const ALL: &str = "6 passed here, 0 failed, 0 owed";
+const EMPTY: &str = "0 passed here, 0 failed, 0 owed";
+
+fn last(out: &std::process::Output, code: i32, ready: bool) -> String {
+    let text = ws::text(&out.stderr) + &ws::text(&out.stdout);
+    assert_eq!(out.status.code(), Some(code), "{text}");
+    assert_eq!(readiness(&text), ready, "{text}");
+    assert_eq!(
+        text.lines()
+            .filter(|l| l.contains(" passed here, "))
+            .count(),
+        1,
+        "{text}"
+    );
+    text.lines().last().unwrap_or_default().to_owned()
+}
+
+fn verify_debt(run: &str) -> String {
+    format!(
+        "4 passed here, 0 failed, 2 owed: js-test (no-key) run {run}, changed-lines-covered (needs-job js-test) run {run}"
+    )
+}
+
+#[test]
+fn check_prints_both_verify_commands_and_each_works_verbatim() -> Fine {
+    let repo = ws::ready("owed-commands")?;
+    repo.append(MONEY, EDIT)?;
+    let top = repo.root.parent().ok_or("missing parent")?;
+    ws::link_tree(
+        &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
+        &repo.xdg.join("hard-eng/tools/bun"),
+    )?;
+    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .parent()
+        .ok_or("binary folder")?;
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let run = |line: &str| {
+        let mut command = Command::new("bash");
+        for (name, value) in ws::program().get_envs() {
+            if value.is_none() {
+                command.env_remove(name);
+            }
+        }
+        command
+            .current_dir(top)
+            .env("PATH", &path)
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .args(["-c", line])
+            .output()
+    };
+    let args = format!("--base {} --root ws --records $'record folder'", repo.base);
+    let debt = last(&run(&format!("hard-eng check {args}"))?, 0, false);
+    assert_eq!(debt, verify_debt(&format!("hard-eng verify {args}")));
+    for command in debt.split(" run ").skip(1) {
+        let replay = command.split(", ").next().ok_or("no command")?;
+        assert_eq!(last(&run(replay)?, 0, true), ALL);
+    }
+    Ok(())
+}
+
+#[test]
+fn check_then_verify_counts_all_six_and_can_say_pass() -> Fine {
+    let repo = ws::ready("owed-six")?;
+    repo.append(MONEY, EDIT)?;
+    assert!(repo.run("check")?.status.success());
+    let out = repo.run("verify")?;
+    assert_eq!(last(&out, 0, true), ALL);
+    assert!(ws::text(&out.stdout).starts_with("hard-eng verify: pass"));
+    Ok(())
+}
+
+#[test]
+fn verify_alone_prints_four_working_check_commands() -> Fine {
+    let repo = ws::ready("owed-reverse")?;
+    repo.append(MONEY, EDIT)?;
+    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .parent()
+        .ok_or("binary folder")?;
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
+    let debt = last(&repo.run_with_env("verify", &[("PATH", &path)])?, 0, false);
+    let command = format!(
+        "hard-eng check --base {} --records {}",
+        repo.base,
+        hard_eng::git::shell_word(&repo.records)
+    );
+    let jobs = JOBS[..4]
+        .iter()
+        .map(|job| format!("{job} (no-record) run {command}"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        debt,
+        format!("2 passed here, 0 failed, 4 owed: {}", jobs.join(", "))
+    );
+    for printed in debt.split(" run ").skip(1) {
+        let replay = printed.split(", ").next().ok_or("no command")?;
+        let out = Command::new("bash")
+            .args(["-c", replay])
+            .env_remove("CI")
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .env("PATH", &path)
+            .current_dir(&repo.root)
+            .output()?;
+        assert!(last(&out, 0, false).starts_with("4 passed here, 0 failed, 2 owed: js-test "));
+    }
+    Ok(())
+}
+
+fn break_test(repo: &ws::Repo) -> Fine {
+    repo.edit("packages/shared/src/money.test.ts", |text| {
+        text.replace("toBe(1234)", "toBe(1235)")
+    })
+}
+
+#[test]
+fn a_failed_test_keeps_exit_one_and_names_the_failure() -> Fine {
+    let repo = ws::ready("owed-test")?;
+    break_test(&repo)?;
+    let line = last(&repo.run("verify")?, 1, false);
+    assert!(line.contains(", 1 failed: js-test, 4 owed:"), "{line}");
+    assert!(!line.contains(jobs::COVERED), "{line}");
+    Ok(())
+}
+
+#[test]
+fn coverage_waits_for_a_failed_or_owed_test() -> Fine {
+    let repo = ws::ready("owed-need")?;
+    repo.append(MONEY, EDIT)?;
+    break_test(&repo)?;
+    let check = repo.run("check")?;
+    let verify = repo.run("verify")?;
+    for (out, code) in [(verify, 1), (check, 0)] {
+        let line = last(&out, code, false);
+        assert!(
+            line.contains("changed-lines-covered (needs-job js-test) run hard-eng verify "),
+            "{line}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_edit_after_verify_leaves_its_jobs_owed() -> Fine {
+    let repo = ws::ready("owed-edit")?;
+    repo.append(MONEY, EDIT)?;
+    assert!(repo.run("verify")?.status.success());
+    repo.append(MONEY, "\nexport const again = 2;\n")?;
+    assert_eq!(
+        last(&repo.run("check")?, 0, false),
+        verify_debt(&format!(
+            "hard-eng verify --base {} --records {}",
+            repo.base,
+            hard_eng::git::shell_word(&repo.records)
+        ))
+    );
+    Ok(())
+}
+
+#[test]
+fn verify_rejects_an_old_tree_base_key_or_unreadable_check_record() -> Fine {
+    let repo = ws::ready("owed-old")?;
+    repo.append(MONEY, EDIT)?;
+    assert!(repo.run("check")?.status.success());
+    let records = repo.records(&JOBS)?;
+    for (job, why) in [
+        (jobs::FORMAT, "other-tree"),
+        (jobs::LINT, "other-base"),
+        (jobs::TYPES, "other-inputs"),
+        (jobs::SWITCH_OFFS, "unreadable"),
+    ] {
+        let mut stale = records[job].clone();
+        let path = repo
+            .records
+            .join(&stale.subject.tree)
+            .join(format!("{job}.json"));
+        let fresh = fs::read(&path)?;
+        match job {
+            jobs::FORMAT => stale.subject.tree = "a".repeat(40),
+            jobs::LINT => stale.subject.base = "b".repeat(40),
+            _ => stale.inputs = "c".repeat(64),
+        }
+        fs::write(
+            &path,
+            if job == jobs::SWITCH_OFFS {
+                "{".into()
+            } else {
+                stale.to_json()?
+            },
+        )?;
+        let line = last(&repo.run("verify")?, 0, false);
+        assert!(
+            line.starts_with(&format!(
+                "5 passed here, 0 failed, 1 owed: {job} ({why}) run hard-eng check "
+            )),
+            "{line}"
+        );
+        fs::write(path, fresh)?;
+    }
+    Ok(())
+}
+
+fn executable(path: &Path, body: &str) -> Fine {
+    fs::write(path, format!("#!/bin/sh\n{body}\n"))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+fn git_probe(repo: &ws::Repo, action: &str) -> Result<String, Box<dyn Error>> {
+    let dir = repo.root.with_file_name("bin");
+    fs::create_dir_all(&dir)?;
+    let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
+    executable(
+        &dir.join("git"),
+        &format!(
+            r#"echo "$*" >> "$0.log"
+case " $* " in
+  *" add -A "*) if test -e "$0.add"; then {action}; else touch "$0.add"; fi ;;
+esac
+exec '{}' "$@""#,
+            ws::text(&git.stdout).trim()
+        ),
+    )?;
+    Ok(format!("{}:{}", dir.display(), std::env::var("PATH")?))
+}
+
+#[test]
+fn no_change_stops_after_preparation_and_counts_nothing() -> Fine {
+    let repo = ws::repo("owed-empty", false)?;
+    let path = git_probe(&repo, ":")?;
+    let log = repo.root.with_file_name("bin/git.log");
+    for host in ["check", "verify"] {
+        fs::write(&log, "")?;
+        let out = repo.run_with_env(host, &[("PATH", &path)])?;
+        let calls = fs::read_to_string(&log)?;
+        assert_eq!(calls.lines().count(), 12, "{calls}");
+        assert!(!repo.records.exists());
+        assert_eq!(last(&out, 0, true), EMPTY);
+    }
+    Ok(())
+}
+
+fn moved(host: &str, file: &str, name: &str) -> Fine {
+    let repo = ws::ready(name)?;
+    repo.append(MONEY, EDIT)?;
+    let path = git_probe(&repo, &format!("echo >> {file}"))?;
+    let out = repo.run_with_env(host, &[("PATH", &path)])?;
+    let text = ws::text(&out.stderr);
+    assert!(text.contains("changed during the run"), "{text}");
+    let line = last(&out, 1, false);
+    assert!(
+        line.starts_with("0 passed here, 0 failed, 6 owed: "),
+        "{line}"
+    );
+    assert_eq!(line.matches(" run hard-eng ").count(), 6);
+    Ok(())
+}
+
+#[test]
+fn check_stops_on_a_changed_tree() -> Fine {
+    moved("check", MONEY, "owed-check-tree")
+}
+#[test]
+fn check_stops_on_a_changed_input() -> Fine {
+    moved("check", "node_modules/new", "owed-check-input")
+}
+#[test]
+fn verify_stops_on_a_changed_tree() -> Fine {
+    moved("verify", MONEY, "owed-verify-tree")
+}
+#[test]
+fn verify_stops_on_a_changed_input() -> Fine {
+    moved("verify", "node_modules/new", "owed-verify-input")
+}
+
+#[test]
+fn usage_and_preparation_errors_end_without_a_pass() -> Fine {
+    let repo = ws::repo("owed-error", false)?;
+    for host in ["check", "verify"] {
+        for (args, code) in [(vec![host], 2), (vec![host, "--base", "absent"], 1)] {
+            assert_eq!(last(&ws::hard_eng(&repo.root, &args)?, code, false), EMPTY);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn analyzer_counts_success_failure_and_no_change() -> Fine {
+    let mut repo = ws::repo("owed-dart", false)?;
+    let sdk = repo.root.with_file_name("sdk");
+    let dart = sdk.join("bin/dart");
+    fs::create_dir_all(sdk.join("bin"))?;
+    fs::write(sdk.join("version"), "3.14.1")?;
+    let path = format!("{}:/usr/bin:/bin", sdk.join("bin").display());
+    repo.root = repo.root.join("app");
+    fs::create_dir(&repo.root)?;
+    fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
+    ws::git(&repo.root, &["add", "pubspec.yaml"])?;
+    ws::git(&repo.root, &["commit", "-qm", "app"])?;
+    repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::write(repo.root.join("main.dart"), "void main() {}\n")?;
+    let run = || repo.run_with_env("check", &[("PATH", &path)]);
+    executable(&dart, r#"echo '{"version":1,"diagnostics":[]}'"#)?;
+    assert_eq!(last(&run()?, 0, true), "1 passed here, 0 failed, 0 owed");
+    executable(&dart, "echo invalid")?;
+    assert_eq!(
+        last(&run()?, 1, false),
+        "0 passed here, 1 failed: dart-analyze, 0 owed"
+    );
+    fs::remove_file(repo.root.join("main.dart"))?;
+    assert_eq!(last(&run()?, 0, true), EMPTY);
     Ok(())
 }
