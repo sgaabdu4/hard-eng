@@ -16,7 +16,7 @@ import reuse_evidence
 import shipping
 import tool_setup
 import yaml
-from whole_project import workflow_kinds
+from whole_project import workflow_kinds, workflow_reuse_hits
 
 REFERENCES = Path(__file__).resolve().parents[1] / ".agents/skills/he/references"
 WORKFLOW = ".github/workflows/tests.yml"
@@ -76,9 +76,24 @@ def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
         "on: push\njobs: {}",
         "name: reuse\njobs: {}",
         "name: reusable\njobs: {}",
+        "jobs: {a: {steps: [{run: hard-eng.py check}]}}",
+        "jobs: {a: {steps: [{run: echo reuse}]}}",
+    ],
+)
+def test_no_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    def unexpected_load(_: str) -> None:
+        pytest.fail("parsed unrelated YAML")
+
+    monkeypatch.setitem(sys.modules, "reuse_rules", None)
+    monkeypatch.setattr(yaml, "safe_load", unexpected_load)
+    _check(tmp_path, text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "name: hard-eng.py reuse\njobs: {}",
         "# hard-eng.py reuse --job tests\njobs: {}",
-        "jobs: {a: {steps: [{run: echo reuse}]}}",
         "# hard-eng.py reuse --job tests\njobs: {a: {steps: [{run: echo hello}]}}",
         "jobs:\n  a:\n    steps:\n      - name: hard-eng.py reuse\n        run: echo ready",
         "jobs:\n  a:\n    steps:\n      - run: hard-eng.py check\n      - run: echo reuse",
@@ -88,12 +103,7 @@ def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
         "jobs: {a: {steps: [{run: hard-eng.py reuse-later}]}}",
     ],
 )
-def test_no_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
-    def unexpected_load(_: str) -> None:
-        pytest.fail("parsed unrelated YAML")
-
-    monkeypatch.setitem(sys.modules, "reuse_rules", None)
-    monkeypatch.setattr(yaml, "safe_load", unexpected_load)
+def test_unrelated_words(tmp_path: Path, text: str) -> None:
     _check(tmp_path, text)
 
 
@@ -542,10 +552,88 @@ def _table_workflow(place: str, shell: str, style: str, body: str) -> str:
     return _change(f"run: {COMMAND}", value)
 
 
-@pytest.mark.parametrize("place", PLACES)
-@pytest.mark.parametrize("shell", ["", "bash", "pwsh"])
-@pytest.mark.parametrize("form", BREAKS)
+REVIEW_COMMAND = f"python3 {CALL}"
+LABELS = {
+    "after id": f"id: greet\n        name: {REVIEW_COMMAND}\n        run: echo hello",
+    "after run": f"run: echo hello\n        name: {REVIEW_COMMAND}",
+    "folded label": f"name: >-\n          {REVIEW_COMMAND}\n        run: echo hello",
+    "inline comment": f"run: echo hello # {REVIEW_COMMAND}",
+    "split env": "run: echo .hooks/hard-eng.py\n        env: {MODE: reuse}",
+    "split id": "run: echo .hooks/hard-eng.py\n        id: reuse",
+    "split jobs": "run: echo .hooks/hard-eng.py\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: echo reuse}]",
+}
+SEPARATORS = {"hex": r"\x20", "short unicode": r"\u0020", "long unicode": r"\U00000020"}
+VARIABLES = {
+    "CHECK": ("python3 .hooks/hard-eng.py check --base", "$CHECK"),
+    "HE": ("python3 .hooks/hard-eng.py", "$HE check --base"),
+    "PY": (".hooks/hard-eng.py", 'python3 "$PY" check --base'),
+}
+
+
+def _review_case(case: str) -> tuple[str, list[str]]:
+    if case in LABELS:
+        return (
+            "on: push\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - "
+            + LABELS[case]
+            + "\n",
+            [],
+        )
+    if case in SEPARATORS:
+        value = REVIEW_COMMAND.replace(" reuse", SEPARATORS[case] + "reuse")
+        return _change(COMMAND, f'"{value}"').replace(GATE, "always()"), [ONLY]
+    if case in VARIABLES:
+        value, run = VARIABLES[case]
+        replacement = (
+            "env:\n"
+            "          GH_TOKEN: ${{ github.token }}\n"
+            "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}\n"
+            f"          {case}: {value}\n"
+            f'        run: {run} "$BASE_SHA"'
+        )
+        return _change(f"run: {TEST}", replacement), [f"{WORK}: {OTHER}"]
+    key = "cases" if case == "cases" else "include"
+    version = "\n            version: 3.12" if case == "version" else ""
+    value = "${{ matrix.cases.name }}" if case == "cases" else "${{ matrix.name }}"
+    text = _change(
+        "    steps:",
+        f"    strategy:\n      matrix:\n        {key}:\n          - name: {REVIEW_COMMAND}{version}\n    steps:",
+    )
+    return text.replace(COMMAND, value), [PLAIN.replace(ASK, JOB)]
+
+
+def _compare(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
+    from reuse_rules import reuse_hits
+
+    line = next(
+        (i for i, row in enumerate(text.splitlines(), 1) if "hard-eng.py" in row), 1
+    )
+    filtered = workflow_reuse_hits({name: text})
+    assert filtered == reuse_hits(name, text, line)
+    _check(root, text, *expected, name=name)
+
+
+@pytest.mark.parametrize(
+    "form,shell,place",
+    [
+        *product(BREAKS, ["", "bash", "pwsh"], PLACES),
+        *(
+            (case, "", "review")
+            for case in [
+                *LABELS,
+                *SEPARATORS,
+                "include",
+                "version",
+                "cases",
+                *VARIABLES,
+            ]
+        ),
+    ],
+)
 def test_command_table(tmp_path: Path, form: str, shell: str, place: str) -> None:
+    if place == "review":
+        text, findings = _review_case(form)
+        _compare(tmp_path, text, *findings)
+        return
     style, body = BREAKS[form]
     if place in ("script", "before_script", "step list"):
         prefix = f"tests:\n  variables:\n    SHELL: {shell or 'default'}\n"
@@ -560,20 +648,22 @@ def test_command_table(tmp_path: Path, form: str, shell: str, place: str) -> Non
         line = next(
             i for i, row in enumerate(text.splitlines(), 1) if "hard-eng.py" in row
         )
-        _check(
+        _compare(
             tmp_path, text, f".gitlab-ci.yml:{line}: {GITLAB}", name=".gitlab-ci.yml"
         )
         return
     text = _table_workflow(place, shell, style, body)
     if place in ("yaml comment", "step name"):
-        _check(tmp_path, text)
+        _compare(tmp_path, text)
     elif place == "run" and form in ("single", "folded"):
-        _check(tmp_path, text)
-        _check(tmp_path, text.replace(GATE, "always()"), ONLY)
+        _compare(tmp_path, text)
+        _compare(tmp_path, text.replace(GATE, "always()"), ONLY)
     elif place == "shell comment":
-        _check(tmp_path, text, COMMENT)
+        _compare(tmp_path, text, COMMENT)
     else:
-        _check(tmp_path, text, PLAIN.replace(ASK, JOB) if place == "job env" else PLAIN)
+        _compare(
+            tmp_path, text, PLAIN.replace(ASK, JOB) if place == "job env" else PLAIN
+        )
 
 
 def test_file_mention(tmp_path: Path) -> None:
@@ -583,6 +673,19 @@ def test_file_mention(tmp_path: Path) -> None:
         _change(TEST, json.dumps(f"echo ready # {COMMAND}")),
         COMMENT.replace(ASK, WORK),
     )
+
+
+@pytest.mark.parametrize(
+    "old,new,where",
+    [
+        ("fetch-depth: 0", "path: .hooks/hard-eng.py", SETUP),
+        ("GH_TOKEN:", "ENTRY: .hooks/hard-eng.py\n          GH_TOKEN:", ASK),
+        (f"run: {TEST}", f"name: inspect hard-eng.py\n        run: {TEST}", WORK),
+        (f"run: {TEST}", f"shell: python3 .hooks/hard-eng.py\n        run: {TEST}", WORK),
+    ],
+)
+def test_other_step_values(tmp_path: Path, old: str, new: str, where: str) -> None:
+    _compare(tmp_path, _change(old, new), f"{where}: {OTHER}")
 
 
 @pytest.mark.parametrize(
