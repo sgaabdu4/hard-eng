@@ -690,14 +690,6 @@ def release(
 
 
 @pytest.fixture
-def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
-    monkeypatch.delenv("GITLAB_CI", raising=False)
-    return tmp_path
-
-
-@pytest.fixture
 def feature(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Path, Path]:

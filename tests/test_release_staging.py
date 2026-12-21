@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 from conftest import default_policy
 from release_deploys import release_hits
+from release_fixture import released_root
 
 WORKFLOW = ".github/workflows/staging.yml"
+released = pytest.fixture(released_root)
 PIPELINE = ".gitlab-ci.yml"
 PR = "  push:\n    branches: [develop]\n  pull_request:\n"
 MR_PIPELINE = (

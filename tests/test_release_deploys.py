@@ -12,8 +12,10 @@ from conftest import commit, default_policy, git, init
 from debt import Record, shrink_problems
 from gate_config import DEBT_FILE
 from release_deploys import release_hits
+from release_fixture import released_root
 
 WORKFLOW = ".github/workflows/deploy.yml"
+released = pytest.fixture(released_root)
 
 
 def deploy(triggers: str, condition: str = "", environment: str = "production") -> str:
