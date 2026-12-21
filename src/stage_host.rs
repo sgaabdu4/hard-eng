@@ -1,6 +1,6 @@
 use crate::decision::Found;
 use crate::git::{self, GitError};
-use crate::host::{Artifact, Host, Job, Run};
+use crate::host::{Artifact, ArtifactRun, Host, Job, Run, RunPull, Step};
 use crate::jobs;
 use crate::record::{Kind, Outcome, Record};
 use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
@@ -66,6 +66,7 @@ const JOBS_UNREAD: &str = "jobs: the reply is missing, unreadable or cut short";
 const COMPARE_UNREAD: &str = "compare: the reply is missing or unreadable";
 const ARTIFACTS_UNREAD: &str = "artifacts: the reply is missing, unreadable or cut short";
 const NO_RUN: &str = "runs.workflow_runs[]: no request run of the workflow";
+const RUN_TWICE: &str = "runs.workflow_runs[].id: named twice";
 const JOB_TWICE: &str = "jobs.jobs[].name: named twice";
 const ARTIFACT_TWICE: &str = "artifacts.artifacts[].name: named twice";
 const DOWNLOAD: &str = "the archive cannot be downloaded";
@@ -75,11 +76,48 @@ const INPUTS: &str = "the definition or tool pin of the run tree cannot be read"
 const NO_HOST_JOB: &str = "no host job runs this job";
 
 struct Request {
-    repo: String,
-    repo_id: u64,
+    repo_id: Option<u64>,
     stage: Stage,
     tree: String,
     base: String,
+    fault: Option<&'static str>,
+}
+
+struct JobFacts {
+    attempt: u32,
+    conclusion: Outcome,
+    ran_steps: bool,
+    fault: Option<&'static str>,
+}
+
+enum Seen {
+    Facts(JobFacts),
+    Doubled,
+}
+
+struct Archive {
+    bytes: Result<Vec<u8>, Found>,
+    gap: Option<&'static str>,
+    fault: bool,
+}
+
+#[derive(Default)]
+struct Newest {
+    top: u32,
+    zero: bool,
+}
+
+impl Newest {
+    fn see(&mut self, attempt: Option<u32>) {
+        if let Some(attempt) = attempt {
+            self.zero |= attempt == 0;
+            self.top = self.top.max(attempt);
+        }
+    }
+
+    fn attempt(&self) -> u32 {
+        if self.zero { 0 } else { self.top }
+    }
 }
 
 pub fn gather(ask: &Ask, host: &Host) -> Gathered {
@@ -104,118 +142,199 @@ fn commit_id(text: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn records_attempt(name: &str) -> Option<u32> {
+    let (_, attempt) = name.strip_prefix("records-")?.rsplit_once('-')?;
+    attempt.parse().ok()
+}
+
 fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
     let gap = |job: Option<&JobSpec>, fact| Gap {
         head: head.to_owned(),
         job: job.map(|spec| spec.name.clone()),
         fact,
     };
-    let (run, request) = match run_and_request(ask, host, head) {
-        Ok(found) => found,
+    if !commit_id(head) {
+        return gathered.gaps.push(gap(None, COMMIT_ID));
+    }
+    let Ok(runs) = host.runs(ask.repo, head) else {
+        return gathered.gaps.push(gap(None, RUNS_UNREAD));
+    };
+    let Some(run) = runs
+        .iter()
+        .filter(|run| run.path == ask.workflow && run.event == "pull_request")
+        .max_by_key(|run| run.id)
+    else {
+        return gathered.gaps.push(gap(None, NO_RUN));
+    };
+    let mut newest = Newest::default();
+    let mut entries = 0;
+    for entry in runs.iter().filter(|entry| entry.id == run.id) {
+        entries += 1;
+        newest.see(Some(entry.run_attempt));
+    }
+    let request = match request_of(ask, run, head, entries) {
+        Ok(request) => request,
         Err(fact) => return gathered.gaps.push(gap(None, fact)),
     };
+    if let Some(fact) = request.fault {
+        gathered.gaps.push(gap(None, fact));
+    }
     let Ok(host_jobs) = host.jobs(ask.repo, run.id, run.run_attempt) else {
-        return gathered.gaps.push(gap(None, JOBS_UNREAD));
+        if request.fault.is_none() {
+            gathered.gaps.push(gap(None, JOBS_UNREAD));
+        }
+        return;
     };
-    let mut archives: BTreeMap<&str, Result<Vec<u8>, &'static str>> = BTreeMap::new();
+    for job in &host_jobs {
+        newest.see(job.run_attempt);
+    }
+    let mut seen: BTreeMap<&str, Result<Seen, &'static str>> = BTreeMap::new();
     for spec in ask.jobs {
         if let Some(host_job) = jobs::host_job(&spec.name) {
-            archives
-                .entry(host_job)
-                .or_insert_with(|| job_holds(&host_jobs, host_job, &run).map(|()| Vec::new()));
+            seen.entry(host_job)
+                .or_insert_with(|| job_facts(&host_jobs, host_job, run));
         }
     }
+    let read: Vec<(&str, &JobFacts)> = seen
+        .iter()
+        .filter_map(|(host_job, entry)| match entry {
+            Ok(Seen::Facts(facts)) => Some((*host_job, facts)),
+            Ok(Seen::Doubled) | Err(_) => None,
+        })
+        .collect();
+    let mut fault = request.fault;
+    let mut head_holds_base = false;
     let mut scope = None;
-    if archives.values().any(Result::is_ok) {
-        if let Err(fact) = compare_holds(ask, host, &request, head) {
-            return gathered.gaps.push(gap(None, fact));
-        }
-        let Ok(artifacts) = host.artifacts(ask.repo, run.id) else {
-            return gathered.gaps.push(gap(None, ARTIFACTS_UNREAD));
-        };
-        for (host_job, archive) in &mut archives {
-            if archive.is_ok() {
-                *archive = download(ask, host, &run, &request, &artifacts, host_job);
+    if fault.is_none() && read.iter().any(|(_, facts)| facts.fault.is_none()) {
+        match compare_holds(ask, host, &request, head) {
+            Ok(()) => {
+                head_holds_base = true;
+                scope = git::changed_between(ask.root, &request.base, head, "").ok();
+            }
+            Err(fact) => {
+                gathered.gaps.push(gap(None, fact));
+                fault = Some(fact);
             }
         }
-        scope = git::changed_between(ask.root, &request.base, head, "").ok();
-        if scope.is_none() {
-            gathered.gaps.push(gap(None, SCOPE));
+    }
+    let mut archives: BTreeMap<&str, Archive> = BTreeMap::new();
+    if !read.is_empty() {
+        match host.artifacts(ask.repo, run.id) {
+            Ok(artifacts) => {
+                for artifact in &artifacts {
+                    newest.see(records_attempt(&artifact.name));
+                }
+                for (host_job, _) in &read {
+                    archives.insert(
+                        host_job,
+                        archive(ask, host, run, &request, &artifacts, host_job),
+                    );
+                }
+            }
+            Err(_) => {
+                if fault.is_none() {
+                    gathered.gaps.push(gap(None, ARTIFACTS_UNREAD));
+                }
+                for (host_job, _) in &read {
+                    archives.insert(
+                        host_job,
+                        Archive {
+                            bytes: Err(Found::Unreadable(
+                                "the artifact list cannot be read".into(),
+                            )),
+                            gap: None,
+                            fault: false,
+                        },
+                    );
+                }
+            }
         }
     }
+    if head_holds_base && scope.is_none() {
+        gathered.gaps.push(gap(None, SCOPE));
+    }
+    let mut job_gap = |spec, fact| {
+        if fault.is_none() {
+            gathered.gaps.push(gap(Some(spec), fact));
+        }
+    };
+    let mut priors: Vec<Prior> = Vec::new();
     for spec in ask.jobs {
         let Some(host_job) = jobs::host_job(&spec.name) else {
-            gathered.gaps.push(gap(Some(spec), NO_HOST_JOB));
+            job_gap(spec, NO_HOST_JOB);
             continue;
         };
-        let bytes = match archives.get(host_job) {
-            Some(Ok(bytes)) => bytes,
-            Some(Err(fact)) => {
-                gathered.gaps.push(gap(Some(spec), fact));
+        let witness = |inputs, facts: Option<&JobFacts>| Witness {
+            repo: ask.repo.to_owned(),
+            stage: request.stage,
+            workflow: ask.workflow.to_owned(),
+            run_id: run.id.to_string(),
+            job: spec.name.clone(),
+            tree: request.tree.clone(),
+            inputs,
+            head_holds_base: head_holds_base && facts.is_some(),
+            attempt: facts.map_or(run.run_attempt, |facts| facts.attempt),
+            newest_attempt: newest.attempt(),
+            job_conclusion: facts.map_or(Outcome::Failure, |facts| facts.conclusion),
+            ran_steps: facts.is_some_and(|facts| facts.ran_steps),
+            scope: facts.and(scope.clone()),
+        };
+        let (facts, archive) = match (seen.get(host_job), archives.get(host_job)) {
+            (Some(Ok(Seen::Facts(facts))), Some(archive)) => (facts, archive),
+            (Some(Ok(Seen::Doubled)), _) => {
+                job_gap(spec, JOB_TWICE);
+                priors.push(Prior {
+                    witness: witness(None, None),
+                    found: Found::Ambiguous,
+                    scope: Vec::new(),
+                });
                 continue;
             }
-            None => continue,
+            (Some(Err(fact)), _) => {
+                job_gap(spec, fact);
+                continue;
+            }
+            _ => continue,
         };
-        let inputs = run_inputs(ask, spec, &request);
-        if inputs.is_none() {
-            gathered.gaps.push(gap(Some(spec), INPUTS));
+        if let Some(fact) = facts.fault.or(archive.gap) {
+            job_gap(spec, fact);
         }
-        let found = open(bytes, &spec.name);
+        let inputs = if fault.is_none() && facts.fault.is_none() && !archive.fault {
+            let inputs = run_inputs(ask, spec, &request);
+            if inputs.is_none() {
+                job_gap(spec, INPUTS);
+            }
+            inputs
+        } else {
+            None
+        };
+        let found = match &archive.bytes {
+            Ok(bytes) => open(bytes, &spec.name),
+            Err(found) => found.clone(),
+        };
         let record_scope = match &found {
             Found::Record(record) => record.subject.paths.clone(),
             Found::NoArtifact | Found::Expired | Found::Unreadable(_) | Found::Ambiguous => {
                 Vec::new()
             }
         };
-        let prior = Prior {
-            witness: Witness {
-                repo: request.repo.clone(),
-                stage: request.stage,
-                workflow: run.path.clone(),
-                run_id: run.id.to_string(),
-                job: spec.name.clone(),
-                tree: request.tree.clone(),
-                inputs,
-                head_holds_base: true,
-                attempt: run.run_attempt,
-                newest_attempt: run.run_attempt,
-                job_conclusion: Outcome::Success,
-                ran_steps: true,
-                scope: scope.clone(),
-            },
+        priors.push(Prior {
+            witness: witness(inputs, Some(facts)),
             found,
             scope: record_scope,
-        };
+        });
+    }
+    for prior in priors {
         gathered
             .priors
-            .entry(spec.name.clone())
+            .entry(prior.witness.job.clone())
             .or_default()
             .push(prior);
     }
 }
 
-fn run_and_request(ask: &Ask, host: &Host, head: &str) -> Result<(Run, Request), &'static str> {
-    holds(commit_id(head), COMMIT_ID)?;
-    let runs = host.runs(ask.repo, head).map_err(|_| RUNS_UNREAD)?;
-    let run = runs
-        .into_iter()
-        .filter(|run| run.path == ask.workflow && run.event == "pull_request")
-        .max_by_key(|run| run.id)
-        .ok_or(NO_RUN)?;
+fn request_of(ask: &Ask, run: &Run, head: &str, entries: usize) -> Result<Request, &'static str> {
     holds(run.head_sha == head, "runs.workflow_runs[].head_sha")?;
-    let repository = run
-        .repository
-        .as_ref()
-        .ok_or("runs.workflow_runs[].repository")?;
-    let repo = repository
-        .full_name
-        .clone()
-        .ok_or("runs.workflow_runs[].repository.full_name")?;
-    holds(
-        repo.eq_ignore_ascii_case(ask.repo),
-        "runs.workflow_runs[].repository.full_name",
-    )?;
-    let repo_id = repository.id.ok_or("runs.workflow_runs[].repository.id")?;
     let head_repository = run
         .head_repository
         .as_ref()
@@ -225,29 +344,69 @@ fn run_and_request(ask: &Ask, host: &Host, head: &str) -> Result<(Run, Request),
         "runs.workflow_runs[].head_repository.full_name",
     )?;
     holds(run.status == "completed", "runs.workflow_runs[].status")?;
-    holds(
-        run.conclusion.as_deref() == Some("success"),
-        "runs.workflow_runs[].conclusion",
-    )?;
-    let commit = run
-        .head_commit
-        .as_ref()
-        .ok_or("runs.workflow_runs[].head_commit")?;
-    holds(
-        commit.id.as_deref() == Some(head),
-        "runs.workflow_runs[].head_commit.id",
-    )?;
-    let tree = git::tree_of(ask.root, head).map_err(|_| NOT_LOCAL)?;
-    holds(
-        commit.tree_id == tree,
-        "runs.workflow_runs[].head_commit.tree_id",
-    )?;
     let Some([pull]) = run.pull_requests.as_deref() else {
         return Err("runs.workflow_runs[].pull_requests");
     };
     holds(
         pull.head.sha == head,
         "runs.workflow_runs[].pull_requests[].head.sha",
+    )?;
+    let stage = if pull.base.git_ref == ask.base_branch {
+        Stage::TaskRequest
+    } else if pull.base.git_ref == ask.release_branch {
+        Stage::ReleaseRequest
+    } else {
+        return Err("runs.workflow_runs[].pull_requests[].base.ref");
+    };
+    let commit = run
+        .head_commit
+        .as_ref()
+        .ok_or("runs.workflow_runs[].head_commit")?;
+    let tree = git::tree_of(ask.root, head).map_err(|_| NOT_LOCAL)?;
+    holds(
+        commit.tree_id == tree,
+        "runs.workflow_runs[].head_commit.tree_id",
+    )?;
+    let repo_id = run.repository.as_ref().and_then(|repository| repository.id);
+    Ok(Request {
+        repo_id,
+        stage,
+        tree,
+        base: pull.base.sha.clone(),
+        fault: run_fault(ask, run, pull, head, entries).err(),
+    })
+}
+
+fn run_fault(
+    ask: &Ask,
+    run: &Run,
+    pull: &RunPull,
+    head: &str,
+    entries: usize,
+) -> Result<(), &'static str> {
+    holds(entries == 1, RUN_TWICE)?;
+    let repository = run
+        .repository
+        .as_ref()
+        .ok_or("runs.workflow_runs[].repository")?;
+    let repo = repository
+        .full_name
+        .as_deref()
+        .ok_or("runs.workflow_runs[].repository.full_name")?;
+    holds(
+        repo.eq_ignore_ascii_case(ask.repo),
+        "runs.workflow_runs[].repository.full_name",
+    )?;
+    let repo_id = repository.id.ok_or("runs.workflow_runs[].repository.id")?;
+    holds(
+        run.conclusion.as_deref() == Some("success"),
+        "runs.workflow_runs[].conclusion",
+    )?;
+    holds(
+        run.head_commit
+            .as_ref()
+            .is_some_and(|commit| commit.id.as_deref() == Some(head)),
+        "runs.workflow_runs[].head_commit.id",
     )?;
     let head_end = pull
         .head
@@ -267,36 +426,48 @@ fn run_and_request(ask: &Ask, host: &Host, head: &str) -> Result<(Run, Request),
         base_end.id == Some(repo_id),
         "runs.workflow_runs[].pull_requests[].base.repo.id",
     )?;
-    let stage = if pull.base.git_ref == ask.base_branch {
-        Stage::TaskRequest
-    } else if pull.base.git_ref == ask.release_branch {
-        Stage::ReleaseRequest
-    } else {
-        return Err("runs.workflow_runs[].pull_requests[].base.ref");
-    };
     holds(
         commit_id(&pull.base.sha),
         "runs.workflow_runs[].pull_requests[].base.sha",
-    )?;
-    let request = Request {
-        repo,
-        repo_id,
-        stage,
-        tree,
-        base: pull.base.sha.clone(),
-    };
-    Ok((run, request))
+    )
 }
 
-fn job_holds(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<(), &'static str> {
+fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'static str> {
     let mut named = host_jobs.iter().filter(|job| job.name == host_job);
     let job = match (named.next(), named.next()) {
         (Some(job), None) => job,
         (None, _) => return Err("jobs.jobs[].name"),
-        (Some(_), Some(_)) => return Err(JOB_TWICE),
+        (Some(_), Some(_)) => return Ok(Seen::Doubled),
     };
-    holds(job.run_id == Some(run.id), "jobs.jobs[].run_id")?;
     holds(job.head_sha == run.head_sha, "jobs.jobs[].head_sha")?;
+    let attempt = job.run_attempt.ok_or("jobs.jobs[].run_attempt")?;
+    let conclusion = match job.conclusion.as_deref() {
+        Some("success") => Outcome::Success,
+        Some("failure" | "timed_out" | "action_required") => Outcome::Failure,
+        Some("cancelled") => Outcome::Cancelled,
+        Some("skipped") => Outcome::Skipped,
+        Some("neutral") => Outcome::Neutral,
+        _ => return Err("jobs.jobs[].conclusion"),
+    };
+    let steps = job.steps.as_deref().ok_or("jobs.jobs[].steps")?;
+    let ran_steps = !steps.is_empty()
+        && steps.iter().all(|step| {
+            step.status == "completed"
+                && step
+                    .conclusion
+                    .as_deref()
+                    .is_some_and(|word| word != "skipped")
+        });
+    Ok(Seen::Facts(JobFacts {
+        attempt,
+        conclusion,
+        ran_steps,
+        fault: job_fault(job, run, steps).err(),
+    }))
+}
+
+fn job_fault(job: &Job, run: &Run, steps: &[Step]) -> Result<(), &'static str> {
+    holds(job.run_id == Some(run.id), "jobs.jobs[].run_id")?;
     holds(
         job.run_attempt == Some(run.run_attempt),
         "jobs.jobs[].run_attempt",
@@ -306,11 +477,7 @@ fn job_holds(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<(), &'stati
         job.conclusion.as_deref() == Some("success"),
         "jobs.jobs[].conclusion",
     )?;
-    let steps = job
-        .steps
-        .as_deref()
-        .filter(|steps| !steps.is_empty())
-        .ok_or("jobs.jobs[].steps")?;
+    holds(!steps.is_empty(), "jobs.jobs[].steps")?;
     for step in steps {
         holds(step.status == "completed", "jobs.jobs[].steps[].status")?;
         holds(
@@ -356,40 +523,63 @@ fn run_inputs(ask: &Ask, spec: &JobSpec, request: &Request) -> Option<String> {
     Some(identity(&earlier, &request.tree, &request.base))
 }
 
-fn download(
+fn owner_fault(owner: &ArtifactRun, request: &Request) -> Result<(), &'static str> {
+    holds(
+        request.repo_id.is_some() && owner.repository_id == request.repo_id,
+        "artifacts.artifacts[].workflow_run.repository_id",
+    )?;
+    holds(
+        request.repo_id.is_some() && owner.head_repository_id == request.repo_id,
+        "artifacts.artifacts[].workflow_run.head_repository_id",
+    )
+}
+
+fn archive(
     ask: &Ask,
     host: &Host,
     run: &Run,
     request: &Request,
     artifacts: &[Artifact],
     host_job: &str,
-) -> Result<Vec<u8>, &'static str> {
+) -> Archive {
+    let refused = |found: Found, fact| Archive {
+        bytes: Err(found),
+        gap: Some(fact),
+        fault: false,
+    };
+    let other_run = || Found::Unreadable("the artifact belongs to another run".into());
     let wanted = format!("records-{host_job}-{}", run.run_attempt);
     let mut named = artifacts.iter().filter(|artifact| artifact.name == wanted);
     let artifact = match (named.next(), named.next()) {
         (Some(artifact), None) => artifact,
-        (None, _) => return Err("artifacts.artifacts[].name"),
-        (Some(_), Some(_)) => return Err(ARTIFACT_TWICE),
+        (None, _) => return refused(Found::NoArtifact, "artifacts.artifacts[].name"),
+        (Some(_), Some(_)) => return refused(Found::Ambiguous, ARTIFACT_TWICE),
     };
-    holds(!artifact.expired, "artifacts.artifacts[].expired")?;
-    let owner = artifact
-        .workflow_run
-        .as_ref()
-        .ok_or("artifacts.artifacts[].workflow_run")?;
-    holds(owner.id == run.id, "artifacts.artifacts[].workflow_run.id")?;
-    holds(
-        owner.head_sha == run.head_sha,
-        "artifacts.artifacts[].workflow_run.head_sha",
-    )?;
-    holds(
-        owner.repository_id == Some(request.repo_id),
-        "artifacts.artifacts[].workflow_run.repository_id",
-    )?;
-    holds(
-        owner.head_repository_id == Some(request.repo_id),
-        "artifacts.artifacts[].workflow_run.head_repository_id",
-    )?;
-    host.download(ask.repo, artifact.id).map_err(|_| DOWNLOAD)
+    if artifact.expired {
+        return refused(Found::Expired, "artifacts.artifacts[].expired");
+    }
+    let Some(owner) = artifact.workflow_run.as_ref() else {
+        return refused(other_run(), "artifacts.artifacts[].workflow_run");
+    };
+    if owner.id != run.id {
+        return refused(other_run(), "artifacts.artifacts[].workflow_run.id");
+    }
+    if owner.head_sha != run.head_sha {
+        return refused(other_run(), "artifacts.artifacts[].workflow_run.head_sha");
+    }
+    let fault = owner_fault(owner, request).err();
+    match host.download(ask.repo, artifact.id) {
+        Ok(bytes) => Archive {
+            bytes: Ok(bytes),
+            gap: fault,
+            fault: fault.is_some(),
+        },
+        Err(_) => Archive {
+            bytes: Err(Found::Unreadable(DOWNLOAD.into())),
+            gap: fault.or(Some(DOWNLOAD)),
+            fault: fault.is_some(),
+        },
+    }
 }
 
 fn open(bytes: &[u8], job: &str) -> Found {
