@@ -9,9 +9,14 @@ Journeys: N/A — only check output changes, with no screen or message journey.
 
 ## Sources + coverage
 
-Sources: issue #1634 with its comment, read in full; batch 25 builder brief of 21 Dec 2026, read in full.
+Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, first review and repair 1 brief, all read in full.
 Reviewer: The independent reader found an unsupported rule for existing stops, missing proof of a missing commit, and gaps in the final count, hook paths, stop list, S1 handoff, red evidence, edit limits, safety and report rows. Added those rows and kept existing owed reasons as preservation tests. The Later rows keep the standing authority required by HE-SOURCE-COVERAGE alongside the coordinator ruling.
 Deliverables: None
+
+- Repair 1, ruling 1: In scope — A failed lock gate stops only what uses that install.
+- Repair 1, ruling 2: In scope — One fault, one entry, through every path.
+- Repair 1, ruling 3: In scope — An old plan never stops candidate collection.
+- Repair 1, ruling 4: In scope — The continuation runs only where its reports are used.
 
 - Brief, end 1, "A deferred plan fault in plan A and a wrong row in plan B: both lines print, the proofs of the rows that the fault does not touch run, and the skipped-test report runs.": In scope — A deferred plan fault in plan A and a wrong row in plan B: both lines print, the proofs of the rows that the fault does not touch run, and the skipped-test report runs.
 - Brief, end 2, "A malformed row and a good row in one plan: the form line prints, and the good row is a candidate that is proved, failed or owed.": In scope — A malformed row and a good row in one plan: the form line prints, and the good row is a candidate that is proved, failed or owed.
@@ -72,6 +77,11 @@ Authority: Autonomous work under the coordinator's batch 25 brief, local commits
 
 ## Acceptance + steps
 
+- [ ] Logic: A failed lock gate stops only what uses that install. (Repair 1, ruling 1) → `tests/test_failure_recap.py::test_only_the_failed_install_owes_its_proof`
+- [ ] Logic: One fault, one entry, through every path. (Repair 1, ruling 2) → `tests/test_failure_recap.py::test_a_cached_push_keeps_the_good_row_when_full_history_fails`, `tests/test_failure_recap.py::test_each_invalid_plan_prints_its_fault_once`
+- [ ] Logic: An old plan never stops candidate collection. (Repair 1, ruling 3) → `tests/test_failure_recap.py::test_an_old_fix_plan_keeps_the_new_proof`
+- [ ] Logic: The continuation runs only where its reports are used. (Repair 1, ruling 4) → `tests/test_failure_recap.py::test_adopt_stops_at_the_failed_install`
+
 - [ ] Regression: A deferred plan fault in plan A and a wrong row in plan B: both lines print, the proofs of the rows that the fault does not touch run, and the skipped-test report runs. (Brief, end 1) → `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof` in `.hooks/process_group.py` and `.hooks/change_size.py`, `.hooks/plans.py` and `.hooks/plan_order_full.py`
 - [ ] Regression: A malformed row and a good row in one plan: the form line prints, and the good row is a candidate that is proved, failed or owed. (Brief, end 2) → `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row` in `.hooks/plan_order_full.py` and `.hooks/plan_parent.py`
 - [ ] Regression: A deferred plan fault does not stop the skipped-test report or the proofs of other rows. (#1634, Wanted 2, cached push followed by full history) → `tests/test_failure_recap.py::test_a_cached_push_keeps_the_good_row_when_full_history_fails` in `.hooks/regression_red.py`
@@ -118,6 +128,7 @@ Authority: Autonomous work under the coordinator's batch 25 brief, local commits
 Result: Passed
 Evidence: On develop `76821cd44`, focused pytest on 15 caller files passed 440 tests. No full suite per brief.
 Execution: One builder and one independent source reader. Check this plan, commit it alone, run the red tests, then fix the stops together. The coordinator handles integration and challenge.
+Repair 1: Append a red test commit and a fix commit per ruling, within 26 commits total. Exercise independent nested installs, workspace members and same-name gates, cached and uncached fault counts, an old fix beside a new proof and standalone adopt. Repeat the clean comparison and hook measurements against develop.
 
 ## Risks + recovery
 
