@@ -331,7 +331,12 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
         '#!/bin/sh\nprintf \'%s %s %s %s\\n\' "$1" "$APPWRITE_ENDPOINT" "$APPWRITE_PROJECT_ID" "$APPWRITE_API_KEY"\n',
     )
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-    environment = {**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}"}
+    (tmp_path / "elsewhere/scripts").mkdir(parents=True)
+    environment = {
+        **os.environ,
+        "CDPATH": str(tmp_path / "elsewhere"),
+        "PATH": f"{fake.parent}:{os.environ['PATH']}",
+    }
 
     def mcp() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -353,6 +358,45 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     assert served.stdout == (
         f"mcp-server-appwrite@{pin} http://localhost:58080/v1 zzlocal zzlocalkey\n"
     )
+
+
+def test_the_start_script_serves_a_nested_app_from_its_checkout_when_cdpath_names_other_folders(
+    tmp_path: Path,
+) -> None:
+    import stat
+
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+
+    project = tmp_path / "app"
+    project.mkdir()
+    _project(project, "supabase/config.toml")
+    _write(project, "web/package.json", '{"scripts": {"dev": "x", "test:e2e": "y"}}')
+    _git(project, "add", "-A")
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(project, changes)
+    _write(project, SCRIPT, changes[SCRIPT])
+    for folder in ("scripts", "web"):
+        (tmp_path / "elsewhere" / folder).mkdir(parents=True)
+    _write(tmp_path, "bin/bun", '#!/bin/sh\n[ "$1" != run ] || pwd -P\n')
+    fake = tmp_path / "bin/bun"
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    started = subprocess.run(
+        ["sh", SCRIPT],
+        cwd=project,
+        env={
+            **os.environ,
+            "CDPATH": str(tmp_path / "elsewhere"),
+            "PATH": f"{fake.parent}:{os.environ['PATH']}",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (started.returncode, started.stdout) == (
+        0,
+        f"{(project / 'web').resolve()}\n",
+    ), started.stderr
 
 
 FAKE_APPWRITE_TOOLS = {
