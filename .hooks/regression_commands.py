@@ -278,7 +278,9 @@ def _strip_uv_online_flags(tail: list[str]) -> list[str]:
     return cleaned
 
 
-def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
+def _pytest_prefix(prefix: list[str], *, detached: bool) -> list[str]:
+    if not detached:
+        return prefix
     for idx, tok in enumerate(prefix):
         if Path(tok).name != "uv":
             continue
@@ -851,12 +853,14 @@ def _python_command(
         for var in unsets:
             env.pop(var, None)
         env.update(shell_env)
-    prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
+    prefix = _pytest_prefix(
+        managed_command(tokens[: idx + 1], root_pkg), detached=scratch is None
+    )
     shell_lookup = {**env, **shell_env}
     eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_lookup, tree)
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
-    if SANDBOX_UV_TOOLS in env:
+    if scratch is None and SANDBOX_UV_TOOLS in env:
         from sandbox_uv_cache import cache_environment, replay_cache_options
 
         prefix = replay_cache_options(
@@ -870,7 +874,7 @@ def _python_command(
             prefix, exec_cwd, env, replay=(root.resolve(), tree.resolve())
         )
     else:
-        env = command_uv_env(prefix, env) or env
+        env = command_uv_env(prefix, env, directory=exec_cwd) or env
     venv = _resolve_python_venv(
         root,
         root_pkg,
