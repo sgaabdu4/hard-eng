@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from itertools import combinations
 from pathlib import Path
 from types import ModuleType
@@ -695,3 +696,30 @@ def test_the_word_rule_keeps_every_base_result_without_a_fault(
         init(root)
         wanted = sorted(BASE_WORDS[family] + NEW_WORDS.get(family, []))
         assert _word_case(root, monkeypatch, *family.split("-")) == wanted, family
+
+
+@pytest.mark.parametrize("argv", ["check", "stop"])
+def test_blockers_text_and_bad_coverage_rows_give_both_reports_in_one_run(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: str,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", argv])
+    base = git(repository, "rev-parse", "HEAD")
+    rows = "\n".join(f"- item {n}: In scope — words of no line {n}" for n in range(30))
+    sources = (
+        "Sources: one issue, read in full; one note, read in full\n"
+        f"Reviewer: found nothing\nDeliverables: None\n{rows}"
+    )
+    text = plan().replace("Sources: N/A — the request is the only source.", sources)
+    write(repository, {PLAN: text.replace("Blockers: None", "Blockers: wait")})
+    commit(repository, "a Ready plan with Blockers text and bad coverage rows")
+    failed, lines, _ = _checked(repository, base, [], capsys)
+    entries = [line for line in lines if line.startswith("  plan fault: ")]
+    shown = "\n".join(entries)
+    assert failed
+    assert "ready/complete plan has unresolved Blockers" in entries[0]
+    assert len(entries) == (31 if argv == "check" else 1)
+    for n in range(30):
+        assert f"row 'item {n}: In scope — words of no line {n}' points to" in shown
