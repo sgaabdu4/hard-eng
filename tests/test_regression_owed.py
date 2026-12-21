@@ -366,7 +366,7 @@ def test_ci_reports_each_blocked_candidate_once(
     ]
 
 
-def test_ci_owes_each_proof_with_an_absent_runner(
+def test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run(
     owe: Owe, fix: str, repository: Path
 ) -> None:
     _configure(repository, _one("python", ["absent-python", "-m", "pytest"]))
