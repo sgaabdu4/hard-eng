@@ -1,5 +1,6 @@
 """HEAD test-report proof and pre-fix red-run verdict parsing across Python, Bun, Dart, and Swift (#1106)."""
 
+import ast
 import json
 import os
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path, PurePosixPath
 
 from dart_test_report import dart_event_lines, dart_events, start_error
 from gate_config import Gate, Group
+from py_test_splice import _py_test_nodes
 from regression_commands import (
     PYTEST_CONFIG_FLAGS,
     _python_shell_contexts,
@@ -191,6 +193,25 @@ def _py_case_matches(
     return _py_mod_match(cn, mods, cls_part)
 
 
+def _py_selector(node: str, classes: set[str | None]) -> str | None:
+    if len(classes) == 1 and (only := next(iter(classes))) is not None:
+        return f"{only.replace('.', '::')}::{node}"
+    if len(classes) > 1 and None not in classes:
+        return None
+    return node
+
+
+def py_source_selector(path: Path, node: str) -> str | None:
+    name = node.partition("[")[0]
+    if "::" in name:
+        return node
+    try:
+        tree = ast.parse(path.read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return node
+    return _py_selector(node, {cls for cls, _ in _py_test_nodes(tree, {name})})
+
+
 def _py_junit_resolve(
     root: Path,
     group: Group,
@@ -225,10 +246,7 @@ def _py_junit_resolve(
             _extract_py_class((c.get("classname") or "").replace("/", "."), mods)
             for c in matched
         }
-        if len(classes) == 1 and (only := next(iter(classes))) is not None:
-            return f"{only.replace('.', '::')}::{node}"
-        if len(classes) > 1 and None not in classes:
-            return None
+        return _py_selector(node, classes)
     return node
 
 

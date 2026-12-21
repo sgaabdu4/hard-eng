@@ -30,7 +30,7 @@ from regression_red import (
     swift_lock,
     xcode_summary,
 )
-from regression_reports import resolve_head_node
+from regression_reports import py_source_selector, resolve_head_node
 from regression_swift import XCODE_RESULT_BUNDLE
 
 NARROW_FLAGS = (
@@ -130,13 +130,19 @@ def _head_node(
     scratch: Path,
     timeout: float,
 ) -> str | None:
+    lang = group.get("language")
+    node = cand.node
+    if lang == "python":
+        selector = py_source_selector(root / cand.path, node)
+        if selector is None:
+            return None
+        node = selector
     built = build_run(
-        root, root, group, gate, cand.path, cand.leaf, cand.node, scratch=scratch
+        root, root, group, gate, cand.path, cand.leaf, node, scratch=scratch
     )
     if built is None:
         return None
     cmd, env, cwd = built
-    lang = group.get("language")
     report = scratch / (BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE)
     xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
     if lang == "swift" and not xcode:
@@ -153,7 +159,7 @@ def _head_node(
         if summary.returncode:
             return None
         report.write_text(summary.stdout)
-    return resolve_head_node(root, group, check, cand.path, cand.node)
+    return resolve_head_node(root, group, check, cand.path, node)
 
 
 def _head_target(
