@@ -79,8 +79,13 @@ pub enum State {
     Owed(Vec<Side>),
 }
 
-pub fn lines(_rows: &[Row]) -> Vec<Line> {
-    Vec::new()
+pub fn lines(rows: &[Row]) -> Vec<Line> {
+    rows.iter()
+        .map(|row| Line {
+            id: row.id.clone(),
+            choice: choose(row),
+        })
+        .collect()
 }
 
 pub fn choose(row: &Row) -> Choice {
