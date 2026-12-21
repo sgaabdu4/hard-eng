@@ -206,6 +206,11 @@ def test_review_citations(text: str, reason: str) -> None:
         ("#12 and item#13", False),
         ("#12 and #13beta", False),
         ("#12 and #13-install", False),
+        ("#12/issues/12", False),
+        ("/issues/12#13", False),
+        ("https://example.org/docs#13", False),
+        ('[bug](https://example.org/issues/12 "See #13")', False),
+        ("[doc]: report.md", False),
         ("#12 and [#13]", True),
         ("#12 and (#13)", True),
         ("#12 and #13!", True),
@@ -283,6 +288,7 @@ def test_sources_in_one_entry(
         ("https://example.org/issues/12,/pull/13", "", ISSUES),
         ("https://example.org/issues/12,https://example.org/brief", "", DOCUMENT),
         ("#12 and https://example.org/path#/issues/12", "", ""),
+        ("#12/issues/12", "", ""),
     ],
 )
 def test_sources_in_a_request_only_plan(
@@ -293,6 +299,11 @@ def test_sources_in_a_request_only_plan(
         with pytest.raises(ValueError, match=reason):
             stage(tmp_path, with_part(plan, NO_SOURCES + row + "\n"))
     assert stage(tmp_path, with_part(plan, PART if reason else NO_SOURCES)) == "Ready"
+
+
+def test_a_document_definition_needs_a_source_on_its_own_line() -> None:
+    assert source_errors("[doc]: report.md", True) == [DOCUMENT]
+    assert source_errors("See [doc]: report.md here", True) == []
 
 
 @pytest.mark.parametrize(
