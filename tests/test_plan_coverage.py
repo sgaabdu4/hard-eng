@@ -62,6 +62,55 @@ def test_a_ready_plan_passes_with_each_named_item_given_a_status(
 
 
 @pytest.mark.parametrize(
+    ("entry", "grouped"),
+    [
+        ("[#1](u1), [#2](u2), [#3](u3) and the brief", True),
+        ("#1 and #2", True),
+        ("[one](notes), [two](agenda)", True),
+        ("http://example.org/a and https://example.org/b", True),
+        ("#12, https://example.org/pull/13", True),
+        ("[one](notes) and #2", True),
+        ("client call of 3 March, part two", False),
+        ("[one](notes)", False),
+        ("[#12](u1)", False),
+        ("#12 and https://example.org/issues/12", False),
+        ("[#12](https://example.org/pull/12)", False),
+    ],
+)
+def test_sources_in_one_entry(
+    tmp_path: Path, bare: str, entry: str, grouped: bool
+) -> None:
+    plan = ready(with_part(bare, ONE_SOURCE.replace("client call of 3 March", entry)))
+    if grouped:
+        with pytest.raises(ValueError, match="separate the sources with `;`"):
+            stage(tmp_path, plan)
+        plan = ready(with_part(bare, PART))
+    assert stage(tmp_path, plan) == "Ready"
+
+
+@pytest.mark.parametrize(
+    ("cited", "row", "multiple"),
+    [
+        ("#1 and #2", "", True),
+        ("[one](a) and https://example.org/b", "", True),
+        ("", "- #1 and #2", True),
+        ("#1", "- [notes](agenda)", True),
+        ("#1", "", False),
+        ("#1 and /issues/1 and /pull/1", "", False),
+        ("[one](https://example.org/a)", "", False),
+    ],
+)
+def test_sources_in_a_request_only_plan(
+    tmp_path: Path, bare: str, cited: str, row: str, multiple: bool
+) -> None:
+    plan = ready(bare).replace("command exit →", f"command exit {cited} →")
+    if multiple:
+        with pytest.raises(ValueError, match="the request is not the only source"):
+            stage(tmp_path, with_part(plan, NO_SOURCES + row + "\n"))
+    assert stage(tmp_path, with_part(plan, PART if multiple else NO_SOURCES)) == "Ready"
+
+
+@pytest.mark.parametrize(
     ("old", "new", "error"),
     [
         (PART, "", "needs one '## Sources + coverage' section"),
