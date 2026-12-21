@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import process_group
-from gate_config import Gate, GateConfig, Group, config_groups
+from gate_config import GateConfig, config_groups
 from gate_schedule import reads_coverage
 
 
@@ -23,10 +23,3 @@ def refuse_reader(root: Path, config: GateConfig, name: str) -> None:
                     f"check judges it. Run `{process_group.CHECK_CMD}"
                     f"{' --full' if ci else ''}`."
                 )
-
-
-def single_gate_judges(group: Group, gate: Gate) -> bool:
-    """`--gate` can judge this gate: it reads no coverage, or its group has a tests gate that writes the coverage in the same run."""
-    return not reads_coverage(gate) or any(
-        other.get("role") == "tests" for other in group["checks"]
-    )
