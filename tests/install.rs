@@ -1348,3 +1348,59 @@ fn the_unreadable_and_root_refusals_are_followed_to_a_pass() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn an_edit_made_while_install_runs_is_kept_and_install_refuses() -> Tested {
+    let root = scratch::scratch("install-changed-midway")?;
+    support::write(&root, "AGENTS.md", "own line\n")?;
+    let large = "own override text\n".repeat(1 << 20);
+    support::write(&root, "AGENTS.override.md", &large)?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root"])
+        .arg(&root)
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    let appended = loop {
+        let temp = fs::read_dir(&root)?.filter_map(Result::ok).any(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".AGENTS.md.hard-eng-")
+        });
+        if temp {
+            let mut file = fs::OpenOptions::new()
+                .append(true)
+                .open(root.join("AGENTS.md"))?;
+            std::io::Write::write_all(&mut file, b"appended during install\n")?;
+            break true;
+        }
+        if child.try_wait()?.is_some() {
+            break false;
+        }
+    };
+    let out = child.wait_with_output()?;
+    assert!(appended, "install ended before its temporary file was seen");
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("AGENTS.md changed while install ran"),
+        "{said}"
+    );
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        "own line\nappended during install\n"
+    );
+    assert_eq!(read(&root, "AGENTS.override.md")?, large);
+    let left: Vec<PathBuf> = tree(&root)?.into_keys().collect();
+    assert_eq!(
+        left,
+        [
+            PathBuf::from("AGENTS.md"),
+            PathBuf::from("AGENTS.override.md")
+        ]
+    );
+    follow(&said, &root)?;
+    assert!(read(&root, "AGENTS.md")?.ends_with("\nown line\nappended during install\n"));
+    Ok(())
+}
