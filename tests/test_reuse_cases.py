@@ -341,19 +341,19 @@ TESTED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {{head}}, "
             "which has this tree."
         ),
-        5,
+        4,
     ),
     "only-a-request-run": (
         _only_a_request_run,
         "reused=false",
         f"Reason: no earlier run on {{head}} counts: run {EARLIER} {REQUEST_RUN}.",
-        4,
+        3,
     ),
     "another-tree": (
         _another_tree,
         "reused=false",
         "Reason: no covering commit: the covering PR tested a different tree.",
-        3,
+        2,
     ),
     "a-covered-push-run-walks-back": (
         _a_covered_push_run,
@@ -362,7 +362,7 @@ TESTED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {'c' * 40}, "
             "which has this tree, 1 step back."
         ),
-        11,
+        9,
     ),
 }
 
@@ -451,7 +451,7 @@ NEVER: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         _only_a_passing_request_run,
         "reused=false",
         f"Reason: no earlier run on {{head}} counts: run {EARLIER} {REQUEST_RUN}.",
-        4,
+        3,
     ),
     "two-requests-from-one-branch": (
         _two_requests_from_one_branch,
@@ -460,19 +460,19 @@ NEVER: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: no earlier run on {{head}} counts: run {EARLIER} {REQUEST_RUN}; "
             f"run {EARLIER + 3} {REQUEST_RUN}."
         ),
-        4,
+        3,
     ),
     "a-newer-failed-request-run-over-an-older-push-run": (
         _newer_failed_request_run,
         "reused=true",
         DID_ITS_WORK,
-        5,
+        4,
     ),
     "a-push-run-with-a-mixed-case-repository": (
         _mixed_case_repository,
         "reused=true",
         DID_ITS_WORK,
-        5,
+        4,
     ),
 }
 
