@@ -98,6 +98,14 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     }
     let mut changes = Vec::new();
     let agents = read(root, "AGENTS.md")?;
+    let override_file = read(root, "AGENTS.override.md")?;
+    let first_read = [
+        ("AGENTS.md", agents.as_ref().map(|old| old.text.clone())),
+        (
+            "AGENTS.override.md",
+            override_file.as_ref().map(|old| old.text.clone()),
+        ),
+    ];
     let new = place(
         "AGENTS.md",
         &marked_block(),
@@ -108,7 +116,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         old: agents,
         new,
     });
-    if let Some(old) = read(root, "AGENTS.override.md")? {
+    if let Some(old) = override_file {
         let block = wrap(OVERRIDE_BODY);
         let new = place("AGENTS.override.md", &block, Some(&old.text))?;
         changes.push(Change {
@@ -129,6 +137,22 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
                 remove_all(&ready);
                 return Err(write_failed(change.name, &error, &[]));
             }
+        }
+    }
+    for (name, text) in first_read.iter().filter(|_| !ready.is_empty()) {
+        let now = match read(root, name) {
+            Ok(now) => now.map(|now| now.text),
+            Err(error) => {
+                remove_all(&ready);
+                return Err(error);
+            }
+        };
+        if now != *text {
+            remove_all(&ready);
+            return Err(InstallError::new(
+                format!("{name} changed while install ran, so install wrote nothing."),
+                "let the other edit finish".into(),
+            ));
         }
     }
     let mut written = Vec::new();
