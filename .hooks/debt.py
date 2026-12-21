@@ -111,6 +111,7 @@ OUTPUTS: dict[str, str] = {}
 RAN: dict[str, bool] = {}
 LATE: list[tuple[Path, str]] = []
 AFTER_RUN: list[bool] = []
+HELD: list[tuple[list[str], list[str], list[str], ValueError]] = []
 UNREADABLE = "unreadable report"
 
 
@@ -542,14 +543,19 @@ def judged_late(
     try:
         return bool(adopt(judged=base))
     except ValueError as error:
-        from run_recap import raised
-
-        raised(kept, *refused, error)
+        HELD[:] = [(kept, *refused, error)]
         raise
     finally:
         LATE.clear()
         AFTER_RUN.clear()
         failed[:] = kept
+
+
+def show_held(error: Exception) -> None:
+    from run_recap import raised
+
+    if HELD and (held := HELD.pop())[3] is error:
+        raised(*held)
 
 
 def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bool:

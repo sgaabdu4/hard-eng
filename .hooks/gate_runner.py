@@ -680,7 +680,7 @@ def check(
     import plans
     import process_group
     from ci_setup import push_base, require_ci_base
-    from debt import checked_rules, judged_late, judging_job, refused_at_end
+    from debt import checked_rules, judged_late, judging_job, refused_at_end, show_held
     from reports import quick_groups
 
     try:
@@ -774,6 +774,7 @@ def check(
             return int(failed)
     except Exception as error:
         process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
+        show_held(error)
         raise
 
 
