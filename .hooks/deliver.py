@@ -20,6 +20,7 @@ DELIVER_COMMANDS = frozenset(
         "hot-paths",
         "live-change",
         "real-service",
+        "reuse",
         "tool-pins",
         "shard-times",
         "pr-text",
@@ -176,6 +177,12 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         service.add_argument(
             "words", nargs=REMAINDER, help="After --: the command to run"
         )
+    if sys.argv[1:2] in (["reuse"], ["-h"], ["--help"]):
+        reusing = add_parser(
+            "reuse",
+            help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
+        )
+        reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
@@ -254,6 +261,10 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from local_stack_setup import local_stack_command
 
         return local_stack_command(root, args.action, args.base, args.supabase_status)
+    if args.command == "reuse":
+        from reuse_evidence import reuse_command
+
+        return reuse_command(root, args.job)
     if args.command == "nightly-e2e":
         from nightly_e2e_workflow import run_nightly_command
 

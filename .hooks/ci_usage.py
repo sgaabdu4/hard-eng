@@ -269,12 +269,16 @@ def _compared_tree(comparison: dict[str, JsonValue], side: str) -> str | None:
 
 
 def _pull_request_head(
-    root: Path, repository: str, base: str, branch: str
+    root: Path,
+    repository: str,
+    base: str | None,
+    branch: str,
+    revision: str = "HEAD",
 ) -> tuple[str, str]:
-    """The head and tree of the one PR merged into this push, whatever the merge method."""
+    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; a base of None takes the head whatever its base."""
     from shipping import ShippingError, _compare, _json, _object, _sha, _text, gh, git
 
-    revision = git(root, "rev-parse", "HEAD").strip()
+    revision = git(root, "rev-parse", revision).strip()
     endpoint = f"repos/{repository}/commits/{revision}/pulls"
     value = _json(gh(root, "api", endpoint), "commit PRs")
     if not isinstance(value, list):
@@ -290,8 +294,11 @@ def _pull_request_head(
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
     head = heads.pop()
-    comparison = _compare(root, repository, base, head)
-    if comparison.get("status") not in {"ahead", "identical"}:
+    comparison = None if base is None else _compare(root, repository, base, head)
+    if comparison is not None and comparison.get("status") not in {
+        "ahead",
+        "identical",
+    }:
         tree = _compared_tree(comparison, "base_commit")
         if tree is None or tree != _compared_tree(comparison, "merge_base_commit"):
             raise ShippingError("PR head does not contain the previous base")
@@ -329,29 +336,43 @@ def _release_revision(event: dict[str, JsonValue], base_branch: str) -> str | No
     return _sha(head.get("sha"), "PR head") if len(repositories) == 1 else None
 
 
-def _covering_head(
-    root: Path, base: str, policy: "ShippingPolicy", ref: str, release: str
+def covering_revision(
+    root: Path,
+    base: str | None,
+    ref: str,
+    release: str,
+    revision: str = "HEAD",
 ) -> str:
-    """The commit whose passed checks cover this tree; a ShippingError says why none does."""
-    from shipping import ShippingError, _checks, _repo, _sha, git
+    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a base of None takes the merged head whatever its base; a ShippingError says why none is."""
+    from shipping import ShippingError, _repo, _sha, git
 
-    on_push = not release
     if git(root, "status", "--porcelain"):
         raise ShippingError("the checkout has uncommitted changes")
-    repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
-    if on_push:
+    if not release:
         head, tree = _pull_request_head(
             root,
-            repository,
-            _sha(base, "push base"),
+            _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow"),
+            None if base is None else _sha(base, "push base"),
             ref.removeprefix("refs/heads/"),
+            revision,
         )
     else:
         head = release
         tree = git(root, "rev-parse", f"{head}^{{tree}}").strip()
     if tree != git(root, "rev-parse", "HEAD^{tree}").strip():
         raise ShippingError("the covering PR tested a different tree")
-    _checks(root, repository, head, policy, False, completed_only=not on_push)
+    return head
+
+
+def _covering_head(
+    root: Path, base: str, policy: "ShippingPolicy", ref: str, release: str
+) -> str:
+    """The commit whose passed checks cover this tree; a ShippingError says why none does."""
+    from shipping import _checks, _repo
+
+    head = covering_revision(root, base, ref, release)
+    repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
+    _checks(root, repository, head, policy, False, completed_only=bool(release))
     return head
 
 
@@ -628,30 +649,39 @@ def reused_pull_request(root: Path, base: str) -> str | None:
         return gitlab_reused_pull_request(root, base, policy)
     try:
         policy = load_policy(root, required=False)
-        event = os.environ.get("GITHUB_EVENT_NAME")
-        ref = os.environ.get("GITHUB_REF", "")
-        on_push = event == "push" and ref.startswith("refs/heads/")
-        if (
-            policy is None
-            or os.environ.get("GITHUB_ACTIONS") != "true"
-            or not (on_push or event == "pull_request")
-        ):
+        if policy is None:
             return None
-        release, promoted = "", None
-        if not on_push:
-            pull_event = _event()
-            release = _release_revision(pull_event, policy["base"]) or ""
-            promoted = None if release else _promoted_plan(root, pull_event)
-        if not (on_push or release or promoted):
+        case = reuse_case(root, policy["base"])
+        if case is None:
             return None
     except ShippingError:
         return None
+    ref, release, promoted = case
     if promoted:
         return _covered_by(
             lambda: _promoted_head(root, base, policy, promoted), "earlier", "PR"
         )
     return _covered_by(
         lambda: _covering_head(root, base, policy, ref, release),
-        "merged PR's" if on_push else "earlier",
-        "push" if on_push else "PR",
+        "earlier" if release else "merged PR's",
+        "PR" if release else "push",
     )
+
+
+def reuse_case(
+    root: Path, base_branch: str
+) -> tuple[str, str, tuple[str, str, str] | None] | None:
+    """The pushed ref, the release PR head and the promoted plan of a GitHub Actions run that may reuse passed results; None for any other run."""
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    ref = os.environ.get("GITHUB_REF", "")
+    on_push = event == "push" and ref.startswith("refs/heads/")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not (
+        on_push or event == "pull_request"
+    ):
+        return None
+    release, promoted = "", None
+    if not on_push:
+        pull_event = _event()
+        release = _release_revision(pull_event, base_branch) or ""
+        promoted = None if release else _promoted_plan(root, pull_event)
+    return (ref, release, promoted) if on_push or release or promoted else None
