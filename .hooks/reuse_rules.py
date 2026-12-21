@@ -1,7 +1,7 @@
 import re
+from collections.abc import Iterator
 
 from ci_jobs import workflow_events, workflow_jobs
-from ci_secret_upload import github_secret_names
 from workflow_blocking import TOOLS
 
 REUSE_HEADER = "CI reuse: Keep the steps that did the work visible in the job record."
@@ -47,7 +47,24 @@ REUSE_COMMAND = re.compile(
 EXTRA = re.compile(r"--job [\w-]+(?:[;|&>]|\s+(?!--job\b))")
 GATE = re.compile(r"steps\.([A-Za-z_][\w-]*)\.outputs\.reused\s*!=\s*'true'")
 SECRET = "remove outside secrets or run this job without reuse."
+OUTSIDE = re.compile(r"(?!secrets\.GITHUB_TOKEN(?![\w.-]))(?i:\bsecrets\b)")
 Node = dict[object, object]
+
+
+def _strings(*values: object) -> Iterator[str]:
+    pending = list(values)
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, (dict, list)) and id(item) not in seen:
+            seen.add(id(item))
+            pending.extend(item.values() if isinstance(item, dict) else item)
+
+
+def _outside_secret(*values: object) -> bool:
+    return any(OUTSIDE.search(text) for text in _strings(*values))
 
 
 def _launch_error(run: str, job: str) -> str | None:
@@ -84,7 +101,7 @@ def _keys(where: str, node: Node, allowed: set[str]) -> list[str]:
 
 def _step_hits(where: str, step: Node, offset: int, step_id: str) -> list[str]:
     hits = _keys(where, step, STEP_KEYS)
-    if github_secret_names(step):
+    if _outside_secret(step):
         hits.append(f"{where}: {SECRET}")
     if offset and HARD_ENG.search(str(step.get("run", ""))):
         hits.append(f"{where}: move other hard-eng.py commands to a job without reuse.")
@@ -108,7 +125,7 @@ def _job_hits(
         hits.append(f"{where}: omit name or set it to {key} as plain text.")
     if "workflow_call" in workflow_events(workflow):
         hits.append(f"{at}: move reuse to a workflow without workflow_call.")
-    if github_secret_names(
+    if _outside_secret(
         workflow.get("env"), *(v for k, v in job.items() if k != "steps")
     ):
         hits.append(f"{where}: {SECRET}")
