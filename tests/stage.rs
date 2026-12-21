@@ -733,6 +733,36 @@ fn two_records_for_one_run_attempt_and_job_run_the_job() {
 }
 
 #[test]
+fn records_of_two_attempts_or_two_jobs_of_one_run_are_not_twins() {
+    let spec = job("lint", Class::Tree);
+    let mut newest = base_push_prior(&spec);
+    newest.witness.attempt = 2;
+    newest.witness.newest_attempt = 2;
+    if let Found::Record(record) = &mut newest.found {
+        record.writer = Writer::CiRun {
+            workflow: WORKFLOW.into(),
+            run_id: "200".into(),
+            attempt: 2,
+        };
+    }
+    let mut older = base_push_prior(&spec);
+    older.witness.newest_attempt = 2;
+    older.witness.job_conclusion = Outcome::Failure;
+    if let Found::Record(record) = &mut older.found {
+        record.result = Outcome::Failure;
+    }
+    let mut other_job = newest.clone();
+    other_job.witness.job = "types".into();
+    for list in [vec![older, newest.clone()], vec![other_job, newest]] {
+        let priors = BTreeMap::from([(spec.name.clone(), list)]);
+        assert_eq!(
+            plan(&release_request(), std::slice::from_ref(&spec), &priors),
+            vec![covered("lint", "200", 2)]
+        );
+    }
+}
+
+#[test]
 fn a_record_of_another_job_runs_again() {
     assert_eq!(
         planted_record(|record| record.kind = Kind::CheckJob {
