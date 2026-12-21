@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 from unittest.mock import Mock
 
 import gate_config
@@ -17,9 +18,9 @@ import pytest
 import shipping
 from ci_usage import reused_pull_request
 from conftest import SOURCE, commit, copy_product_docs, gate
-from test_ci_usage import _release_pr, pull_request_ci
+from test_ci_usage import _checked_base, _release_pr, pull_request_ci
 from test_push_check import FILES_SCAN, HISTORY_SCAN, a_secret
-from test_shipping import _check, _fixture, _native
+from test_shipping import MergedPush, _check, _fixture, _merged_push, _native
 
 RETRY = "Running the checks again; "
 TEMPLATE = ".agents/templates/PLAN.md"
@@ -726,3 +727,207 @@ def test_proven_release_keeps_the_test_shard_proof(
     assert runner.impact(base, shard="2") == 0
     assert "proven=true" in capsys.readouterr().out.splitlines()
     assert (root / "coverage/shards/2/proven.txt").is_file()
+
+
+ACTIVITY = "activity?ref=refs%2Fheads%2Fmain&per_page=100"
+EVENTS = "issues/7/events?per_page=100"
+REQUESTS = "pulls?state=all&head=org%3Atopic&per_page=100"
+NO_REUSE = "Running the checks again; the merged PR's checks do not cover this push: "
+
+
+def _rows(push: MergedPush, part: str) -> list[dict[str, object]]:
+    """The host's rows of one part, which a test changes in place."""
+    if part == "request":
+        return push.pulls
+    if part != "run":
+        return cast(
+            "list[dict[str, object]]",
+            push.responses[{"activity": ACTIVITY, "event": EVENTS}[part]],
+        )
+    pages = push.responses[f"actions/runs?head_sha={push.head}&per_page=100"]
+    page = cast("list[dict[str, list[dict[str, object]]]]", pages)[0]
+    return page["workflow_runs"]
+
+
+def _changed(part: str, index: int, key: str, value: object, push: MergedPush) -> None:
+    row = _rows(push, part)[index]
+    if value is None:
+        del row[key]
+    else:
+        row[key] = value
+
+
+AT_OPEN = "2026-09-10T09:56:00Z"
+BEFORE_OPEN = "2026-09-10T09:55:59Z"
+AT_MERGE = "2026-10-07T10:00:00Z"
+FIELDS: list[tuple[str, int, str, list[object]]] = [
+    ("activity", 0, "ref", ["refs/heads/other"]),
+    ("activity", 1, "ref", ["refs/heads/other"]),
+    ("activity", 0, "before", ["f" * 40]),
+    ("activity", 0, "after", ["f" * 40]),
+    ("activity", 1, "after", ["f" * 40]),
+    ("activity", 1, "timestamp", [AT_OPEN, "2026-09-10T09:57:00Z"]),
+    ("request", 0, "number", [8]),
+    ("request", 0, "created_at", ["2026-09-10T09:55:00Z", "2026-09-10T09:59:01Z"]),
+    ("request", 0, "merged_at", ["2026-09-10T09:59:00Z"]),
+    ("event", 0, "event", ["closed"]),
+    ("event", 0, "commit_id", ["f" * 40]),
+    ("run", 0, "event", ["push", "pull_request_target"]),
+    ("run", 0, "head_sha", ["f" * 40]),
+    ("run", 0, "head_branch", ["other"]),
+    ("run", 0, "head_repository", [{"full_name": "org/other"}]),
+    ("run", 0, "created_at", [BEFORE_OPEN, AT_MERGE]),
+    ("run", 0, "run_started_at", [AT_MERGE, "2026-10-07T11:00:00Z"]),
+    ("run", 0, "check_suite_id", [12]),
+]
+
+
+def _no_list(push: MergedPush) -> None:
+    push.responses[ACTIVITY] = {"message": "Moved"}
+
+
+def _unreadable(push: MergedPush) -> None:
+    del push.responses[ACTIVITY]
+
+
+def _only_the_merge(push: MergedPush) -> None:
+    del _rows(push, "activity")[1]
+
+
+def _no_merge_yet(push: MergedPush) -> None:
+    del _rows(push, "activity")[0]
+
+
+def _other_base_in_the_list(push: MergedPush) -> None:
+    changes = _rows(push, "activity")
+    changes.append(changes[1] | {"ref": "refs/heads/other"})
+
+
+def _two_requests_with_one_head(push: MergedPush) -> None:
+    other = {"sha": push.head, "ref": "other", "label": "org:other"}
+    earlier = {"number": 8, "closed_at": BEFORE_OPEN, "head": other}
+    push.responses[REQUESTS] = push.pulls.copy()
+    push.pulls.insert(0, push.pulls[0] | earlier)
+
+
+def _open_request_from_the_branch(push: MergedPush) -> None:
+    push.pulls.append({"number": 8, "closed_at": None})
+
+
+def _retargeted(push: MergedPush) -> None:
+    _rows(push, "event").insert(0, {"event": "base_ref_changed"})
+
+
+def _fork(push: MergedPush) -> None:
+    source = cast("dict[str, object]", push.pulls[0]["head"])
+    source["repo"] = {"full_name": "org/other"}
+
+
+def _base_changed_and_back(push: MergedPush) -> None:
+    """A change reached the base after the request opened and was gone again before the merge."""
+    older, other = "d" * 40, "e" * 40
+    changes = _rows(push, "activity")
+    ref: dict[str, object] = {"ref": "refs/heads/main"}
+    changes[1:] = [
+        ref | {"timestamp": f"2026-09-10T{time}:00Z", "before": before, "after": after}
+        for time, before, after in [
+            ("10:05", other, push.base),
+            ("09:58", older, other),
+            ("09:55", "a" * 40, older),
+        ]
+    ]
+    push.responses[f"git/commits/{older}"] = {"tree": {"sha": "b" * 40}}
+    _rows(push, "run")[0]["created_at"] = "2026-09-10T09:57:00Z"
+
+
+def _rerun_on_the_changed_base(push: MergedPush) -> None:
+    _base_changed_and_back(push)
+    rerun = {"run_attempt": 2, "run_started_at": "2026-09-10T10:00:00Z"}
+    _rows(push, "run")[0] |= rerun
+
+
+def _two_files_in_one_suite(push: MergedPush) -> None:
+    _base_changed_and_back(push)
+    runs = _rows(push, "run")
+    times = dict.fromkeys(("created_at", "run_started_at"), "2026-09-10T10:00:00Z")
+    runs.append(runs[0] | times)
+
+
+def _cancelled_on_the_older_base(push: MergedPush) -> None:
+    _base_changed_and_back(push)
+    _rows(push, "run")[0]["conclusion"] = "cancelled"
+
+
+def _all_points_hold(_push: MergedPush) -> None:
+    pass
+
+
+def _rerun_before_the_merge(push: MergedPush) -> None:
+    rerun = {"run_attempt": 2, "run_started_at": "2026-10-07T09:59:59Z"}
+    _rows(push, "run")[0] |= rerun
+
+
+def _rerun_after_the_merge(push: MergedPush) -> None:
+    rerun = {"run_attempt": 2, "run_started_at": "2026-10-07T10:00:01Z"}
+    _rows(push, "run")[0] |= rerun
+
+
+def _uppercase_names(push: MergedPush) -> None:
+    source = cast("dict[str, object]", push.pulls[0]["head"])
+    source["repo"] = {"full_name": "Org/Repo"}
+    _rows(push, "run")[0]["head_repository"] = {"full_name": "Org/Repo"}
+
+
+def _run_of_a_deleted_fork(push: MergedPush) -> None:
+    runs = _rows(push, "run")
+    runs.insert(0, runs[0] | {"head_repository": None, "check_suite_id": 12})
+
+
+BROKEN = [
+    pytest.param(
+        partial(_changed, part, index, key, value),
+        False,
+        id=f"{part}-{index}-{key}-{'absent' if value is None else number}",
+    )
+    for part, index, key, values in FIELDS
+    for number, value in enumerate([*values, None])
+]
+
+
+@pytest.mark.parametrize(
+    ("change", "proven"),
+    [
+        (_all_points_hold, True),
+        (_rerun_before_the_merge, True),
+        (_uppercase_names, True),
+        (_run_of_a_deleted_fork, True),
+        (_no_list, False),
+        (_unreadable, False),
+        (_only_the_merge, False),
+        (_no_merge_yet, False),
+        (_other_base_in_the_list, False),
+        (_two_requests_with_one_head, False),
+        (_open_request_from_the_branch, False),
+        (_retargeted, False),
+        (_fork, False),
+        (_base_changed_and_back, False),
+        (_rerun_on_the_changed_base, False),
+        (_two_files_in_one_suite, False),
+        (_cancelled_on_the_older_base, False),
+        (_rerun_after_the_merge, False),
+        *BROKEN,
+    ],
+)
+def test_the_equal_tree_arm_needs_a_base_that_did_not_move(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[MergedPush], None],
+    proven: bool,
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    _checked_base(push, push.base)
+    change(push)
+    answer = reused_pull_request(push.root, push.base)
+    assert answer == (push.head if proven else None)
+    assert capsys.readouterr().out.startswith(NO_REUSE) is not proven
