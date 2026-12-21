@@ -7,7 +7,7 @@ from pathlib import Path
 import process_group
 from gate_config import GateConfig, config_groups
 from gate_schedule import reads_coverage
-from project_files import keep
+from project_files import full_flag, keep
 
 
 def refuse_reader(root: Path, config: GateConfig, name: str) -> None:
@@ -23,8 +23,7 @@ def refuse_reader(root: Path, config: GateConfig, name: str) -> None:
                 raise ValueError(
                     f"--gate {group['path']}/{gate['name']} reads the coverage that "
                     "the tests gates of the whole check write, so only the whole "
-                    f"check judges it. Run `{process_group.CHECK_CMD}"
-                    f"{' --full' if ci else ''}`."
+                    f"check judges it. Run `{process_group.CHECK_CMD}{full_flag(ci)}`."
                 )
 
 
@@ -32,7 +31,7 @@ def print_reader_rerun(output_lock: AbstractContextManager[object], note: str) -
     """The whole-check command for a failed coverage reader, with the run's base and its `--full`."""
     base = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
     suffix = f" --base {shlex.quote(base)}" if base else ""
-    full = keep("references", ("full check",), lambda: "")
+    full = full_flag(bool(keep("references", ("full check",), lambda: "")))
     with output_lock:
         print(f"Rerun: {process_group.CHECK_CMD}{full}{suffix}", flush=True)
         if note:
