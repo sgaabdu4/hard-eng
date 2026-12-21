@@ -332,9 +332,10 @@ def test_keys(tmp_path: Path, scope: str, key: str, valid: bool) -> None:
 def test_name(tmp_path: Path, name: str) -> None:
     _check(
         tmp_path,
-        _change("runs-on:", f"name: {name}\n    runs-on:"),
+        _change("name: tests", f"name: {name}"),
         f"{JOB}: omit name or set it to tests as plain text.",
     )
+    _check(tmp_path, _change("    name: tests\n", ""))
 
 
 @pytest.mark.parametrize(
