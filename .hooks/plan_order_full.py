@@ -257,12 +257,10 @@ def unfixed_row(
     if added is None:
         return []
     fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
-    if fixed or branch.before_update(added) or _differs(branch, files):
+    if fixed or _differs(branch, files):
         return []
-    if (fresh := branch.unshipped()) is not branch and (
-        (again := first_test_commit(fresh, path, leaf, node)) is None
-        or fresh.before_update(again)
-    ):
+    fresh = branch.unshipped()
+    if fresh is not branch and first_test_commit(fresh, path, leaf, node) is None:
         return []
     fault = "names no file that a commit of this branch changes"
     return [
