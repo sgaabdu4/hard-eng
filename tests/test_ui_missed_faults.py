@@ -446,3 +446,30 @@ def test_a_picture_background_is_a_drawn_edge_of_a_button_with_inset_text(
     body = "<div class=fill>Plan</div><button class=k>Go</button>"
     style = TOUCH_CSS + PLAIN + ".k{padding-top:16px}" + css
     assert len(hits(tmp_path, site, browser, "touching-blocks", body, style)) == count
+
+
+CARD = LAYER.replace(";background:#fff", "")
+PAINTS = {
+    "fill": ".card{background:#fff}",
+    "picture": f'.card{{background:url("{PICTURE}") center/cover}}',
+    "picture-over-transparent": f'.card{{background:transparent url("{PICTURE}") center/cover}}',
+    "unpainted": "",
+}
+TARGETS = {
+    "link": "<a href=/x>Filters</a>",
+    "button": "<button>Filters</button>",
+    "text": "<p>Filters</p>",
+}
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("paint", PAINTS)
+def test_a_picture_covers_text_like_a_fill(
+    tmp_path: Path, site: str, browser: ModuleType, paint: str, target: str
+) -> None:
+    layer = TARGETS[target] + "<div class=card><div></div></div>"
+    page = bar_page(856, height=2000, style=CARD + PAINTS[paint])
+    page = page.replace("<p>Recent activity</p>", layer)
+    record = measure_page_text(tmp_path, site, browser, page)
+    covers = [] if paint == "unpainted" else ["DIV"]
+    assert [item["by"] for item in found(record, "covered-text")] == covers
