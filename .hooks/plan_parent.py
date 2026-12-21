@@ -110,7 +110,6 @@ def judge_plans(
     jobs: list[Callable[[], object]],
     root: Path,
     point: str | None,
-    valid: dict[Path, str],
 ) -> str:
     from typing import cast
 
@@ -133,7 +132,7 @@ def judge_plans(
         invalid = (
             validation.invalid if isinstance(validation, PlanFaults) else frozenset()
         )
-        results.append(judge(lambda: progress_check(root, point, valid, invalid)))
+        results.append(judge(lambda: progress_check(root, point, invalid)))
     faults: list[str] = []
     for result in results:
         if isinstance(result, ValueError):
@@ -147,13 +146,11 @@ def each_stage(
     paths: list[Path],
     stage: Callable[[Path], str],
     note: str,
-    stages: dict[Path, str] | None = None,
 ) -> dict[Path, str]:
     """Report each faulty plan in a full check. Hooks stop at the first fault."""
     from plan_runs import plan_rules_run
 
-    if stages is None:
-        stages = {}
+    stages: dict[Path, str] = {}
     faults: list[str] = []
     for path in paths:
         try:
