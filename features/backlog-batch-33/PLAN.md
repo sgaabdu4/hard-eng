@@ -9,7 +9,7 @@ Journeys: N/A — only CI test assignments change.
 
 ## Sources + coverage
 
-Sources: Issue #1494 and its comments, read in full; builder brief for batch 33 with the two coordinator notes that name the new base `4975f45be` and run 50888378763, read in full.
+Sources: Issue #1494 and its comments, read in full; builder brief for batch 33 with the three coordinator notes that name the new base `4975f45be`, run 50888378763 and the ruling on the Same cause line, read in full.
 Reviewer: A second reader read only both sources and the draft plan. It found 12 points: 4 missing items, 4 rows with a wrong status and 4 claims with no source support. Repaired: rows for the report duty, both stop rules, the proof rules and the open 475 s question; each outcome cites its own brief item; the non-goals use the standing-words form; each own number names its log file; the rerun and worker claims cite the code or log line; the link of commit 277acfe70 to 475 s is dropped because `git log` shows no such link.
 Deliverables: None
 
@@ -27,12 +27,14 @@ Deliverables: None
 - #1494, why one group takes 475 s when its test load equals the other groups, open and not checked here: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1494, counting a changed test file twice and naming a file with no recorded time, both edits to `.hooks/shards.py` and non-goals by brief item 5: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1494, a weight from the kind of test file and a report of a shard over the time budget, workflow changes and non-goals by brief item 5: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- Coordinator ruling, 21 Dec 2026: a data refresh fixes no code fault; the prevention check stays open in #1494: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - Brief, item 5, longer job limit, non-goal: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 
 ## Repository context
 
 Owners: `.hooks/shards.py` `shard_weights` scales a file with no committed weight by its size. `before2.log` lists 30 files with no weight and 49 files whose measured time is over twice or under half their weight. One file with no weight is `tests/test_independent_failures.py`, which pull request 1674 added. On shard 2, `tests/test_ui_frames_browser.py` took 357.482 worker seconds against 171.852 recorded (`before2.log`). After a passing tests gate, `.hooks/gate_runner.py` line 345 calls `rerun_behind_utc` in `.hooks/zone_rerun.py`, which runs the changed test files again and prints `ZONE-RERUN ... elapsed` (line 429). That second run writes its report into a temporary folder (`.hooks/zone_rerun.py` lines 396 and 397), and `after_run` keeps the shard reports first (`.hooks/gate_runner.py` line 341) and starts the rerun after (line 347). So the weights read the first run only: for all 12 shards the kept `junit.xml` holds as many test cases as the job log's `N items` (`junit-items.log`), and the 8 changed test files of the run add no second time to any weight. The rerun seconds come from the job logs and are taken out of each job's overhead (`before2.log`). Each of the 12 job logs in `ci-times2.json` holds the line `4 workers [N items]`.
-Same cause: Earlier refresh `277acfe70` set times for 567 files. The issue ties the job times of 272 s to 475 s to #1559, and `git log` shows no link of that commit to #1559, so this plan states no effect for it. New and changed tests upset the split again. The prevention check stays open in #1494.
+Same cause: N/A — this change is a data refresh from one measured CI run and changes no code. The cause that repeats (no check that the weights are fresh when test files are added or grow) stays open in #1494 and is the next batch.
+History: Earlier refresh `277acfe70` set times for 567 files. The issue ties the job times of 272 s to 475 s to #1559, and `git log` shows no link of that commit to #1559, so this plan states no effect for it. New and changed tests upset the split again.
 Single source: `git ls-files '*shard-times.json'` found only the root file. The split and tool selection both use `shard_weights`.
 
 ## Decisions + authorization
