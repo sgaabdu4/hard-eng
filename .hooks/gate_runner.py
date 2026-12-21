@@ -620,6 +620,19 @@ def mark_part(shard: str | None, proven: bool) -> None:
         mark_shard(ROOT, shard, proven)
 
 
+def _finish_proven(base: str | None, shard: str | None, timeout: float | None) -> int:
+    from debt import judging_job
+
+    if ("release", str(ROOT)) in KEPT["references"] and judging_job(shard):
+        from commit_attribution import validate_attribution
+        from gitleaks_scan import commit_secret_scan
+
+        validate_attribution(ROOT, base)
+        return commit_secret_scan(ROOT, base, timeout or gate_times.gate_budget(ROOT))
+    mark_part(shard, True)
+    return 0
+
+
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -662,8 +675,7 @@ def check(
         elif not gate and proven_elsewhere(
             base, quick, languages if judging_job(shard) else None, full
         ):
-            mark_part(shard, True)
-            return 0
+            return _finish_proven(base, shard, timeout)
         with gate_times.check_lock(ROOT) as lock:
             installed = process_group.read_installed(lock, ROOT)
             narrowed = (

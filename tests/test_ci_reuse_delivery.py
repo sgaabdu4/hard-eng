@@ -16,7 +16,7 @@ import plans
 import pytest
 import shipping
 from ci_usage import reused_pull_request
-from conftest import SOURCE, commit
+from conftest import SOURCE, commit, copy_product_docs, gate
 from test_ci_usage import _release_pr, pull_request_ci
 from test_push_check import FILES_SCAN, HISTORY_SCAN, a_secret
 from test_shipping import _check, _fixture, _native
@@ -389,13 +389,18 @@ def _release_commits(root: Path, case: str) -> tuple[str, str, str]:
     config = root / "hard-eng.gates.json"
     data = json.loads(config.read_text())
     data["shared"] = [FILES_SCAN, HISTORY_SCAN]
+    if case == "docs":
+        copy_product_docs(root)
+        (root / "README.md").write_text("earlier")
+        data["shared"] = [gate("normal", "print('ran the normal gate')")]
     config.write_text(json.dumps(data))
     (root / ".claude").mkdir()
     (root / ".claude/settings.json").write_text('{"attribution":{"commit":""}}')
     base = commit(root, "Set checks")
+    _native(root, "update-ref", "refs/remotes/origin/main", base)
     if case in {"behind", "red"}:
         _native(root, "switch", "-qc", "topic")
-    marker = root / "change.txt"
+    marker = root / ("source.txt" if case == "docs" else "change.txt")
     marker.write_text(a_secret() if case == "secret" else "change")
     message = "Claude-Session: 123" if case == "message" else "First change"
     first = commit(root, message)
@@ -409,7 +414,7 @@ def _release_commits(root: Path, case: str) -> tuple[str, str, str]:
     if case in {"clean", "secret", "message"}:
         marker.unlink()
     elif case in {"docs", "unrelated", "failure", "cancelled", "behind", "red"}:
-        name = "notes.md" if case == "docs" else "other.txt"
+        name = "README.md" if case == "docs" else "other.txt"
         (root / name).write_text("next")
         _native(root, "add", name)
     _native(root, "add", "-u")
@@ -433,6 +438,7 @@ def _release_range(
     runs: list[dict[str, object]] = [
         {
             "id": number,
+            "check_suite_id": number + 1,
             "path": ".github/workflows/ci.yml",
             "event": "push",
             "head_branch": "main",
@@ -443,15 +449,26 @@ def _release_range(
         }
         for number, sha, conclusion in [(10, first, result), (20, head, "success")]
     ]
+    if case == "other-branch":
+        runs.append({**runs[0], "head_branch": "other"})
+        runs[0]["conclusion"] = "success"
+    before = base if case == "outside" else first
+    if case == "gap":
+        before = "f" * 40
+    suites = {21: (head, before), 11: (first, base)}
 
     def github(_root: Path, *args: str) -> str:
         endpoint = args[-1]
         if endpoint.endswith(f"/commits/{head}/check-runs?per_page=100&filter=all"):
             return json.dumps([{"total_count": 1, "check_runs": [_check(head)]}])
-        if endpoint.endswith("/actions/runs?branch=main&event=push&per_page=100"):
+        if "/check-suites/" in endpoint:
+            after, prior = suites[int(endpoint.rsplit("/", 1)[1])]
+            return json.dumps({"after": after, "before": prior, "head_branch": "main"})
+        if endpoint.endswith("&event=push&per_page=100"):
             if case == "unreadable":
                 raise shipping.ShippingError("push history unavailable")
-            return json.dumps([{"total_count": len(runs), "workflow_runs": runs}])
+            found = [run for run in runs if f"head_sha={run['head_sha']}&" in endpoint]
+            return json.dumps([{"total_count": len(found), "workflow_runs": found}])
         assert endpoint.endswith("/actions/runs/20/attempts/1/jobs?per_page=100")
         step = {
             "name": "Run required checks",
@@ -476,6 +493,9 @@ def _release_range(
         "unrelated",
         "skipped",
         "unreadable",
+        "missing",
+        "gap",
+        "pending",
         "full",
         "other-branch",
         "outside",
@@ -490,8 +510,10 @@ def test_release_requires_covered_pushes(
     case: str,
 ) -> None:
     root, base, runs = _release_range(tmp_path, monkeypatch, case)
-    if case == "other-branch":
+    if case == "missing":
         runs[0]["head_branch"] = "other"
+    elif case == "pending":
+        runs[0]["status"] = "in_progress"
     elif case == "outside":
         runs[0]["head_sha"] = base
     elif case == "older":
@@ -503,12 +525,14 @@ def test_release_requires_covered_pushes(
         assert answer == _native(root, "rev-parse", "HEAD")
     else:
         assert answer is None
-        reason = (
-            "push history unavailable"
-            if case == "unreadable"
-            else (
-                f"push run 10 ended {runs[0]['conclusion']} without a later full pass on its tree"
-            )
+        reason = {
+            "unreadable": "push history unavailable",
+            "missing": "base push history is incomplete",
+            "gap": "base push history is incomplete",
+            "pending": "base push history is incomplete",
+        }.get(
+            case,
+            f"push run 10 ended {runs[0]['conclusion']} without a later full pass on its tree",
         )
         assert (
             capsys.readouterr().out
@@ -520,14 +544,12 @@ def test_uncovered_release_runs_checks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     runner: ModuleType,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     root, base, _ = _release_range(tmp_path, monkeypatch, "docs")
     runner.__dict__["ROOT"] = root
-    groups = Mock(side_effect=ValueError("normal gate selection"))
-    monkeypatch.setattr(gate_config, "load_groups", groups)
-    with pytest.raises(ValueError, match="normal gate selection"):
-        runner.check(base=base)
-    groups.assert_called_once()
+    assert runner.check(base=base) == 0
+    assert "ran the normal gate" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("case", ["clean", "secret", "message"])
@@ -543,8 +565,13 @@ def test_proven_release_checks_history(
     root, base, _ = _release_range(tmp_path, monkeypatch, case)
     runner.__dict__["ROOT"] = root
     assert runner.impact(base, shard=shard) == 0
-    impact = capsys.readouterr().out.splitlines()
-    assert "proven=true" not in impact
+    captured = capsys.readouterr()
+    impact = captured.out.splitlines()
+    assert "proven=false" in impact
+    assert (
+        f"Commit {_native(root, 'rev-parse', 'HEAD')} passed the tree checks. Checking release history."
+        in captured.err
+    )
     assert "docs_only=true" in impact
     monkeypatch.setattr("tool_setup.provision_tools", Mock())
     seen = []
