@@ -365,7 +365,7 @@ flowchart LR
 ```
 
 <details>
-<summary>CLI command quick reference (21 commands)</summary>
+<summary>CLI command quick reference (22 commands)</summary>
 
 | Command | Purpose |
 | --- | --- |
@@ -383,6 +383,7 @@ flowchart LR
 | `python3 .hooks/hard-eng.py shard-times <run folder or junit file>...` | Rewrite `hard-eng.shard-times.json`, the shard weights, from the mean time of each test file in CI runs; a file in no run keeps its weight or scales by size. |
 | `python3 .hooks/hard-eng.py bloat-audit` | Rank test-only modules, thin wrappers, and pass-through candidates. |
 | `python3 .hooks/hard-eng.py bug-audit` | Rank surviving bug-fix hotspots lacking property-based tests. |
+| `python3 .hooks/hard-eng.py candidate --base <ref> <member>...` | Join ready branches onto the base tip on origin in landing order, with no checkout; name the base, the member or the members that each one that does not join conflicts with. Text conflicts only: no check runs on the joined tree. |
 | `python3 .hooks/hard-eng.py mutation --base <ref>` | Flag untested changed lines via small injected faults. |
 | `python3 .hooks/hard-eng.py ci-usage --runs 150` | Report billed GitHub Actions minutes by workflow and job. |
 | `python3 .hooks/hard-eng.py update` / `update-pr` | Prepare `hard-eng/update`, or open and auto-merge the update PR/MR (`--no-merge`). |

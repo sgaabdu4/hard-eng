@@ -196,7 +196,7 @@ N/A — no visual surface changes; a command prints lines.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the focused tests, static, quick, the order check and the rest shard.
+Evidence: Builder's runs: on the unchanged code the 14 tests of `tests/test_candidate.py` failed on their assertions (argparse refused the command; the hook test found no name in `DELIVER_COMMANDS`). With the change, the 14 passed; the 12 test files that read `deliver.py` plus `tests/test_reuse_evidence.py` gave 499 passed; the doc-check tests that read the command set gave 164 passed. The output for the three members of the acceptance case is 288 bytes. Pending — static, quick, the order check and the rest shard.
 E2E: N/A — a local command with no interactive journey; the tests run it on real scratch repositories.
 Real service: N/A — no outside service; Git runs against a local origin.
 AI calls: N/A — no model call.
