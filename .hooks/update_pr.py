@@ -773,18 +773,24 @@ def wait_for_running_update(root: Path) -> None:
         fcntl.flock(handle, fcntl.LOCK_SH)
 
 
-def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
-    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder, which runs this checkout's hooks folder when only this checkout finds a pre-push hook."""
+def push_lines(root: Path, expected: str) -> tuple[bool, bool, str]:
+    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder, which runs this checkout's hooks folder when only this checkout finds a pre-push hook; say as `pushed_from` does, and name the hook of a refused push that runs another release."""
+    from update_notices import other_code_note
+
     if git_lines(root, "rev-parse", "HEAD") == git_lines(root, "rev-parse", UPDATE_REF):
-        return pushed_from(root, expected, None)
+        passed, stopped = pushed_from(root, expected, None)
+        note = "" if passed else other_code_note(root, pre_push_hook(root))
+        return passed, stopped, note
     from ship_actions import prepare_checkout, snapshot_environment
 
     environment = snapshot_environment(root)
     with candidate_worktree(root, UPDATE_REF, hooks=False) as tree:
         prepare_checkout(root, tree, environment)
-        hook = None if pre_push_hook(tree) else pre_push_hook(root)
-        caller = [] if hook is None else ["-c", f"core.hooksPath={hook.parent}"]
-        return pushed_from(tree, expected, environment, caller)
+        own = pre_push_hook(tree)
+        hook = own or pre_push_hook(root)
+        caller = [] if own or not hook else ["-c", f"core.hooksPath={hook.parent}"]
+        passed, stopped = pushed_from(tree, expected, environment, caller)
+        return passed, stopped, "" if passed else other_code_note(root, hook)
 
 
 def pre_push_hook(checkout: Path) -> Path | None:
@@ -818,14 +824,17 @@ def pushed_from(
     return push.wait() == 0, stopped
 
 
-def failed_push(root: Path, stopped: bool) -> int:
-    """Say what a failed push of the update branch means; a stop by a signal is no fault."""
+def failed_push(root: Path, stopped: bool, other_code: str) -> int:
+    """Say what a failed push of the update branch means; a stop by a signal is no fault, and `other_code` says that another release judged the push."""
     if stopped:
         print(
             f"The push of {UPDATE_BRANCH} was stopped by a signal. The stop is not a "
             "fault in the project. Fix any other failure printed above, then run "
             f"`{UPDATE_COMMAND}` again."
         )
+        return 1
+    if other_code:
+        print(other_code)
         return 1
     print(
         f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. "
@@ -893,9 +902,9 @@ def publish(root: Path, merge: bool = True) -> int:
         and pushes_to_fetch_url(root)
     ):
         expected = f"--force-with-lease={UPDATE_REF}:{lease}"
-        pushed_ok, stopped = push_lines(root, expected)
+        pushed_ok, stopped, other_code = push_lines(root, expected)
         if not pushed_ok:
-            return failed_push(root, stopped)
+            return failed_push(root, stopped, other_code)
     title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
