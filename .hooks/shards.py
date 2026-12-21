@@ -154,10 +154,37 @@ def _load_shard_times(root: Path, group: Group, base: Path) -> dict[str, int]:
 
 
 def shard_weights(
-    root: Path, group: Group, base: Path, sizes: dict[str, int]
+    root: Path,
+    group: Group,
+    base: Path,
+    sizes: dict[str, int],
+    repeated: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
-    """Use committed deterministic millisecond weights when present, scaling size for new files."""
-    return scaled_weights(_load_shard_times(root, group, base), sizes)
+    """Use committed deterministic millisecond weights when present, scaling size for new files; a file that CI runs a second time counts twice."""
+    weights = scaled_weights(_load_shard_times(root, group, base), sizes)
+    return {
+        name: weight * 2 if name in repeated else weight
+        for name, weight in weights.items()
+    }
+
+
+def second_run_files(
+    root: Path, group: Group, gate: Gate, base: Path, sizes: dict[str, int]
+) -> frozenset[str]:
+    """The files of the split that CI runs again in the job of their shard: the ones `rerun_behind_utc` picks."""
+    from project_files import keep
+    from zone_rerun import changed_test_files
+
+    against = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
+    if not against:
+        return frozenset()
+    directory = root / group["path"]
+    again = changed_test_files(
+        root, group, against, directory, gate.get("report", {}).get("type", "")
+    )
+    return frozenset(
+        name for name in sizes if os.path.relpath(base / name, directory) in again
+    )
 
 
 def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, int]:
@@ -534,7 +561,8 @@ def part_command(
     base, sizes = discovered_files(root, group, command) or collected(
         root, group, gate, command, timeout
     )
-    parts = split(shard_weights(root, group, base, sizes), gate["shards"])
+    repeated = second_run_files(root, group, gate, base, sizes)
+    parts = split(shard_weights(root, group, base, sizes, repeated), gate["shards"])
     ASSIGNED[(str(root), group["path"], gate["name"])] = (
         base,
         {name: str(number) for number, part in enumerate(parts, 1) for name in part},
