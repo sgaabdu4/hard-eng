@@ -933,7 +933,7 @@ TOUCHES = {
         3,
     ),
     "native-widgets-under-filled-blocks": (WIDGETS, "", 5),
-    "widgets-without-native-look": (WIDGETS.replace("=k", "='k bare'"), "", 0),
+    "widgets-without-native-look": (WIDGETS.replace("=k", "='k bare'"), "", 1),
 }
 
 
