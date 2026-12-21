@@ -23,6 +23,13 @@ def select_gate(
         None,
     )
     if name and reader and not STATIC_RUN.is_set():
+        if shard:
+            home = reader[0]["path"]
+            raise ValueError(
+                f"--gate {home}/{reader[1]['name']} reads coverage, so it runs with "
+                f"the tests gates of {home}, which --shard can leave out. Run it "
+                "without --shard."
+            )
         kept = [
             with_tests(groups, group, reader[1]) if group is reader[0] else group
             for group in kept
@@ -30,11 +37,18 @@ def select_gate(
     return process_group.select_gate(kept, None, shard)
 
 
+def single_gate_judges(group: Group, gate: Gate) -> bool:
+    """`--gate` can judge this gate: it reads no coverage, or its group has a tests gate that writes the coverage in the same run."""
+    return not reads_coverage(gate) or any(
+        other.get("role") == "tests" for other in group["checks"]
+    )
+
+
 def with_tests(groups: list[Group], kept: Group, reader: Gate) -> Group:
     home = next(g for g in groups if any(gate is reader for gate in g["checks"]))
     tests = [gate for gate in home["checks"] if gate.get("role") == "tests"]
     where = f"{home['path']}/{reader['name']}"
-    if not tests:
+    if not single_gate_judges(home, reader):
         raise ValueError(
             f"--gate {where} reads coverage, but {home['path']} has no tests gate "
             "that writes it in this run. Run python3 .hooks/hard-eng.py check to "
