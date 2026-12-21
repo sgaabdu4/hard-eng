@@ -542,6 +542,24 @@ def test_a_staging_file_that_does_not_load_is_refused(
     assert hits(released, name, text) == [f"{name}: {UNLOADED}"]
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (WORKFLOW, github()),
+        (PIPELINE, gitlab(f"  rules:\n{MR_RULE}")),
+        (WORKFLOW, "on: [push\njobs:\n  deploy:\n    environment: staging\n"),
+    ],
+    ids=["github", "gitlab", "unloaded"],
+)
+def test_without_pyyaml_the_staging_rule_leaves_the_file_to_the_run_that_has_it(
+    released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert hits(released, name, text) == []
+
+
 def kept_events(before: str, after: str, hit: str) -> None:
     """The printed lines change only the job's condition, and the new condition holds wherever the old one held but on a request into the release branch."""
     import yaml
