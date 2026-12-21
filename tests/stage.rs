@@ -375,6 +375,7 @@ fn each_reason_has_its_own_word() {
         Reason::OtherJob,
         Reason::OtherTree,
         Reason::OlderAttempt,
+        Reason::ZeroAttempt,
         Reason::NotSuccess,
         Reason::HeadLacksBase,
         Reason::NoWork,
@@ -513,6 +514,30 @@ fn a_host_job_of_an_older_attempt_runs_again_when_its_record_names_the_newest() 
         }),
         vec![run("lint", Reason::OlderAttempt)]
     );
+}
+
+#[test]
+fn an_attempt_of_zero_in_any_field_runs_the_job() {
+    let with_attempts = |host: u32, newest: u32, written: u32| {
+        planted(|_, _, prior| {
+            prior.witness.attempt = host;
+            prior.witness.newest_attempt = newest;
+            if let Found::Record(record) = &mut prior.found {
+                record.writer = Writer::CiRun {
+                    workflow: WORKFLOW.into(),
+                    run_id: "200".into(),
+                    attempt: written,
+                };
+            }
+        })
+    };
+    for (host, newest, written) in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (0, 0, 0)] {
+        assert_eq!(
+            with_attempts(host, newest, written),
+            vec![run("lint", Reason::ZeroAttempt)],
+            "{host} {newest} {written}"
+        );
+    }
 }
 
 #[test]
