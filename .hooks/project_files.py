@@ -426,6 +426,11 @@ def is_ci_env() -> bool:
     return os.environ.get("GITHUB_ACTIONS") == "true" or is_gitlab_ci()
 
 
+def runs_as_ci() -> bool:
+    """This process runs as CI: a hosted runner, or any other job that sets `CI`."""
+    return is_ci_env() or bool(os.environ.get("CI"))
+
+
 def git_folder(root: Path) -> Path:
     """The work tree's own Git folder: `.git`, or the folder that its `gitdir:` line names."""
     folder = root / ".git"

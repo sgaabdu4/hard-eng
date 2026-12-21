@@ -1,5 +1,6 @@
 """The repair rules of `reuse`: closed name forms, local checks first, the whole record, two output lines, and which run tested which tree (#1617)."""
 
+import itertools
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import gate_runner
 import pytest
 import shipping
+from reuse_evidence import _name_refusal
 from test_reuse_evidence import (
     COVERED,
     EARLIER,
@@ -16,9 +18,11 @@ from test_reuse_evidence import (
     STEPS,
     WORKFLOW,
     Asked,
+    _called,
     _covered_push_run,
     _host,
     _job,
+    _ran,
     _release,
     _reuse,
     _run,
@@ -26,6 +30,7 @@ from test_reuse_evidence import (
 from test_shipping import _merged_push, _native
 
 PLAIN = {"runs-on": "ubuntu-latest"}
+SHARED = "./.github/workflows/shared.yml"
 NAMES: dict[str, tuple[dict[str, object], str]] = {
     "asking-name-not-a-string": (
         {JOB: PLAIN | {"name": 5}},
@@ -59,10 +64,77 @@ NAMES: dict[str, tuple[dict[str, object], str]] = {
         {"lint": PLAIN},
         f"Reason: {WORKFLOW} has no job {JOB}.",
     ),
-    "a-reusable-workflow": (
-        {JOB: PLAIN, "shared": {"uses": "./.github/workflows/shared.yml"}},
-        f"Reason: {WORKFLOW} has a job that calls a reusable workflow.",
+    "asking-job-calls-a-reusable-workflow": (
+        {JOB: {"uses": SHARED}},
+        f"Reason: job {JOB} calls a reusable workflow.",
     ),
+    "other-name-with-a-part-that-can-give-the-job": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "db-${{ matrix.part }}"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-an-empty-first-and-last-part": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "${{ matrix.a }}-${{ matrix.b }}"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-a-middle-part-the-job-holds": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "d${{ matrix.a }}-t${{ matrix.b }}s"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-a-quote-in-an-expression": (
+        {
+            JOB: PLAIN,
+            "build": PLAIN | {"name": "db${{ format('}}x y{0}', matrix.a) }}"},
+        },
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-an-unclosed-expression": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "db${{ matrix.a"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-equal-after-a-trim": (
+        {JOB: PLAIN, "build": PLAIN | {"name": f" {JOB}\n"}},
+        f"Reason: job build also has the display name {JOB}.",
+    ),
+    "matrix-job-with-the-plain-name": (
+        {
+            JOB: PLAIN,
+            "build": PLAIN | {"name": JOB, "strategy": {"matrix": {"shard": [1, 2]}}},
+        },
+        f"Reason: job build also has the display name {JOB}.",
+    ),
+    "caller-with-the-plain-name": (
+        {JOB: PLAIN, "shared": {"name": JOB, "uses": SHARED}},
+        f"Reason: job shared also has the display name {JOB}.",
+    ),
+    "caller-with-an-expression-name-that-can-give-the-job": (
+        {JOB: PLAIN, "shared": {"name": "${{ inputs.kind }}-te", "uses": SHARED}},
+        "Reason: job shared has a name with an expression.",
+    ),
+}
+CANNOT: dict[str, dict[str, object]] = {
+    "other-name-whose-parts-the-job-cannot-hold": {
+        "build": PLAIN | {"name": "unit ${{ matrix.shard }}"}
+    },
+    "other-name-whose-last-part-the-job-does-not-end-with": {
+        "build": PLAIN | {"name": "${{ matrix.part }}-te"}
+    },
+    "other-name-with-a-middle-part-the-job-does-not-hold": {
+        "build": PLAIN | {"name": "${{ matrix.a }}x${{ matrix.b }}"}
+    },
+    "matrix-job-with-no-name": {
+        "build": PLAIN | {"strategy": {"matrix": {"shard": [1, 2]}}}
+    },
+    "matrix-job-with-another-plain-name": {
+        "build": PLAIN | {"name": "unit", "strategy": {"matrix": {"shard": [1, 2]}}}
+    },
+    "caller-with-no-name": {"shared": {"uses": SHARED}},
+    "caller-with-another-plain-name": {
+        "shared": {"name": "Shared checks", "uses": SHARED}
+    },
+    "caller-with-an-expression-name-the-job-cannot-hold": {
+        "shared": {"name": "${{ inputs.kind }}-x", "uses": SHARED}
+    },
+    "plain-name-with-a-space-inside": {"build": PLAIN | {"name": "db -tests"}},
 }
 
 
@@ -83,6 +155,352 @@ def test_a_job_name_outside_the_closed_forms_is_refused_with_no_call(
     asked.workflow(JOBS | {JOB: PLAIN | {"name": JOB}})
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[0] == "reused=true"
+
+
+@pytest.mark.parametrize("case", CANNOT)
+def test_a_name_that_cannot_give_the_job_is_not_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    asked.workflow(JOBS | CANNOT[case])
+    _called(asked, {"shared.yml": {"build": PLAIN}})
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines[:1] == ["reused=true"], lines
+
+
+INNER = "./.github/workflows/inner.yml"
+DEEP = "./.github/workflows/deep.yml"
+NESTED: dict[str, tuple[dict[str, object], str | None]] = {
+    f"{depth}-{holds}": (
+        {"shared.yml": {JOB if holds == "key" else "unit": PLAIN}}
+        if depth == "one-level"
+        else {
+            "shared.yml": {"inner": {"uses": INNER}},
+            "inner.yml": {JOB if holds == "key" else "unit": PLAIN},
+        },
+        None
+        if holds == "no-key"
+        else f"Reason: job shared calls {SHARED if depth == 'one-level' else INNER}, which has a job {JOB}.",
+    )
+    for depth in ("one-level", "two-levels")
+    for holds in ("key", "no-key")
+}
+CALLS: dict[str, tuple[str, dict[str, object], str | None]] = {
+    **{case: (SHARED, files, reason) for case, (files, reason) in NESTED.items()},
+    "past-two-levels": (
+        SHARED,
+        {
+            "shared.yml": {"inner": {"uses": INNER}},
+            "inner.yml": {"deep": {"uses": DEEP}},
+            "deep.yml": {"unit": PLAIN},
+        },
+        "Reason: job shared calls workflows more than 2 levels deep.",
+    ),
+    "another-repository": (
+        "acme/other/.github/workflows/ci.yml@main",
+        {},
+        "Reason: job shared calls acme/other/.github/workflows/ci.yml@main, which is not a local file of this checkout.",
+    ),
+    "uses-with-an-expression": (
+        "./.github/workflows/${{ inputs.file }}",
+        {},
+        "Reason: job shared calls ./.github/workflows/${{ inputs.file }}, which is not a local file of this checkout.",
+    ),
+    "missing-file": (
+        "./.github/workflows/gone.yml",
+        {},
+        "Reason: job shared calls ./.github/workflows/gone.yml, which is missing.",
+    ),
+    "a-job-key-that-is-not-a-string": (
+        SHARED,
+        {"shared.yml": "jobs:\n  no:\n    runs-on: ubuntu-latest\n"},
+        f"Reason: job shared calls {SHARED}, which has a job key that is not a plain string.",
+    ),
+    "not-valid-yaml": (
+        SHARED,
+        {"shared.yml": "jobs: ["},
+        f"Reason: job shared calls {SHARED}, which is not valid YAML.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CALLS)
+def test_an_asking_job_that_a_called_workflow_can_also_run_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    uses, files, reason = CALLS[case]
+    asked = _release(tmp_path, monkeypatch)
+    asked.workflow(JOBS | {"shared": {"uses": uses}})
+    _called(asked, files)
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    if reason is None:
+        assert lines[:1] == ["reused=true"], lines
+    else:
+        assert (lines, asked.calls) == (["reused=false", reason], [])
+
+
+@pytest.mark.parametrize("inner", ["test", "unit"])
+def test_an_inner_job_cannot_take_the_top_level_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    inner: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    monkeypatch.setenv("GITHUB_JOB", "test")
+    asked.workflow({"test": PLAIN, "integration": {"uses": SHARED}})
+    _called(asked, {"shared.yml": {inner: PLAIN}})
+    skipped = [{**STEPS[0], "conclusion": "skipped"}, *STEPS[1:]]
+    asked.jobs(_job(name="test"), _job(name=f"integration / {inner}", steps=skipped))
+    _code, lines = _reuse(monkeypatch, capsys, asked, "test")
+    if inner == "test":
+        assert lines == [
+            "reused=false",
+            f"Reason: job integration calls {SHARED}, which has a job test.",
+        ]
+        assert asked.calls == []
+    else:
+        assert lines[0] == "reused=true"
+        assert len(asked.calls) == 2
+
+
+CI_JOBS = JOBS | {"shared": {"uses": SHARED}}
+FILES: dict[str, object] = {
+    "ci.yml": CI_JOBS,
+    "shared.yml": {"build": PLAIN, "inner": {"uses": INNER}},
+    "inner.yml": {"unit": PLAIN},
+}
+OTHER = {"extra": PLAIN}
+MISSING = f"the run's workflow commit {{sha}} or its tree is not in this clone, so {WORKFLOW} cannot be compared with it; fetch that commit, then run reuse again."
+UNSET = f"GITHUB_WORKFLOW_SHA is not a commit id, so {WORKFLOW} cannot be compared with the run's workflow commit; set it to the commit id of the run's workflow file."
+DIFFERS = "differs from the run's workflow commit {sha}; check out that commit with no local changes, or fetch it."
+RAN: dict[
+    str, tuple[dict[str, object], dict[str, object], dict[str, object], str, str | None]
+] = {
+    "equal-to-the-run": (FILES, {}, {}, "commit", None),
+    "asking-file-differs": (
+        FILES,
+        {"ci.yml": CI_JOBS | OTHER},
+        {},
+        "commit",
+        f"{WORKFLOW} {DIFFERS}",
+    ),
+    "called-file-differs-at-depth-1": (
+        FILES,
+        {"shared.yml": {"build": PLAIN, "inner": {"uses": INNER}} | OTHER},
+        {},
+        "commit",
+        f".github/workflows/shared.yml {DIFFERS}",
+    ),
+    "called-file-differs-at-depth-2": (
+        FILES,
+        {"inner.yml": {"unit": PLAIN} | OTHER},
+        {},
+        "commit",
+        f".github/workflows/inner.yml {DIFFERS}",
+    ),
+    "called-file-renamed-in-the-run": (
+        FILES,
+        {"inner.yml": None, "other.yml": {"unit": PLAIN}},
+        {},
+        "commit",
+        ".github/workflows/inner.yml is not in the run's workflow commit {sha}; check out that commit, or fetch it.",
+    ),
+    "a-file-with-local-changes": (
+        FILES,
+        {},
+        {"ci.yml": CI_JOBS | OTHER},
+        "commit",
+        f"{WORKFLOW} {DIFFERS}",
+    ),
+    "commit-not-in-the-clone": (
+        FILES,
+        {},
+        {},
+        "1" * 40,
+        MISSING,
+    ),
+    "variable-not-set": (
+        FILES,
+        {},
+        {},
+        "",
+        UNSET,
+    ),
+    "reviewer-run-renamed-the-inner-job": (
+        {
+            "ci.yml": {"test": PLAIN, "integration": {"uses": SHARED}},
+            "shared.yml": {"unit": PLAIN},
+        },
+        {"shared.yml": {"test": PLAIN}},
+        {},
+        "commit",
+        f".github/workflows/shared.yml {DIFFERS}",
+    ),
+}
+
+
+def _write(asked: Asked, files: dict[str, object]) -> None:
+    for name, jobs in files.items():
+        if jobs is None:
+            (asked.root / ".github/workflows" / name).unlink(missing_ok=True)
+        elif name == "ci.yml" and isinstance(jobs, dict):
+            asked.workflow(jobs)
+        else:
+            _called(asked, {name: jobs})
+
+
+@pytest.mark.parametrize("case", RAN)
+def test_each_file_the_rule_read_must_be_the_one_the_run_used(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    files, in_the_run, local, revision, reason = RAN[case]
+    job = "test" if case.startswith("reviewer") else JOB
+    asked = _release(tmp_path, monkeypatch)
+    monkeypatch.setenv("GITHUB_JOB", job)
+    asked.jobs(_job(name=job))
+    _write(asked, files | in_the_run)
+    sha = _ran(asked.root) if revision == "commit" else revision
+    _write(asked, files | {name: None for name in in_the_run if name not in files})
+    _write(asked, local)
+    if sha:
+        monkeypatch.setenv("GITHUB_WORKFLOW_SHA", sha)
+    else:
+        monkeypatch.delenv("GITHUB_WORKFLOW_SHA", raising=False)
+    _code, lines = _reuse(monkeypatch, capsys, asked, job, ran=False)
+    if reason is None:
+        assert lines[0] == "reused=true", lines
+    else:
+        assert (lines, asked.calls) == (
+            ["reused=false", f"Reason: {reason.replace('{sha}', sha)}"],
+            [],
+        )
+
+
+def _partial_clone(asked: Asked, tmp_path: Path) -> Path:
+    _native(asked.root, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "clone"
+    _native(
+        tmp_path,
+        "clone",
+        "-q",
+        "--filter=blob:none",
+        asked.root.as_uri(),
+        str(clone),
+    )
+    assert _native(clone, "config", "remote.origin.promisor") == "true"
+    (clone / WORKFLOW).parent.mkdir(parents=True, exist_ok=True)
+    (clone / WORKFLOW).write_bytes((asked.root / WORKFLOW).read_bytes())
+    starts = tmp_path / "fetch-starts"
+    pack = tmp_path / "upload-pack"
+    pack.write_text(f"#!/bin/sh\necho start >> '{starts}'\nexit 1\n")
+    pack.chmod(0o755)
+    _native(clone, "config", "remote.origin.url", (tmp_path / "gone.git").as_uri())
+    _native(clone, "config", "remote.origin.uploadpack", str(pack))
+    asked.root = clone
+    return starts
+
+
+@pytest.mark.parametrize("lacks", ["commit", "tree"])
+def test_the_lookup_of_the_run_commit_starts_no_fetch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lacks: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    starts = _partial_clone(asked, tmp_path)
+    sha = "1" * 40
+    if lacks == "tree":
+        body = tmp_path / "commit"
+        body.write_text(
+            f"tree {'2' * 40}\nauthor A <a@example.invalid> 0 +0000\n"
+            "committer A <a@example.invalid> 0 +0000\n\nThe run\n"
+        )
+        sha = _native(
+            asked.root, "hash-object", "-t", "commit", "--literally", "-w", str(body)
+        )
+    monkeypatch.setenv("GITHUB_WORKFLOW_SHA", sha)
+    _code, lines = _reuse(monkeypatch, capsys, asked, JOB, ran=False)
+    fetches = starts.read_text().count("start") if starts.exists() else 0
+    assert (fetches, lines, asked.calls) == (
+        0,
+        ["reused=false", f"Reason: {MISSING.replace('{sha}', sha)}"],
+        [],
+    )
+
+
+ASKED = ("a-b", "ba_")
+FIRSTS = ("", "a", "a-", " a", "a ", "b", "x")
+MIDDLES = ("", "-", "b", " ", "x")
+LASTS = ("", "b", "-b", "b ", " b", "a", "_")
+
+
+def _fills(asked: str) -> list[str]:
+    return sorted(
+        {
+            asked[start:end]
+            for start in range(len(asked) + 1)
+            for end in range(start, len(asked) + 1)
+        }
+    )
+
+
+def _collision(
+    parts: tuple[str, ...], asked: str, caller: bool
+) -> tuple[str, ...] | None:
+    # Dropping spaces from a fill keeps a trimmed match, and a fill with no space is a piece of the name.
+    for fill in itertools.product(_fills(asked), repeat=len(parts) - 1 + caller):
+        text = "".join(
+            itertools.chain.from_iterable(
+                itertools.zip_longest(parts, fill, fillvalue="")
+            )
+        )
+        if text.strip() == asked:
+            return fill
+    return None
+
+
+def test_the_name_rule_refuses_exactly_the_names_that_can_give_the_job() -> None:
+    shapes = [
+        *[(first, last) for first in FIRSTS for last in LASTS],
+        *[
+            (first, middle, last)
+            for first in FIRSTS
+            for middle in MIDDLES
+            for last in LASTS
+        ],
+    ]
+    rows = [
+        (asked, parts, caller)
+        for asked in ASKED
+        for parts in shapes
+        for caller in (False, True)
+    ]
+    wrong = []
+    for asked, parts, caller in rows:
+        gaps = ("${{ matrix.x }}", "${{ matrix.y }}")[: len(parts) - 1]
+        name = "".join(
+            itertools.chain.from_iterable(
+                itertools.zip_longest(parts, gaps, fillvalue="")
+            )
+        )
+        other = {"name": name} | ({"uses": SHARED} if caller else {})
+        refusal = _name_refusal({asked: {}, "build": other}, asked)
+        fill = _collision(parts, asked, caller)
+        expected = None if fill is None else "job build has a name with an expression."
+        if refusal != expected:
+            wrong.append((other["name"], caller, asked, fill, refusal))
+    assert (len(rows), wrong) == (1176, [])
 
 
 def _push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:

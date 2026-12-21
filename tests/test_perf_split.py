@@ -9,6 +9,7 @@ from typing import cast
 
 import perf_split
 import pytest
+import semgrep_report
 from gate_config import Gate, Group
 from project_setup import DART_TESTS, FLUTTER_TESTS
 
@@ -289,7 +290,7 @@ def test_the_runner_runs_the_tests_gate_without_the_performance_files(
         seen.append(command)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(runner, "run_settled", fake)
+    monkeypatch.setattr(semgrep_report, "run_settled", fake)
     monkeypatch.setattr(runner, "ROOT", tmp_path)
     runner.run_gate(group, tests, 5, threading.Lock())
     assert "--ignore=tests/performance" in seen[0]

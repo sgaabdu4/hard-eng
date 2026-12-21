@@ -267,11 +267,12 @@ def test_on_ci_a_failed_run_prints_the_repro_line_before_the_block(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A run with no base names the commit it compared with, and its local command gets no `--base`."""
     base = git(repository, "rev-parse", "HEAD")
     assert _finish(repository, capsys, monkeypatch, [LINT], ci=True)[-4:] == [
         (
             f"Hard Eng CI repro: base={base}; rules=full ({LINT}); local: "
-            f"python3 .hooks/hard-eng.py check --base {base} --full"
+            "python3 .hooks/hard-eng.py check --full"
         ),
         f"{BLOCK} (1):",
         f"  gate failed: {LINT}",

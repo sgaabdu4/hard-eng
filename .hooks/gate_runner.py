@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from contextlib import AbstractContextManager, nullcontext
 from functools import partial
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, TextIO
+from typing import IO, TYPE_CHECKING
 
 import ci_jobs
 import gate_config
@@ -359,47 +359,13 @@ def prepared_command(
     return command
 
 
-def run_settled(
-    owner: tuple[Group, Gate],
-    command: list[str],
-    directory: Path,
-    timeout: float,
-    streams: tuple[IO[str] | None, TextIO],
-    report_path: Path | None,
-    uncut: list[str],
-) -> subprocess.CompletedProcess[bytes]:
-    """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
-    from hot_paths import pack_ids, semgrep_retry_command
-    from semgrep_report import SCANS, complete_log, merge_retry, timed_out
-
-    result = run_projects(*owner, command, directory, timeout, *streams)
-    scan = 1
-    while (
-        report_path is not None
-        and not result.returncode
-        and (left := timed_out(report_path, directory))
-        and complete_log(streams[1])
-    ):
-        note = f"Semgrep ran out of time on {', '.join(sorted(left))}"
-        if scan == SCANS:
-            print(f"{note} in all {SCANS} scans", flush=True)
-            break
-        scan += 1
-        print(f"{note}; scan {scan} of {SCANS}", flush=True)
-        streams[1].seek(0)
-        streams[1].truncate()
-        first = report_path.read_text()
-        report_path.unlink()
-        retry = semgrep_retry_command(uncut, left, directory)
-        try:
-            result = run_projects(*owner, retry, directory, timeout, *streams)
-        except BaseException:
-            report_path.write_text(first)
-            raise
-        clear = not result.returncode and complete_log(streams[1])
-        merge_retry(report_path, first, left, clear)
-    pack_ids(command, report_path)
-    return result
+def print_covered(gate: Gate, started: float) -> None:
+    reason = (
+        ": uv.lock locks no third-party package to scan"
+        if gate.get("role") == "vulnerabilities"
+        else " by selected child checks"
+    )
+    print(f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s")
 
 
 def run_limited_gate(
@@ -419,14 +385,7 @@ def run_limited_gate(
         expected_sources: set[Path] = set()
         command = prepared_command(group, gate, timeout, groups)
         if not command:
-            reason = (
-                ": uv.lock locks no third-party package to scan"
-                if gate.get("role") == "vulnerabilities"
-                else " by selected child checks"
-            )
-            print(
-                f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s"
-            )
+            print_covered(gate, started)
             return False
         from process_group import (
             gate_status_line,
@@ -441,6 +400,7 @@ def run_limited_gate(
             related_command,
             scanner_result,
         )
+        from semgrep_report import run_settled
 
         report = gate.get("report", {})
         kind = report.get("type", "")
@@ -510,6 +470,7 @@ def run_limited_gate(
                         (output if capture else log, log),
                         report_path if scanner == "semgrep" and not capture else None,
                         uncut,
+                        run_projects,
                     )
             finally:
                 summary = dart_test_failure(result, tests, kind, report_path)
@@ -683,6 +644,10 @@ def check(
     from debt import checked_rules, judged_late, judging_job, refused_at_end, show_held
     from reports import quick_groups
 
+    if gate is not None:
+        from check_scope import refuse_reader
+
+        refuse_reader(ROOT, gate, languages, (quick, static, combined))
     try:
         require_ci_base(base, ROOT, ci_gates=not quick)
         base = push_base(ROOT, base)

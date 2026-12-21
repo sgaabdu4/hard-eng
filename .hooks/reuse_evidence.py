@@ -11,6 +11,8 @@ from gate_config import JsonValue
 EVENTS = ("pull_request", "push")
 MAX_AGE_DAYS = 7
 MAX_STEPS_BACK = 2
+MAX_CALL_DEPTH = 2
+LOCAL_WORKFLOWS = "./.github/workflows/"
 BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 NOT_COVERED = (
     "no covering commit: this run is not a branch push or a release pull request "
@@ -66,8 +68,11 @@ def _local(root: Path, job: str) -> Local | str:
     path = _workflow_path()
     if not path:
         return "GITHUB_WORKFLOW_REF names no workflow file."
+    read: list[str] = []
     try:
-        if refusal := _workflow_refusal(root, path, job):
+        if refusal := _workflow_refusal(root, path, job, read) or _ran_refusal(
+            root, read
+        ):
             return refusal
     except (ValueError, OSError, ImportError) as error:
         return f"the workflow file cannot be read: {error}."
@@ -81,28 +86,146 @@ def _local(root: Path, job: str) -> Local | str:
     return repository, int(current), path
 
 
-def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
+def _workflow_refusal(root: Path, path: str, job: str, read: list[str]) -> str | None:
     """Why the checkout's workflow file lets another job's record carry the name `job`; None when only this job can."""
     import yaml
 
-    from ci_jobs import workflow_jobs
     from shipping import ShippingError
 
+    read.append(path)
     try:
-        jobs = workflow_jobs(yaml.safe_load((root / path).read_text(encoding="utf-8")))
+        jobs = _read_jobs(root / path)
     except yaml.YAMLError as error:
         raise ShippingError(f"{path} is not valid YAML") from error
-    if any(isinstance(spec, dict) and "uses" in spec for spec in jobs.values()):
-        return f"{path} has a job that calls a reusable workflow."
+    if isinstance(jobs, str):
+        return f"{path} {jobs}."
     spec = jobs.get(job)
     if not isinstance(spec, dict):
         return f"{path} has no job {job}."
+    if "uses" in spec:
+        return f"job {job} calls a reusable workflow."
     if refusal := _name_refusal(jobs, job):
         return refusal
     strategy = spec.get("strategy")
     if isinstance(strategy, dict) and "matrix" in strategy:
         return f"job {job} is expanded by a matrix."
+    for key, other in jobs.items():
+        if (
+            isinstance(other, dict)
+            and "uses" in other
+            and (refusal := _called_refusal(root, other["uses"], job, 1, read))
+        ):
+            return f"job {key} calls {refusal}"
     return None
+
+
+def _ran_refusal(root: Path, read: list[str]) -> str | None:
+    """Why the files that the rule read may not be those the run used: each must be byte-equal in the checkout and in the commit of `GITHUB_WORKFLOW_SHA`."""
+    import hashlib
+
+    from shipping import ShippingError, git
+
+    sha = os.environ.get("GITHUB_WORKFLOW_SHA", "")
+    if len(sha) not in (40, 64) or not all(char in "0123456789abcdef" for char in sha):
+        return f"GITHUB_WORKFLOW_SHA is not a commit id, so {read[0]} cannot be compared with the run's workflow commit; set it to the commit id of the run's workflow file."
+    try:
+        listing = git(
+            root,
+            "--no-lazy-fetch",
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            sha,
+            "--",
+            *read,
+        )
+    except ShippingError:
+        return f"the run's workflow commit {sha} or its tree is not in this clone, so {read[0]} cannot be compared with it; fetch that commit, then run reuse again."
+    blobs = {}
+    for entry in listing.split("\0"):
+        meta, _, name = entry.partition("\t")
+        blobs[name] = meta.rpartition(" ")[2]
+    digest = hashlib.sha1 if len(sha) == 40 else hashlib.sha256
+    for path in read:
+        if path not in blobs:
+            return f"{path} is not in the run's workflow commit {sha}; check out that commit, or fetch it."
+        data = (root / path).read_bytes()
+        if (
+            digest(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+            != blobs[path]
+        ):
+            return f"{path} differs from the run's workflow commit {sha}; check out that commit with no local changes, or fetch it."
+    return None
+
+
+def _called_refusal(
+    root: Path, uses: object, job: str, depth: int, read: list[str]
+) -> str | None:
+    """Why a called workflow can run an inner job whose key is `job`, as such a job asks with the caller's file; None when no called file can."""
+    import yaml
+
+    if depth > MAX_CALL_DEPTH:
+        return f"workflows more than {MAX_CALL_DEPTH} levels deep."
+    if not isinstance(uses, str) or not _local_file(uses):
+        return f"{uses}, which is not a local file of this checkout."
+    if not (root / uses).is_file():
+        return f"{uses}, which is missing."
+    read.append(uses.removeprefix("./"))
+    try:
+        jobs = _read_jobs(root / uses)
+    except yaml.YAMLError:
+        return f"{uses}, which is not valid YAML."
+    if isinstance(jobs, str):
+        return f"{uses}, which {jobs}."
+    if job in jobs:
+        return f"{uses}, which has a job {job}."
+    for inner in jobs.values():
+        if (
+            isinstance(inner, dict)
+            and "uses" in inner
+            and (refusal := _called_refusal(root, inner["uses"], job, depth + 1, read))
+        ):
+            return refusal
+    return None
+
+
+def _read_jobs(path: Path) -> dict[object, object] | str:
+    """The `jobs` mapping of a workflow file whose keys the host reads as written; else why not: a key that two mapping keys fold into, or a job key that is no string."""
+    import yaml
+
+    from ci_jobs import workflow_jobs
+
+    text = path.read_text(encoding="utf-8")
+    builder = yaml.SafeLoader("")
+    nodes, seen = [yaml.compose(text, Loader=yaml.SafeLoader)], set()
+    while nodes:
+        node = nodes.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            keys = [builder.construct_object(key, deep=True) for key, _ in node.value]
+            if any(key in keys[:index] for index, key in enumerate(keys)):
+                return "has a repeated or folded key"
+            nodes.extend(child for pair in node.value for child in pair)
+        elif isinstance(node, yaml.SequenceNode):
+            nodes.extend(node.value)
+    jobs = workflow_jobs(yaml.safe_load(text))
+    if not all(isinstance(key, str) for key in jobs):
+        return "has a job key that is not a plain string"
+    return jobs
+
+
+def _local_file(uses: str) -> bool:
+    """Whether `uses` names one file of the checkout's workflow folder, decided by the shape of the path and not by the letters of the name."""
+    if not uses.startswith(LOCAL_WORKFLOWS):
+        return False
+    name = uses.removeprefix(LOCAL_WORKFLOWS)
+    return (
+        not any(part in name for part in ("/", "@", "${{"))
+        and name not in (".", "..")
+        and name.endswith((".yml", ".yaml"))
+    )
 
 
 def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
@@ -111,13 +234,47 @@ def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
         name = other.get("name", key) if isinstance(other, dict) else key
         if not isinstance(name, str):
             return f"job {key} has a name that is not a plain string."
-        if "${{" in name:
+        if key == job and "${{" in name:
             return f"job {key} has a name with an expression."
         if key == job and name != job:
             return f"job {job} has the display name {name}."
-        if key != job and name == job:
+        if key != job and _can_give(parts := _display_parts(name, other), job):
+            if len(parts) > 1:
+                return f"job {key} has a name with an expression."
             return f"job {key} also has the display name {job}."
     return None
+
+
+def _display_parts(name: str, spec: object) -> list[str]:
+    """The literal parts of the display names that `name` can give, with any text between each two; a `'` or a missing `}}` leaves the rest unknown, and a caller with an expression gains an unknown tail."""
+    parts: list[str] = []
+    start = 0
+    while (opening := name.find("${{", start)) >= 0:
+        parts.append(name[start:opening])
+        closing = name.find("}}", opening + 3)
+        if closing < 0 or "'" in name[opening:closing]:
+            return [*parts, ""]
+        start = closing + 2
+    parts.append(name[start:])
+    if len(parts) > 1 and isinstance(spec, dict) and "uses" in spec:
+        parts.append("")
+    return parts
+
+
+def _can_give(parts: list[str], job: str) -> bool:
+    """Whether the parts, with any text in each gap and spaces trimmed from the ends, can give `job`, which holds no space."""
+    filled = [index for index, part in enumerate(parts) if part.strip()]
+    if not filled:
+        return len(parts) > 1
+    first, last = filled[0], filled[-1]
+    core = parts[first : last + 1]
+    head = ".*" if first > 0 and not core[0][0].isspace() else ""
+    tail = ".*" if last < len(parts) - 1 and not core[-1][-1].isspace() else ""
+    core[0] = core[0].lstrip()
+    core[-1] = core[-1].rstrip()
+    if any(char.isspace() for char in "".join(core)):
+        return False
+    return re.fullmatch(head + ".*".join(map(re.escape, core)) + tail, job) is not None
 
 
 def _covering(root: Path) -> _Step | None:

@@ -1,6 +1,8 @@
 """A project job asks whether its own job already did its work on this tree, from the host's Actions records (#1617)."""
 
 import json
+import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -11,6 +13,7 @@ from pathlib import Path
 import gate_runner
 import pytest
 import shipping
+import yaml
 from ci_usage import reused_pull_request
 from test_ci_reuse_delivery import _promoted_pr
 from test_shipping import _fixture, _merged_push, _native
@@ -150,12 +153,45 @@ def _release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
     return _host(monkeypatch, root, _native(root, "rev-parse", "main"), head, {})
 
 
+def _called(asked: Asked, files: dict[str, object]) -> None:
+    folder = asked.root / ".github/workflows"
+    for name, jobs in files.items():
+        text = jobs if isinstance(jobs, str) else json.dumps({"jobs": jobs})
+        (folder / name).write_text(text)
+        with (asked.root / ".git/info/exclude").open("a") as exclude:
+            exclude.write(f"/.github/workflows/{name}\n")
+
+
+def _ran(root: Path) -> str:
+    index = root / ".git/ran-index"
+    index.unlink(missing_ok=True)
+    env = os.environ | {"GIT_INDEX_FILE": str(index)}
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    git("add", "-f", "--", ".github/workflows")
+    return git("commit-tree", git("write-tree"), "-m", "The files that the run used")
+
+
 def _reuse(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     asked: Asked,
     job: str = JOB,
+    *,
+    ran: bool = True,
 ) -> tuple[object, list[str]]:
+    if ran:
+        monkeypatch.setenv("GITHUB_WORKFLOW_SHA", _ran(asked.root))
     monkeypatch.setattr(gate_runner, "ROOT", asked.root)
     argv = ["hard-eng.py", "reuse", "--job", job]
     monkeypatch.setattr(sys, "argv", argv)
@@ -698,3 +734,109 @@ def test_the_walk_back_finds_the_run_that_did_the_work(
     assert lines == [reused, reason.replace("{head}", push.head)]
     assert code == 0
     assert len(asked.calls) == calls
+
+
+SHARED = "./.github/workflows/shared.yml"
+KEYS = (
+    *("yes", "Yes", "YES", "no", "No", "NO", "true", "True", "TRUE"),
+    *("false", "False", "FALSE", "on", "On", "ON", "off", "Off", "OFF"),
+    *("null", "Null", "NULL", "~"),
+    *("1", "-1", "0x1f", "017", "0b11", "1_000", "1:30"),
+    *("1.5", "1.0e+3", ".inf", "-.Inf", ".NaN"),
+    *("2026-12-21", "2026-12-21T10:00:00Z"),
+)
+
+
+def _entries(*keys: str) -> str:
+    return "".join(f"  {key}:\n    runs-on: ubuntu-latest\n" for key in keys)
+
+
+def _key_case(asked: Asked, where: str, entries: str) -> str:
+    if where == "asking":
+        (asked.root / WORKFLOW).write_text(
+            f"on: [push]\njobs:\n{_entries(JOB)}{entries}"
+        )
+        return f"Reason: {WORKFLOW} has"
+    asked.workflow(JOBS | {"shared": {"uses": SHARED}})
+    _called(asked, {"shared.yml": f"jobs:\n{entries}"})
+    return f"Reason: job shared calls {SHARED}, which has"
+
+
+@pytest.mark.parametrize("where", ["asking", "called"])
+@pytest.mark.parametrize("key", KEYS)
+def test_a_job_key_that_yaml_does_not_give_back_as_written_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    key: str,
+    where: str,
+) -> None:
+    assert yaml.safe_load(f"{key}: 1") != {key: 1}
+    asked = _release(tmp_path, monkeypatch)
+    start = _key_case(asked, where, _entries(key))
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    reason = f"{start} a job key that is not a plain string."
+    assert (lines, asked.calls) == (["reused=false", reason], [])
+
+
+REPEATED = {
+    "the-same-job-key-two-times": _entries("build", "build"),
+    "two-boolean-spellings-that-fold": _entries("on", "yes"),
+    "reviewer-on-caller-and-yes-named-job": (
+        f"  on:\n    uses: {SHARED}\n  yes:\n    name: separate\n    runs-on: x\n"
+    ),
+    "a-repeated-uses": (
+        "  other:\n    uses: ./.github/workflows/a.yml\n"
+        "    uses: ./.github/workflows/b.yml\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("where", ["asking", "called"])
+@pytest.mark.parametrize("case", REPEATED)
+def test_a_repeated_or_folded_key_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    where: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    _called(asked, {"shared.yml": {"unit": {"runs-on": "ubuntu-latest"}}})
+    start = _key_case(asked, where, REPEATED[case])
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    reason = f"{start} a repeated or folded key."
+    assert (lines, asked.calls) == (["reused=false", reason], [])
+
+
+LOCAL_NAMES = {
+    "c++.yml": True,
+    "a name with spaces.yml": True,
+    "a.b.yml": True,
+    ".": False,
+    "..": False,
+    "../x.yml": False,
+    "sub/x.yml": False,
+    "x.yml@main": False,
+    "x.txt": False,
+}
+
+
+@pytest.mark.parametrize("name", LOCAL_NAMES)
+def test_a_local_file_name_is_decided_by_its_structure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    uses = f"./.github/workflows/{name}"
+    asked = _release(tmp_path, monkeypatch)
+    asked.workflow(JOBS | {"shared": {"uses": uses}})
+    if LOCAL_NAMES[name]:
+        _called(asked, {name: {"unit": {"runs-on": "ubuntu-latest"}}})
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    if LOCAL_NAMES[name]:
+        assert lines[0] == "reused=true", lines
+    else:
+        reason = f"Reason: job shared calls {uses}, which is not a local file of this checkout."
+        assert (lines, asked.calls) == (["reused=false", reason], [])

@@ -7,6 +7,7 @@ import re
 import shlex
 import tomllib
 from collections.abc import Mapping
+from contextlib import suppress
 from itertools import pairwise
 from pathlib import Path
 
@@ -590,3 +591,22 @@ def with_entry_points(command: list[str], directory: Path) -> list[str]:
     if command[0] != "vulture" or not names:
         return command
     return [*command, "--ignore-names", ",".join(names)]
+
+
+def parallel_hint(
+    code: int, tests: bool, command: list[str], report: Path | None = None
+) -> str:
+    """The advice for a failed parallel test run; none when its report holds no failed test."""
+    if code in {0, 5} or not tests or "-n auto" not in " ".join(command):
+        return ""
+    if report is not None:
+        from reports import junit_root
+
+        with suppress(OSError, SyntaxError):
+            tree = junit_root(report)
+            if not (tree.findall(".//failure") or tree.findall(".//error")):
+                return ""
+    return (
+        "\nThese tests ran in parallel (-n auto). If they pass serially, isolate "
+        "the state they share, or set -n 0 in this gate's command."
+    )

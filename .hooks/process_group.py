@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -13,7 +14,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
-from project_files import KEPT, clean_tree, is_ci_env
+from project_files import KEPT, clean_tree, is_ci_env, runs_as_ci
 
 if TYPE_CHECKING:
     from gate_config import Gate, Group, Report
@@ -244,6 +245,8 @@ def gate_status_line(
     failed = code != 0 and not unfixed
     cap = vars(TRACKING).pop("cap", None)
     stop = stopped_note(code, cap if tests else None)
+    from python_setup import parallel_hint
+
     hint = stop or parallel_hint(code, tests, command, report_path)
     return (
         f"{'FAIL' if failed else 'PASS'} {gate['name']} "
@@ -263,6 +266,8 @@ def remembered_output(
     """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
     log.seek(0)
     text = log.read()
+    from generated_marks import generated_files_note
+
     note = generated_files_note(command, result.returncode, text) if result else ""
     text = note + remember(group, gate, text)
     return text if text.endswith("\n") or not text else f"{text}\n"
@@ -567,7 +572,8 @@ def emit_rerun(
 ) -> None:
     line = rerun_note(group, gate, groups=groups, static=static).lstrip("\n")
     with output_lock:
-        print(line, flush=True)
+        if line:
+            print(line, flush=True)
         if note:
             print(note, flush=True)
 
@@ -580,8 +586,10 @@ def rerun_note(
     *,
     static: bool = False,
 ) -> str:
-    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments."""
+    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments; a coverage reader, which `--gate` refuses in a run that reads coverage, reruns in the run as it was given, and a hosted run leaves that command to its CI repro line."""
     import shlex
+
+    from gate_schedule import reads_coverage
 
     ref = KEPT.get("references", {}).get(("freshness base",))
     resolved = base or (
@@ -590,6 +598,8 @@ def rerun_note(
         else ""
     )
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    if reads_coverage(gate) and not static:
+        return "" if is_ci_env() else f"\nRerun: {replay(given(suffix))}"
     target = shlex.quote(gate_selector(group, gate, groups))
     part = gate.get("part")
     mode = " --static" if static and not part else ""
@@ -628,48 +638,35 @@ def ci_repro_note(
         }
     ) + sorted(set(failed_gates))
     rules = f"full ({', '.join(keys)})" if keys else "full"
-    tail = _shard_tail(shard, base_arg, " --full")
+    asked = [
+        *(["--shard", shard] if shard else []),
+        *(["--base", base] if base else []),
+    ]
+    words = given(" ".join(asked))
+    pairs = zip(words, ["", *words], strict=False)
+    kept = [word for word, last in pairs if "--base" not in (word.split("=")[0], last)]
+    local = replay([*kept, *base_arg.split()] if len(kept) < len(words) else kept)
+    tail = MERGE_TAIL if shard == "merge" else ""
     print(
-        f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {CHECK_CMD}{tail}",
+        f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {local}{tail}",
         flush=True,
     )
 
 
-GENERATED_FILES_NOTE = (
-    "Generated Dart files are missing in this checkout. Run the code generation of "
-    "this package, then run the check again. Give the gate that runs it the role "
-    "`generated` in hard-eng.gates.json: a new checkout then runs it one time before "
-    "this gate.\n"
-)
+def given(fallback: str) -> list[str]:
+    """The options this check process was given after `check`; `fallback` for a check started in the same process, which has no such words."""
+    import shlex
+
+    return sys.argv[2:] if sys.argv[1:2] == ["check"] else shlex.split(fallback)
 
 
-def generated_files_note(command: list[str], code: int, output: str) -> str:
-    """The step to take when a failed Dart analysis reports generated files that do not exist."""
-    analysis = command[:2] in (["dart", "analyze"], ["flutter", "analyze"])
-    return (
-        GENERATED_FILES_NOTE
-        if code and analysis and "uri_has_not_been_generated" in output
-        else ""
-    )
+def replay(words: list[str], ci_owned: bool = False) -> str:
+    """The `check` command with these options, and `--full` where a developer machine would leave the run to CI: after a hosted run, or in a project that leaves it there, unless an option already stops that."""
+    import shlex
 
-
-def parallel_hint(
-    code: int, tests: bool, command: list[str], report: Path | None = None
-) -> str:
-    """The advice for a failed parallel test run; none when its report holds no failed test."""
-    if code in {0, 5} or not tests or "-n auto" not in " ".join(command):
-        return ""
-    if report is not None:
-        from reports import junit_root
-
-        with suppress(OSError, SyntaxError):
-            tree = junit_root(report)
-            if not (tree.findall(".//failure") or tree.findall(".//error")):
-                return ""
-    return (
-        "\nThese tests ran in parallel (-n auto). If they pass serially, isolate "
-        "the state they share, or set -n 0 in this gate's command."
-    )
+    kept = {word.split("=")[0] for word in words} & REPLAY_KEEPS
+    full = ["--full"] if (ci_owned or runs_as_ci()) and not kept else []
+    return " ".join([CHECK_CMD, *map(shlex.quote, [*words, *full])])
 
 
 def process_table() -> list[Process]:
@@ -972,6 +969,9 @@ def ci_owns_checks(root: Path, base: str | None) -> bool:
     return held is not None and held["pre_push_checks"] == "ci"
 
 
+REPLAY_KEEPS = frozenset({"--quick", "--static", "--full", "--shard", "--gate"})
+
+
 def leaves_full_check_to_ci(
     root: Path,
     quick: bool,
@@ -980,9 +980,7 @@ def leaves_full_check_to_ci(
     gate: str | None = None,
 ) -> bool:
     """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
-    from project_files import is_ci_env
-
-    if quick or full or shard or gate or is_ci_env() or os.environ.get("CI"):
+    if quick or full or shard or gate or runs_as_ci():
         return False
     from ship_actions import base_leaves_checks_to_ci
     from shipping import ShippingError, load_policy
