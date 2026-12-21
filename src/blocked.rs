@@ -1,0 +1,170 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blocked {
+    pub cause: Cause,
+    pub tree: String,
+    pub base: String,
+    pub settings: String,
+    pub done: Vec<Done>,
+    pub left: Vec<Left>,
+    pub next: Next,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Cause {
+    RunnerStopped { job: String },
+    Model { provider: String, kind: Kind },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Quota,
+    SignIn,
+    Connection,
+    TimeOut,
+    Silence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Done {
+    pub job: String,
+    pub inputs: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Left {
+    pub job: String,
+    pub needs_blocked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Next {
+    DoLeftWork {},
+    StartRunner { by: Owner },
+    SignIn { by: Owner },
+    WaitOrChoose { by: Owner },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    Person,
+    AgentApp,
+}
+
+fn is_hex(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_object(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && is_hex(text)
+}
+
+fn is_digest(text: &str) -> bool {
+    text.len() == 64 && is_hex(text)
+}
+
+fn is_name(text: &str) -> bool {
+    text.split('-').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    })
+}
+
+impl Blocked {
+    pub fn from_json(text: &str) -> Result<Blocked, serde_json::Error> {
+        let record: Blocked = serde_json::from_str(text)?;
+        record.check()?;
+        let read: Value = serde_json::from_str(text)?;
+        if serde_json::to_value(&record)? != read {
+            return Err(refuse(
+                "the blocked record is not one JSON object in its written form",
+            ));
+        }
+        Ok(record)
+    }
+
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        self.check()?;
+        serde_json::to_string(self)
+    }
+
+    fn check(&self) -> Result<(), serde_json::Error> {
+        self.fields()?;
+        self.jobs()
+    }
+
+    fn fields(&self) -> Result<(), serde_json::Error> {
+        let name = "a name of lower-case letters, digits and single hyphens";
+        let object = "a Git object ID";
+        let digest = "a SHA-256 digest";
+        let cause = match &self.cause {
+            Cause::RunnerStopped { job } => ("cause.job", is_name(job), name),
+            Cause::Model { provider, kind: _ } => ("cause.provider", is_name(provider), name),
+        };
+        let mut fields = vec![
+            cause,
+            ("tree", is_object(&self.tree), object),
+            ("base", is_object(&self.base), object),
+            ("settings", is_digest(&self.settings), digest),
+        ];
+        for Done { job, inputs } in &self.done {
+            fields.push(("done.job", is_name(job), name));
+            fields.push(("done.inputs", is_digest(inputs), digest));
+        }
+        for Left {
+            job,
+            needs_blocked: _,
+        } in &self.left
+        {
+            fields.push(("left.job", is_name(job), name));
+        }
+        match fields.iter().find(|(_, holds, _)| !holds) {
+            Some((field, _, form)) => Err(refuse(&format!(
+                "the blocked record's field `{field}` is not {form}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    fn jobs(&self) -> Result<(), serde_json::Error> {
+        let mut seen = BTreeSet::new();
+        let done = self.done.iter().map(|done| &done.job);
+        let left = self.left.iter().map(|left| &left.job);
+        if let Some(job) = done.chain(left).find(|job| !seen.insert(*job)) {
+            return Err(refuse(&format!(
+                "the blocked record names the job `{job}` twice"
+            )));
+        }
+        let holds = |left: &Left| match &self.cause {
+            Cause::RunnerStopped { job } => left.job == *job,
+            Cause::Model { .. } => true,
+        };
+        if !self
+            .left
+            .iter()
+            .any(|left| left.needs_blocked && holds(left))
+        {
+            return Err(refuse(
+                "the blocked record's field `left` lacks the blocked job",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn refuse(text: &str) -> serde_json::Error {
+    serde::de::Error::custom(text)
+}
