@@ -1,8 +1,9 @@
 """HE-UI loading states in a capture: the page before its code runs and the page with its data requests held keep the static frame."""
 
 import json
+import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from test_browser import session
@@ -588,7 +589,7 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
 
     places = {390: (Path("plots-390.json"), plots, "Rows arrive soon")}
     assert state_pages(step, measure, plots, places, list, (), None) == {
-        390: {"error": None, "empty": None}
+        390: {"320 px": None, "error": None, "empty": None}
     }
 
 
@@ -750,6 +751,12 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
     monkeypatch.setattr(browser, "WIDTHS", (1280,))
     monkeypatch.setattr(browser, "run_tool", fake_tool)
     monkeypatch.setattr(ui_fold, "fold_findings", fake_probe)
+
+    def no_late(*_: object) -> list[dict[str, object]]:
+        return []
+
+    late = SimpleNamespace(late_findings=no_late)
+    monkeypatch.setitem(sys.modules, "ui_late", late)
     args = argparse.Namespace(
         url="http://x/", session="s", state="", ring=[], name="p", steps=[]
     )
@@ -761,6 +768,7 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
         "measure",
         "screenshot",
         "probe",
+        "measure-folds",
         "measure-folds",
         "probe",
         "measure-folds",

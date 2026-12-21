@@ -107,7 +107,7 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> Generator[str]:
 def host_page(frame_url: str, script: str = RESIZE) -> str:
     return (
         f"<!doctype html><html lang=en><title>Checkout</title><style>{STYLE}"
-        "iframe{display:block;width:320px;height:160px;border:0}"
+        "iframe{display:block;width:100%;max-width:320px;height:160px;border:0}"
         "</style><body><main><h1>Checkout</h1><p>Pay for your order below.</p>"
         f"<iframe title='Card form' src='{frame_url}'></iframe></main>"
         f"<script>{script}</script></body></html>"

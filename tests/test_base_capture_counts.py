@@ -18,6 +18,7 @@ from test_capture_freshness import (
     captured_then,
     change,
     ui_repo,
+    write_capture,
 )
 from test_format_only_ui import BASE_APP, FORMATTED_APP
 
@@ -138,6 +139,24 @@ def test_a_capture_at_the_update_commit_counts_as_a_base_capture(
     record = read(root, "after-base")
     assert not capture_fresh.capture_current(root, record, base)
     assert counts(root, record, base, head)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [".hooks/ui_load_frames.py", ".hooks/ui_requests.py", ".hooks/ui_faults.py"],
+)
+def test_a_change_to_a_loading_file_voids_a_capture_until_the_next_one(
+    tmp_path: Path, name: str
+) -> None:
+    root, _ = captured_then(tmp_path, {name: "x = 2\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+    write_capture(root)
+    change(root, {"PLAN.md": "# neutral\n"})
+    assert after_problem(root) is None
+    change(root, {name: "x = 3\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
 
 
 def test_a_capture_at_the_exact_base_of_a_repair_branch_still_counts(
