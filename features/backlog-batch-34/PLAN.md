@@ -163,6 +163,7 @@ N/A — no visual surface changes.
 
 Result: Pending
 Evidence: Pending
+End checks at the 19th commit (21 Dec 2026, logs in the builder folder): focused tests over the callers 697 passed (`e7-focused.log`); `CI=true` on `tests/test_shard_split_safe.py` and `tests/test_shard_workflow.py` 89 passed (`e7-ci-true.log`); static, quick and rest shard with `--plan-stage Ready` exit 0 (`static7.log`, `quick7.log`, `rest7.log`); the order check prints `order: None` (`order7.log`). The rest shard runs no tests gate, so it prints 4 regression proofs owed. Hook file lines: `.hooks/ci_setup.py` 995, `.hooks/shards.py` 942, `.hooks/zone_rerun.py` 451, `.hooks/ci_jobs.py` 999, `.hooks/ci_mise_cache.py` 989. Not checked: a real `check --shard 1` run for process starts and file reads, `hook_work.py` and `hot-paths` on the hook files, and a push event of the workflow.
 E2E: N/A — local command with no interactive journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no change to model calls.
