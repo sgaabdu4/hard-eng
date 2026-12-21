@@ -414,10 +414,34 @@ def test_the_refusal_judges_the_gate_that_the_run_selects(
     assert fallow_runs(tmp_path) == []
 
 
+def index(repository: Path) -> list[str]:
+    return git(repository, "ls-files", "-s").splitlines()
+
+
+def owner_of(root: Path, folder: str) -> Path:
+    """The project, or a submodule `component` that holds the package `inner`."""
+    if folder != "component/inner":
+        return root
+    upstream = root.parent / "upstream"
+    git(root.parent, "init", "-q", "upstream")
+    (upstream / "notes.txt").write_text("kept\n")
+    commit(upstream, "a component")
+    add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"]
+    git(root, *add, str(upstream), "component")
+    commit(root, "the component")
+    return root / "component"
+
+
 @pytest.mark.parametrize(
     ("fallow", "folder", "absent"),
-    [(True, "", False), (False, "", False), (True, "", True), (True, "web", False)],
-    ids=["fallow", "no-fallow", "absent-on-disk", "package-in-a-folder"],
+    [
+        (True, "", False),
+        (False, "", False),
+        (True, "", True),
+        (True, "web", False),
+        (True, "component/inner", False),
+    ],
+    ids=["fallow", "no-fallow", "absent-on-disk", "package-in-a-folder", "submodule"],
 )
 def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_function_records(
     tmp_path: Path,
@@ -426,16 +450,26 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
     folder: str,
     absent: bool,
 ) -> None:
-    git(tmp_path, "init", "-q")
-    git(tmp_path, "config", "user.name", "Fixture")
-    git(tmp_path, "config", "user.email", "fixture@example.invalid")
-    package = tmp_path / folder
+    """The printed `git rm` runs word for word from the project root and untracks the map in the repository that holds it, a submodule too, and changes no other index entry."""
+    root = tmp_path / "project"
+    git(tmp_path, "init", "-q", "project")
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Fixture")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "Fixture")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+    (root / "README.md").write_text("project\n")
+    commit(root, "a project")
+    owner = owner_of(root, folder)
+    package = root / folder
     (package / "src").mkdir(parents=True)
     (package / "src/grade.ts").write_text("export const grade = 1;\n")
     tracked = package / MAP
     tracked.parent.mkdir()
     tracked.write_text('{"project": "map"}')
-    commit(tmp_path, "a project that tracks its coverage map")
+    commit(owner, "a project that tracks its coverage map")
+    if owner != root:
+        commit(root, "the component with its map")
+    before = {repository: index(repository) for repository in {root, owner}}
     if absent:
         tracked.unlink()
     else:
@@ -448,6 +482,7 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
         fake_fallow(tmp_path, monkeypatch, [span])
     else:
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.chdir(root)
     sources = {package / "src/grade.ts"}
     with pytest.raises(ValueError) as refused:
         line_coverage(lcov, "lcov-tests", package, sources)
@@ -457,10 +492,18 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
     assert str(refused.value) == (
         f"{name} is tracked by Git, but Hard Eng writes this map from each Bun "
         "test run. Remove it from Git and ignore it: "
-        f"`git rm --cached -- {name}`."
+        f"`git -C {folder or '.'} rm --cached -- {MAP}`."
     )
     printed = shlex.split(str(refused.value).split("`")[1])
-    subprocess.run(printed, cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(printed, cwd=root, check=True, capture_output=True)
+    gone = f"{Path(folder).relative_to(owner.relative_to(root))}/{MAP}".lstrip("./")
+    assert {repository: index(repository) for repository in before} == {
+        repository: [e for e in entries if not e.endswith(f"\t{gone}")]
+        if repository == owner
+        else entries
+        for repository, entries in before.items()
+    }
+    assert len(index(owner)) == len(before[owner]) - 1
     assert line_coverage(lcov, "lcov-tests", package, sources) == (1, 1)
     assert tracked.is_file() is fallow
     assert not fallow or "src/grade.ts" in tracked.read_text()
