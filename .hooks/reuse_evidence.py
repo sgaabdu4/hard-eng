@@ -71,14 +71,19 @@ def _workflow_refusal(root: Path, job: str) -> str | None:
     spec = jobs.get(job)
     if not isinstance(spec, dict):
         return f"{path} has no job {job}."
-    if spec.get("name", job) != job:
-        return f"job {job} has the display name {spec.get('name')}."
+    for key, other in jobs.items():
+        name = other.get("name", key) if isinstance(other, dict) else key
+        if not isinstance(name, str):
+            return f"job {key} has a name that is not a plain string."
+        if "${{" in name:
+            return f"job {key} has a name with an expression."
+        if key == job and name != job:
+            return f"job {job} has the display name {name}."
+        if key != job and name == job:
+            return f"job {key} also has the display name {job}."
     strategy = spec.get("strategy")
     if isinstance(strategy, dict) and "matrix" in strategy:
         return f"job {job} is expanded by a matrix."
-    for key, other in jobs.items():
-        if key != job and isinstance(other, dict) and other.get("name") == job:
-            return f"job {key} also has the display name {job}."
     return None
 
 
