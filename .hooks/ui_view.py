@@ -937,7 +937,7 @@ const textCoverAt = (hit, el, mark, x, y) => {
 };
 const paintsAt = (n, x, y) => {
   const s = getComputedStyle(n), box = scaledBox(n);
-  if (!pointIn(box, x, y)) return false;
+  if (!pointIn(box, x, y) || !visiblePaint(n)) return false;
   if (n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99) return true;
   return cssParts(s.backgroundImage, ",").some((image, index) => image.startsWith("url(")
     && pointIn(backgroundImageRect(box, s, intersectPaint(backgroundRect(box, s, index), box), index), x, y));
