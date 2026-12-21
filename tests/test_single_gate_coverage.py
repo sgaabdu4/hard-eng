@@ -1,11 +1,13 @@
-"""#1454: a single-gate run of a gate that reads coverage gives the verdict of the whole check, and the report step keeps a tracked coverage map."""
+"""#1454: `--gate` of a gate that reads coverage is refused with a whole-check command that gives its verdict, and the report step never writes a tracked coverage map."""
 
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from types import ModuleType
 
+import process_group
 import pytest
 from conftest import commit, git, line_coverage
 from fallow_resolved import proved_hits
@@ -50,6 +52,8 @@ TESTS: Gate = {
 FALLOW = """#!{python}
 import json, pathlib, sys
 arguments = sys.argv[1:]
+with open({log!r}, "a") as log:
+    log.write(" ".join(arguments) + "\\n")
 clean = json.loads(pathlib.Path({clean!r}).read_text())
 stats = {{"clone_groups": 0, "duplication_percentage": 0, "total_files": 1}}
 stats |= {{"total_lines": 3, "total_tokens": 30}}
@@ -58,13 +62,14 @@ if arguments[:1] == ["health"]:
     span = {{"path": "src/grade.ts", "name": "grade", "line": 1, "line_count": 3}}
     print(json.dumps({{"findings": [span]}}))
     sys.exit(1)
-coverage = pathlib.Path({map!r})
-if not coverage.is_file():
+named = {map!r}
+coverage = pathlib.Path(named)
+if named and not coverage.is_file():
     print("coverage file not found: " + str(coverage), file=sys.stderr)
     sys.exit(2)
 uncalled = [
     name
-    for name, entry in json.loads(coverage.read_text()).items()
+    for name, entry in (json.loads(coverage.read_text()) if named else {{}}).items()
     if 0 in entry["f"].values()
 ]
 if uncalled:
@@ -88,10 +93,17 @@ OTHER: list[Gate] = [
     for gate in TEMPLATE["packages"][0]["checks"]
     if gate["role"] in {"format-lint", "focused-tests", "types", "typing-style"}
 ]
-LINE = (
-    "Hard Eng: --gate web/dead-code-duplicates reads coverage, "
-    "so this run also runs web/tests first."
+PERFORMANCE = next(
+    gate
+    for gate in TEMPLATE["packages"][0]["checks"]
+    if gate["role"] == "performance"
 )
+REFUSAL = (
+    "--gate {name} reads the coverage that the tests gates of the whole check "
+    "write, so only the whole check judges it. Run `python3 .hooks/hard-eng.py "
+    "check{full}`."
+)
+SCAN_RUN = " ".join(SCAN["command"][1:])
 
 
 def nothing(*_arguments: object) -> None:
@@ -100,6 +112,34 @@ def nothing(*_arguments: object) -> None:
 
 def no_defaults(*_arguments: object) -> dict[str, object]:
     return {}
+
+
+def no_hits(*_arguments: object) -> list[str]:
+    return []
+
+
+def ci_owned(
+    _root: Path, quick: bool, full: bool, shard: str | None, gate: str | None = None
+) -> bool:
+    """A project whose remote base leaves the full check to CI."""
+    return not (quick or full or shard or gate)
+
+
+def fallow_runs(root: Path) -> list[str]:
+    """The arguments of each run of the Fallow stand-in."""
+    log = root.parent / f"{root.name}-tools/fallow-runs.txt"
+    return log.read_text().splitlines() if log.is_file() else []
+
+
+def entry_point(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, words: list[str]
+) -> int:
+    """The words after `python3`, parsed by the entry point."""
+    import tool_setup
+
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", nothing)
+    monkeypatch.setattr(sys, "argv", words)
+    return runner.main()
 
 
 def coverage_judge(
@@ -120,8 +160,9 @@ def project(
     runner: ModuleType,
     checks: list[Gate],
     language: str | None = "javascript",
+    coverage: bool = True,
 ) -> Path:
-    """A package whose Fallow stand-in reads the coverage map and finds a CRAP score when the map shows an uncalled function."""
+    """A package whose Fallow stand-in reads the coverage map and finds a CRAP score when the map shows an uncalled function; without `coverage`, its Fallow settings name no map, as a static run needs."""
     import resolved_settings
 
     tools = root.parent / f"{root.name}-tools"
@@ -131,7 +172,8 @@ def project(
         FALLOW.format(
             python=sys.executable,
             clean=str(FIXTURES / "fallow/combined-clean.json"),
-            map=MAP,
+            map=MAP if coverage else "",
+            log=str(tools / "fallow-runs.txt"),
         )
     )
     fallow.chmod(0o755)
@@ -146,7 +188,9 @@ def project(
 
     monkeypatch.setattr(runner, "prepare_command", prepare)
     monkeypatch.setattr(resolved_settings, "_cached_defaults", no_defaults)
-    monkeypatch.setattr(resolved_settings, "fallow_hits", coverage_judge)
+    monkeypatch.setattr(
+        resolved_settings, "fallow_hits", coverage_judge if coverage else no_hits
+    )
     group: dict[str, object] = {"path": "web", "depends_on": [], "checks": checks}
     if language:
         group |= {"language": language, "sources": ["src"]}
@@ -201,6 +245,7 @@ def old_map(web: Path) -> None:
     ],
     ids=["passing", "finding"],
 )
+@pytest.mark.parametrize("ci", [False, True], ids=["local-full-check", "full-check-in-ci"])
 def test_a_single_gate_run_of_a_coverage_reader_gives_the_verdict_of_the_whole_check(
     runner: ModuleType,
     tmp_path: Path,
@@ -209,24 +254,29 @@ def test_a_single_gate_run_of_a_coverage_reader_gives_the_verdict_of_the_whole_c
     calls: str,
     code: int,
     seen: list[str],
+    ci: bool,
 ) -> None:
+    if ci:
+        monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
     web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
     (web / "calls.txt").write_text(calls)
     old_map(web)
-    whole = runner.check()
-    whole_out = capsys.readouterr().out
-    whole_failed = list(runner.FAILED_GATES)
-    runner.FAILED_GATES.clear()
-    old_map(web)
-    single = runner.check(gate="web/dead-code-duplicates")
-    single_out = capsys.readouterr().out
-    assert verdict(whole_out) == seen
-    assert verdict(single_out) == seen
-    assert (whole, single) == (code, code)
-    assert runner.FAILED_GATES == whole_failed
-    assert LINE in single_out.splitlines()
-    assert LINE not in whole_out
-    assert "CHECK web/types" not in single_out
+    asked = [".hooks/hard-eng.py", "check", "--gate", "web/dead-code-duplicates"]
+    with pytest.raises(ValueError) as refused:
+        entry_point(runner, monkeypatch, asked)
+    full = " --full" if ci else ""
+    assert str(refused.value) == REFUSAL.format(
+        name="web/dead-code-duplicates", full=full
+    )
+    assert capsys.readouterr().out == ""
+    assert fallow_runs(tmp_path) == []
+    assert not (web / "coverage/junit.xml").exists()
+    words = shlex.split(str(refused.value).split("`")[1])
+    assert words[0] == "python3"
+    assert entry_point(runner, monkeypatch, words[1:]) == code
+    assert verdict(capsys.readouterr().out) == seen
+    assert SCAN_RUN in fallow_runs(tmp_path)
+    assert (web / "coverage/junit.xml").is_file()
 
 
 @pytest.mark.parametrize("static", [False, True], ids=["other-gate", "static"])
@@ -237,15 +287,68 @@ def test_a_single_gate_run_of_a_gate_that_reads_no_coverage_adds_no_gate(
     capsys: pytest.CaptureFixture[str],
     static: bool,
 ) -> None:
-    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
+    web = project(
+        tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN], coverage=not static
+    )
     (web / "calls.txt").write_text("1")
     name = "web/dead-code-duplicates" if static else "web/types"
-    runner.check(gate=name, quick=static, static=static)
+    code = runner.check(gate=name, quick=static, static=static)
     out = capsys.readouterr().out
     assert [line for line in out.splitlines() if line.startswith("CHECK ")] == [
         f"CHECK {name}"
     ]
-    assert "reads coverage" not in out
+    assert fallow_runs(tmp_path) == ([SCAN_RUN] if static else [])
+    assert code == 0
+    assert not (web / "coverage/junit.xml").exists()
+
+
+@pytest.mark.parametrize(
+    ("layout", "home"),
+    [
+        ("fallow-first", "web"),
+        ("performance", "web"),
+        ("two-packages", "web"),
+        ("no-tests-gate", "web"),
+        ("shared", "."),
+    ],
+)
+def test_a_single_gate_run_of_a_coverage_reader_is_refused_in_every_layout(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    layout: str,
+    home: str,
+) -> None:
+    checks = {
+        "fallow-first": [SCAN, *OTHER, TESTS],
+        "performance": [PERFORMANCE, *OTHER, TESTS, SCAN],
+        "two-packages": [*OTHER, TESTS, SCAN],
+        "no-tests-gate": [SCAN],
+        "shared": [SCAN],
+    }[layout]
+    language = None if layout == "no-tests-gate" else "javascript"
+    web = project(tmp_path, monkeypatch, runner, checks, language)
+    (web / "calls.txt").write_text("1")
+    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    if layout == "two-packages":
+        (tmp_path / "lib").mkdir()
+        (tmp_path / "lib/calls.txt").write_text("1")
+        lib: dict[str, object] = {"path": "lib", "depends_on": [], "checks": [TESTS]}
+        config["packages"] = [lib, {**config["packages"][0], "depends_on": ["lib"]}]
+    if layout == "performance":
+        scripts = {"scripts": {"test:performance": "bun test tests/performance"}}
+        (web / "package.json").write_text(json.dumps({"name": "web", **scripts}))
+    if layout == "shared":
+        config = {"packages": [], "shared": [SCAN]}
+    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    name = f"{home}/dead-code-duplicates"
+    with pytest.raises(ValueError) as refused:
+        runner.check(gate=name)
+    assert str(refused.value) == REFUSAL.format(name=name, full="")
+    assert capsys.readouterr().out == ""
+    assert fallow_runs(tmp_path) == []
+    assert not (web / "coverage/junit.xml").exists()
 
 
 @pytest.mark.parametrize("home", ["web", "."], ids=["package", "shared"])
@@ -420,3 +523,26 @@ def test_a_coverage_reader_asked_with_a_shard_is_refused_by_name(
         "gates of web, which --shard can leave out. Run it without --shard."
     )
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("shard", ["merge", "rest", "1"])
+def test_a_coverage_reader_asked_with_a_shard_is_refused_before_any_early_success(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shard: str,
+) -> None:
+    import shards
+
+    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
+    (web / "calls.txt").write_text("1")
+    proven = tmp_path / shards.KEPT / "1" / shards.PROVEN
+    proven.parent.mkdir(parents=True)
+    proven.write_text("downloaded from the job of shard 1\n")
+    name = "web/dead-code-duplicates"
+    with pytest.raises(ValueError) as refused:
+        runner.check(gate=name, shard=shard)
+    assert str(refused.value) == REFUSAL.format(name=name, full="")
+    assert capsys.readouterr().out == ""
+    assert fallow_runs(tmp_path) == []
