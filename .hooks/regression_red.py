@@ -35,6 +35,8 @@ from regression_js_dart import (
     bun_parts,
 )
 from regression_reports import (
+    UNNAMED,
+    UnnamedTest,
     copied_files,
     judge_junit,
     judge_outcome,
@@ -702,7 +704,11 @@ def _run_one_target(
         return _replay(root, tree, item, timeout, copies)
     except NoResult as error:
         assert item.on_missing is not None
-        item.on_missing(str(error))
+        item.on_missing(f"gave no result on the pre-fix tree {error}")
+        return None
+    except UnnamedTest:
+        assert item.on_missing is not None
+        item.on_missing(f"on the pre-fix tree: {UNNAMED}")
         return None
 
 
