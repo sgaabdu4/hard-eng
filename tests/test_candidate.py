@@ -280,6 +280,15 @@ def test_a_base_that_cannot_be_reached_exits_2(
     assert len(errors) == 1
     assert errors[0].startswith("Hard Eng: cannot reach the base develop on origin: ")
     assert code == 2
+    empty = tmp_path / "empty.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(empty)], check=True)
+    git(root, "remote", "set-url", "origin", str(empty))
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
+    assert lines == []
+    assert errors == [
+        "Hard Eng: cannot reach the base develop on origin: the remote has no branches."
+    ]
+    assert code == 2
 
 
 def test_a_member_with_no_shared_history_does_not_join(
@@ -293,7 +302,7 @@ def test_a_member_with_no_shared_history_does_not_join(
     _branch(root, "gamma", {"notes.txt": "gamma notes\n"})
     code, lines, _ = _candidate(root, monkeypatch, capsys, "lonely", "gamma")
     assert lines[:2] == [
-        "lonely: does not join; it shares no history with the base develop.",
+        "lonely: does not join; Git finds no history here that it shares with the base develop.",
         "gamma: joins.",
     ]
     assert code == 1
