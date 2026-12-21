@@ -61,7 +61,6 @@ not validate whether a declaration such as a late local await is legal.
 | Printing unread ranges | A command prints the record: not proven, no command is wired in this slice. |
 | Growable Boolean list | Needs a message with a repair that fits before it can stop. No real sites changed. |
 | Grammar pin freshness | At each language update, check the partial cases against its compiler and update the pinned reader for accepted syntax. |
-| Dart setters and named constructors (slice 3) | With `const p = 'a';` on line 1 and `void f() { RegExp(p); }` on line 3, either `class C { set p(String v) {} }` or `class C { C.p(); }` on line 2 hides the outer string from the engine. It misses the call on line 3. |
 
 Semgrep 1.187.0 also reports partial parses for `interface Box<in T>`,
 `interface Box<in out T>` and `import source x from "./a.wasm"`.
