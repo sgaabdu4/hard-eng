@@ -159,11 +159,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: On two scratch projects with one row each, median of five runs, counting direct process starts. Pinned Bun 1.5.0 took 0.0041 s and one start at head, 0.0131 s and six starts before the fix. Pytest via uv took 0.1081 s and one start at head, 0.1221 s and six starts before the fix. Each pre-fix figure includes one Git parent lookup, four Git calls for the tree and one runner. Candidate discovery excluded. The 17 focused files passed 305 tests before the final ordering repair. The existing lockfile stop belongs to S2.
+Evidence: On two scratch projects with one row each, median of five runs, counting direct process starts. Pinned Bun 1.5.0 took 0.0041 s and one start at head, 0.0131 s and six starts before the fix. Pytest via uv took 0.1081 s and one start at head, 0.1221 s and six starts before the fix. Each pre-fix figure includes one Git parent lookup, four Git calls for the tree and one runner. Candidate discovery excluded. The 17 focused files passed 307 tests. All four plan proofs passed. Local Bun and pytest matched develop in output and all six process starts each. A Dart scratch project proved a good row and rejected one that passed before the fix. The existing lockfile stop belongs to S2.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service called.
 AI calls: N/A — no model calls.
-Retro: Escaped bug #1634, tests gate. Reproduce with `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` and verify a valid row. The order check counts the move as the first fix. Put the red commit before the move. Focused lint caught test imports, a split message and complexity. The final gates check the repairs.
+Retro: Escaped bug #1634, tests gate. Reproduce with `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` and verify a valid row. The order check counts the move as the first fix. Put the red commit before the move. Focused lint caught test imports, a split message and complexity. The final gates check the repairs. The mixed-language fixture needs explicit dependencies. Semgrep timed out in the scope test. Remove its unused column and move the eight cases out of the function. The build stays Ready until coordinator verification.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator owns the PR, CI and merge.
