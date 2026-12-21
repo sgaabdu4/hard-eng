@@ -583,7 +583,7 @@ def _check_revision(
     if allowed_suites is not None:
         suite = _object(run.get("check_suite"), "check suite")
         if _run_identity(suite, "id") not in allowed_suites:
-            raise ShippingError("PR checks ran on a different base tree")
+            raise ShippingError("PR checks do not prove the previous base tree")
 
 
 def _pending(

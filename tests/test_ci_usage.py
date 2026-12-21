@@ -544,7 +544,15 @@ def _diverged(push: MergedPush, base_tree: str, merge_base_tree: str) -> None:
 
 def _checked_base(push: MergedPush, checked: str) -> list[dict[str, str]]:
     _diverged(push, "b" * 40, "b" * 40)
-    push.pulls[0]["head"] = {"sha": push.head, "ref": "topic", "label": "org:topic"}
+    push.pulls[0]["head"] = {
+        "sha": push.head,
+        "ref": "topic",
+        "label": "org:topic",
+        "repo": {"full_name": "org/repo"},
+    }
+    push.responses["issues/7/events?per_page=100"] = [
+        {"event": "merged", "commit_id": _native(push.root, "rev-parse", "HEAD")}
+    ]
     push.responses["pulls?state=all&head=org%3Atopic&per_page=100"] = push.pulls
     push.pulls[0]["created_at"] = "2026-09-10T09:56:00Z"
     check = _check(push.head, check_suite={"id": 11})
@@ -554,6 +562,7 @@ def _checked_base(push: MergedPush, checked: str) -> list[dict[str, str]]:
     run = {
         "head_sha": push.head,
         "head_branch": "topic",
+        "head_repository": {"full_name": "org/repo"},
         "event": "pull_request",
         "check_suite_id": 11,
         "created_at": "2026-09-10T09:59:00Z",
@@ -591,11 +600,21 @@ def test_reverted_base_invalidates_the_pass(
     _checked_base(push, checked)
     push.responses[f"git/commits/{checked}"] = {"tree": {"sha": "e" * 40}}
     assert reused_pull_request(push.root, push.base) is None
-    assert capsys.readouterr().out.endswith("PR checks ran on a different base tree\n")
+    assert capsys.readouterr().out.endswith(
+        "PR checks do not prove the previous base tree\n"
+    )
 
 
 @pytest.mark.parametrize(
-    "fault", ["missing", "unreadable", "tie", "gap", "other-suite", "other-pr"]
+    "fault",
+    [
+        "missing",
+        "unreadable",
+        "tie",
+        "gap",
+        "other-suite",
+        "other-pr",
+    ],
 )
 def test_diverged_push_needs_the_checked_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
