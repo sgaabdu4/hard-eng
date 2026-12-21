@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import shipping
 from test_reuse_evidence import (
     COVERED,
     EARLIER,
@@ -248,3 +249,37 @@ def test_a_record_is_judged_whole_before_any_walk(
     assert lines == ["reused=false", reason]
     assert code == 0
     assert len(asked.calls) == calls
+
+
+BREAKS = {"carriage-return": "\r", "next-line": "\x85", "line-separator": "\u2028"}
+
+
+@pytest.mark.parametrize("mark", BREAKS.values(), ids=BREAKS)
+def test_the_output_is_two_lines_always(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mark: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    output = tmp_path / "output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    _code, lines = _reuse(monkeypatch, capsys, asked, job=f"db{mark}tests")
+    assert (
+        lines[1] == "Reason: --job db tests names another job; GITHUB_JOB is db-tests."
+    )
+    (asked.root / WORKFLOW).write_text(
+        f"jobs:\n  {JOB}:\n    name: |\n      {JOB}\n    runs-on: ubuntu-latest\n"
+    )
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines[1] == f"Reason: job {JOB} has the display name {JOB} ."
+    asked.workflow(JOBS)
+
+    def broken(_root: Path, *_args: str) -> str:
+        asked.calls.append("broken")
+        raise shipping.ShippingError("gh query failed:\nsecond line")
+
+    monkeypatch.setattr(shipping, "gh", broken)
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines[1] == "Reason: the lookup failed: gh query failed: second line."
+    assert output.read_text() == "reused=false\n" * 3
