@@ -86,15 +86,24 @@ pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool 
 
 fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
     let packages = loaded.pick.packages();
-    let mut found: BTreeMap<String, Changed> = BTreeMap::new();
     let added = git::added_lines_matching(&loaded.root, &loaded.base, &loaded.changes, |path| {
         counted(&packages, path)
     })?;
-    for line in added.lines {
+    from_added(loaded, &added)
+}
+
+fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, CheckError> {
+    let packages = loaded.pick.packages();
+    let mut found: BTreeMap<String, Changed> = BTreeMap::new();
+    for line in added
+        .lines
+        .iter()
+        .filter(|line| counted(&packages, &line.path))
+    {
         found
             .entry(line.path.clone())
             .or_insert_with(|| Changed {
-                file: line.path,
+                file: line.path.clone(),
                 lines: Vec::new(),
                 unknown: false,
                 repair: None,
@@ -102,11 +111,11 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
             .lines
             .push(line.line);
     }
-    for path in added.unknown {
+    for path in added.unknown.iter().filter(|path| counted(&packages, path)) {
         found
             .entry(path.clone())
             .or_insert_with(|| Changed {
-                file: path,
+                file: path.clone(),
                 lines: Vec::new(),
                 unknown: false,
                 repair: None,
