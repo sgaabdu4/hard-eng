@@ -1,7 +1,9 @@
 """CI proofs use the same test, gate and runner as the suite."""
 
+import os
 import shutil
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -69,10 +71,49 @@ def ci(owe: Owe) -> Iterator[Owe]:
 owe = owed.owe
 
 
-@pytest.mark.parametrize("folder", ["integration", "unit"])
-def test_bun_gate_by_folder(
-    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, folder: str
+def test_python_package(repository: Path, ci: Owe) -> None:
+    groups = [
+        *_one("deno", ["deno", "test"]),
+        _python_group("api", cmd=[sys.executable, "-m", "pytest", "tests/unit"]),
+    ]
+    for group in groups:
+        group["depends_on"] = []
+    _configure(repository, groups)
+    path = "api/tests/integration/test_tax.py"
+    write(repository, path, "from calc import tax\ndef test_tax(): assert tax == 2\n")
+    write(repository, "api/calc.py", "tax = 1\n")
+    commit(repository, "test tax")
+    write(repository, "api/calc.py", "tax = 2\n")
+    cand = RegressionCandidate(
+        path,
+        "test_tax",
+        "test_tax",
+        frozenset({"api/calc.py"}),
+        commit(repository, "fix"),
+    )
+    assert ci(_bare(), [cand]) == [PROVED]
+
+
+@pytest.mark.parametrize("path", ["api/tests/test_tax.py", "api/tests/tax.unknown"])
+def test_no_ci_owner(repository: Path, ci: Owe, fix: str, path: str) -> None:
+    groups = [*_one("deno", ["deno", "test"]), *_one("javascript", ["bun", "test"])]
+    for group in groups:
+        group["depends_on"] = []
+    _configure(repository, groups)
+    cand = RegressionCandidate(path, "tax", "tax", frozenset({"calc"}), fix)
+    assert ci(_bare(), [cand], fails=True) == [
+        f"FAIL `{path}::tax`: no tests gate of this check runs tests at its path in its language.",
+        owed.FAILED,
+    ]
+
+
+@pytest.mark.parametrize(
+    "mode", ["variable", "absent", "old", "other", "fresh", "both"]
+)
+def test_bun_gate_by_report(
+    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
+    folder = "integration"
     bun = shutil.which("bun")
     assert bun
     monkeypatch.setattr(bun_reach, "pinned_bun", lambda: ("pin", Path(bun).parent))
@@ -85,7 +126,15 @@ def test_bun_gate_by_folder(
         command = ["bun", "test", "--preload", preload, f"tests/{name}"]
         gate = _one("javascript", command)[0]["checks"][0]
         gate["name"] = name
+        gate["report"] = {"type": "lcov-tests", "tests": f"{name}.xml"}
         group["checks"].append(gate)
+    if mode == "variable":
+        group["checks"] = group["checks"][1:]
+        group["checks"][0]["command"] = [
+            "sh",
+            "-c",
+            'export SUITE=tests/integration; bun test --preload ./integration.ts "$SUITE"',
+        ]
     _configure(repository, [group])
     path = f"web/tests/{folder}/tax.test.ts"
     write(repository, "web/calc.ts", "export const tax = 1;\n")
@@ -102,7 +151,25 @@ def test_bun_gate_by_folder(
     sha = commit(repository, "fix tax")
     cand = RegressionCandidate(path, "tax", "tax", frozenset({"web/calc.ts"}), sha)
     starts: list[list[str]] = []
-    assert ci(_bare(), [cand], watch=starts) == [PROVED]
+    since = time.time()
+    if mode not in {"variable", "absent"}:
+        xml = '<testsuite file="tests/integration/tax.test.ts"><testcase name="another"/></testsuite>'
+        if mode == "other":
+            xml = xml.replace("integration", "unit")
+        write(repository, "web/integration.xml", xml)
+        if mode == "both":
+            write(repository, "web/unit.xml", xml)
+        if mode == "old":
+            os.utime(repository / "web/integration.xml", (since - 60, since - 60))
+    out = ci(_bare(), [cand], watch=starts, since=since)
+    if mode not in {"fresh", "variable"}:
+        assert out == _expect(
+            "no single report from this check identifies its tests gate among web/unit, web/integration",
+            f"{path}::tax",
+        )
+        assert starts == []
+        return
+    assert out == [PROVED]
     runs = [cmd for cmd in starts if "--preload" in cmd]
     assert [cmd[cmd.index("--preload") + 1] for cmd in runs] == [f"./{folder}.ts"] * 2
 

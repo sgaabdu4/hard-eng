@@ -61,6 +61,7 @@ def _owed(
     *,
     watch: list[list[str]] | None = None,
     fails: bool = False,
+    since: float | None = None,
 ) -> list[str]:
     import proof_owner
 
@@ -80,7 +81,9 @@ def _owed(
 
         monkeypatch.setattr(subprocess, "Popen", counting)
         try:
-            found = proof_owner.check_regressions(repo, base, groups, failed, shard)
+            found = proof_owner.check_regressions(
+                repo, base, groups, failed, shard, since
+            )
         finally:
             monkeypatch.setattr(subprocess, "Popen", real)
         assert bool(found) is fails
@@ -307,7 +310,7 @@ def test_ci_owes_an_unavailable_runner(
     assert out == _expect(reason, f"{path}::test_tax")
 
 
-@pytest.mark.parametrize("groups", [[], [_python_group(cmd=["pytest", "other"])]])
+@pytest.mark.parametrize("groups", [[], [_python_group("other")]])
 def test_ci_rejects_an_unprovable_row(
     repository: Path, owe: Owe, fix: str, groups: list[Group]
 ) -> None:
