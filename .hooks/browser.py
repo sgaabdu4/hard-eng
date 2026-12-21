@@ -733,7 +733,8 @@ def capture_page(
         from browser_indexed_db import check_restored
 
         check_restored(args.state, landed)
-    frames = load.frame_findings(before, loading, load.page_frame(step))
+    before.update(held=loading, loaded=(loaded := load.page_frame(step)))
+    frames = load.frame_findings(before, loading, loaded)
     pointer_file(folder, args.session).unlink(missing_ok=True)
     opening = (
         ""
@@ -845,6 +846,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         add_states(
             state_pages(step, measure, args.url, places, probe, args.steps, args.state),
             places,
+            before,
         )
     except BaseException:
         forget(images)

@@ -5,7 +5,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 
 from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
 
@@ -46,6 +46,7 @@ const NAMES = new Set(["header", "nav", "h1", "a", "button"]);
 const BAR = "header,[role=banner]";
 const counts = {};
 const parts = {};
+const framed = new Set();
 for (const el of document.querySelectorAll(PARTS_JSON)) {
   const box = el.getBoundingClientRect();
   if (!el.checkVisibility(VISIBLE) || box.width < 1 || box.height < 1) continue;
@@ -55,12 +56,13 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
   if (el.localName !== "h1" && own.closest("main") && !own.querySelector("h1")) continue;
   const name = NAMES.has(el.localName) ? el.localName : el.getAttribute("role");
   counts[name] = (counts[name] || 0) + 1;
+  framed.add(el);
   parts[`${name} ${counts[name]}`] = [box.left, box.top + scrollY, box.right, box.bottom + scrollY].map(Math.round);
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
-const held = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
+const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, held, busy });
+return JSON.stringify({ blank, parts, ran, holds, busy, shapes, controls });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
 SEEN_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE); };
 const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
@@ -70,22 +72,39 @@ const drawnBox = (el, s) => inked(s) || edged(s) || drawsPart(el);
 const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
 const isMedia = (el) => el.localName.includes("-") || el.matches("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea,progress,meter");
 const climb = (set, el) => { for (let n = el; n && !set.has(n); n = n.parentElement) set.add(n); };
-const filled = new Set();
+const boxOf = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top + scrollY, b.right, b.bottom + scrollY].map(Math.round); };
+const filled = new Set(), worded = new Set(), boxes = [];
 for (const el of document.querySelectorAll("body *")) {
   if (!seen(el)) continue;
   const s = getComputedStyle(el);
-  if (readable(el, s) || isMedia(el) || drawnBox(el, s)) climb(filled, el);
+  const drawn = drawnBox(el, s);
+  if (readable(el, s)) climb(worded, el);
+  if (drawn) boxes.push(el);
+  if (drawn || isMedia(el)) climb(filled, el);
 }
+const shapes = boxes.filter((el) => !worded.has(el) && inFirst(el)).map(boxOf);
 const busy = {}, busyCounts = {};
 for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
-  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el);
-}"""
+  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || worded.has(el);
+}
+const labelOf = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
+const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter((el) => seen(el) && !framed.has(el)).map((el) => ({ words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el) }));"""
+CONTROLS = (
+    "a[href],button,[role=button],[role=link],input:is([type=button],[type=submit])"
+)
 
 Finding = dict[str, object]
 Frame = dict[str, object]
 type StateMeasure = Callable[[], tuple[list[Finding], bool]]
 type Findings = Callable[[], list[Finding]]
+
+
+class Control(TypedDict):
+    words: str
+    at: str
+    box: list[int]
+    first: bool
 
 
 def tool_steps(
@@ -115,9 +134,12 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and whether each busy region of the first screen shows anything."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, and each button and link that is no frame part."""
+    from browser import HIDE_JS
+
     return (
-        FRAME_SCRIPT.replace("SEEN_JS", SEEN_JS)
+        FRAME_SCRIPT.replace("SEEN_JS", HIDE_JS + SEEN_JS)
+        .replace("CONTROLS_JSON", json.dumps(CONTROLS))
         .replace("BLANK_JS", BLANK_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
         .replace("CONTENT_JSON", json.dumps(CONTENT))
@@ -223,13 +245,48 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
 
 def empty_busy(held: Frame) -> list[Finding]:
     """Each busy region of the held page's first screen that paints nothing."""
-    if not held.get("held"):
+    if not held.get("holds"):
         return []
     busy = cast(dict[str, bool], held["busy"])
     return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
 
 
-StatePage = tuple[bool, list[Finding]]
+def overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
+    """Each button and link of the loaded page's first screen that the page with emptied lists shows too, and that the held page shows neither with the same words nor as a painted box with no words in its place; controls with the same words are counted."""
+    if not held.get("holds"):
+        return []
+    early, last, fixed = (
+        cast(list[Control], frame["controls"]) for frame in (held, loaded, empty)
+    )
+    shapes = cast(list[list[int]], held["shapes"])
+    groups: dict[str, list[Control]] = {}
+    for control in last:
+        if control["first"]:
+            groups.setdefault(control["words"], []).append(control)
+    found: list[Finding] = []
+    for words, group in groups.items():
+        covered = [
+            control["box"]
+            for control in group
+            if any(overlaps(shape, control["box"]) for shape in shapes)
+        ]
+        same = [
+            control
+            for control in early
+            if control["words"] == words
+            and not any(overlaps(control["box"], box) for box in covered)
+        ]
+        shown = min(len(group), sum(control["words"] == words for control in fixed))
+        late = shown - len(covered) - len(same)
+        found += [{"rule": "late-control", "at": group[0]["at"][:30]}] * late
+    return found
+
+
+StatePage = tuple[bool, list[Finding], Frame]
 
 
 def settled(
@@ -410,11 +467,19 @@ def _judge_state(
     landed: str,
     probe: Callable[[], list[Finding]],
     page: tuple[bool, str] | None,
+    state: str,
 ) -> StatePage | None:
     if page is None or page[1] != landed:
         return None
-    found = measured_in_place(step, measure, landed, probe)
-    return None if found is None else (page[0], found)
+    frames: list[Frame] = []
+
+    def framed() -> tuple[list[Finding], bool]:
+        if state == "empty":
+            frames.append(page_frame(step))
+        return measure()
+
+    found = measured_in_place(step, framed, landed, probe)
+    return None if found is None else (page[0], found, frames[0] if frames else {})
 
 
 def state_pages(
@@ -440,7 +505,9 @@ def state_pages(
                 step("set", "viewport", str(width), "900")
             opened = state_open(step, url, setup, state if setup else "")
             page = past_held(step, _wait_ready(step, opened, wait_steps), held)
-            pages[width][state] = _judge_state(step, measure, landed, probe, page)
+            pages[width][state] = _judge_state(
+                step, measure, landed, probe, page, state
+            )
         if not setup and not wait_steps:
             step("network", "unroute", "**")
     return pages
@@ -459,8 +526,9 @@ def state_extra(
 def add_states(
     pages: dict[int, dict[str, StatePage | None]],
     places: dict[int, tuple[Path, str, str]],
+    frames: dict[int, Frame],
 ) -> None:
-    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
+    """Add each reached state page's findings to the record of its width, and the late controls once the emptied page is reached; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
     for width, (record, _, _) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
@@ -469,7 +537,13 @@ def add_states(
             if page is None:
                 missed.append(state)
             else:
-                payload["findings"] += state_extra(state, *page, loaded)
+                blank, found, frame = page
+                payload["findings"] += state_extra(state, blank, found, loaded)
+                if state == "empty":
+                    kept = cast(dict[str, Frame], frames[width])
+                    payload["findings"] += late_controls(
+                        kept["held"], kept["loaded"], frame
+                    )
         if missed:
             payload["states_not_reached"] = missed
             print(
