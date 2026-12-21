@@ -252,10 +252,60 @@ fn a_loop_that_no_reviewer_read_is_refused_and_not_clean() {
 }
 
 #[test]
-fn a_carried_result_keeps_the_answer_of_the_round_before_it() {
-    let open = read(&[must("a.rs", 3, "c")]);
-    assert_eq!(step(&[open, Entry::Carried]), Ok(Step::Repair));
-    assert_eq!(step(&[read(&[]), Entry::Carried]), Ok(Step::Clean));
+fn a_carried_result_is_valid_only_directly_after_a_clean_result() {
+    let open = || read(&[must("a.rs", 3, "c")]);
+    let outside = || read(&[must("not-in-the-change.rs", 0, "c")]);
+    let clean = || read(&[]);
+    let worth = || read(&[finding(Kind::WorthFixing, place("a.rs", 3), &[], "w")]);
+    let settled = || decline(1, "why");
+    let carried = || Entry::Carried;
+    for (row, history, wanted) in [
+        ("clean", vec![clean(), carried()], Ok(Step::Clean)),
+        (
+            "clean, two times",
+            vec![clean(), carried(), carried()],
+            Ok(Step::Clean),
+        ),
+        ("worth fixing", vec![worth(), carried()], Ok(Step::Clean)),
+        (
+            "declined",
+            vec![open(), settled(), carried()],
+            Ok(Step::Clean),
+        ),
+        (
+            "a new round after it",
+            vec![clean(), carried(), open()],
+            Ok(Step::Repair),
+        ),
+        (
+            "open",
+            vec![open(), carried()],
+            Err(Fault::CarriedAfterOpen),
+        ),
+        (
+            "open outside the change",
+            vec![outside(), carried()],
+            Err(Fault::CarriedAfterOpen),
+        ),
+        (
+            "declined too late",
+            vec![open(), carried(), settled()],
+            Err(Fault::CarriedAfterOpen),
+        ),
+        (
+            "a clean round after it",
+            vec![open(), carried(), clean()],
+            Err(Fault::CarriedAfterOpen),
+        ),
+        ("first", vec![carried(), clean()], Err(Fault::NoRound)),
+        (
+            "first, then open",
+            vec![carried(), open()],
+            Err(Fault::NoRound),
+        ),
+    ] {
+        assert_eq!(step(&history), wanted, "{row}");
+    }
 }
 
 fn lines(numbers: &[u32]) -> BTreeSet<NonZeroU32> {
@@ -337,11 +387,12 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
 
 #[test]
 fn a_carried_result_does_not_make_the_first_round_a_later_one() {
-    let first = read(&[must("a.rs", 12, "c")]);
-    for rounds in [[Entry::Carried, first.clone()], [first, Entry::Carried]] {
-        assert_eq!(origins(&rounds, &[12]), Err(Fault::RepairInFirstRound));
-        assert_eq!(origins(&rounds, &[]), Ok(FIRST));
-    }
+    let open = read(&[must("a.rs", 12, "c")]);
+    let one = [read(&[]), Entry::Carried];
+    assert_eq!(origins(&one, &[12]), Err(Fault::RepairInFirstRound));
+    assert_eq!(origins(&one, &[]), Ok(NONE));
+    let two = [read(&[]), Entry::Carried, open];
+    assert_eq!(origins(&two, &[12]), Ok(REPAIR));
 }
 
 fn approach(files: &[&str]) -> Result<Step, Fault> {
@@ -409,7 +460,7 @@ fn expected(before: Option<Sign>, newest: Sign) -> Result<Step, Fault> {
 
 #[test]
 fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
-    let mut rows = 0;
+    let (mut rows, mut valid, mut carried_first, mut carried_after_open) = (0, 0, 0, 0);
     for pattern in (1..=4).flat_map(patterns) {
         let rounds: Vec<Entry> = pattern
             .iter()
@@ -425,19 +476,35 @@ fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
                 }
             })
             .collect();
+        let after_open = pattern.iter().enumerate().any(|(index, sign)| {
+            let before = pattern.iter().take(index).copied();
+            *sign == Sign::Carried
+                && matches!(
+                    before.rev().find(|sign| *sign != Sign::Carried),
+                    Some(Sign::A | Sign::B | Sign::Both)
+                )
+        });
         let read_rounds: Vec<Sign> = pattern
             .iter()
             .copied()
             .filter(|sign| *sign != Sign::Carried)
             .collect();
         let wanted = match read_rounds.as_slice() {
+            _ if pattern.first() == Some(&Sign::Carried) => Err(Fault::NoRound),
+            _ if after_open => Err(Fault::CarriedAfterOpen),
             [] => Err(Fault::NoRound),
             [only] => expected(None, *only),
             [.., before, newest] => expected(Some(*before), *newest),
         };
+        match &wanted {
+            Ok(_) => valid += 1,
+            Err(Fault::NoRound) => carried_first += 1,
+            Err(_) => carried_after_open += 1,
+        }
         assert_eq!(step(&rounds), wanted, "{pattern:?}");
         rows += 1;
     }
+    assert_eq!((valid, carried_first, carried_after_open), (408, 156, 216));
     assert_eq!(rows, 5 + 25 + 125 + 625);
 }
 
@@ -465,9 +532,9 @@ fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
             Ok(Step::Repair),
         ),
         (
-            "a carried result between",
+            "a carried result after the first of two rounds",
             vec![a("1"), Entry::Carried, a("2")],
-            approach(&["a.rs"]),
+            Err(Fault::CarriedAfterOpen),
         ),
         (
             "a carried result after a clean round between",
