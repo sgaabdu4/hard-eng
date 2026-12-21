@@ -1,5 +1,6 @@
 """A clean linked worktree reuses its update branch for the next release."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from test_update_pr import (
     newer_release,
     rebase_merge,
 )
+from test_updates import select_release
 
 
 def parked_update_branch(
@@ -106,3 +108,34 @@ def test_an_unfinished_update_checkout_with_edits_still_asks_to_save_them(
     assert "stash push --include-untracked" in result
     assert "ready on" not in result
     assert edit.read_text() == "Work in progress.\n"
+
+
+@pytest.mark.parametrize("behind", ["the shipped skill", "a skill link of its own"])
+def test_a_worktree_behind_its_base_gets_the_update_built_from_the_base(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, behind: str
+) -> None:
+    source, target, remote = feature
+    skill = ".agents/skills/client-report"
+    link = target / ".claude/skills/client-report"
+    if behind == "a skill link of its own":
+        shared = target.parent / "shared"
+        shutil.copytree(target / skill, shared)
+        link.unlink()
+        link.symlink_to(shared, target_is_directory=True)
+        commit(target, "keep the skill in a shared copy")
+    work = target.parent / "work"
+    git(target, "worktree", "add", "-q", "-b", "task", str(work), "HEAD")
+    shutil.rmtree(source / skill)
+    select_release(source, monkeypatch)
+    git(target, "fetch", "-q", "origin")
+    git(target, "switch", "-q", "--detach", "origin/main")
+    update.update(target)
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    newest = newer_release(source, monkeypatch, "next update")
+
+    assert update_runner.apply_update(work) == 0
+
+    assert f"ready on {BRANCH}" in (work / update_runner.RESULT_FILE).read_text()
+    assert newest in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
+    assert git(target, "rev-parse", f"{BRANCH}^") == git(remote, "rev-parse", "main")
+    assert (work / skill / "SKILL.md").is_file()
