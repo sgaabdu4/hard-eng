@@ -1,0 +1,255 @@
+# Made by running comparison() of tests/stage_host.rs in a scratch clone whose src/host.rs and src/stage_host.rs are those of c0e417638 (round 1); c covered, r run, f refused, for the sides alone, clean, doubled artifact, two records and doubled job (table rows: each side over the six inputs).
+field runs.total_count another value: rcccc
+field runs.total_count absent: rcccc
+field runs.total_count null: rcccc
+field runs.workflow_runs another value: rcccc
+field runs.workflow_runs absent: rcccc
+field runs.workflow_runs null: rcccc
+field runs.workflow_runs[].id another value: rcrcc
+field runs.workflow_runs[].id absent: rcccc
+field runs.workflow_runs[].id null: rcccc
+field runs.workflow_runs[].path another value: rcccc
+field runs.workflow_runs[].path absent: rcccc
+field runs.workflow_runs[].path null: rcccc
+field runs.workflow_runs[].path empty: rcccc
+field runs.workflow_runs[].head_sha another value: rcccc
+field runs.workflow_runs[].head_sha absent: rcccc
+field runs.workflow_runs[].head_sha null: rcccc
+field runs.workflow_runs[].head_sha empty: rcccc
+field runs.workflow_runs[].event another value: rcccc
+field runs.workflow_runs[].event absent: rcccc
+field runs.workflow_runs[].event null: rcccc
+field runs.workflow_runs[].event empty: rcccc
+field runs.workflow_runs[].run_attempt another value: rcccc
+field runs.workflow_runs[].run_attempt absent: rcccc
+field runs.workflow_runs[].run_attempt null: rcccc
+field runs.workflow_runs[].status another value: rcccc
+field runs.workflow_runs[].status absent: rcccc
+field runs.workflow_runs[].status null: rcccc
+field runs.workflow_runs[].status empty: rcccc
+field runs.workflow_runs[].conclusion another value: ccrrc
+field runs.workflow_runs[].conclusion absent: ccrrc
+field runs.workflow_runs[].conclusion null: ccrrc
+field runs.workflow_runs[].conclusion empty: ccrrc
+field runs.workflow_runs[].head_repository another value: rcccc
+field runs.workflow_runs[].head_repository absent: rcccc
+field runs.workflow_runs[].head_repository null: rcccc
+field runs.workflow_runs[].head_repository.full_name another value: rcccc
+field runs.workflow_runs[].head_repository.full_name absent: rcccc
+field runs.workflow_runs[].head_repository.full_name null: rcccc
+field runs.workflow_runs[].head_repository.full_name empty: rcccc
+field runs.workflow_runs[].head_commit another value: rcccc
+field runs.workflow_runs[].head_commit absent: rcccc
+field runs.workflow_runs[].head_commit null: rcccc
+field runs.workflow_runs[].head_commit.id another value: ccrrc
+field runs.workflow_runs[].head_commit.id absent: ccrrc
+field runs.workflow_runs[].head_commit.id null: ccrrc
+field runs.workflow_runs[].head_commit.id empty: ccrrc
+field runs.workflow_runs[].head_commit.tree_id another value: rcccc
+field runs.workflow_runs[].head_commit.tree_id absent: rcccc
+field runs.workflow_runs[].head_commit.tree_id null: rcccc
+field runs.workflow_runs[].head_commit.tree_id empty: rcccc
+field runs.workflow_runs[].pull_requests another value: rcccc
+field runs.workflow_runs[].pull_requests absent: rcccc
+field runs.workflow_runs[].pull_requests null: rcccc
+field runs.workflow_runs[].pull_requests[].head another value: rcccc
+field runs.workflow_runs[].pull_requests[].head absent: rcccc
+field runs.workflow_runs[].pull_requests[].head null: rcccc
+field runs.workflow_runs[].pull_requests[].head.sha another value: rcccc
+field runs.workflow_runs[].pull_requests[].head.sha absent: rcccc
+field runs.workflow_runs[].pull_requests[].head.sha null: rcccc
+field runs.workflow_runs[].pull_requests[].head.sha empty: rcccc
+field runs.workflow_runs[].pull_requests[].head.repo another value: ccrrc
+field runs.workflow_runs[].pull_requests[].head.repo absent: ccrrc
+field runs.workflow_runs[].pull_requests[].head.repo null: ccrrc
+field runs.workflow_runs[].pull_requests[].head.repo.id another value: ccrrc
+field runs.workflow_runs[].pull_requests[].head.repo.id absent: ccrrc
+field runs.workflow_runs[].pull_requests[].head.repo.id null: ccrrc
+field runs.workflow_runs[].pull_requests[].base another value: rcccc
+field runs.workflow_runs[].pull_requests[].base absent: rcccc
+field runs.workflow_runs[].pull_requests[].base null: rcccc
+field runs.workflow_runs[].pull_requests[].base.ref another value: rcccc
+field runs.workflow_runs[].pull_requests[].base.ref absent: rcccc
+field runs.workflow_runs[].pull_requests[].base.ref null: rcccc
+field runs.workflow_runs[].pull_requests[].base.ref empty: rcccc
+field runs.workflow_runs[].pull_requests[].base.sha another value: rcrrc
+field runs.workflow_runs[].pull_requests[].base.sha absent: rcccc
+field runs.workflow_runs[].pull_requests[].base.sha null: rcccc
+field runs.workflow_runs[].pull_requests[].base.sha empty: rcrrc
+field runs.workflow_runs[].pull_requests[].base.repo another value: ccrrc
+field runs.workflow_runs[].pull_requests[].base.repo absent: ccrrc
+field runs.workflow_runs[].pull_requests[].base.repo null: ccrrc
+field runs.workflow_runs[].pull_requests[].base.repo.id another value: ccrrc
+field runs.workflow_runs[].pull_requests[].base.repo.id absent: ccrrc
+field runs.workflow_runs[].pull_requests[].base.repo.id null: ccrrc
+field runs.workflow_runs[].repository another value: ccrrc
+field runs.workflow_runs[].repository absent: ccrrc
+field runs.workflow_runs[].repository null: ccrrc
+field runs.workflow_runs[].repository.id another value: ccrrc
+field runs.workflow_runs[].repository.id absent: ccrrc
+field runs.workflow_runs[].repository.id null: ccrrc
+field runs.workflow_runs[].repository.full_name another value: ccrrc
+field runs.workflow_runs[].repository.full_name absent: ccrrc
+field runs.workflow_runs[].repository.full_name null: ccrrc
+field runs.workflow_runs[].repository.full_name empty: ccrrc
+field jobs.total_count another value: rcccc
+field jobs.total_count absent: rcccc
+field jobs.total_count null: rcccc
+field jobs.jobs another value: rcccc
+field jobs.jobs absent: rcccc
+field jobs.jobs null: rcccc
+field jobs.jobs[].name another value: rcccc
+field jobs.jobs[].name absent: rcccc
+field jobs.jobs[].name null: rcccc
+field jobs.jobs[].name empty: rcccc
+field jobs.jobs[].head_sha another value: rcccc
+field jobs.jobs[].head_sha absent: rcccc
+field jobs.jobs[].head_sha null: rcccc
+field jobs.jobs[].head_sha empty: rcccc
+field jobs.jobs[].run_attempt another value: rcrrc
+field jobs.jobs[].run_attempt absent: rcccc
+field jobs.jobs[].run_attempt null: rcccc
+field jobs.jobs[].status another value: ccrrc
+field jobs.jobs[].status absent: rcccc
+field jobs.jobs[].status null: rcccc
+field jobs.jobs[].status empty: ccrrc
+field jobs.jobs[].conclusion another value: rcrrc
+field jobs.jobs[].conclusion absent: rcccc
+field jobs.jobs[].conclusion null: rcccc
+field jobs.jobs[].conclusion empty: rcccc
+field jobs.jobs[].steps another value: rcrrc
+field jobs.jobs[].steps absent: rcccc
+field jobs.jobs[].steps null: rcccc
+field jobs.jobs[].steps[].status another value: rcrrc
+field jobs.jobs[].steps[].status absent: rcccc
+field jobs.jobs[].steps[].status null: rcccc
+field jobs.jobs[].steps[].status empty: rcrrc
+field jobs.jobs[].steps[].conclusion another value: rcrrc
+field jobs.jobs[].steps[].conclusion absent: rcrrc
+field jobs.jobs[].steps[].conclusion null: rcrrc
+field jobs.jobs[].steps[].conclusion empty: ccrrc
+field jobs.jobs[].run_id another value: ccrrc
+field jobs.jobs[].run_id absent: ccrrc
+field jobs.jobs[].run_id null: ccrrc
+field compare.base_commit another value: ccrrc
+field compare.base_commit absent: ccrrc
+field compare.base_commit null: ccrrc
+field compare.base_commit.sha another value: ccrrc
+field compare.base_commit.sha absent: ccrrc
+field compare.base_commit.sha null: ccrrc
+field compare.base_commit.sha empty: ccrrc
+field compare.merge_base_commit another value: rcccc
+field compare.merge_base_commit absent: rcccc
+field compare.merge_base_commit null: rcccc
+field compare.merge_base_commit.sha another value: rcrrc
+field compare.merge_base_commit.sha absent: rcccc
+field compare.merge_base_commit.sha null: rcccc
+field compare.merge_base_commit.sha empty: rcrrc
+field compare.status another value: ccrrc
+field compare.status absent: ccrrc
+field compare.status null: ccrrc
+field compare.status empty: ccrrc
+field artifacts.total_count another value: rcccc
+field artifacts.total_count absent: rcccc
+field artifacts.total_count null: rcccc
+field artifacts.artifacts another value: rcccc
+field artifacts.artifacts absent: rcccc
+field artifacts.artifacts null: rcccc
+field artifacts.artifacts[].id another value: rcrcc
+field artifacts.artifacts[].id absent: rcccc
+field artifacts.artifacts[].id null: rcccc
+field artifacts.artifacts[].name another value: rcccc
+field artifacts.artifacts[].name absent: rcccc
+field artifacts.artifacts[].name null: rcccc
+field artifacts.artifacts[].name empty: rcccc
+field artifacts.artifacts[].expired another value: rcrcc
+field artifacts.artifacts[].expired absent: rcccc
+field artifacts.artifacts[].expired null: rcccc
+field artifacts.artifacts[].workflow_run another value: rcccc
+field artifacts.artifacts[].workflow_run absent: rcrcc
+field artifacts.artifacts[].workflow_run null: rcrcc
+field artifacts.artifacts[].workflow_run.id another value: rcrcc
+field artifacts.artifacts[].workflow_run.id absent: rcccc
+field artifacts.artifacts[].workflow_run.id null: rcccc
+field artifacts.artifacts[].workflow_run.head_sha another value: rcrcc
+field artifacts.artifacts[].workflow_run.head_sha absent: rcccc
+field artifacts.artifacts[].workflow_run.head_sha null: rcccc
+field artifacts.artifacts[].workflow_run.head_sha empty: rcrcc
+field artifacts.artifacts[].workflow_run.repository_id another value: ccrrc
+field artifacts.artifacts[].workflow_run.repository_id absent: ccrrc
+field artifacts.artifacts[].workflow_run.repository_id null: ccrrc
+field artifacts.artifacts[].workflow_run.head_repository_id another value: ccrrc
+field artifacts.artifacts[].workflow_run.head_repository_id absent: ccrrc
+field artifacts.artifacts[].workflow_run.head_repository_id null: ccrrc
+table Tree Passed Whole: crrrrccrrrrcrrrrrrrrrrrrcrrrrc
+table Tree Passed MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Passed MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Passed CutList: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Passed AnotherRepository: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Passed AnotherWorkflow: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Failed Whole: rrrrrrcrrrrcrrrrrrrrrrrrcrrrrc
+table Tree Failed MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Failed MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Failed CutList: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Failed AnotherRepository: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Failed AnotherWorkflow: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Cancelled Whole: rrrrrrcrrrrcrrrrrrrrrrrrcrrrrc
+table Tree Cancelled MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Cancelled MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Cancelled CutList: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Cancelled AnotherRepository: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Cancelled AnotherWorkflow: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Skipped Whole: rrrrrrcrrrrcrrrrrrrrrrrrcrrrrc
+table Tree Skipped MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Skipped MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Skipped CutList: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Skipped AnotherRepository: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree Skipped AnotherWorkflow: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedOnOlderAttemptNewestFailed Whole: rrrrrrcrrrrcrrrrrrrrrrrrcrrrrc
+table Tree PassedOnOlderAttemptNewestFailed MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedOnOlderAttemptNewestFailed MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedOnOlderAttemptNewestFailed CutList: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedOnOlderAttemptNewestFailed AnotherRepository: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedOnOlderAttemptNewestFailed AnotherWorkflow: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedWithNoStepRun Whole: rrrrrrcrrrrcrrrrrrrrrrrrcrrrrc
+table Tree PassedWithNoStepRun MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedWithNoStepRun MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedWithNoStepRun CutList: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedWithNoStepRun AnotherRepository: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Tree PassedWithNoStepRun AnotherWorkflow: rrrrrrcrrrrccrrrrccrrrrccrrrrc
+table Diff Passed Whole: crrrrrcrrrrrrrrrrrrrrrrrcrrrrr
+table Diff Passed MissingRun: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Passed MissingJob: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Passed CutList: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Passed AnotherRepository: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Passed AnotherWorkflow: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Failed Whole: rrrrrrcrrrrrrrrrrrrrrrrrcrrrrr
+table Diff Failed MissingRun: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Failed MissingJob: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Failed CutList: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Failed AnotherRepository: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Failed AnotherWorkflow: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Cancelled Whole: rrrrrrcrrrrrrrrrrrrrrrrrcrrrrr
+table Diff Cancelled MissingRun: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Cancelled MissingJob: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Cancelled CutList: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Cancelled AnotherRepository: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Cancelled AnotherWorkflow: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Skipped Whole: rrrrrrcrrrrrrrrrrrrrrrrrcrrrrr
+table Diff Skipped MissingRun: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Skipped MissingJob: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Skipped CutList: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Skipped AnotherRepository: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff Skipped AnotherWorkflow: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedOnOlderAttemptNewestFailed Whole: rrrrrrcrrrrrrrrrrrrrrrrrcrrrrr
+table Diff PassedOnOlderAttemptNewestFailed MissingRun: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedOnOlderAttemptNewestFailed MissingJob: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedOnOlderAttemptNewestFailed CutList: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedOnOlderAttemptNewestFailed AnotherRepository: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedOnOlderAttemptNewestFailed AnotherWorkflow: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedWithNoStepRun Whole: rrrrrrcrrrrrrrrrrrrrrrrrcrrrrr
+table Diff PassedWithNoStepRun MissingRun: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedWithNoStepRun MissingJob: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedWithNoStepRun CutList: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedWithNoStepRun AnotherRepository: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
+table Diff PassedWithNoStepRun AnotherWorkflow: rrrrrrcrrrrrcrrrrrcrrrrrcrrrrr
