@@ -13,7 +13,6 @@ import gate_config
 import plans
 import process_group
 import pytest
-import regression_red
 import test_shards
 from conftest import commit, git
 from gate_config import DEBT_FILE
@@ -52,7 +51,7 @@ def _finish(
     def no_edits(*_args: object, **_kwargs: object) -> bool:
         return False
 
-    monkeypatch.setattr(regression_red, "regression_red_problems", red)
+    monkeypatch.setattr("proof_owner.regression_red_problems", red)
     monkeypatch.setattr(process_group, "save_installed", _nothing)
     monkeypatch.setattr(process_group, "record_pass", _nothing)
     monkeypatch.setattr(process_group, "ci_duties", no_edits)

@@ -531,7 +531,7 @@ def finish_check(
     if verify_plan and not late:
         skipped = change_size.plan_skips(root, base, groups, int(started))
         if not (quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
-            from regression_red import check_regressions as _red
+            from proof_owner import check_regressions as _red
 
             red = _red(root, base, groups, failed_gates, shard, started)
     others = (late, rules, red, skipped, not quick and ci_duties(root, base))
