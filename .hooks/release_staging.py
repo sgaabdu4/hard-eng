@@ -549,7 +549,7 @@ def inside(node: object) -> list[object]:
 
 
 def written(text: str, path: tuple[str, ...]) -> object:
-    """The file's YAML node at the key path when it is written at that place: neither it nor an item of it is a `!reference` or an alias; else None."""
+    """The file's YAML node at the key path when it is written at that place: neither it, a node on its path nor an item of it is a `!reference` or an alias; else None."""
     import yaml
 
     try:
@@ -563,14 +563,16 @@ def written(text: str, path: tuple[str, ...]) -> object:
         reached[id(node)] += 1
         stack += inside(node) if reached[id(node)] == 1 else []
     found: object = root
+    above: list[object] = []
     for key in path:
         found = (
             next((v for k, v in found.value if k.value == key), None)
             if isinstance(found, yaml.MappingNode)
             else None
         )
+        above.append(found)
     items = list(found.value) if isinstance(found, yaml.SequenceNode) else []
-    for node in [found, *items]:
+    for node in [*above, *items]:
         if not isinstance(node, yaml.Node) or reached[id(node)] > 1:
             return None
         if node.tag == "!reference":
