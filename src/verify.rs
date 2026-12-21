@@ -165,6 +165,7 @@ pub fn run_as(
     let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
+    let dir = fs::canonicalize(dir).map_err(io)?;
     let (ran, tested) = if plans.is_empty() {
         (None, test_job(&loaded, &dir, &scope, None, reuse.key())?)
     } else {
@@ -269,7 +270,6 @@ pub fn run_as(
             disk,
             &options.tools.bun,
             &lintable,
-            before.is_some(),
         );
     }
     let (label, end) = ledger.finish(options, &expected, &tree, &loaded.base);
@@ -386,7 +386,13 @@ impl Reuse {
         let mut shared = None;
         let (tree, named) = std::thread::scope(|scope| {
             let git = scope.spawn(|| hasher.hash());
-            let disk = (!naming.plans.is_empty()).then(|| naming.snapshot(store.as_ref()));
+            let disk = if naming.plans.is_empty() {
+                shared =
+                    key::Disk::read(&naming.loaded.root, store.as_ref(), &naming.left_out).ok();
+                None
+            } else {
+                Some(naming.snapshot(store.as_ref()))
+            };
             let tree = git
                 .join()
                 .map_err(|_| CheckError("Git snapshot failed".into()))??;

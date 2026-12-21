@@ -833,13 +833,13 @@ fn change(repo: &mut ws::Repo, kind: &str) -> Fine {
             text.replace("whole cents", "integer cents")
         }),
         "no-tests" => {
-            let file = "packages/app-one/src/invoice.test.ts";
+            let file = "packages/consumer/src/summary.test.ts";
             fs::remove_file(repo.root.join(file))?;
             ws::git(&repo.root, &["add", "--", file])?;
             ws::git(&repo.root, &["commit", "-qm", "no tests"])?;
             repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
             fs::write(
-                repo.root.join("packages/app-one/src/types.ts"),
+                repo.root.join("packages/consumer/src/types.ts"),
                 "export type Tag = number;\n",
             )?;
             Ok(())
@@ -871,11 +871,19 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
                 &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
                 &repo.xdg.join("hard-eng/tools/bun"),
             )?;
-            let mut run = format!("hard-eng {host} --base {} --records ../records", repo.base);
+            let (cwd, args) = if kind == "both" {
+                (
+                    repo.root.parent().ok_or("missing parent")?,
+                    "--root ws --records records",
+                )
+            } else {
+                (repo.root.as_path(), "--records ../records")
+            };
+            let mut run = format!("hard-eng {host} --base {} {args}", repo.base);
             let mut seen = BTreeSet::new();
             let mut commands = BTreeSet::new();
             loop {
-                let out = shell(&repo, &repo.root, &path, &run)?;
+                let out = shell(&repo, cwd, &path, &run)?;
                 let text = ws::text(&out.stdout);
                 let done = format!("{total} passed here, 0 failed, 0 owed");
                 let line = last(&out, 0, text.lines().last() == Some(&done));

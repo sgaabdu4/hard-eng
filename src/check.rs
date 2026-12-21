@@ -151,6 +151,7 @@ pub fn run_as(
 
     let dir = work::absolute(&options.records)?.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
+    let dir = fs::canonicalize(dir).map_err(io)?;
     let mut context = Context {
         disk: std::cell::OnceCell::new(),
         store: store.as_ref(),
@@ -671,21 +672,12 @@ pub(crate) fn prior(
     disk: &key::Disk,
     bun: &work::Tool,
     lintable: &[String],
-    named_sources: bool,
 ) {
     ledger.prior(
         stamp.dir,
         jobs::SWITCH_OFFS,
         switch_key(stamp.tree, stamp.base, &loaded.diff_identity, disk),
     );
-    let packages = loaded.pick.packages();
-    if !named_sources
-        || !lintable
-            .iter()
-            .all(|path| covered::counted(&packages, path))
-    {
-        return;
-    }
     let Ok(hash) = bun.content_hash() else {
         return;
     };

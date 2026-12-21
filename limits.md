@@ -8,6 +8,8 @@
 
 ## Limits
 
+- A file, path or test name containing the word `pass` or `allow` can put that word in a finding or command while jobs are still owed.
+
 - If Bun writes invalid JUnit XML, the test record says failure even though the run needs to be repeated.
 
 - The debug gate checks data folder lookups in the program and its tool children, but direct file access and the test helper `bun_dir()` that locates the installed Bun are outside this check.
