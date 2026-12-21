@@ -222,7 +222,17 @@ fn binary_path() -> Result<std::ffi::OsString, Box<dyn Error>> {
     )?)
 }
 
+const FOLLOW_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 fn follow(said: &str, root: &Path) -> Result<String, Box<dyn Error>> {
+    follow_within(said, root, FOLLOW_LIMIT)
+}
+
+fn follow_within(
+    said: &str,
+    root: &Path,
+    _limit: std::time::Duration,
+) -> Result<String, Box<dyn Error>> {
     let command = printed_command(said)?;
     let name = root
         .file_name()
@@ -1534,11 +1544,13 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
 #[cfg(target_os = "linux")]
 const ATTEMPTS: usize = 20;
 
-#[cfg(target_os = "linux")]
 const PAUSE: std::time::Duration = std::time::Duration::from_micros(200);
 
 #[cfg(target_os = "linux")]
 const OVERRIDE: &str = "AGENTS.override.md";
+
+#[cfg(target_os = "linux")]
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(target_os = "linux")]
 #[derive(Default)]
@@ -1576,9 +1588,44 @@ impl Seen {
     }
 }
 
+struct Held {
+    child: Option<std::process::Child>,
+    folder: PathBuf,
+}
+
+impl Held {
+    fn ended(&mut self, limit: std::time::Duration, what: &str) -> Result<Output, Box<dyn Error>> {
+        let child = self.child.as_mut().ok_or("no child")?;
+        drop(child.stdin.take());
+        let deadline = std::time::Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err(format!("{what} did not end in {} seconds", limit.as_secs()).into());
+            }
+            std::thread::sleep(PAUSE);
+        };
+        let mut stdout = Vec::new();
+        if let Some(mut pipe) = child.stdout.take() {
+            std::io::Read::read_to_end(&mut pipe, &mut stdout)?;
+        }
+        let mut stderr = Vec::new();
+        if let Some(mut pipe) = child.stderr.take() {
+            std::io::Read::read_to_end(&mut pipe, &mut stderr)?;
+        }
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+}
+
 #[cfg(target_os = "linux")]
 struct Caught {
-    root: PathBuf,
+    held: Held,
     large: String,
     out: Output,
 }
@@ -1651,19 +1698,6 @@ fn stopped_after_the_whole_read(pid: u32, root: &Path) -> Result<bool, Box<dyn E
 }
 
 #[cfg(target_os = "linux")]
-fn ended(mut child: std::process::Child) -> Result<Output, Box<dyn Error>> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while child.try_wait()?.is_none() {
-        if std::time::Instant::now() > deadline {
-            child.kill()?;
-            return Err(format!("install {} did not end in 60 seconds", child.id()).into());
-        }
-        std::thread::sleep(PAUSE);
-    }
-    Ok(child.wait_with_output()?)
-}
-
-#[cfg(target_os = "linux")]
 fn append(root: &Path, name: &str) -> Tested {
     let mut file = fs::OpenOptions::new().append(true).open(root.join(name))?;
     Ok(std::io::Write::write_all(
@@ -1697,6 +1731,7 @@ fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested 
 #[cfg(target_os = "linux")]
 fn catch_window(
     name: &str,
+    start: impl Fn(&Path) -> Result<std::process::Child, Box<dyn Error>>,
     reached: impl Fn(&Seen) -> bool,
     inside: impl Fn(&Seen, u32, &Path) -> Result<bool, Box<dyn Error>>,
     edit: &str,
@@ -1710,7 +1745,11 @@ fn catch_window(
             root.as_path(),
             AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE | AddWatchFlags::IN_MOVED_TO,
         )?;
-        let mut child = spawn_install(&root)?;
+        let mut held = Held {
+            child: Some(start(&root)?),
+            folder: root.clone(),
+        };
+        let child = held.child.as_mut().ok_or("no child")?;
         let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
         let mut seen = Seen::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -1736,7 +1775,7 @@ fn catch_window(
                 if reached(&seen) {
                     break false;
                 }
-                let out = child.wait_with_output()?;
+                let out = held.ended(LIMIT, "install")?;
                 return Err(format!(
                     "install ended with {:?} before the window opened: {}",
                     out.status.code(),
@@ -1754,10 +1793,10 @@ fn catch_window(
             }
             std::thread::sleep(PAUSE);
         };
-        let out = ended(child)?;
+        let out = held.ended(LIMIT, "install")?;
         if hit {
             println!("attempts {attempt}");
-            return Ok(Caught { root, large, out });
+            return Ok(Caught { held, large, out });
         }
         installed_without_the_edit(&root, &large, &out)?;
         fs::remove_dir_all(&root)?;
@@ -1771,28 +1810,31 @@ fn catch_window(
 #[test]
 #[cfg(target_os = "linux")]
 fn an_edit_to_agents_md_while_the_override_is_read_again_is_kept() -> Tested {
-    let Caught { root, large, out } = catch_window(
+    let Caught { held, large, out } = catch_window(
         "install-edit-during-second-read",
+        spawn_install,
         |seen| seen.opens >= 2,
         |seen, _, _| Ok(!seen.moved(OVERRIDE)),
         "AGENTS.md",
     )?;
+    let root = &held.folder;
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(0), "{said}");
     assert_eq!(
-        read(&root, "AGENTS.md")?,
+        read(root, "AGENTS.md")?,
         format!("{}\nown line\nappended during install\n", marked_block()),
         "the edit to AGENTS.md was lost"
     );
-    assert!(read(&root, OVERRIDE)?.ends_with(&format!("\n{large}")));
+    assert!(read(root, OVERRIDE)?.ends_with(&format!("\n{large}")));
     Ok(())
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() -> Tested {
-    let Caught { root, large, out } = catch_window(
+    let Caught { held, large, out } = catch_window(
         "install-edit-after-first-rename",
+        spawn_install,
         |seen| seen.moved("AGENTS.md"),
         |seen, pid, root| {
             Ok(!seen.moved(OVERRIDE)
@@ -1801,6 +1843,7 @@ fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() 
         },
         OVERRIDE,
     )?;
+    let root = &held.folder;
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(
@@ -1808,15 +1851,15 @@ fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() 
         "{said}"
     );
     assert_eq!(
-        read(&root, "AGENTS.md")?,
+        read(root, "AGENTS.md")?,
         format!("{}\nown line\n", marked_block())
     );
     assert_eq!(
-        read(&root, "AGENTS.override.md")?,
+        read(root, "AGENTS.override.md")?,
         format!("{large}appended during install\n"),
         "the edit to the override was lost"
     );
-    let left: Vec<PathBuf> = tree(&root)?.into_keys().collect();
+    let left: Vec<PathBuf> = tree(root)?.into_keys().collect();
     assert_eq!(
         left,
         [
@@ -1824,8 +1867,161 @@ fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() 
             PathBuf::from("AGENTS.override.md")
         ]
     );
-    follow(&said, &root)?;
-    assert!(read(&root, "AGENTS.override.md")?.ends_with("appended during install\n"));
+    follow(&said, root)?;
+    assert!(read(root, "AGENTS.override.md")?.ends_with("appended during install\n"));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn stand_in(script: &'static str) -> impl Fn(&Path) -> Result<std::process::Child, Box<dyn Error>> {
+    move |root| {
+        Ok(Command::new("sh")
+            .args(["-c", script])
+            .current_dir(root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_state(pid: u32) -> Option<char> {
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()?
+        .rsplit_once(") ")?
+        .1
+        .chars()
+        .next()
+}
+
+#[cfg(target_os = "linux")]
+fn end_by_pid(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .ok();
+    }
+}
+
+fn scratch_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_stopped_child_is_gone_after_the_window_helper_returns_an_error() -> Tested {
+    let pid = std::cell::Cell::new(0);
+    let result = catch_window(
+        "race-guard-child",
+        stand_in("exec sleep 30"),
+        |_| true,
+        |_, child, _| {
+            pid.set(child);
+            Err("a forced error while the child is stopped".into())
+        },
+        "AGENTS.md",
+    );
+    let pid = pid.get();
+    let state = process_state(pid);
+    if state.is_some() {
+        end_by_pid(pid);
+    }
+    fs::remove_dir_all(scratch_path("race-guard-child-1")).ok();
+    assert!(result.is_err());
+    assert_eq!(state, None, "process {pid} is left in state {state:?}");
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn no_scratch_folder_of_the_window_helper_is_left_after_a_pass_an_error_or_a_failed_assertion()
+-> Tested {
+    let pass = catch_window(
+        "race-guard-pass",
+        stand_in("read line"),
+        |_| true,
+        |_, _, _| Ok(true),
+        "AGENTS.md",
+    )?;
+    let held_while_alive = pass.held.folder.exists();
+    drop(pass);
+    let error = catch_window(
+        "race-guard-error",
+        stand_in("exec sleep 30"),
+        |_| true,
+        |_, _, _| Err("a forced error".into()),
+        "AGENTS.md",
+    );
+    let stopped_pid = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen_pid = std::sync::Arc::clone(&stopped_pid);
+    let failed = std::thread::spawn(move || {
+        catch_window(
+            "race-guard-assert",
+            stand_in("exec sleep 30"),
+            |_| true,
+            move |_, pid, _| {
+                seen_pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(pid, 0, "a forced failed assertion inside an attempt");
+                Ok(true)
+            },
+            "AGENTS.md",
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    })
+    .join();
+    let pid = stopped_pid.load(std::sync::atomic::Ordering::SeqCst);
+    let state = process_state(pid);
+    if state.is_some() {
+        end_by_pid(pid);
+    }
+    let left: Vec<PathBuf> = [
+        "race-guard-pass-1",
+        "race-guard-error-1",
+        "race-guard-assert-1",
+    ]
+    .into_iter()
+    .map(scratch_path)
+    .filter(|folder| folder.exists())
+    .collect();
+    for folder in &left {
+        fs::remove_dir_all(folder).ok();
+    }
+    assert!(held_while_alive);
+    assert!(error.is_err());
+    assert!(failed.is_err());
+    assert!(left.is_empty(), "left behind: {left:?}");
+    assert_eq!(state, None, "process {pid} is left in state {state:?}");
+    Ok(())
+}
+
+#[test]
+fn a_printed_command_that_never_ends_fails_within_its_limit() -> Tested {
+    let root = scratch::scratch("race-follow-limit")?;
+    let started = std::time::Instant::now();
+    let result = follow_within(
+        "then run `sleep 20; :` again.",
+        &root,
+        std::time::Duration::from_secs(2),
+    );
+    let took = started.elapsed();
+    let elsewhere = scratch_path("race-follow-limit-elsewhere");
+    let elsewhere_left = elsewhere.exists();
+    fs::remove_dir_all(&root).ok();
+    fs::remove_dir_all(&elsewhere).ok();
+    let error = result
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(
+        error.contains("the printed command `sleep 20; :` did not end in 2 seconds"),
+        "{error:?} after {took:?}"
+    );
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    assert!(!elsewhere_left, "the -elsewhere folder is left");
     Ok(())
 }
 
