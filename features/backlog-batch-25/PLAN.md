@@ -9,10 +9,14 @@ Journeys: N/A — only check output changes, with no screen or message journey.
 
 ## Sources + coverage
 
-Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, both reviews and repair briefs, all read in full.
+Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, all three reviews and repair briefs, all read in full.
 Reviewer: The independent reader found an unsupported rule for existing stops, missing proof of a missing commit, and gaps in the final count, hook paths, stop list, S1 handoff, red evidence, edit limits, safety and report rows. Added those rows and kept existing owed reasons as preservation tests. The Later rows keep the standing authority required by HE-SOURCE-COVERAGE alongside the coordinator ruling.
 Deliverables: None
 
+- Repair 3, N1: In scope — Each stored key keeps the form of `origin/develop`.
+- Repair 3, N2: In scope — The progress reader reads only the plans that validation judged.
+- Repair 3, N2: In scope — Two fault entries with the same text count one time.
+- Repair 3, N3: In scope — Run each reviewer input on `origin/develop` first.
 - Repair 2, ruling 1: In scope — A failed lock gate stops exactly the tests and generated gates of the groups whose install it is, and their proofs are owed. Every other group runs and its proof is judged.
 - Repair 2, ruling 2: In scope — two languages in one folder, both installs pass, only the Bun tests fail: the Python proof is judged and proved; the Bun proof follows its own result.
 - Repair 2, ruling 3: In scope — The recap count equals the number of planted faults, and each fault text appears one time.
@@ -76,10 +80,17 @@ Single source: Keep the form in plan_order, proof wording and recap in run_recap
 ## Decisions + authorization
 
 Blockers: None
-Authority: Autonomous work under the coordinator's batch 25 brief, local commits only. The coordinator joins S1, reviews and delivers.
+Authority: Autonomous work under the coordinator's batch 25 brief, local commits only. The coordinator authorizes the S1 join, reviews and delivers.
+Repair 3: The coordinator withdrew the change to stored keys. Keep the identity of a failed gate in memory for this check only. Join S1 after the coordinator confirms it landed, within 44 commits.
+Limit: A failed shared install stops the packages under it, also one with its own install.
+Limit: A refused stage ends the plan checks of that run; the parent progress faults show on the next run.
 
 ## Acceptance + steps
 
+- [ ] Logic: Each stored key keeps the form of `origin/develop`. (Repair 3, N1) → `tests/test_independent_failures.py::test_shared_lint_keeps_the_recorded_package_path`, `tests/test_independent_failures.py::test_same_folder_tests_keep_the_project_peak` and a comparison of the stored keys.
+- [ ] Logic: The progress reader reads only the plans that validation judged. (Repair 3, N2) → `tests/test_independent_failures.py::test_progress_skips_a_moved_historical_plan`
+- [ ] Logic: Two fault entries with the same text count one time. (Repair 3, N2) → `tests/test_independent_failures.py::test_two_rows_for_one_late_test_count_once`
+- [ ] Logic: Run each reviewer input on `origin/develop` first. (Repair 3, N3) → `tests/test_independent_failures.py::test_validated_install_grants` and compare the refused stage with the base.
 - [ ] Logic: A failed lock gate stops exactly the tests and generated gates of the groups whose install it is, and their proofs are owed. Every other group runs and its proof is judged. (Repair 2, ruling 1) → `tests/test_independent_failures.py::test_validated_install_grants`
 - [ ] Logic: two languages in one folder, both installs pass, only the Bun tests fail: the Python proof is judged and proved; the Bun proof follows its own result. (Repair 2, ruling 2) → `tests/test_independent_failures.py::test_only_the_broken_test_gate_owes_a_proof`
 - [ ] Logic: The recap count equals the number of planted faults, and each fault text appears one time. (Repair 2, ruling 3) → `tests/test_independent_failures.py::test_each_fault_has_one_entry`
@@ -155,6 +166,8 @@ AI calls: N/A — the check calls no model.
 Retro: Escaped bugs in the tests gate. The four Regression rows failed on the base and now pass. They cover plan structure, both missing row fields, cached history and a shared lock. Reader corrections → coverage rows and `tests/test_regression_owed.py::test_a_missing_fix_owes_the_proof`. The first clean comparison guessed five process starts before measuring eleven → capture the actual base count before repair. Lint and format findings → focused checks before the fix commit.
 
 Repair 2 retro: Two reviews found gaps in the second install lookup and in repeated header checks. Compare scheduler and replay with the validator for each install, and count each planted pair of faults in cached and uncached checks.
+
+Repair 3 retro: Check the keys read by existing projects against develop. Exercise moved plans, a repeated ordering fault and shared setup beside a separate install.
 
 Delivery target: Merge
 Delivery: Pending — coordinator review, hosted checks and merge.
