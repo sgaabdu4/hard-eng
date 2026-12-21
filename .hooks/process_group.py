@@ -580,18 +580,16 @@ def rerun_note(
     *,
     static: bool = False,
 ) -> str:
-    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments; the whole check with the run's `--full` for a coverage reader in a run that reads coverage, which `--gate` refuses."""
+    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments."""
     import shlex
 
-    from gate_schedule import STATIC_RUN, reads_coverage
-
-    match KEPT.get("references", {}).get(("freshness base",)):
-        case tuple([_, str() as kept]) if not base:
-            base = kept
-    suffix = f" --base {shlex.quote(base)}" if base else ""
-    if reads_coverage(gate) and not (static or STATIC_RUN.is_set()):
-        full = KEPT.get("references", {}).get(("full check",), "")
-        return f"\nRerun: {CHECK_CMD}{full}{suffix}"
+    ref = KEPT.get("references", {}).get(("freshness base",))
+    resolved = base or (
+        ref[1]
+        if isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], str)
+        else ""
+    )
+    suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
     target = shlex.quote(gate_selector(group, gate, groups))
     part = gate.get("part")
     mode = " --static" if static and not part else ""

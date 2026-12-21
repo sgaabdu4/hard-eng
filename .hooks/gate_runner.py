@@ -273,8 +273,26 @@ def run_gate(
         rerun_groups = all_groups or groups
         note = lost_scanner_note(OUTPUTS.get(name, ""))
         note += build_note(key, rerun_groups) if build_note else ""
-        emit_rerun(output_lock, group, gate, rerun_groups, note)
+        print_rerun(output_lock, (group, gate), rerun_groups, note)
     return failed
+
+
+def print_rerun(
+    output_lock: AbstractContextManager[object],
+    owner: tuple[Group, Gate],
+    groups: list[Group] | None,
+    note: str,
+) -> None:
+    """The rerun line of a failed gate; a failed coverage reader in a run that reads coverage gets the whole-check line of `check_scope`."""
+    from gate_schedule import STATIC_RUN, reads_coverage
+    from process_group import emit_rerun
+
+    if reads_coverage(owner[1]) and not STATIC_RUN.is_set():
+        from check_scope import print_reader_rerun
+
+        print_reader_rerun(output_lock, note)
+    else:
+        emit_rerun(output_lock, *owner, groups, note)
 
 
 def build_note_maker(group: Group, gate: Gate) -> "BuildNote":
