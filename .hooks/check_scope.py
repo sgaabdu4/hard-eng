@@ -17,7 +17,7 @@ def refuse_reader(
     languages: ci_jobs.LanguageFilter,
     mode: tuple[bool, bool, bool],
 ) -> None:
-    """Refuse `--gate` of a gate that reads coverage in this run, with the whole-check command that runs it; the name resolves as the run resolves it, through the language filter, the quick or static selection and the selector, and a name that is not one gate is left to the run's selector. The installs that the run already holds do not change which reader it keeps."""
+    """Refuse `--gate` of a gate that reads coverage in this run, with the whole-check command that runs it; the name resolves as the run resolves it, through the language filter, the quick or static selection and the selector, and a name that is not one gate is left to the run's selector. It counts no install as done, so a lockfiles or generated gate with a coverage report is refused even where the quick run would skip it as installed."""
     quick, static, combined = mode
     try:
         config = gate_config.parse_config(
