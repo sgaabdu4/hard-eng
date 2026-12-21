@@ -66,6 +66,32 @@ class PlanFaults(ValueError):
         self.entries = entries
 
 
+def judge_plans(jobs: list[Callable[[], object]]) -> str:
+    from typing import cast
+
+    from plans import ScopeError
+    from project_files import parallel_map
+
+    def judge(job: Callable[[], object]) -> object:
+        try:
+            return job()
+        except ScopeError:
+            raise
+        except ValueError as error:
+            return error
+
+    results = parallel_map(judge, jobs)
+    faults: list[str] = []
+    for result in results:
+        if isinstance(result, ValueError):
+            faults.extend(
+                result.entries if isinstance(result, PlanFaults) else [str(result)]
+            )
+    if faults:
+        raise PlanFaults(faults)
+    return cast(str, results[0])
+
+
 def each_stage(
     paths: list[Path], stage: Callable[[Path], str], note: str
 ) -> dict[Path, str]:

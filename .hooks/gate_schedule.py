@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TextIO, override
 
-from dependency_graph import reachable
+from dependency_graph import independent_tests, reachable
 from gate_config import Gate, Group
 from process_group import STOPPED, stop_groups
 
@@ -962,7 +962,7 @@ def run_checks(
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()
     broken: set[int] = set()
-    failed = False
+    failed: bool | None = False
     sys.stdout = shown = WholeLines(sys.stdout)
     try:
         with ThreadPoolExecutor(max_workers=plan.workers) as pool:
@@ -982,13 +982,13 @@ def run_checks(
                         index = running.pop(future)
                         finished.add(index)
                         if future.result():
-                            failed = True
+                            failed = True if failed is not None else None
                             broken.add(index)
                             if ordered[index][1].get("role") == "lockfiles":
-                                print(
-                                    "Dependency setup failed; remaining checks were not run."
+                                failed = None
+                                waiting = independent_tests(
+                                    ordered, ordered[index][0], waiting, finished
                                 )
-                                return None
             except BaseException:
                 stop_groups()
                 raise

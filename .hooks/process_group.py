@@ -533,8 +533,8 @@ def finish_check(
     quick, static, shard, gate, groups = scope
     save_installed(lock, installed, root, allow_new=not gate)
     skipped, red = list[str](), list[str]()
-    if verify_plan and not late:
-        skipped = change_size.plan_skips(root, base, groups, int(started))
+    if verify_plan:
+        skipped = change_size.plan_skips(root, base, groups, int(started), bool(late))
         if not (quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
             from proof_owner import check_regressions as _red
 

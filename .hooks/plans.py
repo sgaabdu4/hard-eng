@@ -560,6 +560,8 @@ def acceptance_references(sections: dict[str, str]) -> list[tuple[str, str]]:
 
 def acceptance_tests(
     sections: dict[str, str],
+    *,
+    late: bool = False,
 ) -> tuple[list[tuple[str, str]], set[str]]:
     """Each acceptance checkbox names its `path::test` or requirement ID, or N/A — reason."""
     from requirement_registry import REQUIREMENT_ID
@@ -577,7 +579,7 @@ def acceptance_tests(
                 f"a requirement ID or N/A — reason:{line[:80]}"
             )
         requirements |= named
-    if missing_lines:
+    if missing_lines and not late:
         raise ValueError("; ".join(missing_lines))
     return acceptance_references(sections), requirements
 
