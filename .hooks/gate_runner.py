@@ -711,8 +711,7 @@ def check(
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
-            KEPT["references"][("full check",)] = " --full" if full else ""
-            before_gates(groups, quick, base)
+            before_gates(groups, quick, base, " --full" if full else "")
             stop_keeping("listings", "records")
             if shard != "merge":
                 provision_tools(ROOT, groups, timeout)
@@ -772,9 +771,10 @@ def judge_settings(
     validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True, asked=asked)
 
 
-def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
-    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its root and base to the freshness verdicts."""
+def before_gates(groups: list[Group], quick: bool, base: str | None, full: str) -> None:
+    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its root and base to the freshness verdicts and its `--full` to the rerun line of a coverage reader."""
     KEPT["references"][("freshness base",)] = (ROOT, base or "")
+    KEPT["references"][("full check",)] = full
     CHANGED_DART.clear()
     if not quick:
         import change_size
