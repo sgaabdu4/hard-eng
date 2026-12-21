@@ -4,17 +4,20 @@ Status: Ready
 
 ## Outcome + scope
 
-Refuse production jobs that folded conditions or inline triggers let run outside a release push. Keep staging and the reader without PyYAML unchanged.
+Partly fix #1644 by restoring folded conditions and inline triggers or rules without alternatives. Keep staging, unsupported structures and runs without PyYAML at their original verdicts.
 Journeys: N/A — local CI file analysis has no screen or message journey.
 
 ## Sources + coverage
 
-Sources: issue #1644, read in full; batch 26 builder brief of 21 Dec 2026, read in full; old repair diff, read in full; old repair review, read in full. Batch 26 repair 3 brief and the review records for rounds 1 and 2, read in full. Repair 3 supersedes the earlier evaluation and gate instructions.
+Sources: issue #1644, read in full; batch 26 builder brief of 21 Dec 2026, read in full; old repair diff, read in full; old repair review, read in full. Batch 26 repair 3 brief and the review records for rounds 1 and 2, read in full. Batch 26 repair 4 brief, review round 3 and ruling 2a, read in full. Repair 4 and ruling 2a supersede conflicting scope and gate instructions.
 Reviewer: The source-only reader found all forms, no wrong status and no unsupported rule. Added the expected verdicts, shared load, entry points, refusal parity, operating limits and reporting rows. Corrected the trace pointer and specified base comparison, shared judge inspection, table reconciliation, staging tests and red log evidence.
 Deliverables: None
 
 - Comparison: In scope — One script runs old and new on each of the eleven inputs
-- Structure: In scope — Structure is a closed list: a condition that YAML folds over lines; triggers or rules written as an inline mapping or list; a top-level `||` (one arm is enough to run, so a condition limits the job only when every arm limits it); parentheses around the whole condition or around an arm.
+- Structure: In scope — a folded condition with no top-level alternative, or an inline mapping or list on the line of its key with no top-level alternative
+- Scalar safety: In scope — a restored inline structure is used only when every key and every value in it, at any depth, is a plain string after the YAML load
+- Review 3: In scope — The reviewer’s inputs 1, 2 and 3 must then give exactly the result of `develop`
+- Other placements and escaped quotes: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md) Repair 4 ruling 2, 21 Dec 2026. Findings 4 to 7 get no code, subject to ruling 2a for non-string scalars.
 - Raw fallback: In scope — A form that the structure reader cannot read gets the verdict of `develop` for the raw text
 - Old judge: In scope — The code of `develop` decides everything else, unchanged
 - Comparison set: In scope — A generated set of inputs over the eleven families of round 2 and the five of round 1
@@ -23,7 +26,7 @@ Deliverables: None
 - Runs: In scope — both production test files once more with `CI=true`
 - Report: In scope — the table of step 1 with the three classes; the design in five sentences; lines removed and added; the counts of step 3; each expectation that differs from `origin/develop` with its reason; the list of old faults for me; a "not checked" list.
 
-- Verdicts: In scope — The four forms fail on `develop`. The two review forms must stay refused.
+- Verdicts: In scope — A condition with a top-level `||`, or with a parenthesized alternative, gets the verdict of the raw reader
 - Entry points: In scope — The rule runs only in `check` without `--quick` and in `adopt`. A fix must add no work to a hook.
 - Same load: In scope — the production rule takes that same load
 - Refusal parity: In scope — The loaded reader must refuse everything that the indent reader refuses.
@@ -38,7 +41,7 @@ Deliverables: None
 - Red proof: In scope — a test commit that is red on the unchanged code (run it, keep the failing output in your log), then a fix commit that makes it green.
 - Caller search: In scope — the test files that call the changed function, found by `command grep -rn "<function name>" tests/`. Guard an empty list: never run `pytest` with no file argument.
 - Findings: In scope — Repair every finding in its own commit, also one that is not from your change. Then check the commit order. Run the rest shard at Ready after static and quick
-- Limits: In scope — on a new branch 12 commits
+- Limits: In scope — At most 14 commits on the branch in all
 - Sizes: In scope — check the size of each file you change, and move a test to a file with room before you squeeze one.
 - Commands: In scope — Never pipe a test or a check through `tail` or `head`. Read failures from the top of the log.
 - Order result: In scope — must print `order: None`
@@ -57,12 +60,12 @@ Deliverables: None
 - Reader summary: In scope — What the second reader found and what you changed for it.
 - Gates: In scope — The static and quick results with exit codes and log paths, and the commit order line.
 - Gaps: In scope — Anything you dropped, with the reason. What you did not check.
-- GitHub continuation: In scope — a GitHub job whose `if` YAML folds onto a second line, with `|| github.ref == 'refs/heads/develop'` on that second line
+- GitHub continuation: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md) Repair 4 ruling 1, 21 Dec 2026. The reading of top-level alternatives and of parentheses leaves this branch.
 - Inline develop push: In scope — `on: {push: {branches: [develop]}}`, the triggers as an inline mapping
 - Inline request: In scope — `on: {push: {branches: [main]}, pull_request: {}}`
-- GitLab continuation: In scope — a folded GitLab rule with a second `||` line
+- GitLab continuation: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md) Repair 4 ruling 1, 21 Dec 2026. The reading of top-level alternatives and of parentheses leaves this branch.
 - Request first: In scope — A production job on `pull_request` and on pushes to `main`, with `if: github.event_name == 'pull_request'` and a folded second line `|| github.ref == 'refs/heads/main'`
-- GitLab push alternative: In scope — a folded GitLab `$CI_COMMIT_BRANCH == "main"` followed by `|| $CI_PIPELINE_SOURCE == "push"` on `develop`
+- GitLab push alternative: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md) Repair 4 ruling 1, 21 Dec 2026. The reading of top-level alternatives and of parentheses leaves this branch.
 - Quoted default: In scope — With `develop` as the default branch: `on: {push: {branches: [develop]}}` and `if: 'github.ref_name == github.event.repository.default_branch'`
 - Caller inventory: In scope — list every caller of `release_hits`, the command that starts it, and whether that run can import `yaml`
 - Shared document: In scope — A run with PyYAML judges the document that the loader returns.
@@ -70,8 +73,8 @@ Deliverables: None
 - No library: In scope — A run without PyYAML keeps today's indent reader with no change of verdict.
 - Load failure: In scope — A file that the YAML library cannot load gets exactly what `develop` gives for it (the old reader on the raw text, and the staging load finding).
 - Branch substitution: In scope — Parse the original file first. Put the branch name in after the parse, in the condition values only.
-- Alternatives: In scope — The judge must read a top-level `||` as "one arm is enough to run". A condition limits the job only when every `||` arm limits it.
-- Both hosts: In scope — One owner of that rule (`judged` or its successor) for GitHub and GitLab.
+- Alternatives: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md) Repair 4 ruling 1, 21 Dec 2026. The reading of top-level alternatives and of parentheses leaves this branch.
+- Both hosts: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md) Repair 4 ruling 1, 21 Dec 2026. The reading of top-level alternatives and of parentheses leaves this branch.
 - Nesting: In scope — Parentheses and `&&` inside an arm keep today's meaning
 - Generated cases: In scope — build CI texts from the product of trigger forms (block mapping, inline mapping, list, single word), condition forms (one line, folded `>`, literal `|`, plain continuation line, quoted) and arm sets (release push only; release or `develop`; a request event or release; default-branch name with `develop` as default)
 - Oracle: In scope — For inputs in plain one-line block form with no top-level `||`, old and new are equal with no exception.
@@ -99,7 +102,7 @@ Deliverables: None
 
 Owners: `.hooks/whole_project.py` calls `.hooks/release_deploys.py`. Staging and the CI loader live in `.hooks/release_staging.py`.
 Same cause: Search of release readers and history found the prior repair in #1617 (929c95eac, reverted by a79f893e8). It helped with folded and inline forms but lost the request arm and replaced names before parsing. Both hosts, including workflow and job rules, share the production judge. The old diff shows the staging integration. The old review's pages and false-condition cases belong to unchanged staging tests.
-Single source: Searched hooks and tests for release_hits, staging_hits, ci_document, judged and gitlab_pipeline. Reuse ci_document for both rules, the existing GitLab loader and the production judge for top-level alternatives. Split outside quotes at bracket depth zero, leaving each arm to the existing comparison logic.
+Single source: Keep the production judge and the existing shared YAML load. Restore only supported structures and retain the original findings. Do not evaluate alternatives.
 
 A second production test file holds issue examples and the sixteen review families for the separate CI run. Keep the original production tests unchanged.
 
@@ -118,7 +121,7 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 ## Acceptance + steps
 
 - [ ] Regression: Four forms pass that the rule must refuse (issue, Problem) → `tests/test_production_conditions.py::test_production_deploy_forms` fails before the fix in `.hooks/release_deploys.py` and `.hooks/release_staging.py`.
-- [ ] Logic: The four forms fail on `develop`. The two review forms must stay refused. (issue, What a fix needs) → N/A — red log and green cases, including the baseline discrepancy below
+- [ ] Logic: A condition with a top-level `||`, or with a parenthesized alternative, gets the verdict of the raw reader (repair 4 ruling 1) → `tests/test_production_conditions.py::test_known_misses` and compare raw results
 - [ ] Logic: The rule runs only in `check` without `--quick` and in `adopt`. A fix must add no work to a hook. (issue, What a fix needs) → N/A — caller trace above and hook measurements
 - [ ] Logic: the production rule takes that same load (brief 1) → N/A — inspect ci_document call and count loads across both rules
 - [ ] Logic: The loaded reader must refuse everything that the indent reader refuses. (brief 4) → N/A — compare all generated verdicts before first review
@@ -133,7 +136,7 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 - [ ] Logic: a test commit that is red on the unchanged code (run it, keep the failing output in your log), then a fix commit that makes it green. (brief, Flow 4) → N/A — compare logs and history
 - [ ] Logic: the test files that call the changed function, found by `command grep -rn "<function name>" tests/`. Guard an empty list: never run `pytest` with no file argument. (brief, Flow 5) → N/A — inspect test selection
 - [ ] Logic: Repair every finding in its own commit, also one that is not from your change. Then check the commit order. Run the rest shard at Ready after static and quick (brief, Flow 6) → N/A — check history and local commands
-- [ ] Logic: on a new branch 12 commits (brief, Flow) → N/A — inspect history
+- [ ] Logic: At most 14 commits on the branch in all (brief, Flow) → N/A — inspect history
 - [ ] Logic: check the size of each file you change, and move a test to a file with room before you squeeze one. (brief, Flow) → N/A — count lines
 - [ ] Logic: Never pipe a test or a check through `tail` or `head`. Read failures from the top of the log. (brief, Commands) → N/A — run specified commands with time limits and logs
 - [ ] Logic: must print `order: None` (brief, Commands) → N/A — order check
@@ -152,12 +155,9 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 - [ ] Logic: What the second reader found and what you changed for it. (brief, Report) → N/A — include in handoff
 - [ ] Logic: The static and quick results with exit codes and log paths, and the commit order line. (brief, Report) → N/A — include in handoff
 - [ ] Logic: Anything you dropped, with the reason. What you did not check. (brief, Report) → N/A — include in handoff
-- [ ] Logic: a GitHub job whose `if` YAML folds onto a second line, with `|| github.ref == 'refs/heads/develop'` on that second line (issue, Problem 1) → `tests/test_production_conditions.py::test_production_deploy_forms`
 - [ ] Logic: `on: {push: {branches: [develop]}}`, the triggers as an inline mapping (issue, Problem 2) → `tests/test_production_conditions.py::test_production_deploy_forms`
 - [ ] Logic: `on: {push: {branches: [main]}, pull_request: {}}` (issue, Problem 3) → `tests/test_production_conditions.py::test_production_deploy_forms`
-- [ ] Logic: a folded GitLab rule with a second `||` line (issue, Problem 4) → `tests/test_production_conditions.py::test_production_deploy_forms`
 - [ ] Logic: A production job on `pull_request` and on pushes to `main`, with `if: github.event_name == 'pull_request'` and a folded second line `|| github.ref == 'refs/heads/main'` (issue, A repair 1) → `tests/test_production_conditions.py::test_production_deploy_forms`
-- [ ] Logic: a folded GitLab `$CI_COMMIT_BRANCH == "main"` followed by `|| $CI_PIPELINE_SOURCE == "push"` on `develop` (issue, A repair 1) → `tests/test_production_conditions.py::test_production_deploy_forms`
 - [ ] Logic: With `develop` as the default branch: `on: {push: {branches: [develop]}}` and `if: 'github.ref_name == github.event.repository.default_branch'` (issue, A repair 2) → `tests/test_production_conditions.py::test_production_deploy_forms`
 - [ ] Logic: list every caller of `release_hits`, the command that starts it, and whether that run can import `yaml` (brief 1) → N/A — source trace above and interpreter probe
 - [ ] Logic: A run with PyYAML judges the document that the loader returns. (brief 1) → `tests/test_production_conditions.py::test_production_deploy_forms`
@@ -165,8 +165,6 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 - [ ] Logic: A run without PyYAML keeps today's indent reader with no change of verdict. (brief 1) → `tests/test_production_conditions.py::test_production_reader_table` and compare each indent verdict to the original code
 - [ ] Logic: A file that the YAML library cannot load gets exactly what `develop` gives for it (the old reader on the raw text, and the staging load finding). (brief 1) → `tests/test_production_conditions.py::test_unreadable_file`
 - [ ] Logic: Parse the original file first. Put the branch name in after the parse, in the condition values only. (issue, What a fix needs) → `tests/test_production_conditions.py::test_production_deploy_forms`
-- [ ] Logic: The judge must read a top-level `||` as "one arm is enough to run". A condition limits the job only when every `||` arm limits it. (issue, What a fix needs) → `tests/test_production_conditions.py::test_production_reader_table`
-- [ ] Logic: One owner of that rule (`judged` or its successor) for GitHub and GitLab. (brief 3) → `tests/test_production_conditions.py::test_production_deploy_forms` and inspect the shared judge
 - [ ] Logic: Parentheses and `&&` inside an arm keep today's meaning (brief 3) → `tests/test_production_conditions.py::test_production_arm_boundaries`
 - [ ] Logic: build CI texts from the product of trigger forms (block mapping, inline mapping, list, single word), condition forms (one line, folded `>`, literal `|`, plain continuation line, quoted) and arm sets (release push only; release or `develop`; a request event or release; default-branch name with `develop` as default) (brief 4) → `tests/test_production_conditions.py::test_production_reader_table`
 - [ ] Logic: For inputs in plain one-line block form with no top-level `||`, old and new are equal with no exception. (brief 4) → `tests/test_production_conditions.py::test_production_reader_table`
@@ -187,11 +185,13 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 - [ ] Logic: A failing assertion must not print a mapping built from the process environment: assert on the one value. (brief, Flow 4) → N/A — inspect tests and failing output
 - [ ] Logic: After each fix run only its focused tests (brief, Flow 5) → N/A — search callers and check test counts
 - [ ] Logic: When every issue is done, once: static, then quick (brief, Flow 6) → N/A — logs, exit codes, repair findings separately, then order
-- [ ] Logic: Stop and report. Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`. (brief, Flow 7) → N/A — hand off locally within 12 commits
+- [ ] Logic: Stop and report. Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`. (brief, Flow 7) → N/A — hand off locally within 14 commits
 - [ ] Logic: The caller list of ruling 1. The six rows red and green. The generated table size, the count of rows where the two readers differ, and each such row. The load count per file. One paragraph that a coordinator can post on the issue. The `Later` rows word for word. (brief, Report items) → N/A — final response with evidence, changes, reader findings and gaps
 
 - [ ] Logic: One script runs old and new on each of the eleven inputs (repair 3) → N/A — compare both versions through release_hits and include the converse cases
-- [ ] Logic: Structure is a closed list: a condition that YAML folds over lines; triggers or rules written as an inline mapping or list; a top-level `||` (one arm is enough to run, so a condition limits the job only when every arm limits it); parentheses around the whole condition or around an arm. (repair 3) → `tests/test_production_conditions.py::test_production_deploy_forms`
+- [ ] Logic: a folded condition with no top-level alternative, or an inline mapping or list on the line of its key with no top-level alternative (repair 4 ruling 3) → N/A — classify every added finding and compare every original line with and without YAML
+- [ ] Logic: a restored inline structure is used only when every key and every value in it, at any depth, is a plain string after the YAML load (ruling 2a) → `tests/test_production_conditions.py::test_inline_scalars`
+- [ ] Logic: The reviewer’s inputs 1, 2 and 3 must then give exactly the result of `develop` (repair 4 ruling 1) → `tests/test_production_conditions.py::test_known_misses`
 - [ ] Logic: A form that the structure reader cannot read gets the verdict of `develop` for the raw text (repair 3) → `tests/test_production_conditions.py::test_unreadable_file`
 - [ ] Logic: The code of `develop` decides everything else, unchanged (repair 3) → `tests/test_production_conditions.py::test_review_families`
 - [ ] Logic: A generated set of inputs over the eleven families of round 2 and the five of round 1 (repair 3) → `tests/test_production_conditions.py::test_review_families`
@@ -208,7 +208,17 @@ Execution: One builder, one independent source reader, then plan, failing cases,
 
 ## Risks + recovery
 
-Limits seen on both the base and the reviewed branch. Only the four structure changes in repair 3 are in scope.
+Repair 4 limits for follow-up
+
+- GitHub and GitLab keep the raw result for `||`, including grouped and continued expressions. A second line adding `|| github.ref == 'refs/heads/develop'` after the main check, or `|| $CI_COMMIT_BRANCH == "develop"` after the main rule, can still pass.
+- On main pushes and pull requests, `github.ref == 'refs/heads/main' || github.event_name == 'pull_request'` can hide the request, including inside parentheses. With the request first and the main check on the next line the raw reader still reports the request.
+- With a pipeline admitting main and develop, `$CI_COMMIT_BRANCH == "main"` followed by `|| $CI_PIPELINE_SOURCE == "push"` can still hide a develop push.
+- Both develop and this repair miss the double-quoted GitLab condition `- if: "$CI_COMMIT_BRANCH == \"develop\"` continued with `&& $CI_PIPELINE_SOURCE == \"push\""`. The decoded one-line condition reports develop.
+- Both miss `[main, develop]` below GitHub `branches:` and `[push, pull_request]` below `on:`. Both report the starts when the list sits beside its key.
+- Both miss `[{if: '$CI_COMMIT_BRANCH == "develop"'}]` below GitLab `rules:`. Beside the key, develop stays clear and this repair reports develop.
+- Both miss `on: {push: {branches: [main, 1.10]}}` with `github.ref_name == '1.10'`. Both stay clear for the guard `github.ref_name == '1.1'`. The previous repair invented a push to 1.1. Quote the branch as `'1.10'` to retain its spelling.
+
+Other inherited limits
 - Both inline glob triggers passed before this repair because the raw reader misses inline mappings. Only the mapping is in scope. The old glob and ignore rules remain.
 - A skipped dependency with a hyphenated name can still hide a deploy guarded by `always() && needs.build-job.result == 'skipped'`.
 - A skipped dependency can still hide `success() || needs.build.result == 'skipped'`.
@@ -218,7 +228,7 @@ Limits seen on both the base and the reviewed branch. Only the four structure ch
 - The fallback in `github.ref_name == (vars.DEPLOY_BRANCH || 'develop')` can still be missed.
 - An anchored GitLab `only: ['/^(main|develop)$/']` can still miss develop.
 
-Do not reject valid CI syntax outside the loader's subset solely on a parse error. Keep the raw verdict for unreadable files, including staging’s load finding. Combine it with additional findings only when a listed structure changes the read. On the starting branch the GitHub request arm already fails the rule. The GitLab push alternative and quoted default actually pass it, contrary to the brief. Require refusal for all three.
+Preserve the raw verdict when the loader fails, including the staging load finding. Ruling 2a covers a regression introduced by restoring a numeric filter. The base and the reviewed branch agree on the primary inputs 4 through 7.
 
 ## ux_reference
 
@@ -227,17 +237,14 @@ N/A — no visual surface changes.
 ## Verification
 
 Result: Pending
-Evidence: The four misses, the request and push alternatives and the quoted default now all give findings. With PyYAML the 116 review inputs added 19 findings. The 80 trigger combinations added 31. No earlier finding disappeared. Without PyYAML all 196 results matched the base. Final gates and hook comparison pending.
+Evidence: Ran all 196 earlier inputs, the 20 review examples and controls, and 34 scalar inputs on 6da43067b329. The base gives no finding for each unquoted scalar row. Compare the repaired head against those results and repeat without PyYAML.
 
-The raw reader misses these 31 rows. The styles are one line, folded block, literal block, plain continuation and quoted.
-- Inline trigger, all five styles, each of develop, request and default (15).
-- Block and list triggers, each of the five styles, request (10).
-- Block, list and word triggers, plain continuation, each of develop and default (6).
+For the original 80 trigger combinations, only the default branch without alternatives can gain a finding. Check the inline trigger in all five styles and the block, list and word triggers with plain continuation.
 
 The environment and job conditions can name branches in opposite orders. Keep the order of the job condition, as the raw reader does.
 E2E: N/A — the production rule maps CI text to local findings.
 Real service: N/A — no outside call changes.
 AI calls: N/A — no model calls in this rule.
-Retro: Escaped bug #1644 belongs at the production rule's test gate. Add `tests/test_production_conditions.py::test_production_deploy_forms` before the fix and prove nearby valid cases in the table.
+Retro: Escaped bug #1644 belongs at the production rule's test gate. Add `tests/test_production_conditions.py::test_production_deploy_forms` before the fix and prove nearby valid cases in the table. Review 3 → `tests/test_production_conditions.py::test_known_misses` and `tests/test_production_conditions.py::test_inline_scalars`.
 Delivery target: Merge
 Delivery: Pending — coordinator owns review, CI and merge.
