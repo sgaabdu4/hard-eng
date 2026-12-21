@@ -39,7 +39,12 @@ FAMILIES = [
     pytest.param({}, {"gone": 4000}, "", set(), BYTES, id="no recorded file left"),
     pytest.param({"zeta": 5000}, TIMES, "", set(), NEW_FILE, id="one new file"),
     pytest.param(
-        {}, TIMES, "main", {"tests/test_beta.py"}, BETA_TWICE, id="a changed file"
+        {},
+        TIMES,
+        "main",
+        {"tests/test_beta.py"},
+        BETA_TWICE,
+        id="a changed file after a base, on a branch or on a push",
     ),
 ]
 
@@ -70,12 +75,14 @@ def build(
         )
 
 
-def lists(root: Path, count: int = 3) -> dict[str, list[str]]:
+def lists(
+    root: Path, count: int = 3, command: list[str] = COMMAND
+) -> dict[str, list[str]]:
     group = pytest_group(".", [shard_gate(count)])
     found: dict[str, list[str]] = {}
     for part in (str(number) for number in range(1, count + 1)):
         chosen = shards.shard_groups([group], part)[0]
-        shards.part_command(root, chosen, chosen["checks"][0], COMMAND, None, 300)
+        shards.part_command(root, chosen, chosen["checks"][0], command, None, 300)
         listed = (root / "coverage/shards" / part / "shard-files.txt").read_text()
         found[part] = [short_name(line) for line in listed.splitlines()]
     return found
@@ -118,6 +125,39 @@ def test_a_file_the_second_run_leaves_out_counts_once(
         "2": [NESTED, "beta"],
         "3": ["delta", "epsilon", "gamma"],
     }
+
+
+def test_a_command_the_second_run_cannot_narrow_counts_each_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build(tmp_path, SIZES, TIMES)
+    for name in SIZES:
+        (tmp_path / file_name(name)).write_text("def test_it() -> None:\n    pass\n")
+    judge_against(monkeypatch, tmp_path, "main", {file_name("beta")})
+    assert lists(tmp_path) == BETA_TWICE
+    assert lists(tmp_path, command=[*COMMAND, "--rootdir=."]) == ONCE
+
+
+def test_the_split_and_the_second_run_read_the_change_list_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zone_rerun import changed_test_files
+
+    build(tmp_path, SIZES, TIMES)
+    asked: list[str] = []
+
+    def listing(_root: Path, base: str) -> set[str]:
+        asked.append(base)
+        return {file_name("beta")}
+
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (tmp_path, "main")})
+    monkeypatch.setattr(gate_config, "changed_files", listing)
+    assert lists(tmp_path) == BETA_TWICE
+    group = pytest_group(".", [shard_gate(3)])
+    assert changed_test_files(tmp_path, group, "main", tmp_path, "python-tests") == [
+        file_name("beta")
+    ]
+    assert asked == ["main"]
 
 
 def test_a_file_with_no_recorded_time_weighs_the_90th_percentile(
