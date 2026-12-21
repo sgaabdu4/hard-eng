@@ -195,36 +195,43 @@ def judged(condition: str, release: str) -> list[str] | None:
     ways: list[str] = []
     limited = unknown = False
     for clause in clauses.split("\n"):
-        op = "!=" if "!=" in clause else "==" if "==" in clause else ""
-        left, _, right = clause.partition(op) if op else (clause, "", "")
-        sides = {unquoted(left).removeprefix("!"), unquoted(right)}
-        branch = bool(sides & BRANCH_SIDES) or any(
-            s.endswith("ref_name") for s in sides
-        )
-        names = [
-            s.removeprefix("refs/heads/")
-            for s in sides - BRANCH_SIDES - RELEASE_SIDES
-            if not s.endswith("ref_name")
-        ]
-        release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
-        quoted = {
-            unquoted(s) for s in (left.strip(), right.strip()) if s[:1] in ("'", '"')
-        }
-        if branch and any(
-            f"refs/heads/{n}" not in quoted and n not in quoted for n in names
-        ):
+        result = clause_ways(clause, release)
+        if result is UNREADABLE:
             unknown = True
-        elif op == "==" and release_side and not set(names) - {release}:
+        elif result == []:
             limited = True
-        elif op == "==" and branch:
-            ways += [f"a push to `{n}`" for n in names if n != release]
-        elif op == "!=" and release_side:
-            ways.append(ANY)
-        elif op == "!=" and branch or any(word in clause for word in NARROWING):
-            unknown = True
+        elif result:
+            ways.extend(result)
     if ways:
         return list(dict.fromkeys(ways))
     return [] if limited else UNREADABLE if unknown else None
+
+
+def clause_ways(clause: str, release: str) -> list[str] | None:
+    op = "!=" if "!=" in clause else "==" if "==" in clause else ""
+    left, _, right = clause.partition(op) if op else (clause, "", "")
+    sides = {unquoted(left).removeprefix("!"), unquoted(right)}
+    branch = bool(sides & BRANCH_SIDES) or any(s.endswith("ref_name") for s in sides)
+    names = [
+        s.removeprefix("refs/heads/")
+        for s in sides - BRANCH_SIDES - RELEASE_SIDES
+        if not s.endswith("ref_name")
+    ]
+    release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
+    quoted = {unquoted(s) for s in (left.strip(), right.strip()) if s[:1] in ("'", '"')}
+    if branch and any(
+        f"refs/heads/{n}" not in quoted and n not in quoted for n in names
+    ):
+        return UNREADABLE
+    if op == "==" and release_side and not set(names) - {release}:
+        return []
+    if op == "==" and branch:
+        return [f"a push to `{n}`" for n in names if n != release] or None
+    if op == "!=" and release_side:
+        return [ANY]
+    if op == "!=" and branch or any(word in clause for word in NARROWING):
+        return UNREADABLE
+    return None
 
 
 def pushed_branches(triggers: Node | None, release: str) -> tuple[list[str], set[str]]:
