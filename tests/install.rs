@@ -1480,3 +1480,141 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
     assert_eq!(records.len(), 4, "{:?}", records.keys());
     Ok(())
 }
+#[cfg(target_os = "linux")]
+fn pause_and_edit(child: &std::process::Child, edit: impl FnOnce() -> Tested) -> Tested {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    let pid = Pid::from_raw(i32::try_from(child.id())?);
+    kill(pid, Signal::SIGSTOP)?;
+    let stat = format!("/proc/{}/stat", child.id());
+    while !fs::read_to_string(&stat)?
+        .rsplit_once(") ")
+        .is_some_and(|(_, rest)| rest.starts_with('T'))
+    {}
+    edit()?;
+    kill(pid, Signal::SIGCONT)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn large_override(name: &str) -> Result<(PathBuf, String), Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    support::write(&root, "AGENTS.md", "own line\n")?;
+    let large = "own override text\n".repeat(1 << 20);
+    support::write(&root, "AGENTS.override.md", &large)?;
+    Ok((root, large))
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_install(root: &Path) -> Result<std::process::Child, Box<dyn Error>> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root"])
+        .arg(root)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?)
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_edit_to_agents_md_while_the_override_is_read_again_is_kept() -> Tested {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let (root, large) = large_override("install-edit-during-second-read")?;
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    watch.add_watch(
+        root.join("AGENTS.override.md").as_path(),
+        AddWatchFlags::IN_OPEN,
+    )?;
+    let mut child = spawn_install(&root)?;
+    let mut opens = 0;
+    while opens < 2 {
+        match watch.read_events() {
+            Ok(events) => opens += events.len(),
+            Err(nix::errno::Errno::EAGAIN) if child.try_wait()?.is_none() => {}
+            Err(error) => {
+                return Err(format!("{error}: install ended before its second read").into());
+            }
+        }
+    }
+    pause_and_edit(&child, || {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(root.join("AGENTS.md"))?;
+        Ok(std::io::Write::write_all(
+            &mut file,
+            b"appended during install\n",
+        )?)
+    })?;
+    let out = child.wait_with_output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\nown line\nappended during install\n", marked_block()),
+        "the edit to AGENTS.md was lost"
+    );
+    assert!(read(&root, "AGENTS.override.md")?.ends_with(&format!("\n{large}")));
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() -> Tested {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let (root, large) = large_override("install-edit-after-first-rename")?;
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    watch.add_watch(root.as_path(), AddWatchFlags::IN_MOVED_TO)?;
+    let mut child = spawn_install(&root)?;
+    loop {
+        match watch.read_events() {
+            Ok(events)
+                if events.iter().any(|event| {
+                    event.name.as_deref() == Some(std::ffi::OsStr::new("AGENTS.md"))
+                }) =>
+            {
+                break;
+            }
+            Ok(_) => {}
+            Err(nix::errno::Errno::EAGAIN) if child.try_wait()?.is_none() => {}
+            Err(error) => {
+                return Err(format!("{error}: install ended before its first rename").into());
+            }
+        }
+    }
+    pause_and_edit(&child, || {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(root.join("AGENTS.override.md"))?;
+        Ok(std::io::Write::write_all(
+            &mut file,
+            b"appended during install\n",
+        )?)
+    })?;
+    let out = child.wait_with_output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("AGENTS.override.md changed while install ran, so install did not write it. AGENTS.md is already written, and the next run writes the rest."),
+        "{said}"
+    );
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\nown line\n", marked_block())
+    );
+    assert_eq!(
+        read(&root, "AGENTS.override.md")?,
+        format!("{large}appended during install\n"),
+        "the edit to the override was lost"
+    );
+    let left: Vec<PathBuf> = tree(&root)?.into_keys().collect();
+    assert_eq!(
+        left,
+        [
+            PathBuf::from("AGENTS.md"),
+            PathBuf::from("AGENTS.override.md")
+        ]
+    );
+    follow(&said, &root)?;
+    assert!(read(&root, "AGENTS.override.md")?.ends_with("appended during install\n"));
+    Ok(())
+}
