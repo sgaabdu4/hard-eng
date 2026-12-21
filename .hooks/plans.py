@@ -391,7 +391,7 @@ def readiness_errors(
 
     if sections.get("Verification", "").strip():
         errors += run_errors(sections["Verification"], status, legacy, age)
-    return errors + coverage_errors(sections, legacy, age, plan)
+    return errors + coverage_errors(sections, legacy, age, plan, status)
 
 
 def no_blockers(text: str) -> bool:
@@ -428,7 +428,7 @@ def _draft_errors(content: str) -> tuple[list[str], bool]:
                 plan_sections(content)
             except ValueError as error:
                 errors.extend(fault_entries(error))
-            errors.extend(readiness_errors(sections))
+            errors.extend(readiness_errors(sections, "Draft"))
         if not errors and handoff == "Clarification":
             return [f"waiting for: {blockers}"], False
         if errors:
