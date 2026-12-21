@@ -348,8 +348,8 @@ TIGHT = PLAIN + ".k{padding:0;min-height:0}"
 EDGES = {
     "file": ("<input type=file class=k>", ""),
     "file-plain": ("<input type=file class=k>", PLAIN),
-    "image": (f"<input type=image class=k alt=Go src='{PICTURE}'>", ""),
-    "image-plain": (f"<input type=image class=k alt=Go src='{PICTURE}'>", PLAIN),
+    "image": (f'<input type=image class=k alt=Go src="{PICTURE}">', ""),
+    "image-plain": (f'<input type=image class=k alt=Go src="{PICTURE}">', PLAIN),
     "bottom-border": ("<input class='k bb' value=Go>", ""),
     "bottom-border-plain": ("<input class='k bb' value=Go>", PLAIN),
     "text-plain": ("<input class=k value=Go>", PLAIN),
@@ -359,11 +359,19 @@ EDGES = {
     "select-plain": ("<select class=k><option>Go</option></select>", PLAIN),
     "textarea-plain": ("<textarea class=k>Go</textarea>", PLAIN),
     "submit-plain": ("<input type=submit class=k value=Go>", PLAIN),
-    "icon-url-plain": ("<button class='k ico' aria-label=Go></button>", PLAIN),
+    "icon-url-plain": (
+        "<button class='k ico'>Go</button>",
+        PLAIN + ".k{padding-top:16px}",
+    ),
     "role-button-plain": ("<div role=button tabindex=0 class=k>Go</div>", PLAIN),
     "role-link-plain": ("<div role=link tabindex=0 class=k>Go</div>", PLAIN),
     "before-icon-plain": ("<button class='k ic' aria-label=Go></button>", TIGHT),
     "input-role-button-plain": ("<input role=button class=k value=Go>", TIGHT),
+    "block-label-plain": ("<button class=k><span class=lb>Go</span></button>", TIGHT),
+    "hidden-label-beside-icon-plain": (
+        "<button class='k ic hl'><span class=sr>Go</span></button>",
+        TIGHT,
+    ),
 }
 
 
@@ -374,6 +382,8 @@ def test_a_field_or_a_drawn_button_under_a_filled_block_still_touches(
     shapes = (
         f'.ico{{width:24px;height:24px;background:url("{PICTURE}")}}.bb{{border:0;border-bottom:1px solid #333;background:none}}'
         ".ic::before{content:'';display:block;width:24px;height:24px;background:#333}"
+        ".lb{display:block;padding-top:2px}.hl{position:relative}"
+        ".sr{position:absolute;top:8px;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}"
     )
     body = f"<div class=fill>Plan</div>{control}"
     found = hits(
@@ -423,3 +433,16 @@ def test_one_rule_decides_whether_control_text_under_a_bar_is_covered(
     page = page.replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
     assert len(found(record, "covered-text")) == count
+
+
+@pytest.mark.parametrize(
+    ("css", "count"),
+    [(f'.k{{background:url("{PICTURE}")}}', 1), ("", 0)],
+    ids=["picture", "unpainted"],
+)
+def test_a_picture_background_is_a_drawn_edge_of_a_button_with_inset_text(
+    tmp_path: Path, site: str, browser: ModuleType, css: str, count: int
+) -> None:
+    body = "<div class=fill>Plan</div><button class=k>Go</button>"
+    style = TOUCH_CSS + PLAIN + ".k{padding-top:16px}" + css
+    assert len(hits(tmp_path, site, browser, "touching-blocks", body, style)) == count
