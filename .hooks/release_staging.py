@@ -185,12 +185,12 @@ def github_staging(
     if all(way is False for way in events.values()):
         return []
     target = "pull_request_target" in events
-    needs: dict[str, list[str]] = {}
+    needs: dict[str, list[str] | None] = {}
     for job, body in jobs.items():
         try:
             needs[job] = names(body.get("needs") or [])
         except Unread:
-            needs[job] = []
+            needs[job] = None
     hits: list[str] = []
     for job, deploy in staged(
         needs, [j for j, body in jobs.items() if is_staging(body)]
@@ -198,18 +198,11 @@ def github_staging(
         stop = github_stopped(jobs, job, release, target, frozenset())
         if stop:
             continue
-        unread = stop is None or None in events.values()
+        unread = stop is None and not unsure(job, deploy, needs)
+        unread = unread or None in events.values()
         way = f"a pull request into `{release}`"
-        hits.append(
-            staging_finding(
-                name,
-                job,
-                deploy,
-                way,
-                unread,
-                done + github_fix(text, job, jobs[job], release),
-            )
-        )
+        fix = done + github_fix(text, job, jobs[job], release)
+        hits.append(staging_finding(name, job, deploy, way, unread, fix, needs))
     return hits
 
 
@@ -399,12 +392,12 @@ def gitlab_staging(
             return None
         return None if met and templates(data, data.get(job)) is None else met
 
-    needs: dict[str, list[str]] = {}
+    needs: dict[str, list[str] | None] = {}
     for job, body in jobs.items():
         try:
             needs[job] = [n for n, _ in gitlab_needs(body)]
         except Unread:
-            needs[job] = []
+            needs[job] = None
     found: dict[str, str] = {}
     for job, deploy in staged(
         needs, [j for j, body in jobs.items() if is_staging(body)]
@@ -413,16 +406,19 @@ def gitlab_staging(
         if not stop:
             way = f"a merge request into `{release}`"
             fix = done + gitlab_fix(data, job, jobs[job], release)
-            found[job] = staging_finding(name, job, deploy, way, stop is None, fix)
+            unread = stop is None and not unsure(job, deploy, needs)
+            found[job] = staging_finding(name, job, deploy, way, unread, fix, needs)
     joined = chains(found, needs)
     return [hit + together(joined[job]) for job, hit in found.items()]
 
 
-def chains(found: dict[str, str], needs: dict[str, list[str]]) -> dict[str, list[str]]:
+def chains(
+    found: dict[str, str], needs: dict[str, list[str] | None]
+) -> dict[str, list[str]]:
     """Each refused job with the refused jobs that one `needs` chain joins it to, in the order of the refusals."""
     groups = {job: {job} for job in found}
     for job in found:
-        for need in needs[job]:
+        for need in needs[job] or []:
             if need in groups and groups[need] is not groups[job]:
                 joined = groups[job] | groups[need]
                 groups.update(dict.fromkeys(joined, joined))
@@ -436,26 +432,44 @@ def together(jobs: list[str]) -> str:
     return f". Change {listed} and `{jobs[-1]}` together, as a job whose needed job is absent from the pipeline is an error"
 
 
-def staged(needs: dict[str, list[str]], deploys: list[str]) -> dict[str, str]:
-    """Each staging deploy job, and each job that needs one directly or through other jobs, with the deploy job it runs after."""
+def staged(needs: dict[str, list[str] | None], deploys: list[str]) -> dict[str, str]:
+    """Each staging deploy job, and each job that needs one directly or through other jobs, with the deploy job it runs after; a job whose `needs` the reader cannot read may run after the first one."""
     found = {job: job for job in deploys}
+    found |= {
+        job: deploys[0]
+        for job, wanted in needs.items()
+        if wanted is None and deploys and job not in found
+    }
     grew = True
     while grew:
         grew = False
         for job, wanted in needs.items():
-            reached = next((found[n] for n in wanted if n in found), "")
+            reached = next((found[n] for n in wanted or [] if n in found), "")
             if reached and job not in found:
                 found[job] = reached
                 grew = True
     return found
 
 
+def unsure(job: str, deploy: str, needs: dict[str, list[str] | None]) -> bool:
+    """Whether the job is refused only because the reader cannot read its `needs`, so it may run after a staging deploy."""
+    return job != deploy and needs[job] is None
+
+
 def staging_finding(
-    name: str, job: str, deploy: str, way: str, unread: bool, fix: str
+    name: str,
+    job: str,
+    deploy: str,
+    way: str,
+    unread: bool,
+    fix: str,
+    needs: dict[str, list[str] | None],
 ) -> str:
     what = (
         "deploys to staging"
         if job == deploy
+        else f"may run after the staging deploy job `{deploy}`, as the reader cannot read its `needs`,"
+        if unsure(job, deploy, needs)
         else f"runs after the staging deploy job `{deploy}`"
     )
     return f"{name}: job `{job}` {what} on {way}{unread and ', and the reader cannot read its trigger or condition as one that stops such a request' or ''}; {fix}"
