@@ -700,8 +700,14 @@ impl RunLedger {
     }
 
     pub(crate) fn note_failure(&mut self, job: &Job) {
-        if !job.skipped && job.outcome != Outcome::Pass {
-            self.failed.insert(job.name);
+        if !job.skipped {
+            self.note_outcome(job.name, &job.outcome);
+        }
+    }
+
+    pub(crate) fn note_outcome(&mut self, name: &'static str, outcome: &Outcome) {
+        if *outcome != Outcome::Pass {
+            self.failed.insert(name);
         }
     }
 

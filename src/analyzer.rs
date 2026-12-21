@@ -372,6 +372,7 @@ pub(crate) fn run(
         })?;
         fs::write(&evidence, &output.stdout).map_err(io)?;
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
+        ledger.note_outcome(jobs::ANALYZE, &outcome);
         let mut refusal = None;
         let mut seen = BTreeSet::new();
         let after = |file: &Path, repository: &Path, packages: &Packages| {
@@ -420,7 +421,6 @@ pub(crate) fn run(
         base: &base,
         changes: &changes,
     };
-    ledger.note_failure(&job);
     let record = if hit {
         work::write_record_with(
             &stamp,
