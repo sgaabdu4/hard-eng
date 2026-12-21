@@ -141,7 +141,7 @@ fn a_text_that_is_not_one_whole_reply_is_never_an_empty_list() {
         ("", "EOF"),
         ("{}", "missing field `findings`"),
         ("null", "invalid type: null"),
-        ("[]", "invalid length 0"),
+        ("[]", "invalid type: sequence, expected a JSON object"),
         (r#"{"findings":null}"#, "invalid type: null"),
         (r#"{"findings":[]} and more"#, "trailing characters"),
         (
@@ -155,6 +155,42 @@ fn a_text_that_is_not_one_whole_reply_is_never_an_empty_list() {
     ] {
         let said = refusal(text);
         assert!(said.contains(fault), "{text}: {said}");
+    }
+}
+
+#[test]
+fn a_list_in_place_of_an_object_is_refused_at_each_level() {
+    let place = r#"{"file":"src/a.rs","line":7}"#;
+    let other = r#"{"file":"src/b.rs","line":null}"#;
+    let finding = format!(r#"[{place},[{other}],"must_fix","c","t","r"]"#);
+    for text in [
+        "[[]]".to_string(),
+        format!("[[{FINDING}]]"),
+        reply_text(&finding),
+        reply_text(&FINDING.replace(place, r#"["src/a.rs",7]"#)),
+        reply_text(&FINDING.replace(other, r#"["src/b.rs",null]"#)),
+    ] {
+        let said = refusal(&text);
+        assert!(
+            said.contains("invalid type: sequence, expected a JSON object"),
+            "{text}: {said}"
+        );
+    }
+}
+
+#[test]
+fn a_blank_claim_trigger_or_remedy_is_refused_by_name() {
+    for (field, value) in [("claim", "c"), ("trigger", "t"), ("remedy", "r")] {
+        let from = format!(r#""{field}":"{value}""#);
+        for blank in ["", "  ", r"\n\t"] {
+            let text = FINDING.replace(&from, &format!(r#""{field}":"{blank}""#));
+            assert_ne!(text, FINDING, "{field}");
+            let said = refusal(&reply_text(&text));
+            assert!(
+                said.contains(&format!("the {field} is blank")),
+                "{field} {blank:?}: {said}"
+            );
+        }
     }
 }
 
