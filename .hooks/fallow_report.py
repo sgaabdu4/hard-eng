@@ -900,15 +900,14 @@ def lcov_counts(
 def write_istanbul(lcov: Path, directory: Path) -> None:
     """Give Fallow the Istanbul map Bun cannot write, with Fallow's own function spans."""
     istanbul = lcov.parent / "coverage-final.json"
-    if istanbul.exists():
-        from fallow_resolved import committed
+    from fallow_resolved import tracked_name
 
-        if committed(directory, istanbul):
-            name = os.path.relpath(istanbul, directory)
-            raise ValueError(
-                f"{name} is tracked by Git, but Hard Eng writes this map from each "
-                f"Bun test run. Remove it from Git and ignore it: `git rm --cached {name}`."
-            )
+    if name := tracked_name(directory, istanbul):
+        raise ValueError(
+            f"{name} is tracked by Git, but Hard Eng writes this map from each Bun "
+            "test run. Remove it from Git and ignore it: "
+            f"`git rm --cached -- {shlex.quote(name)}`."
+        )
     # A map written after this lcov came from the same test run; only an older one is stale.
     if istanbul.exists() and istanbul.stat().st_mtime_ns < lcov.stat().st_mtime_ns:
         istanbul.unlink()

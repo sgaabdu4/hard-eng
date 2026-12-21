@@ -163,13 +163,19 @@ def written_coverage(directory: Path, reports: list[str]) -> set[Path]:
 
 
 def committed(directory: Path, path: Path) -> bool:
+    return bool(tracked_name(directory, path))
+
+
+def tracked_name(directory: Path, path: Path) -> str:
+    """The path from the repository root when Git tracks it; empty when Git does not."""
     done = subprocess.run(
-        [*GIT_LISTING, "ls-files", "--error-unmatch", str(path)],
+        [*GIT_LISTING, "ls-files", "-z", "--full-name", "--", str(path)],
         cwd=directory,
         capture_output=True,
+        text=True,
         check=False,
     )
-    return done.returncode == 0
+    return done.stdout.split("\0")[0] if done.returncode == 0 else ""
 
 
 def covers_every_file(directory: Path, patterns: list[str]) -> bool:
