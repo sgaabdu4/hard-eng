@@ -903,6 +903,14 @@ fn fact_rows() -> Vec<FactRow> {
             then: Then::Gap,
         },
         FactRow {
+            fact: "the run is a push run",
+            edit: |w, _| {
+                w.runs["workflow_runs"][0]["event"] = json!("push");
+                Ok(())
+            },
+            then: Then::Gap,
+        },
+        FactRow {
             fact: "the run is not complete",
             edit: |w, _| {
                 w.runs["workflow_runs"][0]["status"] = json!("in_progress");
@@ -1207,6 +1215,51 @@ fn fact_rows() -> Vec<FactRow> {
             then: Then::Prior(|p| no_record(p, Found::NoArtifact)),
         },
         FactRow {
+            fact: "the archive holds a report beside the record",
+            edit: |w, c| {
+                let record = written_record(
+                    LINT,
+                    Class::Tree,
+                    c,
+                    &facts_of(Earlier::Passed),
+                    Outcome::Success,
+                )?;
+                w.blob = zip_of(&[
+                    (
+                        "records/js-lint.json".into(),
+                        record.to_json()?.into_bytes(),
+                    ),
+                    ("records/report".into(), b"lint report".to_vec()),
+                ])?;
+                Ok(())
+            },
+            then: Then::Prior(|_| {}),
+        },
+        FactRow {
+            fact: "the record holds fewer paths than the request changed",
+            edit: |w, c| {
+                let mut record = written_record(
+                    LINT,
+                    Class::Tree,
+                    c,
+                    &facts_of(Earlier::Passed),
+                    Outcome::Success,
+                )?;
+                record.subject.paths = vec!["src/other.txt".into()];
+                w.blob = zip_of(&[(
+                    "records/js-lint.json".into(),
+                    record.to_json()?.into_bytes(),
+                )])?;
+                Ok(())
+            },
+            then: Then::Prior(|p| {
+                if let Found::Record(record) = &mut p.found {
+                    record.subject.paths = vec!["src/other.txt".into()];
+                }
+                p.scope = vec!["src/other.txt".into()];
+            }),
+        },
+        FactRow {
             fact: "the archive holds two records of the job",
             edit: |w, c| {
                 w.blob = record_blob(
@@ -1275,12 +1328,13 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             covered.push(row.fact);
         }
     }
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 39);
     assert_eq!(
         covered,
         vec![
             "an older run of the commit came first in the list",
-            "the run passed on its second attempt"
+            "the run passed on its second attempt",
+            "the archive holds a report beside the record"
         ]
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
