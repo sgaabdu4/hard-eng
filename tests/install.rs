@@ -1725,6 +1725,11 @@ fn stopped_after_the_whole_read(pid: u32, root: &Path) -> Result<bool, Box<dyn E
 }
 
 #[cfg(target_os = "linux")]
+fn inside_the_reread(seen: &Seen, _pid: u32, _root: &Path) -> Result<bool, Box<dyn Error>> {
+    Ok(!seen.moved(OVERRIDE))
+}
+
+#[cfg(target_os = "linux")]
 fn append(root: &Path, name: &str) -> Tested {
     let mut file = fs::OpenOptions::new().append(true).open(root.join(name))?;
     Ok(std::io::Write::write_all(
@@ -1840,7 +1845,7 @@ fn an_edit_to_agents_md_while_the_override_is_read_again_is_kept() -> Tested {
         "install-edit-during-second-read",
         spawn_install,
         |seen| seen.opens >= 2,
-        |seen, _, _| Ok(!seen.moved(OVERRIDE)),
+        inside_the_reread,
         "AGENTS.md",
     )?;
     let root = &held.folder;
@@ -2021,6 +2026,74 @@ fn no_scratch_folder_of_the_window_helper_is_left_after_a_pass_an_error_or_a_fai
     assert!(failed.is_err());
     assert!(left.is_empty(), "left behind: {left:?}");
     assert_eq!(state, None, "process {pid} is left in state {state:?}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn stopped_stand_in(name: &str, script: &'static str) -> Result<Held, Box<dyn Error>> {
+    let mut held = Held {
+        child: None,
+        folder: scratch::scratch(name)?,
+    };
+    support::write(&held.folder, OVERRIDE, "own override text\n")?;
+    let child = held.child.insert(stand_in(script)(&held.folder)?);
+    let pid = child.id();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let call = fs::read_to_string(format!("/proc/{pid}/syscall"))?;
+        if process_state(pid) == Some('S') && call.split_whitespace().nth(1) == Some("0x0") {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!(
+                "stand-in {pid} did not block on its standard input in 30 seconds: {call}"
+            )
+            .into());
+        }
+        std::thread::sleep(PAUSE);
+    }
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(i32::try_from(pid)?),
+        nix::sys::signal::Signal::SIGSTOP,
+    )?;
+    if !stopped(pid)? {
+        return Err(format!("stand-in {pid} ended before it stopped").into());
+    }
+    Ok(held)
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_reread_window_holds_a_stop_with_the_override_open_and_not_one_after_its_close() -> Tested {
+    let reading = Seen {
+        opens: 2,
+        closes: 1,
+        moved: Vec::new(),
+    };
+    let closed = Seen {
+        opens: 2,
+        closes: 2,
+        moved: Vec::new(),
+    };
+    let open = stopped_stand_in("race-window-open", "exec 3< AGENTS.override.md; read line")?;
+    let open_pid = open.child.as_ref().ok_or("no child")?.id();
+    let after_close = stopped_stand_in(
+        "race-window-after-close",
+        "exec 3< AGENTS.override.md; exec 3<&-; read line",
+    )?;
+    let after_close_pid = after_close.child.as_ref().ok_or("no child")?.id();
+    assert!(
+        inside_the_reread(&reading, open_pid, &open.folder)?,
+        "a stop with the override open is inside the window"
+    );
+    assert!(
+        !inside_the_reread(&reading, after_close_pid, &after_close.folder)?,
+        "a stop after the override was closed is not inside the window"
+    );
+    assert!(
+        !inside_the_reread(&closed, open_pid, &open.folder)?,
+        "a stop after the second close event is not inside the window"
+    );
     Ok(())
 }
 
