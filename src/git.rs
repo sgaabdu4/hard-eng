@@ -916,7 +916,7 @@ fn a_creation_error_names_the_guard_and_previous_losses() -> Result<(), Box<dyn 
         ))
     });
     let message = result.err().ok_or("accepted a missing folder")?.to_string();
-    for word in [shown(&last).as_str(), "2", "removed", "missing folder"] {
+    for word in [shown(&last).as_str(), "lost 2", "removed", "missing folder"] {
         assert!(message.contains(word), "{message}");
     }
     Ok(())
@@ -972,10 +972,8 @@ impl TreeHasher {
 
     fn hash_with(
         &self,
-        mut create: impl FnMut(&Path) -> std::io::Result<fs::File>,
+        create: impl FnMut(&Path) -> std::io::Result<fs::File>,
     ) -> Result<String, GitError> {
-        use std::io::ErrorKind::{AlreadyExists, NotFound, WouldBlock};
-
         static CLEANUP: std::sync::Once = std::sync::Once::new();
         CLEANUP.call_once(remove_abandoned_indexes);
         let top = repository(&self.root)?;
@@ -983,26 +981,7 @@ impl TreeHasher {
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
-        let mut path = self.index.clone();
-        let mut retries = 3;
-        let copy = loop {
-            match create(&path.with_added_extension("guard"))
-                .and_then(|file| IndexCopy::lock(path, file, true))
-            {
-                Ok(copy) => break copy,
-                Err(e)
-                    if retries > 0 && matches!(e.kind(), NotFound | WouldBlock | AlreadyExists) =>
-                {
-                    retries -= 1;
-                    path = index_path();
-                }
-                Err(e) => {
-                    return Err(GitError(format!(
-                        "the temporary index cannot be locked: {e}"
-                    )));
-                }
-            }
-        };
+        let copy = IndexCopy::acquire(self.index.clone(), create)?;
         let path = &copy.path;
         match fs::copy(&real, path) {
             Ok(_) => keep_index_time(&real, path)
@@ -1031,6 +1010,42 @@ struct IndexCopy {
 }
 
 impl IndexCopy {
+    fn acquire(
+        mut path: PathBuf,
+        mut create: impl FnMut(&Path) -> std::io::Result<fs::File>,
+    ) -> Result<Self, GitError> {
+        use std::io::ErrorKind::{AlreadyExists, NotFound, WouldBlock};
+        let mut losses = 0_u64;
+        let mut last = "";
+        loop {
+            let guard = path.with_added_extension("guard");
+            let failure = |action: &str, error: std::io::Error| {
+                let mut message = format!(
+                    "cannot {action} temporary index guard {}: {error}",
+                    shown(&guard)
+                );
+                if losses > 0 {
+                    message.push_str(&format!(
+                        ". Previous attempts lost {losses}. The last {last}."
+                    ));
+                }
+                GitError(message)
+            };
+            last = match create(&guard) {
+                Err(e) if e.kind() == AlreadyExists => "name was already in use",
+                Err(e) => return Err(failure("create", e)),
+                Ok(file) => match Self::lock(path, file, true) {
+                    Ok(copy) => return Ok(copy),
+                    Err(e) if e.kind() == NotFound => "guard was removed or replaced",
+                    Err(e) if e.kind() == WouldBlock => "guard was locked by another process",
+                    Err(e) => return Err(failure("lock", e)),
+                },
+            };
+            losses += 1;
+            path = index_path();
+        }
+    }
+
     fn lock(path: PathBuf, file: fs::File, created: bool) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         // Git replaces the index inode, so the lock needs a stable sibling.
