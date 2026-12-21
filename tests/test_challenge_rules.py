@@ -226,6 +226,7 @@ def test_separate_findings_keep_general_advice(
 ) -> None:
     point = git(branch, "rev-parse", "main")
     names = ("a", "b", "c") if middle == "other" else ("a", "b", "a")
+    shown = ""
     for number, name in enumerate(names):
         (branch / f"{name}.py").write_text(f"value = {number}\n")
         head = commit(branch, f"change {number}")

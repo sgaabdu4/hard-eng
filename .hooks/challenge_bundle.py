@@ -263,13 +263,21 @@ def closing_prompt(
     last: tuple[str, str, str],
     declined: list[str],
     *,
+    scope: list[str],
     patches: list[MergePatch] | None = None,
     inherited: tuple[str, ...] | None = None,
     listed: list[str] | None = None,
 ) -> str:
     """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; `listed` is the hunt set that `closing_scope` gave after the base moved; prints what it passed."""
     commit, reviewer, text = last
-    points = closing_points([last])
+    if listed is not None:
+        kept = set(scope)
+        text = "".join(
+            line
+            for line in text.splitlines(keepends=True)
+            if not (match := FINDING_START.match(line)) or match[1] in kept
+        )
+    points = closing_points([(commit, reviewer, text)])
     declined = newest_decisions(declined)
     parts = ["Decisions recorded in the plans:", *declined] if declined else []
     shown = clip(text, CLOSING_BYTES)
@@ -369,8 +377,12 @@ def closing_scope(
     if not _delta_round(reviews):
         return [], None, None
     moved = start_moved(root, last, cover)
-    if (changed := new_lines(root, last, revision, cover, moved)) is None:
+    files = set[str]() if moved and points else None
+    changed = new_lines(root, last, revision, cover, moved, branch_files=files)
+    if changed is None:
         return [], None, None
+    if files is not None:
+        points = [p for p in points if undotted(root, p).rpartition(":")[0] in files]
     return [*points, *changed, DELTA_ROUND], None, changed if moved else None
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import challenge
+import challenge_label
 import pytest
 import ship_actions
 from conftest import commit, fake_cli, git, gone, spawner
@@ -753,7 +754,7 @@ def test_a_failed_rerun_keeps_the_completed_review_of_the_same_revision(
         "Kept the earlier completed review for this revision: findings\n"
         "Blocking: 1 must fix point is open. Fix or decline each one:\n"
         "src/a.py:3 breaks\nPlaced must fix: 0 first change, 1 base.\n"
-        f"{challenge.FIX_RULES}\n"
+        f"{challenge_label.FIX_RULES}\n"
     )
     record = json.loads(
         challenge.store(branch, git(branch, "rev-parse", "HEAD"))
