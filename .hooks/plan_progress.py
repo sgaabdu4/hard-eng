@@ -50,13 +50,15 @@ def _rows(text: str) -> list[Row]:
 def progress_check(root: Path, point: str | None) -> None:
     """The full check judges each Ready parent that the branch changes, or whose Complete step it changes."""
     from gate_config import changed_files
-    from plans import header_status, plan_files
+    from plans import plan_files, plan_status
 
     changed = changed_files(root, point or "HEAD") or set()
     for path in plan_files(root):
         if (name := path.relative_to(root).as_posix()) not in changed:
             continue
-        status, above = header_status(path.read_text()), parent_name(path)
+        if (status := plan_status(path.read_text())) is None:
+            continue
+        above = parent_name(path)
         if above is None and status == "Ready":
             progress_problem(root, name, path)
         elif above and status == "Complete" and (parent := find_plan(root, above)):
