@@ -843,6 +843,51 @@ def test_a_prose_path_word_beside_a_fixed_file_keeps_the_order_check(
         assert project_files.KEPT["references"][key] == ([] if late else wanted)
 
 
+@pytest.mark.parametrize("word", PROSE)
+def test_a_prose_path_word_beside_a_fixed_file_keeps_the_push_order_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    row = f"- [x] Regression: the total skips tax; `{word}` and `{FIX}` → `{TEST}::test_tax`"
+    write(repository, {PLAN: fix_plan(row)})
+    commit(repository, "plan")
+    for files in ({FIX: "x = 1\n"}, {TEST: TAX_TEST}):
+        write(repository, files)
+        commit(repository, ", ".join(files))
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
+    assert _faults(repository, base) == [LATE]
+
+
+PATH_WORDS = {
+    "/api/v1/tax": (None, frozenset[str]()),
+    "src/../x.py": (None, frozenset[str]()),
+    "src//x.py": (frozenset({"src/x.py"}), frozenset({"src/x.py"})),
+    "src/": (None, frozenset({"src"})),
+    "src/x.py": (frozenset({"src/x.py"}), frozenset({"src/x.py"})),
+}
+
+
+@pytest.mark.parametrize("word", list(PATH_WORDS))
+def test_a_row_word_is_a_path_unless_git_would_refuse_it(
+    tmp_path: Path, word: str
+) -> None:
+    import plan_order_full
+
+    write(tmp_path, {"src/x.py": "x = 1\n"})
+    rest = f"`{word}` → `{TEST}::test_tax`"
+    pin = {"Acceptance + steps": f"- [ ] Pin: keep {rest}"}
+    fix = {"Acceptance + steps": f"- [ ] Regression: tax; {rest}"}
+    pin_files, fix_files = PATH_WORDS[word]
+    node = (TEST, "test_tax", "test_tax")
+    assert plan_order_full.pins(pin, tmp_path, {"src/x.py"}) == (
+        ([], True) if pin_files is None else ([(*node, pin_files)], False)
+    )
+    assert plan_order_full.full_ordered_rows(fix, "Regression:") == (
+        [(*node, fix_files)],
+        False,
+    )
+
+
 @pytest.mark.parametrize("argv", ["check", "stop"])
 def test_blockers_text_and_bad_coverage_rows_give_both_reports_in_one_run(
     repository: Path,
