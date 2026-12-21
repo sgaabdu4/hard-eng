@@ -80,6 +80,8 @@ def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
         "# hard-eng.py reuse --job tests\njobs: {}",
         "jobs: {a: {steps: [{run: echo reuse}]}}",
         "# hard-eng.py reuse --job tests\njobs: {a: {steps: [{run: echo hello}]}}",
+        "jobs:\n  a:\n    steps:\n      - name: hard-eng.py reuse\n        run: echo ready",
+        "jobs:\n  a:\n    steps:\n      - run: hard-eng.py check\n      - run: echo reuse",
         "jobs: {a: {steps: [{run: echo hello}]}}\n  # hard-eng.py reuse",
         "jobs: {a: {steps: [{run: echo reuse hard-eng.py}]}}",
         "jobs: {a: {steps: [{run: hard-eng.py reusable}]}}",
@@ -575,7 +577,7 @@ def test_command_table(tmp_path: Path, form: str, shell: str, place: str) -> Non
 
 def test_file_mention(tmp_path: Path) -> None:
     _check(tmp_path, _change(TEST, "sha256sum .hooks/hard-eng.py"), f"{WORK}: {OTHER}")
-    _check(tmp_path, _change(TEST, f"echo ready # {COMMAND}"), COMMENT.replace(ASK, WORK))
+    _check(tmp_path, _change(TEST, json.dumps(f"echo ready # {COMMAND}")), COMMENT.replace(ASK, WORK))
 
 
 @pytest.mark.parametrize(
@@ -593,6 +595,12 @@ def test_other_ask(tmp_path: Path, old: str, new: str, where: str) -> None:
 def test_command_in_job_without_run(tmp_path: Path) -> None:
     text = f"jobs:\n  tests:\n    env:\n      TASK: {COMMAND}\n    steps: [{{uses: local}}]"
     _check(tmp_path, text, PLAIN.replace(ASK, JOB))
+
+
+@pytest.mark.parametrize("separator", ["\n", "\t", " `\n  ", " \\\n  "])
+def test_quoted_yaml_break(tmp_path: Path, separator: str) -> None:
+    value = json.dumps(COMMAND.replace(" reuse", separator + "reuse"))
+    _check(tmp_path, _change(COMMAND, value), PLAIN)
 
 
 @pytest.mark.parametrize(
