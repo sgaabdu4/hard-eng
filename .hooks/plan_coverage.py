@@ -201,19 +201,71 @@ def coordinator_errors(
 
 
 HOME_PATH_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/[A-Za-z0-9_][A-Za-z0-9._-]*")
-ISSUE = re.compile(r"(?:#|/(?:issues|pull)/)([0-9]+)\b")
-LINK = r"(?:\[[^\[\]\n]*)?\]\([^)]+\)|https?://[^\s,)<>\]]+"
-SOURCE_TOKEN = re.compile(f"{LINK}|{ISSUE.pattern}")
+SOURCE_START = re.compile(
+    r"\[[^\[\]\n]*\]\(|https?://|(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])"
+)
+ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?:/|$)")
+
+
+def target_end(text: str, start: int, bare: bool) -> int:
+    depth = 0
+    for index in range(start, len(text)):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if not depth:
+                return index
+            depth -= 1
+        elif bare and (
+            char.isspace()
+            or char in '<>]"`'
+            or text.startswith((",http://", ",https://"), index)
+        ):
+            return index
+        elif char == "\n":
+            break
+    return len(text)
+
+
+def link_target(text: str, match: re.Match[str]) -> tuple[str, int]:
+    if match[0].startswith("["):
+        end = target_end(text, match.end(), False)
+        if end == len(text):
+            return "", match.end()
+        return text[match.end() : end], end + 1
+    start = match.start()
+    end = target_end(text, match.end(), True)
+    target = text[start:end].rstrip(".,;:!?")
+    for mark in ("**", "__", "*", "_"):
+        if text.endswith(mark, 0, start):
+            target = target.removesuffix(mark)
+            break
+    return target, end
+
+
+def link_identity(target: str) -> tuple[str, str]:
+    path = target.partition("#")[0].partition("?")[0]
+    if path.startswith(("http://", "https://")):
+        path = "/" + path.partition("://")[2].partition("/")[2]
+    if issue := ISSUE_PATH.search(path):
+        return "issue", issue[1]
+    return "link", target
 
 
 def several_sources(text: str) -> bool:
     if "#" not in text and "/" not in text and "](" not in text:
         return False
-    sources: set[str] = set()
-    for match in SOURCE_TOKEN.finditer(text):
-        token = match[0]
-        numbers = ISSUE.findall(token)
-        sources.update(numbers or [token.partition("](")[2].rstrip(")") or token])
+    sources: set[tuple[str, str]] = set()
+    pos = 0
+    while match := SOURCE_START.search(text, pos):
+        if number := match[1]:
+            sources.add(("issue", number))
+            pos = match.end()
+        else:
+            target, pos = link_target(text, match)
+            if target:
+                sources.add(link_identity(target))
         if len(sources) > 1:
             return True
     return False
