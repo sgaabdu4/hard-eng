@@ -47,19 +47,19 @@ def _rows(text: str) -> list[Row]:
     return found
 
 
-def progress_check(root: Path, point: str | None, invalid: frozenset[Path]) -> None:
+def progress_check(
+    root: Path, point: str | None, valid: dict[Path, str], invalid: frozenset[Path]
+) -> None:
     """Read progress only after validation, excluding rejected plans and steps."""
     from gate_config import changed_files
     from plan_parent import PlanFaults, fault_entries
-    from plans import header_status, plan_files
 
     changed = changed_files(root, point or "HEAD") or set()
     parents: dict[Path, str] = {}
-    for path in plan_files(root):
+    for path, status in valid.items():
         name = path.relative_to(root).as_posix()
-        if name not in changed or path in invalid:
+        if name not in changed:
             continue
-        status = header_status(path.read_text())
         above = parent_name(path)
         if above is None and status == "Ready":
             parents[path] = name

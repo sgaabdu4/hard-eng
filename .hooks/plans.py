@@ -11,6 +11,7 @@ from plan_parent import (
     PlanFaults,
     carried_by_steps,
     design_notice,
+    each_stage,
     fault_entries,
     scope_problem,
 )
@@ -761,23 +762,15 @@ def design_edit_refusals(root: Path, changed: set[str], empty: bool) -> list[str
     return edit_refusals(root, changed)
 
 
-def plan_stages(
-    root: Path, applicable: list[Path], scope: tuple[set[str], str], asks_size: bool
-) -> dict[Path, str]:
-    """The stage of each plan; a plan that the change does not hold is named as another task's when it fails."""
-    from plan_parent import each_stage
-
-    return each_stage(
-        applicable, lambda path: plan_stage(root, path, *scope), OTHER_PLAN * asks_size
-    )
-
-
 class ScopeError(ValueError):
     """The base names no commit, so no plan can be judged; the check stops at once."""
 
 
 def validate_plans(
-    root: Path, base: str | None = None, stage: str | None = None
+    root: Path,
+    base: str | None = None,
+    stage: str | None = None,
+    valid: dict[Path, str] | None = None,
 ) -> str:
     from change_size import (
         dependency_bump_needs_no_plan,
@@ -822,7 +815,12 @@ def validate_plans(
             raise ValueError(
                 "repository changes need an applicable PLAN.md; use the HE Plan template"
             )
-        statuses = plan_stages(root, applicable, (changed, base or "HEAD"), asks_size)
+        statuses = each_stage(
+            applicable,
+            lambda path: plan_stage(root, path, changed, base or "HEAD"),
+            OTHER_PLAN * asks_size,
+            valid,
+        )
         reached = any(
             STAGES.index(status) >= STAGES.index(stage) for status in statuses.values()
         )
