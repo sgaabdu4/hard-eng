@@ -117,6 +117,14 @@ fn planted(change: impl FnOnce(&mut Now, &mut JobSpec, &mut Prior)) -> Vec<Verdi
     plan(&now, &[spec], &priors)
 }
 
+fn planted_record(change: impl FnOnce(&mut Record)) -> Vec<Verdict> {
+    planted(|_, _, prior| {
+        if let Found::Record(record) = &mut prior.found {
+            change(record);
+        }
+    })
+}
+
 fn release_push_case(source_holds_base: bool) -> Vec<Verdict> {
     let mut now = now(Stage::ReleasePush, "400", RELEASE_BASE);
     now.source_holds_base = source_holds_base;
@@ -481,5 +489,93 @@ fn a_push_run_needs_no_head_base_fact() {
     assert_eq!(
         planted(|_, _, prior| prior.witness.head_holds_base = false),
         vec![covered("lint", "200", 1)]
+    );
+}
+
+#[test]
+fn an_expired_unreadable_or_ambiguous_record_runs_again() {
+    let cases = [
+        (Found::Expired, Reason::RecordExpired),
+        (
+            Found::Unreadable("bad bytes".into()),
+            Reason::RecordUnreadable,
+        ),
+        (Found::Ambiguous, Reason::RecordAmbiguous),
+    ];
+    for (found, reason) in cases {
+        assert_eq!(
+            planted(|_, _, prior| prior.found = found),
+            vec![run("lint", reason)]
+        );
+    }
+}
+
+#[test]
+fn a_record_of_another_job_runs_again() {
+    assert_eq!(
+        planted_record(|record| record.kind = Kind::CheckJob {
+            job: "types".into()
+        }),
+        vec![run("lint", Reason::OtherJob)]
+    );
+}
+
+#[test]
+fn a_record_from_a_writer_that_is_not_the_run_runs_again() {
+    assert_eq!(
+        planted_record(|record| record.writer = Writer::DeveloperMachine {}),
+        vec![run("lint", Reason::ForgedWriter)]
+    );
+    assert_eq!(
+        planted_record(|record| record.writer = Writer::CiRun {
+            workflow: "other".into(),
+            run_id: "200".into(),
+            attempt: 1,
+        }),
+        vec![run("lint", Reason::ForgedWriter)]
+    );
+    assert_eq!(
+        planted_record(|record| record.writer = Writer::CiRun {
+            workflow: WORKFLOW.into(),
+            run_id: "201".into(),
+            attempt: 1,
+        }),
+        vec![run("lint", Reason::OtherRun)]
+    );
+}
+
+#[test]
+fn a_record_attempt_other_than_the_newest_runs_again() {
+    let with_attempts = |record_attempt: u32| {
+        planted(|_, _, prior| {
+            prior.witness.attempt = 2;
+            prior.witness.newest_attempt = 2;
+            if let Found::Record(record) = &mut prior.found {
+                record.writer = Writer::CiRun {
+                    workflow: WORKFLOW.into(),
+                    run_id: "200".into(),
+                    attempt: record_attempt,
+                };
+            }
+        })
+    };
+    assert_eq!(with_attempts(2), vec![covered("lint", "200", 2)]);
+    assert_eq!(with_attempts(1), vec![run("lint", Reason::OlderAttempt)]);
+    assert_eq!(with_attempts(3), vec![run("lint", Reason::ForgedWriter)]);
+}
+
+#[test]
+fn a_record_that_did_not_pass_runs_again() {
+    assert_eq!(
+        planted_record(|record| record.result = Outcome::Failure),
+        vec![run("lint", Reason::NotSuccess)]
+    );
+}
+
+#[test]
+fn a_record_of_another_tree_runs_again() {
+    assert_eq!(
+        planted_record(|record| record.subject.tree = "tree-2".into()),
+        vec![run("lint", Reason::OtherTree)]
     );
 }
