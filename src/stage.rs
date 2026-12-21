@@ -1,5 +1,5 @@
 use crate::decision::Found;
-use crate::record::{Evidence, Kind, Outcome, Writer};
+use crate::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use crate::tools::sha256_hex;
 use std::collections::BTreeMap;
 
@@ -114,6 +114,7 @@ pub enum Reason {
     ScopeUnknown,
     EmptyScope,
     EmptyFact,
+    JobKeyMismatch,
     StoreHit,
     LiveJob,
     StagingOnRelease,
@@ -148,6 +149,7 @@ impl Reason {
             Reason::ScopeUnknown => "scope-unknown",
             Reason::EmptyScope => "empty-scope",
             Reason::EmptyFact => "empty-fact",
+            Reason::JobKeyMismatch => "job-key-mismatch",
             Reason::StoreHit => "store-hit",
             Reason::LiveJob => "live-job",
             Reason::StagingOnRelease => "staging-on-release",
@@ -199,7 +201,6 @@ fn check(holds: bool, reason: Reason) -> Result<(), Reason> {
 
 pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     let witness = &prior.witness;
-    check(!has_empty_fact(now, job, witness), Reason::EmptyFact)?;
     check(now.source_holds_base, Reason::BaseNotInSource)?;
     check(
         witness.repo.eq_ignore_ascii_case(&now.repo),
@@ -280,26 +281,133 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     )
 }
 
-fn has_empty_fact(now: &Now, job: &JobSpec, witness: &Witness) -> bool {
-    let facts = [
-        &now.repo,
-        &now.workflow,
-        &now.run_id,
-        &now.tree,
-        &job.name,
-        &witness.repo,
-        &witness.workflow,
-        &witness.run_id,
-        &witness.job,
-        &witness.tree,
-    ];
-    facts.iter().any(|fact| fact.is_empty())
-        || job.scope.iter().any(String::is_empty)
-        || witness.scope.iter().flatten().any(String::is_empty)
-        || (job.class == Class::Diff && now.base.is_empty())
+impl Now {
+    fn required(&self) -> Vec<&str> {
+        let Now {
+            repo,
+            stage: _,
+            workflow,
+            run_id,
+            tree,
+            base: _,
+            source_holds_base: _,
+        } = self;
+        vec![repo, workflow, run_id, tree]
+    }
+}
+
+impl JobSpec {
+    fn required<'a>(&'a self, base: &'a str) -> Vec<&'a str> {
+        let JobSpec {
+            name,
+            class,
+            definition,
+            tools,
+            scope,
+        } = self;
+        let mut facts = vec![name.as_str(), definition, tools];
+        facts.extend(scope.iter().map(String::as_str));
+        if *class == Class::Diff {
+            facts.push(base);
+        }
+        facts
+    }
+}
+
+impl Witness {
+    fn required(&self) -> Vec<&str> {
+        let Witness {
+            repo,
+            stage: _,
+            workflow,
+            run_id,
+            job,
+            tree,
+            inputs,
+            head_holds_base: _,
+            attempt: _,
+            newest_attempt: _,
+            job_conclusion: _,
+            ran_steps: _,
+            scope,
+        } = self;
+        let mut facts = vec![repo.as_str(), workflow, run_id, job, tree];
+        facts.extend(inputs.as_deref());
+        facts.extend(scope.iter().flatten().map(String::as_str));
+        facts
+    }
+}
+
+impl Prior {
+    fn required(&self) -> Vec<&str> {
+        let Prior {
+            witness,
+            found,
+            scope,
+        } = self;
+        let mut facts = witness.required();
+        facts.extend(scope.iter().map(String::as_str));
+        match found {
+            Found::Record(record) => facts.extend(record_required(record)),
+            Found::NoArtifact | Found::Expired | Found::Unreadable(_) | Found::Ambiguous => {}
+        }
+        facts
+    }
+}
+
+fn record_required(record: &Record) -> Vec<&str> {
+    let Record {
+        kind,
+        writer,
+        subject,
+        inputs,
+        result: _,
+        evidence: _,
+    } = record;
+    let Subject {
+        tree,
+        base: _,
+        paths: _,
+    } = subject;
+    let mut facts = vec![tree.as_str(), inputs];
+    match kind {
+        Kind::CheckJob { job } => facts.push(job),
+        Kind::Review { target } => facts.push(target),
+        Kind::Approval { act } => facts.push(act),
+    }
+    match writer {
+        Writer::CiRun {
+            workflow,
+            run_id,
+            attempt: _,
+        } => facts.extend([workflow.as_str(), run_id]),
+        Writer::DeveloperMachine {} => {}
+        Writer::Person { login } => facts.push(login),
+    }
+    facts
+}
+
+fn well_formed(
+    now: &Now,
+    jobs: &[JobSpec],
+    priors: &BTreeMap<String, Vec<Prior>>,
+) -> Result<(), Reason> {
+    let mut facts = now
+        .required()
+        .into_iter()
+        .chain(jobs.iter().flat_map(|job| job.required(&now.base)))
+        .chain(priors.values().flatten().flat_map(Prior::required));
+    check(!facts.any(str::is_empty), Reason::EmptyFact)?;
+    check(
+        priors
+            .iter()
+            .all(|(key, list)| list.iter().all(|prior| prior.witness.job == *key)),
+        Reason::JobKeyMismatch,
+    )
 }
 
 pub fn plan(now: &Now, jobs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) -> Vec<Verdict> {
+    let malformed = well_formed(now, jobs, priors).err();
     let newest = newest_attempts(priors.values().flatten());
     jobs.iter()
         .map(|job| {
@@ -309,7 +417,7 @@ pub fn plan(now: &Now, jobs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) 
                 .iter()
                 .map(|prior| consistent(prior, &newest))
                 .collect();
-            verdict(now, job, &seen)
+            verdict(now, job, &seen, malformed)
         })
         .collect()
 }
@@ -336,7 +444,7 @@ fn consistent(prior: &Prior, newest: &BTreeMap<&str, Option<u32>>) -> Prior {
     seen
 }
 
-fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
+fn verdict(now: &Now, job: &JobSpec, priors: &[Prior], malformed: Option<Reason>) -> Verdict {
     let name = job.name.clone();
     match (job.class, now.stage) {
         (Class::Staging, Stage::ReleaseRequest | Stage::ReleasePush) => Verdict::Refused {
@@ -353,38 +461,43 @@ fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
             job: name,
             why: Reason::LiveJob,
         },
-        (Class::Tree | Class::Diff, _) if ambiguous(now, job, priors) => Verdict::Run {
-            job: name,
-            why: Reason::RecordAmbiguous,
-        },
-        (Class::Tree | Class::Diff, _) => {
-            let mut first = None;
-            for prior in priors {
-                match trust(now, job, prior) {
-                    Ok(()) => {
-                        return Verdict::Covered {
-                            job: name,
-                            run_id: prior.witness.run_id.clone(),
-                            attempt: prior.witness.attempt,
-                        };
-                    }
-                    Err(reason) => {
-                        first.get_or_insert(reason);
-                    }
-                }
-            }
-            Verdict::Run {
+        (Class::Tree | Class::Diff, _) => match malformed {
+            Some(why) => Verdict::Run { job: name, why },
+            None if ambiguous(now, priors) => Verdict::Run {
                 job: name,
-                why: first.unwrap_or(Reason::NoPrior),
-            }
-        }
+                why: Reason::RecordAmbiguous,
+            },
+            None => cover(now, job, priors),
+        },
     }
 }
 
-fn ambiguous(now: &Now, job: &JobSpec, priors: &[Prior]) -> bool {
+fn cover(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
+    let mut first = None;
+    for prior in priors {
+        match trust(now, job, prior) {
+            Ok(()) => {
+                return Verdict::Covered {
+                    job: job.name.clone(),
+                    run_id: prior.witness.run_id.clone(),
+                    attempt: prior.witness.attempt,
+                };
+            }
+            Err(reason) => {
+                first.get_or_insert(reason);
+            }
+        }
+    }
+    Verdict::Run {
+        job: job.name.clone(),
+        why: first.unwrap_or(Reason::NoPrior),
+    }
+}
+
+fn ambiguous(now: &Now, priors: &[Prior]) -> bool {
     let held: Vec<&Prior> = priors
         .iter()
-        .filter(|prior| earlier_record(now, job, prior))
+        .filter(|prior| earlier_record(now, prior))
         .collect();
     held.iter().enumerate().any(|(index, prior)| {
         matches!(prior.found, Found::Ambiguous)
@@ -395,9 +508,8 @@ fn ambiguous(now: &Now, job: &JobSpec, priors: &[Prior]) -> bool {
     })
 }
 
-fn earlier_record(now: &Now, job: &JobSpec, prior: &Prior) -> bool {
+fn earlier_record(now: &Now, prior: &Prior) -> bool {
     now.stage.earlier().contains(&prior.witness.stage)
         && prior.witness.run_id != now.run_id
-        && prior.witness.job == job.name
         && matches!(prior.found, Found::Record(_) | Found::Ambiguous)
 }
