@@ -334,3 +334,68 @@ def test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs(
     assert with_dart() == ["2"]
     monkeypatch.setitem(KEPT, "references", {})
     assert with_dart("main") == ["2"]
+
+
+@pytest.mark.parametrize("base", ["0123456789abcdef0123456789abcdef01234567", "main"])
+def test_the_split_counts_twice_the_files_that_the_second_run_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    import gitleaks_scan
+    from zone_rerun import rerun_behind_utc
+
+    build(tmp_path, SIZES, TIMES)
+    changed = {file_name("beta"), file_name("delta"), "lib.py"}
+    judge_against(monkeypatch, tmp_path, base, changed)
+    group = pytest_group(".", [shard_gate(3)])
+    counted: list[frozenset[str]] = []
+    real_weights = shards.shard_weights
+
+    def spy(*arguments: object) -> dict[str, int]:
+        counted.append(arguments[4] if len(arguments) > 4 else frozenset())
+        return real_weights(*arguments)
+
+    ran: list[list[str]] = []
+
+    def stand_in(
+        _role: str, command: list[str], *_: object, **__: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(shards, "shard_weights", spy)
+    monkeypatch.setattr(gitleaks_scan, "run_gate_command", stand_in)
+    for part in ("1", "2", "3"):
+        chosen = shards.shard_groups([group], part)[0]
+        gate = chosen["checks"][0]
+        command, _ = shards.part_command(tmp_path, chosen, gate, COMMAND, None, 300)
+        rerun_behind_utc(tmp_path, chosen, gate, command, (300, base))
+    names = {file_name(name) for name in SIZES}
+    second_run = {word for command in ran for word in command if word in names}
+    assert second_run == {file_name("beta"), file_name("delta")}
+    assert set().union(*counted) == second_run
+
+
+def test_a_test_file_that_changes_while_the_gate_runs_is_left_to_the_next_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zone_rerun import changed_test_files
+
+    plain_settings(monkeypatch)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    build(tmp_path, SIZES, TIMES)
+    for words in (
+        ("init", "-q", "-b", "main"),
+        ("add", "-A"),
+        ("commit", "-qm", "one"),
+    ):
+        git(tmp_path, *words)
+    group = pytest_group(".", [shard_gate(3)])
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (tmp_path, "HEAD")})
+    assert lists(tmp_path) == ONCE
+    (tmp_path / file_name("beta")).write_text("#" * 701)
+    assert changed_test_files(tmp_path, group, "HEAD", tmp_path, "python-tests") == []
+    monkeypatch.setitem(KEPT, "references", {})
+    assert changed_test_files(tmp_path, group, "HEAD", tmp_path, "python-tests") == [
+        file_name("beta")
+    ]
