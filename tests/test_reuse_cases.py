@@ -277,6 +277,8 @@ FILES: dict[str, object] = {
     "inner.yml": {"unit": PLAIN},
 }
 OTHER = {"extra": PLAIN}
+MISSING = f"the run's workflow commit {{sha}} or its tree is not in this clone, so {WORKFLOW} cannot be compared with it; fetch that commit, then run reuse again."
+UNSET = f"GITHUB_WORKFLOW_SHA is not a commit id, so {WORKFLOW} cannot be compared with the run's workflow commit; set it to the commit id of the run's workflow file."
 DIFFERS = "differs from the run's workflow commit {sha}; check out that commit with no local changes, or fetch it."
 RAN: dict[
     str, tuple[dict[str, object], dict[str, object], dict[str, object], str, str | None]
@@ -322,14 +324,14 @@ RAN: dict[
         {},
         {},
         "1" * 40,
-        "the run's workflow commit {sha} is not in this clone; fetch it, or check out the commit that the run uses.",
+        MISSING,
     ),
     "variable-not-set": (
         FILES,
         {},
         {},
         "",
-        "GITHUB_WORKFLOW_SHA is not a commit id, so the workflow files cannot be compared with the run's.",
+        UNSET,
     ),
     "reviewer-run-renamed-the-inner-job": (
         {
@@ -382,6 +384,59 @@ def test_each_file_the_rule_read_must_be_the_one_the_run_used(
             ["reused=false", f"Reason: {reason.replace('{sha}', sha)}"],
             [],
         )
+
+
+def _partial_clone(asked: Asked, tmp_path: Path) -> Path:
+    _native(asked.root, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "clone"
+    _native(
+        tmp_path,
+        "clone",
+        "-q",
+        "--filter=blob:none",
+        asked.root.as_uri(),
+        str(clone),
+    )
+    assert _native(clone, "config", "remote.origin.promisor") == "true"
+    (clone / WORKFLOW).parent.mkdir(parents=True, exist_ok=True)
+    (clone / WORKFLOW).write_bytes((asked.root / WORKFLOW).read_bytes())
+    starts = tmp_path / "fetch-starts"
+    pack = tmp_path / "upload-pack"
+    pack.write_text(f"#!/bin/sh\necho start >> '{starts}'\nexit 1\n")
+    pack.chmod(0o755)
+    _native(clone, "config", "remote.origin.url", (tmp_path / "gone.git").as_uri())
+    _native(clone, "config", "remote.origin.uploadpack", str(pack))
+    asked.root = clone
+    return starts
+
+
+@pytest.mark.parametrize("lacks", ["commit", "tree"])
+def test_the_lookup_of_the_run_commit_starts_no_fetch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lacks: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    starts = _partial_clone(asked, tmp_path)
+    sha = "1" * 40
+    if lacks == "tree":
+        body = tmp_path / "commit"
+        body.write_text(
+            f"tree {'2' * 40}\nauthor A <a@example.invalid> 0 +0000\n"
+            "committer A <a@example.invalid> 0 +0000\n\nThe run\n"
+        )
+        sha = _native(
+            asked.root, "hash-object", "-t", "commit", "--literally", "-w", str(body)
+        )
+    monkeypatch.setenv("GITHUB_WORKFLOW_SHA", sha)
+    _code, lines = _reuse(monkeypatch, capsys, asked, JOB, ran=False)
+    fetches = starts.read_text().count("start") if starts.exists() else 0
+    assert (fetches, lines, asked.calls) == (
+        0,
+        ["reused=false", f"Reason: {MISSING.replace('{sha}', sha)}"],
+        [],
+    )
 
 
 ASKED = ("a-b", "ba_")
