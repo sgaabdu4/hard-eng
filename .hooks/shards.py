@@ -187,7 +187,10 @@ def second_run_files(
     directory = root / group["path"]
     kind = gate.get("report", {}).get("type", "")
     again = changed_test_files(root, group, against, directory, kind)
-    if not again or narrowed_command(kind, command, again, directory, Path(os.devnull)) is None:
+    if (
+        not again
+        or narrowed_command(kind, command, again, directory, Path(os.devnull)) is None
+    ):
         return frozenset()
     return frozenset(
         name for name in sizes if os.path.relpath(base / name, directory) in again
