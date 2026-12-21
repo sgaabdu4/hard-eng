@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from dependency_graph import owner_language
 from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
-from plan_parent import changed_parents, judge_plans
+from plan_parent import changed_parents, history_jobs, judge_plans
 from plan_tests import (
     acceptance_rows,
     plan_text_unchanged,
@@ -859,7 +859,7 @@ def judged_stage(
             key = state_key(root, point, plan_files(root))
         jobs: list[Callable[[], object]] = [lambda: _validated(root, base, stage)]
         if not (passed(key) or passed(scoped(root, key))):
-            jobs += _history(root, point)
+            jobs += history_jobs(root, point)
         reached = judge_plans(jobs, root, point)
         if len(jobs) > 1:
             remember(kept(root, key))
@@ -887,16 +887,6 @@ def deferred_stage(
         from plan_parent import fault_entries
 
         return stage, [*fault_entries(error), *records]
-
-
-def _history(root: Path, point: str | None) -> list[Callable[[], object]]:
-    from plan_hotfix import hotfix_problem
-    from plan_order import order_problem
-
-    return [
-        lambda: order_problem(root, point),
-        lambda: hotfix_problem(root, point),
-    ]
 
 
 def _validated(root: Path, base: str | None, stage: str | None) -> str:
