@@ -157,8 +157,6 @@ def test_uv_rights(repository: Path, head: bool, offline: bool) -> None:
 def _launch_case(
     repository: Path, monkeypatch: pytest.MonkeyPatch, case: str, before: bool
 ) -> RegressionCandidate:
-    if before:
-        monkeypatch.setattr(proof_owner, "_head_node", lambda *args: args[3].node)
     if case in {"shell", "setup", "exit"}:
         store = repository.parent / "store"
         store.mkdir()
@@ -181,6 +179,12 @@ def _launch_case(
         groups = [_python_group(cmd=commands[case])]
         path, name = TEST, "test_tax"
         write(repository, path, "def test_tax():\n    assert False\n")
+
+    def passing_head(*_args: object) -> str:
+        return name
+
+    if before:
+        monkeypatch.setattr(proof_owner, "_head_node", passing_head)
     _configure(repository, groups)
     commit(repository, "test tax")
     write(repository, "calc", "fixed\n")
