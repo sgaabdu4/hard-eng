@@ -13,6 +13,10 @@ Sources: Issue #1634 including its comment, batch 24 builder brief, both reviews
 Reviewer: The second reader found the rebuild row belonged to another branch, the batch 16 rows needed preservation proof, and coverage lacked cost by language, both refusals, local comparison, S2 boundaries, hook and edit limits, verification and handover details. Repaired those rows. No invented rule found. Confirmed the authority in AGENTS.md.
 Deliverables: None
 
+- Second repair 1: In scope — two Bun gates in one package, a report that names the file: the report's gate owns it
+- Second repair 1: In scope — two Bun gates in one package, no report: owed, the line names both
+- Second repair 1: In scope — a Python file with only Deno and Bun gates in the project: no owner, failure, today's line
+- Second repair 1: In scope — the reviewer's mixed project: a root Deno gate, a Python package `api` with one pytest gate, a new file `api/tests/integration/test_tax.py`: the pytest gate owns it
 - Second repair 1: In scope — The file's suffix gives its language through one closed map.
 - Second repair 1: In scope — Among tests gates of that language, the gate of the nearest package that holds the file is a candidate.
 - Second repair 1: In scope — One candidate: it owns the file.
@@ -20,6 +24,11 @@ Deliverables: None
 - Second repair 1: In scope — With no such report, Hard Eng does not choose. The proof is owed with a reason that names the candidate gates.
 - Second repair 1: In scope — one Bun gate whose command holds `"$SUITE"`: it owns the file (one candidate)
 - Second repair 1: In scope — a Deno test file under a Deno gate: owed for "no replay runner", as now.
+- Second repair 2: In scope — a test that fails at the head with a result: failure, today's FAIL line
+- Second repair 2: In scope — a Bun script with the pinned Bun absent: owed
+- Second repair 2: In scope — `sh -c 'PYTHONPATH="$PWD/src" python -m pytest'` with pytest absent: owed
+- Second repair 2: In scope — `uv run python -m pytest` where the environment has no pytest: owed
+- Second repair 2: In scope — `sh -c 'mkdir -p coverage && pytest tests'` with pytest absent: owed
 - Second repair 2: In scope — A result for the selected test exists and says passed or failed: judge it, as now.
 - Second repair 2: In scope — No machine-readable result exists at all: the runner did not give a result on this machine. Owed, with one line that gives the gate, the exit code and the last line of output, so a person sees why.
 - Second repair 2: In scope — A result exists but does not hold the selected test: failure, with today's line.
@@ -121,6 +130,10 @@ Authority: Batch 24 brief authorizes local commits for S1 only. The coordinator 
 
 ## Acceptance + steps
 
+- [ ] Logic: two Bun gates in one package, a report that names the file: the report's gate owns it (Second repair 1) → `tests/test_proof_owner.py::test_bun_gate_by_report`
+- [ ] Logic: two Bun gates in one package, no report: owed, the line names both (Second repair 1) → `tests/test_proof_owner.py::test_bun_gate_by_report`
+- [ ] Logic: a Python file with only Deno and Bun gates in the project: no owner, failure, today's line (Second repair 1) → `tests/test_proof_owner.py::test_no_ci_owner`
+- [ ] Logic: the reviewer's mixed project: a root Deno gate, a Python package `api` with one pytest gate, a new file `api/tests/integration/test_tax.py`: the pytest gate owns it (Second repair 1) → `tests/test_proof_owner.py::test_python_package`
 - [ ] Logic: The file's suffix gives its language through one closed map. (Second repair 1) → `tests/test_proof_owner.py::test_no_ci_owner`
 - [ ] Logic: Among tests gates of that language, the gate of the nearest package that holds the file is a candidate. (Second repair 1) → `tests/test_proof_owner.py::test_python_package`
 - [ ] Logic: One candidate: it owns the file. (Second repair 1) → `tests/test_proof_owner.py::test_python_package`
@@ -128,6 +141,11 @@ Authority: Batch 24 brief authorizes local commits for S1 only. The coordinator 
 - [ ] Logic: With no such report, Hard Eng does not choose. The proof is owed with a reason that names the candidate gates. (Second repair 1) → `tests/test_proof_owner.py::test_bun_gate_by_report`
 - [ ] Logic: one Bun gate whose command holds `"$SUITE"`: it owns the file (one candidate) (Second repair 1) → `tests/test_proof_owner.py::test_bun_gate_by_report`
 - [ ] Logic: a Deno test file under a Deno gate: owed for "no replay runner", as now. (Second repair 1) → `tests/test_proof_owner.py::test_deno_package`
+- [ ] Logic: a test that fails at the head with a result: failure, today's FAIL line (Second repair 2) → `tests/test_regression_owed.py::test_ci_rejects_a_failure_at_the_head`
+- [ ] Logic: a Bun script with the pinned Bun absent: owed (Second repair 2) → `tests/test_proof_owner.py::test_missing_runner`
+- [ ] Logic: `sh -c 'PYTHONPATH="$PWD/src" python -m pytest'` with pytest absent: owed (Second repair 2) → `tests/test_proof_owner.py::test_missing_runner`
+- [ ] Logic: `uv run python -m pytest` where the environment has no pytest: owed (Second repair 2) → `tests/test_proof_owner.py::test_missing_runner`
+- [ ] Logic: `sh -c 'mkdir -p coverage && pytest tests'` with pytest absent: owed (Second repair 2) → `tests/test_proof_owner.py::test_missing_runner`
 - [ ] Logic: A result for the selected test exists and says passed or failed: judge it, as now. (Second repair 2) → `tests/test_proof_owner.py::test_wrong_result`
 - [ ] Logic: No machine-readable result exists at all: the runner did not give a result on this machine. Owed, with one line that gives the gate, the exit code and the last line of output, so a person sees why. (Second repair 2) → `tests/test_proof_owner.py::test_missing_runner`
 - [ ] Logic: A result exists but does not hold the selected test: failure, with today's line. (Second repair 2) → `tests/test_proof_owner.py::test_wrong_result`
@@ -218,7 +236,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: On two scratch projects with one row each, median of five runs, counting direct process starts. Pinned Bun 1.5.0 took 0.0039 s and one start at head, 0.0100 s and six starts before the fix. Pytest via uv took 0.2198 s and one start at head, 0.2312 s and six starts before the fix. Each pre-fix figure includes one Git parent lookup, four Git calls for the tree and one runner. Candidate discovery excluded. The 18 focused files passed 331 tests. A fresh uv cache with no pytest packages reached the selected method with the configured tools, then proved it offline. The second review replaces folder and diagnostic matching with file ownership and runner reports. All four plan proofs passed. Local Bun and pytest matched develop in output and all six process starts each. A Dart scratch project proved a good row and rejected one that passed before the fix. The existing lockfile stop belongs to S2.
+Evidence: On two scratch projects with one row each, median of five runs, counting direct process starts. Pinned Bun 1.5.0 took 0.0039 s and one start at head, 0.0100 s and six starts before the fix. Pytest via uv took 0.2198 s and one start at head, 0.2312 s and six starts before the fix. Each pre-fix figure includes one Git parent lookup, four Git calls for the tree and one runner. Candidate discovery excluded. After the second repair, the 18 focused files passed 357 tests. Static passed five gates and quick passed seven. A fresh uv cache with no pytest packages reached the selected method with the configured tools, then proved it offline. The second review reproduced eight ownership failures and 23 result failures. Two more cases caught unrelated Dart and Xcode failures counted as proof. File ownership and runner reports now decide these cases. All four plan proofs passed. Local Bun and pytest matched develop in output and all six process starts each. A Dart scratch project proved a good row and rejected one that passed before the fix. The existing lockfile stop belongs to S2.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service called.
 AI calls: N/A — no model calls.
