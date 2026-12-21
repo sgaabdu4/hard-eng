@@ -27,6 +27,19 @@ from test_failure_recap import BLOCK, TWO, _checked
 from test_plan_order import FIX, PLAN, REGRESSION, ROW, TEST, fix_plan, plan
 from test_regression_red import _python_group, _write_py_report
 from test_regression_red_round10 import _bun_group
+from test_single_gate_coverage import (
+    MAP,
+    OTHER,
+    SCAN,
+    SCAN_RUN,
+    TESTS,
+    ci_owned,
+    entry_point,
+    fallow_runs,
+    old_map,
+    project,
+    verdict,
+)
 from test_swift import app_config, flutter_app, monorepo_app, write
 
 import proof_owner
@@ -499,3 +512,81 @@ def test_each_fault_has_one_entry(
     for fault in expected:
         assert sum(fault in entry for entry in entries) == 1, entries
     assert TWO in lines[-1]
+
+
+def _api(text: str) -> str:
+    return text.replace(TEST, f"api/{TEST}").replace(FIX, f"api/{FIX}")
+
+
+def test_one_default_check_reports_three_unrelated_faults(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
+    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
+    monkeypatch.setattr(gate_config, "require_roles", Mock())
+    (web / "calls.txt").write_text("0")
+    old_map(web)
+    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    api = _python_group("api")
+    config["packages"].append(
+        {**api, "depends_on": [], "performance_exception": "fixture"}
+    )
+    write(
+        tmp_path,
+        {
+            "hard-eng.gates.json": json.dumps(config),
+            ".gitignore": "coverage/\n__pycache__/\n",
+            f"api/{FIX}": "def total(x: int) -> int:\n    return x\n",
+            "api/pyproject.toml": '[project]\nname="api"\n',
+        },
+    )
+    git(tmp_path, "config", "user.name", "Fixture")
+    git(tmp_path, "config", "user.email", "fixture@example.invalid")
+    base = commit(tmp_path, "the project before the change")
+    other = _api(plan()).replace("## Risks + recovery", "", 1)
+    write(tmp_path, {PLAN: _api(fix_plan()), "features/other/PLAN.md": other})
+    commit(tmp_path, "two plans")
+    body = "def test_works():\n    assert True\n\ndef test_tax():\n    assert True\n"
+    write(tmp_path, {f"api/{TEST}": body})
+    before = commit(tmp_path, "a regression test that passes before the fix")
+    write(
+        tmp_path,
+        {
+            f"api/{FIX}": "def total(x: int) -> int:\n    return x + 1\n",
+            "web/src/grade.ts": "export function grade(score: number): string {\n"
+            "  return score > 6 ? 'A' : 'F';\n}\n",
+        },
+    )
+    commit(tmp_path, "fix")
+    capsys.readouterr()
+    check = [".hooks/hard-eng.py", "check", "--base", base]
+    assert entry_point(runner, monkeypatch, check) == 1
+    out = capsys.readouterr().out.splitlines()
+    proof = (
+        f"`api/{TEST}::test_tax` passes on the code before the fix at "
+        f"`{before[:12]}`; it does not reproduce the bug."
+    )
+    assert (
+        "Hard Eng: the full check is left to CI. These gates did not run here: "
+        "tests, dead-code-duplicates. CI runs them on the PR. Use --full to run "
+        "them here."
+    ) in out
+    assert out[-4:] == [
+        f"{BLOCK} (2):",
+        (
+            "  plan fault: features/other/PLAN.md: plan needs one filled "
+            "'## Risks + recovery' section"
+        ),
+        f"  regression proof failed: {proof}",
+        f"Hard Eng: verification failed; {TWO}; the next stage is blocked.",
+    ]
+    assert f"FAIL {proof}" in out
+    assert "Hard Eng: regression proofs: 0 proved, 1 failed, 0 owed." in out
+    assert "CHECK web/tests" not in out
+    assert (fallow_runs(tmp_path), (web / MAP).stat().st_mtime) == ([], 1)
+    assert entry_point(runner, monkeypatch, [*check[:2], "--full", *check[2:]]) == 1
+    assert verdict(capsys.readouterr().out)[-1] == "FAIL dead-code-duplicates"
+    assert SCAN_RUN in fallow_runs(tmp_path)
