@@ -2,7 +2,6 @@
 
 import json
 import re
-import sys
 from itertools import combinations
 from pathlib import Path
 from types import ModuleType
@@ -20,7 +19,7 @@ import project_files
 import pytest
 import regression_red
 import run_recap
-from conftest import commit, git, init, plan_document
+from conftest import commit, git, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
 from plan_order import RegressionCandidate, order_problem
@@ -696,129 +695,3 @@ def test_the_word_rule_keeps_every_base_result_without_a_fault(
         init(root)
         wanted = sorted(BASE_WORDS[family] + NEW_WORDS.get(family, []))
         assert _word_case(root, monkeypatch, *family.split("-")) == wanted, family
-
-
-COVERED = "Sources: one issue, read in full; one note, read in full\nReviewer: found nothing\nDeliverables: None\n"
-QUESTION = "keep part {n} out"
-ROW_FORMS = {
-    "answered": "- item {n}: Proposal — keep part {n} out; yes — user, chat of 1 Dec",
-    "proposal": "- item {n}: Proposal — keep part {n} out",
-    "open": "- item {n}: Open — keep part {n} out",
-    "in-scope": "- item {n}: In scope — The app works",
-    "later": "- item {n}: Later — client, call of 1 Dec",
-}
-
-
-def _asked_plan(status: str, form: str, asks: bool, count: int = 1) -> str:
-    text = plan_document() if status == "Complete" else plan()
-    rows = "\n".join(ROW_FORMS[form].format(n=n) for n in range(count))
-    if status == "Complete":
-        rows = rows.replace("The app works", "Observe the configured command exit")
-    asked = " ".join(f"{QUESTION.format(n=n)}?" for n in range(count))
-    text = text.replace(
-        "Sources: N/A — the request is the only source.", COVERED + rows
-    )
-    text = text.replace(
-        "Blockers: None", f"Blockers: {asked}" if asks else "Blockers: None"
-    )
-    return text.replace("Status: Ready", f"Status: {status}")
-
-
-@pytest.mark.parametrize("argv", ["check", "stop"])
-def test_a_ready_plan_reports_blockers_and_the_rows_that_wait_on_them(
-    repository: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    argv: str,
-) -> None:
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", argv])
-    base = git(repository, "rev-parse", "HEAD")
-    write(repository, {PLAN: _asked_plan("Ready", "proposal", True, 30)})
-    commit(repository, "a Ready plan whose proposals wait in Blockers")
-    failed, lines, _ = _checked(repository, base, [], capsys)
-    entries = [line for line in lines if line.startswith("  plan fault: ")]
-    text = "\n".join(entries)
-    assert failed
-    assert "ready/complete plan has unresolved Blockers" in entries[0]
-    assert len(entries) == (31 if argv == "check" else 1)
-    for n in range(30):
-        assert (
-            f"row 'item {n}: Proposal — keep part {n} out' is a proposal with no answer"
-            in text
-        )
-
-
-QUESTION_FAMILIES = [
-    f"{status}:{form}:{asks}"
-    for status in ("Draft", "Ready", "Complete")
-    for form in ROW_FORMS
-    for asks in ("asked", "none")
-]
-SHOWN = {
-    "approval handoff prepared; authorization": "H",
-    "decisions to resolve: keep part 0 out?": "D",
-    "ready/complete plan has unresolved Block": "B",
-    "Sources + coverage: row 'item 0: Proposa": "P",
-    "Sources + coverage: row 'item 0: Open — ": "O",
-}
-BASE_QUESTIONS = {
-    "Draft:answered:asked": "HD",
-    "Draft:answered:none": "H",
-    "Draft:proposal:asked": "HD",
-    "Draft:proposal:none": "P",
-    "Draft:open:asked": "HD",
-    "Draft:open:none": "O",
-    "Draft:in-scope:asked": "HD",
-    "Draft:in-scope:none": "H",
-    "Draft:later:asked": "HD",
-    "Draft:later:none": "H",
-    "Ready:answered:asked": "B",
-    "Ready:answered:none": "",
-    "Ready:proposal:asked": "B",
-    "Ready:proposal:none": "P",
-    "Ready:open:asked": "B",
-    "Ready:open:none": "O",
-    "Ready:in-scope:asked": "B",
-    "Ready:in-scope:none": "",
-    "Ready:later:asked": "B",
-    "Ready:later:none": "",
-    "Complete:answered:asked": "B",
-    "Complete:answered:none": "",
-    "Complete:proposal:asked": "B",
-    "Complete:proposal:none": "P",
-    "Complete:open:asked": "B",
-    "Complete:open:none": "O",
-    "Complete:in-scope:asked": "B",
-    "Complete:in-scope:none": "",
-    "Complete:later:asked": "B",
-    "Complete:later:none": "",
-}
-NEW_QUESTIONS = {
-    "Ready:proposal:asked": "P",
-    "Ready:open:asked": "O",
-    "Complete:proposal:asked": "P",
-    "Complete:open:asked": "O",
-}
-
-
-def _question_case(root: Path, family: str) -> str:
-    status, form, asks = family.split(":")
-    path = root / f"{status}-{form}-{asks}.md"
-    path.write_text(_asked_plan(status, form, asks == "asked"))
-    if status == "Draft":
-        found = plans._draft_errors(path.read_text())[0]
-    else:
-        try:
-            plans.validate_plan(path)
-            found = list[str]()
-        except ValueError as error:
-            found = fault_entries(error)
-    return "".join(SHOWN[entry[:40]] for entry in found)
-
-
-def test_the_question_rule_keeps_every_base_result_without_a_fault(
-    tmp_path: Path,
-) -> None:
-    for family in QUESTION_FAMILIES:
-        wanted = BASE_QUESTIONS[family] + NEW_QUESTIONS.get(family, "")
-        assert _question_case(tmp_path, family) == wanted, family

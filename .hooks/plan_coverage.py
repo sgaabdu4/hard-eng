@@ -328,9 +328,7 @@ def entry_errors(lines: list[str], entries: list[str]) -> list[str]:
     return problems
 
 
-def form_errors(
-    sections: dict[str, str], plan: Path | None = None, status: str = "Ready"
-) -> list[str]:
+def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]:
     part = sections.get(SECTION, "")
     lines = [line.strip() for line in part.splitlines()]
     found = {
@@ -399,8 +397,7 @@ def form_errors(
     decisions = "\n" + sections.get("Decisions + authorization", "")
     block = decisions.partition("\nBlockers:")[2].partition("\nHandoff:")[0]
     label = block.partition("\n")[0].strip()
-    asks = status == "Draft" and label and not plans.no_blockers(label)
-    blockers = block.lower() if asks else ""
+    blockers = "" if not label or plans.no_blockers(label) else block.lower()
     acceptance = sections.get("Acceptance + steps", "").splitlines()
     return problems + [
         error for row in rows if (error := row_error(row, acceptance, blockers))
@@ -417,10 +414,9 @@ def coverage_errors(
     legacy: bool,
     age: Callable[[], bool] | None,
     plan: Path | None = None,
-    status: str = "Ready",
 ) -> list[str]:
     """A Complete plan from before the rule stays valid: an unchanged one, and one last edited before the installed update."""
-    errors: list[str] = [] if legacy else form_errors(sections, plan, status)
+    errors: list[str] = [] if legacy else form_errors(sections, plan)
     if errors and age is not None and not age():
         return []
     return [f"{SECTION}: {error} (HE-SOURCE-COVERAGE)" for error in errors]
