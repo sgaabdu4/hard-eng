@@ -1532,19 +1532,55 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
     Ok(())
 }
 #[cfg(target_os = "linux")]
-fn pause_and_edit(child: &std::process::Child, edit: impl FnOnce() -> Tested) -> Tested {
-    use nix::sys::signal::{Signal, kill};
-    use nix::unistd::Pid;
-    let pid = Pid::from_raw(i32::try_from(child.id())?);
-    kill(pid, Signal::SIGSTOP)?;
-    let stat = format!("/proc/{}/stat", child.id());
-    while !fs::read_to_string(&stat)?
-        .rsplit_once(") ")
-        .is_some_and(|(_, rest)| rest.starts_with('T'))
-    {}
-    edit()?;
-    kill(pid, Signal::SIGCONT)?;
-    Ok(())
+const ATTEMPTS: usize = 20;
+
+#[cfg(target_os = "linux")]
+const PAUSE: std::time::Duration = std::time::Duration::from_micros(200);
+
+#[cfg(target_os = "linux")]
+const OVERRIDE: &str = "AGENTS.override.md";
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Seen {
+    opens: usize,
+    closes: usize,
+    moved: Vec<std::ffi::OsString>,
+}
+
+#[cfg(target_os = "linux")]
+impl Seen {
+    fn take(&mut self, watch: &nix::sys::inotify::Inotify) -> Tested {
+        use nix::sys::inotify::AddWatchFlags;
+        loop {
+            let events = match watch.read_events() {
+                Ok(events) => events,
+                Err(nix::errno::Errno::EAGAIN) => return Ok(()),
+                Err(error) => return Err(error.into()),
+            };
+            for event in events {
+                let ours = event.name.as_deref() == Some(std::ffi::OsStr::new(OVERRIDE));
+                if event.mask.contains(AddWatchFlags::IN_MOVED_TO) {
+                    self.moved.extend(event.name);
+                } else if ours && event.mask.contains(AddWatchFlags::IN_OPEN) {
+                    self.opens += 1;
+                } else if ours && event.mask.contains(AddWatchFlags::IN_CLOSE_NOWRITE) {
+                    self.closes += 1;
+                }
+            }
+        }
+    }
+
+    fn moved(&self, name: &str) -> bool {
+        self.moved.iter().any(|moved| moved == name)
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct Caught {
+    root: PathBuf,
+    large: String,
+    out: Output,
 }
 
 #[cfg(target_os = "linux")]
@@ -1552,7 +1588,7 @@ fn large_override(name: &str) -> Result<(PathBuf, String), Box<dyn Error>> {
     let root = scratch::scratch(name)?;
     support::write(&root, "AGENTS.md", "own line\n")?;
     let large = "own override text\n".repeat(1 << 20);
-    support::write(&root, "AGENTS.override.md", &large)?;
+    support::write(&root, OVERRIDE, &large)?;
     Ok((root, large))
 }
 
@@ -1566,37 +1602,146 @@ fn spawn_install(root: &Path) -> Result<std::process::Child, Box<dyn Error>> {
         .spawn()?)
 }
 
+#[cfg(target_os = "linux")]
+fn stopped(pid: u32) -> Result<bool, Box<dyn Error>> {
+    let stat = format!("/proc/{pid}/stat");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        let text = fs::read_to_string(&stat)?;
+        match text
+            .rsplit_once(") ")
+            .and_then(|(_, rest)| rest.chars().next())
+        {
+            Some('T' | 't') => return Ok(true),
+            Some('Z' | 'X') => return Ok(false),
+            _ => std::thread::sleep(PAUSE),
+        }
+    }
+    Err(format!("install {pid} neither stopped nor ended in 30 seconds").into())
+}
+
+#[cfg(target_os = "linux")]
+fn reading_before_the_end(pid: u32, root: &Path) -> Result<bool, Box<dyn Error>> {
+    let file = fs::canonicalize(root.join(OVERRIDE))?;
+    let size = fs::metadata(&file)?.len();
+    for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
+        let entry = entry?;
+        if fs::read_link(entry.path()).is_ok_and(|target| target == file) {
+            let info = fs::read_to_string(format!(
+                "/proc/{pid}/fdinfo/{}",
+                entry.file_name().to_str().ok_or("fd name")?
+            ))?;
+            let pos: u64 = info
+                .lines()
+                .find_map(|line| line.strip_prefix("pos:"))
+                .ok_or("fdinfo pos")?
+                .trim()
+                .parse()?;
+            return Ok(pos < size);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(target_os = "linux")]
+fn append(root: &Path, name: &str) -> Tested {
+    let mut file = fs::OpenOptions::new().append(true).open(root.join(name))?;
+    Ok(std::io::Write::write_all(
+        &mut file,
+        b"appended during install\n",
+    )?)
+}
+
+#[cfg(target_os = "linux")]
+fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested {
+    let said = String::from_utf8(out.stderr.clone())?;
+    let fault = format!(
+        "a run without the edit ended with {:?}: {said}",
+        out.status.code()
+    );
+    if out.status.code() != Some(0) || !said.is_empty() {
+        return Err(fault.into());
+    }
+    let left: Vec<PathBuf> = tree(root)?.into_keys().collect();
+    let right = out.stdout == b"hard-eng install: wrote AGENTS.md, AGENTS.override.md\n"
+        && read(root, "AGENTS.md")? == format!("{}\nown line\n", marked_block())
+        && read(root, OVERRIDE)? == format!("{}\n{large}", override_block())
+        && left == [PathBuf::from("AGENTS.md"), PathBuf::from(OVERRIDE)];
+    if right {
+        Ok(())
+    } else {
+        Err(format!("{fault}, and the files or the output are wrong").into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn catch_window(
+    name: &str,
+    reached: impl Fn(&Seen) -> bool,
+    inside: impl Fn(&Seen, u32, &Path) -> Result<bool, Box<dyn Error>>,
+    edit: &str,
+) -> Result<Caught, Box<dyn Error>> {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    use nix::sys::signal::{Signal, kill};
+    for attempt in 1..=ATTEMPTS {
+        let (root, large) = large_override(&format!("{name}-{attempt}"))?;
+        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+        watch.add_watch(
+            root.as_path(),
+            AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE | AddWatchFlags::IN_MOVED_TO,
+        )?;
+        let mut child = spawn_install(&root)?;
+        let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
+        let mut seen = Seen::default();
+        let hit = loop {
+            seen.take(&watch)?;
+            if reached(&seen) {
+                kill(pid, Signal::SIGSTOP)?;
+                if !stopped(child.id())? {
+                    break false;
+                }
+                seen.take(&watch)?;
+                let hit = inside(&seen, child.id(), &root)?;
+                if hit {
+                    append(&root, edit)?;
+                }
+                kill(pid, Signal::SIGCONT)?;
+                break hit;
+            }
+            if child.try_wait()?.is_some() {
+                seen.take(&watch)?;
+                if reached(&seen) {
+                    break false;
+                }
+                let out = child.wait_with_output()?;
+                return Err(format!(
+                    "install ended with {:?} before the window opened: {}",
+                    out.status.code(),
+                    String::from_utf8(out.stderr)?
+                )
+                .into());
+            }
+            std::thread::sleep(PAUSE);
+        };
+        let out = child.wait_with_output()?;
+        if hit {
+            println!("attempts {attempt}");
+            return Ok(Caught { root, large, out });
+        }
+        installed_without_the_edit(&root, &large, &out)?;
+    }
+    Err(format!("all {ATTEMPTS} attempts missed the window").into())
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn an_edit_to_agents_md_while_the_override_is_read_again_is_kept() -> Tested {
-    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
-    let (root, large) = large_override("install-edit-during-second-read")?;
-    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-    watch.add_watch(
-        root.join("AGENTS.override.md").as_path(),
-        AddWatchFlags::IN_OPEN,
+    let Caught { root, large, out } = catch_window(
+        "install-edit-during-second-read",
+        |seen| seen.opens >= 2,
+        |seen, _, _| Ok(seen.moved("AGENTS.md") && !seen.moved(OVERRIDE)),
+        "AGENTS.md",
     )?;
-    let mut child = spawn_install(&root)?;
-    let mut opens = 0;
-    while opens < 2 {
-        match watch.read_events() {
-            Ok(events) => opens += events.len(),
-            Err(nix::errno::Errno::EAGAIN) if child.try_wait()?.is_none() => {}
-            Err(error) => {
-                return Err(format!("{error}: install ended before its second read").into());
-            }
-        }
-    }
-    pause_and_edit(&child, || {
-        let mut file = fs::OpenOptions::new()
-            .append(true)
-            .open(root.join("AGENTS.md"))?;
-        Ok(std::io::Write::write_all(
-            &mut file,
-            b"appended during install\n",
-        )?)
-    })?;
-    let out = child.wait_with_output()?;
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(0), "{said}");
     assert_eq!(
@@ -1604,44 +1749,23 @@ fn an_edit_to_agents_md_while_the_override_is_read_again_is_kept() -> Tested {
         format!("{}\nown line\nappended during install\n", marked_block()),
         "the edit to AGENTS.md was lost"
     );
-    assert!(read(&root, "AGENTS.override.md")?.ends_with(&format!("\n{large}")));
+    assert!(read(&root, OVERRIDE)?.ends_with(&format!("\n{large}")));
     Ok(())
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() -> Tested {
-    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
-    let (root, large) = large_override("install-edit-after-first-rename")?;
-    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-    watch.add_watch(root.as_path(), AddWatchFlags::IN_MOVED_TO)?;
-    let mut child = spawn_install(&root)?;
-    loop {
-        match watch.read_events() {
-            Ok(events)
-                if events.iter().any(|event| {
-                    event.name.as_deref() == Some(std::ffi::OsStr::new("AGENTS.md"))
-                }) =>
-            {
-                break;
-            }
-            Ok(_) => {}
-            Err(nix::errno::Errno::EAGAIN) if child.try_wait()?.is_none() => {}
-            Err(error) => {
-                return Err(format!("{error}: install ended before its first rename").into());
-            }
-        }
-    }
-    pause_and_edit(&child, || {
-        let mut file = fs::OpenOptions::new()
-            .append(true)
-            .open(root.join("AGENTS.override.md"))?;
-        Ok(std::io::Write::write_all(
-            &mut file,
-            b"appended during install\n",
-        )?)
-    })?;
-    let out = child.wait_with_output()?;
+    let Caught { root, large, out } = catch_window(
+        "install-edit-after-first-rename",
+        |seen| seen.moved("AGENTS.md"),
+        |seen, pid, root| {
+            Ok(!seen.moved(OVERRIDE)
+                && seen.closes < 2
+                && (seen.opens < 2 || reading_before_the_end(pid, root)?))
+        },
+        OVERRIDE,
+    )?;
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(
