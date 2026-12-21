@@ -1,10 +1,11 @@
-"""A picture is held back only by the evidence of its own newest read on the branch, and a dispute under that read must still hold."""
+"""A picture is held back only by the evidence of its own newest read on the branch: a dispute under that read must still hold, and pictures with clean reads in several records are held back together, each with the evidence of its own record."""
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
-from conftest import commit
+from conftest import commit, git
 from test_look import (
     PNG,
     full_plan,
@@ -17,10 +18,12 @@ from test_look import (
     prompt_text,
     run_look,
 )
+from test_look_decision_placement import capture_record
 from test_look_dispute import dispute, record_file, stored
 from test_look_ends import CHOICE, NEW, PLAN
-from test_look_findings_cover import answer, sent_files
-from test_look_full_read import unsent_log
+from test_look_facts import values
+from test_look_findings_cover import answer, sent_files, sha
+from test_look_full_read import head_of, passes_of, unsent_log
 from test_look_rename import capture, move
 
 project = pytest.fixture(look_project)
@@ -258,3 +261,151 @@ def test_a_stale_dispute_gives_a_full_read_after_a_design_change(
     prompt = prompt_text(tmp_path / "claude.log")
     assert "This is a design-delta read" not in prompt
     assert "Brand navy on every header bar." in prompt
+
+
+def each_read_alone(
+    tmp_path: Path, project: Path, count: int, same_head: bool = False
+) -> tuple[list[Path], list[str]]:
+    """`count` pictures, each with a clean read in a run of its own; returns them and the head of each run."""
+    with_decision(project)
+    images = make_images(project, count)
+    heads = []
+    for image in images:
+        if heads and not same_head:
+            next_head(project)
+        assert sent(tmp_path, project, [image])[0] == [image.name]
+        heads.append(head_of(project))
+    return images, heads
+
+
+@pytest.mark.parametrize("later", [False, True], ids=["last-head", "later-head"])
+@pytest.mark.parametrize("same_head", [False, True], ids=["two-heads", "one-head"])
+@pytest.mark.parametrize("count", [2, 3])
+def test_pictures_with_clean_reads_in_separate_records_start_no_read_together(
+    tmp_path: Path, project: Path, count: int, same_head: bool, later: bool
+) -> None:
+    images, heads = each_read_alone(tmp_path, project, count, same_head)
+    if later:
+        next_head(project)
+    files, record = sent(tmp_path, project, images)
+    assert (files, record["outcome"]) == ([], "clean")
+    entries = listed(record, "images")
+    assert [item["file"] for item in entries] == [image.name for image in images]
+    assert [item["carried_from"] for item in entries] == heads
+    assert passes_of(record) == [[head] for head in heads]
+
+
+def test_a_new_picture_beside_two_records_is_the_only_one_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images, heads = each_read_alone(tmp_path, project, 2)
+    images.append(images[0].with_name("after-9.png"))
+    images[2].write_bytes(PNG + b"a third screen")
+    next_head(project)
+    files, record = sent(tmp_path, project, images)
+    assert files == ["after-9.png"]
+    assert passes_of(record) == [*([head] for head in heads), [head_of(project)]]
+
+
+def test_a_newer_fail_is_not_covered_by_an_older_clean_read_in_another_record(
+    tmp_path: Path, project: Path
+) -> None:
+    images, _ = each_read_alone(tmp_path, project, 2)
+    next_head(project)
+    faint = "Accessibility: Fail — image-1.png: the hint is faint [judgement] Fix: change it."
+    text = good_answer(1).replace("Accessibility: Pass — looked at it", faint)
+    text = text.replace("VERDICT: clean", "VERDICT: findings")
+    record = sent(tmp_path, project, images[:1], text, "--all")[1]
+    assert record["outcome"] == "findings"
+    next_head(project)
+    assert sent(tmp_path, project, images)[0] == ["after-0.png"]
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)], ids=["in-order", "reversed"])
+def test_joined_records_keep_the_evidence_of_each_entry(
+    tmp_path: Path, project: Path, order: tuple[int, int]
+) -> None:
+    images, line = cleared(tmp_path, project)
+    first = head_of(project)
+    images.append(images[0].with_name("after-1.png"))
+    images[1].write_bytes(PNG + b"another screen")
+    next_head(project)
+    assert sent(tmp_path, project, images[1:])[0] == ["after-1.png"]
+    second = head_of(project)
+    next_head(project)
+    files, record = sent(tmp_path, project, [images[place] for place in order])
+    assert files == []
+    assert passes_of(record) == [[[first], [second]][place] for place in order]
+    (kept,) = listed(record, "disputes")
+    assert (kept["carried_from"], kept["images"], kept["decisions"]) == (
+        first,
+        [sha(images[0])],
+        [f"{PLAN}:{line} {CHOICE}"],
+    )
+    (moved,) = listed(record, "not_counted")
+    assert moved["item"] == NEW.replace("image-1", f"image-{order.index(0) + 1}")
+    edit(project, "moved")
+    assert sent(tmp_path, project, images)[0] == ["after-0.png"]
+
+
+def beside_a_fail(tmp_path: Path, project: Path, good: Path, name: str) -> None:
+    """A run on this picture and a new one, `name`, that fails only the new one."""
+    bad = good.with_name(name)
+    bad.write_bytes(PNG + name.encode())
+    text = answer(2, "image-2.png: the card is cramped")
+    files, record = sent(tmp_path, project, [good, bad], text)
+    assert (files, record["outcome"]) == ([good.name, name], "findings")
+    next_head(project)
+
+
+def test_findings_records_alone_never_cover_the_whole_set(
+    tmp_path: Path, project: Path
+) -> None:
+    with_decision(project)
+    images = make_images(project, 2)
+    beside_a_fail(tmp_path, project, images[0], "bad-0.png")
+    beside_a_fail(tmp_path, project, images[1], "bad-1.png")
+    assert sent(tmp_path, project, images)[0] == ["after-0.png"]
+
+
+def test_a_clean_record_gives_the_verdict_beside_a_findings_record(
+    tmp_path: Path, project: Path
+) -> None:
+    with_decision(project)
+    images = make_images(project, 2)
+    assert sent(tmp_path, project, images[:1])[0] == ["after-0.png"]
+    next_head(project)
+    beside_a_fail(tmp_path, project, images[1], "bad-1.png")
+    files, record = sent(tmp_path, project, images)
+    assert (files, record["outcome"]) == ([], "clean")
+    assert not any(": Fail" in str(line) for line in cast(list[str], record["rules"]))
+
+
+def test_the_same_set_at_the_same_head_is_read_again_after_one_key_changed(
+    tmp_path: Path, project: Path
+) -> None:
+    with_decision(project)
+    images = make_images(project, 2)
+    capture(images[0], project, "/leads")
+    capture(images[1], project, "/deals")
+    names = [image.name for image in images]
+    assert sent(tmp_path, project, images)[0] == names
+    capture_record(images[1], "/deals", values(), head_of(project))
+    assert sent(tmp_path, project, images)[0] == names
+
+
+def test_the_equal_tree_notice_names_each_record_that_holds_a_picture_back(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with_decision(project)
+    images = make_images(project, 2)
+    heads = []
+    for image in images:
+        assert sent(tmp_path, project, [image])[0] == [image.name]
+        heads.append(head_of(project))
+        git(project, "commit", "-q", "--allow-empty", "-m", "the same tree")
+    capsys.readouterr()
+    assert sent(tmp_path, project, images)[0] == []
+    out = capsys.readouterr().out
+    for head in heads:
+        assert f"look: carried across an equal tree from {head}: the code" in out
