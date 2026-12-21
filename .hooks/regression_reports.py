@@ -19,7 +19,7 @@ from regression_commands import (
     pytest_report_contexts,
     pytest_split_args,
 )
-from regression_js_dart import _resolve_grouped_title
+from regression_js_dart import _resolve_grouped_title, bun_parts
 from regression_shell import (
     expand_shell_value,
     shell_segments,
@@ -544,36 +544,60 @@ def _xcode_selected(
     return _xcode_node_matches(nodes, target, cls, leaf, result)
 
 
+def _report_directory(root: Path, group: Group, gate: Gate) -> Path | None:
+    pkg = root / group["path"]
+    command = gate["command"]
+    if group.get("language") == "javascript":
+        _, args, cwd, _ = bun_parts(command, pkg, repo_root=root)
+        return cwd if args else None
+    if group.get("language") == "python":
+        contexts = _python_shell_contexts(command, pkg, os.environ, repo_root=root)
+        dirs = {
+            _uv_exec_dir(tokens[: i + 1], cwd, {**os.environ, **env}, root)
+            for env, _, cwd, tokens, i, _, _ in contexts
+        }
+        return dirs.pop() if len(dirs) == 1 else None
+    return (
+        None if any(seg[0] == "cd" for seg in shell_segments(command) if seg) else pkg
+    )
+
+
+def _report_files(report: Path, group: Group) -> set[str]:
+    if group.get("language") == "dart":
+        return {
+            str(suite["path"])
+            for event in dart_events(report)
+            if isinstance(suite := event.get("suite"), dict) and suite.get("path")
+        }
+    return {file for elem in junit_root(report).iter() if (file := elem.get("file"))}
+
+
 def report_names_file(
     root: Path, group: Group, gate: Gate, path: str, since: float
-) -> bool:
+) -> bool | None:
+    """An uncertain path leaves the gates tied, even if another report matches."""
     tests = gate.get("report", {}).get("tests")
     if not tests:
         return False
     report = root / group["path"] / tests
-    rel = _rel_to(path, group["path"])
     try:
         if report.stat().st_mtime < since:
             return False
-        if group.get("language") == "dart":
-            return any(
-                isinstance(suite := event.get("suite"), dict)
-                and bool(file := str(suite.get("path") or ""))
-                and _path_matches_attr(file, rel, path)
-                for event in dart_events(report)
-            )
-        xml = junit_root(report)
+        files = _report_files(report, group)
+        cwd = _report_directory(root, group, gate)
+        target = (root / path).resolve()
+        matched = False
+        for file in files:
+            name = Path(file.replace("\\", "/"))
+            if not name.is_absolute() and cwd is None:
+                return None
+            if ((cwd or root) / name).resolve() == target:
+                matched = True
+            elif path.endswith(f"/{name.as_posix()}"):
+                return None
+        return matched
     except (OSError, ValueError, ET.ParseError):
         return False
-    mods = {p.removesuffix(".py").replace("/", ".") for p in (path, rel)}
-    return any(
-        _path_matches_attr(file, rel, path)
-        if (file := elem.get("file"))
-        else group.get("language") == "python"
-        and bool(cn := elem.get("classname"))
-        and _py_mod_match(cn, mods, None)
-        for elem in xml.iter()
-    )
 
 
 def resolve_head_node(
