@@ -77,10 +77,10 @@ def _layout(root: Path, installer: ModuleType, layout: str) -> GateConfig:
     config = app_config(installer, root)
     for group in config["packages"]:
         group["depends_on"] = []
-    if layout in {"uv-workspace", "shared"}:
+    if layout in {"uv-workspace", "shared", "shared-nested"}:
         checks = config["packages"][0]["checks"]
         lock = next(g for g in checks if g["role"] == "lockfiles")
-        if layout == "shared":
+        if layout != "uv-workspace":
             checks.remove(lock)
             config["shared"].append(lock)
         else:
@@ -123,6 +123,7 @@ def _loses_install(
         "flutter",
         "dart-workspace",
         "shared",
+        "shared-nested",
         "uv-workspace",
         "bun-workspace",
         "nested",
@@ -138,9 +139,18 @@ def test_validated_install_grants(
     locks = [
         (g, gt) for g in groups for gt in g["checks"] if gt.get("role") == "lockfiles"
     ]
-    assert len(locks) == (2 if layout in {"nested", "same-folder"} else 1)
+    assert len(locks) == (
+        2 if layout in {"nested", "same-folder", "shared-nested"} else 1
+    )
     for owner, lock in locks:
         missing = _loses_install(root, config, owner, lock)
+        if layout == "shared-nested":
+            if owner["checks"] is config["shared"]:
+                assert [g["path"] for g in missing] == ["."]
+                missing = config["packages"]
+            else:
+                assert not missing
+                missing = [owner]
         with project_files.keeping("references"):
             gate_config.validate_required_checks(root, config)
             _compare_stops(root, groups, owner, lock, missing)
