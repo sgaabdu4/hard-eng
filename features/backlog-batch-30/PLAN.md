@@ -134,6 +134,16 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous local implementation and commits under the builder brief. The coordinator owns review and delivery.
 
+Review declined: .hooks/ci_usage.py:436 a `compare` reply for another base commit, a tree that is not a commit ID, or a merged request of another repository :: the call names the one object in its address, and the host answers for that object; the other readers take such replies the same way: `.hooks/shipping.py:862` reads the `compare` reply of `_compare` without a look at its commits, and `.hooks/shipping.py:607` (`_push_runs`) reads the runs of one repository and one commit and compares only the branch. The other part of this finding, two merged requests with one head commit, is fixed by point 4 of ruling A.
+
+Review declined: .hooks/ci_usage.py:274 a `git/commits/<commit>` reply for another commit :: the call names the one object in its address, and the host answers for that object; the other readers take such replies the same way: `.hooks/shipping.py:862` reads the `compare` reply of `_compare` without a look at its commits, and `.hooks/shipping.py:607` (`_push_runs`) reads the runs of one repository and one commit and compares only the branch.
+
+Review declined: .hooks/ci_usage.py:309 a request whose `label` names another branch than its own `ref` :: the call names the one object in its address, and the host answers for that object; the other readers take such replies the same way: `.hooks/shipping.py:862` reads the `compare` reply of `_compare` without a look at its commits, and `.hooks/shipping.py:607` (`_push_runs`) reads the runs of one repository and one commit and compares only the branch. The label and the ref come from one reply about one request.
+
+Review declined: .hooks/ci_usage.py:338 a workflow run of another repository in the reply for this repository :: the call names the one object in its address, and the host answers for that object; the other readers take such replies the same way: `.hooks/shipping.py:862` reads the `compare` reply of `_compare` without a look at its commits, and `.hooks/shipping.py:607` (`_push_runs`) reads the runs of one repository and one commit and compares only the branch. The other finding on this line, the names with uppercase letters and the deleted fork, is fixed by point 6 of ruling A.
+
+Review declined: .hooks/ci_usage.py:585 push runs and check suites of another repository or another commit in the reply for this one :: the call names the one object in its address, and the host answers for that object; the other readers take such replies the same way: `.hooks/shipping.py:862` reads the `compare` reply of `_compare` without a look at its commits, and `.hooks/shipping.py:607` (`_push_runs`) reads the runs of one repository and one commit and compares only the branch. The other parts of this finding, a push with only another workflow file and a newer run of another file that jumps over a failed push, are fixed by ruling B.
+
 ## Acceptance + steps
 
 - [ ] #1639, problem 1, the head contains the previous base → `tests/test_ci_usage.py::test_push_reuses_passed_pull_request_tree` ahead and identical keep reuse.
