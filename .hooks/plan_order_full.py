@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
+from plans import _parse_sections
 from py_test_boundaries import has_py_test, py_case_unresolvable
 from test_boundaries import (
     TEMPLATE_SUFFIXES,
@@ -248,14 +249,12 @@ def full_regression_first(
     missing = {plan for plan, (rows, bad) in fixes.items() if bad or not rows}
     exempt = plan_order.old_fix_plans(branch, missing)
     for plan, (rows, _) in fixes.items():
-        if plan in missing:
-            if plan not in exempt:
-                problems.append(
-                    f"{plan}: the Same cause line names a fix, so it needs an "
-                    f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
-                    "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
-                )
-            continue
+        if plan in missing and plan not in exempt:
+            problems.append(
+                f"{plan}: the Same cause line names a fix, so it needs an "
+                f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
+                "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
+            )
         found, ready = row_order_problems(branch, plan, rows, "regression")
         problems += found
         candidates += ready
@@ -287,11 +286,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
             continue
         if is_hotfix_text(text):
             hotfixes[name] = text
-        try:
-            sections = plan_order.plan_sections(text, allow_placeholders=True)
-        except (ValueError, KeyError):
-            found[name] = []
-            continue
+        sections, _ = _parse_sections(text, allow_placeholders=True)
         rows = plan_order.CHECKBOX_REST.findall(sections.get("Acceptance + steps", ""))
         found[name] = [
             (p, node) for rest in rows for p, _, node in row_references(rest)
@@ -331,7 +326,9 @@ def _full_order_problems(
             branch, found.plans, skip=landed
         ) + full_plan_first(extra, landed_plans)
     judged_fixes = {
-        k: v for k, v in found.fixes.items() if k not in landed or (v[0] and not v[1])
+        k: (rows, bad and k not in landed)
+        for k, (rows, bad) in found.fixes.items()
+        if k not in landed or rows
     }
     fix_issues, candidates = full_regression_first(extra, judged_fixes)
     if pin_issues:
@@ -389,4 +386,6 @@ def full_order_problem(root: Path, point: str) -> None:
             branch, sorted(mocks), features, patterns
         )
     if problems:
-        raise ValueError("; ".join(problems))
+        from plan_parent import PlanFaults
+
+        raise PlanFaults(problems)

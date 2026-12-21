@@ -72,8 +72,9 @@ Authority: Autonomous work under the coordinator's batch 25 brief, local commits
 
 ## Acceptance + steps
 
-- [ ] Regression: A deferred plan fault in plan A and a wrong row in plan B: both lines print, the proofs of the rows that the fault does not touch run, and the skipped-test report runs. (Brief, end 1) → `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof` in `.hooks/process_group.py` and `.hooks/change_size.py`
-- [ ] Regression: A malformed row and a good row in one plan: the form line prints, and the good row is a candidate that is proved, failed or owed. (Brief, end 2) → `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row` in `.hooks/plan_order_full.py`
+- [ ] Regression: A deferred plan fault in plan A and a wrong row in plan B: both lines print, the proofs of the rows that the fault does not touch run, and the skipped-test report runs. (Brief, end 1) → `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof` in `.hooks/process_group.py` and `.hooks/change_size.py`, `.hooks/plans.py` and `.hooks/plan_order_full.py`
+- [ ] Regression: A malformed row and a good row in one plan: the form line prints, and the good row is a candidate that is proved, failed or owed. (Brief, end 2) → `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row` in `.hooks/plan_order_full.py` and `.hooks/plan_parent.py`
+- [ ] Regression: A deferred plan fault does not stop the skipped-test report or the proofs of other rows. (#1634, Wanted 2, cached push followed by full history) → `tests/test_failure_recap.py::test_a_cached_push_keeps_the_good_row_when_full_history_fails` in `.hooks/regression_red.py`
 - [ ] Regression: A failed lockfile gate owes only the proofs of the group or groups that it serves, with batch 16's owed words. The proofs of other groups run. (Brief, end 3) → `tests/test_failure_recap.py::test_a_failed_lock_keeps_independent_proofs` in `.hooks/regression_red.py`, `.hooks/gate_schedule.py` and `.hooks/dependency_graph.py`
 - [ ] Logic: One run reports every failure that does not depend on another. Batch 16's end block lists each of them and its count is right. (Brief, end 4 and #1634, Wanted 8) → `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof`, `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row`, `tests/test_failure_recap.py::test_a_failed_lock_keeps_independent_proofs`
 - [ ] Logic: A run with none of these faults: same output, same exit code and same process starts as `origin/develop`. (Brief, end 5) → `tests/test_failure_recap.py::test_a_clean_run_keeps_its_output_and_starts`
@@ -89,7 +90,7 @@ Authority: Autonomous work under the coordinator's batch 25 brief, local commits
 - [ ] Logic: the final line counts the failures that are not gates. (#1634 comment) → `tests/test_failure_recap.py::test_a_failed_lock_keeps_independent_proofs`, `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row`, `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof`
 - [ ] Logic: Nothing else stops a proof. List each stop that the code has today and say for each: kept (with the need), or removed. (Closed rules) → N/A — report the inventory, including stops before selection and the valid head result needed for red proof.
 - [ ] Logic: its fix commit must exist. (Closed rules) → `tests/test_regression_owed.py::test_a_missing_fix_owes_the_proof`
-- [ ] Logic: keep your change inside `check_regressions` to the fewest lines, in one commit of its own, and say which lines they are (Opening) → N/A — one fix commit for #1634, with the change in this function isolated to one deletion for S1.
+- [ ] Logic: keep your change inside `check_regressions` to the fewest lines, in one commit of its own, and say which lines they are (Opening) → N/A — one fix commit for #1634, with the change in this function isolated to the global lock and cached order returns for S1.
 - [ ] Logic: No hook reaches this code. Prove it with `hook_work.py` (Closed rules) → N/A — trace proof entry and measure all hooks. Stop and pre-push do reach finish_check, so keep their narrow paths.
 - [ ] Logic: Added work is allowed only when it is the fix itself and runs only in the fixed case (Ends for every fix) → N/A — review the paths and compare process starts.
 - [ ] Logic: Each end 1 to 3 as a test that fails on `origin/develop` with one line where two are owed. (Tests) → N/A — retain the failing output for all three before editing code.
@@ -129,11 +130,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Focused runs, static, quick, order and hook measurements pending.
+Evidence: Focused pytest passed 845 tests. Before the fix seven cases failed on assertions and two controls passed. The clean proof kept both lines, a passing exit and 11 process starts in finish_check. Static, quick, commit order and hook measurements pending.
 E2E: N/A — no user journey.
 Real service: N/A — local history and test reports only.
 AI calls: N/A — the check calls no model.
-Retro: Escaped bugs in the tests gate. The three Regression rows reproduce the deferred fault, malformed row and lockfile stops before the fix. Their tests are the prevention.
+Retro: Escaped bugs in the tests gate. The four Regression rows failed on the base and now pass. They cover plan structure, both missing row fields, cached history and a shared lock. Reader corrections → coverage rows and `tests/test_regression_owed.py::test_a_missing_fix_owes_the_proof`. The first clean comparison guessed five process starts before measuring eleven → capture the actual base count before repair. Lint and format findings → focused checks before the fix commit.
 
 Delivery target: Merge
 Delivery: Pending — coordinator review, hosted checks and merge.

@@ -25,6 +25,50 @@ def owner_language(by_path: dict[str, Group], name: str) -> str | None:
     return by_path[max(matches, key=len)].get("language") if matches else None
 
 
+def failed_locks(groups: list[Group], failed: set[str]) -> list[Group]:
+    from gate_times import gate_key
+
+    return [
+        group
+        for group in groups
+        for gate in group["checks"]
+        if gate.get("role") == "lockfiles" and gate_key(group, gate, None) in failed
+    ]
+
+
+def needs_lock(group: Group, owner: Group) -> bool:
+    home, path = PurePosixPath(group["path"]), PurePosixPath(owner["path"])
+    return path in home.parents or (
+        path == home
+        and (
+            not owner.get("language") or owner.get("language") == group.get("language")
+        )
+    )
+
+
+def independent_tests(
+    ordered: list[tuple[Group, Gate]],
+    owner: Group,
+    waiting: list[int],
+    finished: set[int],
+) -> list[int]:
+    import os
+
+    kept = [
+        i
+        for i in waiting
+        if ordered[i][1].get("role") in {"lockfiles", "generated", "tests"}
+        and not needs_lock(ordered[i][0], owner)
+    ]
+    if os.environ.get("HARD_ENG_PUSH_REF") or not any(
+        ordered[i][1].get("role") == "tests" for i in kept
+    ):
+        print("Dependency setup failed; remaining checks were not run.")
+        return []
+    finished.update(set(waiting).difference(kept))
+    return kept
+
+
 def child_groups(group: Group, role: str | None, groups: list[Group]) -> list[Group]:
     """Groups below this one in its language that have a gate of the same role."""
     return [

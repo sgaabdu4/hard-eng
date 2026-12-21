@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import run_recap
 from change_size import judged_point
 from dart_test_report import dart_event_lines
+from dependency_graph import failed_locks, needs_lock
 from gate_config import TEST_FOLDERS, Gate, Group
 from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
@@ -256,12 +257,20 @@ def _targets(
     tally = tally or run_recap.Tally()
     executed = _all_test_groups(groups)
     failed = set(failed_gates)
+    locks = failed_locks(groups, failed) if failed else []
     blocks = [_gate_block(root, g, gt, failed, installs) for g, gt in executed]
     eligible = [pair for pair, why in zip(executed, blocks, strict=True) if not why]
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
     for cand in cands:
         path, leaf, node, files, fix_sha = cand
+        if (
+            locks
+            and (ranked := _ranked_owners(path, executed, root))
+            and any(needs_lock(ranked[0][0], g) for g in locks)
+        ):
+            tally.owe(run_recap.LOCKFILE, cand)
+            continue
         owners = _ranked_owners(path, eligible, root)
         if owners and swift_lock(owners[0][0], files):
             tally.owe(run_recap.SWIFT_LOCK, cand)
@@ -806,15 +815,6 @@ def _prep_key(root: Path, group: Group, gate: Gate) -> tuple[str, str | None, st
             or "",
         )
     return (pkg, lang, "")
-
-
-def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
-    return any(
-        gate_key(g, gt, None) in failed
-        for g in groups
-        for gt in g["checks"]
-        if gt.get("role") == "lockfiles"
-    )
 
 
 def _start_after_build(
