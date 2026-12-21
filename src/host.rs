@@ -151,6 +151,8 @@ struct Jobs {
 pub struct ArtifactRun {
     pub id: u64,
     pub head_sha: String,
+    pub repository_id: Option<u64>,
+    pub head_repository_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -165,6 +167,7 @@ pub struct Artifact {
 pub struct Compared {
     pub base_commit: Option<Sha>,
     pub merge_base_commit: Sha,
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
