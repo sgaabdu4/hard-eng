@@ -626,18 +626,22 @@ def test_command_alias(tmp_path: Path) -> None:
         (TEST, TEST, "SSK", ""),
         (
             "      - id: prior",
-            "      - if: github.event_name == 'pull_request'\n"
-            "        run: echo setup\n"
-            "      - id: prior",
+            (
+                "      - if: github.event_name == 'pull_request'\n"
+                "        run: echo setup\n"
+                "      - id: prior"
+            ),
             "SKSS",
             f"{ASK}: remove if before the reuse step.",
         ),
         (GATE, GATE + " && false", "SSK", ONLY),
         (
             LAST,
-            "      - env:\n"
-            "          COVERED: ${{ steps.prior.outputs.reused }}\n"
-            '        run: if [ "$COVERED" != true ]; then ./scripts/test.sh; fi\n',
+            (
+                "      - env:\n"
+                "          COVERED: ${{ steps.prior.outputs.reused }}\n"
+                '        run: if [ "$COVERED" != true ]; then ./scripts/test.sh; fi\n'
+            ),
             "SSS",
             ONLY,
         ),
@@ -650,10 +654,12 @@ def test_command_alias(tmp_path: Path) -> None:
         ),
         (
             f"run: {TEST}",
-            "env:\n"
-            "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}\n"
-            "          GH_TOKEN: ${{ github.token }}\n"
-            f'        run: {UV} .hooks/hard-eng.py check --base "$BASE_SHA"',
+            (
+                "env:\n"
+                "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}\n"
+                "          GH_TOKEN: ${{ github.token }}\n"
+                f'        run: {UV} .hooks/hard-eng.py check --base "$BASE_SHA"'
+            ),
             "SSS",
             f"{WORK}: {OTHER}",
         ),
