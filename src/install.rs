@@ -139,6 +139,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             }
         }
     }
+    let mut written = Vec::new();
     for (name, text) in first_read.iter().filter(|_| !ready.is_empty()) {
         let now = match read(root, name) {
             Ok(now) => now.map(|now| now.text),
@@ -149,21 +150,30 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         };
         if now != *text {
             remove_all(&ready);
-            return Err(InstallError::new(
-                format!("{name} changed while install ran, so install wrote nothing."),
-                "let the other edit finish".into(),
-            ));
+            return Err(changed(name, &written));
         }
-    }
-    let mut written = Vec::new();
-    for (index, (name, temp)) in ready.iter().enumerate() {
+        let Some((_, temp)) = ready.iter().find(|(ready_name, _)| ready_name == name) else {
+            continue;
+        };
         if let Err(error) = fs::rename(temp, root.join(name)) {
-            remove_all(ready.get(index..).unwrap_or_default());
+            remove_all(&ready);
             return Err(write_failed(name, &error, &written));
         }
         written.push(*name);
     }
     Ok(Outcome { written })
+}
+
+fn changed(name: &str, written: &[&str]) -> InstallError {
+    let reason = if written.is_empty() {
+        format!("{name} changed while install ran, so install wrote nothing.")
+    } else {
+        format!(
+            "{name} changed while install ran, so install did not write it. {} is already written, and the next run writes the rest.",
+            written.join(", ")
+        )
+    };
+    InstallError::new(reason, "let the other edit finish".into())
 }
 
 fn write_failed(name: &str, error: &io::Error, written: &[&str]) -> InstallError {
