@@ -88,10 +88,8 @@ def _refusals(
     return lines, shas
 
 
-def _join(
-    root: Path, ours: str, member: str, base: str
-) -> tuple[str, list[str]] | None:
-    """The joined tree and the files that conflict, none when the member joins; None when the member shares no history with the base."""
+def _join(root: Path, ours: str, member: str) -> tuple[str, str, list[str]]:
+    """The result of one join by exit code alone: joined, conflict or none for no shared history, with the tree and the files that Git names."""
     done = _run(
         root,
         [
@@ -106,12 +104,17 @@ def _join(
     )
     tree, *files = done.stdout.split("\0")
     if done.returncode in (0, 1) and OBJECT_ID.fullmatch(tree):
-        return tree, [name for name in files if name]
-    if done.returncode not in (0, 1):
-        shared = _run(root, ["merge-base", "--all", base, member])
+        kind = "conflict" if done.returncode else "joined"
+        return kind, tree, [name for name in files if name]
+    if done.returncode == 128:
+        shared = _run(root, ["merge-base", "--all", ours, member])
         if shared.returncode == 1 and not shared.stdout:
-            return None
+            return "none", "", []
     raise _failed(done)
+
+
+def _files(names: list[str]) -> str:
+    return f"Files: {', '.join(names)}." if names else "Git names no file."
 
 
 def _member_line(
@@ -124,25 +127,23 @@ def _member_line(
 ) -> tuple[str, str]:
     """The line of one member, and the tree so far when it joins."""
     name, sha = member
-    first = _join(root, head, sha, tip)
-    if first is not None and not first[1]:
-        return f"{name}: joins.", first[0]
-    second = None if first is None else _join(root, tip, sha, tip)
-    if first is None or second is None:
+    first, tree, files = _join(root, head, sha)
+    if first == "joined":
+        return f"{name}: joins.", tree
+    second, _, base_files = (
+        _join(root, tip, sha) if first == "conflict" else (first, tree, files)
+    )
+    if second == "none":
         return (
             f"{name}: does not join; Git finds no history here that it shares with the base {branch}.",
             "",
         )
-    if second[1]:
-        files = ", ".join(second[1])
+    if second == "conflict":
         return (
-            f"{name}: does not join the base {branch} at {tip[:12]}; rebase it onto the base. Files: {files}.",
+            f"{name}: does not join the base {branch} at {tip[:12]}; rebase it onto the base. {_files(base_files)}",
             "",
         )
-    return (
-        f"{name}: does not join after {', '.join(before)}. Files: {', '.join(first[1])}.",
-        "",
-    )
+    return f"{name}: does not join after {', '.join(before)}. {_files(files)}", ""
 
 
 def _candidate(root: Path, base: str, members: Sequence[str]) -> tuple[list[str], int]:
