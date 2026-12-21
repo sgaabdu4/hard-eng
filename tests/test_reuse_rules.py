@@ -48,8 +48,7 @@ def test_example(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "words",
     [
-        "`ubuntu-latest` has the GitHub CLI and not uv: install uv before the reuse "
-        "step, as the project's Hard Eng job does.",
+        "`ubuntu-latest` has the GitHub CLI and not uv: install uv before the reuse step, as the project's Hard Eng job does.",
         "Steps before the reuse step have no `if`.",
         "Give the reuse step an `id`.",
         "`if: steps.<id>.outputs.reused != 'true'`",
