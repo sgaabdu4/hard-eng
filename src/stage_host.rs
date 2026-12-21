@@ -503,7 +503,7 @@ fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'sta
 fn job_fault(job: &Job, run: &Run, steps: &[Step]) -> Result<(), &'static str> {
     holds(job.run_id == Some(run.id), "jobs.jobs[].run_id")?;
     holds(
-        job.head_branch.is_some() && job.head_branch == run.head_branch,
+        job.head_branch == run.head_branch,
         "jobs.jobs[].head_branch",
     )?;
     holds(
@@ -563,15 +563,15 @@ fn run_inputs(ask: &Ask, spec: &JobSpec, request: &Request) -> Option<String> {
 
 fn owner_fault(owner: &ArtifactRun, run: &Run, request: &Request) -> Result<(), &'static str> {
     holds(
-        owner.head_branch.is_some() && owner.head_branch == run.head_branch,
+        owner.head_branch == run.head_branch,
         "artifacts.artifacts[].workflow_run.head_branch",
     )?;
     holds(
-        request.repo_id.is_some() && owner.repository_id == request.repo_id,
+        owner.repository_id == request.repo_id,
         "artifacts.artifacts[].workflow_run.repository_id",
     )?;
     holds(
-        request.repo_id.is_some() && owner.head_repository_id == request.repo_id,
+        owner.head_repository_id == request.repo_id,
         "artifacts.artifacts[].workflow_run.head_repository_id",
     )
 }
