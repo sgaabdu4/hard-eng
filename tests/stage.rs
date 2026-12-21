@@ -43,6 +43,7 @@ fn trusted(job: &JobSpec, stage: Stage, run_id: &str, base: &str) -> Prior {
             run_id: run_id.into(),
             job: job.name.clone(),
             tree: TREE.into(),
+            inputs: Some(identity(job, TREE, base)),
             head_holds_base: true,
             attempt: 1,
             newest_attempt: 1,
@@ -281,6 +282,46 @@ fn a_changed_tool_pin_runs_again() {
 }
 
 #[test]
+fn a_record_that_names_the_wanted_identity_does_not_cover_other_host_inputs() {
+    let release_source = job("release-source", Class::Diff);
+    let mut prior = base_push_prior(&release_source);
+    if let Found::Record(record) = &mut prior.found {
+        record.inputs = identity(&release_source, TREE, RELEASE_BASE);
+    }
+    assert_eq!(
+        plan(
+            &release_request(),
+            std::slice::from_ref(&release_source),
+            &priors_of(vec![prior])
+        ),
+        vec![run("release-source", Reason::OtherInputs)]
+    );
+    let changes: [fn(&mut JobSpec); 2] = [
+        |spec| spec.definition = "definition-2".into(),
+        |spec| spec.tools = "tool-pins-2".into(),
+    ];
+    for change in changes {
+        assert_eq!(
+            planted(|_, spec, prior| {
+                change(spec);
+                if let Found::Record(record) = &mut prior.found {
+                    record.inputs = identity(spec, TREE, PUSH_BASE);
+                }
+            }),
+            vec![run("lint", Reason::OtherInputs)]
+        );
+    }
+}
+
+#[test]
+fn host_inputs_that_the_host_cannot_give_run_the_job() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.inputs = None),
+        vec![run("lint", Reason::InputsUnknown)]
+    );
+}
+
+#[test]
 fn a_run_with_no_record_artifact_runs_again() {
     assert_eq!(
         planted(|_, _, prior| prior.found = Found::NoArtifact),
@@ -344,6 +385,7 @@ fn each_reason_has_its_own_word() {
         Reason::ForgedWriter,
         Reason::OtherRun,
         Reason::OtherInputs,
+        Reason::InputsUnknown,
         Reason::ScopeNotHeld,
         Reason::StoreHit,
         Reason::LiveJob,
