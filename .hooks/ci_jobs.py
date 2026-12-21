@@ -223,18 +223,14 @@ def bootstrap_bun(tools: list[str]) -> str | None:
 
 
 def _print_impact_tools(
-    root: Path, needed: list[Group], groups: list[Group], is_shard: bool, base: str
-) -> list[str]:
-    from ci_setup import impact_tools
-
-    tools = impact_tools(root, needed, groups, base)
+    root: Path, needed: list[Group], tools: list[str], is_shard: bool
+) -> None:
     print("tools=" + " ".join(tools))
     if not is_shard:
         from tool_setup import required_native_packages
 
         if native := required_native_packages(root, needed):
             print("native_tools=" + " ".join(native))
-    return tools
 
 
 def impact_outputs(
@@ -246,7 +242,7 @@ def impact_outputs(
 ) -> int:
     """Tell CI the runner, the tools and whether Swift is affected, before tools exist."""
     from ci_mise_cache import mise_store_kept, proven_outputs
-    from ci_setup import push_base, require_ci_base
+    from ci_setup import impact_tools, push_base, require_ci_base
     from dependency_graph import DOCS_ROLES
     from gate_config import affected_groups, config_groups, parse_config
     from gate_times import STORE_VARIABLE
@@ -299,20 +295,21 @@ def impact_outputs(
         return 0
     config = parse_config((root / "hard-eng.gates.json").read_text())
     groups = config_groups(config)
-    with redirect_stdout(sys.stderr):
+    with redirect_stdout(sys.stderr), keeping("listings"):
         selected = affected_groups(root, groups, base)
         needed = language_groups(selected, languages)
         if shard is not None:
             from shards import shard_groups
 
             needed = shard_groups(needed, shard)
+        tools = impact_tools(root, needed, groups, base)
     docs_only = (
         bool(config["packages"])
         and len(selected) == 1
         and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
     )
     print(f"docs_only={str(docs_only).lower()}")
-    tools = _print_impact_tools(root, needed, groups, is_shard, base)
+    _print_impact_tools(root, needed, tools, is_shard)
     print("runner=" + impact_runner(selected))
     print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):
