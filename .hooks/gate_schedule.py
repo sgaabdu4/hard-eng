@@ -944,6 +944,7 @@ def run_checks(
     observed: Callable[[Group, Gate], int | None] | None = None,
     same: Callable[[Group, Gate, Gate], bool] | None = None,
     on_reused_failure: Callable[[Group, Gate], None] | None = None,
+    root: Path | None = None,
 ) -> bool | None:
     """Start each gate once the gates it waits for finish, in their configured order;
     heavy serial gates and security scans share a memory budget bounded by CPU cores
@@ -982,7 +983,11 @@ def run_checks(
                             if ordered[index][1].get("role") == "lockfiles":
                                 failed = None
                                 waiting = independent_tests(
-                                    ordered, ordered[index][0], waiting, finished
+                                    root or Path.cwd(),
+                                    ordered,
+                                    ordered[index][0],
+                                    waiting,
+                                    finished,
                                 )
             except BaseException:
                 stop_groups()

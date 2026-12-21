@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from gate_config import Gate, GateConfig, Group
 
@@ -30,28 +30,59 @@ def inside(group: Group, folder: Group) -> bool:
     return path == parent or parent in path.parents
 
 
-def failed_locks(groups: list[Group], failed: set[str]) -> list[Group]:
+def failed_locks(
+    groups: list[Group], failed: set[str], installs: Mapping[str, bool] | None
+) -> list[Group]:
     from gate_times import gate_key
+    from process_group import install_key
+    from project_files import KEPT
 
+    recorded = KEPT.get("references", {}).get(("failed locks",))
+    if isinstance(recorded, list):
+        return [group for group in groups if any(group is g for g in recorded)]
     return [
         group
         for group in groups
+        if not installs or not installs.get(install_key(group))
         for gate in group["checks"]
         if gate.get("role") == "lockfiles" and gate_key(group, gate, None) in failed
     ]
 
 
-def needs_lock(group: Group, owner: Group) -> bool:
-    home, path = PurePosixPath(group["path"]), PurePosixPath(owner["path"])
-    return path in home.parents or (
-        path == home
-        and (
-            not owner.get("language") or owner.get("language") == group.get("language")
-        )
+def needs_lock(root: Path, group: Group, owner: Group) -> bool:
+    from gate_config import LANGUAGES, _inherited_workspace_roles
+    from gate_hygiene import _standard_service_tool
+
+    if group is owner:
+        return True
+    language = group.get("language")
+    if (
+        not language
+        or owner.get("language", language) != language
+        or any(gate.get("role") == "lockfiles" for gate in group["checks"])
+        or not inside(group, owner)
+    ):
+        return False
+    if not owner.get("language") and not any(
+        gate.get("role") == "lockfiles"
+        and _standard_service_tool(language, "lockfiles", gate["command"])
+        for gate in owner["checks"]
+    ):
+        return False
+    folder = root / owner["path"]
+    if not any(
+        (folder / name).is_file()
+        for name, lang in LANGUAGES.items()
+        if lang == language
+    ):
+        return False
+    return "lockfiles" in _inherited_workspace_roles(
+        root / group["path"], language, {(folder, language): owner}, set()
     )
 
 
 def independent_tests(
+    root: Path,
     ordered: list[tuple[Group, Gate]],
     owner: Group,
     waiting: list[int],
@@ -59,11 +90,14 @@ def independent_tests(
 ) -> list[int]:
     import os
 
+    from project_files import keep
+
+    keep("references", ("failed locks",), list).append(owner)
     kept = [
         i
         for i in waiting
         if ordered[i][1].get("role") in {"lockfiles", "generated", "tests"}
-        and not needs_lock(ordered[i][0], owner)
+        and not needs_lock(root, ordered[i][0], owner)
     ]
     if os.environ.get("HARD_ENG_PUSH_REF") or not any(
         ordered[i][1].get("role") == "tests" for i in kept

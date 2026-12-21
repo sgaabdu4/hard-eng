@@ -257,7 +257,7 @@ def _targets(
     tally = tally or run_recap.Tally()
     executed = _all_test_groups(groups)
     failed = set(failed_gates)
-    locks = failed_locks(groups, failed) if failed else []
+    locks = failed_locks(groups, failed, installs) if failed else []
     blocks = [_gate_block(root, g, gt, failed, installs) for g, gt in executed]
     eligible = [pair for pair, why in zip(executed, blocks, strict=True) if not why]
     seen: set[tuple[str, str, str, str, str]] = set()
@@ -267,7 +267,7 @@ def _targets(
         if (
             locks
             and (ranked := _ranked_owners(path, executed, root))
-            and any(needs_lock(ranked[0][0], g) for g in locks)
+            and any(needs_lock(root, ranked[0][0], g) for g in locks)
         ):
             tally.owe(run_recap.LOCKFILE, cand)
             continue

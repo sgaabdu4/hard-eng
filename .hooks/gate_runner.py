@@ -585,6 +585,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     import gate_memory
     from compiler_twin import same_compiler
     from gate_schedule import run_checks
+    from process_group import emit_rerun
 
     lock = threading.Lock()
     FAILED_GATES.clear()
@@ -592,8 +593,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
-        from process_group import emit_rerun
-
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))
         emit_rerun(lock, group, gate, all_groups)
 
@@ -606,6 +605,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
             *gate_memory.scheduling(ROOT, related),
             None if RECORDING.is_set() else partial(same_compiler, ROOT),
             note_reused_failure,
+            ROOT,
         )
     finally:
         CONFIGURED.clear()
