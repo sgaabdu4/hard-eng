@@ -903,12 +903,12 @@ def write_istanbul(lcov: Path, directory: Path) -> None:
     from fallow_resolved import committed
 
     if committed(directory, istanbul):
-        folder = shlex.quote(os.path.relpath(directory))
-        name = shlex.quote(os.path.relpath(istanbul, directory))
+        folder = directory.resolve()
+        name = os.path.relpath(istanbul, directory)
         raise ValueError(
-            f"{os.path.relpath(istanbul)} is tracked by Git, but Hard Eng writes this "
+            f"{folder / name} is tracked by Git, but Hard Eng writes this "
             "map from each Bun test run. Remove it from Git and ignore it: "
-            f"`git -C {folder} rm --cached -- {name}`."
+            f"`git -C {shlex.quote(str(folder))} rm --cached -- {shlex.quote(name)}`."
         )
     # A map written after this lcov came from the same test run; only an older one is stale.
     if istanbul.exists() and istanbul.stat().st_mtime_ns < lcov.stat().st_mtime_ns:
