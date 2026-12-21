@@ -331,10 +331,17 @@ fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
             job: name,
             why: Reason::LiveJob,
         },
-        (Class::Tree | Class::Diff, _) if has_twin(priors) => Verdict::Run {
-            job: name,
-            why: Reason::RecordAmbiguous,
-        },
+        (Class::Tree | Class::Diff, _)
+            if has_twin(priors)
+                || priors.iter().any(|prior| {
+                    matches!(prior.found, Found::Ambiguous) && earlier_record(now, job, prior)
+                }) =>
+        {
+            Verdict::Run {
+                job: name,
+                why: Reason::RecordAmbiguous,
+            }
+        }
         (Class::Tree | Class::Diff, _) => {
             let mut first = None;
             for prior in priors {
@@ -367,4 +374,10 @@ fn has_twin(priors: &[Prior]) -> bool {
                 && other.witness.job == prior.witness.job
         })
     })
+}
+
+fn earlier_record(now: &Now, job: &JobSpec, prior: &Prior) -> bool {
+    now.stage.earlier().contains(&prior.witness.stage)
+        && prior.witness.run_id != now.run_id
+        && prior.witness.job == job.name
 }
