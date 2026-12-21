@@ -1,59 +1,98 @@
 use hard_eng::review::{
     Changed, Decision, Decline, Entry, Fault, FileState, Finding, Kind, Loop, Origins, Place,
-    Point, Reply, Step, decide,
+    Reply, Step, decide,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
 use std::num::NonZeroU32;
 
 const FINDING: &str = r#"{"point":null,"place":{"file":"src/a.rs","line":7},"other_places":[{"file":"src/b.rs","line":null}],"kind":"must_fix","claim":"c","trigger":"t","remedy":"r"}"#;
 
-fn place(file: &str, line: u32) -> Place {
-    Place {
-        file: file.into(),
-        line: NonZeroU32::new(line),
+type Spot = (String, u32);
+
+#[derive(Debug, Clone)]
+struct Draft {
+    point: u32,
+    kind: Kind,
+    place: Spot,
+    other_places: Vec<Spot>,
+    claim: String,
+}
+
+#[derive(Debug, Clone)]
+enum Event {
+    Read(Vec<Draft>),
+    Carried,
+    Declined(u32, String),
+}
+
+impl Draft {
+    fn build(&self) -> Result<Finding, Fault> {
+        let built = |(file, line): &Spot| Place::new(file.clone(), NonZeroU32::new(*line));
+        Finding::new(
+            NonZeroU32::new(self.point),
+            built(&self.place)?,
+            self.other_places
+                .iter()
+                .map(built)
+                .collect::<Result<_, _>>()?,
+            self.kind,
+            self.claim.clone(),
+            "t".into(),
+            "r".into(),
+        )
     }
 }
 
-fn finding(kind: Kind, first: Place, others: &[Place], claim: &str) -> Finding {
-    Finding {
-        point: None,
-        place: first,
-        other_places: others.to_vec(),
+impl Event {
+    fn build(&self) -> Result<Entry, Fault> {
+        Ok(match self {
+            Event::Read(drafts) => {
+                let findings: Result<_, _> = drafts.iter().map(Draft::build).collect();
+                Entry::Read(Reply::new(findings?))
+            }
+            Event::Carried => Entry::Carried,
+            Event::Declined(point, reason) => {
+                Entry::Declined(Decline::new(number(*point), reason.clone())?)
+            }
+        })
+    }
+}
+
+fn place(file: &str, line: u32) -> Spot {
+    (file.into(), line)
+}
+
+fn finding(kind: Kind, place: Spot, others: &[Spot], claim: &str) -> Draft {
+    Draft {
+        point: 0,
         kind,
+        place,
+        other_places: others.to_vec(),
         claim: claim.into(),
-        trigger: "t".into(),
-        remedy: "r".into(),
     }
 }
 
-fn must(file: &str, line: u32, claim: &str) -> Finding {
+fn must(file: &str, line: u32, claim: &str) -> Draft {
     finding(Kind::MustFix, place(file, line), &[], claim)
 }
 
-fn read(findings: &[Finding]) -> Entry {
-    Entry::Read(Reply {
-        findings: findings.to_vec(),
-    })
+fn read(findings: &[Draft]) -> Event {
+    Event::Read(findings.to_vec())
 }
 
 fn number(point: u32) -> NonZeroU32 {
     NonZeroU32::MIN.saturating_add(point.saturating_sub(1))
 }
 
-fn named(point: u32, finding: Finding) -> Finding {
-    Finding {
-        point: Some(number(point)),
-        ..finding
-    }
+fn named(point: u32, finding: Draft) -> Draft {
+    Draft { point, ..finding }
 }
 
-fn decline(point: u32, reason: &str) -> Entry {
-    Entry::Declined(Decline {
-        point: number(point),
-        reason: reason.into(),
-    })
+fn decline(point: u32, reason: &str) -> Event {
+    Event::Declined(point, reason.into())
 }
 
 fn touched(files: &[&str]) -> BTreeMap<String, FileState> {
@@ -63,14 +102,22 @@ fn touched(files: &[&str]) -> BTreeMap<String, FileState> {
         .collect()
 }
 
-fn judge(history: &[Entry]) -> Result<Decision, Fault> {
+fn recorded(events: &[Event]) -> Result<Vec<Entry>, Fault> {
+    events.iter().map(Event::build).collect()
+}
+
+fn decided(events: &[Event], files: BTreeMap<String, FileState>) -> Result<Decision, Fault> {
     decide(&Loop {
-        history: history.to_vec(),
-        files: touched(&["a.rs", "b.rs"]),
+        history: recorded(events)?,
+        files,
     })
 }
 
-fn step(history: &[Entry]) -> Result<Step, Fault> {
+fn judge(history: &[Event]) -> Result<Decision, Fault> {
+    decided(history, touched(&["a.rs", "b.rs"]))
+}
+
+fn step(history: &[Event]) -> Result<Step, Fault> {
     judge(history).map(|decision| decision.step)
 }
 
@@ -98,33 +145,73 @@ fn stored<T: DeserializeOwned + std::fmt::Debug>(value: &str) -> String {
 }
 
 #[test]
-fn a_reply_reads_back_as_it_was_written() -> Result<(), serde_json::Error> {
-    let reply = Reply {
-        findings: vec![finding(
-            Kind::MustFix,
-            place("src/a.rs", 7),
-            &[place("src/b.rs", 0)],
-            "c",
-        )],
-    };
+fn a_reply_reads_back_as_it_was_written() -> Result<(), Box<dyn Error>> {
+    let first = place("src/a.rs", 7);
+    let others = [place("src/b.rs", 0)];
+    let reply = Reply::new(vec![finding(Kind::MustFix, first, &others, "c").build()?]);
     assert_eq!(reply.to_json()?, reply_text(FINDING));
     assert_eq!(Reply::from_json(&reply.to_json()?)?, reply);
-    let empty = Reply { findings: vec![] };
+    let empty = Reply::new(vec![]);
     assert_eq!(Reply::from_json(&reply_text(""))?, empty);
     Ok(())
 }
 
 #[test]
-fn a_reply_may_leave_out_the_point_the_line_and_the_other_places() -> Result<(), serde_json::Error>
-{
+fn a_reader_gets_each_part_of_a_reply_and_a_decline() -> Result<(), Box<dyn Error>> {
+    let text = FINDING
+        .replace(r#""point":null"#, r#""point":4"#)
+        .replace(r#""trigger":"t""#, r#""trigger":"when""#)
+        .replace(r#""remedy":"r""#, r#""remedy":"how""#);
+    let reply = Reply::from_json(&reply_text(&text))?;
+    let parts: Vec<_> = reply
+        .findings()
+        .iter()
+        .map(|finding| {
+            let others = finding.other_places().iter();
+            (
+                finding.point().map(NonZeroU32::get),
+                (
+                    finding.place().file(),
+                    finding.place().line().map(NonZeroU32::get),
+                ),
+                others
+                    .map(|place| (place.file(), place.line()))
+                    .collect::<Vec<_>>(),
+                finding.kind(),
+                [finding.claim(), finding.trigger(), finding.remedy()],
+            )
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [(
+            Some(4),
+            ("src/a.rs", Some(7)),
+            vec![("src/b.rs", None)],
+            Kind::MustFix,
+            ["c", "when", "how"]
+        )]
+    );
+    let decline: Decline = serde_json::from_str(r#"{"point":4,"reason":"why"}"#)?;
+    assert_eq!((decline.point().get(), decline.reason()), (4, "why"));
+    assert_eq!(
+        serde_json::to_string(&decline)?,
+        r#"{"point":4,"reason":"why"}"#
+    );
+    Ok(())
+}
+
+#[test]
+fn a_reply_may_leave_out_the_point_the_line_and_the_other_places() -> Result<(), Box<dyn Error>> {
     let short = FINDING
         .replace(r#""point":null,"#, "")
         .replace(r#","line":7"#, "")
         .replace(r#""other_places":[{"file":"src/b.rs","line":null}],"#, "")
         .replace("must_fix", "worth_fixing");
+    let wanted = finding(Kind::WorthFixing, place("src/a.rs", 0), &[], "c");
     assert_eq!(
-        Reply::from_json(&reply_text(&short))?.findings,
-        vec![finding(Kind::WorthFixing, place("src/a.rs", 0), &[], "c")]
+        Reply::from_json(&reply_text(&short))?.findings(),
+        [wanted.build()?]
     );
     Ok(())
 }
@@ -336,6 +423,102 @@ fn a_reply_reads_the_same_through_each_door() {
 }
 
 #[test]
+fn each_text_follows_its_rule_when_a_program_builds_the_value() {
+    for (name, value, good) in TEXTS {
+        let built = |claim: &str, trigger: &str, remedy: &str| {
+            Finding::new(
+                None,
+                Place::new("a.rs".into(), None)?,
+                vec![],
+                Kind::MustFix,
+                claim.into(),
+                trigger.into(),
+                remedy.into(),
+            )
+            .map(|_| ())
+        };
+        let json = format!(r#"{{"point":1,"reason":{}}}"#, serde_json::json!(value));
+        for (field, result) in [
+            ("claim", built(value, "t", "r")),
+            ("trigger", built("c", value, "r")),
+            ("remedy", built("c", "t", value)),
+            ("reason", Decline::new(number(1), value.into()).map(|_| ())),
+        ] {
+            let wanted = if good {
+                Ok(())
+            } else {
+                Err(Fault::BadText(field))
+            };
+            assert_eq!(result, wanted, "{field}: {name}");
+        }
+        for said in [
+            said(serde_json::from_str::<Decline>(&json)),
+            stored::<Decline>(&json),
+        ] {
+            let wanted = if good {
+                "read as ".into()
+            } else {
+                text_fault("reason")
+            };
+            assert!(said.contains(&wanted), "{name}: {said}");
+        }
+    }
+}
+
+#[test]
+fn each_path_follows_its_rule_in_a_place_and_in_the_files_of_the_change() {
+    for (name, path, good) in PATHS {
+        let wanted = || {
+            if good {
+                Ok(())
+            } else {
+                Err(Fault::BadPath(path.into()))
+            }
+        };
+        let built = Place::new(path.into(), None).map(|_| ());
+        assert_eq!(built, wanted(), "{name}");
+        for state in [FileState::Changed(Changed::default()), FileState::Left] {
+            let files = BTreeMap::from([("a.rs".into(), state.clone()), (path.into(), state)]);
+            let decision = decided(&[read(&[])], files).map(|_| ());
+            assert_eq!(decision, wanted(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_bad_file_name_is_told_after_a_missing_round_and_before_early_repair_lines() {
+    let repair = Changed {
+        branch: lines(&[1]),
+        repair: lines(&[1]),
+    };
+    let files = BTreeMap::from([("./a.rs".into(), FileState::Changed(repair))]);
+    let bad = Err(Fault::BadPath("./a.rs".into()));
+    assert_eq!(decided(&[], files.clone()), Err(Fault::NoRound));
+    assert_eq!(decided(&[read(&[])], files), bad);
+}
+
+#[test]
+fn a_decline_with_a_form_fault_is_refused() {
+    for (text, fault) in [
+        (r#"[1,"why"]"#, LIST),
+        (r#"{"point":0,"reason":"why"}"#, "nonzero"),
+        (r#"{"reason":"why"}"#, "missing field `point`"),
+        (r#"{"point":1}"#, "missing field `reason`"),
+        (
+            r#"{"point":1,"reason":"why","claim":"c"}"#,
+            "unknown field `claim`",
+        ),
+    ] {
+        for said in [
+            said(serde_json::from_str::<Decline>(text)),
+            stored::<Decline>(text),
+        ] {
+            assert!(said.contains(fault), "{text}: {said}");
+        }
+    }
+}
+
+#[test]
 fn a_list_in_place_of_an_object_is_refused_at_each_door() {
     let list = finding_list();
     let mut wrong = vec![];
@@ -402,8 +585,8 @@ fn an_open_must_fix_in_the_newest_round_is_a_repair_wherever_it_is() {
 #[test]
 fn a_loop_that_no_reviewer_read_is_refused_and_not_clean() {
     assert_eq!(step(&[]), Err(Fault::NoRound));
-    assert_eq!(step(&[Entry::Carried]), Err(Fault::NoRound));
-    assert_eq!(step(&[Entry::Carried, Entry::Carried]), Err(Fault::NoRound));
+    assert_eq!(step(&[Event::Carried]), Err(Fault::NoRound));
+    assert_eq!(step(&[Event::Carried, Event::Carried]), Err(Fault::NoRound));
 }
 
 #[test]
@@ -413,7 +596,7 @@ fn a_carried_result_is_valid_only_directly_after_a_clean_result() {
     let clean = || read(&[]);
     let worth = || read(&[finding(Kind::WorthFixing, place("a.rs", 3), &[], "w")]);
     let settled = || decline(1, "why");
-    let carried = || Entry::Carried;
+    let carried = || Event::Carried;
     for (row, history, wanted) in [
         ("clean", vec![clean(), carried()], Ok(Step::Clean)),
         (
@@ -470,7 +653,7 @@ fn lines(numbers: &[u32]) -> BTreeSet<NonZeroU32> {
         .collect()
 }
 
-fn origins(history: &[Entry], repair: &[u32]) -> Result<Origins, Fault> {
+fn origins(history: &[Event], repair: &[u32]) -> Result<Origins, Fault> {
     let mut files = touched(&["a.rs", "b.rs"]);
     files.insert(
         "a.rs".into(),
@@ -479,11 +662,7 @@ fn origins(history: &[Entry], repair: &[u32]) -> Result<Origins, Fault> {
             repair: lines(repair),
         }),
     );
-    decide(&Loop {
-        history: history.to_vec(),
-        files,
-    })
-    .map(|decision| decision.origins)
+    decided(history, files).map(|decision| decision.origins)
 }
 
 const NONE: Origins = Origins {
@@ -543,10 +722,10 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
 #[test]
 fn a_carried_result_does_not_make_the_first_round_a_later_one() {
     let open = read(&[must("a.rs", 12, "c")]);
-    let one = [read(&[]), Entry::Carried];
+    let one = [read(&[]), Event::Carried];
     assert_eq!(origins(&one, &[12]), Err(Fault::RepairInFirstRound));
     assert_eq!(origins(&one, &[]), Ok(NONE));
-    let two = [read(&[]), Entry::Carried, open];
+    let two = [read(&[]), Event::Carried, open];
     assert_eq!(origins(&two, &[12]), Ok(REPAIR));
 }
 
@@ -556,8 +735,8 @@ fn approach(files: &[&str]) -> Result<Step, Fault> {
     })
 }
 
-fn musts(files: &[&str], claim: &str) -> Entry {
-    let findings: Vec<Finding> = files.iter().map(|file| must(file, 3, claim)).collect();
+fn musts(files: &[&str], claim: &str) -> Event {
+    let findings: Vec<Draft> = files.iter().map(|file| must(file, 3, claim)).collect();
     read(&findings)
 }
 
@@ -617,7 +796,7 @@ fn expected(before: Option<Sign>, newest: Sign) -> Result<Step, Fault> {
 fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
     let (mut rows, mut valid, mut carried_first, mut carried_after_open) = (0, 0, 0, 0);
     for pattern in (1..=4).flat_map(patterns) {
-        let rounds: Vec<Entry> = pattern
+        let rounds: Vec<Event> = pattern
             .iter()
             .enumerate()
             .map(|(index, sign)| {
@@ -627,7 +806,7 @@ fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
                     Sign::B => musts(&["b.rs"], &claim),
                     Sign::Both => musts(&["b.rs", "a.rs"], &claim),
                     Sign::Clean => read(&[]),
-                    Sign::Carried => Entry::Carried,
+                    Sign::Carried => Event::Carried,
                 }
             })
             .collect();
@@ -688,21 +867,17 @@ fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
         ),
         (
             "a carried result after the first of two rounds",
-            vec![a("1"), Entry::Carried, a("2")],
+            vec![a("1"), Event::Carried, a("2")],
             Err(Fault::CarriedAfterOpen),
         ),
         (
             "a carried result after a clean round between",
-            vec![a("1"), read(&[]), Entry::Carried, a("3")],
+            vec![a("1"), read(&[]), Event::Carried, a("3")],
             Ok(Step::Repair),
         ),
     ] {
-        let input = Loop {
-            history: rounds,
-            files: files.clone(),
-        };
         assert_eq!(
-            decide(&input).map(|decision| decision.step),
+            decided(&rounds, files.clone()).map(|decision| decision.step),
             wanted,
             "{row}"
         );
@@ -720,13 +895,11 @@ fn a_must_fix_of_every_origin_counts_for_the_repeated_file() {
         }),
     );
     for (line, origin) in [(20, REPAIR), (10, FIRST), (30, BASE), (0, NO_PLACE)] {
-        let decision = decide(&Loop {
-            history: vec![
-                read(&[must("a.rs", 5, "1")]),
-                read(&[must("a.rs", line, "2")]),
-            ],
-            files: files.clone(),
-        });
+        let rounds = [
+            read(&[must("a.rs", 5, "1")]),
+            read(&[must("a.rs", line, "2")]),
+        ];
+        let decision = decided(&rounds, files.clone());
         assert_eq!(
             decision.map(|decision| (Ok(decision.step), decision.origins)),
             Ok((approach(&["a.rs"]), origin)),
@@ -746,13 +919,9 @@ fn only_a_file_that_was_in_the_change_and_is_not_in_it_now_is_dropped() {
         ("not in", "not in", None, approach(&["a.rs"])),
     ] {
         for (first, wanted) in [("a.rs", when_repeated), ("b.rs", Ok(Step::Repair))] {
-            let decision = decide(&Loop {
-                history: vec![musts(&[first], "1"), musts(&["a.rs"], "2")],
-                files: state
-                    .iter()
-                    .map(|state| ("a.rs".into(), state.clone()))
-                    .collect(),
-            });
+            let files = state.iter().map(|state| ("a.rs".into(), state.clone()));
+            let rounds = [musts(&[first], "1"), musts(&["a.rs"], "2")];
+            let decision = decided(&rounds, files.collect());
             assert_eq!(
                 decision.map(|decision| (Ok(decision.step), decision.origins)),
                 Ok((wanted, BASE)),
@@ -772,13 +941,11 @@ fn a_file_that_left_the_change_keeps_the_other_repeated_file_and_blocks_clean() 
         (&["a.rs", "b.rs"][..], Ok(Step::Repair)),
         (&["c.rs"][..], approach(&["a.rs", "b.rs"])),
     ] {
-        let decision = decide(&Loop {
-            history: history.clone(),
-            files: left
-                .iter()
-                .map(|file| (file.to_string(), FileState::Left))
-                .collect(),
-        });
+        let files = left
+            .iter()
+            .map(|file| (file.to_string(), FileState::Left))
+            .collect();
+        let decision = decided(&history, files);
         assert_eq!(decision.map(|decision| decision.step), wanted, "{left:?}");
     }
 }
@@ -824,7 +991,7 @@ fn the_origins_count_each_must_fix_of_the_newest_round_once_at_its_first_place()
     assert_eq!(origins(&history, &[12, 20]), Ok(expected));
 }
 
-fn numbers(history: &[Entry]) -> Result<Vec<u32>, Fault> {
+fn numbers(history: &[Event]) -> Result<Vec<u32>, Fault> {
     judge(history).map(|decision| {
         decision
             .points
@@ -856,18 +1023,6 @@ fn the_decision_shows_each_point_of_the_newest_round_and_whether_it_is_open() {
     let first = must("a.rs", 3, "same words");
     let worth = finding(Kind::WorthFixing, place("a.rs", 3), &[], "w");
     let mut history = vec![read(&[first.clone(), first.clone(), worth.clone()])];
-    let points = |open: [bool; 3]| {
-        [first.clone(), first.clone(), worth.clone()]
-            .into_iter()
-            .zip(1..)
-            .zip(open)
-            .map(|((finding, index), open)| Point {
-                number: number(index),
-                finding,
-                open,
-            })
-            .collect::<Vec<Point>>()
-    };
     for (point, open, wanted) in [
         (None, [true, true, true], Step::Repair),
         (Some(2), [true, false, true], Step::Repair),
@@ -876,8 +1031,30 @@ fn the_decision_shows_each_point_of_the_newest_round_and_whether_it_is_open() {
     ] {
         history.extend(point.map(|point| decline(point, "why")));
         assert_eq!(
-            judge(&history).map(|decision| (decision.points, decision.step)),
-            Ok((points(open), wanted)),
+            judge(&history).map(|decision| {
+                let points = decision.points.iter();
+                let shown = points.map(|point| {
+                    let finding = &point.finding;
+                    (
+                        point.number.get(),
+                        finding.kind(),
+                        finding.claim().into(),
+                        point.open,
+                    )
+                });
+                (
+                    shown.collect::<Vec<(u32, Kind, String, bool)>>(),
+                    decision.step,
+                )
+            }),
+            Ok((
+                vec![
+                    (1, Kind::MustFix, "same words".into(), open[0]),
+                    (2, Kind::MustFix, "same words".into(), open[1]),
+                    (3, Kind::WorthFixing, "w".into(), open[2]),
+                ],
+                wanted
+            )),
             "declined {point:?}"
         );
     }
@@ -943,10 +1120,9 @@ fn a_finding_that_names_a_point_that_is_not_open_is_refused() {
 }
 
 #[test]
-fn a_decline_needs_a_point_that_exists_and_a_reason() {
+fn a_decline_needs_a_point_that_exists() {
     let one = || read(&[must("a.rs", 3, "c")]);
     let unknown = |point| Fault::DeclineOfUnknownPoint(number(point));
-    let blank = Fault::DeclineWithoutReason(number(1));
     for (row, history, fault) in [
         ("no round", vec![decline(1, "why")], unknown(1)),
         (
@@ -955,11 +1131,9 @@ fn a_decline_needs_a_point_that_exists_and_a_reason() {
             unknown(1),
         ),
         ("never given", vec![one(), decline(2, "why")], unknown(2)),
-        ("no reason", vec![one(), decline(1, "")], blank.clone()),
-        ("blank reason", vec![one(), decline(1, " \n\t")], blank),
         (
             "the first fault of the history is the answer",
-            vec![one(), decline(2, "why"), decline(1, "")],
+            vec![one(), decline(2, "why"), decline(3, "why")],
             unknown(2),
         ),
     ] {
