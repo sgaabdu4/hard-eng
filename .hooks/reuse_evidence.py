@@ -11,6 +11,8 @@ from gate_config import JsonValue
 EVENTS = ("pull_request", "push")
 MAX_AGE_DAYS = 7
 MAX_STEPS_BACK = 2
+MAX_CALL_DEPTH = 2
+LOCAL_WORKFLOW = re.compile(r"\./\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")
 BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 NOT_COVERED = (
     "no covering commit: this run is not a branch push or a release pull request "
@@ -102,6 +104,35 @@ def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
     strategy = spec.get("strategy")
     if isinstance(strategy, dict) and "matrix" in strategy:
         return f"job {job} is expanded by a matrix."
+    for key, other in jobs.items():
+        if isinstance(other, dict) and "uses" in other:
+            if refusal := _called_refusal(root, other["uses"], job, 1):
+                return f"job {key} calls {refusal}"
+    return None
+
+
+def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | None:
+    """Why a called workflow can run an inner job whose key is `job`, as such a job asks with the caller's file; None when no called file can."""
+    import yaml
+
+    from ci_jobs import workflow_jobs
+
+    if depth > MAX_CALL_DEPTH:
+        return f"workflows more than {MAX_CALL_DEPTH} levels deep."
+    if not isinstance(uses, str) or not LOCAL_WORKFLOW.fullmatch(uses):
+        return f"{uses}, which is not a local file of this checkout."
+    if not (root / uses).is_file():
+        return f"{uses}, which is missing."
+    try:
+        jobs = workflow_jobs(yaml.safe_load((root / uses).read_text(encoding="utf-8")))
+    except yaml.YAMLError:
+        return f"{uses}, which is not valid YAML."
+    if job in jobs:
+        return f"{uses}, which has a job {job}."
+    for inner in jobs.values():
+        if isinstance(inner, dict) and "uses" in inner:
+            if refusal := _called_refusal(root, inner["uses"], job, depth + 1):
+                return refusal
     return None
 
 
