@@ -644,10 +644,10 @@ def check(
     from debt import checked_rules, judged_late, judging_job, refused_at_end, show_held
     from reports import quick_groups
 
-    if gate is not None and not static:
+    if gate is not None and not quick:
         from check_scope import refuse_reader
 
-        refuse_reader(ROOT, gate)
+        refuse_reader(ROOT, gate, languages)
     try:
         require_ci_base(base, ROOT, ci_gates=not quick)
         base = push_base(ROOT, base)
