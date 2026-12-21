@@ -128,7 +128,7 @@ def _evidence(
     root: Path, job: str, local: Local, head: str, events: tuple[str, ...]
 ) -> tuple[bool, str]:
     """The newest allowed run on `head` decides; a record that skipped a step leads back at most two steps to the run that did the work."""
-    from shipping import _text
+    from shipping import _run_identity, _text, newest_run
 
     repository, current, workflow = local
     left_out = {current: "is this run"}
@@ -146,7 +146,7 @@ def _evidence(
             return False, (
                 f"no earlier run on {head} counts: {'; '.join(refused) or 'none found'}."
             )
-        run = max(kept, key=_run_id)
+        run = newest_run(kept)
         done, reason, skipped = _judged(root, repository, run, job, head)
         if done and back:
             reason = f"{reason[:-1]}, {back} step{'s' if back > 1 else ''} back."
@@ -154,7 +154,7 @@ def _evidence(
             return done, reason
         back += 1
         if _text(run, "event", "workflow run") == "pull_request":
-            left_out[_run_id(run)] = "did not do the work"
+            left_out[_run_identity(run, "id")] = "did not do the work"
             continue
         try:
             head = _pushed_head(root, repository, run, head)
@@ -204,15 +204,6 @@ def _pushed_head(root: Path, repository: str, run: Record, revision: str) -> str
     )
 
 
-def _run_id(run: Record) -> int:
-    from shipping import ShippingError
-
-    value = run.get("id")
-    if type(value) is not int or value <= 0:
-        raise ShippingError("workflow run has no valid id")
-    return value
-
-
 def _refused_run(
     run: Record,
     repository: str,
@@ -220,10 +211,10 @@ def _refused_run(
     left_out: dict[int, str],
     allowed: tuple[str, tuple[str, ...]],
 ) -> str | None:
-    from shipping import _object, _repo, _sha, _text
+    from shipping import _object, _repo, _run_identity, _sha, _text
 
     workflow, events = allowed
-    run_id = _run_id(run)
+    run_id = _run_identity(run, "id")
     if run_id in left_out:
         return f"run {run_id} {left_out[run_id]}"
     if run.get("head_repository") is None:
@@ -251,9 +242,9 @@ def _judged(
     root: Path, repository: str, run: Record, job: str, head: str
 ) -> tuple[bool, str, bool]:
     """The newest attempt of the newest allowed run decides, before any test of success."""
-    from shipping import ShippingError, _api_items, _text
+    from shipping import ShippingError, _api_items, _run_identity, _text
 
-    run_id, attempt = _run_id(run), run.get("run_attempt")
+    run_id, attempt = _run_identity(run, "id"), run.get("run_attempt")
     if type(attempt) is not int or attempt < 1:
         raise ShippingError("workflow run has no valid run_attempt")
     where = f"run {run_id} attempt {attempt}"
