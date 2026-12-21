@@ -302,6 +302,22 @@ def test_other_bytes_at_the_same_head_are_read(tmp_path: Path, project: Path) ->
     assert heads == [head_of(project)] * 2
 
 
+def test_a_findings_record_of_the_same_head_covers_only_the_picture_that_no_fail_names(
+    tmp_path: Path, project: Path
+) -> None:
+    with_decision(project)
+    good, new = make_images(project, 2)
+    bad = good.with_name("bad.png")
+    bad.write_bytes(PNG + b"bad")
+    text = answer(2, "image-2.png: the card is cramped")
+    files, record = sent(tmp_path, project, [good, bad], text)
+    assert (files, record["outcome"]) == ([good.name, bad.name], "findings")
+    head = head_of(project)
+    assert sent(tmp_path, project, [good, new])[0] == [new.name]
+    assert sent(tmp_path, project, [new, bad])[0] == [bad.name]
+    assert head_of(project) == head
+
+
 def test_a_new_picture_beside_two_records_is_the_only_one_read(
     tmp_path: Path, project: Path
 ) -> None:
