@@ -223,11 +223,11 @@ def bootstrap_bun(tools: list[str]) -> str | None:
 
 
 def _print_impact_tools(
-    root: Path, needed: list[Group], groups: list[Group], is_shard: bool
+    root: Path, needed: list[Group], groups: list[Group], is_shard: bool, base: str
 ) -> list[str]:
     from ci_setup import impact_tools
 
-    tools = impact_tools(root, needed, groups)
+    tools = impact_tools(root, needed, groups, base)
     print("tools=" + " ".join(tools))
     if not is_shard:
         from tool_setup import required_native_packages
@@ -312,7 +312,7 @@ def impact_outputs(
         and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
     )
     print(f"docs_only={str(docs_only).lower()}")
-    tools = _print_impact_tools(root, needed, groups, is_shard)
+    tools = _print_impact_tools(root, needed, groups, is_shard, base)
     print("runner=" + impact_runner(selected))
     print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):

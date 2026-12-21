@@ -162,7 +162,7 @@ def proven_outputs(
                     from shards import shard_groups
 
                     needed = shard_groups(needed, shard)
-                seed = impact_tools(root, needed, groups)
+                seed = impact_tools(root, needed, groups, base)
                 native = required_native_packages(root, needed)
                 if seed:
                     lines.append("tools=" + " ".join(seed))
