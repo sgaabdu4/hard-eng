@@ -186,6 +186,7 @@ pub struct Origins {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     NoRound,
+    CarriedAfterOpen,
     RepairInFirstRound,
     UnknownPoint(NonZeroU32),
     DeclinedPoint(NonZeroU32),
@@ -237,6 +238,15 @@ impl<'a> Ledger<'a> {
         }
     }
 
+    fn carried(&self) -> Result<(), Fault> {
+        let newest = self.rounds.last().ok_or(Fault::NoRound)?;
+        if self.open_files(newest).is_empty() {
+            Ok(())
+        } else {
+            Err(Fault::CarriedAfterOpen)
+        }
+    }
+
     fn decline(&mut self, decline: &Decline) -> Result<(), Fault> {
         if decline.point.get() > self.given {
             return Err(Fault::DeclineOfUnknownPoint(decline.point));
@@ -268,7 +278,7 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     for entry in &input.history {
         match entry {
             Entry::Read(reply) => ledger.read(reply)?,
-            Entry::Carried => {}
+            Entry::Carried => ledger.carried()?,
             Entry::Declined(decline) => ledger.decline(decline)?,
         }
     }
