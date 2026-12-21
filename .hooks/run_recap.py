@@ -33,6 +33,7 @@ class Tally:
     owed: dict[str, dict[tuple[str, str, str], str]] = field(default_factory=dict)
     elsewhere: dict[int, set[tuple[str, str, str]]] = field(default_factory=dict)
     ran: int = 0
+    kept: int = 0
 
     def owe(self, reason: str, cand: Candidate) -> None:
         path, _, node, _, fix = cand
@@ -73,8 +74,9 @@ class Tally:
             | {key for keys in self.elsewhere.values() for key in keys}
         )
         if self.ran or owed:
+            earlier = f" ({self.kept} from an earlier check)" if self.kept else ""
             print(
-                f"Hard Eng: regression proofs: {self.ran - failed} proved, "
+                f"Hard Eng: regression proofs: {self.ran - failed} proved{earlier}, "
                 f"{failed} failed, {owed} owed.",
                 flush=True,
             )
