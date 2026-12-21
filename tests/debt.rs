@@ -1,7 +1,11 @@
-use hard_eng::debt::{Cohort, Estimate, Fault, Inputs, Kind, Numbers, allowed, estimate};
+use hard_eng::debt::{
+    Answer, Change, Cohort, Estimate, Fault, Inputs, Kind, Moved, Numbers, allowed, compare,
+    estimate,
+};
 use std::collections::BTreeMap;
 
 const BASE: &str = "base-commit-1";
+const NEW_BASE: &str = "base-commit-2";
 
 const KINDS: [(Kind, bool); 6] = [
     (Kind::Ordinary, true),
@@ -364,4 +368,176 @@ fn an_empty_base_is_refused_and_every_rule_keeps_its_line() {
     assert_eq!(unnamed.rows, named.rows);
     assert_eq!(numbers(&unnamed, "rule-a").must_go, 2);
     assert_eq!(unnamed.rows.get("rule-x"), Some(&Err(Fault::FirstZero)));
+}
+
+fn change(older: &Estimate, newer: &Inputs, rule: &str, moved: Option<Moved>) -> Change {
+    Change {
+        rule: rule.into(),
+        before: older.rows.get(rule).copied(),
+        after: estimate(newer).rows.get(rule).copied(),
+        moved,
+    }
+}
+
+fn moved(first: bool, counted: bool, now: bool) -> Option<Moved> {
+    Some(Moved {
+        first,
+        counted,
+        now,
+    })
+}
+
+#[test]
+fn a_second_branch_that_cleared_the_same_findings_owes_again_at_the_new_base() {
+    let cohorts = |counted| {
+        [
+            ("rule-a", 20, counted),
+            ("rule-b", 30, counted),
+            ("rule-one", 1, counted),
+        ]
+    };
+    let at_start = [("rule-a", 14), ("rule-b", 20), ("rule-one", 1)];
+    let after_clearing = [("rule-a", 12), ("rule-b", 20), ("rule-one", 1)];
+
+    let first = estimate(&inputs(BASE, Kind::Ordinary, &cohorts(3), &at_start));
+    let second = first.clone();
+    assert_eq!(numbers(&first, "rule-a").must_go, 2);
+    let second_done = estimate(&inputs(BASE, Kind::Ordinary, &cohorts(3), &after_clearing));
+    assert_eq!(numbers(&second_done, "rule-a").must_go, 0);
+
+    let new_base = inputs(NEW_BASE, Kind::Ordinary, &cohorts(4), &after_clearing);
+    let now = estimate(&new_base);
+    assert_eq!(numbers(&now, "rule-a").must_go, 2);
+    assert_eq!(numbers(&now, "rule-b").must_go, 5);
+    assert_eq!(
+        compare(&second, &new_base),
+        Answer::Changed {
+            kinds: None,
+            rules: vec![
+                change(&second, &new_base, "rule-a", moved(false, true, true)),
+                change(&second, &new_base, "rule-b", moved(false, true, false)),
+            ],
+        }
+    );
+    assert_eq!(
+        compare(&second_done, &new_base),
+        Answer::Changed {
+            kinds: None,
+            rules: vec![
+                change(&second_done, &new_base, "rule-a", moved(false, true, false)),
+                change(&second_done, &new_base, "rule-b", moved(false, true, false)),
+            ],
+        }
+    );
+}
+
+#[test]
+fn a_moved_base_changes_an_answer_only_where_the_numbers_differ() {
+    let cohorts: Vec<(u64, u64, u64)> = (1..=5)
+        .flat_map(|first| {
+            (0..=11).flat_map(move |counted| (0..=first).map(move |now| (first, counted, now)))
+        })
+        .collect();
+    let mut pairs = 0;
+    for old in &cohorts {
+        let (first, counted, now) = *old;
+        let older = estimate(&inputs(
+            BASE,
+            Kind::Ordinary,
+            &[("rule-a", first, counted)],
+            &[("rule-a", now)],
+        ));
+        for new in &cohorts {
+            let (new_first, new_counted, new_now) = *new;
+            let newer = inputs(
+                NEW_BASE,
+                Kind::Ordinary,
+                &[("rule-a", new_first, new_counted)],
+                &[("rule-a", new_now)],
+            );
+            let same = now == new_now
+                && second_reading(first, counted, now)
+                    == second_reading(new_first, new_counted, new_now);
+            let expected = if same {
+                Answer::Same
+            } else {
+                Answer::Changed {
+                    kinds: None,
+                    rules: vec![change(
+                        &older,
+                        &newer,
+                        "rule-a",
+                        moved(first != new_first, counted != new_counted, now != new_now),
+                    )],
+                }
+            };
+            assert_eq!(compare(&older, &newer), expected, "{old:?} to {new:?}");
+            pairs += 1;
+        }
+    }
+    assert_eq!(pairs, 57_600);
+}
+
+#[test]
+fn a_rule_without_numbers_on_a_side_is_never_the_same() {
+    type Side<'a> = (&'a [(&'a str, u64, u64)], &'a [(&'a str, u64)]);
+    let good: Side = (&[("rule-x", 5, 1)], &[("rule-x", 3)]);
+    let faulty: Side = (&[("rule-x", 5, 1)], &[]);
+    let absent: Side = (&[], &[]);
+    for (old, new) in [
+        (good, faulty),
+        (faulty, good),
+        (faulty, faulty),
+        (good, absent),
+        (absent, good),
+    ] {
+        let older = estimate(&inputs(BASE, Kind::Ordinary, old.0, old.1));
+        let newer = inputs(NEW_BASE, Kind::Ordinary, new.0, new.1);
+        assert_eq!(
+            compare(&older, &newer),
+            Answer::Changed {
+                kinds: None,
+                rules: vec![change(&older, &newer, "rule-x", None)],
+            },
+            "{old:?} to {new:?}"
+        );
+    }
+    let older = estimate(&inputs(BASE, Kind::Ordinary, &[], &[]));
+    let newer = inputs(NEW_BASE, Kind::Ordinary, &[], &[]);
+    assert_eq!(compare(&older, &newer), Answer::Same);
+}
+
+#[test]
+fn an_older_estimate_of_another_kind_is_never_the_same() {
+    let cohorts = [("rule-a", 20, 3)];
+    let counts = [("rule-a", 14)];
+    for (old, _) in KINDS {
+        for (new, _) in KINDS {
+            let older = estimate(&inputs(BASE, old, &cohorts, &counts));
+            let expected = if old == new {
+                Answer::Same
+            } else {
+                Answer::Changed {
+                    kinds: Some((old, new)),
+                    rules: vec![],
+                }
+            };
+            assert_eq!(
+                compare(&older, &inputs(NEW_BASE, new, &cohorts, &counts)),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn an_estimate_with_no_base_gives_no_answer() {
+    for (old, new) in [("", NEW_BASE), (BASE, ""), ("", "")] {
+        let older = estimate(&inputs(old, Kind::Ordinary, &[], &[]));
+        assert_eq!(
+            compare(&older, &inputs(new, Kind::Ordinary, &[], &[])),
+            Answer::Refused(Fault::EmptyBase),
+            "{old:?} to {new:?}"
+        );
+    }
 }
