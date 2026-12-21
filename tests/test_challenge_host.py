@@ -272,6 +272,7 @@ def test_a_host_session_takes_the_task_and_its_answer_is_the_record(
     assert "\nHARD_ENG_REVIEW\n" in brief
     assert challenge_host.answer(branch, token, FINDING) == 0
     shown = capsys.readouterr().out
+    assert "Blocking:" not in shown
     assert f"Independent review by codex in a host session at {revision}:" in shown
     record = record_of(branch)
     assert (record["reviewer"], record["outcome"]) == ("codex", "findings")
@@ -528,7 +529,7 @@ def test_an_open_request_is_reported_and_not_an_older_review_of_the_revision(
     assert challenge_host.answer(branch, token, on_new_code) == 0
     capsys.readouterr()
     session(monkeypatch, ASKER)
-    assert challenge_host.ask(branch, None, None) == 0
+    assert challenge_host.ask(branch, None, None) == 1
     assert "in a host session at" in capsys.readouterr().out
     assert record_of(branch)["outcome"] == "findings"
 

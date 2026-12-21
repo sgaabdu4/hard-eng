@@ -6,7 +6,7 @@ from pathlib import Path
 import challenge
 import pytest
 from conftest import commit, fake_cli, git
-from test_challenge import first_review
+from test_challenge import assert_review_code, first_review
 from test_ship_review_findings import declined_plan
 
 CLEAN = "VERDICT: clean"
@@ -32,7 +32,7 @@ def review_now(branch: Path, tmp_path: Path, output: str = CLEAN) -> str:
     """Review HEAD with a stand-in reviewer that prints `output`; the prompt it got."""
     log = fake_cli(tmp_path / "bin", "codex", output)
     log.unlink(missing_ok=True)
-    assert challenge.challenge(branch, None, None) == 0
+    assert_review_code(branch, challenge.challenge(branch, None, None))
     return str(json.loads(log.read_text())["argv"][-1])
 
 
