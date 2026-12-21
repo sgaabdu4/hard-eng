@@ -1,13 +1,19 @@
 import json
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterator
 from itertools import product
 from pathlib import Path
+from unittest.mock import Mock
 
+import debt
+import debt_rules
+import gate_runner
 import pytest
 import reuse_evidence
 import shipping
+import tool_setup
 import yaml
 from whole_project import workflow_kinds
 
@@ -388,6 +394,45 @@ def test_raw_secret(tmp_path: Path, text: str, place: str) -> None:
 def test_token_and_nonwords(tmp_path: Path) -> None:
     _check(tmp_path, _change(TEST, "echo nonsecrets secrets_dir secrets.GITHUB_TOKEN"))
     _check(tmp_path, _change("jobs:", "jobs:\n  other: {env: {KEY: secrets.DB_URL}}"))
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+@pytest.mark.parametrize("secret", [False, True])
+def test_no_reuse_debt(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, recorded: bool, secret: bool
+) -> None:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "CI_MERGE_REQUEST_EVENT_TYPE"):
+        monkeypatch.delenv(name, raising=False)
+    file = repository / WORKFLOW
+    file.parent.mkdir(parents=True)
+    old = _change("github.token", "secrets.FIRST") if secret else _change(GATE, "false")
+    file.write_text(old)
+    if not recorded:
+        monkeypatch.setattr(gate_runner, "ROOT", repository)
+        monkeypatch.setattr(tool_setup, "ensure_python_runtime", Mock())
+        monkeypatch.setattr(gate_runner.gate_config, "load_groups", Mock(return_value=[]))
+        monkeypatch.setattr(gate_runner, "provision_tools", Mock())
+        monkeypatch.setattr(gate_runner, "run_gates", Mock())
+        monkeypatch.setattr(gate_runner, "FAILED_GATES", [])
+        assert gate_runner.adopt() == 0
+        record = debt.load_record(repository)
+        assert record is None or "CI reuse" not in record.rules
+        return
+    [(header, [hit])] = workflow_kinds(repository, {WORKFLOW: old}, set())
+    stale = debt.Record({}, {"CI reuse": Counter([debt.DIGIT_RUN.sub("N", hit)])})
+    (repository / debt.DEBT_FILE).write_text(stale.text())
+    new = old.replace("FIRST", "SECOND") if secret else _change(GATE, "always()")
+    file.write_text(new)
+    kinds = workflow_kinds(repository, {WORKFLOW: new}, set())
+    added = [
+        (i, line)
+        for i, line in enumerate(new.splitlines(), 1)
+        if line not in old.splitlines()
+    ]
+    remaining = debt_rules.recorded_rules(
+        repository, kinds, {WORKFLOW: added}, None, {WORKFLOW}
+    )
+    assert (header, [hit]) in remaining
 
 
 @pytest.mark.parametrize(
