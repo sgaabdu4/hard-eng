@@ -4,7 +4,8 @@ use crate::work::unique;
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::path::Path;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 
 pub const START: &str = "<!-- hard-eng:start -->";
 const START_MARK: &str = "<!-- hard-eng:start";
@@ -113,20 +114,47 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             new,
         });
     }
-    let mut written = Vec::new();
+    let mut ready: Vec<(&'static str, PathBuf)> = Vec::new();
     for change in changes {
-        if change.old.as_ref().map(|old| old.text.as_str()) != Some(change.new.as_str()) {
-            let mode = change.old.map(|old| old.permissions);
-            write_whole(root, change.name, &change.new, mode).map_err(|error| {
-                InstallError::new(
-                    format!("cannot write {}: {error}.", change.name),
-                    "make the folder writable".into(),
-                )
-            })?;
-            written.push(change.name);
+        if change.old.as_ref().map(|old| old.text.as_str()) == Some(change.new.as_str()) {
+            continue;
+        }
+        let mode = change.old.map(|old| old.permissions);
+        match prepare(root, change.name, &change.new, mode) {
+            Ok(temp) => ready.push((change.name, temp)),
+            Err(error) => {
+                remove_all(&ready);
+                return Err(write_failed(change.name, &error, &[]));
+            }
         }
     }
+    let mut written = Vec::new();
+    for (index, (name, temp)) in ready.iter().enumerate() {
+        if let Err(error) = fs::rename(temp, root.join(name)) {
+            remove_all(ready.get(index..).unwrap_or_default());
+            return Err(write_failed(name, &error, &written));
+        }
+        written.push(*name);
+    }
     Ok(Outcome { written })
+}
+
+fn write_failed(name: &str, error: &io::Error, written: &[&str]) -> InstallError {
+    let done = if written.is_empty() {
+        String::new()
+    } else {
+        format!(" {} is already written.", written.join(", "))
+    };
+    InstallError::new(
+        format!("cannot write {name}: {error}.{done}"),
+        "repair that fault".into(),
+    )
+}
+
+fn remove_all(ready: &[(&str, PathBuf)]) {
+    for (_, temp) in ready {
+        fs::remove_file(temp).ok();
+    }
 }
 
 struct Existing {
@@ -285,31 +313,35 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
     }
 }
 
-fn write_whole(
+fn prepare(
     root: &Path,
     name: &str,
     text: &str,
     mode: Option<fs::Permissions>,
-) -> io::Result<()> {
+) -> io::Result<PathBuf> {
     let temp = root.join(format!(
         ".{name}.hard-eng-{}-{}",
         std::process::id(),
         unique()
     ));
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            if let Some(mode) = mode {
-                file.set_permissions(mode)?;
-            }
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temp, root.join(name)));
-    if written.is_err() {
-        fs::remove_file(&temp).ok();
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    if mode.is_some() {
+        options.mode(0o600);
     }
-    written
+    let written = options.open(&temp).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        if let Some(mode) = mode {
+            file.set_permissions(mode)?;
+        }
+        Ok(())
+    });
+    match written {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            fs::remove_file(&temp).ok();
+            Err(error)
+        }
+    }
 }
