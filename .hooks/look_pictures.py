@@ -215,12 +215,13 @@ class Pictures:
         fallback: tuple[int, dict[str, object]] | None = None
         for index, pictures in enumerate(held):
             levels = [(same_picture(each, picture), item) for item, each in pictures]
-            best, item = max(levels, key=lambda each: each[0], default=(0, {}))
-            if not best:
+            if not levels:
                 continue
+            best, item = max(levels, key=lambda each: each[0])
             if best == 2:
                 return index, item
-            fallback = fallback or (index, item)
+            if best:
+                fallback = fallback or (index, item)
         return fallback
 
     def owners(
