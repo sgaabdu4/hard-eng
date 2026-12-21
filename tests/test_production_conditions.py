@@ -87,6 +87,11 @@ def test_production_deploy_forms(
     released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, way: str
 ) -> None:
     on_default(monkeypatch, "develop")
+    assert_deploy(released, (name, text), way)
+
+
+def assert_deploy(released: Path, case: tuple[str, str], way: str) -> None:
+    name, text = case
     assert release_hits(released, {name: text}) == [
         f"{name}: job `ship` deploys to production on {way}; only a push to `main` may start it"
     ]
@@ -449,35 +454,26 @@ def test_inline_rules_and_folded_needs(released: Path, form: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "text", "way"),
+    ("case", "way"),
     [
+        (workflow("block", f"{MAIN_REF} || ({REQUEST} || {MAIN_REF})", ON_PR), PULL),
         (
-            WORKFLOW,
-            workflow("block", f"{MAIN_REF} || ({REQUEST} || {MAIN_REF})", ON_PR)[1],
-            PULL,
-        ),
-        (WORKFLOW, deploy("  push:\n    branches: [main,\n      develop]\n"), DEV_PUSH),
-        (
-            GITLAB,
-            pipeline("inline", "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH")[1],
+            (WORKFLOW, deploy("  push:\n    branches: [main,\n      develop]\n")),
             DEV_PUSH,
         ),
+        (pipeline("inline", "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"), DEV_PUSH),
         (
-            GITLAB,
-            "ship:\n  environment: production\n  rules:\n    - {if: '$CI_COMMIT_BRANCH == \"develop\"'}\n",
+            (
+                GITLAB,
+                "ship:\n  environment: production\n  rules:\n    - {if: '$CI_COMMIT_BRANCH == \"develop\"'}\n",
+            ),
             ANY,
         ),
-        (
-            GITLAB,
-            pipeline("block", f'{LAB_MAIN} || ($CI_PIPELINE_SOURCE=="push")')[1],
-            ANY,
-        ),
+        (pipeline("block", f'{LAB_MAIN} || ($CI_PIPELINE_SOURCE=="push")'), ANY),
     ],
 )
 def test_grouped_or_inline_structure(
-    released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, way: str
+    released: Path, monkeypatch: pytest.MonkeyPatch, case: Case, way: str
 ) -> None:
     on_default(monkeypatch, "develop")
-    assert release_hits(released, {name: text}) == [
-        f"{name}: job `ship` deploys to production on {way}; only a push to `main` may start it"
-    ]
+    assert_deploy(released, case, way)
