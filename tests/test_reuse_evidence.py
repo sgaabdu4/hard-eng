@@ -16,6 +16,7 @@ import shipping
 import yaml
 from ci_usage import reused_pull_request
 from test_ci_reuse_delivery import _promoted_pr
+from test_ci_usage import _checked_base
 from test_shipping import _fixture, _merged_push, _native
 
 JOB = "db-tests"
@@ -268,6 +269,9 @@ def test_a_base_push_is_covered_by_its_merged_request_head(
         ),
     ]
     assert len(asked.calls) == 4
+    assert reused_pull_request(push.root, push.base) is None
+    assert "Running the checks again" in capsys.readouterr().out
+    _checked_base(push, push.base)
     assert reused_pull_request(push.root, push.base) == push.head
     push.pulls[0]["merged_at"] = None
     _code, lines = _reuse(monkeypatch, capsys, asked)

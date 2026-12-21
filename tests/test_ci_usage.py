@@ -332,11 +332,16 @@ def test_push_reuse_never_looks_up_jobs(
 
 
 @pytest.mark.parametrize("method", ["squash", "merge", "rebase"])
+@pytest.mark.parametrize("status", ["ahead", "identical"])
 def test_push_reuses_passed_pull_request_tree(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, status: str
 ) -> None:
     push = _merged_push(tmp_path, monkeypatch, method=method)
+    push.responses[f"compare/{push.base}...{push.head}"] = {"status": status}
+    spy = Mock(side_effect=shipping.gh)
+    monkeypatch.setattr(shipping, "gh", spy)
     assert reused_pull_request(push.root, push.base) == push.head
+    assert spy.call_count == 4
 
 
 def _different_tree(push: MergedPush) -> None:
@@ -537,12 +542,91 @@ def _diverged(push: MergedPush, base_tree: str, merge_base_tree: str) -> None:
     }
 
 
+def _checked_base(push: MergedPush, checked: str) -> list[dict[str, str]]:
+    _diverged(push, "b" * 40, "b" * 40)
+    push.pulls[0]["head"] = {"sha": push.head, "ref": "topic"}
+    push.pulls[0]["created_at"] = "2026-09-10T09:56:00Z"
+    check = _check(push.head, check_suite={"id": 11})
+    push.responses[f"commits/{push.head}/check-runs?per_page=100&filter=all"] = [
+        {"total_count": 1, "check_runs": [check]}
+    ]
+    run = {
+        "head_sha": push.head,
+        "head_branch": "topic",
+        "event": "pull_request",
+        "check_suite_id": 11,
+        "created_at": "2026-09-10T09:59:00Z",
+    }
+    push.responses[f"actions/runs?head_sha={push.head}&per_page=100"] = [
+        {"total_count": 1, "workflow_runs": [run]}
+    ]
+    changes = [
+        {
+            "ref": "refs/heads/main",
+            "timestamp": "2026-09-10T09:55:00Z",
+            "before": "a" * 40,
+            "after": checked,
+        }
+    ]
+    if checked != push.base:
+        changes.insert(
+            0,
+            {
+                "ref": "refs/heads/main",
+                "timestamp": "2026-09-10T10:05:00Z",
+                "before": checked,
+                "after": push.base,
+            },
+        )
+    push.responses["activity?ref=refs%2Fheads%2Fmain&per_page=100"] = changes
+    return changes
+
+
+def test_reverted_base_invalidates_the_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch, method="merge")
+    checked = "d" * 40
+    _checked_base(push, checked)
+    push.responses[f"git/commits/{checked}"] = {"tree": {"sha": "e" * 40}}
+    assert reused_pull_request(push.root, push.base) is None
+    assert capsys.readouterr().out.endswith("PR checks ran on a different base tree\n")
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "unreadable", "tie", "gap", "other-suite"]
+)
+def test_diverged_push_needs_the_checked_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    changes = _checked_base(push, push.base)
+    if fault == "missing":
+        changes.clear()
+    elif fault == "unreadable":
+        del push.responses["activity?ref=refs%2Fheads%2Fmain&per_page=100"]
+    elif fault == "tie":
+        changes[0]["timestamp"] = "2026-09-10T09:59:00Z"
+    elif fault == "gap":
+        changes[0]["after"] = "f" * 40
+    else:
+        check = _check(push.head, id=2, check_suite={"id": 12})
+        push.responses[f"commits/{push.head}/check-runs?per_page=100&filter=all"] = [
+            {"total_count": 2, "check_runs": [_check(push.head), check]}
+        ]
+    assert reused_pull_request(push.root, push.base) is None
+
+
 def test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A release merge commit on the branch is not in the next PR head, but its files are."""
     push = _merged_push(tmp_path, monkeypatch, method="merge")
-    _diverged(push, "b" * 40, "b" * 40)
+    _checked_base(push, push.base)
+    assert reused_pull_request(push.root, push.base) == push.head
+    checked = "d" * 40
+    _checked_base(push, checked)
+    push.responses[f"git/commits/{checked}"] = {"tree": {"sha": "b" * 40}}
     assert reused_pull_request(push.root, push.base) == push.head
     _diverged(push, "b" * 40, "c" * 40)
     assert reused_pull_request(push.root, push.base) is None
