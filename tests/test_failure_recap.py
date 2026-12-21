@@ -637,8 +637,20 @@ def test_a_failed_lock_keeps_independent_proofs(
         return False
 
     checks = [(g, gate) for g in groups for gate in g["checks"]]
-    assert gate_schedule.run_checks(checks, run, groups, report_root=repository) is None
-    failed, out, _ = _checked(repository, base, groups, capsys, ["lib/locked"])
+    write(repository, "lib/uv.lock", "")
+    with project_files.keeping("references"):
+        gate_config.validate_package_services(
+            repository,
+            groups[1],
+            {(repository / "lib", "python"): groups[0]},
+            {},
+            {"vulnerabilities", "freshness", "security"},
+        )
+        assert (
+            gate_schedule.run_checks(checks, run, groups, report_root=repository)
+            is None
+        )
+        failed, out, _ = _checked(repository, base, groups, capsys, ["lib/locked"])
     assert failed
     assert out == [
         f"FAIL {proof}",

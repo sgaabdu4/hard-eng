@@ -30,16 +30,33 @@ def inside(group: Group, folder: Group) -> bool:
     return path == parent or parent in path.parents
 
 
-def _inherited_workspace_roles(
-    directory: Path,
-    language: str,
-    by_directory: dict[tuple[Path, str], Group],
-    shared_roles: set[str],
-) -> set[str]:
-    from project_setup import workspace_matches, workspace_members
-    from swift_setup import parent_roles
+def service_grants(
+    root: Path,
+    group: Group,
+    context: tuple[Path, str, dict[tuple[Path, str], Group]] | None = None,
+    shared: Sequence[Gate] | None = None,
+    shared_roles: set[str] | None = None,
+    deno_roles: set[str] | None = None,
+) -> dict[str, list[Gate]]:
+    """Validation grants each role from actual gates. Selected groups keep the same gates."""
+    from project_files import KEPT
 
-    inherited = set(shared_roles)
+    key = ("service grants", str(root), group["path"], group.get("language", ""))
+    cache = KEPT.get("references", {})
+    if context is None:
+        saved = cache.get(key)
+        if isinstance(saved, dict):
+            return saved
+        return {
+            "lockfiles": [
+                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+            ]
+        }
+    from project_setup import workspace_matches, workspace_members
+    from swift_setup import parent_groups
+
+    directory, language, by_directory = context
+    sources = [group]
     if language == "deno":
         from deno_setup import deno_workspace_matches
 
@@ -51,67 +68,49 @@ def _inherited_workspace_roles(
         if parent is not None and matcher(
             str(directory.relative_to(owner)), workspace_members(owner, language)
         ):
-            inherited.update(gate.get("role", "") for gate in parent["checks"])
+            sources.append(parent)
     if language == "swift":
-        inherited |= parent_roles(directory, by_directory)
-    return inherited
+        sources.extend(parent_groups(directory, by_directory))
+    if language == "deno":
+        shared_roles = deno_roles if directory == root else None
+        shared = [
+            gate
+            for gate in shared or ()
+            if directory == root and gate["command"][:1] == ["deno"]
+        ]
+    grants: dict[str, list[Gate]] = {role: [] for role in shared_roles or ()}
+    for provider in sources:
+        for gate in provider["checks"]:
+            grants.setdefault(gate.get("role", ""), []).append(gate)
+    for gate in shared or ():
+        grants.setdefault(gate.get("role", ""), []).append(gate)
+    cache[key] = grants
+    return grants
 
 
 def failed_locks(
     groups: list[Group], failed: set[str], installs: Mapping[str, bool] | None
-) -> list[Group]:
+) -> set[int]:
     from gate_times import gate_key
     from process_group import install_key
     from project_files import KEPT
 
     recorded = KEPT.get("references", {}).get(("failed locks",))
-    if isinstance(recorded, list):
-        return [group for group in groups if any(group is g for g in recorded)]
-    return [
-        group
+    if isinstance(recorded, set):
+        return recorded
+    return {
+        id(gate)
         for group in groups
         if not installs or not installs.get(install_key(group))
         for gate in group["checks"]
         if gate.get("role") == "lockfiles" and gate_key(group, gate, None) in failed
-    ]
-
-
-def needs_lock(root: Path, group: Group, owner: Group) -> bool:
-    from gate_config import LANGUAGES
-    from gate_hygiene import _standard_service_tool
-
-    if group is owner:
-        return True
-    language = group.get("language")
-    if (
-        not language
-        or owner.get("language", language) != language
-        or any(gate.get("role") == "lockfiles" for gate in group["checks"])
-        or not inside(group, owner)
-    ):
-        return False
-    if not owner.get("language") and not any(
-        gate.get("role") == "lockfiles"
-        and _standard_service_tool(language, "lockfiles", gate["command"])
-        for gate in owner["checks"]
-    ):
-        return False
-    folder = root / owner["path"]
-    if not any(
-        (folder / name).is_file()
-        for name, lang in LANGUAGES.items()
-        if lang == language
-    ):
-        return False
-    return "lockfiles" in _inherited_workspace_roles(
-        root / group["path"], language, {(folder, language): owner}, set()
-    )
+    }
 
 
 def independent_tests(
     root: Path | None,
     ordered: list[tuple[Group, Gate]],
-    owner: Group,
+    lock: Gate,
     waiting: list[int],
     finished: set[int],
 ) -> list[int]:
@@ -120,12 +119,15 @@ def independent_tests(
     from project_files import keep
 
     if root is not None and not os.environ.get("HARD_ENG_PUSH_REF"):
-        keep("references", ("failed locks",), list).append(owner)
+        keep("references", ("failed locks",), set).add(id(lock))
         kept = [
             i
             for i in waiting
             if ordered[i][1].get("role") in {"lockfiles", "generated", "tests"}
-            and not needs_lock(root, ordered[i][0], owner)
+            and all(
+                gate is not lock
+                for gate in service_grants(root, ordered[i][0]).get("lockfiles", ())
+            )
         ]
         if any(ordered[i][1].get("role") == "tests" for i in kept):
             finished.update(set(waiting).difference(kept))
