@@ -845,7 +845,7 @@ def judged_plans(
 def judged_stage(
     root: Path, base: str | None, stage: str | None, *, quick: bool = True
 ) -> str:
-    """The stage that validate_plans reaches; a full check also runs the branch history, hotfix and parent progress checks beside it, which the hooks that run often skip; a pass is kept per state, so a repeat at that state reads no history. A failing run is judged again without its reformatted old plans."""
+    """The stage that validate_plans reaches; a full check also runs the branch history and hotfix checks beside it, then parent progress, which the hooks that run often skip; a pass is kept per state, so a repeat at that state reads no history. A failing run is judged again without its reformatted old plans."""
     if quick:
         with keeping("references"):
             return _validated(root, base, stage)
@@ -860,7 +860,7 @@ def judged_stage(
         jobs: list[Callable[[], object]] = [lambda: _validated(root, base, stage)]
         if not (passed(key) or passed(scoped(root, key))):
             jobs += _history(root, point)
-        reached = judge_plans(jobs)
+        reached = judge_plans(jobs, root, point)
         if len(jobs) > 1:
             remember(kept(root, key))
         return reached
@@ -884,21 +884,18 @@ def deferred_stage(
     except ScopeError:
         raise
     except ValueError as error:
-        from plan_parent import PlanFaults
+        from plan_parent import fault_entries
 
-        faults = error.entries if isinstance(error, PlanFaults) else [str(error)]
-        return stage, [*faults, *records]
+        return stage, [*fault_entries(error), *records]
 
 
 def _history(root: Path, point: str | None) -> list[Callable[[], object]]:
     from plan_hotfix import hotfix_problem
     from plan_order import order_problem
-    from plan_progress import progress_check
 
     return [
         lambda: order_problem(root, point),
         lambda: hotfix_problem(root, point),
-        lambda: progress_check(root, point),
     ]
 
 

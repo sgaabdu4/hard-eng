@@ -7,7 +7,13 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
-from plan_parent import carried_by_steps, design_notice, scope_problem
+from plan_parent import (
+    PlanFaults,
+    carried_by_steps,
+    design_notice,
+    fault_entries,
+    scope_problem,
+)
 from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
@@ -190,7 +196,7 @@ def _collect(errors: list[str], check: Callable[[], object], prefix: str = "") -
     try:
         check()
     except ValueError as error:
-        errors.append(f"{prefix}{error}")
+        errors.extend(prefix + entry for entry in fault_entries(error))
 
 
 def proof(content: str, allowed: set[str]) -> None:
@@ -200,10 +206,10 @@ def proof(content: str, allowed: set[str]) -> None:
         if result not in allowed:
             errors.append(f"plan Result {result!r} must be one of {sorted(allowed)}")
     except ValueError as error:
-        errors.append(str(error))
+        errors.extend(fault_entries(error))
     _collect(errors, lambda: evidence_field(content, "Evidence"))
     if errors:
-        raise ValueError("; ".join(errors))
+        raise PlanFaults(errors, separator="; ")
 
 
 def evidence_field(content: str, name: str) -> str:
@@ -258,7 +264,7 @@ def _parse_sections(
 def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str, str]:
     sections, errors = _parse_sections(content, allow_placeholders=allow_placeholders)
     if errors:
-        raise ValueError("; ".join(errors))
+        raise PlanFaults(errors, separator="; ")
     return sections
 
 
@@ -357,7 +363,7 @@ def ux_proof(
     from plan_runs import ux_proof_errors
 
     if errors := ux_proof_errors(content, legacy=legacy, age=age, plan=plan):
-        raise ValueError("; ".join(errors))
+        raise PlanFaults(errors, separator="; ")
 
 
 def readiness_errors(
@@ -378,7 +384,7 @@ def readiness_errors(
             else:
                 ux_proof(sections[name], legacy=legacy, age=age, plan=plan)
         except ValueError as error:
-            errors.append(f"{name}: {error}")
+            errors.extend(f"{name}: {entry}" for entry in fault_entries(error))
     from plan_coverage import coverage_errors
     from plan_runs import run_errors
 
@@ -420,7 +426,7 @@ def _draft_errors(content: str) -> tuple[list[str], bool]:
             try:
                 plan_sections(content)
             except ValueError as error:
-                errors.append(str(error))
+                errors.extend(fault_entries(error))
             errors.extend(readiness_errors(sections))
         if not errors and handoff == "Clarification":
             return [f"waiting for: {blockers}"], False
@@ -431,7 +437,7 @@ def _draft_errors(content: str) -> tuple[list[str], bool]:
             errors.append(f"decisions to resolve: {blockers}")
         return errors, False
     except ValueError as error:
-        return [str(error)], True
+        return fault_entries(error), True
 
 
 def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
@@ -523,11 +529,11 @@ def validate_plan(
     try:
         status = header_status(content)
     except ValueError as error:
-        errors.append(str(error))
-        raise ValueError("; ".join(errors)) from error
+        errors.extend(fault_entries(error))
+        raise PlanFaults(errors, separator="; ") from error
     if status not in STAGES:
         errors.append("plan Status must be Draft, Ready or Complete")
-        raise ValueError("; ".join(errors))
+        raise PlanFaults(errors, separator="; ")
     if status == "Draft":
         if sections.get("Decisions + authorization", "").strip():
             errors.extend(draft_handoff(sections)[2])
@@ -538,7 +544,7 @@ def validate_plan(
             )
         )
     if errors:
-        raise ValueError("; ".join(errors))
+        raise PlanFaults(errors, separator="; ")
     return status
 
 
@@ -580,7 +586,7 @@ def acceptance_tests(
             )
         requirements |= named
     if missing_lines and not late:
-        raise ValueError("; ".join(missing_lines))
+        raise PlanFaults(missing_lines, separator="; ")
     return acceptance_references(sections), requirements
 
 
@@ -647,7 +653,9 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
         elif status == "Ready":
             _validate_ready_shipping(root, path)
     except ValueError as error:
-        raise ValueError(f"{path.relative_to(root)}: {error}") from error
+        from plan_parent import stage_faults
+
+        raise stage_faults(root, path, error) from error
     return status
 
 
