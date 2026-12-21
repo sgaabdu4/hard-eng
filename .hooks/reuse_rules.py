@@ -41,6 +41,9 @@ LAUNCH = re.compile(
     r" \.hooks/hard-eng\.py reuse(?: (.*))?"
 )
 HARD_ENG = re.compile(r"(?<![\w.-])hard-eng\.py(?![\w.-])")
+REUSE_COMMAND = re.compile(
+    r"""(?<![\w.-])hard-eng\.py["']?(?:[ \t]|\\\r?\n)+["']?reuse(?![\w.-])"""
+)
 EXTRA = re.compile(r"--job [\w-]+(?:[;|&>]|\s+(?!--job\b))")
 GATE = re.compile(r"steps\.([A-Za-z_][\w-]*)\.outputs\.reused\s*!=\s*'true'")
 SECRET = "remove outside secrets or run this job without reuse."
@@ -125,7 +128,7 @@ def _job_hits(
     return hits
 
 
-def _github_hits(name: str, workflow: Node, command: re.Pattern[str]) -> list[str]:
+def _github_hits(name: str, workflow: Node) -> list[str]:
     jobs = workflow_jobs(workflow)
     hits: list[str] = []
     found = False
@@ -136,7 +139,7 @@ def _github_hits(name: str, workflow: Node, command: re.Pattern[str]) -> list[st
         asks = [
             i
             for i, step in enumerate(steps)
-            if isinstance(run := step.get("run"), str) and command.search(run)
+            if isinstance(run := step.get("run"), str) and REUSE_COMMAND.search(run)
         ]
         if not asks:
             continue
@@ -152,7 +155,7 @@ def _github_hits(name: str, workflow: Node, command: re.Pattern[str]) -> list[st
     return hits
 
 
-def _gitlab_hits(name: str, pipeline: Node, command: re.Pattern[str]) -> list[str]:
+def _gitlab_hits(name: str, pipeline: Node) -> list[str]:
     from gitlab_ci import gitlab_script
 
     for key, job in pipeline.items():
@@ -165,12 +168,12 @@ def _gitlab_hits(name: str, pipeline: Node, command: re.Pattern[str]) -> list[st
             )
         else:
             continue
-        if command.search(script):
+        if REUSE_COMMAND.search(script):
             return [f"{name} {where}: remove reuse. It works only on GitHub Actions."]
     return []
 
 
-def reuse_hits(name: str, text: str, command: re.Pattern[str]) -> list[str]:
+def reuse_hits(name: str, text: str) -> list[str]:
     try:
         import yaml
     except ImportError:
@@ -182,5 +185,5 @@ def reuse_hits(name: str, text: str, command: re.Pattern[str]) -> list[str]:
     if not isinstance(workflow, dict):
         return []
     if name == ".gitlab-ci.yml":
-        return _gitlab_hits(name, workflow, command)
-    return _github_hits(name, workflow, command)
+        return _gitlab_hits(name, workflow)
+    return _github_hits(name, workflow)

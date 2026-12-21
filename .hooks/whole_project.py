@@ -7,7 +7,7 @@ import tomllib
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from command_words import assigns_variables
+from command_words import TOOL_PART, assigns_variables
 from comments import (
     COMMENT_HEADER,
     HASH,
@@ -640,21 +640,21 @@ def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list
     return kinds
 
 
-REUSE_COMMAND = re.compile(
-    r"""(?<![\w.-])hard-eng\.py["']?(?:\s|\\\r?\n)+["']?reuse(?![\w.-])"""
-)
-SCRIPT_KEY = re.compile(r"""\b(?:run|(?:before_|after_)?script)["']?\s*:""")
-
-
 def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
     hits: list[str] = []
     for name, text in pipelines.items():
         if "reuse" not in text or "hard-eng.py" not in text:
             continue
-        if REUSE_COMMAND.search(text) and SCRIPT_KEY.search(text):
+        words = TOOL_PART.findall(text)
+        if not {"run", "script", "before_script", "after_script"}.intersection(words):
+            continue
+        if any(
+            word == "reuse" and previous.rsplit("/", 1)[-1] == "hard-eng.py"
+            for previous, word in zip(words, words[1:])
+        ):
             from reuse_rules import reuse_hits
 
-            hits.extend(reuse_hits(name, text, REUSE_COMMAND))
+            hits.extend(reuse_hits(name, text))
     return hits
 
 

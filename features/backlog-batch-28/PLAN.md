@@ -153,10 +153,10 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: Missing link reproduced before the guidance. Example, skill links and integration readers passed (160 tests). Biome checked 454 files. Reader flagged ambiguity about existing gates. Clarified they need no reuse step. The unchanged entry returned no finding for 102 planted cases including the internal skip. After repair, 619 focused tests passed and 169 passed with CI=true. All 37 documented keys matched the test tables. Hook work and branch checks follow this commit.
+Evidence: Missing link reproduced before the guidance. Example, skill links and integration readers passed (160 tests). Biome checked 454 files. Reader flagged ambiguity about existing gates. Clarified they need no reuse step. The unchanged entry returned no finding for 102 planted cases including the internal skip. After repair, 619 focused tests passed and 169 passed with CI=true. All 37 documented keys matched the test tables. Actionlint and the check both accepted the same 18 gate forms. Static and quick passed at Ready. Their defaults required Complete. Commit order passed and the rest shard passed with the regression proof owed to the main tests gate. Pre-push counters showed extra regex compiles. The existing command tokenizer now selects candidates before loading any new regex. The focused and CI counts held after the change.
 E2E: N/A — local validation of workflow files, no application journey.
 Real service: N/A — the check makes no service calls. The record test supplies the job reply at the API boundary.
 AI calls: N/A — no model calls in the check.
-Retro: Escaped script skip in #1617, prevention at the test gate in `tests/test_reuse_rules.py::test_records`. The first launcher table missed the existing mise token requirement. Supply both tokens in the mise rows. Typed the job reply and YAML tripwire. Added no-load and GitLab setup cases for the gaps found in the first implementation.
+Retro: Escaped script skip in #1617, prevention at the test gate in `tests/test_reuse_rules.py::test_records`. The first launcher table missed the existing mise token requirement. Supply both tokens in the mise rows. Typed the job reply and YAML tripwire. Added no-load and GitLab setup cases for the gaps found in the first implementation. HE-HOT-PATH caught regex construction in functions. The hook comparison then caught compilation on pre-push. Keep the precise match in the conditional import.
 Delivery target: Merge
 Delivery: Pending — coordinator review and remote checks.
