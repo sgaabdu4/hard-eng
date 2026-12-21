@@ -848,6 +848,22 @@ fn two_records_and_the_readers_ambiguous_form_give_one_verdict() {
 }
 
 #[test]
+fn duplicates_that_are_not_neighbours_run_the_job() {
+    let spec = job("lint", Class::Tree);
+    let duplicate = base_push_prior(&spec);
+    let list = vec![
+        duplicate.clone(),
+        trusted(&spec, Stage::TaskRequest, "100", TASK_BASE),
+        duplicate,
+    ];
+    let priors = BTreeMap::from([(spec.name.clone(), list)]);
+    assert_eq!(
+        plan(&release_request(), std::slice::from_ref(&spec), &priors),
+        vec![run("lint", Reason::RecordAmbiguous)]
+    );
+}
+
+#[test]
 fn only_earlier_records_of_the_job_count_as_duplicates() {
     let spec = job("lint", Class::Tree);
     let cover = trusted(&spec, Stage::TaskRequest, "100", TASK_BASE);
