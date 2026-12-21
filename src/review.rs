@@ -119,6 +119,10 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
         Round::Carried => None,
     });
     let newest = read.next().ok_or(Fault::NoRound)?;
+    let before = read.next();
+    if before.is_none() && input.change.values().any(|file| !file.repair.is_empty()) {
+        return Err(Fault::RepairInFirstRound);
+    }
     let step = if open(newest, &input.declines).next().is_none() {
         Step::Clean
     } else {
@@ -126,8 +130,27 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     };
     Ok(Decision {
         step,
-        origins: Origins::default(),
+        origins: origins(newest, &input.change),
     })
+}
+
+fn origins(newest: &Reply, change: &BTreeMap<String, Changed>) -> Origins {
+    let mut counts = Origins::default();
+    for Finding { place, .. } in must_fix(newest) {
+        let file = change.get(&place.file);
+        let class = match place.line {
+            None => &mut counts.no_place,
+            Some(line) if file.is_some_and(|file| file.repair.contains(&line)) => {
+                &mut counts.repair
+            }
+            Some(line) if file.is_some_and(|file| file.branch.contains(&line)) => {
+                &mut counts.first_change
+            }
+            Some(_) => &mut counts.base,
+        };
+        *class += 1;
+    }
+    counts
 }
 
 fn must_fix(reply: &Reply) -> impl Iterator<Item = &Finding> {
