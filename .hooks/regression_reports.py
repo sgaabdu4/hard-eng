@@ -22,7 +22,9 @@ from regression_commands import (
 from regression_js_dart import _resolve_grouped_title
 from regression_shell import (
     expand_shell_value,
+    is_shell_wrapper,
     shell_segments,
+    split_env_prefix,
 )
 from regression_shell import (
     flag_values as _flag_values,
@@ -687,6 +689,34 @@ def judge_outcome(
     return (
         f"`{path}::{name}` did not run and fail on the pre-fix tree at "
         f"`{short}` (exit {returncode}): {tail}"
+    )
+
+
+def missing_runner(cmd: list[str], ran: subprocess.CompletedProcess[str]) -> bool:
+    output = (ran.stdout or "").strip().rpartition("\n")[2]
+    if ran.returncode == 1 and output.endswith(": No module named pytest"):
+        program = output.removesuffix(": No module named pytest")
+        return any(
+            Path(program).name == Path(words[0]).name
+            and words[i : i + 2] == ["-m", "pytest"]
+            for words in shell_segments(cmd)
+            for i in range(len(words) - 1)
+        )
+    if ran.returncode != 127 or not is_shell_wrapper(cmd):
+        return False
+    _, words = split_env_prefix(shell_segments(cmd)[-1])
+    if not words:
+        return False
+    program = words[0]
+    if not output.startswith((f"{cmd[0]}:", f"{Path(cmd[0]).name}:")):
+        return False
+    return output.endswith(
+        (
+            f": {program}: not found",
+            f": {program}: command not found",
+            f": command not found: {program}",
+            f": {program}: No such file or directory",
+        )
     )
 
 

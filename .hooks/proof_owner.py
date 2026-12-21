@@ -14,11 +14,12 @@ from gate_config import Gate, Group, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
 from gate_times import gate_budget
 from plan_order import RegressionCandidate
-from process_group import INSTALLS, STOPPED, run_in_group
+from process_group import INSTALLS, STOPPED
 from project_files import KEPT, is_ci_env
 from regression_commands import PY_JUNIT_FILE, build_run
 from regression_js_dart import BUN_JUNIT_FILE
 from regression_red import (
+    MissingRunner,
     Target,
     _all_test_groups,
     _gate_block,
@@ -26,6 +27,7 @@ from regression_red import (
     _parent_commit,
     _ranked_owners,
     regression_red_problems,
+    run_proof,
     run_targets,
     swift_lock,
     xcode_summary,
@@ -103,25 +105,6 @@ def _full_order_candidates(
     return [], None
 
 
-def _run_head(
-    cmd: list[str], cwd: Path, env: dict[str, str], timeout: float
-) -> subprocess.CompletedProcess[str] | None:
-    try:
-        return run_in_group(
-            cmd,
-            cwd=cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            errors="replace",
-        )
-    except (subprocess.TimeoutExpired, OSError) as error:
-        if isinstance(error, FileNotFoundError) and error.filename == cmd[0]:
-            raise
-        return None
-
-
 def _head_node(
     root: Path,
     group: Group,
@@ -147,8 +130,8 @@ def _head_node(
     xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
     if lang == "swift" and not xcode:
         cmd.extend(["--xunit-output", str(report)])
-    ran = _run_head(cmd, cwd, env, timeout)
-    if ran is None or ran.returncode:
+    ran = run_proof(cmd, cwd, env, timeout, report)
+    if ran.returncode:
         return None
     check: Gate = {**gate, "report": {**gate.get("report", {}), "tests": str(report)}}
     if lang == "dart":
@@ -162,25 +145,49 @@ def _head_node(
     return resolve_head_node(root, group, check, cand.path, node)
 
 
+def _head_failure(name: str) -> str:
+    return (
+        f"{name} fails at the head, so it cannot prove the fix; "
+        "make it pass at the head first."
+    )
+
+
 def _head_target(
-    root: Path, owner: Check, cand: RegressionCandidate, timeout: float
+    root: Path,
+    owner: Check,
+    cand: RegressionCandidate,
+    timeout: float,
+    tally: run_recap.Tally,
 ) -> Target | str:
     group, gate = owner
     name = f"`{cand.path}::{cand.node}`"
     if swift_lock(group, cand.files):
         return f"{name}: {run_recap.SWIFT_LOCK}."
-    with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
-        node = _head_node(root, group, gate, cand, Path(directory), timeout)
+    try:
+        with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
+            node = _head_node(root, group, gate, cand, Path(directory), timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        node = None
     if node is None:
-        return (
-            f"{name} fails at the head, so it cannot prove the fix; "
-            "make it pass at the head first."
-        )
+        return _head_failure(name)
     parent = _parent_commit(root, cand.fix_sha)
     if parent is None:
         return f"{name}: {run_recap.no_parent(cand.fix_sha)}."
+
+    def missing() -> None:
+        tally.owe(run_recap.blocked("runner", group, gate), cand)
+        tally.ran -= 1
+
     return Target(
-        cand.path, cand.leaf, node, cand.files, parent, group, gate, cand.fix_sha
+        cand.path,
+        cand.leaf,
+        node,
+        cand.files,
+        parent,
+        group,
+        gate,
+        cand.fix_sha,
+        missing,
     )
 
 
@@ -195,25 +202,25 @@ def _ci_target(
     name = f"`{cand.path}::{cand.node}`"
     if not owners:
         return f"{name}: {run_recap.NO_OWNER}."
-    first = "runner"
-    for group, gate in owners:
-        why = _gate_block(root, group, gate, set(), INSTALLS)
-        if why == "language":
-            tally.owe(run_recap.blocked(why, group, gate), cand)
-            return None
-        if (group, gate) == owners[0] and why:
-            first = why
-        if why == "install":
-            return f"{name}: {run_recap.blocked(why, group, gate)}."
-        if why or (
-            sys.platform != "darwin" and "xcodebuild" in " ".join(gate["command"])
-        ):
-            continue
+    group, gate = owners[0]
+    why = _gate_block(root, group, gate, set(), INSTALLS)
+    if why == "install":
+        return f"{name}: {run_recap.blocked(why, group, gate)}."
+    if why == "language" and group.get("language"):
+        tally.owe(run_recap.blocked(why, group, gate), cand)
+        return None
+    if why:
+        return _head_failure(name)
+    if not (
+        group.get("language") == "swift"
+        and sys.platform != "darwin"
+        and "xcodebuild" in " ".join(gate["command"])
+    ):
         try:
-            return _head_target(root, (group, gate), cand, timeout)
-        except FileNotFoundError:
-            continue
-    tally.owe(run_recap.blocked(first, *owners[0]), cand)
+            return _head_target(root, owners[0], cand, timeout, tally)
+        except MissingRunner:
+            pass
+    tally.owe(run_recap.blocked("runner", group, gate), cand)
     return None
 
 
