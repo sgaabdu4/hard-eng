@@ -9,7 +9,7 @@ Journeys: N/A — only CI job selection changes.
 
 ## Sources + coverage
 
-Sources: issue #1639, read in full; issue #1640, read in full; builder brief of 21 Dec 2026, read in full; coordinator correction of 21 Dec 2026, read in full; the review record and the reviewer's report of round 1 at `9a082059a` (7 findings), read in full; repair 1 brief of 21 Dec 2026, read in full.
+Sources: issue #1639, read in full; issue #1640, read in full; builder brief of 21 Dec 2026, read in full; coordinator correction of 21 Dec 2026, read in full; the review record and the reviewer's report of round 1 at `9a082059a` (7 findings), read in full; repair 1 brief of 21 Dec 2026, read in full; the coordinator's ruling of 21 Dec 2026 that changes point 2 of ruling A, read in full.
 Reviewer: One isolated reader found missing caller evidence, separate forms, proof of fallback, reporting, command and process rows. It found no wrong status. Added those rows and limited the containment rule to the two source statuses. The authority quote comes from AGENTS.md and live verification from HE-REAL-SERVICE-RUN.
 Deliverables: None
 
@@ -102,6 +102,7 @@ Deliverables: None
 - Repair 1 brief, ruling A: In scope — In `_pull_request_head` the second arm (comparison `diverged`, tree of the previous base equal to the tree of the merge base) gives a proof only when the base branch did not change from before the request opened until the merge push.
 - Repair 1 brief, ruling A, point 1: In scope — The branch activity reply is a list and each entry has the base ref.
 - Repair 1 brief, ruling A, point 2: In scope — Entry 0 has `before` equal to the previous base and `after` equal to the pushed revision.
+- Coordinator ruling, 21 Dec 2026, ruling A, point 2 changed: In scope — entry 0 has `before` equal to the previous base, `after` equal to the pushed revision, and a time that is not before the request's `created_at`. An entry 0 with no time or an unreadable time gives no proof.
 - Repair 1 brief, ruling A, point 3: In scope — Entry 1 exists, has `after` equal to the previous base, and its time is before the request's `created_at`.
 - Repair 1 brief, ruling A, point 4: In scope — Exactly one merged request of this branch lists the pushed commit.
 - Repair 1 brief, ruling A, point 5: In scope — `_single_request` holds, as now.
@@ -156,6 +157,7 @@ Authority: Autonomous local implementation and commits under the builder brief. 
 - [ ] Repair 1 brief, ruling A, In `_pull_request_head` the second arm (comparison `diverged`, tree of the previous base equal to the tree of the merge base) gives a proof only when the base branch did not change from before the request opened until the merge push. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` one row where all six points hold gives the proof, also for a rerun with `run_started_at` before the merge.
 - [ ] Repair 1 brief, ruling A, point 1, The branch activity reply is a list and each entry has the base ref. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
 - [ ] Repair 1 brief, ruling A, point 2, Entry 0 has `before` equal to the previous base and `after` equal to the pushed revision. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
+- [ ] Coordinator ruling, 21 Dec 2026, ruling A, point 2 changed, entry 0 has `before` equal to the previous base, `after` equal to the pushed revision, and a time that is not before the request's `created_at`. An entry 0 with no time or an unreadable time gives no proof. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` a time before the opening, an absent time and an unreadable time give no proof; finding 2, probe b.
 - [ ] Repair 1 brief, ruling A, point 3, Entry 1 exists, has `after` equal to the previous base, and its time is before the request's `created_at`. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
 - [ ] Repair 1 brief, ruling A, point 4, Exactly one merged request of this branch lists the pushed commit. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
 - [ ] Repair 1 brief, ruling A, point 5, `_single_request` holds, as now. → `tests/test_ci_reuse_delivery.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
