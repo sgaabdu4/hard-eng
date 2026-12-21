@@ -9,19 +9,19 @@ Journeys: N/A — local text checks only.
 
 ## Sources + coverage
 
-Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full; review round 1, read in full; repair brief 1, read in full.
+Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full; review round 1, read in full; repair brief 1, read in full; review round 2, read in full; repair brief 2, read in full.
 Reviewer: The second reader found three scope conflicts, missing cases, safeguards, workflow and report details, and unsupported claims about rows, prior cleanup and authority. Narrowed scope, added proof rows and checked the existing no-row rule, Git history and AGENTS.md line 11.
 Deliverables: None
 
 - #1580, grouped references: In scope — Count the sources of one entry by what it names
-- #1580, message: In scope — separate the sources with `;`
+- #1580, message: In scope — an entry names one source one time; give each source its own entry.
 - #1580, issue forms: In scope — `#<n>`, `…/issues/<n>` and `…/pull/<n>`
-- #1580, duplicates: In scope — The same number written twice counts once.
+- #1580, duplicates: In scope — Two or more citations in one entry are refused, also when both name the same source.
 - #1580, links: In scope — Every other link (a markdown `](target)` or a bare `http(s)://` address) counts as one source.
 - #1580, valid names: In scope — one source with one link passes; a source name that holds a comma passes.
-- #1580, request alone: In scope — `Sources: N/A — …` when the `Acceptance + steps` section or a coverage row names two or more distinct sources.
+- #1580, request alone: In scope — Two different issue numbers are refused
 - #1580, text: In scope — the request is not the only source
-- #1580, near misses: In scope — `N/A` with zero or one cited source
+- #1580, near misses: In scope — citations of at most one issue number, any number of times, and no document citation
 - #1580, prior plans: In scope — run the new rule over every tracked plan under `features/`
 - #1618, timing of refusal: In scope — an added line in a plan file (`plans.is_plan_path`) is refused when it holds a home-folder path.
 - #1618, forms: In scope — `/home/<name>`
@@ -69,13 +69,24 @@ Deliverables: None
 - #1580, sweep: In scope — never to list as an exception
 - #1618, mapping: In scope — The helper takes the added-lines mapping
 - #1618, module: In scope — Widen its docstring to cover text that must not be published.
-- Repair 1 ruling 1, identity: In scope — An issue or pull request: its number.
-- Repair 1 ruling 1, links: In scope — Any other link: its whole target.
-- Repair 1 ruling 1, punctuation: In scope — A bare URL ends before the sentence punctuation that follows it.
 - Repair 1 ruling 1, boundaries: In scope — Before: start of text, white space, an opening bracket or parenthesis, or an emphasis mark. After: end of text, white space, sentence punctuation, a closing bracket or parenthesis, or an emphasis mark.
-- Repair 1 ruling 1, priority: In scope — read targets and URLs first, then look for `#N` only in what is left.
-- Repair 1 ruling 1, pairs: In scope — The check must give it for every row, in a `Sources:` entry and in the request-only path.
-- Repair 1 ruling 1, sweep: In scope — Keep the nine tracked plans of the earlier sweep passing.
+- Repair 2, entry: In scope — An entry holds at most one citation.
+- Repair 2, repetition: In scope — Two or more citations in one entry are refused, also when both name the same source.
+- Repair 2, words: In scope — an entry names one source one time; give each source its own entry.
+- Repair 2, backticks: In scope — Remove the backtick characters from the text first.
+- Repair 2, order: In scope — Read in this order, and mask what you have read before the next step:
+- Repair 2, links: In scope — One link is one citation, whatever its label holds.
+- Repair 2, URLs: In scope — Count starts. The run to the next white space is masked
+- Repair 2, paths: In scope — each relative issue path, `/issues/N` or `/pull/N`.
+- Repair 2, numbers: In scope — if it holds two such paths, each is a citation with its number
+- Repair 2, request: In scope — the acceptance and coverage text may hold citations of at most one issue number, any number of times, and no document citation.
+- Repair 2, document: In scope — a linked document is a source; name it on the `Sources:` line.
+- Repair 2, reader: In scope — The count of sources for the second reader stays what it is today
+- Repair 2, table: In scope — Generated, with the true answer planted by the generator
+- Repair 2, review cases: In scope — each of the nine reviewer inputs of the two rounds
+- Repair 2, sweep: In scope — The ten tracked plans of the earlier sweep pass.
+- Repair 2, owner: In scope — write no second link reader.
+- Repair 2, requirements: In scope — If no sentence is false, change nothing there.
 - Repair 1 ruling 2, cost: In scope — On a text with neither root, the cost is at most two substring tests for the whole text and nothing per line.
 - Repair 1 ruling 2, first use: In scope — It is compiled on first use, so a miss compiles nothing and loads nothing.
 - Repair 1 ruling 3, imports: In scope — `body_problems` on plain PR text loads the same modules as on `origin/develop`.
@@ -115,7 +126,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/plan_coverage.py` splits entries and checks rows. `.hooks/comments.py` gets added lines. `.hooks/pr_text.py` checks the body. `.hooks/agent_hooks.py` builds the Stop error.
+Owners: `.hooks/plan_coverage.py` counts citations and checks rows. `.hooks/rule_files.py` reads Markdown links. `.hooks/comments.py` gets added lines. `.hooks/pr_text.py` checks the body. `.hooks/agent_hooks.py` builds the Stop error.
 Same cause: Searched hooks, tests and history. The reader check counts semicolon entries only. Git search found five lines in three plans before the old plan cleanup and none now. The key scan misses home paths. Only Stop adds that full stop. The snapshot has no Stop signal to drop.
 Single source: Searched .hooks for each refusal. Keep source counting in plan_coverage, both path checks in secret_text and punctuation in agent_hooks. The nightly report redacts a broader set of paths, a different rule.
 
@@ -128,14 +139,14 @@ Authority: Coordinator's batch 18 brief under the 20 Dec backlog request. Local 
 ## Acceptance + steps
 
 - [ ] Regression: #1580, grouped references (issue and brief, preparer's report). Count the sources of one entry by what it names → `tests/test_plan_coverage.py::test_sources_in_one_entry`, reject grouped links or numbers, including commas and “and”. Fixed files `.hooks/plan_coverage.py`.
-- [ ] #1580, message (issue and brief, preparer's report). separate the sources with `;` → `tests/test_plan_coverage.py::test_sources_in_one_entry`, separate entries still need a reader.
-- [ ] #1580, issue forms (issue and brief, preparer's report). `#<n>`, `…/issues/<n>` and `…/pull/<n>` → `tests/test_plan_coverage.py::test_sources_in_one_entry`, count distinct numbers.
-- [ ] #1580, duplicates (issue and brief, preparer's report). The same number written twice counts once. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, accept a repeated issue.
+- [ ] #1580, message (issue and brief, preparer's report). an entry names one source one time; give each source its own entry. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, separate entries still need a reader.
+- [ ] #1580, issue forms (issue and brief, preparer's report). `#<n>`, `…/issues/<n>` and `…/pull/<n>` → `tests/test_plan_coverage.py::test_sources_in_one_entry`, count citations.
+- [ ] #1580, duplicates (issue and brief, preparer's report). Two or more citations in one entry are refused, also when both name the same source. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, refuse a repeated issue in one entry.
 - [ ] #1580, links (issue and brief, preparer's report). Every other link (a markdown `](target)` or a bare `http(s)://` address) counts as one source. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, reject two links.
 - [ ] #1580, valid names (issue and brief, preparer's report). one source with one link passes; a source name that holds a comma passes. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, accept both.
-- [ ] #1580, request alone (issue and brief, preparer's report). `Sources: N/A — …` when the `Acceptance + steps` section or a coverage row names two or more distinct sources. → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, refuse the claim and retain the existing no-row rule (HE-SOURCE-COVERAGE).
+- [ ] #1580, request alone (issue and brief, preparer's report). Two different issue numbers are refused → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, refuse the claim and retain the existing no-row rule (HE-SOURCE-COVERAGE).
 - [ ] Regression: #1580, text (issue and brief, preparer's report). the request is not the only source → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, name the reason. Fixed files `.hooks/plan_coverage.py`.
-- [ ] #1580, near misses (issue and brief, preparer's report). `N/A` with zero or one cited source → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, accept either in a valid request-only plan.
+- [ ] #1580, near misses (issue and brief, preparer's report). citations of at most one issue number, any number of times, and no document citation → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, check repeated issues and documents.
 - [ ] #1580, prior plans (issue and brief, preparer's report). run the new rule over every tracked plan under `features/` → N/A — manual proof, compare all plans before editing the checker and repair any finding in its own commit.
 - [ ] #1618, timing of refusal (issue and brief, preparer's report). an added line in a plan file (`plans.is_plan_path`) is refused when it holds a home-folder path. → `tests/test_key_literals.py::test_home_folder_in_a_plan`, reject tracked edits and new plans.
 - [ ] #1618, forms (issue and brief, preparer's report). `/home/<name>` → `tests/test_key_literals.py::test_home_folder_in_a_plan`, reject at line start or a boundary.
@@ -179,18 +190,29 @@ Authority: Coordinator's batch 18 brief under the 20 Dec backlog request. Local 
 - [ ] Brief, report (builder brief). For each pick: fully or partly fixed, and one paragraph that a coordinator can post on the issue. → N/A — manual proof, give the requested evidence and exact deferred rows in the final message.
 
 - [ ] #1580, zero (brief and preparer's report). an entry with zero or one source → `tests/test_plan_coverage.py::test_sources_in_one_entry`, verify this case.
-- [ ] #1580, mixed (brief and preparer's report). `#12` plus `…/issues/12` in one entry → `tests/test_plan_coverage.py::test_sources_in_one_entry`, verify this case.
+- [ ] #1580, mixed (brief and preparer's report). `#12` plus `…/issues/12` in one entry → `tests/test_plan_coverage.py::test_sources_in_one_entry`, refuse both citations under repair 2.
 - [ ] #1580, reproduction (brief and preparer's report). The comma form with `Reviewer: N/A — the issues are small.` is refused → `tests/test_plan_coverage.py::test_sources_in_one_entry`, verify this case.
 - [ ] #1580, sweep (brief and preparer's report). never to list as an exception → N/A — inspect the diff, history and run logs for the handover.
 - [ ] #1618, mapping (brief and preparer's report). The helper takes the added-lines mapping → N/A — inspect the diff, history and run logs for the handover.
 - [ ] #1618, module (brief and preparer's report). Widen its docstring to cover text that must not be published. → N/A — inspect the diff, history and run logs for the handover.
-- [ ] Repair 1 ruling 1, identity. An issue or pull request: its number. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
-- [ ] Repair 1 ruling 1, links. Any other link: its whole target. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
-- [ ] Repair 1 ruling 1, punctuation. A bare URL ends before the sentence punctuation that follows it. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
-- [ ] Repair 1 ruling 1, boundaries. Before: start of text, white space, an opening bracket or parenthesis, or an emphasis mark. After: end of text, white space, sentence punctuation, a closing bracket or parenthesis, or an emphasis mark. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
-- [ ] Repair 1 ruling 1, priority. read targets and URLs first, then look for `#N` only in what is left. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
-- [ ] Repair 1 ruling 1, pairs. The check must give it for every row, in a `Sources:` entry and in the request-only path. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
-- [ ] Repair 1 ruling 1, sweep. Keep the nine tracked plans of the earlier sweep passing. → N/A — run the rule over every tracked feature plan and report each refusal.
+- [ ] Repair 1 ruling 1, boundaries. Before: start of text, white space, an opening bracket or parenthesis, or an emphasis mark. After: end of text, white space, sentence punctuation, a closing bracket or parenthesis, or an emphasis mark. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Remove backticks first.
+- [ ] Repair 2, entry. An entry holds at most one citation. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, repetition. Two or more citations in one entry are refused, also when both name the same source. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, words. an entry names one source one time; give each source its own entry. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, backticks. Remove the backtick characters from the text first. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, order. Read in this order, and mask what you have read before the next step: → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, links. One link is one citation, whatever its label holds. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, URLs. Count starts. The run to the next white space is masked → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, paths. each relative issue path, `/issues/N` or `/pull/N`. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, numbers. if it holds two such paths, each is a citation with its number → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, request. the acceptance and coverage text may hold citations of at most one issue number, any number of times, and no document citation. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, document. a linked document is a source; name it on the `Sources:` line. → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, reader. The count of sources for the second reader stays what it is today → `tests/test_plan_coverage.py::test_sources_in_one_entry`, check the planted citations and refusals.
+- [ ] Repair 2, table. Generated, with the true answer planted by the generator → `tests/test_plan_coverage.py::test_source_pairs`, check the planted citations and refusals.
+- [ ] Repair 2, review cases. each of the nine reviewer inputs of the two rounds → `tests/test_plan_coverage.py::test_review_citations`, check the planted citations and refusals.
+- [ ] Repair 2, sweep. The ten tracked plans of the earlier sweep pass. → N/A — inspect the shared reader, requirements and tracked plan sweep.
+- [ ] Repair 2, owner. write no second link reader. → N/A — inspect the shared reader, requirements and tracked plan sweep.
+- [ ] Repair 2, requirements. If no sentence is false, change nothing there. → N/A — inspect the shared reader, requirements and tracked plan sweep.
 - [ ] Repair 1 ruling 2, cost. On a text with neither root, the cost is at most two substring tests for the whole text and nothing per line. → `tests/test_key_literals.py::test_home_path_miss_does_no_line_work`, count text checks and line visits on misses.
 - [ ] Repair 1 ruling 2, first use. It is compiled on first use, so a miss compiles nothing and loads nothing. → `tests/test_key_literals.py::test_home_path_miss_does_no_line_work`, count text checks and line visits on misses.
 - [ ] Repair 1 ruling 3, imports. `body_problems` on plain PR text loads the same modules as on `origin/develop`. → `tests/test_pr_text_local.py::test_plain_pr_text_loads_no_plan_modules`, compare fresh processes on the base and head.
