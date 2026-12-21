@@ -341,7 +341,8 @@ def test_a_single_gate_run_of_a_coverage_reader_is_refused_in_every_layout(
         scripts = {"scripts": {"test:performance": "bun test tests/performance"}}
         (web / "package.json").write_text(json.dumps({"name": "web", **scripts}))
     if layout == "shared":
-        config = {"packages": [], "shared": [SCAN]}
+        shared: dict[str, list[Gate]] = {"packages": [], "shared": [SCAN]}
+        config = shared
     (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     name = f"{home}/dead-code-duplicates"
     with pytest.raises(ValueError) as refused:
