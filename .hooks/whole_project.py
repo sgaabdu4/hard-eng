@@ -661,18 +661,34 @@ def _reuse_lines(text: str) -> list[tuple[int, str, bool]]:
     return lines
 
 
+def _reuse_words(line: str) -> list[str]:
+    tokens = []
+    for match in TOOL_PART.finditer(
+        line.replace("+", " ").replace("@", " ").replace("/", " ")
+    ):
+        word = match[0]
+        if (
+            match.start()
+            and line[match.start() - 1] == "\\"
+            and word[0] in "rnt"
+            and word[1:] in ("reuse", "hard-eng.py")
+        ):
+            word = word[1:]
+        tokens.append(word)
+    return tokens
+
+
 def _reuse_line(text: str, gitlab: bool) -> int:
     start = 0
     for number, line, in_block in _reuse_lines(text):
         if not gitlab and not in_block:
             if line.lstrip().startswith("- "):
                 start = 0
-            if line.startswith("name:") or line.lstrip().startswith("- name:"):
+            if "&" not in line and (
+                line.startswith("name:") or line.lstrip().startswith("- name:")
+            ):
                 continue
-        words = line.replace("\\n", " ").replace("\\r", " ").replace("\\t", " ")
-        for word in TOOL_PART.findall(
-            words.replace("+", " ").replace("@", " ").replace("/", " ")
-        ):
+        for word in _reuse_words(line):
             if word == "hard-eng.py":
                 start = number
             elif start and word == "reuse":
