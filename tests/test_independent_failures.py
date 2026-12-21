@@ -246,6 +246,8 @@ def test_only_the_broken_test_gate_owes_a_proof(
     monkeypatch.setattr(runner, "run_limited_gate", run)
     with project_files.keeping("references"):
         assert runner.run_gates(groups, 30, None) is None
+        assert gate_key(bun, failing, None) == "javascript:api/tests"
+        assert gate_key(py, py["checks"][-1], None) == "python:api/tests"
         project_files.KEPT["references"][
             ("regression_targets", str(repository), fix)
         ] = [
@@ -259,7 +261,7 @@ def test_only_the_broken_test_gate_owes_a_proof(
             )
         assert capsys.readouterr().out.splitlines() == [
             (
-                "Hard Eng: regression proof owed: its tests gate api/tests failed in this check; "
+                "Hard Eng: regression proof owed: its tests gate javascript:api/tests failed in this check; "
                 f"a check in which it passes proves it: `{js}::test_x`."
             ),
             "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
