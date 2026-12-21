@@ -410,8 +410,13 @@ fn world(
         "status": "completed",
         "conclusion": facts.conclusion_word,
         "head_branch": "task",
-        "head_repository": {"full_name": REPO},
+        "head_repository": {"id": 1, "full_name": REPO},
         "repository": {"id": 1, "full_name": REPO},
+        "referenced_workflows": [{
+            "path": "owner/name/.github/workflows/reuse.yml@refs/heads/task",
+            "sha": commits.head,
+            "ref": "refs/heads/task"
+        }],
         "head_commit": {"id": commits.head, "tree_id": head_tree},
         "pull_requests": [{
             "number": 3,
@@ -439,6 +444,7 @@ fn world(
         "name": "check",
         "run_id": RUN,
         "head_sha": commits.head,
+        "head_branch": "task",
         "run_attempt": facts.newest,
         "status": "completed",
         "conclusion": facts.conclusion_word,
@@ -451,6 +457,7 @@ fn world(
         "name": "verify",
         "run_id": RUN,
         "head_sha": commits.head,
+        "head_branch": "task",
         "run_attempt": facts.newest,
         "status": "completed",
         "conclusion": facts.conclusion_word,
@@ -485,9 +492,9 @@ fn world(
         "total_count": 2,
         "artifacts": [
             {"id": CHECK_ARCHIVE, "name": format!("records-check-{}", facts.newest), "expired": false,
-             "workflow_run": {"id": RUN, "repository_id": 1, "head_repository_id": 1, "head_sha": commits.head}},
+             "workflow_run": {"id": RUN, "repository_id": 1, "head_repository_id": 1, "head_sha": commits.head, "head_branch": "task"}},
             {"id": VERIFY_ARCHIVE, "name": format!("records-verify-{}", facts.newest), "expired": false,
-             "workflow_run": {"id": RUN, "repository_id": 1, "head_repository_id": 1, "head_sha": commits.head}}
+             "workflow_run": {"id": RUN, "repository_id": 1, "head_repository_id": 1, "head_sha": commits.head, "head_branch": "task"}}
         ]
     });
     Ok(World {
@@ -518,9 +525,11 @@ fn second_world(commits: &Commits, jobs: &[(&str, Class)]) -> Result<World, Box<
     run["head_commit"]["id"] = json!(head);
     run["pull_requests"][0]["head"]["sha"] = json!(head);
     run["pull_requests"][0]["head"]["ref"] = json!("task-two");
+    run["referenced_workflows"][0]["sha"] = json!(head);
     for job in second.jobs["jobs"].as_array_mut().ok_or("jobs")? {
         job["run_id"] = json!(SECOND_RUN);
         job["head_sha"] = json!(head);
+        job["head_branch"] = json!("task-two");
     }
     let artifacts = second.artifacts["artifacts"]
         .as_array_mut()
@@ -529,6 +538,7 @@ fn second_world(commits: &Commits, jobs: &[(&str, Class)]) -> Result<World, Box<
         artifact["id"] = json!(id);
         artifact["workflow_run"]["id"] = json!(SECOND_RUN);
         artifact["workflow_run"]["head_sha"] = json!(head);
+        artifact["workflow_run"]["head_branch"] = json!("task-two");
     }
     let mut archives: BTreeMap<u64, Vec<(String, Vec<u8>)>> =
         SECOND_ARCHIVES.map(|id| (id, Vec::new())).into();
@@ -1638,8 +1648,8 @@ const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 2] = [
         "it names the request, but no query of this path asks for a request number; the request is matched by its head, base and repositories",
     ),
     (
-        "runs.workflow_runs[].pull_requests[].head.ref",
-        "the head branch name is free text; the head commit and the head repository are checked",
+        "runs.workflow_runs[].referenced_workflows",
+        "absent, null or empty means the run called no other workflow; each entry has its rows",
     ),
 ];
 
@@ -1776,11 +1786,37 @@ fn field_rows() -> Vec<FieldRow> {
         row(
             "runs.workflow_runs[].repository.id",
             |_| json!(2),
-            "runs.workflow_runs[].pull_requests[].head.repo.id",
+            "runs.workflow_runs[].head_repository.id",
         ),
         row(
             "runs.workflow_runs[].repository.full_name",
             |_| json!("someone/name"),
+            SELF,
+        ),
+        FieldRow {
+            path: "runs.workflow_runs[].head_branch",
+            other: |_| json!("other"),
+            gap: "runs.workflow_runs[].pull_requests[].head.ref",
+            empty: Some(SELF),
+        },
+        row(
+            "runs.workflow_runs[].pull_requests[].head.ref",
+            |_| json!("other"),
+            SELF,
+        ),
+        row(
+            "runs.workflow_runs[].head_repository.id",
+            |_| json!(2),
+            SELF,
+        ),
+        row(
+            "runs.workflow_runs[].referenced_workflows[].path",
+            |_| json!("someone/name/.github/workflows/reuse.yml@main"),
+            "runs.workflow_runs[].referenced_workflows[].sha",
+        ),
+        row(
+            "runs.workflow_runs[].referenced_workflows[].sha",
+            |v| json!(v.base),
             SELF,
         ),
         row("jobs.total_count", |_| json!(3), JOBS_UNREAD),
@@ -1794,6 +1830,7 @@ fn field_rows() -> Vec<FieldRow> {
         row("jobs.jobs[].steps[].status", |_| json!("in_progress"), SELF),
         row("jobs.jobs[].steps[].conclusion", |_| json!("skipped"), SELF),
         row("jobs.jobs[].run_id", |_| json!(RUN - 1), SELF),
+        row("jobs.jobs[].head_branch", |_| json!("other"), SELF),
         row("compare.base_commit", |_| json!({}), COMPARE_UNREAD),
         row("compare.base_commit.sha", |v| json!(v.other_base), SELF),
         row("compare.merge_base_commit", |_| json!({}), COMPARE_UNREAD),
@@ -1835,6 +1872,11 @@ fn field_rows() -> Vec<FieldRow> {
         row(
             "artifacts.artifacts[].workflow_run.head_repository_id",
             |_| json!(2),
+            SELF,
+        ),
+        row(
+            "artifacts.artifacts[].workflow_run.head_branch",
+            |_| json!("other"),
             SELF,
         ),
     ]
@@ -2082,7 +2124,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
-    assert_eq!((rows.len(), worlds), (53, 182));
+    assert_eq!((rows.len(), worlds), (60, 209));
     Ok(())
 }
 
@@ -2104,7 +2146,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 55);
+    assert_eq!(declared.len(), 62);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
@@ -2737,6 +2779,82 @@ fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
     Ok(rows.into_iter().map(|(_, compared)| compared).collect())
 }
 
+const WORSE: [(&str, usize); 43] = [
+    ("Alone artifacts.artifacts[].workflow_run.head_branch", 4),
+    (
+        "Alone artifacts.artifacts[].workflow_run.head_repository_id",
+        3,
+    ),
+    ("Alone artifacts.artifacts[].workflow_run.repository_id", 3),
+    ("Alone compare.base_commit", 2),
+    ("Alone compare.base_commit.sha", 2),
+    ("Alone compare.status", 4),
+    ("Alone compare: the reply is missing or unreadable", 3),
+    ("Alone jobs.jobs[].head_branch", 4),
+    ("Alone jobs.jobs[].run_id", 3),
+    ("Alone jobs.jobs[].status", 2),
+    ("Alone jobs.jobs[].steps[].conclusion", 1),
+    ("Alone runs.workflow_runs[].conclusion", 4),
+    ("Alone runs.workflow_runs[].head_branch", 3),
+    ("Alone runs.workflow_runs[].head_commit.id", 4),
+    ("Alone runs.workflow_runs[].head_repository.id", 4),
+    ("Alone runs.workflow_runs[].pull_requests[].base.repo", 2),
+    ("Alone runs.workflow_runs[].pull_requests[].base.repo.id", 4),
+    ("Alone runs.workflow_runs[].pull_requests[].head.ref", 3),
+    ("Alone runs.workflow_runs[].pull_requests[].head.repo", 2),
+    ("Alone runs.workflow_runs[].pull_requests[].head.repo.id", 4),
+    ("Alone runs.workflow_runs[].referenced_workflows[].path", 2),
+    ("Alone runs.workflow_runs[].referenced_workflows[].sha", 6),
+    ("Alone runs.workflow_runs[].repository", 2),
+    ("Alone runs.workflow_runs[].repository.full_name", 5),
+    ("Alone runs.workflow_runs[].repository.id", 2),
+    (
+        "DoubledArtifact compare: the reply is missing or unreadable",
+        5,
+    ),
+    ("DoubledJob jobs.jobs[].name", 90),
+    ("DoubledJob runs.workflow_runs[].conclusion", 16),
+    ("DoubledJob runs.workflow_runs[].head_branch", 3),
+    ("DoubledJob runs.workflow_runs[].head_commit.id", 4),
+    ("DoubledJob runs.workflow_runs[].head_repository.id", 4),
+    (
+        "DoubledJob runs.workflow_runs[].pull_requests[].base.repo",
+        2,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].pull_requests[].base.repo.id",
+        4,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].pull_requests[].base.sha",
+        1,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].pull_requests[].head.ref",
+        3,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].pull_requests[].head.repo",
+        2,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].pull_requests[].head.repo.id",
+        4,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].referenced_workflows[].path",
+        2,
+    ),
+    (
+        "DoubledJob runs.workflow_runs[].referenced_workflows[].sha",
+        6,
+    ),
+    ("DoubledJob runs.workflow_runs[].repository", 2),
+    ("DoubledJob runs.workflow_runs[].repository.full_name", 5),
+    ("DoubledJob runs.workflow_runs[].repository.id", 2),
+    ("TwoRecords compare: the reply is missing or unreadable", 5),
+];
+
 #[test]
 fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
 -> Result<(), Box<dyn Error>> {
@@ -2761,7 +2879,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
     });
     assert_eq!(
         alone,
-        (53, 3),
+        (78, 3),
         "the stored values hold the covered rows of round one"
     );
     let rows = comparison(&commits)?;
@@ -2802,9 +2920,19 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
                 .iter()
                 .map(|stray| format!("{}: {stray}", row.key)),
         );
-        for ((now_code, then_code), gaps) in row.codes.chars().zip(round_one.chars()).zip(&row.gaps)
+        let width = row.codes.len() / BESIDE.len();
+        for (index, ((now_code, then_code), gaps)) in row
+            .codes
+            .chars()
+            .zip(round_one.chars())
+            .zip(&row.gaps)
+            .enumerate()
         {
             size += 1;
+            let side = BESIDE
+                .get(index / width.max(1))
+                .copied()
+                .unwrap_or(Beside::Alone);
             if now_code == 'c' && then_code != 'c' {
                 better.push(format!("{}: {}, round one {round_one}", row.key, row.codes));
             }
@@ -2815,7 +2943,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
                     .filter(|fact| named.contains(fact))
                     .collect();
                 match facts.first() {
-                    Some(fact) => *worse.entry((*fact).to_owned()).or_default() += 1,
+                    Some(fact) => *worse.entry(format!("{side:?} {fact}")).or_default() += 1,
                     None => unnamed.push(format!("{}: {gaps:?}", row.key)),
                 }
             }
@@ -2828,9 +2956,146 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         unnamed.len()
     );
     assert!(strays_seen.is_empty(), "{strays_seen:#?}");
-    assert!(
-        size > 0 && worse.values().all(|count| *count > 0),
-        "{size} {worse:?}"
+    assert_eq!(size, 3205);
+    assert_eq!(
+        worse,
+        WORSE
+            .iter()
+            .map(|(key, count)| ((*key).to_owned(), *count))
+            .collect::<BTreeMap<_, _>>(),
+        "the rows worse than round one, by side and gap"
     );
+    Ok(())
+}
+
+fn on_branch(world: &mut World, branch: &str) {
+    world.runs["workflow_runs"][0]["head_branch"] = json!(branch);
+    world.runs["workflow_runs"][0]["pull_requests"][0]["head"]["ref"] = json!(branch);
+    for index in 0..2 {
+        world.jobs["jobs"][index]["head_branch"] = json!(branch);
+        world.artifacts["artifacts"][index]["workflow_run"]["head_branch"] = json!(branch);
+    }
+}
+
+#[test]
+fn the_branch_binds_the_run_its_request_its_jobs_and_its_artifact() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-branch")?;
+    let cases: [(&str, Edit, Option<&str>, &str); 6] = [
+        (
+            "the run on one branch and its request on another",
+            |w, _| {
+                on_branch(w, "feat-a");
+                w.runs["workflow_runs"][0]["pull_requests"][0]["head"]["ref"] = json!("feat-b");
+                Ok(())
+            },
+            None,
+            "runs.workflow_runs[].pull_requests[].head.ref",
+        ),
+        (
+            "a request with an empty branch",
+            |w, _| {
+                on_branch(w, "feat-a");
+                w.runs["workflow_runs"][0]["pull_requests"][0]["head"]["ref"] = json!("");
+                Ok(())
+            },
+            None,
+            "runs.workflow_runs[].pull_requests[].head.ref",
+        ),
+        (
+            "the artifact of another branch",
+            |w, _| {
+                on_branch(w, "feat-a");
+                w.artifacts["artifacts"][0]["workflow_run"]["head_branch"] = json!("feat-b");
+                Ok(())
+            },
+            Some(LINT),
+            "artifacts.artifacts[].workflow_run.head_branch",
+        ),
+        (
+            "the job of another branch",
+            |w, _| {
+                on_branch(w, "feat-a");
+                w.jobs["jobs"][0]["head_branch"] = json!("feat-b");
+                Ok(())
+            },
+            Some(LINT),
+            "jobs.jobs[].head_branch",
+        ),
+        (
+            "a called workflow of another repository on a moving branch",
+            |w, c| {
+                w.runs["workflow_runs"][0]["referenced_workflows"][0] = json!({
+                    "path": "someone/shared/.github/workflows/check.yml@main",
+                    "sha": c.base,
+                    "ref": "refs/heads/main"
+                });
+                Ok(())
+            },
+            None,
+            "runs.workflow_runs[].referenced_workflows[].sha",
+        ),
+        (
+            "a head repository with another id",
+            |w, _| {
+                w.runs["workflow_runs"][0]["head_repository"]["id"] = json!(2);
+                Ok(())
+            },
+            None,
+            "runs.workflow_runs[].head_repository.id",
+        ),
+    ];
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let mut pinned = world(
+        &commits,
+        &[(LINT, Class::Tree)],
+        Earlier::Passed,
+        Shape::Whole,
+        None,
+    )?;
+    on_branch(&mut pinned, "feat-a");
+    pinned.runs["workflow_runs"][0]["referenced_workflows"][0] = json!({
+        "path": format!("someone/shared/.github/workflows/check.yml@{}", commits.base),
+        "sha": commits.base,
+        "ref": commits.base
+    });
+    assert_eq!(
+        decide_beside(&commits, pinned, &now, &specs)?,
+        (
+            vec![format!("{LINT}: covered by {RUN} attempt 1")],
+            Vec::new()
+        ),
+        "one branch on every reply and a called workflow pinned by its commit"
+    );
+    let mut wrong = Vec::new();
+    for (case, edit, job, fact) in cases {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        edit(&mut changed, &commits)?;
+        let (got, gaps) = decide_beside(&commits, changed, &now, &specs)?;
+        let want_gaps = vec![gap_of(&commits.head, job, fact)];
+        if got.len() != 1
+            || !got
+                .iter()
+                .all(|word| word.starts_with(&format!("{LINT}: run ")))
+            || gaps != want_gaps
+        {
+            wrong.push(format!(
+                "{case}: got {got:?} {gaps:?}, want run {want_gaps:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }

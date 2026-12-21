@@ -92,6 +92,25 @@ field runs.workflow_runs[].repository.full_name another value: ccrrc
 field runs.workflow_runs[].repository.full_name absent: ccrrc
 field runs.workflow_runs[].repository.full_name null: ccrrc
 field runs.workflow_runs[].repository.full_name empty: ccrrc
+field runs.workflow_runs[].head_branch another value: ccrrc
+field runs.workflow_runs[].head_branch absent: ccrrc
+field runs.workflow_runs[].head_branch null: ccrrc
+field runs.workflow_runs[].head_branch empty: ccrrc
+field runs.workflow_runs[].pull_requests[].head.ref another value: ccrrc
+field runs.workflow_runs[].pull_requests[].head.ref absent: rcccc
+field runs.workflow_runs[].pull_requests[].head.ref null: rcccc
+field runs.workflow_runs[].pull_requests[].head.ref empty: ccrrc
+field runs.workflow_runs[].head_repository.id another value: ccrrc
+field runs.workflow_runs[].head_repository.id absent: ccrrc
+field runs.workflow_runs[].head_repository.id null: ccrrc
+field runs.workflow_runs[].referenced_workflows[].path another value: ccrrc
+field runs.workflow_runs[].referenced_workflows[].path absent: ccrrc
+field runs.workflow_runs[].referenced_workflows[].path null: ccrrc
+field runs.workflow_runs[].referenced_workflows[].path empty: ccrrc
+field runs.workflow_runs[].referenced_workflows[].sha another value: ccrrc
+field runs.workflow_runs[].referenced_workflows[].sha absent: ccrrc
+field runs.workflow_runs[].referenced_workflows[].sha null: ccrrc
+field runs.workflow_runs[].referenced_workflows[].sha empty: ccrrc
 field jobs.total_count another value: rcccc
 field jobs.total_count absent: rcccc
 field jobs.total_count null: rcccc
@@ -131,6 +150,10 @@ field jobs.jobs[].steps[].conclusion empty: ccrrc
 field jobs.jobs[].run_id another value: ccrrc
 field jobs.jobs[].run_id absent: ccrrc
 field jobs.jobs[].run_id null: ccrrc
+field jobs.jobs[].head_branch another value: ccrrc
+field jobs.jobs[].head_branch absent: ccrrc
+field jobs.jobs[].head_branch null: ccrrc
+field jobs.jobs[].head_branch empty: ccrrc
 field compare.base_commit another value: ccrrc
 field compare.base_commit absent: ccrrc
 field compare.base_commit null: ccrrc
@@ -181,6 +204,10 @@ field artifacts.artifacts[].workflow_run.repository_id null: ccrrc
 field artifacts.artifacts[].workflow_run.head_repository_id another value: ccrrc
 field artifacts.artifacts[].workflow_run.head_repository_id absent: ccrrc
 field artifacts.artifacts[].workflow_run.head_repository_id null: ccrrc
+field artifacts.artifacts[].workflow_run.head_branch another value: ccrrc
+field artifacts.artifacts[].workflow_run.head_branch absent: ccrrc
+field artifacts.artifacts[].workflow_run.head_branch null: ccrrc
+field artifacts.artifacts[].workflow_run.head_branch empty: ccrrc
 table Tree Passed Whole: crrrrccrrrrcrrrrrrrrrrrrcrrrrc
 table Tree Passed MissingRun: rrrrrrcrrrrccrrrrccrrrrccrrrrc
 table Tree Passed MissingJob: rrrrrrcrrrrccrrrrccrrrrccrrrrc
