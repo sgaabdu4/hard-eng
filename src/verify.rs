@@ -106,7 +106,8 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             })
             .cloned()
             .collect();
-        let had = git::files_at(&loaded.root, &loaded.base, package)?
+        let had = loaded
+            .base_files
             .iter()
             .any(|file| is_counted_test(file) && owns(&loaded.base_packages, package, file));
         if now.is_empty() && had {

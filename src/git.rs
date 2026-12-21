@@ -485,24 +485,25 @@ pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitE
     split_nul(&out)
 }
 
-pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<(), GitError> {
+pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
     let listing = git(
         root,
         &["ls-tree", "-r", "-z", "--name-only", base, "--"],
         None,
     )?;
-    for path in split_nul(&listing)? {
+    let paths = split_nul(&listing)?;
+    for path in &paths {
         if path.rsplit('/').next() != Some("package.json") {
             continue;
         }
         let blob = git(root, &["show", &format!("{base}:./{path}")], None)?;
-        let target = into.join(&path);
+        let target = into.join(path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| GitError(error.to_string()))?;
         }
         fs::write(&target, blob).map_err(|error| GitError(error.to_string()))?;
     }
-    Ok(())
+    Ok(paths)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

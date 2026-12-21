@@ -134,6 +134,7 @@ pub struct Loaded {
     pub head_packages: BTreeSet<String>,
     pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
+    pub(crate) base_files: Vec<String>,
     pub bunfigs: Vec<String>,
 }
 
@@ -149,7 +150,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     refuse_nested_settings(&head_packages, &bunfigs)?;
     refuse_unsupported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
-    let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
+    let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
     refuse_orphans(&root, &head_packages, &base_packages)?;
     refuse_other_bunfigs(&listed, &head_packages)?;
@@ -162,6 +163,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         head_packages,
         listed,
         base_packages,
+        base_files,
         bunfigs,
     })
 }
@@ -498,12 +500,13 @@ fn pick_packages(
     base: &str,
     paths: &[String],
     forced: Vec<Cause>,
-) -> Result<(Pick, BTreeSet<String>), CheckError> {
+) -> Result<(Pick, BTreeSet<String>, Vec<String>), CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
-    git::write_base_manifests(root, base, folder.path())?;
+    let files = git::write_base_manifests(root, base, folder.path())?;
     Ok((
         graph::pick_with(folder.path(), root, &[], paths, forced),
         graph::packages(folder.path()),
+        files,
     ))
 }
 
