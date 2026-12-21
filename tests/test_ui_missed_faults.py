@@ -473,3 +473,23 @@ def test_a_picture_covers_text_like_a_fill(
     record = measure_page_text(tmp_path, site, browser, page)
     covers = [] if paint == "unpainted" else ["DIV"]
     assert [item["by"] for item in found(record, "covered-text")] == covers
+
+
+MOVES = [
+    (side, shift) for side in ("top", "bottom", "left", "right") for shift in (-1, 0, 1)
+]
+
+
+@pytest.mark.parametrize("wrap", [False, True], ids=["bare", "wrapped"])
+@pytest.mark.parametrize(("side", "shift"), MOVES, ids=[f"{s}{n:+d}" for s, n in MOVES])
+def test_a_moved_label_keeps_the_edge_of_its_button(
+    tmp_path: Path, site: str, browser: ModuleType, side: str, shift: int, wrap: bool
+) -> None:
+    button = "<button class=k><span class=lb>Go</span></button>"
+    middle = f"<div>{button}</div>" if wrap else button
+    body = f"<div class=fill>Plan</div>{middle}<div class=fill>Note</div>"
+    label = f".lb{{display:block;padding-top:2px;position:relative;{side}:{shift}px}}"
+    found = hits(
+        tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + TIGHT + label
+    )
+    assert len(found) == 2
