@@ -4,6 +4,42 @@ mod scratch;
 use std::error::Error;
 
 #[test]
+fn tool_children_cannot_fall_back_to_the_callers_data() -> Result<(), Box<dyn Error>> {
+    use std::path::Path;
+    if let Some(dir) = std::env::var_os("CHILD_GUARD_PROBE") {
+        let guard = Path::new(&dir);
+        for root in [None, Some(guard.join("caller"))] {
+            let mut child =
+                hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), guard);
+            if let Some(root) = root {
+                child.env("XDG_DATA_HOME", root);
+            }
+            let out = child.args(["tools", "path", "bun"]).output()?;
+            assert!(!out.status.success());
+            assert!(
+                String::from_utf8(out.stderr)?.contains("test used the caller's data folder"),
+                "a tool child lost the data guard"
+            );
+            std::fs::remove_file(guard.join("accessed"))?;
+        }
+        return Ok(());
+    }
+    let guard = scratch::scratch("child-guard")?;
+    let out = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "tool_children_cannot_fall_back_to_the_callers_data",
+        ])
+        .env("HOME", &guard)
+        .env("CHILD_GUARD_PROBE", &guard)
+        .env("HARD_ENG_TEST_GUARD", &guard)
+        .env("HARD_ENG_TEST_DATA_HOME", guard.join("caller"))
+        .output()?;
+    assert!(out.status.success(), "{}", String::from_utf8(out.stdout)?);
+    Ok(())
+}
+
+#[test]
 fn the_gate_refuses_even_a_read_from_the_callers_data_folder() -> Result<(), Box<dyn Error>> {
     let guard = scratch::scratch("caller-data")?;
     let caller = guard.join("caller");
@@ -26,8 +62,66 @@ fn the_gate_refuses_even_a_read_from_the_callers_data_folder() -> Result<(), Box
             String::from_utf8(inherited.stderr)?.contains("test used the caller's data folder"),
             "a read from the caller's data folder went undetected"
         );
-        std::fs::remove_file(&marker)?;
     }
+    assert_eq!(
+        std::fs::read_to_string(marker)?,
+        "hard-eng tools path bun\n".repeat(3),
+        "the marker must identify every refused command"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_gate_reports_shared_entries_and_preserves_clean_test_status() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch::scratch("gate-status")?;
+    let cargo = dir.join("cargo");
+    std::fs::write(
+        &cargo,
+        r#"#!/bin/sh
+case "$*" in
+    *--list*) echo 'sample: test' ;;
+    'test --locked')
+        case "$PROBE" in
+            entries) mkdir "$XDG_DATA_HOME/cache"; touch "$XDG_DATA_HOME/.hidden" ;;
+            lookup) "$PROGRAM" tools path "$XDG_DATA_HOME/bun" 2>/dev/null ;;
+        esac
+        exit "$RESULT" ;;
+esac
+"#,
+    )?;
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))?;
+    let path = std::env::var_os("PATH").ok_or("missing PATH")?;
+    let path =
+        std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))?;
+    let run = |probe: &str, result: &str| {
+        std::process::Command::new("./gate.sh")
+            .env("PATH", &path)
+            .env("PROGRAM", env!("CARGO_BIN_EXE_hard-eng"))
+            .env("TMPDIR", &dir)
+            .env("PROBE", probe)
+            .env("RESULT", result)
+            .output()
+    };
+    assert!(run("empty", "0")?.status.success());
+    assert_eq!(run("empty", "101")?.status.code(), Some(101));
+    let written = run("entries", "101")?;
+    assert_eq!(written.status.code(), Some(1), "unreported shared entries");
+    let message = String::from_utf8(written.stderr)?;
+    assert!(
+        message.contains("cache") && message.contains(".hidden"),
+        "{message}"
+    );
+    assert_eq!(message.lines().count(), 1);
+    let lookup = run("lookup", "0")?;
+    assert_eq!(lookup.status.code(), Some(1));
+    let message = String::from_utf8(lookup.stderr)?;
+    assert!(
+        message.contains("accessed") && message.contains("hard-eng tools path bun"),
+        "{message}"
+    );
+    assert!(!message.contains('/'), "{message}");
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 1);
     Ok(())
 }
 
