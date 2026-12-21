@@ -970,6 +970,21 @@ fn an_attempt_of_zero_in_any_field_runs_the_job() {
 }
 
 #[test]
+fn a_zero_attempt_of_another_job_makes_the_whole_run_unusable() {
+    let lint = job("lint", Class::Tree);
+    let mut build = base_push_prior(&job("build", Class::Tree));
+    build.witness.attempt = 0;
+    let priors = BTreeMap::from([
+        ("build".to_owned(), vec![build]),
+        ("lint".to_owned(), vec![attempt_of(&lint, 1, 1, true)]),
+    ]);
+    assert_eq!(
+        plan(&release_request(), std::slice::from_ref(&lint), &priors),
+        vec![run("lint", Reason::ZeroAttempt)]
+    );
+}
+
+#[test]
 fn a_failed_or_cancelled_host_job_runs_again() {
     for conclusion in [Outcome::Failure, Outcome::Cancelled] {
         assert_eq!(
