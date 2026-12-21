@@ -17,6 +17,7 @@ import plans
 import process_group
 import project_files
 import pytest
+import regression_red
 import test_shards
 from conftest import commit, git
 from gate_config import DEBT_FILE, Gate, Group
@@ -26,6 +27,8 @@ from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
 from test_plan_order import PLAN, ROW, fix_plan, plan, write
 from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
 from test_regression_red_round10 import _bun_group
+
+import proof_owner
 
 shard_project = test_shards.shard_project
 BLOCK = "Hard Eng: every failure of this run"
@@ -707,7 +710,7 @@ def test_only_the_failed_install_owes_its_proof(
     fix = commit(repository, "fix")
     monkeypatch.setattr(runner, "ROOT", repository)
     monkeypatch.setattr(process_group, "INSTALLS", {})
-    monkeypatch.setattr(regression_red, "INSTALLS", process_group.INSTALLS)
+    monkeypatch.setattr(proof_owner, "INSTALLS", process_group.INSTALLS)
     ran: list[str] = []
 
     def run(group: Group, gate: Gate, *_args: object) -> bool:
@@ -738,7 +741,7 @@ def test_only_the_failed_install_owes_its_proof(
         ]
         capsys.readouterr()
         with patch.object(regression_red, "_run_group", return_value=[]) as replay:
-            regression_red.check_regressions(
+            proof_owner.check_regressions(
                 repository, fix, groups, runner.FAILED_GATES, None
             )
         assert capsys.readouterr().out.splitlines() == [

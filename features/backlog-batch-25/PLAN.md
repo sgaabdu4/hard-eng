@@ -73,7 +73,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `process_group.finish_check` skips both reports on a deferred fault. `change_size.plan_tests` reads rejected plans again. `plan_order_full.full_regression_first` discards valid rows. `gate_schedule.run_checks` stops before independent tests can write reports. `regression_red.check_regressions` blocks every group.
+Owners: `process_group.finish_check` skips both reports on a deferred fault. `change_size.plan_tests` reads rejected plans again. `plan_order_full.full_regression_first` discards valid rows. `gate_schedule.run_checks` stops before independent tests can write reports. After the S1 join, `proof_owner.check_regressions` owns the decision to block every group.
 Same cause: #1634 batch 16 helped show owed proofs and failure counts. Searched those owners, gate_runner, plans, branch_cache, plan_order and run_recap for stops before and after candidate selection. Keep narrow and push checks outside replay. S1 moves check_regressions separately.
 Single source: Keep the form in plan_order, proof wording and recap in run_recap, and share lock ownership between scheduling and replay. Searched the owners above and dependency_graph. No other wording to merge.
 
@@ -101,7 +101,7 @@ Limit: A refused stage ends the plan checks of that run; the parent progress fau
 
 - [ ] Regression: A deferred plan fault in plan A and a wrong row in plan B: both lines print, the proofs of the rows that the fault does not touch run, and the skipped-test report runs. (Brief, end 1) → `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof` in `.hooks/process_group.py` and `.hooks/change_size.py`, `.hooks/plans.py` and `.hooks/plan_order_full.py`
 - [ ] Regression: A malformed row and a good row in one plan: the form line prints, and the good row is a candidate that is proved, failed or owed. (Brief, end 2) → `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row` in `.hooks/plan_order_full.py` and `.hooks/plan_parent.py`
-- [ ] Regression: A deferred plan fault does not stop the skipped-test report or the proofs of other rows. (#1634, Wanted 2, cached push followed by full history) → `tests/test_failure_recap.py::test_a_cached_push_keeps_the_good_row_when_full_history_fails` in `.hooks/regression_red.py`
+- [ ] Regression: A deferred plan fault does not stop the skipped-test report or the proofs of other rows. (#1634, Wanted 2, cached push followed by full history) → `tests/test_failure_recap.py::test_a_cached_push_keeps_the_good_row_when_full_history_fails` in `.hooks/proof_owner.py`
 - [ ] Regression: A failed lockfile gate owes only the proofs of the group or groups that it serves, with batch 16's owed words. The proofs of other groups run. (Brief, end 3) → `tests/test_failure_recap.py::test_a_failed_lock_keeps_independent_proofs` in `.hooks/regression_red.py`, `.hooks/gate_schedule.py` and `.hooks/dependency_graph.py`
 - [ ] Logic: One run reports every failure that does not depend on another. Batch 16's end block lists each of them and its count is right. (Brief, end 4 and #1634, Wanted 8) → `tests/test_failure_recap.py::test_a_deferred_fault_keeps_another_plans_skip_and_proof`, `tests/test_failure_recap.py::test_a_malformed_row_keeps_the_good_row`, `tests/test_failure_recap.py::test_a_failed_lock_keeps_independent_proofs`
 - [ ] Logic: A run with none of these faults: same output, same exit code and same process starts as `origin/develop`. (Brief, end 5) → `tests/test_failure_recap.py::test_a_clean_run_keeps_its_output_and_starts`
