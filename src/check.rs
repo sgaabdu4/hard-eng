@@ -146,12 +146,14 @@ fn run_checks(
         .hash()
         .inspect_err(|_| ledger.plan_if_missing(&loaded))?;
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+    let scope = crate::verify::scope(&loaded)?;
     let expected = jobs::selected(
         !lintable.is_empty(),
-        crate::verify::scope(&loaded)?.runs(),
+        scope.runs(),
         covered::has_added_source(&loaded, &added)?,
     );
     ledger.plan(&loaded.base, expected);
+    let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let work::Loaded {
         root,
         base,
@@ -192,10 +194,11 @@ fn run_checks(
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = match context.reusable(name).transpose() {
             Ok(saved) => saved,
-            Err(key::Unnamed(why)) => {
+            Err(cause) => {
                 if store.is_some() {
-                    reason.get_or_insert_with(|| format!("result store: not used ({why})"));
+                    reason.get_or_insert_with(|| format!("result store: not used ({})", cause.0));
                 }
+                refusal.get_or_insert(cause);
                 None
             }
         };
@@ -307,9 +310,10 @@ fn run_checks(
             reason.get_or_insert(change);
         }
     }
-    let (label, end) = match context.disk() {
-        Ok(_) => ledger.finish(options, &context.tree),
-        Err(cause) => ledger.refused(cause),
+    let refusal = context.disk().as_ref().err().or(refusal.as_ref());
+    let (label, end) = match refusal {
+        Some(cause) => ledger.refused(cause),
+        None => ledger.finish(options, &context.tree),
     };
     if passed {
         lines = vec![format!(
@@ -319,6 +323,11 @@ fn run_checks(
             crate::git::shown(&context.dir)
         )];
     } else {
+        let retry = if refusal.is_none() {
+            ", then run hard-eng check again"
+        } else {
+            ""
+        };
         let hint = if format_findings {
             let root = if options.root == Path::new(".") {
                 String::new()
@@ -333,7 +342,7 @@ fn run_checks(
             String::new()
         };
         lines.push(format!(
-            "Next step: fix the findings above, then run hard-eng check again. Evidence is in {}.{hint}",
+            "Next step: fix the findings above{retry}. Evidence is in {}.{hint}",
             crate::git::shown(&context.dir)
         ));
     }
@@ -438,7 +447,10 @@ impl Context<'_> {
             &self.pick,
             self.dir.starts_with(&self.root),
         )?;
-        let hash = self.bun.content_hash().ok()?;
+        let hash = match self.bun.content_hash() {
+            Ok(hash) => hash,
+            Err(error) => return Some(Err(key::Repair::Tool.refuse(error.0))),
+        };
         let disk = match self.disk() {
             Ok(disk) => disk,
             Err(error) => return Some(Err(error.clone())),
@@ -687,15 +699,15 @@ pub(crate) fn prior(
     disk: &key::Disk,
     bun: &work::Tool,
     lintable: &[String],
-) {
+) -> Result<(), key::Unnamed> {
     ledger.prior(
         stamp.dir,
         jobs::SWITCH_OFFS,
         switch_key(stamp.tree, stamp.base, &loaded.diff_identity, disk),
     );
-    let Ok(hash) = bun.content_hash() else {
-        return;
-    };
+    let hash = bun
+        .content_hash()
+        .map_err(|error| key::Repair::Tool.refuse(error.0))?;
     let inputs = key::Check {
         root: &loaded.root,
         tree: stamp.tree,
@@ -710,11 +722,12 @@ pub(crate) fn prior(
             lintable.len(),
             &loaded.pick,
             stamp.dir.starts_with(&loaded.root),
-        ) && let Ok(named) = key::check(&inputs, name, &recipe.flags, &recipe.rules)
-        {
+        ) {
+            let named = key::check(&inputs, name, &recipe.flags, &recipe.rules)?;
             ledger.prior(stamp.dir, name, named.key);
         }
     }
+    Ok(())
 }
 
 fn switch_key(tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {

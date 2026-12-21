@@ -749,7 +749,7 @@ impl RunLedger {
     pub(crate) fn refused(&self, cause: &crate::key::Unnamed) -> (&'static str, String) {
         (
             "ran",
-            crate::owed::refused(&self.expected, &self.failed, &cause.0),
+            crate::owed::refused(&self.expected, &self.failed, cause),
         )
     }
 

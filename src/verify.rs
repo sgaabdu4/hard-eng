@@ -200,11 +200,14 @@ fn verify_changed(
     };
     let coverage_key = || match (&source, &reuse.named, &tested.outcome) {
         (Source::Report(parts), Some(Ok(test)), Outcome::Pass) => {
-            key::coverage(loaded, test, parts).ok()
+            key::coverage(loaded, test, parts).map(Some)
         }
-        _ => None,
+        _ => Ok(None),
     };
-    let before = coverage_key();
+    let (before, coverage_refusal) = match coverage_key() {
+        Ok(key) => (key, None),
+        Err(cause) => (None, Some(cause)),
+    };
     let (covered, coverage_hit, required) =
         reuse.coverage(loaded, &options.tools.bun, &dir, &source, before.as_deref())?;
     let lintable = work::lintable(&loaded.root, &loaded.changes);
@@ -222,7 +225,8 @@ fn verify_changed(
         });
     }
     if !coverage_hit
-        && (reuse.moved(&naming, &tree) || (before.is_some() && coverage_key() != before))
+        && (reuse.moved(&naming, &tree)
+            || (before.is_some() && !coverage_key().is_ok_and(|after| after == before)))
     {
         return Ok(Summary {
             passed: false,
@@ -273,12 +277,17 @@ fn verify_changed(
         };
         ledger.ran(job, record);
     }
-    let (label, end) = match &reuse.disk {
+    let refusal = match &reuse.disk {
         Ok(disk) => {
-            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable);
-            ledger.finish(options, &tree)
+            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable)
+                .err()
+                .or(coverage_refusal)
         }
-        Err(cause) => ledger.refused(cause),
+        Err(cause) => Some(cause.clone()),
+    };
+    let (label, end) = match &refusal {
+        Some(cause) => ledger.refused(cause),
+        None => ledger.finish(options, &tree),
     };
     let mut lines: Vec<String> = finished
         .iter()
@@ -302,8 +311,13 @@ fn verify_changed(
         });
     }
     lines.extend(note);
+    let retry = if refusal.is_none() {
+        ", then run hard-eng verify again"
+    } else {
+        ""
+    };
     lines.push(format!(
-        "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
+        "Next step: fix the findings above{retry}. Evidence is in {}.",
         crate::git::shown(&dir)
     ));
     lines.push(end);
@@ -340,7 +354,7 @@ impl Naming<'_> {
             .tools
             .bun
             .content_hash()
-            .map_err(|error| Unnamed(error.0))?;
+            .map_err(|error| key::Repair::Tool.refuse(error.0))?;
         key::snapshot(
             &key::Inputs {
                 root: &self.loaded.root,
@@ -528,7 +542,7 @@ impl Reuse {
         };
         let named = match named {
             Ok(named) => named,
-            Err(Unnamed(why)) => return Some(format!("result store: not used ({why})")),
+            Err(cause) => return Some(format!("result store: not used ({})", cause.0)),
         };
         let finish = |message: String| {
             if let Some(job) = coverage
@@ -717,6 +731,18 @@ fn start_bun(
         },
         log,
     ))
+}
+
+pub(crate) fn test_settings(loaded: &work::Loaded, scope: &Scope) -> Result<(), Unnamed> {
+    if scope.tests.is_empty() {
+        return Ok(());
+    }
+    let (plans, owners) = plan_starts(loaded, &scope.tests);
+    key::test_settings(
+        loaded,
+        &owners,
+        plans.iter().map(|plan| plan.folder.as_str()),
+    )
 }
 
 fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, BTreeSet<String>) {

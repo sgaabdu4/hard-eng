@@ -1026,13 +1026,27 @@ fn a_record_write_fault_leaves_even_finished_jobs_owed() -> Fine {
 fn refused_input(repo: &mut ws::Repo, case: &str) -> Fine {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
+    if matches!(case, "sibling-dangling" | "sibling-outside") {
+        let outer = repo.root.with_file_name("outer");
+        fs::create_dir(&outer)?;
+        fs::rename(&repo.root, outer.join("project"))?;
+        repo.root = outer.join("project");
+        fs::rename(repo.root.join(".git"), outer.with_file_name("original"))?;
+        ws::git(&outer, &["init", "-q"])?;
+        ws::git(&outer, &["add", "--", "project"])?;
+    }
     let root = &repo.root;
     let extra = root.join("node_modules/extra");
     let shared = root.join("packages/shared");
     let config = shared.join("jsconfig.json");
     match case {
         "records" => repo.records = extra,
-        "ancestor" => fs::write(root.with_file_name("tsconfig.json"), "{}")?,
+        "package.json" | "jsconfig.json" | "tsconfig.json" => {
+            fs::write(root.with_file_name(case), "{}")?
+        }
+        "node_modules" => fs::create_dir(root.with_file_name(case))?,
+        "sibling-dangling" => symlink("absent", root.with_file_name("alias"))?,
+        "sibling-outside" => symlink(".git", root.with_file_name("alias"))?,
         "nested" => fs::create_dir_all(extra.join(".git"))?,
         "dangling" => symlink("absent", extra)?,
         "outside" => symlink("../.git", extra)?,
@@ -1090,10 +1104,9 @@ fn refused_input(repo: &mut ws::Repo, case: &str) -> Fine {
             }
         }
         "preload" => {
-            fs::write(shared.join("setup.ts"), "")?;
             repo.append(
                 "bunfig.toml",
-                "\n[test]\npreload = [\"./packages/../packages/shared/setup.ts\"]\n",
+                "\n[test]\npreload = [\"./packages/../packages/shared/src/money.ts\"]\n",
             )?;
         }
         "graph" => repo.edit("packages/consumer/package.json", |s| {
@@ -1117,7 +1130,17 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
     let unsupported = "The key does not read this setting yet. The jobs stay owed until it does.";
     let extends = "Set extends to a path or a list of paths.";
     let read = "Fix the input error and make the project files readable before retrying.";
+    let above = "Move the project out from under that Bun input.";
     for (case, repair) in [
+        (
+            "preload",
+            "Use a plain ./ path to a project file for the preload.",
+        ),
+        ("graph", "Fix the workspace package names and dependencies."),
+        ("text", "Save the settings file as UTF-8 text."),
+        ("toml", "Fix the TOML in the Bun settings file."),
+        ("sibling-dangling", link),
+        ("sibling-outside", link),
         ("no-tests", file),
         ("env", file),
         ("extension", unsupported),
@@ -1130,20 +1153,13 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
         ("value", extends),
         ("chain", "Reduce the settings chain to at most 64 files."),
         (
-            "preload",
-            "Use a plain ./ path to a project file for the preload.",
-        ),
-        ("graph", "Fix the workspace package names and dependencies."),
-        ("text", "Save the settings file as UTF-8 text."),
-        ("toml", "Fix the TOML in the Bun settings file."),
-        (
             "records",
             "Move the store and records folders outside the project.",
         ),
-        (
-            "ancestor",
-            "Move the project out from under that Bun input.",
-        ),
+        ("package.json", above),
+        ("tsconfig.json", above),
+        ("jsconfig.json", above),
+        ("node_modules", above),
         ("nested", "Move the nested repository outside the project."),
         ("dangling", link),
         ("outside", link),
@@ -1159,11 +1175,7 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
         let probe = if matches!(case, "text" | "toml") {
             let path = git_probe(&repo, ":")?;
             let original = fs::read(&bunfig)?;
-            let bytes: &[u8] = if case == "text" {
-                b"# \xff\n"
-            } else {
-                b"unknown = 1\nunknown = 2\n"
-            };
+            let bytes: &[u8] = if case == "text" { b"# \xff\n" } else { b"[\n" };
             fs::write(repo.root.with_file_name("bin/git.settings"), bytes)?;
             fs::write(&bunfig, bytes)?;
             Some((path, original))
@@ -1194,14 +1206,18 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
             .into_iter()
             .filter(|name| case != "no-tests" || *name != jobs::TEST)
             .collect();
-        let jobs = names
+        let jobs: Vec<_> = names
             .iter()
             .map(|name| format!("{name} (digest-refused)"))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect();
         let wanted = format!(
-            "0 passed here, 0 failed, {} owed: {jobs}. Digest refused ({why}). {repair}",
-            names.len()
+            "0 passed here, 0 failed, {} owed: {}. Digest refused ({why}). {repair}",
+            names.len(),
+            jobs.join(", ")
+        );
+        let failed = format!(
+            "0 passed here, 2 failed: js-test, changed-lines-covered, 4 owed: {}. Digest refused ({why}). {repair}",
+            jobs[..4].join(", ")
         );
         for order in [["check", "verify"], ["verify", "check"]] {
             for host in order.repeat(3) {
@@ -1211,18 +1227,33 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
                 } else {
                     repo.run(host)?
                 };
-                assert_eq!(last(&out, 0, false), wanted, "{case} {host}");
-                assert!(!ws::text(&out.stdout).contains("run hard-eng"));
+                if probe.is_some() && host == "verify" {
+                    assert_eq!(last(&out, 1, false), failed, "{case} {host}");
+                } else {
+                    assert_eq!(last(&out, 0, false), wanted, "{case} {host}");
+                }
+                for stream in [&out.stdout, &out.stderr] {
+                    assert!(!ws::text(stream).contains("run hard-eng"));
+                }
             }
         }
         eprintln!("{case}: {wanted}");
+        if probe.is_some() {
+            eprintln!("{case} verify: {failed}");
+        }
         let extra = repo.root.join("node_modules/extra");
         match case {
             "records" => {
                 repo.records = records;
                 fs::remove_dir_all(extra)?;
             }
-            "ancestor" => fs::remove_file(repo.root.with_file_name("tsconfig.json"))?,
+            "package.json" | "jsconfig.json" | "tsconfig.json" => {
+                fs::remove_file(repo.root.with_file_name(case))?
+            }
+            "node_modules" => fs::remove_dir(repo.root.with_file_name(case))?,
+            "sibling-dangling" | "sibling-outside" => {
+                fs::remove_file(repo.root.with_file_name("alias"))?
+            }
             "nested" => fs::remove_dir_all(extra)?,
             "name" => fs::remove_file(
                 repo.root

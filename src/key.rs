@@ -27,7 +27,39 @@ const MODE_BITS: u32 = 0o7777;
 const EXTENDS_LIMIT: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unnamed(pub String);
+pub struct Unnamed(pub String, pub(crate) Repair);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Repair {
+    Read,
+    Records,
+    Install,
+    Repository,
+    Retry,
+    Ancestor,
+    Nested,
+    Link,
+    Name,
+    Special,
+    Changed,
+    ProjectFile,
+    Unsupported,
+    Json,
+    Extends,
+    Chain,
+    Graph,
+    Text,
+    Bunfig,
+    Preload,
+    Source,
+    Tool,
+}
+
+impl Repair {
+    pub(crate) fn refuse(self, why: impl Into<String>) -> Unnamed {
+        Unnamed(why.into(), self)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
@@ -96,7 +128,7 @@ impl Text {
 }
 
 fn unnamed(why: impl Into<String>) -> Unnamed {
-    Unnamed(why.into())
+    Repair::Read.refuse(why)
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -108,7 +140,7 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 fn text_of(path: &Path) -> Result<&str, Unnamed> {
-    git::path_text(path).map_err(|error| unnamed(error.0))
+    git::path_text(path).map_err(|error| Repair::Name.refuse(error.0))
 }
 
 pub struct Snapshot {
@@ -137,12 +169,15 @@ impl Disk {
 pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, Unnamed> {
     let mut text = Text::default();
     header(inputs, &mut text);
-    let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
-        unnamed("the package graph cannot name the packages that the tests depend on")
-    })?;
+    let closure = dependencies(inputs.root, inputs.packages)?;
     let disk = Disk::read(inputs.root, store, inputs.left_out)?;
     text.disk(&disk);
-    settings(inputs, &closure, &mut text)?;
+    settings(
+        inputs.root,
+        inputs.starts.iter().map(|start| start.folder),
+        &closure,
+        &mut text,
+    )?;
     Ok(Snapshot {
         text,
         packages: closure,
@@ -168,6 +203,15 @@ pub fn coverage(
         };
         text.line(&["lcov", folder, &digest]);
     }
+    coverage_sources(loaded, &test.packages, &mut text)?;
+    Ok(sha256_hex(text.body.as_bytes()))
+}
+
+fn coverage_sources(
+    loaded: &work::Loaded,
+    owners: &BTreeSet<String>,
+    text: &mut Text,
+) -> Result<(), Unnamed> {
     let packages = loaded.pick.packages();
     for package in &packages {
         text.line(&["picked", package]);
@@ -178,10 +222,9 @@ pub fn coverage(
         if change.deleted || !crate::covered::counted(&packages, path) {
             continue;
         }
-        if !git::is_project_file(&loaded.root, path)
-            || graph::owner(test.packages.iter(), path).is_none()
+        if !git::is_project_file(&loaded.root, path) || graph::owner(owners.iter(), path).is_none()
         {
-            return Err(unnamed(format!("{path} is outside the named source files")));
+            return Err(Repair::Source.refuse(format!("{path} is outside the named source files")));
         }
         let (digest, mode) = digest_of(&loaded.root.join(path))?;
         text.line(&["source", path, &format!("{mode:o}"), &digest]);
@@ -191,8 +234,7 @@ pub fn coverage(
     }
     let mut settings = config_paths(&loaded.root, &dirs)?;
     settings.extend(env_files(&loaded.root, "")?);
-    write_settings(&loaded.root, &settings, &mut text)?;
-    Ok(sha256_hex(text.body.as_bytes()))
+    write_settings(&loaded.root, &settings, text)
 }
 
 pub(crate) struct Check<'a> {
@@ -275,7 +317,7 @@ fn above_root(root: &Path) -> Result<(), Unnamed> {
             let found = dir.join(name);
             if !matches!(fs::symlink_metadata(&found),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
             {
-                return Err(unnamed(format!(
+                return Err(Repair::Ancestor.refuse(format!(
                     "{} lies above the project root and Bun reads it",
                     git::shown(&found)
                 )));
@@ -296,12 +338,29 @@ fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
     Ok((sha256_hex(&bytes), mode))
 }
 
-fn settings(
-    inputs: &Inputs<'_>,
+fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
+    graph::with_dependencies(root, packages).ok_or_else(|| {
+        Repair::Graph.refuse("the package graph cannot name the packages that the tests depend on")
+    })
+}
+
+pub(crate) fn test_settings<'a>(
+    loaded: &work::Loaded,
+    packages: &BTreeSet<String>,
+    starts: impl Iterator<Item = &'a str>,
+) -> Result<(), Unnamed> {
+    let closure = dependencies(&loaded.root, packages)?;
+    let mut text = Text::default();
+    settings(&loaded.root, starts, &closure, &mut text)?;
+    coverage_sources(loaded, &closure, &mut text)
+}
+
+fn settings<'a>(
+    root: &Path,
+    starts: impl Iterator<Item = &'a str>,
     closure: &BTreeSet<String>,
     text: &mut Text,
 ) -> Result<(), Unnamed> {
-    let root = inputs.root;
     let mut dirs: BTreeSet<String> = BTreeSet::from([String::new()]);
     for dir in closure {
         let mut walked = String::new();
@@ -311,9 +370,9 @@ fn settings(
         }
     }
     let mut wanted = config_paths(root, &dirs)?;
-    for start in &inputs.starts {
-        wanted.extend(env_files(root, start.folder)?);
-        wanted.extend(preloads(root, start.folder)?);
+    for folder in starts {
+        wanted.extend(env_files(root, folder)?);
+        wanted.extend(preloads(root, folder)?);
     }
     write_settings(root, &wanted, text)
 }
@@ -337,7 +396,7 @@ fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>
 fn write_settings(root: &Path, wanted: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
     for relative in wanted {
         if !git::is_project_file(root, relative) {
-            return Err(unnamed(format!(
+            return Err(Repair::ProjectFile.refuse(format!(
                 "{relative} is a link, or lies behind a link, or is not a regular file"
             )));
         }
@@ -358,7 +417,7 @@ fn env_files(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
         let name = entry
             .file_name()
             .into_string()
-            .map_err(|_| unnamed(format!("a file name in {folder} is not UTF-8")))?;
+            .map_err(|_| Repair::Name.refuse(format!("a file name in {folder} is not UTF-8")))?;
         if name.starts_with(".env") {
             found.push(join(folder, &name));
         }
@@ -371,10 +430,10 @@ fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
     let Some(bytes) = git::read_project_file(root, &file) else {
         return Ok(Vec::new());
     };
-    let text =
-        String::from_utf8(bytes).map_err(|_| unnamed(format!("{file} is not UTF-8 text")))?;
-    let found =
-        bunfig::preloads(&text).map_err(|why| unnamed(format!("{file} cannot be read: {why}")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Repair::Text.refuse(format!("{file} is not UTF-8 text")))?;
+    let found = bunfig::preloads(&text)
+        .map_err(|why| Repair::Bunfig.refuse(format!("{file} cannot be read: {why}")))?;
     found
         .into_iter()
         .map(|item| {
@@ -382,7 +441,7 @@ fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
                 .as_deref()
                 .and_then(|value| work::preload_target(root, folder, value))
                 .ok_or_else(|| {
-                    unnamed(format!(
+                    Repair::Preload.refuse(format!(
                         "the preload {} in {file} is not a plain path to a project file",
                         item.value
                     ))
@@ -401,14 +460,15 @@ fn chase(
         return Ok(());
     }
     if seen.len() > EXTENDS_LIMIT {
-        return Err(unnamed(format!("{relative} extends too many files")));
+        return Err(Repair::Chain.refuse(format!("{relative} extends too many files")));
     }
-    let bytes = git::read_project_file(root, relative)
-        .ok_or_else(|| unnamed(format!("{relative} is not a regular project file")))?;
+    let bytes = git::read_project_file(root, relative).ok_or_else(|| {
+        Repair::ProjectFile.refuse(format!("{relative} is not a regular project file"))
+    })?;
     let value = String::from_utf8(bytes)
         .ok()
         .and_then(|text| jsonc::parse(&text))
-        .ok_or_else(|| unnamed(format!("{relative} is not valid JSON")))?;
+        .ok_or_else(|| Repair::Json.refuse(format!("{relative} is not valid JSON")))?;
     let items: Vec<&str> = match value.get("extends") {
         None => return Ok(()),
         Some(Value::String(one)) => vec![one.as_str()],
@@ -416,24 +476,25 @@ fn chase(
             .iter()
             .map(|item| {
                 item.as_str().ok_or_else(|| {
-                    unnamed(format!("{relative} has an extends entry that is not text"))
+                    Repair::Extends
+                        .refuse(format!("{relative} has an extends entry that is not text"))
                 })
             })
             .collect::<Result<_, _>>()?,
         Some(_) => {
-            return Err(unnamed(format!(
-                "{relative} has an extends value that is not text"
-            )));
+            return Err(
+                Repair::Extends.refuse(format!("{relative} has an extends value that is not text"))
+            );
         }
     };
     for item in items {
         if !item.ends_with(".json") {
-            return Err(unnamed(format!(
+            return Err(Repair::Unsupported.refuse(format!(
                 "{relative} extends {item} without an explicit .json file"
             )));
         }
         let target = extended_file(relative, item).ok_or_else(|| {
-            unnamed(format!(
+            Repair::Unsupported.refuse(format!(
                 "{relative} extends {item}, which is not a relative file inside the project"
             ))
         })?;

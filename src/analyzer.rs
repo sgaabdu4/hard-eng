@@ -1,5 +1,5 @@
 use crate::git::{self, TreeHasher};
-use crate::key::{Disk, Unnamed};
+use crate::key::{Disk, Repair, Unnamed};
 use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
@@ -151,7 +151,8 @@ impl Packages {
     }
 
     fn options(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<(), Unnamed> {
-        let error = || Unnamed(format!("unsupported settings in {}", git::shown(path)));
+        let error =
+            || Repair::Unsupported.refuse(format!("unsupported settings in {}", git::shown(path)));
         if !chain.insert(path.to_owned()) {
             return Err(error());
         }
@@ -175,7 +176,8 @@ impl Packages {
                     .resolve(path, uri)
                     .filter(|p| p.is_file() && p.canonicalize().as_ref().ok() == Some(p))
                     .ok_or_else(|| {
-                        Unnamed(format!("unresolved include {uri} in {}", git::shown(path)))
+                        Repair::ProjectFile
+                            .refuse(format!("unresolved include {uri} in {}", git::shown(path)))
                     })?;
                 self.options(&target, chain)?;
             }
