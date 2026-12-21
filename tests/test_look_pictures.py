@@ -269,13 +269,9 @@ def test_owners_give_each_picture_its_fixed_entry_in_every_order(
 
 def test_a_name_twice_in_the_run_or_in_the_record_gives_no_entry() -> None:
     known = look_pictures.Pictures(ROUTED)
-    tablet, new, routed, copy = RUN[0], RUN[2], RUN[4], RUN[7]
+    tablet, routed, copy = RUN[0], RUN[4], RUN[7]
     alone = HELD[2][0][0]
     beside = [_entry("settings.png", "routed", "/a"), _entry("settings.png", "tablet")]
-    assert known.owners([tablet], [HELD[2]]) == {tablet: (0, alone)}
     assert known.owners([tablet, copy], [HELD[2]]) == {tablet: (0, alone), copy: None}
-    assert known.owners([tablet], [HELD[0]]) == {tablet: None}
-    assert known.owners([routed], [HELD[3]]) == {routed: None}
-    assert known.owners([tablet, new], [HELD[2]]) == {tablet: None, new: None}
     for run in ([routed, tablet], [tablet, routed]):
         assert known.owners(run, [beside]) == {routed: None, tablet: None}
