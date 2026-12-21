@@ -225,6 +225,13 @@ fn coverage_without_an_expected_test_stands_alone() {
 }
 
 #[test]
+fn a_missing_job_without_a_host_cannot_offer_a_command() {
+    let lines = ledger(&expected(&["unknown"]), &Records::new(), TREE, BASE);
+    assert_eq!(lines[0].state, State::Failed);
+    assert_eq!(incomplete(&lines), "0 passed here, 1 failed, 0 owed");
+}
+
+#[test]
 fn commands_match_binary_usage_and_include_the_given_base() -> Result<(), Box<dyn Error>> {
     let output = Command::new(env!("CARGO_BIN_EXE_hard-eng")).output()?;
     assert_eq!(output.status.code(), Some(2));
