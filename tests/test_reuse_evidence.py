@@ -228,9 +228,12 @@ def test_a_base_push_needs_a_head_that_contains_the_base(
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines == [
         "reused=false",
-        "Reason: no covering commit: PR head does not contain the previous base.",
+        (
+            f"Reason: no earlier run on {push.head} counts: run {EARLIER} is a request run, "
+            f"which tested a merge with a base that {push.head} is not shown to contain."
+        ),
     ]
-    assert len(asked.calls) == 2
+    assert len(asked.calls) == 4
     assert reused_pull_request(push.root, push.base) == push.head
     push.pulls[0]["merged_at"] = None
     _code, lines = _reuse(monkeypatch, capsys, asked)
@@ -315,7 +318,10 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
     ),
     "a-request-run-on-a-release-head": (
         _event("pull_request"),
-        f"{COUNTS} was started by pull_request.",
+        (
+            f"{COUNTS} is a request run, which tested a merge with a base that "
+            "{head} is not shown to contain."
+        ),
         1,
     ),
     "cancelled-run": (
