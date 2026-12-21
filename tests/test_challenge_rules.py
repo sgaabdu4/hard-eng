@@ -29,6 +29,54 @@ PLACES = (
     "- `src/c.py:12` `worth fixing` a fallback that the outcome does not need\n"
     "VERDICT: findings"
 )
+REPAIR_RULES = (
+    "Verify each finding against source first: a real one is a fault that the source "
+    "shows and real use can reach, a project rule that the source breaks, or a part "
+    "that the source shows the intended outcome does not need. `must fix` needs a fix or a "
+    "decline; a `worth fixing` point does not block, so record it as a follow-up after "
+    "the merge. In this round, fix or decline each listed `must fix` point. Name each "
+    "mistake that you fix, then fix every place in the change that has it, also a place "
+    "that the reviewer did not cite: each place, or once in the code they share. Remove "
+    "dead code, and make no other repair. Add no new behaviour beyond the intended "
+    "outcome, and do no rebase onto an unmerged branch. A finding can cite a line that "
+    "this change did not change. If the base gives the same fault with no part of this "
+    "change, decline the finding in a `Review declined` line with that evidence. If this "
+    "change made the fault reachable, fix the change. Fix a fault in a part that "
+    "the intended outcome needs with the smallest correct change: a check in the "
+    "faulty code and a test are fine, and a new mode, option, fallback or stored "
+    "state is not. When the smallest correct fix would need one of those, or the "
+    "intended outcome does not need the part that holds the fault, remove the part "
+    "that holds the fault or ask the user. When you cannot tell whether the outcome "
+    "needs a part, keep it and ask the user. After a fix, trace the failing case and "
+    "the normal path through each changed function and its callers, and remove what "
+    "the fix left unused. For a finding that is disproved, outside a heuristic's "
+    "documented scope, or that the user chose not to repair, add `Review declined: "
+    "<file:line> <finding> :: <reason>` to a plan this branch changes, with every "
+    "file:line of the finding before the `::`. For an owner's product choice, add one "
+    "`Decision: <choice> — <the owner's words and a date>` line to the plan's "
+    "ux_reference section instead; a finding that cites that line (`<plan>:<line>`) "
+    "is answered by it."
+)
+MOVE_LIMIT = (
+    "The repeated-file check compares the file names of two reviews in a row. "
+    "It cannot see the same fault after the fault moves to another file."
+)
+
+
+def repeated_text(files: str) -> str:
+    return (
+        f"These files had a `must fix` in this review and in the review before it: {files}. "
+        "Stop case repairs in these files: a case repair is one fix for one example. "
+        "Find the cause that those findings share. Write one rule for it: which inputs "
+        "change, and what each of them gives; every other input as on the base. List the "
+        "counterexamples: the examples that beat the earlier fixes. Prove the rule with "
+        "one generated table. Its rows are the counterexamples, the edges of the rule and "
+        "inputs outside the rule. Expected values for an intended change come from the "
+        "requirement. All other expected values come from a run of the same inputs on the "
+        "base branch. A finding in these files that does not share the cause gets its own "
+        "fix, as usual. If no rule fits, remove the added part, or ask the user if the "
+        f"outcome needs it. {MOVE_LIMIT}"
+    )
 
 
 def test_the_reviewer_reads_the_whole_change_and_reports_one_mistake_in_several_places_once(
@@ -207,10 +255,8 @@ def test_consecutive_findings_name_each_repeated_file(
             continue
         assert (
             f"This change has had {number} review rounds with findings. "
-            f"Stop case repairs in {', '.join(files)}. Name the one cause. "
-            'Write one closed rule for the whole input family, with "every other case exactly as the base". '
-            "List the counterexamples. Prove the rule with one generated table "
-            "using expected values from a run on the base branch, or remove the added part."
+            + repeated_text(", ".join(files))
+            + "\n"
         ) in shown
         assert "does the intended outcome need the part" not in shown
     for name in (*files, "other.py"):
@@ -261,10 +307,7 @@ def test_repair_scope(
         monkeypatch,
         "extra.py:1 must fix the value\nVERDICT: findings",
     )
-    assert (
-        "In a repair round, fix or decline only the listed `must fix` points and remove dead code. "
-        "No new behaviour, no fix of a base fault, no rebase onto an unmerged branch."
-    ) in capsys.readouterr().out
+    assert f"\n{REPAIR_RULES}\n" in capsys.readouterr().out
     (branch / "extra.py").write_text("value = 3\n")
     commit(branch, "correct the value")
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
@@ -288,7 +331,7 @@ def test_move_to_another_file_states_the_limit(
         branch, (head, point), "new.py:1 must fix the check\nVERDICT: findings"
     )
     shown = capsys.readouterr().out
-    assert "a fault that moved to another file is not seen" in shown
+    assert f"add no more code to it. {MOVE_LIMIT}\n" in shown
     assert "Stop case repairs" not in shown
 
 
@@ -349,7 +392,7 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
     next_round(branch, tmp_path, 5, on_fix)
     third = capsys.readouterr().out
     assert "This change has had 3 review rounds with findings" in third
-    assert "Stop case repairs in src/a.py." in third
+    assert "in the review before it: src/a.py. Stop case repairs" in third
     assert "does the intended outcome need the part" not in third
     assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD")) == 1
     assert (
