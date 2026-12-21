@@ -826,7 +826,16 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
         let heads = vec![commits.head.clone(); candidates];
         gather(&ask(&commits, &heads, &specs), &host);
         let host_jobs = if names.len() == 1 { 1 } else { 2 };
-        counts.push((fake.targets().len(), candidates * (4 + 2 * host_jobs)));
+        let seen = fake.targets();
+        for call in &seen {
+            let token = if call.target.starts_with("/blob/") {
+                None
+            } else {
+                Some("Bearer token")
+            };
+            assert_eq!(call.authorization.as_deref(), token, "{call:?}");
+        }
+        counts.push((seen.len(), candidates * (4 + 2 * host_jobs)));
     }
     for (seen, formula) in &counts {
         assert_eq!(seen, formula, "{counts:?}");
