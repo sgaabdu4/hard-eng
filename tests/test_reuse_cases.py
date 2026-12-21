@@ -222,6 +222,11 @@ CALLS: dict[str, tuple[str, dict[str, object], str | None]] = {
         {},
         "Reason: job shared calls ./.github/workflows/gone.yml, which is missing.",
     ),
+    "a-job-key-that-is-not-a-string": (
+        SHARED,
+        {"shared.yml": "jobs:\n  no:\n    runs-on: ubuntu-latest\n"},
+        f"Reason: job shared calls {SHARED}, which has a job key that is not a plain string.",
+    ),
     "not-valid-yaml": (
         SHARED,
         {"shared.yml": "jobs: ["},
