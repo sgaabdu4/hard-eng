@@ -805,51 +805,6 @@ fn a_new_agents_md_gets_the_default_mode_of_a_new_file() -> Tested {
 }
 
 #[test]
-fn each_pointer_spelling_passes_and_each_other_spelling_is_refused() -> Tested {
-    for (name, text, passes) in [
-        ("CLAUDE.md", "@./AGENTS.md\n", true),
-        ("CLAUDE.local.md", "@./AGENTS.md\n", true),
-        (".claude/CLAUDE.md", "@../AGENTS.md\n", true),
-        (".claude/CLAUDE.md", "@./AGENTS.md\n", false),
-        ("CLAUDE.md", "@../AGENTS.md\n", false),
-        ("CLAUDE.md", "@AGENTS.md extra\n", false),
-    ] {
-        let root = scratch::scratch("install-pointer-spelling")?;
-        support::write(&root, name, text)?;
-        if passes {
-            installed(&root)?;
-            assert_eq!(read(&root, name)?, text);
-        } else {
-            refused(&root, &format!("{name} with {text:?}"))?;
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_private_claude_local_file_passes_with_its_own_lines_beside_the_pointer() -> Tested {
-    for text in [
-        "@AGENTS.md\n# My sandbox\n- use the local test server\n",
-        "# My sandbox\n@AGENTS.md\n- use the local test server\n",
-    ] {
-        let root = scratch::scratch("install-local-private")?;
-        support::write(&root, "CLAUDE.local.md", text)?;
-        installed(&root)?;
-        assert_eq!(read(&root, "CLAUDE.local.md")?, text);
-    }
-    for text in [
-        "# My sandbox\n```\n@AGENTS.md\n```\n",
-        "# My sandbox\n<!--\n@AGENTS.md\n-->\n",
-        "# My sandbox\n",
-    ] {
-        let root = scratch::scratch("install-local-no-pointer")?;
-        support::write(&root, "CLAUDE.local.md", text)?;
-        refused(&root, &format!("CLAUDE.local.md with {text:?}"))?;
-    }
-    Ok(())
-}
-
-#[test]
 fn following_the_claude_local_advice_keeps_the_private_lines_private() -> Tested {
     let root = scratch::scratch("install-local-advice")?;
     let private = "# My sandbox\n- use the local test server\n";
@@ -885,7 +840,7 @@ fn following_the_claude_link_advice_installs() -> Tested {
         support::write(&root, "AGENTS.md", "own line\n")?;
         symlink("AGENTS.md", root.join("CLAUDE.md"))?;
         let said = refused(&root, "CLAUDE.md as a link")?;
-        assert!(said.contains("remove the link"), "{said}");
+        assert!(said.contains("move it away or remove it"), "{said}");
         fs::remove_file(root.join("CLAUDE.md"))?;
         if replace {
             support::write(&root, "CLAUDE.md", "@AGENTS.md\n")?;
@@ -1059,5 +1014,70 @@ fn a_root_that_is_not_a_folder_prints_the_root_as_given_in_the_retry() -> Tested
         printed_command(&said)?,
         "hard-eng install --root 'it'\\''s here'"
     );
+    Ok(())
+}
+
+#[test]
+fn each_claude_file_passes_by_its_exact_bytes_only() -> Tested {
+    let cases: [(&str, &[u8], bool); 24] = [
+        ("CLAUDE.md", b"@AGENTS.md", true),
+        ("CLAUDE.md", b"@AGENTS.md\n", true),
+        ("CLAUDE.md", b"@AGENTS.md\r\n", true),
+        ("CLAUDE.md", b"@./AGENTS.md\n", true),
+        ("CLAUDE.md", b"@AGENTS.md\n\n", false),
+        ("CLAUDE.md", b" @AGENTS.md\n", false),
+        ("CLAUDE.md", b"@AGENTS.md \n", false),
+        ("CLAUDE.md", b"\xef\xbb\xbf@AGENTS.md\n", false),
+        ("CLAUDE.md", b"@../AGENTS.md\n", false),
+        ("CLAUDE.md", b"", false),
+        (".claude/CLAUDE.md", b"@../AGENTS.md\n", true),
+        (".claude/CLAUDE.md", b"@../AGENTS.md\r\n", true),
+        (".claude/CLAUDE.md", b"@AGENTS.md\n", false),
+        (".claude/CLAUDE.md", b"@./AGENTS.md\n", false),
+        ("CLAUDE.local.md", b"@AGENTS.md", true),
+        ("CLAUDE.local.md", b"@AGENTS.md\n# private\n", true),
+        ("CLAUDE.local.md", b"@./AGENTS.md\r\n# private\n", true),
+        ("CLAUDE.local.md", b"@AGENTS.md\n\xff not UTF-8\n", true),
+        ("CLAUDE.local.md", b"@AGENTS.md\n```\nfence\n", true),
+        ("CLAUDE.local.md", b"# private\n@AGENTS.md\n", false),
+        ("CLAUDE.local.md", b"\xef\xbb\xbf@AGENTS.md\n", false),
+        ("CLAUDE.local.md", b"Example: `x\n@AGENTS.md\ny`\n", false),
+        ("CLAUDE.local.md", b"@AGENTS.md trailing\n", false),
+        ("CLAUDE.local.md", b"", false),
+    ];
+    for (name, bytes, passes) in cases {
+        let root = scratch::scratch("install-claude-bytes")?;
+        support::write(&root, name, "")?;
+        fs::write(root.join(name), bytes)?;
+        let case = format!("{name} with {:?}", bytes.escape_ascii().to_string());
+        if passes {
+            let out = install(&root)?;
+            assert_eq!(out.status.code(), Some(0), "{case}: {:?}", out.stderr);
+            assert_eq!(fs::read(root.join(name))?, bytes, "{case}");
+        } else {
+            let said = refused(&root, &case)?;
+            assert!(said.contains(name), "{case}: {said}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_or_a_link_at_a_claude_place_is_refused_with_move_it_away() -> Tested {
+    for name in ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] {
+        for kind in ["folder", "link", "dangling link"] {
+            let root = scratch::scratch("install-claude-kind")?;
+            support::write(&root, "target.md", "@AGENTS.md\n")?;
+            fs::create_dir_all(root.join(".claude"))?;
+            match kind {
+                "folder" => fs::create_dir(root.join(name))?,
+                "link" => symlink(root.join("target.md"), root.join(name))?,
+                _ => symlink("missing.md", root.join(name))?,
+            }
+            let said = refused(&root, &format!("{name} as a {kind}"))?;
+            let next = said.split_once("Next step: ").map_or("", |(_, next)| next);
+            assert!(next.starts_with("move it away or remove it"), "{said}");
+        }
+    }
     Ok(())
 }
