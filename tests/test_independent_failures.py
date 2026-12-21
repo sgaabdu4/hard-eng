@@ -1,19 +1,23 @@
 """Cross-check failure handling against validation and the faults planted in plans."""
 
+import json
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
 import gate_config
 import gate_schedule
+import process_group
 import project_files
 import pytest
 import regression_red
 import run_recap
-from conftest import init
+from conftest import commit, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
 from plan_order import RegressionCandidate
+from test_regression_red import _python_group, _write_py_report
+from test_regression_red_round10 import _bun_group
 from test_swift import app_config, flutter_app, monorepo_app, write
 
 PYTHON = {"pyproject.toml": '[project]\nname="app"\n', "src/main.py": "x = 1\n"}
@@ -194,3 +198,65 @@ def _compare_stops(
         free,
         owed,
     )
+
+
+def test_only_the_broken_test_gate_owes_a_proof(
+    runner: ModuleType,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bun, failing = _bun_group("api")
+    py = _python_group("api")
+    groups = [_python_group(), bun, py]
+    for group in groups:
+        group["depends_on"] = []
+        command = ["bun", "install"] if group is bun else ["uv", "sync"]
+        group["checks"].insert(
+            0, {"name": "lockfile", "role": "lockfiles", "command": command}
+        )
+    python = "api/tests/test_x.py"
+    js = "api/tests/x.test.ts"
+    write(
+        repository,
+        {
+            "hard-eng.gates.json": json.dumps({"packages": groups, "shared": []}),
+            python: "def test_x(): assert True\n",
+            js: 'test("test_x", () => {});\n',
+            "uv.lock": "",
+            "api/bun.lock": "",
+            "api/uv.lock": "",
+        },
+    )
+    fix = commit(repository, "fix")
+    monkeypatch.setattr(runner, "ROOT", repository)
+    monkeypatch.setattr(process_group, "INSTALLS", {})
+    monkeypatch.setattr(regression_red, "INSTALLS", process_group.INSTALLS)
+
+    def run(group: Group, gate: Gate, *_args: object) -> bool:
+        if group is py and gate["role"] == "tests":
+            _write_py_report(repository, python, ["test_x"], pkg="api")
+        return group is groups[0] or gate is failing
+
+    monkeypatch.setattr(runner, "run_limited_gate", run)
+    with project_files.keeping("references"):
+        assert runner.run_gates(groups, 30, None) is None
+        project_files.KEPT["references"][
+            ("regression_targets", str(repository), fix)
+        ] = [
+            RegressionCandidate(path, "test_x", "test_x", frozenset({"value"}), fix)
+            for path in (python, js)
+        ]
+        capsys.readouterr()
+        with patch.object(regression_red, "_run_group", return_value=[]) as replay:
+            regression_red.check_regressions(
+                repository, fix, groups, runner.FAILED_GATES, None
+            )
+        assert capsys.readouterr().out.splitlines() == [
+            (
+                "Hard Eng: regression proof owed: its tests gate api/tests failed in this check; "
+                f"a check in which it passes proves it: `{js}::test_x`."
+            ),
+            "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
+        ]
+        assert [item.path for item in replay.call_args.args[2]] == [python]
