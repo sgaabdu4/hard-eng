@@ -577,7 +577,7 @@ def test_a_file_touched_by_earlier_members_names_every_member_before(
     )
     _branch(root, "last", {"app.txt": _text({18: "last change"})})
     _branch(root, "clean_app", {"app.txt": _text({20: "clean change"})})
-    _branch(root, "clean1", {"app.txt": _text({10: "clean one"})})
+    _branch(root, "clean1", {"app.txt": _text({16: "clean one"})})
     _branch(root, "clean2", {"app.txt": _text({20: "clean two"})})
     for before in (
         ("clean_app", "move", "middle"),
