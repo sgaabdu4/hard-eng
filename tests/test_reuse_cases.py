@@ -1,9 +1,21 @@
 """The repair rules of `reuse`: closed name forms, local checks first, the whole record, two output lines, and which run tested which tree (#1617)."""
 
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from test_reuse_evidence import JOB, JOBS, WORKFLOW, _release, _reuse
+from test_reuse_evidence import (
+    JOB,
+    JOBS,
+    NOT_COVERED,
+    WORKFLOW,
+    Asked,
+    _host,
+    _release,
+    _reuse,
+)
+from test_shipping import _merged_push
 
 PLAIN = {"runs-on": "ubuntu-latest"}
 NAMES: dict[str, tuple[dict[str, object], str]] = {
@@ -63,3 +75,113 @@ def test_a_job_name_outside_the_closed_forms_is_refused_with_no_call(
     asked.workflow(JOBS | {JOB: PLAIN | {"name": JOB}})
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[0] == "reused=true"
+
+
+def _push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
+    push = _merged_push(tmp_path, monkeypatch)
+    return _host(monkeypatch, push.root, push.base, push.head, push.responses)
+
+
+def _env(name: str, value: str | None) -> Callable[[Asked, pytest.MonkeyPatch], None]:
+    def change(_asked: Asked, monkeypatch: pytest.MonkeyPatch) -> None:
+        if value is None:
+            monkeypatch.delenv(name)
+        else:
+            monkeypatch.setenv(name, value)
+
+    return change
+
+
+def _bad_yaml(asked: Asked, _monkeypatch: pytest.MonkeyPatch) -> None:
+    (asked.root / WORKFLOW).write_text("jobs: [")
+
+
+def _no_yaml(_asked: Asked, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
+
+
+def _uncommitted(asked: Asked, _monkeypatch: pytest.MonkeyPatch) -> None:
+    (asked.root / "source.txt").write_text("not committed\n")
+
+
+def _bad_base(asked: Asked, _monkeypatch: pytest.MonkeyPatch) -> None:
+    asked.base = "not-a-commit"
+
+
+LOCAL: dict[str, tuple[Callable[[Asked, pytest.MonkeyPatch], None], str]] = {
+    "another-job": (
+        _env("GITHUB_JOB", "lint"),
+        f"Reason: --job {JOB} names another job; GITHUB_JOB is lint.",
+    ),
+    "no-job": (
+        _env("GITHUB_JOB", None),
+        f"Reason: --job {JOB} names another job; GITHUB_JOB is not set.",
+    ),
+    "no-workflow-ref": (
+        _env("GITHUB_WORKFLOW_REF", None),
+        "Reason: GITHUB_WORKFLOW_REF names no workflow file.",
+    ),
+    "bad-yaml": (
+        _bad_yaml,
+        f"Reason: the workflow file cannot be read: {WORKFLOW} is not valid YAML.",
+    ),
+    "no-yaml-module": (
+        _no_yaml,
+        (
+            "Reason: the workflow file cannot be read: "
+            "import of yaml halted; None in sys.modules."
+        ),
+    ),
+    "no-run-id": (
+        _env("GITHUB_RUN_ID", None),
+        "Reason: GITHUB_RUN_ID is not a run id.",
+    ),
+    "bad-run-id": (
+        _env("GITHUB_RUN_ID", "12a"),
+        "Reason: GITHUB_RUN_ID is not a run id.",
+    ),
+    "no-repository": (
+        _env("GITHUB_REPOSITORY", None),
+        "Reason: GITHUB_REPOSITORY is not an owner/name repository.",
+    ),
+    "bad-repository": (
+        _env("GITHUB_REPOSITORY", "acme"),
+        "Reason: GITHUB_REPOSITORY is not an owner/name repository.",
+    ),
+    "uncommitted-changes": (
+        _uncommitted,
+        "Reason: no covering commit: the checkout has uncommitted changes.",
+    ),
+    "another-event": (_env("GITHUB_EVENT_NAME", "workflow_dispatch"), NOT_COVERED),
+}
+
+
+@pytest.mark.parametrize("start", [_release, _push], ids=["release", "push"])
+@pytest.mark.parametrize("case", LOCAL)
+def test_each_local_refusal_comes_before_any_host_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    start: Callable[[Path, pytest.MonkeyPatch], Asked],
+) -> None:
+    change, reason = LOCAL[case]
+    asked = start(tmp_path, monkeypatch)
+    change(asked, monkeypatch)
+    code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == ["reused=false", reason]
+    assert code == 0
+    assert asked.calls == []
+
+
+def test_a_bad_base_on_a_push_is_refused_with_no_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked = _push(tmp_path, monkeypatch)
+    _bad_base(asked, monkeypatch)
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == [
+        "reused=false",
+        "Reason: no covering commit: push base has invalid commit SHA.",
+    ]
+    assert asked.calls == []
