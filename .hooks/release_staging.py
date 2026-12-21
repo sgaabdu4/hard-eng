@@ -255,8 +255,8 @@ def gitlab_rules(rules: object, release: str, default: str) -> bool | None:
 
 
 def refs(value: object) -> list[str]:
-    """The refs that an `only` or `except` value lists."""
-    found = value.get("refs", []) if isinstance(value, dict) else value
+    """The refs that an `only` or `except` value lists; Unread for a mapping with no `refs`, as the reader does not judge its other keys."""
+    found = value.get("refs") if isinstance(value, dict) else value
     return names(found)
 
 
@@ -275,13 +275,12 @@ def gitlab_met(
 
 
 def gitlab_needs(job: dict[object, object]) -> list[tuple[str, bool]]:
-    """Each job this one needs, and whether that need is optional, from its `needs` and from each rule that can match a merge request; Unread for a `needs` that is not a list of names and `job:` mappings."""
-    rules = job.get("rules")
+    """Each job of this pipeline that this one needs, and whether that need is optional, from its `needs` and from each readable rule that can match a merge request; a need of another pipeline or project names none; Unread for a `needs` that is not a list of names and `job:` mappings."""
     lists = [
         job.get("needs"),
         *(
             r.get("needs")
-            for r in (flat(rules) if rules is not None else [])
+            for r in readable_rules(job.get("rules"))
             if isinstance(r, dict) and not branch_rule(r)
         ),
     ]
@@ -290,17 +289,23 @@ def gitlab_needs(job: dict[object, object]) -> list[tuple[str, bool]]:
         if not isinstance(value, list):
             raise Unread
         for need in value:
-            if (
-                isinstance(need, dict)
-                and isinstance(need.get("job"), str)
-                and not {"project", "pipeline"} & need.keys()
-            ):
+            if isinstance(need, dict) and {"project", "pipeline"} & need.keys():
+                continue
+            if isinstance(need, dict) and isinstance(need.get("job"), str):
                 found.append((need["job"], need.get("optional") is True))
             elif isinstance(need, str):
                 found.append((need, False))
             else:
                 raise Unread
     return found
+
+
+def readable_rules(rules: object) -> list[object]:
+    """The rule items of a rules value; none when there is none or it is not a list, as the job's own judge reads that."""
+    try:
+        return flat(rules) if rules is not None else []
+    except Unread:
+        return []
 
 
 def templates(
