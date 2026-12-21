@@ -9,7 +9,7 @@ Journeys: N/A — local review output and Git records only.
 
 ## Sources + coverage
 
-Sources: issue #1588, read in full; issue #1133, read in full as background on item 1 only; builder-brief.md of 21 Dec 2026, read in full; Coordinator additions of 21 Dec 2026, read in full.
+Sources: issue #1588, read in full; issue #1133, read in full as background on item 1 only; builder-brief.md of 21 Dec 2026, read in full; Coordinator additions of 21 Dec 2026, read in full; Coordinator text rulings of 21 Dec 2026, read in full.
 Reviewer: One reasoning reader saw only the three sources and plan. It found gaps in repeat advice, red and green proof, conditional limits, source handling, command restrictions and reporting. Added rows for these. Split out work already shipped under #1133, marked the cap unplanned and narrowed the carry and blocking claims to findings rounds and existing blockers.
 Deliverables: None
 
@@ -20,6 +20,13 @@ Deliverables: None
 - Coordinator 2, base: In scope — not changed by the branch and already in the base at the last reviewed head
 - Coordinator 3: In scope — Say in the plan whether those steps apply to these texts and what they ask.
 - Coordinator 3, model runs: In scope — Do not start a model run for them
+- Text ruling 1: In scope — Sentences that are not part of this change go back word for word
+- Text ruling 2: In scope — say how they fit: in this round, fix or decline each listed `must fix` point
+- Text ruling 3: In scope — Say when a finding on a base line is declined and when it is fixed
+- Text ruling 4: In scope — Add one sentence, printed with it, that says what is counted and what each of the four words means
+- Text ruling 5: In scope — Explain the words in the text itself
+- Text ruling 6: In scope — say that the repeated-file check compares file names across consecutive reviews
+- Text judge case: In scope — Add one reading case to the case module that `tests/agent_checks.py` uses
 
 - #1588 item 1 and brief 1 (1): In scope — When two rounds in a row each have a `must fix` in one file, the text that `challenge` prints after the review names each such file.
 - #1588 item 1 and brief 1 (2): In scope — stop case repairs in that file
@@ -197,6 +204,13 @@ Authority: Autonomous local implementation and commits under the batch 29 brief.
 - [x] Coordinator 2, base. not changed by the branch and already in the base at the last reviewed head → `tests/test_challenge_delta_round.py::test_join_origins_after_rebase` distinguishes old base lines. This narrows brief 2.
 - [x] Coordinator 3. Say in the plan whether those steps apply to these texts and what they ask. → N/A — AGENTS.override.md applies to FIX_RULES and ROUNDS because agents read these rules. Before independent review the coordinator runs the Writing Great Skills Reader, then one Claude and one Codex `tests/agent_checks.py --judge` case reading the changed text.
 - [x] Coordinator 3, model runs. Do not start a model run for them → N/A — builder leaves both steps for coordinator.
+- [ ] Logic: Text ruling 1. “Sentences that are not part of this change go back word for word” — what counts as a real finding, the `must fix` and `worth fixing` sentence, the smallest correct fix and its two ways out, the trace after a fix, the `Review declined` form and the owner's product choice with `<plan>:<line>` are the `dde2a93a9` sentences, byte for byte → `tests/test_challenge_rules.py::test_repair_scope` compares the whole printed repair text.
+- [ ] Logic: Text ruling 2. “say how they fit: in this round, fix or decline each listed `must fix` point”; for each mistake that you fix, fix every place in the change that has it, also a place that the reviewer did not cite; remove dead code; make no other repair → `tests/test_challenge_rules.py::test_repair_scope`.
+- [ ] Logic: Text ruling 3. “Say when a finding on a base line is declined and when it is fixed”: the base gives the same fault with no part of this change, so decline it in a `Review declined` line with that evidence; this change made the fault reachable, so fix the change; no new behaviour beyond the intended outcome; no rebase onto an unmerged branch → `tests/test_challenge_rules.py::test_repair_scope`.
+- [ ] Logic: Text ruling 4. “Add one sentence, printed with it, that says what is counted and what each of the four words means”, as `.hooks/challenge_tree.py` sorts. The counts keep the places that the round marks as not counted and leave out a `must fix` with no place; the text says so, so no code path changes → `tests/test_challenge_delta_round.py::test_placed_findings_by_origin` checks the words after the count line.
+- [ ] Logic: Text ruling 5. “Explain the words in the text itself”: case repairs, the shared cause, the rule with every other input as on the base, the table rows, the two sources of expected values, findings that do not share the cause and the way out → `tests/test_challenge_rules.py::test_consecutive_findings_name_each_repeated_file` checks the whole text.
+- [ ] Logic: Text ruling 6. “say that the repeated-file check compares file names across consecutive reviews” and cannot see the same fault after it moves to another file → `tests/test_challenge_rules.py::test_move_to_another_file_states_the_limit`.
+- [ ] Logic: Text judge case. “Add one reading case to the case module that `tests/agent_checks.py` uses”: `repeat-file-advice` gives the printed output of a first and a second findings round and grades what the agent does next; `judge_rubric` moves to `tests/judge_cache.py`, so the case module uses it with no circular import → `tests/test_agent_rule_cases.py::test_repeat_advice_prompt_holds_the_printed_text`, then one Claude and one Codex `--judge` run.
 
 ## Baseline + execution
 
@@ -215,7 +229,7 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: The unchanged code failed 8 of 11 review cases and all 10 output cases. After repair, 12 review cases and 10 output cases passed, with one case in both runs. Ruff and Pyrefly passed on changed files. Repair rules fell from 1,516 to 1,166 UTF-8 bytes before the newline. The 21-file run passed 939 cases and exposed one missing fixture file. The repaired rebase case and the stale-point case then both passed. Integrated checks remain pending.
+Evidence: The unchanged code failed 8 of 11 review cases and all 10 output cases. After repair, 12 review cases and 10 output cases passed, with one case in both runs. Ruff and Pyrefly passed on changed files. The 21-file run passed 939 cases and exposed one missing fixture file. The repaired rebase case and the stale-point case then both passed. Integrated checks remain pending.
 E2E: N/A — local CLI logic exercised with real Git and a stand-in reviewer.
 Real service: N/A — no outside call changes.
 AI calls: N/A — Git and existing review records supply the data.
