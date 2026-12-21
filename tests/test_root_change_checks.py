@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 import pytest
 from conftest import commit
@@ -75,13 +76,11 @@ def test_an_update_branch_of_a_one_package_project_starts_no_added_process(
         {"path": ".", "checks": [], "depends_on": []},
         {"path": ".", "checks": []},
     ]
-    started: list[object] = []
-    real = subprocess.Popen.__init__
-
-    def counted(self: object, *args: object, **options: object) -> None:
-        started.append(args[0] if args else options["args"])
-        real(self, *args, **options)
-
-    monkeypatch.setattr(subprocess.Popen, "__init__", counted)
-    assert affected_groups(target, groups, base, prove_update=True) == groups
-    assert len(started) == starts, started
+    with patch.object(
+        subprocess.Popen,
+        "__init__",
+        autospec=True,
+        side_effect=subprocess.Popen.__init__,
+    ) as started:
+        assert affected_groups(target, groups, base, prove_update=True) == groups
+    assert started.call_count == starts
