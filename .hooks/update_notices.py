@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     import debt
     from gate_config import Gate
 
+HOOK_CODE = re.compile(r"(/[^\s'\"$]+)/\.hooks/hard-eng\.py")
 KEEP_IT = (
     f"keep it on its own branch with `git branch <name> {UPDATE_BRANCH}`, "
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
@@ -73,14 +75,9 @@ def base_note(root: Path) -> str:
 
 def other_code_note(root: Path, hook: Path | None) -> str:
     """The text for a refused push when the pre-push hook links to, or names by its full path, the Hard Eng code of a checkout with another release than the pushed one; empty else."""
-    import re
-
     if hook is None:
         return ""
-    code = re.search(
-        r"(/[^\s'\"$]+)/\.hooks/hard-eng\.py",
-        f"{hook.resolve()}\n{hook.read_text(errors='replace')}",
-    )
+    code = HOOK_CODE.search(f"{hook.resolve()}\n{hook.read_text(errors='replace')}")
     held = installed_revision(Path(code[1])) if code else None
     pushed = revision_at(root, UPDATE_REF)
     if code is None or not isinstance(held, str) or not pushed or held == pushed:
