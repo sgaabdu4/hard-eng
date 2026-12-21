@@ -836,10 +836,55 @@ fn a_host_run_of_another_workflow_runs_again() {
 
 #[test]
 fn a_host_job_of_another_name_runs_again() {
+    let spec = job("lint", Class::Tree);
+    let mut prior = base_push_prior(&spec);
+    prior.witness.job = "types".into();
     assert_eq!(
-        planted(|_, _, prior| prior.witness.job = "types".into()),
-        vec![run("lint", Reason::OtherJob)]
+        trust(&release_request(), &spec, &prior),
+        Err(Reason::OtherJob)
     );
+    assert_eq!(
+        verdict_words(&planted(|_, _, prior| prior.witness.job = "types".into())),
+        vec!["lint: run job-key-mismatch"]
+    );
+}
+
+#[test]
+fn an_observation_under_another_jobs_key_runs_every_tree_and_diff_job() {
+    let lint = job("lint", Class::Tree);
+    let types = job("types", Class::Tree);
+    let passed = base_push_prior(&lint);
+    let failed = attempt_of(&lint, 1, 1, false);
+    let ambiguous = with_found(failed.clone(), Found::Ambiguous);
+    for misfiled in [failed, ambiguous] {
+        let priors = BTreeMap::from([
+            ("lint".to_owned(), vec![passed.clone()]),
+            ("types".to_owned(), vec![misfiled]),
+        ]);
+        assert_eq!(
+            verdict_words(&plan(
+                &release_request(),
+                std::slice::from_ref(&lint),
+                &priors
+            )),
+            vec!["lint: run job-key-mismatch"]
+        );
+        let jobs = vec![
+            lint.clone(),
+            types.clone(),
+            job("release-source", Class::Diff),
+            job("live-setup", Class::Staging),
+        ];
+        assert_eq!(
+            verdict_words(&plan(&release_request(), &jobs, &priors)),
+            vec![
+                "lint: run job-key-mismatch",
+                "types: run job-key-mismatch",
+                "release-source: run job-key-mismatch",
+                "live-setup: refused staging-on-release",
+            ]
+        );
+    }
 }
 
 #[test]
@@ -1153,15 +1198,20 @@ fn only_earlier_records_of_the_job_count_as_duplicates() {
     other_job.witness.job = "types".into();
     let mut current_run_id = base_push_prior(&spec);
     current_run_id.witness.run_id = "300".into();
+    let covered_by_100 = "lint: covered by 100 attempt 1";
     let cases = [
-        ("current run", current_run),
-        ("current run id at an earlier stage", current_run_id),
-        ("same stage", same_stage),
-        ("later stage", later_stage),
-        ("no artifact", no_artifact),
-        ("other job", other_job),
+        ("current run", current_run, covered_by_100),
+        (
+            "current run id at an earlier stage",
+            current_run_id,
+            covered_by_100,
+        ),
+        ("same stage", same_stage, covered_by_100),
+        ("later stage", later_stage, covered_by_100),
+        ("no artifact", no_artifact, covered_by_100),
+        ("other job", other_job, "lint: run job-key-mismatch"),
     ];
-    for (case, duplicate) in cases {
+    for (case, duplicate, expected) in cases {
         let read_form = if matches!(duplicate.found, Found::NoArtifact) {
             duplicate.clone()
         } else {
@@ -1175,8 +1225,12 @@ fn only_earlier_records_of_the_job_count_as_duplicates() {
             for list in every_order(entries) {
                 let priors = BTreeMap::from([(spec.name.clone(), list)]);
                 assert_eq!(
-                    plan(&release_request(), std::slice::from_ref(&spec), &priors),
-                    vec![covered("lint", "100", 1)],
+                    verdict_words(&plan(
+                        &release_request(),
+                        std::slice::from_ref(&spec),
+                        &priors
+                    )),
+                    vec![expected],
                     "{case}"
                 );
             }
@@ -1205,11 +1259,21 @@ fn records_of_two_attempts_or_two_jobs_of_one_run_are_not_twins() {
     }
     let mut other_job = newest.clone();
     other_job.witness.job = "types".into();
-    for list in [vec![older, newest.clone()], vec![other_job, newest]] {
+    for (list, expected) in [
+        (
+            vec![older, newest.clone()],
+            "lint: covered by 200 attempt 2",
+        ),
+        (vec![other_job, newest], "lint: run job-key-mismatch"),
+    ] {
         let priors = BTreeMap::from([(spec.name.clone(), list)]);
         assert_eq!(
-            plan(&release_request(), std::slice::from_ref(&spec), &priors),
-            vec![covered("lint", "200", 2)]
+            verdict_words(&plan(
+                &release_request(),
+                std::slice::from_ref(&spec),
+                &priors
+            )),
+            vec![expected]
         );
     }
 }
