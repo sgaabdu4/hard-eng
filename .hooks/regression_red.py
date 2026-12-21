@@ -220,6 +220,12 @@ def _pick_owner(
     return None
 
 
+def swift_lock(group: Group, files: frozenset[str]) -> bool:
+    return group.get("language") == "swift" and any(
+        PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"} for f in files
+    )
+
+
 def _targets(
     root: Path,
     point: str,
@@ -249,14 +255,7 @@ def _targets(
     for cand in cands:
         path, leaf, node, files, fix_sha = cand
         owners = _ranked_owners(path, eligible, root)
-        if (
-            owners
-            and owners[0][0].get("language") == "swift"
-            and any(
-                PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"}
-                for f in files
-            )
-        ):
+        if owners and swift_lock(owners[0][0], files):
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
         if (
@@ -618,6 +617,46 @@ def _remove_worktree(root: Path, tree: Path) -> None:
         raise RuntimeError(f"git worktree remove failed for {tree}: {detail}")
 
 
+def xcode_summary(
+    bundle: Path, cwd: Path, env: dict[str, str], timeout: float
+) -> subprocess.CompletedProcess[str]:
+    return run_in_group(
+        [
+            "xcrun",
+            "xcresulttool",
+            "get",
+            "test-results",
+            "summary",
+            "--path",
+            str(bundle),
+        ],
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=timeout,
+        errors="replace",
+    )
+
+
+def _bun_load_failure(
+    item: Target, ran: subprocess.CompletedProcess[str]
+) -> str | None:
+    from gate_schedule import CI_LEAVES
+
+    if not CI_LEAVES.is_set() or not ran.returncode:
+        return None
+    output = (ran.stdout or "").partition("# Unhandled error between tests")[2]
+    missing = output.partition("error: Cannot find module ")[2]
+    if not missing:
+        return None
+    return (
+        f"`{item.path}::{item.name}` could not start on the pre-fix tree "
+        f"at `{item.pre_fix[:12]}` (exit {ran.returncode}): "
+        f"Cannot find module {missing.partition(' from ')[0]}"
+    )
+
+
 def _run_one_target(
     root: Path,
     tree: Path,
@@ -670,23 +709,7 @@ def _run_one_target(
     if is_xcode:
         if not bundle.exists():
             return judge_xcode_summary("", item.path, item.name, item.pre_fix)
-        summary = run_in_group(
-            [
-                "xcrun",
-                "xcresulttool",
-                "get",
-                "test-results",
-                "summary",
-                "--path",
-                str(bundle),
-            ],
-            cwd=work_cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            errors="replace",
-        )
+        summary = xcode_summary(bundle, work_cwd, env, timeout)
         return judge_xcode_summary(
             summary.stdout or "", item.path, item.name, item.pre_fix
         )
@@ -700,6 +723,8 @@ def _run_one_target(
             item.pre_fix,
         )
     if lang == "javascript":
+        if problem := _bun_load_failure(item, ran):
+            return problem
         return judge_junit(
             junit_path,
             ran.returncode,
@@ -864,8 +889,7 @@ def regression_red_problems(
     point = base or judged_point(root)
     if point is None or point == "HEAD":
         return []
-    by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
-    for target in _targets(
+    targets = _targets(
         root,
         point,
         groups,
@@ -875,7 +899,13 @@ def regression_red_problems(
         candidates=candidates,
         since=since,
         tally=tally,
-    ):
+    )
+    return run_targets(root, targets)
+
+
+def run_targets(root: Path, targets: list[Target]) -> list[str]:
+    by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
+    for target in targets:
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
     if not by_env:
         return []
