@@ -250,7 +250,20 @@ pub fn data_dir_from_env() -> Result<PathBuf, ToolsError> {
             || root == Some(Path::new(&guard))
             || root == caller.as_deref().map(Path::new)
         {
-            let _ = fs::File::create_new(Path::new(&guard).join("accessed"));
+            let mut line = std::env::args_os()
+                .map(|arg| {
+                    let name = Path::new(&arg).file_name().unwrap_or_default();
+                    name.as_encoded_bytes().escape_ascii().to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            line.push('\n');
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(Path::new(&guard).join("accessed"))
+                .and_then(|mut file| file.write_all(line.as_bytes()))
+                .map_err(|e| ToolsError::Io(format!("cannot record a test data lookup: {e}")))?;
             return Err(ToolsError::Io(
                 "a test used the caller's data folder. Give it a private XDG_DATA_HOME".into(),
             ));

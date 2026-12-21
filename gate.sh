@@ -18,14 +18,23 @@ if [ "$listed" -eq 0 ]; then
     exit 1
 fi
 guard=$(mktemp -d)
-trap 'rm -f "$guard/accessed"; rmdir "$guard"' EXIT
+trap 'rm -rf -- "$guard" 2>/dev/null || :' EXIT
 export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export HARD_ENG_TEST_GUARD="$guard"
 export XDG_DATA_HOME="$guard"
 status=0
 cargo test --locked || status=$?
-if [ -e "$guard/accessed" ]; then
-    echo "gate: a test used the caller's data folder. Give it a private XDG_DATA_HOME." >&2
+entries=
+for entry in "$guard"/* "$guard"/.[!.]* "$guard"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    entries="$entries ${entry##*/}"
+done
+if [ -n "$entries" ]; then
+    names=$(printf '%s' "${entries# }" | tr '\r\n' '??')
+    printf 'gate: a test used the shared data folder (%s). Give it a private XDG_DATA_HOME.\n' "$names" >&2
+    if [ -f "$guard/accessed" ] && [ ! -L "$guard/accessed" ]; then
+        cat "$guard/accessed" >&2
+    fi
     exit 1
 fi
 exit "$status"
