@@ -475,14 +475,16 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
 
 
 def unplaced_must_fix(text: str) -> bool:
-    """Whether a review that ended with findings has a point with no file:line, as `_placeless_point` reads a line; a line marked as not counted is read without its mark."""
+    """Whether a review that ended with findings has a counted point with no file:line."""
     return text.rstrip().endswith("VERDICT: findings") and any(
-        map(_placeless_point, text.replace(NOT_COUNTED, "").splitlines())
+        map(_placeless_point, text.splitlines())
     )
 
 
 def _placeless_point(line: str) -> bool:
     """Whether `line` is no finding line and holds `must fix`, in any case and with no letter right after it, at its first letter or right after a place: text that ends in `:` and digits, then only closing marks, then one space, then only opening marks. The first such marker decides: a word that is no label word must follow it, so a heading or a count is no point."""
+    if line.startswith(NOT_COUNTED):
+        return False
     first = next((index for index, char in enumerate(line) if char.isalpha()), 0)
     for at in (i for i in range(len(line)) if line[i : i + 8].lower() == "must fix"):
         before = line[:at].rstrip("`*_")
@@ -855,8 +857,7 @@ def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> int:
     lines = finding_lines(text)
     if outcome == "findings":
         blocking = [line for _, line, blocks in lines if blocks]
-        if unplaced_must_fix(text):
-            blocking.append(str(output))
+        blocking.extend(filter(_placeless_point, text.splitlines()))
         if blocking:
             count = len(blocking)
             points = "point is" if count == 1 else "points are"

@@ -10,7 +10,7 @@ Journeys: N/A — command output and exit status only.
 ## Sources + coverage
 
 Sources: Issue #1642 (`issue-1642.md`), read in full; batch 23 builder brief of 21 Dec 2026 (`builder-brief.md`), read in full; review round 1 and the coordinator's repair 1 ruling of 21 Dec 2026, read in full.
-Reviewer: A second reader of both sources and this plan found no wrong statuses or unsupported rules. Added the issue exit reference, separate return rows, the conditional file and removal rules, handover, Learn, order and partial-fix reporting.
+Reviewer: A second reader of the original two sources and this plan found no wrong statuses or unsupported rules. Added the issue exit reference, separate return rows, the conditional file and removal rules, handover, Learn, order and partial-fix reporting.
 Deliverables: None
 
 - #1642 suggestion 3: In scope — a record with one blocking line and one line that does not block prints both lines, each under its own head line, and ends with a nonzero code.
@@ -75,11 +75,11 @@ Authority: Autonomous — the batch brief assigns local commits and checks to th
 - [x] Logic: The reviewing session (the `--task` path) keeps its codes: say what they are and prove it with a test. (Brief rule 1, reviewing session) → `tests/test_challenge_host.py::test_a_host_session_takes_the_task_and_its_answer_is_the_record` and `tests/test_challenge_host.py::test_code_gates_before_review` prove successful task and hand-in for findings and clean. `tests/test_challenge_host.py::test_an_answer_without_an_exact_verdict_is_handed_in_again` covers refusal.
 - [x] Logic: When the review holds lines that block, print one head line with their count, then each blocking line word for word, before the "Not blocking" part. (Brief rule 2 and #1642 suggestion 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` checks `Blocking: 1 must fix point is open. Fix or decline each one:`.
 - [x] Logic: Two blocking lines: the plural head line. (Brief tests, plural) → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings` checks `Blocking: 2 must fix points are open. Fix or decline each one:` and both lines.
-- [ ] Logic: two placeless `must fix` lines and `VERDICT: findings` print the plural head line and both lines (repair 1, case 1) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the exact text and count.
-- [ ] Logic: one placed and one placeless print "2 must fix points are open" and both lines, placed first (repair 1, case 2) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the order.
-- [ ] Logic: one placeless prints the singular line and that line (repair 1, case 3) → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings` checks the line, the path only in the reviewer header and the nonzero code.
-- [ ] Logic: a placeless line marked `Not counted` is not printed and not counted (repair 1, case 4) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the remaining point.
-- [ ] Logic: `unplaced_must_fix` and the new list use the same function, with no second copy of the rule. (repair 1, one reader) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the saved review and output.
+- [x] Logic: two placeless `must fix` lines and `VERDICT: findings` print the plural head line and both lines (repair 1, case 1) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the exact text and count.
+- [x] Logic: one placed and one placeless print "2 must fix points are open" and both lines, placed first (repair 1, case 2) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the order.
+- [x] Logic: one placeless prints the singular line and that line (repair 1, case 3) → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings` checks the line, the path only in the reviewer header and the nonzero code.
+- [x] Logic: a placeless line marked `Not counted` is not printed and not counted (repair 1, case 4) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the remaining point.
+- [x] Logic: `unplaced_must_fix` and the new list use the same function, with no second copy of the rule. (repair 1, one reader) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the saved review and output.
 - [x] Logic: A record with only lines that do not block: today's output word for word, code 0. (Brief tests and #1642 suggestion 3) → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them` compares the text.
 - [x] Logic: A carried record (`carried`) with outcome `clean` after a plan-only commit: code 0, as today. (Brief tests, carry) → `tests/test_challenge_carry.py::test_plan_or_doc_only_commits_after_a_clean_review_carry_without_a_model_call` checks both routes.
 - [x] Logic: `finding_lines` already decides which lines block. Use it; write no second parser. (Brief rule 3) → `tests/test_challenge_worth_fixing.py::test_a_finding_line_with_no_weight_blocks` and diff inspection.
@@ -143,10 +143,10 @@ N/A — no visual surface changes.
 ## Verification
 
 Result: Pending
-Evidence: On unchanged code the mixed review omitted the blocking line in both routes. With the fix, 731 tests in 22 files passed. Hot paths found no issues. The clean route still reads the review text once. No shipping or planning skill states the old status or output. Static, quick and coordinator checks pending.
+Evidence: On unchanged code the mixed review omitted the blocking line in both routes. With the fix, 731 tests in 22 files passed. Hot paths found no issues. The clean route still reads the review text once. No shipping or planning skill states the old status or output. Repair 1 failed all five cases before the change. The fix passed 327 tests of finding lines and review rounds, plus 294 tests in the other eight changed test files.
 E2E: N/A — local command with no interactive journey.
 Real service: N/A — tests use stand-in reviewers and local records.
 AI calls: N/A — no change to model calls.
-Retro: Escaped bug #1642 belongs at the test gate. `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` failed on the missing blocking line before the fix. The working session also returned zero with findings. The regression tests cover both faults.
+Retro: Escaped bug #1642 belongs at the test gate. `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` failed on the missing blocking line before the fix. The working session also returned zero with findings. The regression tests cover both faults. Review 1 found an undercount when two points had no place. `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` now checks their count and text.
 Delivery target: Merge
 Delivery: Pending — required remote proof.
