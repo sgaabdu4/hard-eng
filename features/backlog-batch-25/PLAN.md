@@ -9,12 +9,18 @@ Journeys: N/A — only check output changes, with no screen or message journey.
 
 ## Sources + coverage
 
-Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, all three reviews and repair briefs, all read in full.
+Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, all four reviews and repair briefs, all read in full.
 Reviewer: The independent reader found an unsupported rule for existing stops, missing proof of a missing commit, and gaps in the final count, hook paths, stop list, S1 handoff, red evidence, edit limits, safety and report rows. Added those rows and kept existing owed reasons as preservation tests. The Later rows keep the standing authority required by HE-SOURCE-COVERAGE alongside the coordinator ruling.
 Deliverables: None
 
+- Repair 4, A: In scope — A proof command is asked only when the owner's tests gate is not blocked.
+- Repair 4, A: In scope — an install result counts as passed only when it is exactly `True`, for an owner that has an install step.
+- Repair 4, A: In scope — a blocked proof is owed with its reason.
+- Repair 4, A: In scope — a failed lock in package a does not block a proof whose owner has no link to that lock, and whose own install ran and passed.
+- Repair 4, B: In scope — a Ready parent is progress-checked when its own file changed in any way (a tick-only change too) or when one of its steps changed.
+- Repair 4, B: In scope — a fault in an unrelated plan does not stop the progress check of the others, and each independent fault is counted.
 - Repair 3, N1: In scope — Each stored key keeps the form of `origin/develop`.
-- Repair 3, N2: In scope — The progress reader reads only the plans that validation judged.
+- Repair 3, N2: In scope — A moved plan with no `Status` is skipped
 - Repair 3, N2: In scope — Two fault entries with the same text count one time.
 - Repair 3, N3: In scope — Run each reviewer input on `origin/develop` first.
 - Repair 2, ruling 1: In scope — A failed lock gate stops exactly the tests and generated gates of the groups whose install it is, and their proofs are owed. Every other group runs and its proof is judged.
@@ -81,14 +87,23 @@ Single source: Keep the form in plan_order, proof wording and recap in run_recap
 
 Blockers: None
 Authority: Autonomous work under the coordinator's batch 25 brief, local commits only. The coordinator authorizes the S1 join, reviews and delivers.
+Repair 4 supersedes the validated-only parent rule. Compare with develop at 6da43067b329. In table A only ci-install-independent-passed, ci-lockfile-independent-passed, local-install-independent-passed and local-lockfile-independent-passed run instead of owing the proof. Each uses its own successful install. The workspace rows set the root result and leave the member without one.
+In table B keep the unrelated fault and also report the missing tick for removed and moved with any step flags, and none with either step changed. A new Ready step alone also checks an unchanged parent with a missing tick, even in a clean run. Develop missed that parent and stopped at the unrelated fault.
 Repair 3: The coordinator withdrew the change to stored keys. Keep the identity of a failed gate in memory for this check only. Join S1 after the coordinator confirms it landed, within 44 commits.
 Limit: A failed shared install stops the packages under it, also one with its own install.
 Limit: A refused stage ends the plan checks of that run; the parent progress faults show on the next run.
 
 ## Acceptance + steps
 
+- [ ] Logic: A proof command is asked only when the owner's tests gate is not blocked. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`
+- [ ] Logic: an install result counts as passed only when it is exactly `True`, for an owner that has an install step. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`
+- [ ] Logic: a blocked proof is owed with its reason. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`, `tests/test_regression_owed.py::test_ci_reports_each_blocked_candidate_once`
+- [ ] Logic: a failed lock in package a does not block a proof whose owner has no link to that lock, and whose own install ran and passed. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`
+- [ ] Logic: a Ready parent is progress-checked when its own file changed in any way (a tick-only change too) or when one of its steps changed. (Repair 4, B) → `tests/test_plan_parent.py::test_changed_parent_progress`
+- [ ] Logic: a fault in an unrelated plan does not stop the progress check of the others, and each independent fault is counted. (Repair 4, B) → `tests/test_plan_parent.py::test_changed_parent_progress`
+
 - [ ] Logic: Each stored key keeps the form of `origin/develop`. (Repair 3, N1) → `tests/test_independent_failures.py::test_shared_lint_keeps_the_recorded_package_path`, `tests/test_independent_failures.py::test_same_folder_tests_keep_the_project_peak` and a comparison of the stored keys.
-- [ ] Logic: The progress reader reads only the plans that validation judged. (Repair 3, N2) → `tests/test_independent_failures.py::test_progress_skips_a_moved_historical_plan`
+- [ ] Logic: A moved plan with no `Status` is skipped (Repair 3, N2) → `tests/test_independent_failures.py::test_progress_skips_a_moved_historical_plan`
 - [ ] Logic: Two fault entries with the same text count one time. (Repair 3, N2) → `tests/test_independent_failures.py::test_two_rows_for_one_late_test_count_once`
 - [ ] Logic: Run each reviewer input on `origin/develop` first. (Repair 3, N3) → `tests/test_independent_failures.py::test_validated_install_grants` and compare the refused stage with the base.
 - [ ] Logic: A failed lock gate stops exactly the tests and generated gates of the groups whose install it is, and their proofs are owed. Every other group runs and its proof is judged. (Repair 2, ruling 1) → `tests/test_independent_failures.py::test_validated_install_grants`
