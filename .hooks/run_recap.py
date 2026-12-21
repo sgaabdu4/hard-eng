@@ -145,8 +145,17 @@ def _block(gates: list[str], others: Others, judged: list[str]) -> list[str]:
     return lines
 
 
-def raised(gates: list[str], late: list[str], rules: list[str], error: str) -> None:
-    _block(gates, (late, rules, [], [], False), [error])
+class Failures(ValueError):
+    def __init__(self, entries: list[str]) -> None:
+        super().__init__("\n".join(entries))
+        self.entries = entries
+
+
+def raised(
+    gates: list[str], late: list[str], rules: list[str], error: ValueError
+) -> None:
+    judged = error.entries if isinstance(error, Failures) else [str(error)]
+    _block(gates, (late, rules, [], [], False), judged)
 
 
 def recap(gates: list[str], others: Others | None) -> str:
