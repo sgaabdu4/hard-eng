@@ -25,24 +25,27 @@ fn owned(body: &str) -> String {
 
 const RECORD: &str = "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.";
 
-fn usage_words() -> Result<BTreeSet<String>, Box<dyn Error>> {
+fn usage_line() -> Result<String, Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_hard-eng")).output()?;
-    let usage = String::from_utf8(out.stderr)?;
+    Ok(String::from_utf8(out.stderr)?)
+}
+
+fn usage_forms(usage: &str) -> BTreeSet<String> {
     let forms = usage
         .trim()
         .strip_prefix("usage: hard-eng ")
-        .ok_or("the binary printed no usage line")?;
-    Ok(forms
+        .unwrap_or_default();
+    forms
         .split(" | ")
         .filter_map(|form| form.split(' ').next())
         .flat_map(|first| first.split('|'))
         .filter(|word| !word.starts_with('-'))
         .map(str::to_owned)
-        .collect())
+        .collect()
 }
 
-fn block_words() -> BTreeSet<String> {
-    marked_block()
+fn block_forms(block: &str) -> BTreeSet<String> {
+    block
         .split("`hard-eng ")
         .skip(1)
         .filter_map(|rest| rest.split([' ', '`']).next())
@@ -76,9 +79,42 @@ fn the_record_sentence_and_its_three_actions_share_one_line() -> Tested {
 
 #[test]
 fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
-    let usage = usage_words()?;
-    assert!(usage.contains("check"), "usage words: {usage:?}");
-    assert_eq!(block_words(), usage);
+    let usage = usage_forms(&usage_line()?);
+    assert!(
+        usage.contains("check --base <commit>"),
+        "usage forms: {usage:?}"
+    );
+    assert_eq!(block_forms(&marked_block()), usage);
+    Ok(())
+}
+
+#[test]
+fn the_command_comparison_sees_a_lost_subcommand_or_argument() -> Tested {
+    let usage = usage_line()?;
+    let block = marked_block();
+    let tools_path = block
+        .lines()
+        .find(|line| line.contains("`hard-eng tools path"))
+        .ok_or("no tools path line")?;
+    for (case, usage, block) in [
+        (
+            "a removed tools path line",
+            usage.clone(),
+            block.replace(&format!("{tools_path}\n"), ""),
+        ),
+        (
+            "a new tools subcommand with no block line",
+            usage.replace(" | tools path <name>", " | tools path <name> | tools list"),
+            block.clone(),
+        ),
+        (
+            "a check line without --base",
+            usage.clone(),
+            block.replace("`hard-eng check --base <commit>`", "`hard-eng check`"),
+        ),
+    ] {
+        assert_ne!(block_forms(&block), usage_forms(&usage), "{case}");
+    }
     Ok(())
 }
 
