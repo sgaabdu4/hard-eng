@@ -318,9 +318,9 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
         f"Reason: {ATTEMPT} 1 ended stale.",
         2,
     ),
-    "skipped-step": (
+    "skipped-step-and-no-step-back": (
         _skipped_step,
-        f"Reason: {ATTEMPT} 1 skipped the step Run the database tests, so it did not do the work.",
+        "Reason: step 1 back has no covering commit: workflow run has no valid check_suite_id.",
         2,
     ),
     "failed-step": (

@@ -8,6 +8,7 @@ from gate_config import JsonValue
 
 EVENTS = ("pull_request", "push")
 MAX_AGE_DAYS = 7
+MAX_STEPS_BACK = 2
 NOT_COVERED = (
     "no covering commit: this run is not a branch push or a release pull request "
     "of a project with a shipping policy."
@@ -94,34 +95,85 @@ def _covering(root: Path, base: str) -> tuple[str, tuple[str, ...]] | None:
 def _evidence(
     root: Path, job: str, head: str, events: tuple[str, ...]
 ) -> tuple[bool, str]:
+    """The newest allowed run on `head` decides; a record that skipped a step leads back at most two steps to the run that did the work."""
     from ci_usage import _workflow_path
-    from shipping import ShippingError, _api_items, _repo
+    from shipping import ShippingError, _repo, _text
 
     current = os.environ.get("GITHUB_RUN_ID", "")
     if not current.isdigit():
         raise ShippingError("GITHUB_RUN_ID is not set")
     repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
-    runs = _api_items(
+    left_out = {int(current): "is this run"}
+    runs, back = _runs(root, repository, head), 0
+    while True:
+        refused: list[str] = []
+        kept = [
+            run
+            for run in runs
+            if not _left_out(
+                refused, run, repository, head, left_out, (_workflow_path(), events)
+            )
+        ]
+        if not kept:
+            return False, (
+                f"no earlier run on {head} counts: {'; '.join(refused) or 'none found'}."
+            )
+        run = max(kept, key=_run_id)
+        done, reason, skipped = _judged(root, repository, run, job, head)
+        if done and back:
+            reason = f"{reason[:-1]}, {back} step{'s' if back > 1 else ''} back."
+        if done or not skipped or back == MAX_STEPS_BACK:
+            return done, reason
+        back += 1
+        if _text(run, "event", "workflow run") == "pull_request":
+            left_out[_run_id(run)] = "did not do the work"
+            continue
+        try:
+            head = _pushed_head(root, repository, run, head)
+        except ValueError as error:
+            return False, f"step {back} back has no covering commit: {error}."
+        runs, events = _runs(root, repository, head), EVENTS
+
+
+def _runs(root: Path, repository: str, head: str) -> list[Record]:
+    from shipping import _api_items
+
+    return _api_items(
         root,
         f"repos/{repository}/actions/runs?head_sha={head}&per_page=100",
         "workflow_runs",
         "workflow runs",
     )
-    kept: list[Record] = []
-    refused: list[str] = []
-    for run in runs:
-        why = _refused_run(
-            run, repository, head, int(current), (_workflow_path(), events)
-        )
-        if why:
-            refused.append(why)
-        else:
-            kept.append(run)
-    if not kept:
-        return False, (
-            f"no earlier run on {head} counts: {'; '.join(refused) or 'none found'}."
-        )
-    return _judged(root, repository, max(kept, key=_run_id), job, head)
+
+
+def _left_out(
+    refused: list[str],
+    run: Record,
+    repository: str,
+    head: str,
+    left_out: dict[int, str],
+    allowed: tuple[str, tuple[str, ...]],
+) -> bool:
+    why = _refused_run(run, repository, head, left_out, allowed)
+    if why:
+        refused.append(why)
+    return why is not None
+
+
+def _pushed_head(root: Path, repository: str, run: Record, revision: str) -> str:
+    """The merged request head of the push that `run` tested; the push's check suite records its previous base."""
+    from ci_usage import covering_revision
+    from shipping import ShippingError, _json, _object, _sha, _text, gh
+
+    suite = run.get("check_suite_id")
+    if type(suite) is not int or suite <= 0:
+        raise ShippingError("workflow run has no valid check_suite_id")
+    reply = gh(root, "api", f"repos/{repository}/check-suites/{suite}")
+    before = _object(_json(reply, "check suite"), "check suite").get("before")
+    branch = _text(run, "head_branch", "workflow run")
+    return covering_revision(
+        root, _sha(before, "check suite"), f"refs/heads/{branch}", "", True, revision
+    )
 
 
 def _run_id(run: Record) -> int:
@@ -137,15 +189,15 @@ def _refused_run(
     run: Record,
     repository: str,
     head: str,
-    current: int,
+    left_out: dict[int, str],
     allowed: tuple[str, tuple[str, ...]],
 ) -> str | None:
     from shipping import _object, _repo, _sha, _text
 
     workflow, events = allowed
     run_id = _run_id(run)
-    if run_id == current:
-        return f"run {run_id} is this run"
+    if run_id in left_out:
+        return f"run {run_id} {left_out[run_id]}"
     if run.get("head_repository") is None:
         return f"run {run_id} has no head repository"
     sides = [
@@ -169,7 +221,7 @@ def _refused_run(
 
 def _judged(
     root: Path, repository: str, run: Record, job: str, head: str
-) -> tuple[bool, str]:
+) -> tuple[bool, str, bool]:
     """The newest attempt of the newest allowed run decides, before any test of success."""
     from shipping import ShippingError, _api_items, _text
 
@@ -178,9 +230,9 @@ def _judged(
         raise ShippingError("workflow run has no valid run_attempt")
     where = f"run {run_id} attempt {attempt}"
     if (status := _text(run, "status", "workflow run")) != "completed":
-        return False, f"{where} is {status}."
+        return False, f"{where} is {status}.", False
     if (conclusion := _text(run, "conclusion", "workflow run")) != "success":
-        return False, f"{where} ended {conclusion}."
+        return False, f"{where} ended {conclusion}.", False
     jobs = _api_items(
         root,
         f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
@@ -189,21 +241,22 @@ def _judged(
     )
     named = [record for record in jobs if _text(record, "name", "workflow job") == job]
     if len(named) != 1:
-        return False, f"{where} has {len(named) or 'no'} jobs named {job}."
+        return False, f"{where} has {len(named) or 'no'} jobs named {job}.", False
     return _did_the_work(named[0], f"job {job} in {where}", attempt, head)
 
 
 def _did_the_work(
     record: Record, where: str, attempt: int, head: str
-) -> tuple[bool, str]:
+) -> tuple[bool, str, bool]:
+    """Whether the record did the work, why, and whether only a skipped step refused it."""
     from shipping import ShippingError, _object, _text, _timestamp
 
     if record.get("run_attempt") != attempt:
-        return False, f"{where} is a record of attempt {record.get('run_attempt')}."
+        return False, f"{where} is a record of attempt {record.get('run_attempt')}.", False
     if (status := _text(record, "status", "workflow job")) != "completed":
-        return False, f"{where} is {status}."
+        return False, f"{where} is {status}.", False
     if (conclusion := _text(record, "conclusion", "workflow job")) != "success":
-        return False, f"{where} ended {conclusion}."
+        return False, f"{where} ended {conclusion}.", False
     steps = record.get("steps")
     if not isinstance(steps, list) or not steps:
         raise ShippingError("workflow job has no steps")
@@ -211,10 +264,10 @@ def _did_the_work(
         step = _object(item, "workflow job step")
         name = _text(step, "name", "workflow job step")
         if (ended := _text(step, "conclusion", "workflow job step")) == "skipped":
-            return False, f"{where} skipped the step {name}, so it did not do the work."
+            return False, f"{where} skipped the step {name}, so it did not do the work.", True
         if ended != "success":
-            return False, f"{where} has the step {name} that ended {ended}."
+            return False, f"{where} has the step {name} that ended {ended}.", False
     completed = _text(record, "completed_at", "workflow job")
     if time.time() - _timestamp(completed, "workflow job") > MAX_AGE_DAYS * 86400:
-        return False, f"{where} ended at {completed}, more than {MAX_AGE_DAYS} days ago."
-    return True, f"{where} did its work on {head}, which has this tree."
+        return False, f"{where} ended at {completed}, more than {MAX_AGE_DAYS} days ago.", False
+    return True, f"{where} did its work on {head}, which has this tree.", False
