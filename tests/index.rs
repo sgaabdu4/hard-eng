@@ -62,6 +62,7 @@ fn next_hash_removes_dead_copies_only() -> Result<(), Box<dyn Error>> {
     interrupt_hash("KILL", false)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn inherited_ignored_signals_stay_ignored_during_a_hash() -> Result<(), Box<dyn Error>> {
     for signal in ["HUP", "INT"] {
