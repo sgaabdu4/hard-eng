@@ -338,6 +338,145 @@ fn each_reason_has_its_own_word() {
 }
 
 #[test]
+fn a_record_of_another_repository_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.repo = "example/other".into()),
+        vec![run("lint", Reason::OtherRepository)]
+    );
+}
+
+#[test]
+fn the_current_run_and_an_earlier_run_of_the_same_stage_run_again() {
+    assert_eq!(
+        planted(|_, _, prior| {
+            prior.witness.stage = Stage::ReleaseRequest;
+            prior.witness.run_id = "300".into();
+        }),
+        vec![run("lint", Reason::SameStage)]
+    );
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.stage = Stage::ReleaseRequest),
+        vec![run("lint", Reason::SameStage)]
+    );
+}
+
+#[test]
+fn a_record_of_a_later_stage_runs_again() {
+    let spec = job("lint", Class::Tree);
+    let prior = trusted(&spec, Stage::ReleaseRequest, "300", RELEASE_BASE);
+    assert_eq!(
+        plan(
+            &now(Stage::BasePush, "200", PUSH_BASE),
+            &[spec],
+            &priors_of(vec![prior])
+        ),
+        vec![run("lint", Reason::SameStage)]
+    );
+}
+
+#[test]
+fn the_host_run_id_of_the_current_run_runs_again_at_an_earlier_stage() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.run_id = "300".into()),
+        vec![run("lint", Reason::CurrentRun)]
+    );
+}
+
+#[test]
+fn a_host_run_of_another_workflow_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.workflow = "other".into()),
+        vec![run("lint", Reason::OtherWorkflow)]
+    );
+}
+
+#[test]
+fn a_host_job_of_another_name_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.job = "types".into()),
+        vec![run("lint", Reason::OtherJob)]
+    );
+}
+
+#[test]
+fn a_host_run_on_another_tree_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.tree = "tree-2".into()),
+        vec![run("lint", Reason::OtherTree)]
+    );
+}
+
+#[test]
+fn only_the_jobs_of_the_newest_attempt_are_covered() {
+    let jobs = vec![
+        job("job-a", Class::Tree),
+        job("job-b", Class::Tree),
+        job("job-c", Class::Tree),
+    ];
+    let mut list = Vec::new();
+    for spec in &jobs {
+        let mut prior = base_push_prior(spec);
+        prior.witness.newest_attempt = 2;
+        if spec.name == "job-a" {
+            prior.witness.attempt = 2;
+            if let Found::Record(record) = &mut prior.found {
+                record.writer = Writer::CiRun {
+                    workflow: WORKFLOW.into(),
+                    run_id: "200".into(),
+                    attempt: 2,
+                };
+            }
+        }
+        list.push(prior);
+    }
+    assert_eq!(
+        plan(&release_request(), &jobs, &priors_of(list)),
+        vec![
+            covered("job-a", "200", 2),
+            run("job-b", Reason::OlderAttempt),
+            run("job-c", Reason::OlderAttempt),
+        ]
+    );
+}
+
+#[test]
+fn a_failed_or_cancelled_host_job_runs_again() {
+    for conclusion in [Outcome::Failure, Outcome::Cancelled] {
+        assert_eq!(
+            planted(|_, _, prior| prior.witness.job_conclusion = conclusion),
+            vec![run("lint", Reason::NotSuccess)],
+            "{conclusion:?}"
+        );
+    }
+}
+
+#[test]
+fn a_host_job_that_did_not_run_its_steps_runs_again() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.ran_steps = false),
+        vec![run("lint", Reason::NoWork)]
+    );
+}
+
+#[test]
+fn a_request_run_whose_head_lacked_its_base_runs_again() {
+    let spec = job("lint", Class::Tree);
+    let base_push = now(Stage::BasePush, "200", PUSH_BASE);
+    for (held, verdict) in [
+        (true, covered("lint", "100", 1)),
+        (false, run("lint", Reason::HeadLacksBase)),
+    ] {
+        let mut prior = trusted(&spec, Stage::TaskRequest, "100", TASK_BASE);
+        prior.witness.head_holds_base = held;
+        let priors = BTreeMap::from([(spec.name.clone(), vec![prior])]);
+        assert_eq!(
+            plan(&base_push, std::slice::from_ref(&spec), &priors),
+            vec![verdict]
+        );
+    }
+}
+
+#[test]
 fn a_push_run_needs_no_head_base_fact() {
     assert_eq!(
         planted(|_, _, prior| prior.witness.head_holds_base = false),
