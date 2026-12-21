@@ -280,7 +280,6 @@ const scrollCanClearBar = (el, box, anchor, edgesFor, travel) => {
   return anchor === pageScroller && scrollCanClear(el, pageScroller, box, edgesFor, travel);
 };
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
 const generatedImage = (s) => s.content.startsWith("url(");
 const visibleFill = (n, s) => n.matches("img,video,canvas") || generatedImage(s) || s.backgroundImage !== "none" || s.backdropFilter !== "none" || opaque(s.backgroundColor);
 const visiblePaint = (n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -936,10 +935,17 @@ const textCoverAt = (hit, el, mark, x, y) => {
   });
   return { hit: bottom?.hit ?? under, paintsHit: bottom?.paintsHit, bottom: !!bottom };
 };
+const paintsAt = (n, x, y) => {
+  const s = getComputedStyle(n), box = scaledBox(n);
+  if (!pointIn(box, x, y)) return false;
+  if (n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99) return true;
+  return cssParts(s.backgroundImage, ",").some((image, index) => image.startsWith("url(")
+    && pointIn(backgroundImageRect(box, s, intersectPaint(backgroundRect(box, s, index), box), index), x, y));
+};
 const coveredAt = (el, hit, paintsHit, x, y) => {
   const by = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
   let layer = !!paintsHit;
-  for (let n = by ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) layer = pointIn(n.getBoundingClientRect(), x, y) && coveringPaint(n, getComputedStyle(n));
+  for (let n = by ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) layer = paintsAt(n, x, y);
   return { by, layer };
 };
 const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
