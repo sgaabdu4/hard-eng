@@ -49,7 +49,7 @@ fn trusted(job: &JobSpec, stage: Stage, run_id: &str, base: &str) -> Prior {
             newest_attempt: 1,
             job_conclusion: Outcome::Success,
             ran_steps: true,
-            scope: job.scope.clone(),
+            scope: Some(job.scope.clone()),
         },
         found: Found::Record(Box::new(Record {
             kind: Kind::CheckJob {
@@ -388,6 +388,8 @@ fn each_reason_has_its_own_word() {
         Reason::OtherInputs,
         Reason::InputsUnknown,
         Reason::ScopeNotHeld,
+        Reason::ScopeUnknown,
+        Reason::EmptyScope,
         Reason::StoreHit,
         Reason::LiveJob,
         Reason::StagingOnRelease,
@@ -748,16 +750,28 @@ fn an_earlier_scope_that_does_not_hold_the_wanted_scope_runs_again() {
         planted(|_, _, prior| prior.scope.push("unit-c".into())),
         vec![covered("lint", "200", 1)]
     );
+}
+
+#[test]
+fn an_empty_wanted_scope_runs_the_job() {
     assert_eq!(
         planted(|_, spec, _| spec.scope = Vec::new()),
-        vec![covered("lint", "200", 1)]
+        vec![run("lint", Reason::EmptyScope)]
+    );
+}
+
+#[test]
+fn an_unknown_host_scope_runs_the_job() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.scope = None),
+        vec![run("lint", Reason::ScopeUnknown)]
     );
 }
 
 #[test]
 fn a_record_scope_wider_than_the_host_scope_runs_again() {
     assert_eq!(
-        planted(|_, _, prior| prior.witness.scope = vec!["unit-a".into()]),
+        planted(|_, _, prior| prior.witness.scope = Some(vec!["unit-a".into()])),
         vec![run("lint", Reason::ScopeNotHeld)]
     );
 }
