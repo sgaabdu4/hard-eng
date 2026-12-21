@@ -1,12 +1,14 @@
 """A root file that is not documentation runs the shared checks; only documentation keeps the secret scan alone."""
 
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from conftest import commit
 from gate_config import Gate, Group, affected_groups
+from test_affected_selection import updated_branch
 
 SECRETS: Gate = {"name": "secrets", "role": "secrets-files", "command": ["x"]}
 BUDGET: Gate = {"name": "budget", "role": "custom", "command": ["x"]}
@@ -54,3 +56,32 @@ def test_a_root_file_runs_the_shared_checks_unless_it_is_documentation(
     runner.__dict__["ROOT"] = repository
     assert runner.impact("HEAD") == 0
     assert f"docs_only={docs_only}\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("changed", "starts"),
+    [("src/page.txt", 5), (".github/dependabot.yml", 6)],
+)
+def test_an_update_branch_of_a_one_package_project_starts_no_added_process(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+    starts: int,
+) -> None:
+    target, base, _ = updated_branch(
+        release, monkeypatch, {changed: "project change\n"}, True
+    )
+    groups: list[Group] = [
+        {"path": ".", "checks": [], "depends_on": []},
+        {"path": ".", "checks": []},
+    ]
+    started: list[object] = []
+    real = subprocess.Popen.__init__
+
+    def counted(self: object, *args: object, **options: object) -> None:
+        started.append(args[0] if args else options["args"])
+        real(self, *args, **options)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", counted)
+    assert affected_groups(target, groups, base, prove_update=True) == groups
+    assert len(started) == starts, started

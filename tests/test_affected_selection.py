@@ -12,7 +12,6 @@ import shipping
 import update
 from conftest import commit, git, plan_document
 from gate_config import Gate, GateConfig, Group, affected_groups, parse_config
-from test_caller_workflow_permissions import CI_CALLER_YAML, _seed_caller_update_repo
 from test_updates import select_release
 
 
@@ -753,7 +752,6 @@ def test_the_debt_file_beside_an_ordinary_file_selects_what_that_file_selects(
 RULE_FILE_REASON = (
     ".agents/skills/he/references/workflow.md changes how every package is checked."
 )
-CALLER_REASON = ".github/workflows/ci.yml changes how every package is checked."
 OWN_REASON = (
     "the project's own changes reach every package, apps/api/page.txt among them."
 )
@@ -761,55 +759,55 @@ ROOT_REASON = "no package owns settings.txt."
 BOTH_APPS = ("README.md", "apps/web/page.txt", "apps/api/page.txt")
 
 
+def updated_branch(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    changed: dict[str, str],
+    proven: bool,
+) -> tuple[Path, str, Mock]:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    for name, text in changed.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text(text)
+    commit(target, "project change on the updated branch")
+    proof = Mock(return_value=proven)
+    monkeypatch.setattr(update, "verified_revision", proof)
+    return target, base, proof
+
+
 @pytest.mark.parametrize(
-    ("caller", "proven", "changed", "reason"),
+    ("changed", "proven", "reason", "proof_runs"),
     [
-        ("", True, BOTH_APPS, OWN_REASON),
-        ("", True, ("settings.txt",), ROOT_REASON),
-        ("", False, BOTH_APPS, RULE_FILE_REASON),
-        ("", False, ("settings.txt",), ROOT_REASON),
-        ("runs", True, BOTH_APPS, OWN_REASON),
-        ("runs", True, ("settings.txt",), ROOT_REASON),
-        ("runs", True, ("README.md",), CALLER_REASON),
-        ("read", True, ("README.md",), RULE_FILE_REASON),
-        ("runs", False, BOTH_APPS, CALLER_REASON),
+        (BOTH_APPS, True, OWN_REASON, False),
+        (BOTH_APPS, False, OWN_REASON, False),
+        (("settings.txt",), True, ROOT_REASON, False),
+        (("apps/web/page.txt",), False, RULE_FILE_REASON, True),
     ],
 )
 def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    caller: str,
-    proven: bool,
     changed: tuple[str, ...],
+    proven: bool,
     reason: str,
+    proof_runs: bool,
 ) -> None:
-    source, target, _ = release
-    if caller:
-        runs = "  lint:\n    steps:\n      - run: python3 .hooks/hard-eng.py check\n"
-        monkeypatch.setattr(
-            "test_caller_workflow_permissions.CI_CALLER_YAML",
-            CI_CALLER_YAML + (runs if caller == "runs" else ""),
-        )
-        base = _seed_caller_update_repo(release, monkeypatch)[1]
-    else:
-        base = git(target, "rev-parse", "HEAD")
-        select_release(source, monkeypatch)
-        update.update(target)
-    for name in changed:
-        (target / name).parent.mkdir(parents=True, exist_ok=True)
-        (target / name).write_text("project change\n")
-    commit(target, "project change on the updated branch")
-    monkeypatch.setattr(update, "verified_revision", Mock(return_value=proven))
-    reads = [".github/workflows/ci.yml"] if caller == "read" else []
+    target, base, proof = updated_branch(
+        release, monkeypatch, dict.fromkeys(changed, "project change\n"), proven
+    )
     groups: list[Group] = [
-        {"path": path, "checks": [], "depends_on": [], "impact_inputs": reads}
+        {"path": path, "checks": [], "depends_on": []}
         for path in ("apps/web", "apps/api")
     ]
     groups.append({"path": ".", "checks": []})
     capfd.readouterr()
     assert affected_groups(target, groups, base, prove_update=True) == groups
     assert capfd.readouterr().out == f"Checking every package: {reason}\n"
+    assert proof.called is proof_runs
 
 
 def entry(path: str, *depends_on: str, word: str = "x", reads: str = "") -> Group:
@@ -894,9 +892,9 @@ def test_a_gates_file_change_selects_the_packages_whose_own_entries_changed(
             f"{GATES} no longer lists c.",
         ),
         (
-            gates_text(ENTRIES, nightly_e2e={"enabled": False}),
-            gates_text([*ENTRIES, entry("d")], nightly_e2e={"enabled": False}),
-            f"{GATES} holds a setting with no package scope: nightly_e2e.",
+            gates_text(ENTRIES, unlisted={"x": 1}),
+            gates_text([*ENTRIES, entry("d")], unlisted={"x": 1}),
+            f"{GATES} holds a setting with no package scope: unlisted.",
         ),
         (
             gates_text(ENTRIES),
@@ -946,10 +944,14 @@ SETTING_CLASSES = {
     "browser": "all",
     "e2e": "all",
     "file_size_exceptions": "all",
+    "nightly_e2e": "all",
+    "text_walls": "all",
 }
 
 
-@pytest.mark.parametrize("setting", sorted(GateConfig.__annotations__))
+@pytest.mark.parametrize(
+    "setting", sorted(GateConfig.__annotations__.keys() | SETTING_CLASSES.keys())
+)
 def test_each_setting_of_the_gates_file_has_a_class(
     repository: Path, capsys: pytest.CaptureFixture[str], setting: str
 ) -> None:
@@ -967,3 +969,17 @@ def test_each_setting_of_the_gates_file_has_a_class(
     assert capsys.readouterr().out == (
         f"Checking every package: {GATES} changes a setting of every package: {setting}.\n"
     )
+
+
+@pytest.mark.parametrize("setting", sorted(SETTING_CLASSES.keys() - {"packages"}))
+def test_an_unchanged_setting_does_not_stop_the_selection_by_entry(
+    repository: Path, setting: str
+) -> None:
+    changed = [*ENTRIES[:2], entry("c", word="y")]
+    before, after = (
+        gates_text(entries, **{setting: [] if setting == "shared" else {"x": 1}})
+        for entries in (ENTRIES, changed)
+    )
+    groups = gates_change(repository, before, after, changed)
+    selected = affected_groups(repository, groups, "HEAD")
+    assert [group["path"] for group in selected] == ["c", "."]
