@@ -1651,3 +1651,21 @@ fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() 
     assert!(read(&root, "AGENTS.override.md")?.ends_with("appended during install\n"));
     Ok(())
 }
+
+#[test]
+fn an_empty_root_is_refused_without_a_retry_of_the_same_command() -> Tested {
+    let here = scratch::scratch("install-empty-root")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root", ""])
+        .current_dir(&here)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(
+        said,
+        "hard-eng: The root is empty. Next step: run `hard-eng install --root <project folder>` with the path of the project folder.\n"
+    );
+    assert!(!said.contains("--root ''"), "{said}");
+    assert!(tree(&here)?.is_empty());
+    Ok(())
+}
