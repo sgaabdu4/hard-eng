@@ -1,5 +1,6 @@
 """A round after a review with findings checks its points again and hunts openly only in the lines changed since that review (#1533)."""
 
+import itertools
 import json
 import re
 import shlex
@@ -10,6 +11,7 @@ import challenge
 import challenge_bundle
 import challenge_carry
 import challenge_host
+import challenge_tree
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
@@ -458,6 +460,109 @@ def test_unreadable_diff_does_not_invent_origins(
         "Placed must fix: Git could not determine origins." in capsys.readouterr().out
     )
     assert counted(branch)[1] == ["src/a.py:3"]
+
+
+OLD_FILE = "".join(f"old_{number} = {number}\n" for number in range(1, 6))
+PATH_STATES = (
+    "edited",
+    "deleted",
+    "old path of a rename",
+    "new path of a rename",
+    "untouched",
+)
+CHANGE_TIMES = {
+    "before the last reviewed head": "before",
+    "in a repair": "repair",
+    "none": "none",
+}
+
+
+def test_a_finding_on_a_file_deleted_in_round_one_is_a_first_change(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    on_main(branch, "old.py", OLD_FILE)
+    git(branch, "rebase", "-q", "main")
+    (branch / "old.py").unlink()
+    run(
+        branch,
+        tmp_path,
+        "delete old.py",
+        "old.py:2 must fix: a caller still reads it\nVERDICT: findings",
+    )
+    assert record_of(branch)["origins"] == {"first_change": 1, "base": 0}
+
+
+def test_a_finding_on_a_file_a_repair_deleted_is_made_by_a_repair(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    on_main(branch, "old.py", OLD_FILE)
+    git(branch, "rebase", "-q", "main")
+    edit(branch, "old.py", 2, "old_2 = 'branch'\n")
+    finding = "old.py:2 must fix: a caller still reads it\nVERDICT: findings"
+    run(branch, tmp_path, "change old.py", finding)
+    (branch / "old.py").unlink()
+    run(branch, tmp_path, "delete old.py", finding)
+    assert record_of(branch)["origins"] == {
+        "repair": 1,
+        "join": 0,
+        "first_change": 0,
+        "base": 0,
+    }
+
+
+def path_of(state: str, time: str) -> str:
+    stem = state if state in {"edited", "deleted", "untouched"} else "renamed"
+    new = "_new" if state == "new path of a rename" else ""
+    return f"{stem}_{CHANGE_TIMES[time]}{new}.py"
+
+
+def change_paths(branch: Path, short: str) -> None:
+    edit(branch, f"edited_{short}.py", 2, "line_2 = 'changed'\n")
+    (branch / f"deleted_{short}.py").unlink()
+    git(branch, "mv", f"renamed_{short}.py", f"renamed_{short}_new.py")
+
+
+def test_origin_of_each_path_state_and_change_time(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    git(branch, "checkout", "-q", "main")
+    for short in CHANGE_TIMES.values():
+        for stem in ("edited", "deleted", "renamed", "untouched"):
+            (branch / f"{stem}_{short}.py").write_text(LINES)
+    commit(branch, "main adds the files")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "rebase", "-q", "main")
+    change_paths(branch, "before")
+    run(
+        branch,
+        tmp_path,
+        "change before the review",
+        "edited_before.py:2 must fix: x\nVERDICT: findings",
+    )
+    last = git(branch, "rev-parse", "HEAD")
+    change_paths(branch, "repair")
+    head = commit(branch, "repair")
+    point = git(branch, "merge-base", "HEAD", "main")
+    rows = list(itertools.product(PATH_STATES, CHANGE_TIMES))
+    found = {}
+    for state, time in rows:
+        text = f"{path_of(state, time)}:2 must fix: x\nVERDICT: findings"
+        counts = challenge_tree.finding_origins(branch, (head, point), last, text)
+        assert counts is not None
+        found[state, time] = [kind for kind, number in counts.items() if number]
+    assert found == {
+        (state, time): [
+            "base"
+            if state == "untouched" or time == "none"
+            else "repair"
+            if time == "in a repair"
+            else "first_change"
+        ]
+        for state, time in rows
+    }
 
 
 def rebased_onto(branch: Path, number: int, text: str) -> None:
