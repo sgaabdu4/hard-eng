@@ -272,20 +272,20 @@ fn claude_pointer(root: &Path, name: &str, pointers: &[&str]) -> Result<(), Inst
     }
     let (what, keep) = match name {
         "CLAUDE.local.md" => (
-            format!("The first line of {name} is not exactly {pointer}"),
+            format!("The first line of {name} must be exactly {pointer}"),
             "your private lines may follow that line".to_owned(),
         ),
         ".claude/CLAUDE.md" => (
-            format!("{name} is not exactly the line {pointer}"),
+            format!("{name} must be exactly the line {pointer}"),
             "move any shared rules you keep into AGENTS.md first, and check each relative @ import path, because a path resolves from the folder of the file that holds it".to_owned(),
         ),
         _ => (
-            format!("{name} is not exactly the line {pointer}"),
+            format!("{name} must be exactly the line {pointer}"),
             "move any shared rules you keep into AGENTS.md first".to_owned(),
         ),
     };
     Err(InstallError::new(
-        format!("{what}, so Claude Code reads it in place of AGENTS.md."),
+        format!("{what}."),
         format!("make {name} {end_state} ({keep}), or remove it"),
     ))
 }

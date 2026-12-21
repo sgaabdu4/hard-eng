@@ -1399,6 +1399,7 @@ struct Kind {
     workspace: bool,
     modules: bool,
     map: bool,
+    tsconfig: bool,
     repo: Option<ws::Repo>,
 }
 
@@ -1419,19 +1420,24 @@ fn plain_kind(name: &'static str, files: &[(&str, &str)]) -> Result<Kind, Box<dy
         workspace: false,
         modules: false,
         map: false,
+        tsconfig: false,
         repo: None,
     })
 }
 
-fn fixture_kind(name: &'static str, modules: bool, map: bool) -> Result<Kind, Box<dyn Error>> {
+fn fixture_kind(
+    name: &'static str,
+    modules: bool,
+    removed: &[&str],
+) -> Result<Kind, Box<dyn Error>> {
     let mut repo = if modules {
         ws::ready(&format!("install-truth-{name}"))?
     } else {
         ws::repo(&format!("install-truth-{name}"), false)?
     };
-    if !map {
-        ws::git(&repo.root, &["rm", "-q", "--", "hard-eng.json"])?;
-        ws::git(&repo.root, &["commit", "-q", "-m", "no deploy map"])?;
+    for path in removed {
+        ws::git(&repo.root, &["rm", "-q", "--", path])?;
+        ws::git(&repo.root, &["commit", "-q", "-m", "remove a file"])?;
         repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
     }
     repo.append(
@@ -1444,7 +1450,8 @@ fn fixture_kind(name: &'static str, modules: bool, map: bool) -> Result<Kind, Bo
         base: repo.base.clone(),
         workspace: true,
         modules,
-        map,
+        map: !removed.contains(&"hard-eng.json"),
+        tsconfig: !removed.contains(&"packages/shared/tsconfig.json"),
         repo: Some(repo),
     })
 }
@@ -1467,9 +1474,10 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
                 "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"packages/*\"]}\n",
             )],
         )?,
-        fixture_kind("workspace", true, true)?,
-        fixture_kind("not-installed", false, true)?,
-        fixture_kind("no-deploy-map", true, false)?,
+        fixture_kind("workspace", true, &[])?,
+        fixture_kind("not-installed", false, &[])?,
+        fixture_kind("no-deploy-map", true, &["hard-eng.json"])?,
+        fixture_kind("no-tsconfig", true, &["packages/shared/tsconfig.json"])?,
     ];
     let block = marked_block();
     let lines: Vec<&str> = block
@@ -1486,10 +1494,13 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         let lower = line.to_lowercase();
         let needs_modules = lower.contains("with installed packages");
         let needs_map = lower.contains("with a deploy map");
+        let needs_tsconfig = lower.contains("a tsconfig.json in each package");
         assert!(lower.contains("in a workspace"), "{line}");
         for kind in &kinds {
-            let expected =
-                kind.workspace && (kind.modules || !needs_modules) && (kind.map || !needs_map);
+            let expected = kind.workspace
+                && (kind.modules || !needs_modules)
+                && (kind.map || !needs_map)
+                && (kind.tsconfig || !needs_tsconfig);
             let out = run_line(kind, command)?;
             let said = ws::text(&out.stderr);
             assert_eq!(
