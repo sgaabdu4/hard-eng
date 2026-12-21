@@ -605,7 +605,9 @@ def gitlab_arm(arm: str, release: str) -> bool | None:
 
 
 def mr_rules(rules: Node | None, release: str) -> bool | None:
-    """How a `rules` list meets a merge request into the release branch, read in order as GitLab does: False when no rule can match it or a `when: never` rule that surely matches comes first, True when a rule that surely matches runs it, None when a rule may."""
+    """How a `rules` list meets a merge request into the release branch, read in order as GitLab does: False when no rule can match it or a `when: never` rule that surely matches comes first, True when a rule that surely matches runs it, None when a rule may or an item is not a rule the reader can read, such as `!reference`."""
+    if len(listed(rules)) != len(mappings(rules)):
+        return None
     for rule in mappings(rules):
         condition = inline(child(rule, "if"))
         if stops(condition, lambda arm: gitlab_arm(arm, release) is False):
@@ -739,12 +741,20 @@ def gitlab_staging(name: str, doc: Node, release: str, done: str) -> list[str]:
             continue
         own = child(doc, job_id)
         first = f'`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"`'
-        form = (
-            f"Put these lines first under its `rules:`: {first} and `  when: never`"
-            if child(own, "rules") is not None
-            else "Give it these `rules:` lines in place of any `only` or `except`: "
-            f"{first}, `  when: never` and `- when: on_success`"
-        )
+        if child(own, "rules") is not None:
+            form = (
+                f"Put these lines first under its `rules:`: {first} and `  when: never`"
+            )
+        elif complete and not {"rules", "only", "except"} & job.keys():
+            form = (
+                "Give it these `rules:` lines in place of any `only` or `except`: "
+                f"{first}, `  when: never` and `- when: on_success`"
+            )
+        else:
+            form = (
+                f"Give it its own `rules:` with these lines first: {first} and `  when: never`, "
+                "then rules for the pipelines that its only, except or template rules allow now"
+            )
         way = f"a merge request into `{release}`"
         unread = met is None or made is None
         hits.append(staging_finding(name, job_id, deploy, way, unread, done + form))
