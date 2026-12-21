@@ -426,11 +426,6 @@ def is_ci_env() -> bool:
     return os.environ.get("GITHUB_ACTIONS") == "true" or is_gitlab_ci()
 
 
-def full_flag(full: bool) -> str:
-    """` --full` for a whole-check command that a person runs on a developer machine, which needs it after a run with `--full`, after a hosted run, and where the project leaves the full check to CI."""
-    return " --full" if full or is_ci_env() else ""
-
-
 def git_folder(root: Path) -> Path:
     """The work tree's own Git folder: `.git`, or the folder that its `gitdir:` line names."""
     folder = root / ".git"

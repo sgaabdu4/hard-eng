@@ -1,38 +1,28 @@
-"""The refusal of `--gate` for a gate that reads coverage, and the rerun line of such a gate: only the whole check runs the tests gates that write it, in their order and with their test filters."""
+"""The refusal of `--gate` for a gate that reads coverage: only the whole check runs the tests gates that write it, in their order and with their test filters."""
 
-import shlex
-from contextlib import AbstractContextManager
 from pathlib import Path
 
+import gate_config
 import process_group
-from gate_config import GateConfig, config_groups
 from gate_schedule import reads_coverage
-from project_files import full_flag, keep
 
 
-def refuse_reader(root: Path, config: GateConfig, name: str) -> None:
-    """Refuse `--gate` of a coverage reader with the whole-check command that runs it; a name that is not one gate is left to the selector."""
+def refuse_reader(root: Path, name: str) -> None:
+    """Refuse `--gate` of a coverage reader with the whole-check command that runs it; a name that is not one gate is left to the run's selector."""
     try:
-        kept = process_group.select_gate(config_groups(config), name)
+        config = gate_config.parse_config(
+            gate_config.kept_text(root / "hard-eng.gates.json")
+        )
+        kept = process_group.select_gate(gate_config.config_groups(config), name)
     except ValueError:
         return
     for group in kept:
         for gate in group["checks"]:
             if reads_coverage(gate):
                 ci = process_group.leaves_full_check_to_ci(root, False, False, None)
+                whole = process_group.replay([], ci)
                 raise ValueError(
                     f"--gate {group['path']}/{gate['name']} reads the coverage that "
                     "the tests gates of the whole check write, so only the whole "
-                    f"check judges it. Run `{process_group.CHECK_CMD}{full_flag(ci)}`."
+                    f"check judges it. Run `{whole}`."
                 )
-
-
-def print_reader_rerun(output_lock: AbstractContextManager[object], note: str) -> None:
-    """The whole-check command for a failed coverage reader, with the run's base and its `--full`."""
-    base = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
-    suffix = f" --base {shlex.quote(base)}" if base else ""
-    full = full_flag(bool(keep("references", ("full check",), lambda: "")))
-    with output_lock:
-        print(f"Rerun: {process_group.CHECK_CMD}{full}{suffix}", flush=True)
-        if note:
-            print(note, flush=True)
