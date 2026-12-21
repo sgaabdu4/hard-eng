@@ -785,48 +785,20 @@ def validate_required_checks(
         ): g
         for g in packages
     }
-    deno_roles = {
-        g.get("role", "")
-        for g in config["shared"]
-        if isinstance(g, dict)
-        and isinstance(cmd := g.get("command"), list)
-        and cmd[:1] == ["deno"]
-    }
     for group in packages:
         validate_package_services(
-            root, group, by_directory, langs, shared_roles, packages, deno_roles
+            root,
+            group,
+            by_directory,
+            langs,
+            shared_roles,
+            packages,
+            shared=config["shared"],
         )
     if not starting:
         from gate_hygiene import validate_gate_hygiene
 
         validate_gate_hygiene(root, config, manifests)
-
-
-def _inherited_workspace_roles(
-    directory: Path,
-    language: str,
-    by_directory: dict[tuple[Path, str], Group],
-    shared_roles: set[str],
-) -> set[str]:
-    from project_setup import workspace_matches, workspace_members
-    from swift_setup import parent_roles
-
-    inherited = set(shared_roles)
-    if language == "deno":
-        from deno_setup import deno_workspace_matches
-
-        matcher = deno_workspace_matches
-    else:
-        matcher = workspace_matches
-    for owner in directory.parents:
-        parent = by_directory.get((owner, language))
-        if parent is not None and matcher(
-            str(directory.relative_to(owner)), workspace_members(owner, language)
-        ):
-            inherited.update(gate.get("role", "") for gate in parent["checks"])
-    if language == "swift":
-        inherited |= parent_roles(directory, by_directory)
-    return inherited
 
 
 def validate_package_services(
@@ -837,27 +809,26 @@ def validate_package_services(
     shared_roles: set[str],
     package_groups: list[Group] | None = None,
     deno_shared_roles: set[str] | None = None,
+    shared: list[Gate] | None = None,
 ) -> None:
+    from dependency_graph import service_grants
     from project_setup import dependency_command
 
     directory = (root / group["path"]).resolve()
     language = group.get("language") or manifests.get(str(Path(group["path"])), "")
     roles = {gate.get("role", "") for gate in group["checks"]}
-    if language == "deno":
-        effective_shared = (
-            deno_shared_roles
-            if deno_shared_roles is not None and Path(group["path"]) == Path(".")
-            else set()
-        )
-    else:
-        effective_shared = shared_roles
-    inherited = _inherited_workspace_roles(
-        directory, language, by_directory, effective_shared
+    grants = service_grants(
+        root,
+        group,
+        (directory, language, by_directory),
+        shared,
+        shared_roles,
+        deno_shared_roles,
     )
     required = {"lockfiles", "vulnerabilities"}
     if language in LANGUAGES.values():
         required.add("freshness")
-    require_roles(group["path"], required, roles | inherited)
+    require_roles(group["path"], required, set(grants))
     if language == "python":
         dependency_command(directory, language)  # Raises when no lockfile exists.
     if not group.get("language"):

@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from gate_config import Gate, GateConfig, Group
 
@@ -23,6 +23,151 @@ SOURCE_SUFFIXES = {
 def owner_language(by_path: dict[str, Group], name: str) -> str | None:
     matches = [path for path in by_path if Path(name).is_relative_to(path)]
     return by_path[max(matches, key=len)].get("language") if matches else None
+
+
+def inside(group: Group, folder: Group) -> bool:
+    path, parent = PurePosixPath(group["path"]), PurePosixPath(folder["path"])
+    return path == parent or parent in path.parents
+
+
+def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
+    return (
+        inside(first, second)
+        or inside(second, first)
+        or second["path"] in reach.get(first["path"], ())
+        or first["path"] in reach.get(second["path"], ())
+    )
+
+
+def service_grants(
+    root: Path,
+    group: Group,
+    context: tuple[Path, str, dict[tuple[Path, str], Group]] | None = None,
+    shared: Sequence[Gate] | None = None,
+    shared_roles: set[str] | None = None,
+    deno_roles: set[str] | None = None,
+) -> dict[str, list[Gate]]:
+    """Validation grants each role from actual gates. Selected groups keep the same gates."""
+    from project_files import KEPT
+
+    key = ("service grants", str(root), group["path"], group.get("language", ""))
+    cache = KEPT.get("references", {})
+    if context is None:
+        saved = cache.get(key)
+        if isinstance(saved, dict):
+            return saved
+        return {
+            "lockfiles": [
+                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+            ]
+        }
+    from project_setup import workspace_matches, workspace_members
+    from swift_setup import parent_groups
+
+    directory, language, by_directory = context
+    sources = [group]
+    if language == "deno":
+        from deno_setup import deno_workspace_matches
+
+        matcher = deno_workspace_matches
+        shared_roles = deno_roles if directory == root else None
+        shared = [
+            gate
+            for gate in shared or ()
+            if directory == root and gate["command"][:1] == ["deno"]
+        ]
+    else:
+        matcher = workspace_matches
+    for owner in directory.parents:
+        parent = by_directory.get((owner, language))
+        if parent is not None and matcher(
+            str(directory.relative_to(owner)), workspace_members(owner, language)
+        ):
+            sources.append(parent)
+    if language == "swift":
+        sources.extend(parent_groups(directory, by_directory))
+    grants: dict[str, list[Gate]] = {role: [] for role in shared_roles or ()}
+    for provider in sources:
+        for gate in provider["checks"]:
+            grants.setdefault(gate.get("role", ""), []).append(gate)
+    for gate in shared or ():
+        grants.setdefault(gate.get("role", ""), []).append(gate)
+    cache[key] = grants
+    return grants
+
+
+def gate_failed(group: Group, gate: Gate, failed: set[str]) -> bool:
+    from gate_times import gate_key
+    from project_files import KEPT
+
+    recorded = KEPT.get("references", {}).get(("failed gates",))
+    if isinstance(recorded, list):
+        return any(group is owner and gate is broken for owner, broken in recorded)
+    return gate_key(group, gate, None) in failed
+
+
+def failed_locks(root: Path, groups: list[Group], failed: set[str]) -> set[str]:
+    from process_group import install_key
+
+    if not failed:
+        return set()
+    broken = {
+        id(gate)
+        for group in groups
+        for gate in group["checks"]
+        if gate.get("role") == "lockfiles" and gate_failed(group, gate, failed)
+    }
+    return {
+        install_key(group)
+        for group in groups
+        if broken
+        and any(
+            id(gate) in broken
+            for gate in service_grants(root, group).get("lockfiles", ())
+        )
+    }
+
+
+def setup_block(
+    group: Group, gate: Gate, installs: Mapping[str, bool] | None, locks: set[str]
+) -> str | None:
+    import run_recap
+    from process_group import INSTALL_ROLES, install_key
+
+    key = install_key(group)
+    if key in locks:
+        return run_recap.LOCKFILE
+    if installs is None or installs.get(key) is True:
+        return None
+    if key in installs or any(g.get("role") in INSTALL_ROLES for g in group["checks"]):
+        return run_recap.blocked("install", group, gate)
+    return None
+
+
+def independent_tests(
+    root: Path | None,
+    ordered: list[tuple[Group, Gate]],
+    lock: Gate,
+    waiting: list[int],
+    finished: set[int],
+) -> list[int]:
+    import os
+
+    if root is not None and not os.environ.get("HARD_ENG_PUSH_REF"):
+        kept = [
+            i
+            for i in waiting
+            if ordered[i][1].get("role") in {"lockfiles", "generated", "tests"}
+            and all(
+                gate is not lock
+                for gate in service_grants(root, ordered[i][0]).get("lockfiles", ())
+            )
+        ]
+        if any(ordered[i][1].get("role") == "tests" for i in kept):
+            finished.update(set(waiting).difference(kept))
+            return kept
+    print("Dependency setup failed; remaining checks were not run.")
+    return []
 
 
 def child_groups(group: Group, role: str | None, groups: list[Group]) -> list[Group]:

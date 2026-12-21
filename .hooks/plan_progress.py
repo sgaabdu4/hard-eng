@@ -47,23 +47,38 @@ def _rows(text: str) -> list[Row]:
     return found
 
 
-def progress_check(root: Path, point: str | None) -> None:
-    """The full check judges each Ready parent that the branch changes, or whose Complete step it changes."""
+def progress_check(root: Path, point: str | None, invalid: frozenset[Path]) -> None:
+    """Check changed parents and the parents of changed steps, including tick-only edits."""
     from gate_config import changed_files
-    from plans import header_status, plan_files
+    from plan_parent import PlanFaults, fault_entries
+    from plans import plan_files, plan_status
 
     changed = changed_files(root, point or "HEAD") or set()
+    parents: dict[Path, str] = {}
     for path in plan_files(root):
-        if (name := path.relative_to(root).as_posix()) not in changed:
+        name = path.relative_to(root).as_posix()
+        if name not in changed or path in invalid:
             continue
-        status, above = header_status(path.read_text()), parent_name(path)
+        if (status := plan_status(path.read_text())) is None:
+            continue
+        above = parent_name(path)
         if above is None and status == "Ready":
-            progress_problem(root, name, path)
-        elif above and status == "Complete" and (parent := find_plan(root, above)):
-            progress_problem(root, above, parent)
+            parents[path] = name
+        elif above and (parent := find_plan(root, above)) and parent not in invalid:
+            parents[parent] = above
+    faults = []
+    for parent, name in parents.items():
+        try:
+            progress_problem(root, name, parent, invalid)
+        except ValueError as error:
+            faults.extend(fault_entries(error))
+    if faults:
+        raise PlanFaults(faults)
 
 
-def progress_problem(root: Path, name: str, parent: Path) -> None:
+def progress_problem(
+    root: Path, name: str, parent: Path, invalid: frozenset[Path] = frozenset()
+) -> None:
     """A Ready parent ticks each row that Complete steps prove, in the change that completes the step."""
     from plans import header_status
 
@@ -71,7 +86,7 @@ def progress_problem(root: Path, name: str, parent: Path) -> None:
         return
     if lines := [
         str(row.line)
-        for row in _proven_rows(text, _proofs(root, parent))
+        for row in _proven_rows(text, _proofs(root, parent, invalid))
         if not row.ticked
     ]:
         raise ValueError(
@@ -80,13 +95,15 @@ def progress_problem(root: Path, name: str, parent: Path) -> None:
         )
 
 
-def _proofs(root: Path, parent: Path) -> tuple[set[str], set[str]]:
+def _proofs(
+    root: Path, parent: Path, invalid: frozenset[Path] = frozenset()
+) -> tuple[set[str], set[str]]:
     """The test and requirement names, and the proofs, of the rows of the parent's Complete steps."""
     from plans import header_status
 
     proven: set[str] = set()
     proofs: set[str] = set()
-    for step in steps(root, parent):
+    for step in steps(root, parent, invalid):
         if header_status(text := step.read_text()) == "Complete":
             for row in _rows(text):
                 proven |= row.names

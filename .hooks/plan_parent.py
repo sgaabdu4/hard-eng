@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
+from typing import override
 
 GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
@@ -61,32 +62,105 @@ class MissingJourneys(ValueError):
 
 
 class PlanFaults(ValueError):
-    def __init__(self, entries: list[str]) -> None:
-        super().__init__("\n".join(entries))
-        self.entries = entries
+    def __init__(
+        self,
+        entries: list[str],
+        *,
+        separator: str = "\n",
+        invalid: frozenset[Path] = frozenset(),
+    ) -> None:
+        self.entries = list(dict.fromkeys(entries))
+        self.separator = separator
+        self.invalid = invalid
+        super().__init__(*self.entries)
+
+    @override
+    def __str__(self) -> str:
+        return self.separator.join(self.entries)
+
+
+def fault_entries(error: ValueError) -> list[str]:
+    return error.entries if isinstance(error, PlanFaults) else [str(error)]
+
+
+def stage_faults(root: Path, path: Path, error: ValueError) -> ValueError:
+    from plan_runs import plan_rules_run
+    from plans import _collect
+
+    name = path.relative_to(root)
+    if not plan_rules_run():
+        return ValueError(f"{name}: {error}")
+    entries = list(fault_entries(error))
+    if isinstance(error, PlanFaults):
+        _collect(entries, lambda: parent_name(path))
+    return PlanFaults([f"{name}: {entry}" for entry in entries])
+
+
+def history_jobs(root: Path, point: str | None) -> list[Callable[[], object]]:
+    from plan_hotfix import hotfix_problem
+    from plan_order import order_problem
+
+    return [
+        lambda: order_problem(root, point),
+        lambda: hotfix_problem(root, point),
+    ]
+
+
+def judge_plans(
+    jobs: list[Callable[[], object]],
+    root: Path,
+    point: str | None,
+) -> str:
+    from typing import cast
+
+    from plans import ScopeError
+    from project_files import parallel_map
+
+    def judge(job: Callable[[], object]) -> object:
+        try:
+            return job()
+        except ScopeError:
+            raise
+        except ValueError as error:
+            return error
+
+    results = parallel_map(judge, jobs)
+    validation = results[0]
+    if len(jobs) > 1 and isinstance(validation, (str, PlanFaults)):
+        from plan_progress import progress_check
+
+        invalid = (
+            validation.invalid if isinstance(validation, PlanFaults) else frozenset()
+        )
+        results.append(judge(lambda: progress_check(root, point, invalid)))
+    faults: list[str] = []
+    for result in results:
+        if isinstance(result, ValueError):
+            faults.extend(fault_entries(result))
+    if faults:
+        raise PlanFaults(faults)
+    return cast(str, results[0])
 
 
 def each_stage(
-    paths: list[Path], stage: Callable[[Path], str], note: str
+    paths: list[Path],
+    stage: Callable[[Path], str],
+    note: str,
 ) -> dict[Path, str]:
-    """The stage of each plan; every plan with no `Journeys:` line is named, and of the other faults only the first; a hook run, which never reads that line, stops at its first fault."""
+    """Report each faulty plan in a full check. Hooks stop at the first fault."""
     from plan_runs import plan_rules_run
 
     stages: dict[Path, str] = {}
     faults: list[str] = []
-    other = False
     for path in paths:
         try:
             stages[path] = stage(path)
         except ValueError as error:
-            journeys = isinstance(error.__cause__, MissingJourneys)
-            if journeys or not other:
-                faults.append(f"{error}{note}")
-            other = other or not journeys
-            if other and not plan_rules_run():
-                break
+            if not plan_rules_run():
+                raise ValueError(f"{error}{note}") from error
+            faults.extend(f"{entry}{note}" for entry in fault_entries(error))
     if faults:
-        raise PlanFaults(faults)
+        raise PlanFaults(faults, invalid=frozenset(paths).difference(stages))
     return stages
 
 
@@ -236,14 +310,17 @@ def status_problem(name: str, parent: str, step: str) -> None:
         )
 
 
-def steps(root: Path, parent: Path) -> list[Path]:
+def steps(
+    root: Path, parent: Path, invalid: frozenset[Path] = frozenset()
+) -> list[Path]:
     """The plans below the parent's folder whose Parent line names it."""
     from plans import plan_files
 
     return [
         step
         for step in plan_files(root)
-        if step.is_relative_to(parent.parent)
+        if step not in invalid
+        and step.is_relative_to(parent.parent)
         and step.parent != parent.parent
         and (named := parent_name(step))
         and find_plan(root, named) == parent

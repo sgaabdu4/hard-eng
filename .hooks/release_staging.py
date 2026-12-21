@@ -15,9 +15,10 @@ class Unread(Exception):
     """A value the staging reader cannot judge, at the place where it reaches it."""
 
 
-def ci_document(
-    name: str, text: str
-) -> tuple[dict[object, object], dict[str, dict[object, object]]] | None:
+type Document = tuple[dict[object, object], dict[str, dict[object, object]]]
+
+
+def ci_document(name: str, text: str) -> Document | None:
     """The parsed workflow or pipeline and its jobs, GitLab jobs with their `extends` merged and `!reference` values resolved; None when the file does not load as one."""
     if name == ".gitlab-ci.yml":
         from gitlab_ci import gitlab_pipeline
@@ -554,14 +555,9 @@ def gitlab_fix(release: str) -> str:
 
 
 def staging_hits(
-    name: str, text: str, release: str, default: str, done: str
+    name: str, text: str, loaded: Document | None, release: str, default: str, done: str
 ) -> list[str]:
     """The staging lines of one CI file; one line for a file that names a staging or preview environment and does not load; none without PyYAML, as the check run that has it judges the file."""
-    from importlib.util import find_spec
-
-    if find_spec("yaml") is None:
-        return []
-    loaded = ci_document(name, text)
     if loaded is None:
         lower = text.lower()
         return (

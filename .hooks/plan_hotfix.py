@@ -267,4 +267,6 @@ def hotfix_problem(root: Path, point: str | None) -> None:
         elif problem := held_problem(root, plan, text, changed):
             problems.append(problem)
     if problems:
-        raise ValueError("; ".join(problems))
+        from plan_parent import PlanFaults
+
+        raise PlanFaults(problems, separator="; ")

@@ -4,11 +4,10 @@ import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import cast
 
 from dependency_graph import owner_language
 from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
-from plan_parent import changed_parents
+from plan_parent import changed_parents, history_jobs, judge_plans
 from plan_tests import (
     acceptance_rows,
     plan_text_unchanged,
@@ -20,6 +19,7 @@ from plans import (
     SMALL_SIZE,
     _git_output,
     _is_test,
+    _parse_sections,
     _validate_complete_shipping,
     acceptance_tests,
     default_branch_point,
@@ -44,7 +44,6 @@ from project_files import (
     git_folder,
     keep,
     keeping,
-    parallel_map,
 )
 
 NO_CHANGE = "no change"
@@ -846,7 +845,7 @@ def judged_plans(
 def judged_stage(
     root: Path, base: str | None, stage: str | None, *, quick: bool = True
 ) -> str:
-    """The stage that validate_plans reaches; a full check also runs the branch history, hotfix and parent progress checks beside it, which the hooks that run often skip; a pass is kept per state, so a repeat at that state reads no history. A failing run is judged again without its reformatted old plans."""
+    """The stage that validate_plans reaches; a full check also runs the branch history and hotfix checks beside it, then parent progress, which the hooks that run often skip; a pass is kept per state, so a repeat at that state reads no history. A failing run is judged again without its reformatted old plans."""
     if quick:
         with keeping("references"):
             return _validated(root, base, stage)
@@ -858,10 +857,10 @@ def judged_stage(
         if point is not None:
             changed_files(root, point)
             key = state_key(root, point, plan_files(root))
-        jobs = [lambda: _validated(root, base, stage)]
+        jobs: list[Callable[[], object]] = [lambda: _validated(root, base, stage)]
         if not (passed(key) or passed(scoped(root, key))):
-            jobs += _history(root, point)
-        reached = cast(str, parallel_map(lambda job: job(), jobs)[0])
+            jobs += history_jobs(root, point)
+        reached = judge_plans(jobs, root, point)
         if len(jobs) > 1:
             remember(kept(root, key))
         return reached
@@ -885,22 +884,9 @@ def deferred_stage(
     except ScopeError:
         raise
     except ValueError as error:
-        from plan_parent import PlanFaults
+        from plan_parent import fault_entries
 
-        faults = error.entries if isinstance(error, PlanFaults) else [str(error)]
-        return stage, [*faults, *records]
-
-
-def _history(root: Path, point: str | None) -> list[Callable[[], object]]:
-    from plan_hotfix import hotfix_problem
-    from plan_order import order_problem
-    from plan_progress import progress_check
-
-    return [
-        lambda: order_problem(root, point),
-        lambda: hotfix_problem(root, point),
-        lambda: progress_check(root, point),
-    ]
+        return stage, [*fault_entries(error), *records]
 
 
 def _validated(root: Path, base: str | None, stage: str | None) -> str:
@@ -919,7 +905,7 @@ def _validated(root: Path, base: str | None, stage: str | None) -> str:
         return validate_plans(root, base, stage)
 
 
-def plan_tests(root: Path, base: str | None) -> set[str]:
+def plan_tests(root: Path, base: str | None, late: bool = False) -> set[str]:
     """Test names that the active plans' acceptance lines depend on."""
     _, _, applicable = judged_plans(
         root, base, changed_files(root, base or "HEAD") or set()
@@ -930,8 +916,12 @@ def plan_tests(root: Path, base: str | None) -> set[str]:
     for path in applicable:
         content = path.read_text()
         if plan_status(content) in {"Ready", "Complete"}:
-            sections = plan_sections(content, allow_placeholders=True)
-            references, requirements = acceptance_tests(sections)
+            if late:
+                sections, _ = _parse_sections(content, allow_placeholders=True)
+                sections.setdefault("Acceptance + steps", "")
+            else:
+                sections = plan_sections(content, allow_placeholders=True)
+            references, requirements = acceptance_tests(sections, late=late)
             names.update(name for _, name in references)
             if requirements:
                 tests = requirement_tests(root)
@@ -941,11 +931,11 @@ def plan_tests(root: Path, base: str | None) -> set[str]:
 
 
 def plan_skips(
-    root: Path, base: str | None, groups: list[Group], since: float
+    root: Path, base: str | None, groups: list[Group], since: float, late: bool = False
 ) -> list[str]:
     from reports import skipped_tests
 
-    skipped = sorted(plan_tests(root, base) & skipped_tests(root, groups, since))
+    skipped = sorted(plan_tests(root, base, late) & skipped_tests(root, groups, since))
     if skipped:
         print("FAIL plan acceptance tests were skipped: " + ", ".join(skipped))
     return skipped

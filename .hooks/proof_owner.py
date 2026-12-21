@@ -23,9 +23,9 @@ from regression_red import (
     NoResult,
     Target,
     _all_test_groups,
-    _lockfile_failed,
     _parent_commit,
     _test_language,
+    regression_candidates,
     regression_red_problems,
     run_proof,
     run_targets,
@@ -75,7 +75,7 @@ def _save_full_cache(
 
 def _full_order_candidates(
     root: Path, point: str | None
-) -> tuple[list[RegressionCandidate] | None, str | None]:
+) -> tuple[list[RegressionCandidate], list[str] | None]:
     if point is None or point == "HEAD":
         return [], None
     held = KEPT.get("references", {}).get(("regression_targets", str(root), point))
@@ -91,20 +91,15 @@ def _full_order_candidates(
     if key is not None and passed(key):
         if (cached := _load_full_cache(key)) is not None:
             return cached, None
-        try:
-            with keeping("references"):
+        with keeping("references"):
+            try:
                 order_problem(root, point)
-                loaded = KEPT.get("references", {}).get(
-                    ("regression_targets", str(root), point)
-                )
-                held = kept(root, plain)
-        except ValueError as error:
-            return None, str(error)
-        cands = (
-            [c for c in loaded if isinstance(c, RegressionCandidate)]
-            if isinstance(loaded, list)
-            else []
-        )
+            except ValueError as error:
+                from plan_parent import fault_entries
+
+                return regression_candidates(root, point), fault_entries(error)
+            cands = regression_candidates(root, point)
+            held = kept(root, plain)
         if held is not None:
             _save_full_cache(held, cands)
         return cands, None
@@ -293,6 +288,15 @@ def _ci_proofs(
     return problems + run_targets(root, targets)
 
 
+def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
+    return any(
+        gate_key(g, gt, None) in failed
+        for g in groups
+        for gt in g["checks"]
+        if gt.get("role") == "lockfiles"
+    )
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -308,17 +312,20 @@ def check_regressions(
     if any(arg.startswith(NARROW_FLAGS[:cut]) for arg in sys.argv[1:]):
         return []
     point = base or judged_point(root)
-    cands, order_err = _full_order_candidates(root, point)
-    if order_err is not None:
+    cands, faults = _full_order_candidates(root, point)
+    if faults and CI_LEAVES.is_set():
+        order_err = "; ".join(faults)
         print(f"FAIL {order_err}", flush=True)
         return [order_err]
+    for fault in faults or ():
+        print(f"FAIL {fault}", flush=True)
     tally = run_recap.Tally()
-    if _lockfile_failed(groups, set(failed_gates)):
-        for cand in cands or []:
-            tally.owe(run_recap.LOCKFILE, cand)
-        tally.report(0)
-        return []
     if cands and CI_LEAVES.is_set():
+        if _lockfile_failed(groups, set(failed_gates)):
+            for cand in cands:
+                tally.owe(run_recap.LOCKFILE, cand)
+            tally.report(0)
+            return []
         problems = _ci_proofs(root, cands, tally, since)
     else:
         problems = regression_red_problems(
@@ -333,4 +340,4 @@ def check_regressions(
             tally=tally,
         )
     tally.report(len(problems))
-    return problems
+    return [*faults, *problems] if faults else problems

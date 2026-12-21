@@ -1,4 +1,4 @@
-"""Only a push to the release branch starts a production deploy job, and no request into the release branch starts a staging deploy job, in a GitHub workflow or a GitLab pipeline; the production rule reads by indent, as the CI gate job has no YAML library, and the staging rule in `release_staging` reads the document that PyYAML loads."""
+"""Production reads CI by indent, using the shared YAML load only to join multiline conditions."""
 
 from pathlib import Path
 
@@ -42,6 +42,7 @@ VALUE = ""
 BLOCK_MARKS = {"|", "|-", "|+", ">", ">-", ">+"}
 
 Node = dict[str, object]
+CONTINUED = "continued"
 
 
 def outline(text: str) -> Node:
@@ -50,7 +51,8 @@ def outline(text: str) -> Node:
     stack: list[tuple[int, Node]] = [(-1, root)]
     block: tuple[int, Node] | None = None
     owner: tuple[int, Node] | None = None
-    for depth, stripped in content_lines(text):
+    lines = content_lines(text)
+    for index, (depth, stripped) in enumerate(lines):
         if block and depth > block[0]:
             block[1][VALUE] = f"{block[1][VALUE]} {stripped}".strip()
             continue
@@ -60,9 +62,18 @@ def outline(text: str) -> Node:
         if item:
             block = None
             add_item(stack, stack[-1][1], depth, stripped[2:].strip())
-            continue
-        block, opened = add_key(stack, depth, stripped)
-        owner = opened or owner
+        else:
+            block, opened = add_key(stack, depth, stripped)
+            owner = opened or owner
+        if (
+            stripped.removeprefix("- ").startswith("if:")
+            and index + 1 < len(lines)
+            and lines[index + 1][0] > depth + (2 if item else 0)
+        ):
+            node = stack[-1][1]
+            gate = child(node, "if") if item else node
+            if gate is not None:
+                gate[CONTINUED] = True
     return root
 
 
@@ -193,36 +204,43 @@ def judged(condition: str, release: str) -> list[str] | None:
     ways: list[str] = []
     limited = unknown = False
     for clause in clauses.split("\n"):
-        op = "!=" if "!=" in clause else "==" if "==" in clause else ""
-        left, _, right = clause.partition(op) if op else (clause, "", "")
-        sides = {unquoted(left).removeprefix("!"), unquoted(right)}
-        branch = bool(sides & BRANCH_SIDES) or any(
-            s.endswith("ref_name") for s in sides
-        )
-        names = [
-            s.removeprefix("refs/heads/")
-            for s in sides - BRANCH_SIDES - RELEASE_SIDES
-            if not s.endswith("ref_name")
-        ]
-        release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
-        quoted = {
-            unquoted(s) for s in (left.strip(), right.strip()) if s[:1] in ("'", '"')
-        }
-        if branch and any(
-            f"refs/heads/{n}" not in quoted and n not in quoted for n in names
-        ):
+        result = clause_ways(clause, release)
+        if result is UNREADABLE:
             unknown = True
-        elif op == "==" and release_side and not set(names) - {release}:
+        elif result == []:
             limited = True
-        elif op == "==" and branch:
-            ways += [f"a push to `{n}`" for n in names if n != release]
-        elif op == "!=" and release_side:
-            ways.append(ANY)
-        elif op == "!=" and branch or any(word in clause for word in NARROWING):
-            unknown = True
+        elif result:
+            ways.extend(result)
     if ways:
         return list(dict.fromkeys(ways))
     return [] if limited else UNREADABLE if unknown else None
+
+
+def clause_ways(clause: str, release: str) -> list[str] | None:
+    op = "!=" if "!=" in clause else "==" if "==" in clause else ""
+    left, _, right = clause.partition(op) if op else (clause, "", "")
+    sides = {unquoted(left).removeprefix("!"), unquoted(right)}
+    branch = bool(sides & BRANCH_SIDES) or any(s.endswith("ref_name") for s in sides)
+    names = [
+        s.removeprefix("refs/heads/")
+        for s in sides - BRANCH_SIDES - RELEASE_SIDES
+        if not s.endswith("ref_name")
+    ]
+    release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
+    quoted = {unquoted(s) for s in (left.strip(), right.strip()) if s[:1] in ("'", '"')}
+    if branch and any(
+        f"refs/heads/{n}" not in quoted and n not in quoted for n in names
+    ):
+        return UNREADABLE
+    if op == "==" and release_side and not set(names) - {release}:
+        return []
+    if op == "==" and branch:
+        return [f"a push to `{n}`" for n in names if n != release] or None
+    if op == "!=" and release_side:
+        return [ANY]
+    if op == "!=" and branch or any(word in clause for word in NARROWING):
+        return UNREADABLE
+    return None
 
 
 def pushed_branches(triggers: Node | None, release: str) -> tuple[list[str], set[str]]:
@@ -508,9 +526,51 @@ def move_steps(where: str, release: str, cut: int) -> str:
     )
 
 
+def with_default(text: str, default: str) -> str:
+    if default == "develop":
+        return text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
+            "github.event.repository.default_branch", "'develop'"
+        )
+    return text
+
+
+def folded_conditions(
+    doc: Node, data: dict[object, object], default: str, gitlab: bool
+) -> None:
+    """Join only existing multiline if values. Alternatives keep the original file's verdict."""
+    jobs = data if gitlab else data.get("jobs")
+    if not isinstance(jobs, dict):
+        return
+    changes: list[tuple[Node, str]] = []
+    for key, body in jobs.items():
+        job = child(doc if gitlab else child(doc, "jobs"), str(key))
+        if job is None or not isinstance(body, dict):
+            continue
+        entries = mappings(child(job, "rules")) if gitlab else [job]
+        rules = body.get("rules") if gitlab else [body]
+        if not isinstance(rules, list) or len(entries) != len(rules):
+            continue
+        for entry, rule in zip(entries, rules, strict=True):
+            value = rule.get("if") if isinstance(rule, dict) else None
+            if not isinstance(value, str):
+                continue
+            if "||" in value:
+                return
+            gate = child(entry, "if")
+            if gate and gate.get(CONTINUED):
+                changes.append((gate, value))
+    for gate, value in changes:
+        gate[VALUE] = with_default(value.replace("\n", " ").strip(), default)
+
+
 def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`."""
+    from importlib.util import find_spec
+
     from forge import release_branch
+    from release_staging import ci_document, staging_hits
+
+    has_yaml = find_spec("yaml") is not None
 
     default = release_branch(root)
     release = "main" if default in ("", "develop") else default
@@ -520,19 +580,17 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     base = shipping_base(gates)
     done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
     for name, source in sorted(ci.items()):
-        read = gitlab_hits if name == ".gitlab-ci.yml" else github_hits
-        text = source
-        if default == "develop":
-            text = text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
-                "github.event.repository.default_branch", "'develop'"
-            )
-        found, job = read(name, outline(text), release)
+        loaded = ci_document(name, source) if has_yaml else None
+        gitlab = name == ".gitlab-ci.yml"
+        doc = outline(with_default(source, default))
+        if loaded is not None:
+            folded_conditions(doc, loaded[0], default, gitlab)
+        read = gitlab_hits if gitlab else github_hits
+        found, job = read(name, doc, release)
         hits += found
         first = first or (f"{name}: job `{job}`" if job else "")
-        if base and base != release:
-            from release_staging import staging_hits
-
-            staged_hits += staging_hits(name, source, release, default, done)
+        if has_yaml and base and base != release:
+            staged_hits += staging_hits(name, source, loaded, release, default, done)
     if first and base == release:
         hits.append(move_steps(first, release, owed_cut(root, release)))
     return hits + staged_hits

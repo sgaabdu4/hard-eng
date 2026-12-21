@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TextIO, override
 
-from dependency_graph import reachable
+from dependency_graph import independent_tests, inside, reachable, related
 from gate_config import Gate, Group
 from process_group import STOPPED, stop_groups
 
@@ -136,11 +136,6 @@ def timed(gate: Gate) -> bool:
     return gate.get("role") == "performance"
 
 
-def inside(group: Group, folder: Group) -> bool:
-    path, parent = PurePosixPath(group["path"]), PurePosixPath(folder["path"])
-    return path == parent or parent in path.parents
-
-
 def stays_after(item: Check, earlier: Check) -> bool:
     """A writer may read the results of readers inside its folder."""
     (group, _gate), (other, before) = item, earlier
@@ -212,15 +207,6 @@ def gate_order(
         buckets.setdefault(pos, []).append(item)
     merged = [x for i, item in enumerate(order) for x in (*buckets.get(i, ()), item)]
     return setup + merged + buckets.get(len(order), []) + perf
-
-
-def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
-    return (
-        inside(first, second)
-        or inside(second, first)
-        or second["path"] in reach.get(first["path"], ())
-        or first["path"] in reach.get(second["path"], ())
-    )
 
 
 def clears_reports(group: Group, gate: Gate) -> bool:
@@ -949,6 +935,7 @@ def run_checks(
     observed: Callable[[Group, Gate], int | None] | None = None,
     same: Callable[[Group, Gate, Gate], bool] | None = None,
     on_reused_failure: Callable[[Group, Gate], None] | None = None,
+    report_root: Path | None = None,
 ) -> bool | None:
     """Start each gate once the gates it waits for finish, in their configured order;
     heavy serial gates and security scans share a memory budget bounded by CPU cores
@@ -962,7 +949,7 @@ def run_checks(
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()
     broken: set[int] = set()
-    failed = False
+    failed: bool | None = False
     sys.stdout = shown = WholeLines(sys.stdout)
     try:
         with ThreadPoolExecutor(max_workers=plan.workers) as pool:
@@ -982,13 +969,23 @@ def run_checks(
                         index = running.pop(future)
                         finished.add(index)
                         if future.result():
-                            failed = True
+                            failed = True if failed is not None else None
                             broken.add(index)
-                            if ordered[index][1].get("role") == "lockfiles":
-                                print(
-                                    "Dependency setup failed; remaining checks were not run."
+                            if report_root is not None:
+                                from project_files import keep
+
+                                keep("references", ("failed gates",), list).append(
+                                    ordered[index]
                                 )
-                                return None
+                            if ordered[index][1].get("role") == "lockfiles":
+                                failed = None
+                                waiting = independent_tests(
+                                    report_root,
+                                    ordered,
+                                    ordered[index][1],
+                                    waiting,
+                                    finished,
+                                )
             except BaseException:
                 stop_groups()
                 raise
