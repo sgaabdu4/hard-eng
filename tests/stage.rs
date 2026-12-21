@@ -950,8 +950,11 @@ fn only_earlier_records_of_the_job_count_as_duplicates() {
     let no_artifact = with_found(base_push_prior(&spec), Found::NoArtifact);
     let mut other_job = base_push_prior(&spec);
     other_job.witness.job = "types".into();
+    let mut current_run_id = base_push_prior(&spec);
+    current_run_id.witness.run_id = "300".into();
     let cases = [
         ("current run", current_run),
+        ("current run id at an earlier stage", current_run_id),
         ("same stage", same_stage),
         ("later stage", later_stage),
         ("no artifact", no_artifact),
