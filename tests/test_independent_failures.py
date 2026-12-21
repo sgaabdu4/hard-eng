@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 import sys
 from itertools import combinations
 from pathlib import Path
@@ -776,6 +777,34 @@ def test_a_row_that_the_shipping_base_holds_gets_no_problem(
     commit(repository, "after the shipping base")
     monkeypatch.setattr(ship_record, "shipped_scope", Mock(return_value=("main", tip)))
     assert _faults(repository, base) == ([] if shipped else [NO_FILE])
+
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["edit", "conflict"])
+def test_a_fix_that_only_a_merge_commit_holds_counts(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    write(repository, {"src/old.py": "x = 0\n"})
+    base = commit(repository, "base")
+    git(repository, "checkout", "-q", "-b", "work")
+    row = f"- [x] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+    _rows_and_test(repository, monkeypatch, row)
+    if conflict:
+        write(repository, {"src/old.py": "x = 1\n"})
+        commit(repository, "branch side")
+    git(repository, "checkout", "-q", "-b", "upstream", base)
+    write(repository, {"src/old.py": "x = 2\n"} if conflict else {"src/side.py": ""})
+    commit(repository, "base side")
+    git(repository, "checkout", "-q", "work")
+    merged = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-commit", "upstream"],
+        cwd=repository,
+        capture_output=True,
+        check=False,
+    )
+    assert merged.returncode == int(conflict)
+    write(repository, {"src/old.py": "x = 3\n", FIX: "x = 1\n"})
+    commit(repository, "merge the base with the fix")
+    assert _faults(repository, base) == []
 
 
 @pytest.mark.parametrize("argv", ["check", "stop"])
