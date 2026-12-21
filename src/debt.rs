@@ -141,3 +141,75 @@ fn numbers(cohort: &Cohort, now: Option<u64>) -> Row {
         must_go: now.saturating_sub(allowed),
     })
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moved {
+    pub first: bool,
+    pub counted: bool,
+    pub now: bool,
+}
+
+/// `moved` is `None` where a side has no numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub rule: String,
+    pub before: Option<Row>,
+    pub after: Option<Row>,
+    pub moved: Option<Moved>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Same,
+    Changed {
+        kinds: Option<(Kind, Kind)>,
+        rules: Vec<Change>,
+    },
+    Refused(Fault),
+}
+
+pub fn compare(older: &Estimate, inputs: &Inputs) -> Answer {
+    let newer = estimate(inputs);
+    if let Err(fault) = older.base.as_ref().and(newer.base.as_ref()) {
+        return Answer::Refused(*fault);
+    }
+    let kinds = (older.kind != newer.kind).then_some((older.kind, newer.kind));
+    let names: BTreeSet<&String> = older.rows.keys().chain(newer.rows.keys()).collect();
+    let rules: Vec<Change> = names
+        .into_iter()
+        .filter_map(|rule| {
+            change(
+                rule,
+                older.rows.get(rule).copied(),
+                newer.rows.get(rule).copied(),
+            )
+        })
+        .collect();
+    if kinds.is_none() && rules.is_empty() {
+        Answer::Same
+    } else {
+        Answer::Changed { kinds, rules }
+    }
+}
+
+fn change(rule: &str, before: Option<Row>, after: Option<Row>) -> Option<Change> {
+    let moved = match (before, after) {
+        (Some(Ok(old)), Some(Ok(new))) => {
+            if (old.allowed, old.now, old.must_go) == (new.allowed, new.now, new.must_go) {
+                return None;
+            }
+            Some(Moved {
+                first: old.first != new.first,
+                counted: old.counted != new.counted,
+                now: old.now != new.now,
+            })
+        }
+        _ => None,
+    };
+    Some(Change {
+        rule: rule.to_owned(),
+        before,
+        after,
+        moved,
+    })
+}
