@@ -10,7 +10,6 @@ pub const END: &str = "<!-- hard-eng:end -->";
 const BODY: &str = include_str!("../text/block.md");
 const OVERRIDE_BODY: &str =
     "Read and follow [shared instructions](AGENTS.md) before repository work.\n";
-const AGAIN: &str = "then run hard-eng install again.";
 const CLAUDE_POINTERS: [(&str, &str); 3] = [
     ("CLAUDE.md", "@AGENTS.md"),
     (".claude/CLAUDE.md", "@../AGENTS.md"),
@@ -61,14 +60,21 @@ struct Change {
     new: String,
 }
 
-pub fn install(root: &Path) -> Result<Outcome, InstallError> {
+pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
     if !fs::metadata(root).is_ok_and(|found| found.is_dir()) {
         return Err(InstallError::new(
             format!("{} is not a folder.", shown(root)),
-            "run hard-eng install in the project's root folder, or pass it with --root <dir>."
+            "run `hard-eng install` in the project's root folder, or pass that folder with `hard-eng install --root <dir>`."
                 .into(),
         ));
     }
+    apply(root).map_err(|error| InstallError {
+        next: format!("{}, then run `{command}` again.", error.next),
+        ..error
+    })
+}
+
+fn apply(root: &Path) -> Result<Outcome, InstallError> {
     for (name, pointer) in CLAUDE_POINTERS {
         claude_pointer(root, name, pointer)?;
     }
@@ -100,7 +106,7 @@ pub fn install(root: &Path) -> Result<Outcome, InstallError> {
             write_whole(root, change.name, &change.new, mode).map_err(|error| {
                 InstallError::new(
                     format!("cannot write {}: {error}.", change.name),
-                    format!("make the folder writable, {AGAIN}"),
+                    "make the folder writable".into(),
                 )
             })?;
             written.push(change.name);
@@ -117,7 +123,7 @@ struct Existing {
 fn unreadable(name: &str, error: &io::Error) -> InstallError {
     InstallError::new(
         format!("cannot read {name}: {error}."),
-        format!("make {name} a readable file, {AGAIN}"),
+        format!("make {name} a readable file"),
     )
 }
 
@@ -130,13 +136,13 @@ fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallEr
     if found.file_type().is_symlink() {
         return Err(InstallError::new(
             format!("{name} is a symbolic link, and install never reads or writes through a link."),
-            format!("replace the link with a plain file that holds the text, {AGAIN}"),
+            "replace the link with a plain file that holds the text".into(),
         ));
     }
     if !found.is_file() {
         return Err(InstallError::new(
             format!("{name} is not a plain file."),
-            format!("move it away or replace it with a plain file, {AGAIN}"),
+            "move it away or replace it with a plain file".into(),
         ));
     }
     Ok(Some(found))
@@ -155,7 +161,7 @@ fn claude_pointer(root: &Path, name: &str, pointer: &str) -> Result<(), InstallE
             "{name} holds other text than the one line {pointer}, so Claude Code reads it in place of AGENTS.md."
         ),
         format!(
-            "move its rules into AGENTS.md, leave only the line {pointer} in {name} or remove it, {AGAIN}"
+            "move its rules into AGENTS.md, leave only the line {pointer} in {name} or remove it"
         ),
     ))
 }
@@ -168,7 +174,7 @@ fn read(root: &Path, name: &str) -> Result<Option<Existing>, InstallError> {
     let text = String::from_utf8(bytes).map_err(|_| {
         InstallError::new(
             format!("{name} is not valid UTF-8 text."),
-            format!("save {name} as UTF-8, {AGAIN}"),
+            format!("save {name} as UTF-8"),
         )
     })?;
     Ok(Some(Existing {
@@ -192,7 +198,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
             format!(
                 "{name} has more than one start marker ({START}) or end marker ({END}), so install cannot tell which block is its own."
             ),
-            format!("keep one marked block at line 1, remove the other marker lines, {AGAIN}"),
+            "keep one marked block at line 1, remove the other marker lines".into(),
         );
     }
     if starts != ends {
@@ -203,15 +209,13 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
         };
         return refuse(
             format!("{name} has the marker {has} and no marker {lacks}."),
-            format!(
-                "put the block between one start and one end marker at line 1, or remove the lone marker, {AGAIN}"
-            ),
+            "put the block between one start and one end marker at line 1, or remove the lone marker".into(),
         );
     }
     let backwards = || {
         refuse(
             format!("{name} has the end marker ({END}) before the start marker ({START})."),
-            format!("put the block between the start and the end marker at line 1, {AGAIN}"),
+            "put the block between the start and the end marker at line 1".into(),
         )
     };
     if text.find(END) < text.find(START) {
@@ -222,13 +226,13 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
             format!(
                 "{name} has its marked block below line 1. Install does not move it, because the text in it can be your own work."
             ),
-            format!("move the marked block to line 1, or remove it, {AGAIN}"),
+            "move the marked block to line 1, or remove it".into(),
         );
     };
     let Some(inside) = inside.strip_prefix('\n') else {
         return refuse(
             format!("{name} has other text on the line of the start marker ({START})."),
-            format!("put the start marker on its own line, {AGAIN}"),
+            "put the start marker on its own line".into(),
         );
     };
     let Some((body, rest)) = inside.split_once(END) else {
@@ -241,7 +245,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
         _ => {
             return refuse(
                 format!("{name} has other text on the line of the end marker ({END})."),
-                format!("put the end marker on its own line, {AGAIN}"),
+                "put the end marker on its own line".into(),
             );
         }
     };

@@ -1,6 +1,7 @@
 use crate::check;
 use crate::decide;
 use crate::decision::Decision;
+use crate::git::shell_word;
 use crate::host::{self, Host, is_repo_name};
 use crate::install;
 use crate::jobs;
@@ -33,8 +34,11 @@ pub fn run(args: &[String]) -> ExitCode {
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
-        ["install"] => run_install("."),
-        ["install", "--root", dir] => run_install(dir),
+        ["install"] => run_install(Path::new("."), "hard-eng install".into()),
+        ["install", "--root", dir] => run_install(
+            Path::new(dir),
+            format!("hard-eng install --root {}", shell_word(Path::new(dir))),
+        ),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -52,8 +56,8 @@ fn finish(result: Result<(), tools::ToolsError>) -> ExitCode {
     }
 }
 
-fn run_install(root: &str) -> ExitCode {
-    match install::install(Path::new(root)) {
+fn run_install(root: &Path, command: String) -> ExitCode {
+    match install::install(root, &command) {
         Ok(outcome) => {
             println!("{outcome}");
             ExitCode::SUCCESS
