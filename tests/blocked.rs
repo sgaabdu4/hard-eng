@@ -1,5 +1,5 @@
 use hard_eng::blocked::{
-    Answer, Attempt, Blocked, Cause, Done, Fault, Kind, Left, Next, Owner, Uses, answer,
+    Answer, Attempt, Blocked, Cause, Done, Fault, Kind, Left, Next, Owner, Uses, answer, next,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -643,4 +643,101 @@ fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
         Fault::ModelStopWithNoModel.word(),
         "model-stop-with-no-model"
     );
+}
+
+#[test]
+fn the_next_action_follows_from_the_cause_and_the_left_work() {
+    let causes = [
+        (runner("test"), start_runner()),
+        (model("provider-a", Kind::Quota), wait_or_choose()),
+        (model("provider-a", Kind::SignIn), sign_in()),
+        (model("provider-a", Kind::Connection), wait_or_choose()),
+        (model("provider-a", Kind::TimeOut), wait_or_choose()),
+        (model("provider-a", Kind::Silence), wait_or_choose()),
+    ];
+    let actions = [
+        Next::DoLeftWork {},
+        Next::StartRunner { by: Owner::Person },
+        Next::StartRunner {
+            by: Owner::AgentApp,
+        },
+        Next::SignIn { by: Owner::Person },
+        Next::SignIn {
+            by: Owner::AgentApp,
+        },
+        Next::WaitOrChoose { by: Owner::Person },
+        Next::WaitOrChoose {
+            by: Owner::AgentApp,
+        },
+    ];
+    let mut count = 0;
+    for (cause, alone) in causes {
+        for (work, wanted) in [
+            (vec![left("test", true)], alone),
+            (vec![left("test", true), left("docs", true)], alone),
+            (
+                vec![left("test", true), left("docs", false)],
+                Next::DoLeftWork {},
+            ),
+            (
+                vec![left("docs", false), left("test", true)],
+                Next::DoLeftWork {},
+            ),
+        ] {
+            assert_eq!(next(&cause, &work), wanted, "{cause:?} {work:?}");
+            for action in actions {
+                let shape = record(cause.clone(), work.clone(), action);
+                let written = shape.to_json().map_err(|error| error.to_string());
+                if action == wanted {
+                    assert!(written.is_ok(), "{shape:?}: {written:?}");
+                } else {
+                    assert_eq!(
+                        written,
+                        Err("the blocked record's field `next` does not follow from its cause and its left work".into()),
+                        "{shape:?}"
+                    );
+                }
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 168);
+}
+
+#[test]
+fn a_stopped_runner_shows_its_cause_the_work_left_and_the_next_action() -> Outcome {
+    let value = value_of(&runner_record())?;
+    assert_eq!(
+        value["cause"],
+        json!({"type": "runner_stopped", "job": "test"})
+    );
+    assert_eq!(
+        value["left"],
+        json!([{"job": "test", "needs_blocked": true}])
+    );
+    assert_eq!(
+        value["next"],
+        json!({"type": "start_runner", "by": "person"})
+    );
+    assert_ne!(value, value_of(&model_record(Kind::Quota))?);
+    Ok(())
+}
+
+#[test]
+fn a_used_up_account_shows_its_cause_the_work_left_and_the_next_action() -> Outcome {
+    let value = value_of(&model_record(Kind::Quota))?;
+    assert_eq!(
+        value["cause"],
+        json!({"type": "model", "provider": "provider-a", "kind": "quota"})
+    );
+    assert_eq!(
+        value["left"],
+        json!([{"job": "review", "needs_blocked": true}])
+    );
+    assert_eq!(
+        value["next"],
+        json!({"type": "wait_or_choose", "by": "agent_app"})
+    );
+    assert_ne!(value, value_of(&runner_record())?);
+    Ok(())
 }
