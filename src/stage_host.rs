@@ -96,9 +96,10 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
             .gaps
             .push(gap("the job list is missing or cut short"));
     };
-    let Ok(merge_base) = host.merge_base(ask.repo, &request.base, &run.head_sha) else {
+    let Ok(compared) = host.compare(ask.repo, &request.base, &run.head_sha) else {
         return gathered.gaps.push(gap("the merge base is missing"));
     };
+    let merge_base = compared.merge_base_commit.sha;
     let Ok(artifacts) = host.artifacts(ask.repo, run.id) else {
         return gathered
             .gaps
