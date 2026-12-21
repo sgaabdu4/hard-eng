@@ -865,6 +865,10 @@ def test_a_declined_finding_in_the_plan_reaches_the_next_run_with_its_reason(
 def test_earlier_findings_survive_a_rebase_onto_a_moved_base(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(
+        "def first(items):\n    values = list(items)\n    return values[0]\n"
+    )
     first_review(branch, tmp_path, monkeypatch)
     git(branch, "checkout", "-q", "main")
     (branch / "base.py").write_text("value = 5\n")
