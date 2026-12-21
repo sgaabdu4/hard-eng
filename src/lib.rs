@@ -4,6 +4,7 @@ pub mod bunfig;
 pub mod check;
 pub mod cli;
 pub mod covered;
+pub mod debt;
 pub mod decide;
 pub mod decision;
 pub mod git;
