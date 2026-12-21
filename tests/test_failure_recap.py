@@ -615,7 +615,6 @@ def test_a_failed_lock_keeps_independent_proofs(
         "lib/pyproject.toml",
         '[tool.uv.workspace]\nmembers = ["*"]\nexclude = ["spare"]\n',
     )
-    monkeypatch.chdir(repository)
     lock: Gate = {"name": "locked", "role": "lockfiles", "command": ["uv", "sync"]}
     groups: list[Group] = [
         {"path": "lib", "checks": [lock]},
@@ -638,7 +637,7 @@ def test_a_failed_lock_keeps_independent_proofs(
         return False
 
     checks = [(g, gate) for g in groups for gate in g["checks"]]
-    assert gate_schedule.run_checks(checks, run, groups) is not False
+    assert gate_schedule.run_checks(checks, run, groups, report_root=repository) is None
     failed, out, _ = _checked(repository, base, groups, capsys, ["lib/locked"])
     assert failed
     assert out == [

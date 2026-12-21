@@ -603,9 +603,9 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
             lambda g, k: run_gate(g, k, timeout, lock, groups, related, all_groups),
             config["packages"],
             *gate_memory.scheduling(ROOT, related),
-            None if RECORDING.is_set() else partial(same_compiler, ROOT),
+            None if (recording := RECORDING.is_set()) else partial(same_compiler, ROOT),
             note_reused_failure,
-            ROOT,
+            None if recording else ROOT,
         )
     finally:
         CONFIGURED.clear()
