@@ -533,12 +533,13 @@ def packages_for(
             if any(Path(name).is_relative_to(prefix) for prefix in prefixes)
         }
         matches = [path for path in by_path if Path(name).is_relative_to(path)]
+        nearest = [max(matches, key=len)] if matches else []
         if name == "hard-eng.gates.json":
             if isinstance(entries := changed_entries(root, base), str):
                 return entries
-            selected.update(entries, consumers, sorted(matches, key=len)[-1:])
+            selected.update(entries, consumers, nearest)
             continue
-        language = by_path[max(matches, key=len)].get("language") if matches else None
+        language = by_path[nearest[0]].get("language") if nearest else None
         if not consumers and (
             is_documentation(Path(name), language)
             or is_plan_capture(name, folders)
@@ -547,12 +548,10 @@ def packages_for(
             or name in {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md"}
         ):
             continue
-        if not matches and not consumers:
+        if not nearest and not consumers:
             return f"no package owns {name}."
-        selected.update(consumers)
-        if matches:
-            selected.add(max(matches, key=len))
-            selected.update(readers_above(by_path, name, max(matches, key=len)))
+        above = (readers_above(by_path, name, path) for path in nearest)
+        selected.update(consumers, nearest, *above)
     return selected
 
 
