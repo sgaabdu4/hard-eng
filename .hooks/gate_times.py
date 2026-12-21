@@ -12,11 +12,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from gate_config import Gate, Group, JsonValue
-from project_files import keep
+from project_files import KEPT, keep
 
 MIB = 1024**2
 PEAKS_FILE = "hard-eng.gate-peaks.json"
 STORE_VARIABLE = "HARD_ENG_GATE_STORE"
+STORE_FOLDER = Path("hard-eng", "gate-cache")
 TIMES_FILE = "hard-eng-gate-times.json"
 GATE_FLOOR_SECONDS = 600
 RECENT_PASSES = 5
@@ -51,7 +52,20 @@ def gate_store(root: Path) -> Path:
         cwd=root,
         text=True,
     ).strip()
-    return Path(common) / "hard-eng" / "gate-cache"
+    return Path(common) / STORE_FOLDER
+
+
+def known_store(root: Path) -> Path | None:
+    """The folder of `gate_store` with no process start: as this check already asked it, else from Git's own files; None when a runner names a kept folder that this check did not ask for yet."""
+    from forge import common_folder
+
+    held = KEPT.get("references", {}).get(("gate_times", str(root)))
+    if isinstance(held, Path):
+        return held.parent
+    if os.environ.get(STORE_VARIABLE):
+        return None
+    common = common_folder(root).resolve()
+    return common / STORE_FOLDER if common.is_dir() else None
 
 
 def times_file(root: Path) -> Path:
