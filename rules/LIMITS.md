@@ -95,7 +95,7 @@ in the block or class and reports only the outer use on line 3.
 Passing the function to `RegExp` on line 2 does not compile.
 
 These Dart cases still hide the outer string. Each input starts with
-`const p = 'a';` on line 1. The first five end with
+`const p = 'a';` on line 1. The first nine end with
 `void f() { RegExp(p); }` on line 3. The last ends on line 2.
 
 | Dart form | Line 2 | Reported lines | Missed line |
@@ -105,6 +105,10 @@ These Dart cases still hide the outer string. Each input starts with
 | Method without a body | `abstract class C { void m(String p); }` | `[]` | 3 |
 | Extension type | `extension type E(String p) {}` | `[]` | 3 |
 | Parameter default | `void g({String s = p}) {}` | `[]` | 3 |
+| Enum value | `enum E { p; }` | `[]` | 3 |
+| Enum static constant | `enum E { a; static const p = 'b'; }` | `[]` | 3 |
+| Enum field | `enum E { a; final String p = 'b'; void g() { RegExp(p); } }` | `[]` | 3 |
+| Setter with a function-typed parameter | `set q(String Function(String p) f) {}` | `[]` | 3 |
 | Collection guard reading the outer name | `void g(Object x) { print([if (x case String q when RegExp(p).hasMatch(q)) 1]); }` | `[]` | 2 |
 
 The lists below apply to identifiers inside recognised syntax only.
