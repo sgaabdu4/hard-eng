@@ -549,6 +549,13 @@ def validate_plan(
     return status
 
 
+def plain_path(raw: str) -> bool:
+    """Whether a row word is a path that Git takes: not empty, no leading `/` and no `..` part; any other word is prose."""
+    return (
+        bool(raw) and not raw.startswith("/") and ".." not in PurePosixPath(raw).parts
+    )
+
+
 def line_references(line: str) -> list[tuple[str, str]]:
     """The `path::test` names in the text of one checkbox line, without a `[case]` suffix."""
     return [

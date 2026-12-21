@@ -18,6 +18,7 @@ from plans import (
     PLACEHOLDERS,
     acceptance_references,
     line_references,
+    plain_path,
     plan_files,
     plan_sections,
     plan_status,
@@ -923,7 +924,7 @@ def order_problem(root: Path, point: str | None) -> None:
         for (path, _), files in rows
         for name in (path, *files)
     }
-    paths = mocks | tests | screens | features | fixed
+    paths = {p for p in mocks | tests | screens | features | fixed if plain_path(p)}
     branch = Branch(root, point, read_history(root, point, paths))
     problems = _order_problems(
         branch, plans, fixes, hotfixes, sorted(mocks), patterns, screens
