@@ -1,7 +1,9 @@
 """A changed line that holds a provider secret value in one piece is refused before the push."""
 
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, cast
 
 import pytest
 from comments import validate_rules, validate_suppressions
@@ -13,6 +15,39 @@ LINES = {
     "tests/test_a.py": 'secret = found({"apiSecret": "' + KEY + '"})\n',
     "config/app.yaml": "stripe: '" + KEY + "'\n",
 }
+
+
+@pytest.mark.parametrize("count", [1, 1000])
+def test_home_path_miss_does_no_line_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    import secret_text
+
+    root = switch_root(tmp_path, "PLAN.md", "Title\n")
+    (root / "PLAN.md").write_text("Title\n" + "Update the import.\n" * count)
+    output = cast(Callable[..., str], subprocess.check_output)
+    checks: list[object] = []
+    scans: list[str] = []
+
+    class Text(str):
+        def __contains__(self, value: object) -> bool:
+            if value in ("/home/", "/Users/"):
+                checks.append(value)
+            return isinstance(value, str) and super().__contains__(value)
+
+    def read(command: list[str], **kwargs: object) -> str:
+        result = output(command, **kwargs)
+        return Text(result) if "diff" in command else result
+
+    def scan(*args: object, **kwargs: object) -> list[str]:
+        scans.append("line scan")
+        return []
+
+    monkeypatch.setattr(subprocess, "check_output", read)
+    monkeypatch.setattr(secret_text, "home_paths", scan)
+    validate_suppressions(root, "HEAD")
+    assert scans == []
+    assert sorted(checks) == ["/Users/", "/home/"]
 
 
 @pytest.mark.parametrize(

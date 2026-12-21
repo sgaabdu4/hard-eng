@@ -119,6 +119,21 @@ def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
         assert "UI changes require distinct Before and After" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("body", ["Ordinary prose.", "/Users/" + "sample/brief.md"])
+def test_plain_pr_text_loads_no_plan_modules(body: str) -> None:
+    script = """
+import sys
+sys.path.insert(0, ".hooks")
+from pr_text import body_problems
+body_problems(sys.argv[1])
+print(*sorted(set(sys.modules) & {"plans", "plan_parent", "plan_coverage", "secret_text"}))
+"""
+    loaded = subprocess.check_output(
+        [sys.executable, "-I", "-c", script, body], text=True
+    )
+    assert loaded.strip() == ("secret_text" if body.startswith("/") else "")
+
+
 @pytest.mark.parametrize("folder", ["Users", "home"])
 def test_home_folder_in_a_pr_body(folder: str) -> None:
     from pr_text import body_problems
