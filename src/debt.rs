@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const STEPS: u64 = 10;
 
@@ -31,6 +31,13 @@ impl Kind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
+    EmptyBase,
+    EmptyRule,
+    NoCohort { now: u64 },
+    TwoCohorts,
+    FirstZero,
+    NoCount,
+    AboveFirst { first: u64, now: u64 },
     TooLarge,
 }
 
@@ -77,24 +84,57 @@ pub fn allowed(first: u64, counted: u64) -> Result<u64, Fault> {
 }
 
 pub fn estimate(inputs: &Inputs) -> Estimate {
+    let mut cohorts: BTreeMap<&str, Vec<&Cohort>> = BTreeMap::new();
+    for cohort in &inputs.cohorts {
+        cohorts.entry(&cohort.rule).or_default().push(cohort);
+    }
+    let rules: BTreeSet<&str> = cohorts
+        .keys()
+        .copied()
+        .chain(inputs.counts.keys().map(String::as_str))
+        .collect();
     Estimate {
-        base: Ok(inputs.base.clone()),
+        base: if inputs.base.is_empty() {
+            Err(Fault::EmptyBase)
+        } else {
+            Ok(inputs.base.clone())
+        },
         kind: inputs.kind,
-        rows: inputs
-            .cohorts
-            .iter()
-            .map(|cohort| {
-                let now = inputs.counts.get(&cohort.rule).copied().unwrap_or(0);
-                (cohort.rule.clone(), numbers(cohort, now))
+        rows: rules
+            .into_iter()
+            .filter_map(|rule| {
+                let held = cohorts.get(rule).map_or(&[][..], Vec::as_slice);
+                let now = inputs.counts.get(rule).copied();
+                Some((rule.to_owned(), row(rule, held, now)?))
             })
             .collect(),
     }
 }
 
-fn numbers(cohort: &Cohort, now: u64) -> Row {
-    let allowed = allowed(cohort.first, cohort.counted.saturating_add(1))?;
+fn row(rule: &str, cohorts: &[&Cohort], now: Option<u64>) -> Option<Row> {
+    if rule.is_empty() {
+        return Some(Err(Fault::EmptyRule));
+    }
+    match (cohorts, now) {
+        ([], None | Some(0)) => None,
+        ([], Some(now)) => Some(Err(Fault::NoCohort { now })),
+        ([cohort], now) => Some(numbers(cohort, now)),
+        (_, _) => Some(Err(Fault::TwoCohorts)),
+    }
+}
+
+fn numbers(cohort: &Cohort, now: Option<u64>) -> Row {
+    let first = cohort.first;
+    if first == 0 {
+        return Err(Fault::FirstZero);
+    }
+    let now = now.ok_or(Fault::NoCount)?;
+    if now > first {
+        return Err(Fault::AboveFirst { first, now });
+    }
+    let allowed = allowed(first, cohort.counted.saturating_add(1))?;
     Ok(Numbers {
-        first: cohort.first,
+        first,
         counted: cohort.counted,
         now,
         allowed,
