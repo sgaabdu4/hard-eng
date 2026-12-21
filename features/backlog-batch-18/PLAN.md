@@ -219,11 +219,11 @@ N/A — no screen change.
 ## Verification
 
 Result: Pending
-Evidence: Focused tests, static, quick and order pending.
+Evidence: Each regression failed first. The plan tests passed 76 cases and the source sweep accepted all nine tracked plans. The 27 files using the changed-line check passed 1,839 cases, then the one missing Swift compiler case passed with the local runtime. Quick took 7.477 and 7.693 seconds before the plan path check, 4.250 and 6.074 after it. The PR tests passed 248 cases and the Stop tests passed 575. Integrated checks and coordinator review pending.
 E2E: N/A — local validation with no app journey.
 Real service: N/A — no service calls.
 AI calls: N/A — no model calls in the checks.
-Retro: Test gate for each escaped bug. #1580 → `tests/test_plan_coverage.py::test_sources_in_one_entry`. #1618 → `tests/test_key_literals.py::test_home_folder_in_a_plan`. #1399 → `tests/test_pr_text_local.py::test_home_folder_in_a_pr_body`. #1376 → `tests/test_stop_checks.py::test_stop_error_has_one_full_stop`.
+Retro: Test gate for each escaped bug. #1580 → `tests/test_plan_coverage.py::test_sources_in_one_entry` and `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`. #1618 → `tests/test_key_literals.py::test_home_folder_in_a_plan`. #1399 → `tests/test_pr_text_local.py::test_home_folder_in_a_pr_body`. #1376 → `tests/test_stop_checks.py::test_stop_error_has_one_full_stop`. Reader gaps → corrected coverage before build. Quoted reason and test wrapping → existing Ready and format checks. Missing compiler → local runtime only.
 
 Delivery target: Merge
 Delivery: Pending — coordinator review and CI.
