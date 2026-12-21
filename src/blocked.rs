@@ -168,3 +168,82 @@ impl Blocked {
 fn refuse(text: &str) -> serde_json::Error {
     serde::de::Error::custom(text)
 }
+
+pub enum Uses<'a> {
+    Runner,
+    Model { approved: &'a [String] },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attempt {
+    Finished,
+    Running,
+    Stopped(Cause),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Done,
+    Running,
+    TryNext(String),
+    Blocked(Vec<Cause>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    NoApprovedProvider,
+    NoAttempt,
+    ModelStopWithNoModel,
+}
+
+impl Fault {
+    pub fn word(self) -> &'static str {
+        match self {
+            Fault::NoApprovedProvider => "no-approved-provider",
+            Fault::NoAttempt => "no-attempt",
+            Fault::ModelStopWithNoModel => "model-stop-with-no-model",
+        }
+    }
+}
+
+pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
+    let approved = match uses {
+        Uses::Model { approved: [] } => return Err(Fault::NoApprovedProvider),
+        Uses::Model { approved } => *approved,
+        Uses::Runner if attempts.iter().any(is_model_stop) => {
+            return Err(Fault::ModelStopWithNoModel);
+        }
+        Uses::Runner if attempts.is_empty() => return Err(Fault::NoAttempt),
+        Uses::Runner => &[],
+    };
+    Ok(match attempts.last() {
+        Some(Attempt::Finished) => Answer::Done,
+        Some(Attempt::Running) => Answer::Running,
+        Some(Attempt::Stopped(cause @ Cause::RunnerStopped { .. })) => {
+            Answer::Blocked(vec![cause.clone()])
+        }
+        Some(Attempt::Stopped(Cause::Model { .. })) | None => next_provider(approved, attempts),
+    })
+}
+
+fn is_model_stop(attempt: &Attempt) -> bool {
+    matches!(attempt, Attempt::Stopped(Cause::Model { .. }))
+}
+
+fn next_provider(approved: &[String], attempts: &[Attempt]) -> Answer {
+    let mut causes = Vec::new();
+    for name in approved {
+        let last = attempts.iter().rev().find_map(|attempt| match attempt {
+            Attempt::Stopped(cause @ Cause::Model { provider, .. }) if provider == name => {
+                Some(cause)
+            }
+            _ => None,
+        });
+        match last {
+            None => return Answer::TryNext(name.clone()),
+            Some(cause) if !causes.contains(cause) => causes.push(cause.clone()),
+            Some(_) => {}
+        }
+    }
+    Answer::Blocked(causes)
+}
