@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 import venv
 from collections.abc import Iterator
 from pathlib import Path
@@ -33,6 +32,8 @@ from test_regression_owed import (
 from test_regression_red import _python_group, _setup_calc_fix
 
 import proof_owner
+
+SINCE = 1_700_000_000.0
 
 
 @pytest.mark.parametrize(
@@ -107,7 +108,7 @@ def test_pytest_rootdir(repository: Path, ci: Owe, fix: str) -> None:
     _configure(repository, [group])
     path = "tests/integration/test_tax.py"
     write(repository, path, "def test_tax(): pass\n")
-    since = time.time()
+    since = SINCE
     subprocess.run(
         [
             sys.executable,
@@ -160,7 +161,7 @@ def test_bun_suffix(
     group = _one("javascript", ["bun", "test"])[0]
     group["checks"] = []
     path = "admin/tests/tax.test.ts"
-    since = time.time()
+    since = SINCE
     for name, file in [("main", "tests/tax.test.ts"), ("admin", path)]:
         gate = _one("javascript", ["bun", "test", "--preload", f"./{name}.ts", file])[
             0
@@ -288,7 +289,7 @@ def test_bun_gate_by_report(
     sha = commit(repository, "fix tax")
     cand = RegressionCandidate(path, "tax", "tax", frozenset({"web/calc.ts"}), sha)
     starts: list[list[str]] = []
-    since = time.time()
+    since = SINCE
     if mode not in {"variable", "absent"}:
         xml = '<testsuite file="tests/integration/tax.test.ts"><testcase name="another"/></testsuite>'
         if mode == "other":
