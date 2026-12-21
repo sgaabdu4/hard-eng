@@ -274,9 +274,9 @@ def _pull_request_head(
     base: str,
     branch: str,
     revision: str = "HEAD",
-    contained_only: bool = False,
-) -> tuple[str, str]:
-    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method."""
+    any_base: bool = False,
+) -> tuple[str, str, dict[str, JsonValue], bool]:
+    """The head, tree and record of the one PR merged into the push of `revision`, whatever the merge method, and whether the head contains `base`; `any_base` takes a head that does not."""
     from shipping import ShippingError, _compare, _json, _object, _sha, _text, gh, git
 
     revision = git(root, "rev-parse", revision).strip()
@@ -284,29 +284,29 @@ def _pull_request_head(
     value = _json(gh(root, "api", endpoint), "commit PRs")
     if not isinstance(value, list):
         raise ShippingError("commit PRs response is invalid")
-    heads = set()
+    heads: dict[str, dict[str, JsonValue]] = {}
     for item in value:
         pull = _object(item, "PR")
         if (
             pull.get("merged_at")
             and _object(pull.get("base"), "PR base").get("ref") == branch
         ):
-            heads.add(_sha(_object(pull.get("head"), "PR head").get("sha"), "PR head"))
+            heads[_sha(_object(pull.get("head"), "PR head").get("sha"), "PR head")] = (
+                pull
+            )
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
-    head = heads.pop()
+    head, pull = heads.popitem()
     comparison = _compare(root, repository, base, head)
-    if comparison.get("status") not in {"ahead", "identical"}:
+    contained = comparison.get("status") in {"ahead", "identical"}
+    if not (contained or any_base):
         tree = _compared_tree(comparison, "base_commit")
-        if (
-            contained_only
-            or tree is None
-            or tree != _compared_tree(comparison, "merge_base_commit")
-        ):
+        if tree is None or tree != _compared_tree(comparison, "merge_base_commit"):
             raise ShippingError("PR head does not contain the previous base")
     endpoint = f"repos/{repository}/git/commits/{head}"
     commit = _object(_json(gh(root, "api", endpoint), "PR commit"), "PR commit")
-    return head, _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
+    tree = _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
+    return head, tree, pull, contained
 
 
 def _event() -> dict[str, JsonValue]:
@@ -343,29 +343,30 @@ def covering_revision(
     base: str,
     ref: str,
     release: str,
-    contained_only: bool = False,
+    any_base: bool = False,
     revision: str = "HEAD",
-) -> str:
-    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a ShippingError says why none is."""
+) -> tuple[str, dict[str, JsonValue] | None, bool]:
+    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's, with the merged PR and whether the head is shown to contain the previous base; a ShippingError says why none is."""
     from shipping import ShippingError, _repo, _sha, git
 
     if git(root, "status", "--porcelain"):
         raise ShippingError("the checkout has uncommitted changes")
+    pull, contained = None, False
     if not release:
-        head, tree = _pull_request_head(
+        head, tree, pull, contained = _pull_request_head(
             root,
             _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow"),
             _sha(base, "push base"),
             ref.removeprefix("refs/heads/"),
             revision,
-            contained_only,
+            any_base,
         )
     else:
         head = release
         tree = git(root, "rev-parse", f"{head}^{{tree}}").strip()
     if tree != git(root, "rev-parse", "HEAD^{tree}").strip():
         raise ShippingError("the covering PR tested a different tree")
-    return head
+    return head, pull, contained
 
 
 def _covering_head(
@@ -374,7 +375,7 @@ def _covering_head(
     """The commit whose passed checks cover this tree; a ShippingError says why none does."""
     from shipping import _checks, _repo
 
-    head = covering_revision(root, base, ref, release)
+    head = covering_revision(root, base, ref, release)[0]
     repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
     _checks(root, repository, head, policy, False, completed_only=bool(release))
     return head
