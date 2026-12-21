@@ -327,7 +327,8 @@ def github_ways(
         ]
         if push_only(conditions, {event} if event else events):
             reach = [w for w in reach if w != "a pull request"]
-        ways = all_of([picks, *(condition_ways(g, release, event) for g in gates)])
+        own, *needed = (condition_ways(g, release, event) for g in gates)
+        ways = all_of([own, picks, *needed])
         found.extend(reach if ways is None else within(ways, reach))
     return list(dict.fromkeys(found)) if split else found
 
