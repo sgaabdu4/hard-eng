@@ -196,53 +196,55 @@ fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallEr
 
 fn claude_pointer(root: &Path, name: &str, pointers: &[&str]) -> Result<(), InstallError> {
     let pointer = pointers.first().copied().unwrap_or_default();
-    if fs::symlink_metadata(root.join(name)).is_ok_and(|found| found.file_type().is_symlink()) {
+    let first_line = name == "CLAUDE.local.md";
+    let end_state = if first_line {
+        format!("a plain file whose first line is {pointer}")
+    } else {
+        format!("a plain file that holds only the line {pointer}")
+    };
+    let found = match fs::symlink_metadata(root.join(name)) {
+        Ok(found) => found,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(unreadable(name, &error)),
+    };
+    if !found.is_file() {
+        let kind = if found.file_type().is_symlink() {
+            "a symbolic link, and install does not follow it"
+        } else {
+            "not a plain file"
+        };
         return Err(InstallError::new(
-            format!(
-                "{name} is a symbolic link. Install does not follow it, so it cannot tell what Claude Code reads there."
-            ),
-            format!(
-                "remove the link, or replace it with a plain file that holds only the line {pointer}"
-            ),
+            format!("{name} is {kind}."),
+            format!("move it away or remove it, or put {end_state} in its place"),
         ));
-    }
-    if plain_file(root, name)?.is_none() {
-        return Ok(());
     }
     let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
-    let is_pointer = |line: &[u8]| pointers.iter().any(|p| line.trim_ascii() == p.as_bytes());
-    if name == "CLAUDE.local.md" {
-        let before_fence = bytes.split(|byte| *byte == b'\n').take_while(|line| {
-            let line = line.trim_ascii_start();
-            !(line.starts_with(b"```") || line.starts_with(b"~~~") || line.starts_with(b"<!--"))
-        });
-        if before_fence.clone().any(is_pointer) {
-            return Ok(());
-        }
-        return Err(InstallError::new(
-            format!(
-                "{name} has no line {pointer} before its first fenced block or comment, so Claude Code reads it in place of AGENTS.md."
-            ),
-            format!(
-                "keep its private lines and add the line {pointer} as its first line, or remove {name}"
-            ),
-        ));
-    }
-    if is_pointer(&bytes) {
+    let passes = pointers.iter().any(|p| {
+        bytes.strip_prefix(p.as_bytes()).is_some_and(|rest| {
+            let ends = rest.strip_prefix(b"\r").unwrap_or(rest);
+            rest.is_empty() || (first_line && ends.starts_with(b"\n")) || ends == b"\n"
+        })
+    });
+    if passes {
         return Ok(());
     }
-    let imports = if name == ".claude/CLAUDE.md" {
-        " and check each relative @ import path, because a path resolves from the folder of the file that holds it"
-    } else {
-        ""
+    let (what, keep) = match name {
+        "CLAUDE.local.md" => (
+            format!("The first line of {name} is not exactly {pointer}"),
+            "your private lines may follow that line".to_owned(),
+        ),
+        ".claude/CLAUDE.md" => (
+            format!("{name} is not exactly the line {pointer}"),
+            "move any shared rules you keep into AGENTS.md first, and check each relative @ import path, because a path resolves from the folder of the file that holds it".to_owned(),
+        ),
+        _ => (
+            format!("{name} is not exactly the line {pointer}"),
+            "move any shared rules you keep into AGENTS.md first".to_owned(),
+        ),
     };
     Err(InstallError::new(
-        format!(
-            "{name} holds other text than the one line {pointer}, so Claude Code reads it in place of AGENTS.md."
-        ),
-        format!(
-            "move its shared rules into AGENTS.md{imports}; then leave only the line {pointer} in {name}, or remove {name}"
-        ),
+        format!("{what}, so Claude Code reads it in place of AGENTS.md."),
+        format!("make {name} {end_state} ({keep}), or remove it"),
     ))
 }
 
