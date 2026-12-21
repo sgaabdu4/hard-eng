@@ -18,6 +18,7 @@ from test_reuse_evidence import (
     _covered_push_run,
     _host,
     _job,
+    _run,
     _release,
     _reuse,
 )
@@ -283,3 +284,20 @@ def test_the_output_is_two_lines_always(
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[1] == "Reason: the lookup failed: gh query failed: second line."
     assert output.read_text() == "reused=false\n" * 3
+
+
+@pytest.mark.parametrize("value", [True, 0, "800"], ids=["a-bool", "zero", "a-string"])
+def test_a_run_with_a_bad_id_gives_the_shared_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    value: object,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    asked.runs(_run(asked.head, id=value))
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == [
+        "reused=false",
+        "Reason: the lookup failed: required check has no valid run identity.",
+    ]
+    assert len(asked.calls) == 1
