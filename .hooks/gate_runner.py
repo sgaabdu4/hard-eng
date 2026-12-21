@@ -359,6 +359,15 @@ def prepared_command(
     return command
 
 
+def print_covered(gate: Gate, started: float) -> None:
+    reason = (
+        ": uv.lock locks no third-party package to scan"
+        if gate.get("role") == "vulnerabilities"
+        else " by selected child checks"
+    )
+    print(f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s")
+
+
 def run_limited_gate(
     group: Group,
     gate: Gate,
@@ -376,14 +385,7 @@ def run_limited_gate(
         expected_sources: set[Path] = set()
         command = prepared_command(group, gate, timeout, groups)
         if not command:
-            reason = (
-                ": uv.lock locks no third-party package to scan"
-                if gate.get("role") == "vulnerabilities"
-                else " by selected child checks"
-            )
-            print(
-                f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s"
-            )
+            print_covered(gate, started)
             return False
         from process_group import (
             gate_status_line,
