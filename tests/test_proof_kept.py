@@ -15,7 +15,7 @@ import project_files
 import pytest
 import regression_red
 from conftest import commit, git
-from gate_config import Gate, Group
+from gate_config import Gate, Group, listed_names
 from plan_order import RegressionCandidate, order_problem
 from test_plan_order import PLAN, write
 from test_regression_owed import PROVED, _ci_check, _one, _owed
@@ -100,6 +100,7 @@ def real_check(
             return bool(found), capsys.readouterr().out.splitlines()
 
         def ci() -> tuple[bool, list[str]]:
+            listed_names(repository)
             code, out = _ci_check(repository, base, groups, monkeypatch, capsys)
             return bool(code), [
                 line
@@ -474,32 +475,38 @@ def test_an_owed_proof_runs_again(
     assert not [*gate_cache.store(repository).glob("proof-*.json")]
 
 
-@pytest.mark.parametrize("path", ["local", "ci"])
-def test_a_check_starts_no_process_for_its_key(
-    repository: Path,
-    real_check: Callable[..., Check],
-    monkeypatch: pytest.MonkeyPatch,
-    path: str,
-) -> None:
+@pytest.fixture
+def counts(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The processes that the proofs of each check start."""
     import proof_owner
 
-    check = real_check(path)
-    counts: list[list[str]] = []
+    found: list[list[str]] = []
     real = cast(Callable[..., object], subprocess.Popen)
     proofs = cast(Callable[..., list[str]], proof_owner.check_regressions)
 
     def counting(args: list[str], *rest: object, **keywords: object) -> object:
         known = ("rev-parse", "diff", "ls-files", "add", "remove")
-        counts[-1].append(next((word for word in args if word in known), "test"))
+        found[-1].append(next((word for word in args if word in known), "test"))
         return real(args, *rest, **keywords)
 
     def watched(*args: object) -> list[str]:
-        counts.append([])
+        found.append([])
         with monkeypatch.context() as patch:
             patch.setattr(subprocess, "Popen", counting)
             return proofs(*args)
 
     monkeypatch.setattr(proof_owner, "check_regressions", watched)
+    return found
+
+
+@pytest.mark.parametrize("path", ["local", "ci"])
+def test_a_check_starts_no_process_for_its_key(
+    repository: Path,
+    real_check: Callable[..., Check],
+    counts: list[list[str]],
+    path: str,
+) -> None:
+    check = real_check(path)
     check()
     check()
     test = repository / "tests/test_calc.py"
@@ -509,6 +516,16 @@ def test_a_check_starts_no_process_for_its_key(
     asks, head = ["diff", "ls-files", "rev-parse"], ["test"] if path == "ci" else []
     run = sorted([*asks, *head, "add", "test", "remove"])
     assert [sorted(started) for started in counts] == [run, asks, run]
+
+
+def test_a_failing_head_starts_only_its_test(
+    repository: Path, real_check: Callable[..., Check], counts: list[list[str]]
+) -> None:
+    check = real_check("ci")
+    check()
+    write(repository, "src/calc.py", "def total(x: int) -> int:\n    return 0\n")
+    assert [check()[0], check()[0]] == [True, True]
+    assert counts[1:] == [["test"], ["test"]]
 
 
 def _outside_link(case: Case) -> None:
