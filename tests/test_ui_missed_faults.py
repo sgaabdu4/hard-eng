@@ -454,7 +454,9 @@ PAINTS = {
     "picture": f'.card{{background:url("{PICTURE}") center/cover}}',
     "picture-over-transparent": f'.card{{background:transparent url("{PICTURE}") center/cover}}',
     "unpainted": "",
+    "invisible-picture": f'.card{{background:url("{PICTURE}") center/cover;opacity:0}}',
 }
+UNCOVERED = ("unpainted", "invisible-picture")
 TARGETS = {
     "link": "<a href=/x>Filters</a>",
     "button": "<button>Filters</button>",
@@ -471,7 +473,7 @@ def test_a_picture_covers_text_like_a_fill(
     page = bar_page(856, height=2000, style=CARD + PAINTS[paint])
     page = page.replace("<p>Recent activity</p>", layer)
     record = measure_page_text(tmp_path, site, browser, page)
-    covers: list[str] = [] if paint == "unpainted" else ["DIV"]
+    covers: list[str] = [] if paint in UNCOVERED else ["DIV"]
     assert [item["by"] for item in found(record, "covered-text")] == covers
 
 
