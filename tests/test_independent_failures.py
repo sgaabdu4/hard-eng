@@ -779,14 +779,13 @@ def test_a_row_that_the_shipping_base_holds_gets_no_problem(
     assert _faults(repository, base) == ([] if shipped else [NO_FILE])
 
 
-@pytest.mark.parametrize("conflict", [False, True], ids=["edit", "conflict"])
-def test_a_fix_that_only_a_merge_commit_holds_counts(
-    repository: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool
-) -> None:
+def _merged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool, mark: str = "x"
+) -> str:
     write(repository, {"src/old.py": "x = 0\n"})
     base = commit(repository, "base")
     git(repository, "checkout", "-q", "-b", "work")
-    row = f"- [x] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+    row = f"- [{mark}] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
     _rows_and_test(repository, monkeypatch, row)
     if conflict:
         write(repository, {"src/old.py": "x = 1\n"})
@@ -804,7 +803,43 @@ def test_a_fix_that_only_a_merge_commit_holds_counts(
     assert merged.returncode == int(conflict)
     write(repository, {"src/old.py": "x = 3\n", FIX: "x = 1\n"})
     commit(repository, "merge the base with the fix")
+    return base
+
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["edit", "conflict"])
+def test_a_fix_that_only_a_merge_commit_holds_counts(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    base = _merged(repository, monkeypatch, conflict)
     assert _faults(repository, base) == []
+
+
+def _git_starts(root: Path, base: str) -> tuple[list[str], int]:
+    real = subprocess.Popen.__init__
+    with patch.object(
+        subprocess.Popen, "__init__", autospec=True, side_effect=real
+    ) as spy:
+        faults = _faults(root, base)
+    return faults, sum(list(c.args[1])[:1] == ["git"] for c in spy.call_args_list)
+
+
+@pytest.mark.parametrize("shape", ["no file", "merge"])
+def test_the_row_rule_adds_at_most_one_git_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    found: dict[str, tuple[list[str], int]] = {}
+    for mark in (" ", "x"):
+        root = tmp_path / ("ticked" if mark == "x" else "open")
+        init(root)
+        git(root, "commit", "--allow-empty", "-qm", "baseline")
+        if shape == "merge":
+            base = _merged(root, monkeypatch, False, mark)
+        else:
+            row = f"- [{mark}] Regression: the total skips tax; `total` → `{TEST}::test_tax`"
+            base = _rows_and_test(root, monkeypatch, row)
+        found[mark] = _git_starts(root, base)
+    wanted = list[str]() if shape == "merge" else [NO_FILE]
+    assert found["x"] == (wanted, found[" "][1] + 1)
 
 
 PROSE = ["/api/v1/tax", "../secret"]
