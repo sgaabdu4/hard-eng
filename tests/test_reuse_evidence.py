@@ -157,7 +157,7 @@ def _reuse(
     job: str = JOB,
 ) -> tuple[object, list[str]]:
     monkeypatch.setattr(gate_runner, "ROOT", asked.root)
-    argv = ["hard-eng.py", "reuse", "--job", job, "--base", asked.base]
+    argv = ["hard-eng.py", "reuse", "--job", job]
     monkeypatch.setattr(sys, "argv", argv)
     capsys.readouterr()
     try:
@@ -359,7 +359,7 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
     ),
     "skipped-step-and-no-step-back": (
         _skipped_step,
-        "Reason: step 1 back has no covering commit: workflow run has no valid check_suite_id.",
+        "Reason: step 1 back has no covering commit: workflow run has no valid head_branch.",
         2,
     ),
     "failed-step": (
@@ -557,8 +557,6 @@ def test_a_lookup_fault_ends_with_exit_0(
     assert output.read_text() == "reused=false\n"
 
 
-SUITE = 51
-BEFORE = "d" * 40
 DEEP = "c" * 40
 DEEPER = "e" * 40
 COVERED = [STEPS[0], STEPS[1] | {"conclusion": "skipped"}]
@@ -566,9 +564,7 @@ COVERED = [STEPS[0], STEPS[1] | {"conclusion": "skipped"}]
 
 def _push_step(asked: Asked, revision: str, run_id: int, head: str, tree: str) -> None:
     """A covered push run on `revision` whose push merged the request with `head`, and only a real push run on `head`."""
-    suite = SUITE + run_id
     asked.jobs(_job(run_id=run_id, steps=COVERED), run=run_id)
-    asked.responses[f"check-suites/{suite}"] = {"before": BEFORE, "after": revision}
     asked.responses[f"commits/{revision}/pulls"] = [
         {
             "merged_at": "2026-12-01T10:00:00Z",
@@ -576,12 +572,11 @@ def _push_step(asked: Asked, revision: str, run_id: int, head: str, tree: str) -
             "head": {"sha": head},
         }
     ]
-    asked.responses[f"compare/{BEFORE}...{head}"] = {"status": "ahead"}
     asked.responses[f"git/commits/{head}"] = {"tree": {"sha": tree}}
     asked.responses[f"actions/runs?head_sha={head}&per_page=100"] = [
         {"total_count": 1, "workflow_runs": [_run(head)]}
     ]
-    covered = _run(revision, id=run_id, check_suite_id=suite, head_branch="develop")
+    covered = _run(revision, id=run_id, head_branch="develop")
     runs = asked.responses[f"actions/runs?head_sha={revision}&per_page=100"]
     assert isinstance(runs, list)
     runs[0]["workflow_runs"].append(covered)
@@ -608,7 +603,7 @@ def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
         ),
     ]
     assert code == 0
-    assert len(asked.calls) == 7
+    assert len(asked.calls) == 6
 
 
 WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
@@ -619,13 +614,13 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEPER}, "
             "which has this tree, 2 steps back."
         ),
-        14,
+        12,
     ),
     "a-covered-job-at-each-depth": (
         lambda asked: asked.jobs(_job(steps=COVERED)),
         "reused=false",
         f"Reason: {ATTEMPT} 1 skipped the step Run the database tests, so it did not do the work.",
-        14,
+        12,
     ),
     "another-tree-two-steps-back": (
         lambda asked: asked.responses.update(
@@ -633,13 +628,13 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         ),
         "reused=false",
         "Reason: step 2 back has no covering commit: the covering PR tested a different tree.",
-        12,
+        10,
     ),
     "a-record-older-than-7-days-two-steps-back": (
         lambda asked: asked.jobs(_job(completed_at="2026-01-02T03:04:05Z")),
         "reused=false",
         f"Reason: {ATTEMPT} 1 ended at 2026-01-02T03:04:05Z, more than 7 days ago.",
-        14,
+        12,
     ),
     "only-a-request-run": (
         lambda asked: asked.runs(

@@ -4,6 +4,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+import gate_runner
 import pytest
 import shipping
 from test_reuse_evidence import (
@@ -111,10 +112,6 @@ def _uncommitted(asked: Asked, _monkeypatch: pytest.MonkeyPatch) -> None:
     (asked.root / "source.txt").write_text("not committed\n")
 
 
-def _bad_base(asked: Asked, _monkeypatch: pytest.MonkeyPatch) -> None:
-    asked.base = "not-a-commit"
-
-
 LOCAL: dict[str, tuple[Callable[[Asked, pytest.MonkeyPatch], None], str]] = {
     "another-job": (
         _env("GITHUB_JOB", "lint"),
@@ -181,16 +178,20 @@ def test_each_local_refusal_comes_before_any_host_call(
     assert asked.calls == []
 
 
-def test_a_bad_base_on_a_push_is_refused_with_no_call(
+def test_the_command_takes_only_the_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     asked = _push(tmp_path, monkeypatch)
-    _bad_base(asked, monkeypatch)
-    _code, lines = _reuse(monkeypatch, capsys, asked)
-    assert lines == [
-        "reused=false",
-        "Reason: no covering commit: push base has invalid commit SHA.",
-    ]
+    code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines[0] == "reused=true"
+    assert code == 0
+    asked.calls.clear()
+    argv = ["hard-eng.py", "reuse", "--job", JOB, "--base", asked.base]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as stop:
+        gate_runner.main()
+    assert stop.value.code == 2
+    assert "unrecognized arguments: --base" in capsys.readouterr().err
     assert asked.calls == []
 
 
@@ -362,7 +363,7 @@ TESTED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {'c' * 40}, "
             "which has this tree, 1 step back."
         ),
-        9,
+        8,
     ),
 }
 
