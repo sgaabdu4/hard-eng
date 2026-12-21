@@ -70,6 +70,12 @@ def service_grants(
         from deno_setup import deno_workspace_matches
 
         matcher = deno_workspace_matches
+        shared_roles = deno_roles if directory == root else None
+        shared = [
+            gate
+            for gate in shared or ()
+            if directory == root and gate["command"][:1] == ["deno"]
+        ]
     else:
         matcher = workspace_matches
     for owner in directory.parents:
@@ -80,13 +86,6 @@ def service_grants(
             sources.append(parent)
     if language == "swift":
         sources.extend(parent_groups(directory, by_directory))
-    if language == "deno":
-        shared_roles = deno_roles if directory == root else None
-        shared = [
-            gate
-            for gate in shared or ()
-            if directory == root and gate["command"][:1] == ["deno"]
-        ]
     grants: dict[str, list[Gate]] = {role: [] for role in shared_roles or ()}
     for provider in sources:
         for gate in provider["checks"]:
