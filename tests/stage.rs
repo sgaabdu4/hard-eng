@@ -198,10 +198,12 @@ fn each_identity_field_changes_the_identity() {
 
 #[test]
 fn moving_text_between_identity_fields_changes_the_identity() {
-    let mut first = job("ab", Class::Tree);
-    first.definition = "c".into();
-    let mut second = job("a", Class::Tree);
-    second.definition = "bc".into();
+    let mut first = job("lint", Class::Tree);
+    first.definition = "a:b".into();
+    first.tools = "c".into();
+    let mut second = job("lint", Class::Tree);
+    second.definition = "a".into();
+    second.tools = "b:c".into();
     assert_ne!(
         identity(&first, TREE, PUSH_BASE),
         identity(&second, TREE, PUSH_BASE)
@@ -451,6 +453,23 @@ fn only_the_jobs_of_the_newest_attempt_are_covered() {
             run("job-b", Reason::OlderAttempt),
             run("job-c", Reason::OlderAttempt),
         ]
+    );
+}
+
+#[test]
+fn a_host_job_of_an_older_attempt_runs_again_when_its_record_names_the_newest() {
+    assert_eq!(
+        planted(|_, _, prior| {
+            prior.witness.newest_attempt = 2;
+            if let Found::Record(record) = &mut prior.found {
+                record.writer = Writer::CiRun {
+                    workflow: WORKFLOW.into(),
+                    run_id: "200".into(),
+                    attempt: 2,
+                };
+            }
+        }),
+        vec![run("lint", Reason::OlderAttempt)]
     );
 }
 
