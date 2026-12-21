@@ -202,13 +202,14 @@ def coordinator_errors(
 
 ISSUE = r"(?:#|/(?:issues|pull)/)([0-9]+)\b"
 LINK = r"(?:\[[^\[\]\n]*)?\]\([^)]+\)|https?://[^\s,)<>\]]+"
+SOURCE_TOKEN = re.compile(f"{LINK}|{ISSUE}")
 
 
 def several_sources(text: str) -> bool:
     if "#" not in text and "/" not in text and "](" not in text:
         return False
     sources: set[str] = set()
-    for match in re.finditer(f"{LINK}|{ISSUE}", text):
+    for match in SOURCE_TOKEN.finditer(text):
         token = match[0]
         numbers = re.findall(ISSUE, token)
         sources.update(numbers or [token.partition("](")[2].rstrip(")") or token])
