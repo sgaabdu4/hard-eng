@@ -223,6 +223,37 @@ fn coverage_needs_an_owed_test_even_with_a_coverage_record() {
 }
 
 #[test]
+fn coverage_needs_a_test_success_for_the_current_inputs_tree_and_base() {
+    let expected = expected(&[jobs::TEST, jobs::COVERED]);
+    let test = record(jobs::TEST, Outcome::Success);
+    let key = Some(test.inputs.as_str());
+    for (tree, base, current_key, why) in [
+        (TREE, BASE, Some("new-key"), Why::OtherInputs),
+        (TREE, BASE, None, Why::NoKey),
+        ("old", BASE, key, Why::OtherTree),
+        (TREE, "old", key, Why::OtherBase),
+    ] {
+        let mut tested = test.clone();
+        tested.subject.tree = tree.into();
+        tested.subject.base = base.into();
+        let mut records = successes();
+        records.insert(jobs::TEST.into(), Ok(tested));
+        let mut current = keys();
+        current.insert(jobs::TEST.into(), current_key.map(str::to_owned));
+
+        let lines = owed::ledger(&expected, &records, &current, TREE, BASE, None, None);
+        let reason = why.word();
+        assert_eq!(lines[0].state, owed(why, VERIFY));
+        assert_eq!(
+            lines[1].state,
+            owed(Why::NeedsJob(jobs::TEST.into()), VERIFY),
+            "js-test is owed for {reason}"
+        );
+        assert!(incomplete(&lines).contains("changed-lines-covered (needs-job js-test)"));
+    }
+}
+
+#[test]
 fn coverage_needs_a_failed_test() {
     let mut records = successes();
     records.insert(jobs::TEST.into(), Ok(record(jobs::TEST, Outcome::Failure)));
