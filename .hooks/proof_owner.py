@@ -32,6 +32,7 @@ from gate_cache import (
 from gate_config import Gate, Group, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
 from gate_times import gate_budget, gate_key, known_store
+from generated_marks import held_listing, listing_pairs
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, STOPPED, install_key
 from project_files import KEPT, is_ci_env, read_project_file
@@ -53,7 +54,6 @@ from regression_red import (
     _all_test_groups,
     _parent_commit,
     _test_language,
-    checkout_listing,
     overlay_paths,
     regression_candidates,
     regression_red_problems,
@@ -373,8 +373,8 @@ def _kept_proof(
     run: Callable[[], list[str]],
 ) -> list[str]:
     """Run the proofs of one tree, or take their result from an earlier check with the same inputs; only proofs that all passed are kept."""
-    folder, key = known_store(root), _proof_key(root, pre_fix, items)
-    if key is None or folder is None:
+    folder = known_store(root)
+    if folder is None or (key := _proof_key(root, pre_fix, items)) is None:
         return run()
     path = folder / f"proof-{key}.json"
     if read_entry(path, key) is not None:
@@ -389,14 +389,17 @@ def _kept_proof(
 
 
 def _checkout(root: Path) -> str | None:
-    """Every file that Git lists but the plans, with the commit of each submodule."""
+    """Every file that Git lists but the plans, with the commit of each submodule, from the listing that this check already holds; None when it holds none."""
     from plans import is_plan_path
 
-    listing = checkout_listing(root)
-    names = [name for name in listing if not is_plan_path(Path(name))]
-    files, _ = listed_files(root, names)
-    links = [(name, commit) for name, (_, commit) in listing.items() if commit]
-    return digest(sorted(files.items()), sorted(links)) if listing else None
+    held = held_listing(root)
+    if held is None:
+        return None
+    listed = [(facts, name) for facts, name in listing_pairs(held) if name]
+    names = {name for _, name in listed if not is_plan_path(Path(name))}
+    files, _ = listed_files(root, sorted(names))
+    links = sorted({pair for pair in listed if " 160000 " in pair[0]})
+    return digest(sorted(files.items()), links)
 
 
 @dataclass
@@ -411,8 +414,10 @@ class Heads:
     def key(self, owner: Check, cand: RegressionCandidate) -> str | None:
         try:
             inputs = _inputs(self.root, [(owner, cand.path)])
+            if inputs is None:
+                return None
             self.checkout = self.checkout or _checkout(self.root)
-            if inputs is None or self.checkout is None:
+            if self.checkout is None:
                 return None
             return digest(
                 "head", inputs, self.checkout, cand.path, cand.leaf, cand.node
@@ -423,8 +428,7 @@ class Heads:
     def node(
         self, owner: Check, cand: RegressionCandidate, run: Callable[[], str | None]
     ) -> str | None:
-        key = self.key(owner, cand)
-        if key is None or self.folder is None:
+        if self.folder is None or (key := self.key(owner, cand)) is None:
             return run()
         entry = read_entry(self.folder / f"head-{key}.json", key) or {}
         if isinstance(node := entry.get("node"), str):

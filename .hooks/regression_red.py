@@ -603,25 +603,6 @@ def _sync_xcode_for_items(
         sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pbxs)
 
 
-def checkout_listing(root: Path) -> dict[str, tuple[bool, str]]:
-    """Each path of the checkout that Git tracks or does not ignore: whether it is tracked, and the commit of a submodule; asked one time in a check."""
-    listed = ("ls-files", "-z", "-t", "-s", "--cached", "--others")
-
-    def ask() -> dict[str, tuple[bool, str]]:
-        done = _git(root, "-c", "core.quotepath=off", *listed, "--exclude-standard")
-        found: dict[str, tuple[bool, str]] = {}
-        for line in done.stdout.split("\0") if done.returncode == 0 else []:
-            if line.startswith("? "):
-                found[line[2:]] = (False, "")
-            elif line:
-                facts, _, name = line.partition("\t")
-                _, mode, commit, _ = facts.split()
-                found[name] = (True, commit if mode == "160000" else "")
-        return found
-
-    return keep("references", ("checkout listing", str(root)), ask)
-
-
 def overlay_paths(
     root: Path, pre_fix: str, items: list[Target]
 ) -> list[tuple[str, str]]:
@@ -639,8 +620,11 @@ def overlay_paths(
         for status, rel in zip(parts[::2], parts[1::2], strict=False)
         if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel))
     ]
-    listing = checkout_listing(root)
-    tracked = {rel for rel in explicit if listing.get(rel, (False, ""))[0]}
+    names = sorted(explicit)
+    files = ("-c", "core.quotepath=off", "ls-files", "-z", "--", *names)
+    ask = partial(_git, root, *files)
+    listed = keep("references", ("overlay files", str(root), *names), ask)
+    tracked = explicit.intersection(listed.stdout.split("\0"))
     return chosen + [("", rel) for rel in sorted(tracked - all_fixed)]
 
 
