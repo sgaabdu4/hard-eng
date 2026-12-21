@@ -1,4 +1,4 @@
-"""Production keeps the raw CI verdict and adds findings from folded conditions and inline triggers or rules. Staging shares the YAML load."""
+"""Production reads CI by indent, using the shared YAML load only to join multiline conditions."""
 
 from pathlib import Path
 
@@ -42,7 +42,7 @@ VALUE = ""
 BLOCK_MARKS = {"|", "|-", "|+", ">", ">-", ">+"}
 
 Node = dict[str, object]
-type Deploys = dict[str, list[str]]
+CONTINUED = "continued"
 
 
 def outline(text: str) -> Node:
@@ -51,7 +51,8 @@ def outline(text: str) -> Node:
     stack: list[tuple[int, Node]] = [(-1, root)]
     block: tuple[int, Node] | None = None
     owner: tuple[int, Node] | None = None
-    for depth, stripped in content_lines(text):
+    lines = content_lines(text)
+    for index, (depth, stripped) in enumerate(lines):
         if block and depth > block[0]:
             block[1][VALUE] = f"{block[1][VALUE]} {stripped}".strip()
             continue
@@ -61,9 +62,18 @@ def outline(text: str) -> Node:
         if item:
             block = None
             add_item(stack, stack[-1][1], depth, stripped[2:].strip())
-            continue
-        block, opened = add_key(stack, depth, stripped)
-        owner = opened or owner
+        else:
+            block, opened = add_key(stack, depth, stripped)
+            owner = opened or owner
+        if (
+            stripped.removeprefix("- ").startswith("if:")
+            and index + 1 < len(lines)
+            and lines[index + 1][0] > depth + (2 if item else 0)
+        ):
+            node = stack[-1][1]
+            gate = child(node, "if") if item else node
+            if gate is not None:
+                gate[CONTINUED] = True
     return root
 
 
@@ -268,10 +278,10 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
     return [w for w in ways if w in reach or (ANY in reach and w.startswith("a push"))]
 
 
-def github_deploys(doc: Node, release: str) -> Deploys:
-    """Each production job and the starts the workflow permits."""
+def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
+    """The findings, and the first production job, of one workflow."""
     reached, events = pushed_branches(child(doc, "on"), release)
-    deploys: Deploys = {}
+    hits: list[str] = []
     jobs = child(doc, "jobs")
     deploying = [
         j for j in keys(jobs) if production(child(child(jobs, j), "environment"))
@@ -291,8 +301,8 @@ def github_deploys(doc: Node, release: str) -> Deploys:
         ]
         ways = all_of(results)
         ways = reach if ways is None else within(ways, reach)
-        deploys[job_id] = [w for w in ways if w not in skips]
-    return deploys
+        hits += findings(name, job_id, [w for w in ways if w not in skips], release)
+    return hits, next(iter(deploying), "")
 
 
 def runs_after_a_skip(condition: str) -> bool:
@@ -442,21 +452,22 @@ def inherited(
     return merged, complete
 
 
-def gitlab_deploys(doc: Node, release: str) -> Deploys:
-    """Each production job and the starts the pipeline permits."""
+def gitlab_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
+    """The findings, and the first production job, of the pipeline."""
     reach = gitlab_reach(doc, release)
-    deploys: Deploys = {}
+    hits: list[str] = []
+    first = ""
     for job_id in keys(doc):
         if job_id in GITLAB_KEYS or job_id.startswith("."):
             continue
         job, complete = inherited(doc, child(doc, job_id))
         if not production(child(job, "environment")):
             continue
-        deploys[job_id] = []
+        first = first or job_id
         if not complete and not {"rules", "only", "except"} & job.keys():
             continue
-        deploys[job_id] = gitlab_ways(job, release, reach)
-    return deploys
+        hits += findings(name, job_id, gitlab_ways(job, release, reach), release)
+    return hits, first
 
 
 def shipping_base(gates: str) -> str:
@@ -523,195 +534,33 @@ def with_default(text: str, default: str) -> str:
     return text
 
 
-def plain_strings(value: object) -> bool:
-    """Only restore scalars whose spelling survives the YAML load."""
-    pending = [value]
-    seen: set[int] = set()
-    while pending:
-        item = pending.pop()
-        if id(item) in seen:
-            continue
-        seen.add(id(item))
-        if isinstance(item, dict):
-            if any(type(key) is not str for key in item):
-                return False
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
-        elif type(item) is not str:
-            return False
-    return True
-
-
-def restore_condition(node: Node | None, value: object, default: str) -> bool:
-    if node is None or not isinstance(value, str):
-        return False
-    text = with_default(value.replace("\n", " ").strip(), default)
-    raw = inline(node)
-    folded = raw in BLOCK_MARKS or text.startswith(raw.lstrip("'\"") + " ")
-    if folded or with_default(raw, default) != raw:
-        node[VALUE] = text
-        return True
-    return False
-
-
-def inline_rules(job: Node, rules: Node | None) -> bool:
-    return (
-        inline(job).startswith("{")
-        or inline(rules).startswith("[")
-        or any(v.startswith("{") for v in listed(rules))
-    )
-
-
-def rule_entries(job: Node, rules: list[object]) -> list[Node]:
-    rebuilt: list[Node] = [
-        {str(k): {VALUE: str(v)} for k, v in rule.items()}
-        for rule in rules
-        if isinstance(rule, dict)
-    ]
-    if len(rebuilt) != len(rules):
-        return []
-    job["rules"] = {NODES: rebuilt}
-    return rebuilt
-
-
-def restore_rule_conditions(
-    entries: list[Node], rules: list[object], default: str
-) -> bool:
-    if len(entries) != len(rules):
-        return False
-    changed = False
-    for entry, rule in zip(entries, rules, strict=True):
-        if isinstance(rule, dict):
-            changed |= restore_condition(child(entry, "if"), rule.get("if"), default)
-    return changed
-
-
-def restore_rules(
-    doc: Node, data: dict[object, object], default: str
-) -> set[str] | None:
-    changed = False
-    blocked: set[int] = set()
-    for key, body in data.items():
-        job = child(doc, str(key))
+def folded_conditions(
+    doc: Node, data: dict[object, object], default: str, gitlab: bool
+) -> None:
+    """Join only existing multiline if values. Alternatives keep the original file's verdict."""
+    jobs = data if gitlab else data.get("jobs")
+    if not isinstance(jobs, dict):
+        return
+    changes: list[tuple[Node, str]] = []
+    for key, body in jobs.items():
+        job = child(doc if gitlab else child(doc, "jobs"), str(key))
         if job is None or not isinstance(body, dict):
             continue
-        rules = body.get("rules")
-        if not isinstance(rules, list):
+        entries = mappings(child(job, "rules")) if gitlab else [job]
+        rules = body.get("rules") if gitlab else [body]
+        if not isinstance(rules, list) or len(entries) != len(rules):
             continue
-        node = child(job, "rules")
-        flow = inline_rules(job, node)
-        if any(isinstance(r, dict) and "||" in str(r.get("if")) for r in rules) or (
-            flow and not plain_strings(body if inline(job).startswith("{") else rules)
-        ):
-            if key == "workflow":
-                return None
-            if node is not None:
-                blocked.add(id(node))
-            continue
-        entries = rule_entries(job, rules) if flow else mappings(node)
-        changed |= flow and bool(entries)
-        changed |= restore_rule_conditions(entries, rules, default)
-    if not changed:
-        return None
-    return {
-        key
-        for key in keys(doc)
-        if blocked and id(child(inherited(doc, child(doc, key))[0], "rules")) in blocked
-    }
-
-
-def inline_triggers(raw: Node | None, triggers: object) -> Node | None:
-    push = child(raw, "push")
-    branches = inline(child(push, "branches"))
-    if inline(raw).startswith("[") and isinstance(triggers, list):
-        return {ITEMS: triggers}
-    if not isinstance(triggers, dict):
-        return None
-    if inline(raw).startswith("{"):
-        events: Node = {
-            str(k): {}
-            for k, v in triggers.items()
-            if not (isinstance(v, dict) and "types" in v)
-        }
-    elif inline(push).startswith("{") or (
-        branches.startswith("[") and not branches.endswith("]")
-    ):
-        events = dict(raw or {})
-    else:
-        return None
-    filters = triggers.get("push")
-    if isinstance(filters, dict):
-        events["push"] = {
-            str(k): {ITEMS: v} if isinstance(v, list) else {VALUE: str(v)}
-            for k, v in filters.items()
-        }
-    return events
-
-
-def restore_workflow(
-    doc: Node, data: dict[object, object], default: str
-) -> set[str] | None:
-    raw = child(doc, "on")
-    loaded = data.get(True, data.get("on"))
-    triggers = inline_triggers(raw, loaded)
-    if triggers is not None:
-        structure = loaded
-        if not inline(raw) and isinstance(loaded, dict):
-            structure = loaded.get("push")
-        if not plain_strings(structure):
-            return None
-        doc["on"] = triggers
-    changed = triggers is not None
-    jobs = data.get("jobs")
-    raw_jobs = child(doc, "jobs")
-    blocked: set[str] = set()
-    if isinstance(jobs, dict):
-        for key, job in jobs.items():
-            if not isinstance(job, dict):
+        for entry, rule in zip(entries, rules, strict=True):
+            value = rule.get("if") if isinstance(rule, dict) else None
+            if not isinstance(value, str):
                 continue
-            gate = job.get("if")
-            if isinstance(gate, str) and "||" in gate:
-                blocked.add(str(key))
-                continue
-            changed |= restore_condition(
-                child(child(raw_jobs, str(key)), "if"), gate, default
-            )
-    if not changed:
-        return None
-    return blocked | {
-        key
-        for key in keys(raw_jobs)
-        if blocked.intersection(listed(child(child(raw_jobs, key), "needs")))
-    }
-
-
-def deploy_starts(
-    name: str,
-    source: str,
-    data: dict[object, object] | None,
-    default: str,
-    release: str,
-) -> Deploys:
-    read, restore = (
-        (gitlab_deploys, restore_rules)
-        if name == ".gitlab-ci.yml"
-        else (github_deploys, restore_workflow)
-    )
-    doc = outline(with_default(source, default))
-    raw = read(doc, release)
-    blocked = restore(doc, data, default) if data is not None and raw else None
-    if blocked is not None:
-        for job, ways in read(doc, release).items():
-            if job in blocked:
-                continue
-            previous = raw[job]
-            for way in ways:
-                if way not in previous and not (
-                    ANY in previous and way.startswith("a push to ")
-                ):
-                    previous.append(way)
-    return raw
+            if "||" in value:
+                return
+            gate = child(entry, "if")
+            if gate and gate.get(CONTINUED):
+                changes.append((gate, value))
+    for gate, value in changes:
+        gate[VALUE] = with_default(value.replace("\n", " ").strip(), default)
 
 
 def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
@@ -732,12 +581,14 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
     for name, source in sorted(ci.items()):
         loaded = ci_document(name, source) if has_yaml else None
-        jobs = deploy_starts(
-            name, source, loaded[0] if loaded else None, default, release
-        )
-        for job, ways in jobs.items():
-            hits += findings(name, job, ways, release)
-            first = first or f"{name}: job `{job}`"
+        gitlab = name == ".gitlab-ci.yml"
+        doc = outline(with_default(source, default))
+        if loaded is not None:
+            folded_conditions(doc, loaded[0], default, gitlab)
+        read = gitlab_hits if gitlab else github_hits
+        found, job = read(name, doc, release)
+        hits += found
+        first = first or (f"{name}: job `{job}`" if job else "")
         if has_yaml and base and base != release:
             staged_hits += staging_hits(name, source, loaded, release, default, done)
     if first and base == release:
