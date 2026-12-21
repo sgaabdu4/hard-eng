@@ -19,6 +19,7 @@ pub mod project;
 pub mod record;
 pub mod report;
 pub mod rules;
+pub mod stage;
 pub mod store;
 pub mod tools;
 pub mod tsc;

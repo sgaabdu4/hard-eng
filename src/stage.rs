@@ -1,0 +1,240 @@
+use crate::decision::Found;
+use crate::record::Outcome;
+use crate::tools::sha256_hex;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    TaskRequest,
+    BasePush,
+    ReleaseRequest,
+    ReleasePush,
+}
+
+impl Stage {
+    pub fn earlier(self) -> &'static [Stage] {
+        match self {
+            Stage::TaskRequest => &[],
+            Stage::BasePush => &[Stage::TaskRequest],
+            Stage::ReleaseRequest => &[Stage::TaskRequest, Stage::BasePush],
+            Stage::ReleasePush => &[Stage::TaskRequest, Stage::BasePush, Stage::ReleaseRequest],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Tree,
+    Diff,
+    Staging,
+    Production,
+}
+
+impl Class {
+    fn word(self) -> &'static str {
+        match self {
+            Class::Tree => "tree",
+            Class::Diff => "diff",
+            Class::Staging => "staging",
+            Class::Production => "production",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobSpec {
+    pub name: String,
+    pub class: Class,
+    pub definition: String,
+    pub tools: String,
+    pub scope: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Now {
+    pub repo: String,
+    pub stage: Stage,
+    pub workflow: String,
+    pub run_id: String,
+    pub tree: String,
+    pub base: String,
+    pub source_holds_base: bool,
+}
+
+/// Every field is host-attested, or derived by the caller from host facts only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Witness {
+    pub repo: String,
+    pub stage: Stage,
+    pub workflow: String,
+    pub run_id: String,
+    pub job: String,
+    pub tree: String,
+    pub head_holds_base: bool,
+    pub attempt: u32,
+    pub newest_attempt: u32,
+    pub job_conclusion: Outcome,
+    pub ran_steps: bool,
+    pub scope: Vec<String>,
+}
+
+/// `witness` is host-attested; `found` and `scope` are run-written and may only make a job run again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prior {
+    pub witness: Witness,
+    pub found: Found,
+    pub scope: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    NoPrior,
+    BaseNotInSource,
+    OtherRepository,
+    SameStage,
+    CurrentRun,
+    OtherWorkflow,
+    OtherJob,
+    OtherTree,
+    OlderAttempt,
+    NotSuccess,
+    HeadLacksBase,
+    NoWork,
+    NoRecord,
+    RecordExpired,
+    RecordUnreadable,
+    RecordAmbiguous,
+    ForgedWriter,
+    OtherRun,
+    OtherInputs,
+    ScopeNotHeld,
+    StoreHit,
+    LiveJob,
+    StagingOnRelease,
+    ProductionOffRelease,
+}
+
+impl Reason {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Reason::NoPrior => "no-prior",
+            Reason::BaseNotInSource => "base-not-in-source",
+            Reason::OtherRepository => "other-repository",
+            Reason::SameStage => "same-stage",
+            Reason::CurrentRun => "current-run",
+            Reason::OtherWorkflow => "other-workflow",
+            Reason::OtherJob => "other-job",
+            Reason::OtherTree => "other-tree",
+            Reason::OlderAttempt => "older-attempt",
+            Reason::NotSuccess => "not-success",
+            Reason::HeadLacksBase => "head-lacks-base",
+            Reason::NoWork => "no-work",
+            Reason::NoRecord => "no-record",
+            Reason::RecordExpired => "record-expired",
+            Reason::RecordUnreadable => "record-unreadable",
+            Reason::RecordAmbiguous => "record-ambiguous",
+            Reason::ForgedWriter => "forged-writer",
+            Reason::OtherRun => "other-run",
+            Reason::OtherInputs => "other-inputs",
+            Reason::ScopeNotHeld => "scope-not-held",
+            Reason::StoreHit => "store-hit",
+            Reason::LiveJob => "live-job",
+            Reason::StagingOnRelease => "staging-on-release",
+            Reason::ProductionOffRelease => "production-off-release",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Run {
+        job: String,
+        why: Reason,
+    },
+    Covered {
+        job: String,
+        run_id: String,
+        attempt: u32,
+    },
+    Refused {
+        job: String,
+        reason: Reason,
+    },
+}
+
+pub fn identity(job: &JobSpec, tree: &str, base: &str) -> String {
+    let mut parts = vec![
+        job.name.as_str(),
+        job.class.word(),
+        job.definition.as_str(),
+        job.tools.as_str(),
+        tree,
+    ];
+    if job.class == Class::Diff {
+        parts.push(base);
+    }
+    let mut text = String::new();
+    for part in parts {
+        text.push_str(&part.len().to_string());
+        text.push(':');
+        text.push_str(part);
+    }
+    sha256_hex(text.as_bytes())
+}
+
+fn check(holds: bool, reason: Reason) -> Result<(), Reason> {
+    if holds { Ok(()) } else { Err(reason) }
+}
+
+pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
+    let Found::Record(record) = &prior.found else {
+        return Err(Reason::NoRecord);
+    };
+    check(
+        record.inputs == identity(job, &now.tree, &now.base),
+        Reason::OtherInputs,
+    )
+}
+
+pub fn plan(now: &Now, jobs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) -> Vec<Verdict> {
+    jobs.iter()
+        .map(|job| {
+            verdict(
+                now,
+                job,
+                priors.get(&job.name).map_or(&[][..], Vec::as_slice),
+            )
+        })
+        .collect()
+}
+
+fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
+    let name = job.name.clone();
+    match (job.class, now.stage) {
+        (Class::Staging | Class::Production, _) => Verdict::Run {
+            job: name,
+            why: Reason::LiveJob,
+        },
+        (Class::Tree | Class::Diff, _) => {
+            let mut first = None;
+            for prior in priors {
+                match trust(now, job, prior) {
+                    Ok(()) => {
+                        return Verdict::Covered {
+                            job: name,
+                            run_id: prior.witness.run_id.clone(),
+                            attempt: prior.witness.attempt,
+                        };
+                    }
+                    Err(reason) => {
+                        first.get_or_insert(reason);
+                    }
+                }
+            }
+            Verdict::Run {
+                job: name,
+                why: first.unwrap_or(Reason::NoPrior),
+            }
+        }
+    }
+}
