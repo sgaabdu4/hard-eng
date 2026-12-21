@@ -822,17 +822,61 @@ fn a_declined_point_stays_settled_and_a_new_point_at_its_place_is_open() {
         Ok(Step::Clean),
         "declined after it was named again"
     );
-    history.push(decline(1, "a second reason"));
-    assert_eq!(step(&history), Ok(Step::Clean), "declined two times");
     for _ in 0..8 {
         history.push(read(&[]));
         assert_eq!(step(&history), Ok(Step::Clean));
     }
-    history.push(decline(1, "after it closed"));
-    assert_eq!(step(&history), Ok(Step::Clean), "declined after it closed");
     history.push(read(&[same()]));
     assert_eq!(numbers(&history), Ok(vec![2]));
     assert_eq!(step(&history), Ok(Step::Repair));
+}
+
+#[test]
+fn only_an_open_point_can_be_declined() {
+    let a = || must("a.rs", 3, "c");
+    let worth = || finding(Kind::WorthFixing, place("a.rs", 3), &[], "w");
+    let why = |point| decline(point, "why");
+    let clean = Ok(Step::Clean);
+    for (row, history, wanted) in [
+        ("open must fix", vec![read(&[a()]), why(1)], clean.clone()),
+        (
+            "open worth fixing",
+            vec![read(&[worth()]), why(1)],
+            clean.clone(),
+        ),
+        (
+            "open and named again",
+            vec![read(&[a()]), read(&[named(1, a())]), why(1)],
+            clean,
+        ),
+        (
+            "unknown",
+            vec![read(&[a()]), why(2)],
+            Err(Fault::DeclineOfUnknownPoint(number(2))),
+        ),
+        (
+            "already declined",
+            vec![read(&[a()]), why(1), why(1)],
+            Err(Fault::DeclinedPoint(number(1))),
+        ),
+        (
+            "declined, then closed",
+            vec![read(&[a()]), why(1), read(&[]), why(1)],
+            Err(Fault::DeclinedPoint(number(1))),
+        ),
+        (
+            "closed by a clean round",
+            vec![read(&[a()]), read(&[]), why(1)],
+            Err(Fault::ClosedPoint(number(1))),
+        ),
+        (
+            "closed by a new point in the same file",
+            vec![read(&[a()]), read(&[a()]), why(1)],
+            Err(Fault::ClosedPoint(number(1))),
+        ),
+    ] {
+        assert_eq!(step(&history), wanted, "{row}");
+    }
 }
 
 #[test]
@@ -884,8 +928,8 @@ fn only_a_must_fix_that_is_not_declined_makes_a_file_repeated() {
             Ok(Step::Repair),
         ),
         (
-            "first declined after the next round",
-            vec![read(&[a()]), read(&[a(), b()]), why(1)],
+            "declined after both rounds held it",
+            vec![read(&[a()]), read(&[named(1, a()), b()]), why(1)],
             Ok(Step::Repair),
         ),
         (
