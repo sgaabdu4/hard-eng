@@ -191,28 +191,28 @@ def test_a_gate_of_another_shard_owes_the_proof_to_that_shard(
 
 
 @pytest.fixture
-def failed_shard(runner: ModuleType, shard_project: Path) -> tuple[list[Group], str]:
+def failed_shard(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Owe:
     groups, chosen, fix = _shard_fix(shard_project)
     test_a = shard_project / "tests/test_a.py"
     test_a.write_text(test_a.read_text().replace("pass", "assert False"))
     assert _first_shard(runner, groups, chosen) is True
     assert runner.FAILED_GATES == ["./tests@shard"]
-    return chosen, fix
+
+    def owed(*names: str) -> list[str]:
+        cands = _shard_cands(fix, *names)
+        failed = runner.FAILED_GATES
+        return _owed(shard_project, capsys, monkeypatch, chosen, cands, failed, "1")
+
+    return owed
 
 
-def test_a_failed_shard_keeps_the_split_of_the_other_shard(
-    runner: ModuleType,
-    shard_project: Path,
-    failed_shard: tuple[list[Group], str],
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chosen, fix = failed_shard
-    cands = _shard_cands(fix, "tests/test_a.py", "tests/test_b.py")
-    out = _owed(
-        shard_project, capsys, monkeypatch, chosen, cands, runner.FAILED_GATES, "1"
-    )
-    assert out == [
+def test_a_failed_shard_keeps_the_split_of_the_other_shard(failed_shard: Owe) -> None:
+    assert failed_shard("tests/test_a.py", "tests/test_b.py") == [
         f"Hard Eng: regression proof owed: {SHARD_FAILED}: `tests/test_a.py::test_it`.",
         "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
         "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
@@ -220,18 +220,11 @@ def test_a_failed_shard_keeps_the_split_of_the_other_shard(
 
 
 def test_a_failed_gate_whose_split_keeps_every_test_here_prints_no_shard_line(
-    runner: ModuleType,
-    shard_project: Path,
-    failed_shard: tuple[list[Group], str],
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
+    failed_shard: Owe,
 ) -> None:
-    chosen, fix = failed_shard
-    cands = _shard_cands(fix, "tests/test_a.py")
-    out = _owed(
-        shard_project, capsys, monkeypatch, chosen, cands, runner.FAILED_GATES, "1"
+    assert failed_shard("tests/test_a.py") == _expect(
+        SHARD_FAILED, "tests/test_a.py::test_it"
     )
-    assert out == _expect(SHARD_FAILED, "tests/test_a.py::test_it")
 
 
 def test_a_failed_gate_with_no_saved_split_owes_each_proof_to_it(
