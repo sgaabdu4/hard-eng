@@ -354,3 +354,69 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
         "from each Bun test run. Remove it from Git and ignore it: "
         "`git rm --cached coverage/coverage-final.json`."
     )
+
+
+@pytest.mark.parametrize(
+    ("home", "tests", "rerun"),
+    [
+        (".", False, "Rerun: python3 .hooks/hard-eng.py check"),
+        ("web", False, "Rerun: python3 .hooks/hard-eng.py check"),
+        (
+            "web",
+            True,
+            "Rerun: python3 .hooks/hard-eng.py check --gate web/dead-code-duplicates",
+        ),
+    ],
+    ids=["shared", "no-tests-gate", "tests-gate"],
+)
+def test_the_rerun_line_of_a_failed_coverage_reader_is_a_command_that_runs(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    home: str,
+    tests: bool,
+    rerun: str,
+) -> None:
+    checks = [*OTHER, TESTS, SCAN] if tests else [SCAN]
+    web = project(
+        tmp_path, monkeypatch, runner, checks, "javascript" if tests else None
+    )
+    (web / "calls.txt").write_text("0")
+    if home == ".":
+        config: dict[str, list[Gate]] = {"packages": [], "shared": [SCAN]}
+        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    assert runner.check() == 1
+    printed = capsys.readouterr().out.splitlines()
+    assert [line for line in printed if line.startswith("Rerun:")] == [rerun]
+    words = rerun.split()
+    named = words[words.index("--gate") + 1] if "--gate" in words else None
+    runner.FAILED_GATES.clear()
+    assert runner.check(gate=named) == 1
+
+
+@pytest.mark.parametrize("shard", ["rest", "1"])
+def test_a_coverage_reader_asked_with_a_shard_is_refused_by_name(
+    capsys: pytest.CaptureFixture[str], shard: str
+) -> None:
+    from check_scope import select_gate
+
+    pytest_tests: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["uv", "run", "pytest"],
+        "shards": 2,
+        "report": {
+            "type": "python-tests",
+            "tests": "coverage/junit.xml",
+            "coverage": "coverage/coverage.json",
+        },
+    }
+    groups: list[Group] = [{"path": "web", "checks": [pytest_tests, SCAN]}]
+    with pytest.raises(ValueError) as refused:
+        select_gate(groups, "web/dead-code-duplicates", shard)
+    assert str(refused.value) == (
+        "--gate web/dead-code-duplicates reads coverage, so it runs with the tests "
+        "gates of web, which --shard can leave out. Run it without --shard."
+    )
+    assert capsys.readouterr().out == ""
