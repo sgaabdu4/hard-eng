@@ -65,10 +65,10 @@ def _refusals(
     lines = (
         []
         if base.removeprefix("origin/")
-        else [f"Hard Eng: the base {ascii(base)} names no branch; nothing was joined."]
+        else [f"Hard Eng: the base {base!a} names no branch; nothing was joined."]
     )
     lines += [
-        f"Hard Eng: {ascii(name)} holds a control or line-break character; nothing was joined."
+        f"Hard Eng: {name!a} holds a control or line-break character; nothing was joined."
         for name in (base, *members)
         if any(char < " " or char in BREAKS for char in name)
     ]

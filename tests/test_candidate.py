@@ -723,7 +723,7 @@ def test_a_clone_with_no_identity_still_joins(
 
 
 def _refused(base: str) -> str:
-    return f"Hard Eng: the base {ascii(base)} names no branch; nothing was joined."
+    return f"Hard Eng: the base {base!a} names no branch; nothing was joined."
 
 
 def test_an_empty_base_is_refused(
@@ -745,7 +745,7 @@ def test_an_empty_base_is_refused(
 
 
 def _unsafe(name: str) -> str:
-    return f"Hard Eng: {ascii(name)} holds a control or line-break character; nothing was joined."
+    return f"Hard Eng: {name!a} holds a control or line-break character; nothing was joined."
 
 
 def test_a_name_with_a_control_or_line_break_character_is_refused(
