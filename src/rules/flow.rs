@@ -655,9 +655,7 @@ fn known_position(id: &Node, target: bool) -> bool {
             "if_statement" | "while_statement" | "do_statement" => !direct || field("condition"),
             "pair_pattern" => !direct || field("key"),
             "enum_entry" => id.lang() == &Language::Dart && !field("name"),
-            "constant_pattern" | "labeled_statement" | "setter_signature" => {
-                id.lang() == &Language::Dart
-            }
+            "constant_pattern" | "labeled_statement" => id.lang() == &Language::Dart,
             _ if dart_constructor(&parent) => true,
             "export_statement" => {
                 !direct
