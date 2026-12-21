@@ -11,7 +11,7 @@ FIX_RULES = (
     "dead code, and make no other repair. Add no new behaviour beyond the intended "
     "outcome, and do no rebase onto an unmerged branch. A finding can cite a line that "
     "this change did not change. If the base gives the same fault with no part of this "
-    "change, decline the finding in a `Review declined` line with that evidence. Report "
+    "change and no check reports it, decline the finding in a `Review declined` line with that evidence. Report "
     "that base fault to the user as its own task; it does not block this change. If this "
     "change made the fault reachable, fix the change. Fix a fault in a part that "
     "the intended outcome needs with the smallest correct change: a check in the "
