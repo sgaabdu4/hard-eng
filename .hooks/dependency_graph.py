@@ -106,18 +106,42 @@ def gate_failed(group: Group, gate: Gate, failed: set[str]) -> bool:
     return gate_key(group, gate, None) in failed
 
 
-def failed_locks(
-    groups: list[Group], failed: set[str], installs: Mapping[str, bool] | None
-) -> set[int]:
+def failed_locks(root: Path, groups: list[Group], failed: set[str]) -> set[str]:
     from process_group import install_key
 
-    return {
+    if not failed:
+        return set()
+    broken = {
         id(gate)
         for group in groups
-        if not installs or not installs.get(install_key(group))
         for gate in group["checks"]
         if gate.get("role") == "lockfiles" and gate_failed(group, gate, failed)
     }
+    return {
+        install_key(group)
+        for group in groups
+        if broken
+        and any(
+            id(gate) in broken
+            for gate in service_grants(root, group).get("lockfiles", ())
+        )
+    }
+
+
+def setup_block(
+    group: Group, gate: Gate, installs: Mapping[str, bool] | None, locks: set[str]
+) -> str | None:
+    import run_recap
+    from process_group import INSTALL_ROLES, install_key
+
+    key = install_key(group)
+    if key in locks:
+        return run_recap.LOCKFILE
+    if installs is None or installs.get(key) is True:
+        return None
+    if key in installs or any(g.get("role") in INSTALL_ROLES for g in group["checks"]):
+        return run_recap.blocked("install", group, gate)
+    return None
 
 
 def independent_tests(
