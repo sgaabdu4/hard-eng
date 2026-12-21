@@ -181,7 +181,7 @@ def _called(asked: Asked, files: dict[str, object]) -> None:
 
 INNER = "./.github/workflows/inner.yml"
 DEEP = "./.github/workflows/deep.yml"
-NESTED = {
+NESTED: dict[str, tuple[dict[str, object], str | None]] = {
     f"{depth}-{holds}": (
         {"shared.yml": {JOB if holds == "key" else "unit": PLAIN}}
         if depth == "one-level"
