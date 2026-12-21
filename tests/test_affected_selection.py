@@ -764,21 +764,22 @@ BOTH_APPS = ("README.md", "apps/web/page.txt", "apps/api/page.txt")
 @pytest.mark.parametrize(
     ("caller", "proven", "changed", "reason"),
     [
-        (False, True, BOTH_APPS, OWN_REASON),
-        (False, True, ("settings.txt",), ROOT_REASON),
-        (False, False, BOTH_APPS, RULE_FILE_REASON),
-        (False, False, ("settings.txt",), ROOT_REASON),
-        (True, True, BOTH_APPS, OWN_REASON),
-        (True, True, ("settings.txt",), ROOT_REASON),
-        (True, True, ("README.md",), CALLER_REASON),
-        (True, False, BOTH_APPS, CALLER_REASON),
+        ("", True, BOTH_APPS, OWN_REASON),
+        ("", True, ("settings.txt",), ROOT_REASON),
+        ("", False, BOTH_APPS, RULE_FILE_REASON),
+        ("", False, ("settings.txt",), ROOT_REASON),
+        ("runs", True, BOTH_APPS, OWN_REASON),
+        ("runs", True, ("settings.txt",), ROOT_REASON),
+        ("runs", True, ("README.md",), CALLER_REASON),
+        ("read", True, ("README.md",), RULE_FILE_REASON),
+        ("runs", False, BOTH_APPS, CALLER_REASON),
     ],
 )
 def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    caller: bool,
+    caller: str,
     proven: bool,
     changed: tuple[str, ...],
     reason: str,
@@ -787,7 +788,8 @@ def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
     if caller:
         runs = "  lint:\n    steps:\n      - run: python3 .hooks/hard-eng.py check\n"
         monkeypatch.setattr(
-            "test_caller_workflow_permissions.CI_CALLER_YAML", CI_CALLER_YAML + runs
+            "test_caller_workflow_permissions.CI_CALLER_YAML",
+            CI_CALLER_YAML + (runs if caller == "runs" else ""),
         )
         base = _seed_caller_update_repo(release, monkeypatch)[1]
     else:
@@ -799,8 +801,9 @@ def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
         (target / name).write_text("project change\n")
     commit(target, "project change on the updated branch")
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=proven))
+    reads = [".github/workflows/ci.yml"] if caller == "read" else []
     groups: list[Group] = [
-        {"path": path, "checks": [], "depends_on": []}
+        {"path": path, "checks": [], "depends_on": [], "impact_inputs": reads}
         for path in ("apps/web", "apps/api")
     ]
     groups.append({"path": ".", "checks": []})
@@ -843,6 +846,11 @@ def gates_change(
         (ENTRIES, [*ENTRIES[:2], entry("c", "b")], ["c"]),
         (ENTRIES, [ENTRIES[0], entry("b"), ENTRIES[2]], ["b"]),
         (ENTRIES, [entry("d"), *ENTRIES], ["d"]),
+        (
+            [entry("."), *ENTRIES],
+            [entry("."), *ENTRIES[:2], entry("c", word="y")],
+            [".", "c"],
+        ),
         (
             [*ENTRIES, READER],
             [*ENTRIES[:2], entry("c", word="y"), READER],
@@ -888,7 +896,7 @@ def test_a_gates_file_change_selects_the_packages_whose_own_entries_changed(
         (
             gates_text(ENTRIES, nightly_e2e={"enabled": False}),
             gates_text([*ENTRIES, entry("d")], nightly_e2e={"enabled": False}),
-            f"{GATES} holds a setting that Hard Eng does not know: nightly_e2e.",
+            f"{GATES} holds a setting with no package scope: nightly_e2e.",
         ),
         (
             gates_text(ENTRIES),
