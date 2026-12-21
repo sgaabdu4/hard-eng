@@ -171,9 +171,7 @@ def test_a_file_with_no_recorded_time_weighs_the_90th_percentile(
     (tmp_path / shards.SHARD_TIMES_FILE).write_text(json.dumps(ten))
     for size in (1, 10**6):
         sizes = {name: 100 for name in ten} | {file_name("new"): size}
-        weights = shards.shard_weights(
-            tmp_path, pytest_group(".", []), tmp_path, sizes
-        )
+        weights = shards.shard_weights(tmp_path, pytest_group(".", []), tmp_path, sizes)
         assert weights[file_name("new")] == 9000
         assert weights[file_name("t05")] == 5000
 
@@ -210,7 +208,11 @@ def test_two_runs_on_one_commit_give_equal_lists_on_every_shard(
     first, second = tmp_path / "first", tmp_path / "second"
     first.mkdir()
     build(first, SIZES, TIMES)
-    for words in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-qm", "one")):
+    for words in (
+        ("init", "-q", "-b", "main"),
+        ("add", "-A"),
+        ("commit", "-qm", "one"),
+    ):
         git(first, *words)
     git(tmp_path, "clone", "-q", str(first), str(second))
     found = []
@@ -240,7 +242,9 @@ def test_unchanged_families_keep_the_lists_of_the_base_branch(
     assert lists(tmp_path) == expected
 
 
-NAMES = "{} test file(s) have no recorded time; give shard-times a CI run that ran them:\n"
+NAMES = (
+    "{} test file(s) have no recorded time; give shard-times a CI run that ran them:\n"
+)
 
 
 def times_project(root: Path, previous: dict[str, int]) -> None:
