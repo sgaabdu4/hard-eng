@@ -96,6 +96,16 @@ def stage_faults(root: Path, path: Path, error: ValueError) -> ValueError:
     return PlanFaults([f"{name}: {entry}" for entry in entries])
 
 
+def history_jobs(root: Path, point: str | None) -> list[Callable[[], object]]:
+    from plan_hotfix import hotfix_problem
+    from plan_order import order_problem
+
+    return [
+        lambda: order_problem(root, point),
+        lambda: hotfix_problem(root, point),
+    ]
+
+
 def judge_plans(jobs: list[Callable[[], object]], root: Path, point: str | None) -> str:
     from typing import cast
 
