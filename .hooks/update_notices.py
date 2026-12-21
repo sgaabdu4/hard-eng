@@ -14,6 +14,7 @@ from update_runner import (
     UpdateNeeded,
     last_result,
     revision_at,
+    update_blocker,
     update_running,
 )
 
@@ -42,6 +43,31 @@ def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
     held = revision_at(root, tip)
     left_over = held is not None and held == revision_at(root, UPDATE_REF)
     return LEFT_OVER if left_over and REPAIR_SUBJECT not in subjects else UNFINISHED
+
+
+def base_note(root: Path) -> str:
+    """The step that makes the shipping base of the current commit and of the default branch equal, when the update is built on another branch than the current commit names; empty else. It reads this clone alone."""
+    from debt_change import committed_base, default_branch
+
+    if update_blocker(root) is not None:
+        return ""
+    default, named = default_branch(root)
+    mine, built = committed_base(root, "HEAD"), named or default
+    if not (default and mine) or mine == built:
+        return ""
+    rerun = "then run `git fetch origin` and `python3 .hooks/hard-eng.py update`."
+    if not named:
+        return (
+            f"This branch names the shipping base `{mine}`, and origin/{default} names "
+            f"none. The update is built on `{built}`. To build it on `{mine}`, {default} "
+            f"must take the setting first, by a release; {rerun}"
+        )
+    return (
+        f"The shipping base differs: `shipping.base` is `{named}` on origin/{default} and "
+        f"`{mine}` on this branch. The update is built on `{built}`. To build it on "
+        f"`{mine}`, bring that value to {default} by a release, {rerun} To keep "
+        f"`{named}`, set `shipping.base` to `{named}` in hard-eng.gates.json on this branch."
+    )
 
 
 def _git_changed_paths(root: Path, tip: str, head: str) -> set[str] | None:

@@ -35,6 +35,7 @@ from source_trees import release_scaffold
 from submodules import update_submodules
 from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
+    NO_NEWER,
     REPAIR_SUBJECT,
     commit_update,
     current_head,
@@ -636,12 +637,12 @@ def repair_current_hook(root: Path, previous: str) -> str:
     if not pre_push_missing(root) and not hook_chain.foreign_hook(
         root, hook_chain.locate(root)[1]
     ):
-        return f"No newer CI-verified Hard Eng revision is available{worktree}."
+        return f"{NO_NEWER}{worktree}."
     with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
         source, old = fetch_sources(Path(temporary), previous, previous)
         _, _, hook, _ = update_plan(root, source, old)
         install_planned_hook(root, hook)
-    return "No newer CI-verified Hard Eng revision is available; installed the missing pre-push hook."
+    return f"{NO_NEWER}; installed the missing pre-push hook."
 
 
 def repair_installation(root: Path, previous: str) -> str:
@@ -669,7 +670,7 @@ def repair_installation(root: Path, previous: str) -> str:
     added: dict[str, str | None] = {
         name: link for name, link in links.items() if link is not None
     }
-    status = "No newer CI-verified Hard Eng revision is available"
+    status = NO_NEWER
     if install_planned_hook(root, hook):
         status += "; installed the missing pre-push hook"
     status += hook_chain.install_worktree_hook(root)

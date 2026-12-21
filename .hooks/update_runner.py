@@ -28,6 +28,7 @@ UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
 UPDATE_SUBJECT = "Update Hard Eng to "
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
+NO_NEWER = "No newer CI-verified Hard Eng revision is available"
 CI_STEP = "CI setup pending: add a `shipping` block with the project's checks and a measured ci_seconds budget to hard-eng.gates.json and merge it to the base branch, then rerun setup"
 HEX_REVISION = re.compile(r"[0-9a-f]{40}")
 
@@ -376,6 +377,7 @@ def locked_update(
                 "wait for its result instead of starting another"
             )
         from stale_updates import remove_stale_candidates
+        from update_notices import base_note
 
         remove_stale_candidates(root)
         try:
@@ -384,9 +386,10 @@ def locked_update(
             if repair:
                 record_result(root, failed_update(error))
             raise
-        if repair:
-            record_result(root, outcome)
-        return outcome
+        if not repair:
+            return outcome
+        record_result(root, outcome)
+        return "\n".join(filter(None, (outcome, base_note(root))))
 
 
 def update_attempt(head: str, revision: str) -> str:
@@ -809,7 +812,10 @@ def build_update(
         revision = installed_revision(candidate)
         landed = built_commit(candidate, tip)
     if landed is None or not isinstance(revision, str):
-        return outcome
+        head, sep, tail = outcome.partition("\n")
+        if head.startswith(NO_NEWER):
+            head += f" It compared the release on origin/{base}."
+        return head + sep + tail
     refuse_untracked_overlap(
         root,
         tip,
@@ -901,6 +907,7 @@ def stop_group(update: "subprocess.Popen[bytes]") -> None:
 def run_update(root: Path, *, take_update: bool = False) -> int:
     """Hold the repository's update lock while one update runs in its own process group."""
     from stale_updates import remove_stale_candidates
+    from update_notices import base_note
 
     with lock_file(root).open("a") as handle:
         if not exclusive(handle):
@@ -940,7 +947,7 @@ def run_update(root: Path, *, take_update: bool = False) -> int:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         tidy(root)
     result = last_result(root)
-    print(result)
+    print("\n".join(filter(None, (result, base_note(root)))))
     return 1 if "Hard Eng update failed" in result.partition("\n")[0] else 0
 
 
