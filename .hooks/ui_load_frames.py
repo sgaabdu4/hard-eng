@@ -62,7 +62,7 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
 const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, holds, busy, shapes, controls });
+return JSON.stringify({ blank, parts, ran, holds, busy, shapes, controls, headings });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
 SEEN_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE); };
 const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
@@ -87,6 +87,12 @@ const busy = {}, busyCounts = {};
 for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
   if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || worded.has(el);
+}
+const headings = {}, headingCounts = {};
+for (const el of [...document.querySelectorAll("h1,h2")].filter(seen)) {
+  const count = (headingCounts[el.localName] = (headingCounts[el.localName] || 0) + 1);
+  const words = worded.has(el) ? el.innerText.replace(/\\s+/g, " ").trim() : "";
+  if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words) };
 }
 const labelOf = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
 const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter((el) => seen(el) && !framed.has(el)).map((el) => ({ words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el) }));"""
@@ -134,7 +140,7 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, and each button and link that is no frame part."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link that is no frame part, and the words of each h1 and h2 of the first screen."""
     from browser import HIDE_JS
 
     return (
@@ -221,7 +227,7 @@ def frames_before_code(
 
 
 def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding]:
-    """A blank page or a missing frame part before the code runs, a frame part that is missing or moved while the data loads, and a busy region that shows nothing then."""
+    """A blank page or a missing frame part before the code runs, a frame part that is missing or moved while the data loads, a busy region that shows nothing then, and a heading that shows other words then."""
     parts = cast(dict[str, list[int]], loaded["parts"])
     early = cast(dict[str, list[int]], before["parts"])
     held = cast(dict[str, list[int]], loading["parts"])
@@ -240,7 +246,7 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
         if part not in held
         or any(abs(a - b) > MOVE_PX for a, b in zip(box, held[part], strict=True))
     ]
-    return found + moved + empty_busy(loading)
+    return found + moved + empty_busy(loading) + changed_headings(loading, loaded)
 
 
 def empty_busy(held: Frame) -> list[Finding]:
@@ -249,6 +255,27 @@ def empty_busy(held: Frame) -> list[Finding]:
         return []
     busy = cast(dict[str, bool], held["busy"])
     return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
+
+
+def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
+    """Each h1 and h2 that shows words on the held page and other words at the same place in the order on the loaded page, counted for each tag; a heading with no words is a placeholder."""
+    if not held.get("holds"):
+        return []
+    before, after = (
+        cast(dict[str, dict[str, str]], frame["headings"]) for frame in (held, loaded)
+    )
+    return [
+        {
+            "rule": "changed-heading",
+            "at": at,
+            "held": heading["shown"][:30],
+            "loaded": after[at]["shown"][:30],
+        }
+        for at, heading in before.items()
+        if heading["words"]
+        and at in after
+        and after[at]["words"] not in ("", heading["words"])
+    ]
 
 
 def overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
