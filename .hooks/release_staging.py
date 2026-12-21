@@ -1,7 +1,6 @@
 """No request into the release branch starts a staging deploy job, or a job that needs one, in a GitHub workflow or a GitLab pipeline: read from the document that PyYAML loads, with only exact pass forms, and a value of another shape refused as unread."""
 
 import re
-from collections import Counter
 from collections.abc import Callable
 
 from release_deploys import VALUE, Node, staging
@@ -9,6 +8,7 @@ from release_deploys import VALUE, Node, staging
 GLOB_MARKS = set("*?[+!")
 COMPARISON = re.compile(r"\s*([A-Za-z_][\w.-]*)\s*(==|!=)\s*'((?:[^']|'')*)'\s*")
 BRANCH_RULE = re.compile(r'\$CI_COMMIT_BRANCH == "[^"$\s]+"')
+SHARED = "If another job shares the job's lines through an alias, `!reference`, `extends` or a template, change them so that only the jobs that must not run on the release request get the guard"
 
 
 class Unread(Exception):
@@ -204,7 +204,6 @@ def github_stopped(
 
 def github_staging(
     name: str,
-    text: str,
     loaded: tuple[dict[object, object], dict[str, dict[object, object]]],
     release: str,
     done: str,
@@ -229,12 +228,11 @@ def github_staging(
         stop = github_stopped(jobs, job, release, target, frozenset())
         if stop:
             continue
-        what, sure = role(job, deploy, needs, kinds)
         unread = stop is None and not unsure(job, deploy, needs)
         unread = unread or None in events.values()
-        way = f"a pull request into `{release}`"
-        fix = done + github_fix(text, job, jobs[job], release, sure and not unread)
-        hits.append(staging_finding(name, job, what, way, unread, fix))
+        way = f"a pull request into `{release}`{blind(unread, job, deploy, needs)}"
+        what = role(job, deploy, needs, kinds)
+        hits.append(staging_finding(name, job, what, way, done + github_fix(release)))
     return hits
 
 
@@ -418,7 +416,6 @@ def workflow_made(
 
 def gitlab_staging(
     name: str,
-    text: str,
     loaded: tuple[dict[object, object], dict[str, dict[object, object]]],
     release: str,
     default: str,
@@ -450,13 +447,11 @@ def gitlab_staging(
     ).items():
         stop = gitlab_stopped(jobs, job, judge, frozenset())
         if not stop:
-            way = f"a merge request into `{release}`"
-            what, sure = role(job, deploy, needs, kinds)
             unread = stop is None and not unsure(job, deploy, needs)
-            fix = done + gitlab_fix(
-                text, data, job, jobs[job], release, sure and not unread
-            )
-            found[job] = staging_finding(name, job, what, way, unread, fix)
+            way = f"a merge request into `{release}`{blind(unread, job, deploy, needs)}"
+            what = role(job, deploy, needs, kinds)
+            fix = done + gitlab_fix(release)
+            found[job] = staging_finding(name, job, what, way, fix)
     joined = chains(found, needs)
     return [hit + together(joined[job]) for job, hit in found.items()]
 
@@ -510,150 +505,52 @@ def role(
     deploy: str,
     needs: dict[str, list[str] | None],
     kinds: dict[str, bool | None],
-) -> tuple[str, bool]:
-    """What the job does with staging, and whether the reader read each value that this rests on."""
+) -> str:
+    """What the job does with staging."""
     if job == deploy:
         return (
-            ("deploys to staging", True)
+            "deploys to staging"
             if kinds[job]
-            else (
-                "may deploy to staging, as the reader cannot read its `environment`,",
-                False,
-            )
+            else "may deploy to staging, as the reader cannot read its `environment`,"
         )
     if unsure(job, deploy, needs):
-        return (
-            f"may run after the staging deploy job `{deploy}`, as the reader cannot read its `needs`,",
-            False,
-        )
+        return f"may run after the staging deploy job `{deploy}`, as the reader cannot read its `needs`,"
     if kinds[deploy] is None:
-        return (
-            f"runs after the job `{deploy}`, whose `environment` the reader cannot read,",
-            False,
-        )
-    return f"runs after the staging deploy job `{deploy}`", True
+        return f"runs after the job `{deploy}`, whose `environment` the reader cannot read,"
+    return f"runs after the staging deploy job `{deploy}`"
 
 
-def staging_finding(
-    name: str, job: str, what: str, way: str, unread: bool, fix: str
+def blind(
+    unread: bool, job: str, deploy: str, needs: dict[str, list[str] | None]
 ) -> str:
-    return f"{name}: job `{job}` {what} on {way}{unread and ', and the reader cannot read its trigger or condition as one that stops such a request' or ''}; {fix}"
-
-
-def inside(node: object) -> list[object]:
-    import yaml
-
-    if isinstance(node, yaml.MappingNode):
-        return [part for pair in node.value for part in pair]
-    return list(node.value) if isinstance(node, yaml.SequenceNode) else []
-
-
-def written(text: str, path: tuple[str, ...]) -> object:
-    """The file's YAML node at the key path when it is written at that place: neither it, a node on its path nor an item of it is a `!reference` or an alias; else None."""
-    import yaml
-
-    try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
-        return None
-    reached: Counter[int] = Counter()
-    stack: list[object] = [root]
-    while stack:
-        node = stack.pop()
-        reached[id(node)] += 1
-        stack += inside(node) if reached[id(node)] == 1 else []
-    found: object = root
-    above: list[object] = []
-    for key in path:
-        found = (
-            next((v for k, v in found.value if k.value == key), None)
-            if isinstance(found, yaml.MappingNode)
-            else None
-        )
-        above.append(found)
-    items = list(found.value) if isinstance(found, yaml.SequenceNode) else []
-    for node in [*above, *items]:
-        if not isinstance(node, yaml.Node) or reached[id(node)] > 1:
-            return None
-        if node.tag == "!reference":
-            return None
-    return found
-
-
-def condition_style(text: str, job: str) -> str | None:
-    """How the job's `if` is written in the file: None for a plain value, else its quote or block mark."""
-    import yaml
-
-    node = written(text, ("jobs", job, "if"))
-    return node.style if isinstance(node, yaml.ScalarNode) else "?"
-
-
-def github_fix(
-    text: str, job_id: str, job: dict[object, object], release: str, read: bool
-) -> str:
-    """The exact condition line for a job that the reader read whole, with no condition or a plain one, when YAML loads it as the wanted condition; else the rule in words."""
-    import yaml
-
-    guard = f"github.base_ref != '{release}'"
-    condition = job.get("if")
-    inner = condition.strip() if isinstance(condition, str) else ""
-    if inner.startswith("${{") and inner.endswith("}}"):
-        inner = inner[3:-2].strip()
-    wanted = f"${{{{ ({inner}) && {guard} }}}}" if inner else guard
-    line = f"if: {wanted}"
-    try:
-        exact = (
-            read
-            and (condition is None or condition_style(text, job_id) is None)
-            and yaml.safe_load(line) == {"if": wanted}
-        )
-    except yaml.YAMLError:
-        exact = False
-    fix = (
-        f"Set the job's condition to `{line}`"
-        if exact
-        else f"Make `{guard}` one top-level `&&` part of the job's whole condition, in a form that YAML loads"
+    """The clauses for a trigger, a condition or a deploy job's own `needs` that the reader cannot read."""
+    trigger = (
+        ", and the reader cannot read its trigger or condition as one that stops such a request"
+        if unread
+        else ""
     )
-    return f"{fix}. If the job also runs checks that the release request needs, move the deploy steps to a job of their own first"
+    own = job == deploy and needs[job] is None
+    return trigger + (", and the reader cannot read its `needs`" if own else "")
 
 
-def gitlab_fix(
-    text: str,
-    data: dict[object, object],
-    job_id: str,
-    job: dict[object, object],
-    release: str,
-    read: bool,
-) -> str:
-    """Exact lines only for a job that the reader read whole, whose limits are its own readable `rules`, written as a list at the job, or that has no limits and no template; else the rule in words."""
-    import yaml
+def staging_finding(name: str, job: str, what: str, way: str, fix: str) -> str:
+    return f"{name}: job `{job}` {what} on {way}; {fix}"
 
-    rule = f'if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"'
-    own = data.get(job_id)
-    own = own if isinstance(own, dict) else {}
-    limits = {"rules", "only", "except", "when"}
-    above = templates(data, own) if read else None
-    if above is not None and not any(limits & t.keys() for t in above):
-        if (
-            limits & job.keys() == {"rules"}
-            and readable(own.get("rules"))
-            and isinstance(written(text, (job_id, "rules")), yaml.SequenceNode)
-        ):
-            return f"Put these lines first under its `rules:`: `- {rule}` and `  when: never`"
-        if not limits & job.keys() and "extends" not in own:
-            return f"Give it these `rules:` lines: `- {rule}`, `  when: never` and `- when: on_success`"
+
+def github_fix(release: str) -> str:
     return (
-        f"Give it `rules:` whose first item is `{rule}` with `when: never`, then rules that keep "
-        "the pipelines it runs in and the `when` it runs with now, and remove its `only` and `except`, "
-        "also those it takes from a template"
+        f"Make `github.base_ref != '{release}'` one top-level `&&` part of the job's whole condition, "
+        f"in a form that YAML loads. {SHARED}. If the job also runs checks that the release request "
+        "needs, move the deploy steps to a job of their own first"
     )
 
 
-def readable(rules: object) -> bool:
-    try:
-        return all(rule_read(r) for r in flat(rules))
-    except Unread:
-        return False
+def gitlab_fix(release: str) -> str:
+    return (
+        f'Give it `rules:` whose first item is `if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"` '
+        "with `when: never`, then rules that keep the pipelines it runs in and the `when` it runs with now, "
+        f"and remove its `only` and `except`, also those it takes from a template. {SHARED}"
+    )
 
 
 def staging_hits(
@@ -675,5 +572,5 @@ def staging_hits(
             else []
         )
     if name == ".gitlab-ci.yml":
-        return gitlab_staging(name, text, loaded, release, default, done)
-    return github_staging(name, text, loaded, release, done)
+        return gitlab_staging(name, loaded, release, default, done)
+    return github_staging(name, loaded, release, done)
