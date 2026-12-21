@@ -11,7 +11,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from gate_config import Gate, Group, JsonValue, gate_name
+from gate_config import Gate, Group, JsonValue
 from project_files import keep
 
 MIB = 1024**2
@@ -59,7 +59,7 @@ def times_file(root: Path) -> Path:
 
 
 def gate_key(group: Group, gate: Gate, related_base: str | None) -> str:
-    key = gate_name(group, gate) + ("@related" if related_base else "")
+    key = f"{group['path']}/{gate['name']}" + ("@related" if related_base else "")
     if part := gate.get("part"):
         key += "@shard" if part.isdecimal() else "@merge"
     return key
@@ -129,7 +129,7 @@ def gate_peaks(
 
     def peak(group: Group, gate: Gate) -> int | None:
         sizes = peak_list(times, gate_key(group, gate, related_base))
-        if seed := seeds.get(gate_name(group, gate)):
+        if seed := seeds.get(f"{group['path']}/{gate['name']}"):
             sizes.append(seed)
         return max(sizes, default=None)
 

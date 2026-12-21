@@ -22,7 +22,6 @@ from gate_config import (
     WAITING_HEAD,
     Gate,
     Group,
-    gate_name,
 )
 from project_files import git_file
 
@@ -144,7 +143,9 @@ def update_run(
     groups = without_freshness_for_update(root, base, groups)
     links = reachable([group for group in groups if "depends_on" in group])
     every = [(group, gate) for group in groups for gate in group["checks"]]
-    waiting = [item for item in every if gate_name(*item) in changed]
+    waiting = [
+        item for item in every if f"{item[0]['path']}/{item[1]['name']}" in changed
+    ]
     chosen: set[tuple[int, int]] = set()
     while waiting:
         later = waiting.pop()
@@ -240,7 +241,7 @@ def unrun(run: list[Group]) -> list[Group]:
     pending = [
         (
             group,
-            [g for g in group["checks"] if gate_name(group, g) not in RAN],
+            [g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN],
         )
         for group in run
     ]
@@ -364,7 +365,7 @@ def _join_diff(
     extra = missing = 0
     for group in ran:
         for gate in group["checks"]:
-            key = gate_name(group, gate)
+            key = f"{group['path']}/{gate['name']}"
             ruff = ruff_check(gate["command"]) >= 0
             cur = by_form(current.gates.get(key, Counter()), ruff)
             now = by_form(fresh.gates.get(key, Counter()), ruff)

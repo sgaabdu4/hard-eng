@@ -5,7 +5,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from gate_config import Gate, Group, gate_name
+from gate_config import Gate, Group
 
 Check = tuple[Group, Gate]
 MAX_COMPILER_BYTES = 256 * 1024**2
@@ -98,7 +98,7 @@ def has_debt(root: Path, group: Group, strict: Gate, copy: Gate) -> bool:
         recorded = load(root)
     except (OSError, ValueError):
         return True
-    return any(gate_name(group, gate) in recorded for gate in (strict, copy))
+    return any(f"{group['path']}/{gate['name']}" in recorded for gate in (strict, copy))
 
 
 def same_compiler(root: Path, group: Group, strict: Gate, copy: Gate) -> bool:

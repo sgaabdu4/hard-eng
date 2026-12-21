@@ -85,7 +85,7 @@ def runs_every_gate(root: Path, revision: str, base: str) -> bool:
     import io
 
     from gate_config import load_groups
-    from process_group import PASSED_FILE, install_key, state_path
+    from process_group import PASSED_FILE, state_path
     from project_files import clean_tree
 
     try:
@@ -107,9 +107,7 @@ def runs_every_gate(root: Path, revision: str, base: str) -> bool:
     ):
         return False
     return {
-        (install_key(group), gate["name"])
-        for group in groups
-        for gate in group["checks"]
+        (group["path"], gate["name"]) for group in groups for gate in group["checks"]
     } <= ran
 
 
