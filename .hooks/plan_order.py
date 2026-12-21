@@ -787,12 +787,17 @@ def _late_rows(branch: Branch, plan: str, rows: list[Regression]) -> list[str]:
     added = _added(branch, rows)
     again: dict[tuple[str, str], int | None] | None = None
     late: list[str] = []
+    seen = {name for commit in branch.commits for name in commit.files}
     for test, files in rows:
         problem = _late_regression(branch, plan, test, files, added)
         if problem and (fresh := branch.unshipped()) is not branch:
             again = _added(fresh, rows) if again is None else again
             problem = _late_regression(fresh, plan, test, files, again)
         late += [problem] if problem else []
+        if added[test] is not None and files - seen:
+            from plan_order_full import unchanged_words
+
+            late += unchanged_words(branch, plan, (*test, test[1], files), added[test])
     return late
 
 
