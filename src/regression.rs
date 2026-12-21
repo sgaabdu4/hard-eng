@@ -198,6 +198,25 @@ fn link_faults(row: &Row) -> Vec<Fault> {
     faults
 }
 
-pub fn prove(_replay: Run, _head: Run) -> State {
-    State::Failed(Vec::new())
+pub fn prove(replay: Run, head: Run) -> State {
+    let sides = [
+        (Side::Replay, replay, Run::FailedByTest),
+        (Side::Head, head, Run::Passed),
+    ];
+    let mut wrong = Vec::new();
+    let mut missing = Vec::new();
+    for (side, run, wanted) in sides {
+        if run == Run::NotRun {
+            missing.push(side);
+        } else if run != wanted {
+            wrong.push((side, run));
+        }
+    }
+    if !wrong.is_empty() {
+        State::Failed(wrong)
+    } else if !missing.is_empty() {
+        State::Owed(missing)
+    } else {
+        State::Proved
+    }
 }
