@@ -116,6 +116,27 @@ fn base_push_prior(spec: &JobSpec) -> Prior {
     trusted(spec, Stage::BasePush, "200", PUSH_BASE)
 }
 
+fn attempt_of(spec: &JobSpec, attempt: u32, newest: u32, passed: bool) -> Prior {
+    let mut prior = base_push_prior(spec);
+    prior.witness.attempt = attempt;
+    prior.witness.newest_attempt = newest;
+    let result = if passed {
+        Outcome::Success
+    } else {
+        Outcome::Failure
+    };
+    prior.witness.job_conclusion = result;
+    if let Found::Record(record) = &mut prior.found {
+        record.result = result;
+        record.writer = Writer::CiRun {
+            workflow: WORKFLOW.into(),
+            run_id: "200".into(),
+            attempt,
+        };
+    }
+    prior
+}
+
 fn planted(change: impl FnOnce(&mut Now, &mut JobSpec, &mut Prior)) -> Vec<Verdict> {
     let mut now = release_request();
     let mut spec = job("lint", Class::Tree);
@@ -707,6 +728,52 @@ fn an_expired_unreadable_or_ambiguous_record_runs_again() {
         assert_eq!(
             planted(|_, _, prior| prior.found = found),
             vec![run("lint", reason)]
+        );
+    }
+}
+
+#[test]
+fn the_newest_attempt_of_a_run_is_the_largest_that_any_observation_names() {
+    let lint = job("lint", Class::Tree);
+    let types = job("types", Class::Tree);
+    let decide = |lists: Vec<(&str, Vec<Prior>)>| {
+        let priors: BTreeMap<String, Vec<Prior>> = lists
+            .into_iter()
+            .map(|(name, list)| (name.to_owned(), list))
+            .collect();
+        plan(&release_request(), std::slice::from_ref(&lint), &priors)
+    };
+    let old_pass = attempt_of(&lint, 1, 1, true);
+    let new_fail = attempt_of(&lint, 2, 2, false);
+    assert_eq!(
+        decide(vec![("lint", vec![old_pass.clone(), new_fail.clone()])]),
+        vec![run("lint", Reason::OlderAttempt)]
+    );
+    assert_eq!(
+        decide(vec![("lint", vec![new_fail, old_pass.clone()])]),
+        vec![run("lint", Reason::NotSuccess)]
+    );
+    let old_fail = attempt_of(&lint, 1, 1, false);
+    let new_pass = attempt_of(&lint, 2, 2, true);
+    for list in [
+        vec![old_fail.clone(), new_pass.clone()],
+        vec![new_pass, old_fail],
+    ] {
+        assert_eq!(
+            decide(vec![("lint", list)]),
+            vec![covered("lint", "200", 2)]
+        );
+    }
+    for newer in [
+        attempt_of(&types, 2, 2, true),
+        attempt_of(&types, 2, 1, true),
+    ] {
+        assert_eq!(
+            decide(vec![
+                ("lint", vec![old_pass.clone()]),
+                ("types", vec![newer])
+            ]),
+            vec![run("lint", Reason::OlderAttempt)]
         );
     }
 }
