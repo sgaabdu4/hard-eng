@@ -54,6 +54,17 @@ def with_part(plan: str, part: str) -> str:
 ENTRY = "an entry names one source one time; give each source its own entry"
 ISSUES = "the request is not the only source"
 DOCUMENT = "a linked document is a source; name it on the `Sources:` line"
+LINK_REPAIR = "write each link on one line as `[label](target)`, with no title"
+ESCAPED_TITLE = r'[Spec](docs/spec.md "Use \"Save as\"")'
+WRAPPED_LABEL = "See [Design\n  brief](docs/brief.md)."
+UNREADABLE = (
+    ESCAPED_TITLE,
+    WRAPPED_LABEL,
+    "See [Issue\n  tracker](https://example.org/issues/12).",
+    "`](`",
+    f"[brief](brief.md) and {ESCAPED_TITLE}",
+    f"{ESCAPED_TITLE} and [brief](brief.md)",
+)
 ISSUE_FORMS = (
     "#{}",
     "/issues/{}",
@@ -86,7 +97,13 @@ def dressings(form: str) -> Iterator[str]:
     yield f"[{name}](docs/API_(v2)/{target})"
 
 
+def unreadable_cases() -> Iterator[tuple[str, bool]]:
+    for text, wrapper in product(UNREADABLE, WRAPPERS):
+        yield wrapper.format(text), True
+
+
 def entry_cases() -> Iterator[tuple[str, bool]]:
+    yield from unreadable_cases()
     yield "client call, part two", False
     for form in (*ISSUE_FORMS, *DOCUMENT_FORMS):
         for first in dressings(form.format(12)):
@@ -116,6 +133,7 @@ def issue_cases() -> Iterator[tuple[str, bool]]:
 
 
 def request_cases() -> Iterator[tuple[str, bool]]:
+    yield from unreadable_cases()
     documents = [item for form in DOCUMENT_FORMS for item in dressings(form)]
     for document in documents:
         yield document, True
@@ -127,7 +145,9 @@ def request_cases() -> Iterator[tuple[str, bool]]:
 def source_errors(text: str, request: bool) -> list[str]:
     from plan_coverage import SECTION, form_errors
 
-    entry = ONE_SOURCE.replace("client call of 3 March", text)
+    entry = ONE_SOURCE.replace(
+        "client call of 3 March, read in full.", f"read in full, {text}"
+    )
     return form_errors(
         {
             SECTION: NO_SOURCES if request else entry,
@@ -299,6 +319,38 @@ def test_sources_in_a_request_only_plan(
         with pytest.raises(ValueError, match=reason):
             stage(tmp_path, with_part(plan, NO_SOURCES + row + "\n"))
     assert stage(tmp_path, with_part(plan, PART if reason else NO_SOURCES)) == "Ready"
+
+
+@pytest.mark.parametrize("text", UNREADABLE)
+def test_unreadable_links(tmp_path: Path, bare: str, text: str) -> None:
+    entry = ONE_SOURCE.replace(
+        "client call of 3 March, read in full.", f"read in full, {text}"
+    )
+    plan = ready(with_part(bare, NO_SOURCES)).replace(
+        "no product test.", f"no product test. {text}"
+    )
+    for content, where in (
+        (ready(with_part(bare, entry)), "Sources: entry 1"),
+        (plan, f"Acceptance + steps line {len(text.splitlines())}"),
+    ):
+        with pytest.raises(ValueError, match=re.escape(f"{where}: {LINK_REPAIR}")):
+            stage(tmp_path, content)
+
+
+def test_unreadable_link_names_the_entry_or_coverage_row() -> None:
+    from plan_coverage import SECTION, form_errors
+
+    entry = PART.replace("price sheet", ESCAPED_TITLE)
+    row = NO_SOURCES + "- Rule, first: #12\n- Rule, second: `](`"
+    assert f"Sources: entry 2: {LINK_REPAIR}" in form_errors({SECTION: entry})
+    assert f"coverage row 2: {LINK_REPAIR}" in form_errors({SECTION: row})
+
+
+def test_plain_title() -> None:
+    link = '[Spec](docs/spec.md "Use Save as")'
+    assert source_errors(link, False) == []
+    assert source_errors(link, True) == [DOCUMENT]
+    assert source_errors(f"{link} and [brief](brief.md)", False) == [ENTRY]
 
 
 def test_a_document_definition_needs_a_source_on_its_own_line() -> None:
