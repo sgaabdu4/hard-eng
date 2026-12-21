@@ -81,6 +81,27 @@ pub struct Run {
     pub status: String,
     pub conclusion: Option<String>,
     pub head_repository: Option<RepoName>,
+    pub head_commit: Option<HeadCommit>,
+    pub pull_requests: Option<Vec<RunPull>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HeadCommit {
+    pub tree_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunPull {
+    pub number: u64,
+    pub head: RunRef,
+    pub base: RunRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunRef {
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    pub sha: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +115,13 @@ pub struct Job {
     pub name: String,
     pub head_sha: String,
     pub run_attempt: Option<u32>,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub steps: Option<Vec<Step>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Step {
     pub status: String,
     pub conclusion: Option<String>,
 }
@@ -116,6 +144,16 @@ pub struct Artifact {
     pub name: String,
     pub expired: bool,
     pub workflow_run: Option<ArtifactRun>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Compared {
+    merge_base_commit: Sha,
+}
+
+#[derive(Debug, Deserialize)]
+struct Sha {
+    sha: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -207,6 +245,12 @@ impl Host {
         let path = format!("/repos/{repo}/actions/runs/{run}/artifacts?per_page={PAGE}");
         let found: Artifacts = self.json(&path)?;
         whole(&path, found.total_count, found.artifacts)
+    }
+
+    pub fn merge_base(&self, repo: &str, base: &str, head: &str) -> Result<String, HostError> {
+        let path = format!("/repos/{repo}/compare/{base}...{head}?per_page=1");
+        let compared: Compared = self.json(&path)?;
+        Ok(compared.merge_base_commit.sha)
     }
 
     pub fn download(&self, repo: &str, artifact: u64) -> Result<Vec<u8>, HostError> {
