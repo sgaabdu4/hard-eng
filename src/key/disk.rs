@@ -7,6 +7,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const FILE_BATCH: usize = 256;
+
 pub(crate) struct Disk {
     pub(super) digest: String,
     pub(super) files: usize,
@@ -25,8 +27,14 @@ struct Stat {
 
 impl Stat {
     fn read(path: &Path) -> Result<Self, Unnamed> {
-        let m = fs::symlink_metadata(path)
-            .map_err(|e| unnamed(format!("{}: {e}", git::shown(path))))?;
+        Self::from_metadata(path, fs::symlink_metadata(path))
+    }
+
+    fn from_metadata(
+        path: &Path,
+        metadata: std::io::Result<fs::Metadata>,
+    ) -> Result<Self, Unnamed> {
+        let m = metadata.map_err(|e| unnamed(format!("{}: {e}", git::shown(path))))?;
         if !m.is_file() {
             return Err(unnamed(format!(
                 "{} is not a regular file",
@@ -65,6 +73,19 @@ struct Index {
 }
 
 impl Index {
+    fn matches(&self, current: &Index) -> bool {
+        self.prefix == current.prefix
+            && self.entries.len() == current.entries.len()
+            && self.entries.iter().zip(&current.entries).all(|(old, now)| {
+                old.path == now.path
+                    && old.stat == now.stat
+                    && match &now.stat {
+                        Some(stat) => stat.stable(self.written),
+                        None => old.value == now.value,
+                    }
+            })
+    }
+
     fn start(prefix: String) -> Self {
         let written = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -123,6 +144,10 @@ impl Index {
 }
 
 impl Entry {
+    fn needs_stat(&self) -> bool {
+        self.stat.is_none() && self.value.is_empty()
+    }
+
     fn mode(&self) -> Option<u32> {
         self.stat.as_ref().map(|s| s.mode)
     }
@@ -132,7 +157,10 @@ impl Entry {
             return Ok(false);
         }
         let file = root.join(&self.path);
-        let stat = Stat::read(&file)?;
+        let stat = match self.stat.take() {
+            Some(stat) => stat,
+            None => Stat::read(&file)?,
+        };
         let previous = old
             .entries
             .get(index)
@@ -180,12 +208,7 @@ impl Disk {
             });
         }
         if let Some(old) = Index::load(&path)
-            && current.prefix == old.prefix
-            && current.entries == old.entries
-            && old
-                .entries
-                .iter()
-                .all(|entry| entry.stat.as_ref().is_some_and(|s| s.stable(old.written)))
+            && old.matches(&current)
         {
             return Ok(old.digest);
         }
@@ -242,9 +265,22 @@ impl Disk {
         let mut current = Index::start(text_of(prefix)?.to_owned());
         let old = std::thread::scope(|scope| {
             let index = path.as_deref().map(|p| scope.spawn(move || Index::load(p)));
-            walk(root, prefix, "", &mut current.entries)?;
+            let workers = if path.as_deref().is_some_and(Path::is_file) {
+                parallelism()
+            } else {
+                0
+            };
+            walk(root, prefix, "", &mut current.entries, workers)?;
             for entry in &current.entries {
                 validate(Path::new(&entry.path))?;
+            }
+            if workers > 0 && current.entries.iter().any(Entry::needs_stat) {
+                in_parallel(&mut current.entries, |entry, _| {
+                    if entry.needs_stat() {
+                        entry.stat = Some(Stat::read(&root.join(&entry.path))?);
+                    }
+                    Ok(())
+                })?;
             }
             current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
             match index {
@@ -252,18 +288,17 @@ impl Disk {
                 None => Ok(None),
             }
         })?;
-        let empty = Index::default();
-        let prior = old.as_ref().unwrap_or(&empty);
-        let reread = hash_files(root, prior, &mut current.entries)?;
-        let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
         let mut changed = None;
         if let Some(last) = old.as_ref()
-            && !reread
-            && last.prefix == current.prefix
-            && last.entries == current.entries
+            && last.matches(&current)
         {
             current.digest.clone_from(&last.digest);
         } else {
+            let empty = Index::default();
+            let prior = old.as_ref().unwrap_or(&empty);
+            in_parallel(&mut current.entries, |entry, i| {
+                entry.hash(root, prior, i).map(|_| ())
+            })?;
             changed = old.as_ref().and_then(|last| current.changed(last));
             let mut body = format!("project {:?}\n", current.prefix);
             for entry in &current.entries {
@@ -279,6 +314,7 @@ impl Disk {
                 current.save(&path);
             }
         }
+        let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
         eprintln!("disk walk: {} us", started.elapsed().as_micros());
         Ok(Self {
             digest: current.digest,
@@ -288,31 +324,45 @@ impl Disk {
     }
 }
 
-fn hash_files(root: &Path, old: &Index, entries: &mut [Entry]) -> Result<bool, Unnamed> {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let size = entries.len().div_ceil(cores.min(8)).max(256);
+fn parallelism() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8)
+}
+
+fn in_parallel(
+    entries: &mut [Entry],
+    visit: impl Fn(&mut Entry, usize) -> Result<(), Unnamed> + Sync,
+) -> Result<(), Unnamed> {
+    let size = entries.len().div_ceil(parallelism()).max(FILE_BATCH);
     std::thread::scope(|scope| {
         let mut workers = Vec::new();
         for (part, chunk) in entries.chunks_mut(size).enumerate() {
+            let visit = &visit;
             workers.push(scope.spawn(move || {
-                let mut read = false;
                 for (i, entry) in chunk.iter_mut().enumerate() {
-                    read |= entry.hash(root, old, part * size + i)?;
+                    visit(entry, part * size + i)?;
                 }
-                Ok::<_, Unnamed>(read)
+                Ok::<_, Unnamed>(())
             }));
         }
-        let mut read = false;
         for task in workers {
-            read |= task
-                .join()
-                .map_err(|_| unnamed("a file could not be hashed"))??;
+            task.join()
+                .map_err(|_| unnamed("a file could not be checked"))??;
         }
-        Ok(read)
+        Ok(())
     })
 }
 
-fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Result<(), Unnamed> {
+fn walk(
+    root: &Path,
+    prefix: &Path,
+    dir: &str,
+    entries: &mut Vec<Entry>,
+    workers: usize,
+) -> Result<(), Unnamed> {
+    let mut folders = Vec::new();
+    let mut remaining = FILE_BATCH;
     let error = |e| {
         unnamed(format!(
             "{} cannot be read: {e}",
@@ -336,7 +386,11 @@ fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Resu
         let path = join(dir, &name);
         let kind = entry.file_type().map_err(error)?;
         let value = if kind.is_dir() {
-            walk(root, prefix, &path, entries)?;
+            if workers > 1 {
+                folders.push(path.clone());
+            } else {
+                walk(root, prefix, &path, entries, workers)?;
+            }
             "folder".to_owned()
         } else if kind.is_symlink() {
             let rule = if Path::new(&path).starts_with(prefix) {
@@ -365,13 +419,39 @@ fn walk(root: &Path, prefix: &Path, dir: &str, entries: &mut Vec<Entry>) -> Resu
         } else {
             return Err(unnamed(format!("{path} is not a regular file")));
         };
-        entries.push(Entry {
-            path,
-            stat: None,
-            value,
-        });
+        let stat = if workers > 0 && kind.is_file() && remaining > 0 {
+            remaining -= 1;
+            Some(Stat::from_metadata(Path::new(&path), entry.metadata())?)
+        } else {
+            None
+        };
+        entries.push(Entry { path, stat, value });
     }
-    Ok(())
+    if folders.is_empty() || folders.len() < workers {
+        for folder in folders {
+            walk(root, prefix, &folder, entries, workers)?;
+        }
+        return Ok(());
+    }
+    std::thread::scope(|scope| {
+        let mut tasks = Vec::new();
+        for chunk in folders.chunks(folders.len().div_ceil(workers)) {
+            tasks.push(scope.spawn(move || {
+                let mut found = Vec::new();
+                for folder in chunk {
+                    walk(root, prefix, folder, &mut found, 1)?;
+                }
+                Ok::<_, Unnamed>(found)
+            }));
+        }
+        for task in tasks {
+            entries.extend(
+                task.join()
+                    .map_err(|_| unnamed("directory walk failed"))??,
+            );
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
