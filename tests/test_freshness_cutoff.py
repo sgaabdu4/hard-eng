@@ -72,7 +72,7 @@ def named(root: Path, base: str, monkeypatch: pytest.MonkeyPatch) -> None:
     import gate_runner
 
     monkeypatch.setattr(gate_runner, "ROOT", root)
-    gate_runner.before_gates([], True, base, "")
+    gate_runner.before_gates([], True, base)
 
 
 def test_a_check_with_a_base_judges_freshness_at_its_merge_base_day(

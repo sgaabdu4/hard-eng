@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -571,7 +572,8 @@ def emit_rerun(
 ) -> None:
     line = rerun_note(group, gate, groups=groups, static=static).lstrip("\n")
     with output_lock:
-        print(line, flush=True)
+        if line:
+            print(line, flush=True)
         if note:
             print(note, flush=True)
 
@@ -584,8 +586,10 @@ def rerun_note(
     *,
     static: bool = False,
 ) -> str:
-    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments."""
+    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments; a coverage reader, which `--gate` refuses in a run that reads coverage, reruns in the run as it was given, and a hosted run leaves that command to its CI repro line."""
     import shlex
+
+    from gate_schedule import reads_coverage
 
     ref = KEPT.get("references", {}).get(("freshness base",))
     resolved = base or (
@@ -594,6 +598,8 @@ def rerun_note(
         else ""
     )
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    if reads_coverage(gate) and not static:
+        return "" if is_ci_env() else f"\nRerun: {replay(given(suffix))}"
     target = shlex.quote(gate_selector(group, gate, groups))
     part = gate.get("part")
     mode = " --static" if static and not part else ""
@@ -632,11 +638,31 @@ def ci_repro_note(
         }
     ) + sorted(set(failed_gates))
     rules = f"full ({', '.join(keys)})" if keys else "full"
-    tail = _shard_tail(shard, base_arg, " --full")
+    words = given(f"--shard {shard}" if shard else "")
+    pairs = zip(words, ["", *words], strict=False)
+    kept = [word for word, last in pairs if "--base" not in (word.split("=")[0], last)]
+    local = replay([*kept, *base_arg.split()])
+    tail = MERGE_TAIL if shard == "merge" else ""
     print(
-        f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {CHECK_CMD}{tail}",
+        f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {local}{tail}",
         flush=True,
     )
+
+
+def given(fallback: str) -> list[str]:
+    """The options this check process was given after `check`; `fallback` for a check started in the same process, which has no such words."""
+    import shlex
+
+    return sys.argv[2:] if sys.argv[1:2] == ["check"] else shlex.split(fallback)
+
+
+def replay(words: list[str], ci_owned: bool = False) -> str:
+    """The `check` command with these options, and `--full` where a developer machine would leave the run to CI: after a hosted run, or in a project that leaves it there, unless an option already stops that."""
+    import shlex
+
+    kept = {word.split("=")[0] for word in words} & REPLAY_KEEPS
+    full = ["--full"] if (ci_owned or is_ci_env()) and not kept else []
+    return " ".join([CHECK_CMD, *map(shlex.quote, [*words, *full])])
 
 
 def process_table() -> list[Process]:
@@ -937,6 +963,9 @@ def ci_owns_checks(root: Path, base: str | None) -> bool:
     """True in CI when the base commit's own policy leaves the push check to CI."""
     held = policy_at(root, base) if base and os.environ.get("CI") else None
     return held is not None and held["pre_push_checks"] == "ci"
+
+
+REPLAY_KEEPS = frozenset({"--quick", "--static", "--full", "--shard", "--gate"})
 
 
 def leaves_full_check_to_ci(

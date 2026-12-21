@@ -273,26 +273,8 @@ def run_gate(
         rerun_groups = all_groups or groups
         note = lost_scanner_note(OUTPUTS.get(name, ""))
         note += build_note(key, rerun_groups) if build_note else ""
-        print_rerun(output_lock, (group, gate), rerun_groups, note)
+        emit_rerun(output_lock, group, gate, rerun_groups, note)
     return failed
-
-
-def print_rerun(
-    output_lock: AbstractContextManager[object],
-    owner: tuple[Group, Gate],
-    groups: list[Group] | None,
-    note: str,
-) -> None:
-    """The rerun line of a failed gate; a failed coverage reader in a run that reads coverage gets the whole-check line of `check_scope`."""
-    from gate_schedule import STATIC_RUN, reads_coverage
-    from process_group import emit_rerun
-
-    if reads_coverage(owner[1]) and not STATIC_RUN.is_set():
-        from check_scope import print_reader_rerun
-
-        print_reader_rerun(output_lock, note)
-    else:
-        emit_rerun(output_lock, *owner, groups, note)
 
 
 def build_note_maker(group: Group, gate: Gate) -> "BuildNote":
@@ -662,16 +644,16 @@ def check(
     from debt import checked_rules, judged_late, judging_job, refused_at_end, show_held
     from reports import quick_groups
 
+    if gate is not None and not static:
+        from check_scope import refuse_reader
+
+        refuse_reader(ROOT, gate)
     try:
         require_ci_base(base, ROOT, ci_gates=not quick)
         base = push_base(ROOT, base)
         config = gate_config.parse_config(
             gate_config.kept_text(ROOT / "hard-eng.gates.json")
         )
-        if gate is not None and not static:
-            from check_scope import refuse_reader
-
-            refuse_reader(ROOT, config, gate)
         if shard == "merge":
             from shards import proven_shard
 
@@ -729,7 +711,7 @@ def check(
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
-            before_gates(groups, quick, base, " --full" if full else "")
+            before_gates(groups, quick, base)
             stop_keeping("listings", "records")
             if shard != "merge":
                 provision_tools(ROOT, groups, timeout)
@@ -789,10 +771,9 @@ def judge_settings(
     validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True, asked=asked)
 
 
-def before_gates(groups: list[Group], quick: bool, base: str | None, full: str) -> None:
-    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its root and base to the freshness verdicts and its `--full` to the rerun line of a coverage reader."""
+def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
+    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its root and base to the freshness verdicts."""
     KEPT["references"][("freshness base",)] = (ROOT, base or "")
-    KEPT["references"][("full check",)] = full
     CHANGED_DART.clear()
     if not quick:
         import change_size
