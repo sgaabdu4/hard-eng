@@ -190,10 +190,10 @@ def _build(root: Path, point: str, groups: list[Group]) -> str:
 
 def _broken(root: Path, point: str) -> dict[int, str]:
     """The history rules of the full check that fail now, by their place in the list."""
-    import change_size
+    from plan_parent import history_jobs
 
     failed = {}
-    for index, rule in enumerate(change_size._history(root, point)):
+    for index, rule in enumerate(history_jobs(root, point)):
         try:
             rule()
         except ValueError as error:
