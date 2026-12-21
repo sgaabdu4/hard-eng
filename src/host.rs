@@ -56,6 +56,7 @@ pub struct Host {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RepoName {
     pub full_name: String,
+    pub id: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -84,6 +85,14 @@ pub struct Run {
     pub head_commit: Option<HeadCommit>,
     pub pull_requests: Option<Vec<RunPull>>,
     pub repository: Option<RunRepository>,
+    pub head_branch: Option<String>,
+    pub referenced_workflows: Option<Vec<ReferencedWorkflow>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReferencedWorkflow {
+    pub path: Option<String>,
+    pub sha: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -133,6 +142,7 @@ pub struct Job {
     pub conclusion: Option<String>,
     pub steps: Option<Vec<Step>>,
     pub run_id: Option<u64>,
+    pub head_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -153,6 +163,7 @@ pub struct ArtifactRun {
     pub head_sha: String,
     pub repository_id: Option<u64>,
     pub head_repository_id: Option<u64>,
+    pub head_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

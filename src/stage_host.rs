@@ -399,9 +399,43 @@ fn run_fault(
     )?;
     let repo_id = repository.id.ok_or("runs.workflow_runs[].repository.id")?;
     holds(
+        run.head_repository
+            .as_ref()
+            .is_some_and(|named| named.id == Some(repo_id)),
+        "runs.workflow_runs[].head_repository.id",
+    )?;
+    holds(
         run.conclusion.as_deref() == Some("success"),
         "runs.workflow_runs[].conclusion",
     )?;
+    let branch = run
+        .head_branch
+        .as_deref()
+        .filter(|branch| !branch.is_empty())
+        .ok_or("runs.workflow_runs[].head_branch")?;
+    holds(
+        pull.head.git_ref == branch,
+        "runs.workflow_runs[].pull_requests[].head.ref",
+    )?;
+    for called in run.referenced_workflows.iter().flatten() {
+        let path = called
+            .path
+            .as_deref()
+            .ok_or("runs.workflow_runs[].referenced_workflows[].path")?;
+        let sha = called
+            .sha
+            .as_deref()
+            .ok_or("runs.workflow_runs[].referenced_workflows[].sha")?;
+        let pinned = commit_id(sha) && path.ends_with(&format!("@{sha}"));
+        let here = sha == run.head_sha
+            && path
+                .to_ascii_lowercase()
+                .starts_with(&format!("{}/", ask.repo.to_ascii_lowercase()));
+        holds(
+            pinned || here,
+            "runs.workflow_runs[].referenced_workflows[].sha",
+        )?;
+    }
     holds(
         run.head_commit
             .as_ref()
@@ -469,6 +503,10 @@ fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'sta
 fn job_fault(job: &Job, run: &Run, steps: &[Step]) -> Result<(), &'static str> {
     holds(job.run_id == Some(run.id), "jobs.jobs[].run_id")?;
     holds(
+        job.head_branch.is_some() && job.head_branch == run.head_branch,
+        "jobs.jobs[].head_branch",
+    )?;
+    holds(
         job.run_attempt == Some(run.run_attempt),
         "jobs.jobs[].run_attempt",
     )?;
@@ -523,7 +561,11 @@ fn run_inputs(ask: &Ask, spec: &JobSpec, request: &Request) -> Option<String> {
     Some(identity(&earlier, &request.tree, &request.base))
 }
 
-fn owner_fault(owner: &ArtifactRun, request: &Request) -> Result<(), &'static str> {
+fn owner_fault(owner: &ArtifactRun, run: &Run, request: &Request) -> Result<(), &'static str> {
+    holds(
+        owner.head_branch.is_some() && owner.head_branch == run.head_branch,
+        "artifacts.artifacts[].workflow_run.head_branch",
+    )?;
     holds(
         request.repo_id.is_some() && owner.repository_id == request.repo_id,
         "artifacts.artifacts[].workflow_run.repository_id",
@@ -567,7 +609,7 @@ fn archive(
     if owner.head_sha != run.head_sha {
         return refused(other_run(), "artifacts.artifacts[].workflow_run.head_sha");
     }
-    let fault = owner_fault(owner, request).err();
+    let fault = owner_fault(owner, run, request).err();
     match host.download(ask.repo, artifact.id) {
         Ok(bytes) => Archive {
             bytes: Ok(bytes),
