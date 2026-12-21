@@ -541,3 +541,113 @@ def test_a_lookup_fault_ends_with_exit_0(
     assert code == 0
     assert lines[0] == "reused=false"
     assert output.read_text() == "reused=false\n"
+
+
+SUITE = 51
+BEFORE = "d" * 40
+DEEP = "c" * 40
+COVERED = [STEPS[0], STEPS[1] | {"conclusion": "skipped"}]
+
+
+def _covered_push_run(asked: Asked, revision: str, tree: str) -> None:
+    covered = _run(revision, id=EARLIER + 1, check_suite_id=SUITE, head_branch="develop")
+    asked.responses[f"actions/runs/{EARLIER + 1}/attempts/1/jobs?per_page=100"] = [
+        {"total_count": 1, "jobs": [_job(run_id=EARLIER + 1, steps=COVERED)]}
+    ]
+    asked.responses[f"check-suites/{SUITE}"] = {"before": BEFORE, "after": revision}
+    asked.responses[f"commits/{revision}/pulls"] = [
+        {
+            "number": 6,
+            "merged_at": "2026-12-01T10:00:00Z",
+            "base": {"ref": "develop"},
+            "head": {"sha": DEEP},
+        }
+    ]
+    asked.responses[f"compare/{BEFORE}...{DEEP}"] = {"status": "ahead"}
+    asked.responses[f"git/commits/{DEEP}"] = {"tree": {"sha": tree}}
+    asked.responses[f"actions/runs?head_sha={DEEP}&per_page=100"] = [
+        {"total_count": 1, "workflow_runs": [_run(DEEP, event="pull_request")]}
+    ]
+    runs = asked.responses[f"actions/runs?head_sha={revision}&per_page=100"]
+    assert isinstance(runs, list)
+    runs[0]["workflow_runs"].append(covered)
+
+
+def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    asked.runs()
+    _covered_push_run(asked, asked.head, _native(asked.root, "rev-parse", "HEAD^{tree}"))
+    code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == [
+        "reused=true",
+        f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
+        "which has this tree, 1 step back.",
+    ]
+    assert code == 0
+    assert len(asked.calls) == 8
+
+
+WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
+    "a-real-run-two-steps-back": (
+        lambda asked: None,
+        "reused=true",
+        f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
+        "which has this tree, 2 steps back.",
+        12,
+    ),
+    "a-covered-job-at-each-depth": (
+        lambda asked: asked.jobs(_job(steps=COVERED)),
+        "reused=false",
+        f"Reason: {ATTEMPT} 1 skipped the step Run the database tests, so it did not do the work.",
+        12,
+    ),
+    "another-tree-two-steps-back": (
+        lambda asked: asked.responses.update({f"git/commits/{DEEP}": {"tree": {"sha": "f" * 40}}}),
+        "reused=false",
+        "Reason: step 2 back has no covering commit: the covering PR tested a different tree.",
+        10,
+    ),
+    "a-record-older-than-7-days-two-steps-back": (
+        lambda asked: asked.jobs(_job(completed_at="2026-01-02T03:04:05Z")),
+        "reused=false",
+        f"Reason: {ATTEMPT} 1 ended at 2026-01-02T03:04:05Z, more than 7 days ago.",
+        12,
+    ),
+    "a-failed-job-ends-the-walk": (
+        lambda asked: asked.responses.update(
+            {
+                f"actions/runs/{EARLIER + 2}/attempts/1/jobs?per_page=100": [
+                    {"total_count": 1, "jobs": [_job(run_id=EARLIER + 2, conclusion="failure")]}
+                ]
+            }
+        ),
+        "reused=false",
+        f"Reason: job {JOB} in run {EARLIER + 2} attempt 1 ended failure.",
+        5,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", WALKS)
+def test_the_walk_back_finds_the_run_that_did_the_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    change, reused, reason, calls = WALKS[case]
+    push = _merged_push(tmp_path, monkeypatch)
+    asked = _host(monkeypatch, push.root, push.base, push.head, push.responses)
+    request = _run(push.head, id=EARLIER + 2, event="pull_request")
+    asked.runs(request)
+    asked.responses[f"actions/runs/{EARLIER + 2}/attempts/1/jobs?per_page=100"] = [
+        {"total_count": 1, "jobs": [_job(run_id=EARLIER + 2, steps=COVERED)]}
+    ]
+    _covered_push_run(asked, push.head, _native(push.root, "rev-parse", "HEAD^{tree}"))
+    change(asked)
+    code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == [reused, reason]
+    assert code == 0
+    assert len(asked.calls) == calls
