@@ -199,7 +199,37 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             &[3],
         )?;
     }
-    for collection in ["[if (c) p]", "[for (var i in [1]) p]", "[?p]", "{...p}"] {
+    for (body, expected) in [
+        ("void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} p(); } }", &[3][..]),
+        ("class C { void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } } }", &[3]),
+        ("void g(String s) { switch (s) {\ncase p when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }", &[3]),
+        ("void g(String s) { if (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }", &[2]),
+        ("void g(String s) { for (; RegExp(p).hasMatch(s);) void p() { RegExp('$p'); } }", &[2]),
+        ("void g(String s) { while (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }", &[2]),
+        ("void g(String s) { do void p() { RegExp('$p'); } while (RegExp(p).hasMatch(s)); }", &[2]),
+        ("void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s): break;\ncase 2: void p() {} RegExp('$p'); } }", &[3]),
+        ("void g(String s) { if (RegExp(p).hasMatch(s)) void p() {} else RegExp(p); }", &[2, 2]),
+        ("class C { void m(int x) { if (x > 0) void p() {} RegExp(p); } void n() { RegExp(p); } }", &[2, 2]),
+        ("void g(int x) { switch (x) { default: void p() {} RegExp('$p'); } }", &[]),
+        ("void g(int x) { switch (x) { default: print(p); } }\nvoid f() { RegExp(p); }", &[3]),
+        ("void g(int x) { switch (x) { default: RegExp(p); } }", &[2]),
+        ("void g(int x, String s) { switch (x) {\np: case 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }", &[3]),
+        ("void g() { mark: void p() {} RegExp('$p'); }", &[]),
+        ("void g(Object x, String s) { switch (x) {\ncase String p when RegExp(p).hasMatch(s): break; } }", &[]),
+    ] {
+        check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
+    }
+    for collection in [
+        "[if (c) p]",
+        "[if (p.isEmpty) 1]",
+        "[if (c) 1 else p]",
+        "[for (var i in [1]) p]",
+        "[for (var c in p.split('')) c]",
+        "[?p]",
+        "{...p}",
+        "{...[p]}",
+        "{...{1: p}}",
+    ] {
         check(
             "lib/a.dart",
             format!(
@@ -238,9 +268,16 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
         .lines()
         .find(|line| line.starts_with("| Dart |"))
         .ok_or("missing Dart read positions")?;
-    for form in ["`if`", "`for`", "null-aware element", "spread in a map"] {
-        assert!(dart.contains(form), "missing {form} in {dart}");
-    }
+    assert_eq!(
+        dart,
+        concat!(
+            "| Dart | Iteration sources, expression bodies, named argument values, conditional ",
+            "expressions, thrown expressions and string substitutions. Plain list and map values ",
+            "are reads. A set entry, a map key, a null-aware element, a spread in a set or map ",
+            "literal and every part of an `if` or `for` element (including the condition, `else` ",
+            "branch and iteration source) count as writes. | Named argument labels and signature names |"
+        )
+    );
     Ok(())
 }
 
