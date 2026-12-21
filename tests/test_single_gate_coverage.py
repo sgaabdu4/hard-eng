@@ -94,9 +94,7 @@ OTHER: list[Gate] = [
     if gate["role"] in {"format-lint", "focused-tests", "types", "typing-style"}
 ]
 PERFORMANCE = next(
-    gate
-    for gate in TEMPLATE["packages"][0]["checks"]
-    if gate["role"] == "performance"
+    gate for gate in TEMPLATE["packages"][0]["checks"] if gate["role"] == "performance"
 )
 REFUSAL = (
     "--gate {name} reads the coverage that the tests gates of the whole check "
@@ -245,7 +243,9 @@ def old_map(web: Path) -> None:
     ],
     ids=["passing", "finding"],
 )
-@pytest.mark.parametrize("ci", [False, True], ids=["local-full-check", "full-check-in-ci"])
+@pytest.mark.parametrize(
+    "ci", [False, True], ids=["local-full-check", "full-check-in-ci"]
+)
 def test_a_single_gate_run_of_a_coverage_reader_gives_the_verdict_of_the_whole_check(
     runner: ModuleType,
     tmp_path: Path,
@@ -387,43 +387,86 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
     )
 
 
+TYPES_RUN = "open('types-runs.txt', 'a').write('run\\n'); raise SystemExit(1)"
+
+
+def failing_types(runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The types gate fails, and each run of it adds a line to `types-runs.txt`."""
+    stub = runner.prepare_command
+
+    def prepare(group: Group, gate: Gate, *arguments: object) -> list[str]:
+        if gate["name"] == "types":
+            return [sys.executable, "-c", TYPES_RUN]
+        return stub(group, gate, *arguments)
+
+    monkeypatch.setattr(runner, "prepare_command", prepare)
+
+
 @pytest.mark.parametrize(
-    ("home", "tests", "rerun"),
+    ("case", "asked", "rerun"),
     [
-        (".", False, "Rerun: python3 .hooks/hard-eng.py check"),
-        ("web", False, "Rerun: python3 .hooks/hard-eng.py check"),
-        (
-            "web",
-            True,
-            "Rerun: python3 .hooks/hard-eng.py check --gate web/dead-code-duplicates",
-        ),
+        ("shared", "", "check"),
+        ("no-tests-gate", "", "check"),
+        ("tests-gate", "", "check"),
+        ("full-check-in-ci", " --full", "check --full"),
+        ("base", " --base {base}", "check --base {base}"),
+        ("other-gate", "", "check --gate web/types"),
     ],
-    ids=["shared", "no-tests-gate", "tests-gate"],
 )
 def test_the_rerun_line_of_a_failed_coverage_reader_is_a_command_that_runs(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    home: str,
-    tests: bool,
+    case: str,
+    asked: str,
     rerun: str,
 ) -> None:
+    tests = case not in {"shared", "no-tests-gate"}
     checks = [*OTHER, TESTS, SCAN] if tests else [SCAN]
     web = project(
         tmp_path, monkeypatch, runner, checks, "javascript" if tests else None
     )
-    (web / "calls.txt").write_text("0")
-    if home == ".":
+    (web / "calls.txt").write_text("1" if case == "other-gate" else "0")
+    if case == "shared":
         config: dict[str, list[Gate]] = {"packages": [], "shared": [SCAN]}
         (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    assert runner.check() == 1
-    printed = capsys.readouterr().out.splitlines()
-    assert [line for line in printed if line.startswith("Rerun:")] == [rerun]
-    words = rerun.split()
-    named = words[words.index("--gate") + 1] if "--gate" in words else None
-    runner.FAILED_GATES.clear()
-    assert runner.check(gate=named) == 1
+    if case == "full-check-in-ci":
+        monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
+    if case == "other-gate":
+        failing_types(runner, monkeypatch)
+    base = ""
+    if case == "base":
+        git(tmp_path, "config", "user.name", "Fixture")
+        git(tmp_path, "config", "user.email", "fixture@example.invalid")
+        base = commit(tmp_path, "the package before the change")
+        (web / "src/grade.ts").write_text("export const grade = 2;\n")
+    words = [
+        "python3",
+        ".hooks/hard-eng.py",
+        *f"check{asked}".format(base=base).split(),
+    ]
+    assert entry_point(runner, monkeypatch, words[1:]) == 1
+    printed = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("Rerun:")
+    ]
+    assert printed == [f"Rerun: python3 .hooks/hard-eng.py {rerun.format(base=base)}"]
+    name = "types" if case == "other-gate" else "dead-code-duplicates"
+    ran = (web / "types-runs.txt") if case == "other-gate" else None
+    before = (
+        ran.read_text().count("run") if ran else fallow_runs(tmp_path).count(SCAN_RUN)
+    )
+    again = shlex.split(printed[0].removeprefix("Rerun: "))
+    assert entry_point(runner, monkeypatch, again[1:]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert f"CHECK {'.' if case == 'shared' else 'web'}/{name}" in out
+    assert any(line.startswith(f"FAIL {name}") for line in out)
+    after = (
+        ran.read_text().count("run") if ran else fallow_runs(tmp_path).count(SCAN_RUN)
+    )
+    assert after == before + tests
 
 
 @pytest.mark.parametrize("shard", ["merge", "rest", "1"])
