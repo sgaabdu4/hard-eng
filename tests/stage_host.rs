@@ -2244,8 +2244,7 @@ fn a_failed_host_job_beside_a_passed_one_gets_its_download_for_the_decision_and_
 }
 
 #[test]
-fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(), Box<dyn Error>>
-{
+fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-no-download")?;
     let cases: [(&str, Edit, &str, &str, usize); 4] = [
         (
@@ -2585,7 +2584,11 @@ fn inputs_of(commits: &Commits, class: Class) -> Result<Inputs, Box<dyn Error>> 
     for input in INPUTS {
         let (now_commit, base, scope) = match input {
             Input::Same => (&commits.head, &commits.base, vec!["src/a.txt"]),
-            Input::ChangedDefinition => (&commits.changed_definition, &commits.base, vec!["src/a.txt"]),
+            Input::ChangedDefinition => (
+                &commits.changed_definition,
+                &commits.base,
+                vec!["src/a.txt"],
+            ),
             Input::ChangedToolPin => (&commits.changed_tool_pin, &commits.base, vec!["src/a.txt"]),
             Input::ChangedScope => (&commits.head, &commits.base, vec!["src/a.txt", "src/c.txt"]),
             Input::AnotherTree => (&commits.other_tree, &commits.base, vec!["src/a.txt"]),
@@ -2599,7 +2602,13 @@ fn inputs_of(commits: &Commits, class: Class) -> Result<Inputs, Box<dyn Error>> 
     }
     Ok(Inputs {
         class,
-        gather: vec![wanted(commits, &commits.head, LINT, class, vec!["src/a.txt".into()])?],
+        gather: vec![wanted(
+            commits,
+            &commits.head,
+            LINT,
+            class,
+            vec!["src/a.txt".into()],
+        )?],
         plans,
     })
 }
@@ -2739,21 +2748,48 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         .collect();
     let alone = stored.iter().fold((0, 0), |(field, table), (key, codes)| {
         let first = if key.starts_with("field ") { 1 } else { 6 };
-        let covered = codes.chars().take(first).filter(|code| *code == 'c').count();
+        let covered = codes
+            .chars()
+            .take(first)
+            .filter(|code| *code == 'c')
+            .count();
         if first == 1 {
             (field + covered, table)
         } else {
             (field, table + covered)
         }
     });
-    assert_eq!(alone, (53, 3), "the stored values hold the covered rows of round one");
+    assert_eq!(
+        alone,
+        (53, 3),
+        "the stored values hold the covered rows of round one"
+    );
     let rows = comparison(&commits)?;
     assert_eq!(
         rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(),
         stored.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         "the stored rows are the generated rows"
     );
-    let named: Vec<&str> = field_rows().iter().map(|row| row.path).collect();
+    let values = Values {
+        base: commits.base.clone(),
+        other_base: commits.other_base.clone(),
+        other_tree: tree(&commits, &commits.other_tree)?,
+    };
+    let declared: BTreeMap<String, Declared> = declared_fields()
+        .into_iter()
+        .map(|field| (field.path.clone(), field))
+        .collect();
+    let mut named: Vec<&str> = Vec::new();
+    for row in field_rows() {
+        named.push(row.path);
+        if let Some(field) = declared.get(row.path) {
+            named.extend(
+                field_cases(&row, field, &values)
+                    .into_iter()
+                    .map(|(_, _, gap)| gap),
+            );
+        }
+    }
     let mut better = Vec::new();
     let mut unnamed = Vec::new();
     let mut worse: BTreeMap<String, usize> = BTreeMap::new();
@@ -2761,7 +2797,11 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
     let mut size = 0;
     for (row, (_, round_one)) in rows.iter().zip(&stored) {
         assert_eq!(row.codes.len(), round_one.len(), "{}", row.key);
-        strays_seen.extend(row.strays.iter().map(|stray| format!("{}: {stray}", row.key)));
+        strays_seen.extend(
+            row.strays
+                .iter()
+                .map(|stray| format!("{}: {stray}", row.key)),
+        );
         for ((now_code, then_code), gaps) in row.codes.chars().zip(round_one.chars()).zip(&row.gaps)
         {
             size += 1;
@@ -2771,7 +2811,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
             if then_code == 'c' && now_code != 'c' {
                 let facts: Vec<&str> = gaps
                     .iter()
-                    .map(|gap| gap.fact.split(": ").next().unwrap_or(gap.fact))
+                    .flat_map(|gap| [gap.fact, gap.fact.split(": ").next().unwrap_or(gap.fact)])
                     .filter(|fact| named.contains(fact))
                     .collect();
                 match facts.first() {
@@ -2782,8 +2822,15 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         }
     }
     assert!(better.is_empty(), "{} better: {better:#?}", better.len());
-    assert!(unnamed.is_empty(), "{} worse with no field gap: {unnamed:#?}", unnamed.len());
+    assert!(
+        unnamed.is_empty(),
+        "{} worse with no field gap: {unnamed:#?}",
+        unnamed.len()
+    );
     assert!(strays_seen.is_empty(), "{strays_seen:#?}");
-    assert!(size > 0 && worse.values().all(|count| *count > 0), "{size} {worse:?}");
+    assert!(
+        size > 0 && worse.values().all(|count| *count > 0),
+        "{size} {worse:?}"
+    );
     Ok(())
 }
