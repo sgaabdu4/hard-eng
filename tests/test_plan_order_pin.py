@@ -439,8 +439,6 @@ def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
     )
     base = commit(repository, "round5 base")
 
-    import regression_red
-
     full_key = branch_cache.state_key(repository, base, [])
     assert full_key is not None
     branch_cache.remember(full_key)
