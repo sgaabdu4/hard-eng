@@ -212,7 +212,6 @@ def test_a_base_push_is_covered_by_its_merged_request_head(
     assert code == 0
     assert [call.partition("?")[0].rsplit("/", 2)[-2:] for call in asked.calls] == [
         [_native(push.root, "rev-parse", "HEAD"), "pulls"],
-        ["compare", f"{push.base}...{push.head}"],
         ["commits", push.head],
         ["actions", "runs"],
         ["1", "jobs"],
@@ -232,7 +231,7 @@ def test_a_base_push_is_covered_by_its_merged_request_head(
             "which has this tree."
         ),
     ]
-    assert len(asked.calls) == 5
+    assert len(asked.calls) == 4
     assert reused_pull_request(push.root, push.base) == push.head
     push.pulls[0]["merged_at"] = None
     _code, lines = _reuse(monkeypatch, capsys, asked)
@@ -609,7 +608,7 @@ def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
         ),
     ]
     assert code == 0
-    assert len(asked.calls) == 8
+    assert len(asked.calls) == 7
 
 
 WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
@@ -620,13 +619,13 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEPER}, "
             "which has this tree, 2 steps back."
         ),
-        17,
+        14,
     ),
     "a-covered-job-at-each-depth": (
         lambda asked: asked.jobs(_job(steps=COVERED)),
         "reused=false",
         f"Reason: {ATTEMPT} 1 skipped the step Run the database tests, so it did not do the work.",
-        17,
+        14,
     ),
     "another-tree-two-steps-back": (
         lambda asked: asked.responses.update(
@@ -634,13 +633,13 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         ),
         "reused=false",
         "Reason: step 2 back has no covering commit: the covering PR tested a different tree.",
-        15,
+        12,
     ),
     "a-record-older-than-7-days-two-steps-back": (
         lambda asked: asked.jobs(_job(completed_at="2026-01-02T03:04:05Z")),
         "reused=false",
         f"Reason: {ATTEMPT} 1 ended at 2026-01-02T03:04:05Z, more than 7 days ago.",
-        17,
+        14,
     ),
     "only-a-request-run": (
         lambda asked: asked.runs(
@@ -651,7 +650,7 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             "Reason: no earlier run on {head} counts: run 802 is a request run, "
             "which tested a merge and does not count on a base push."
         ),
-        4,
+        3,
     ),
     "a-failed-job-ends-the-walk": (
         lambda asked: asked.jobs(
@@ -660,7 +659,7 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         ),
         "reused=false",
         f"Reason: job {JOB} in run {EARLIER + 1} attempt 1 ended failure.",
-        5,
+        4,
     ),
 }
 
