@@ -934,3 +934,57 @@ fn a_linked_claude_folder_is_read_only_to_check_its_file() -> Tested {
     );
     Ok(())
 }
+
+fn git(dir: &Path, args: &[&str]) -> Tested {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    Ok(())
+}
+
+#[test]
+fn a_block_line_with_no_project_condition_works_in_a_plain_repository() -> Tested {
+    let root = scratch::scratch("install-block-truth")?;
+    let data = scratch::scratch("install-block-truth-data")?;
+    git(&root, &["init", "-q"])?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "base"])?;
+    support::write(&root, "notes.txt", "a change\n")?;
+    git(&root, &["add", "--", "notes.txt"])?;
+    git(&root, &["commit", "-q", "-m", "change"])?;
+    let block = marked_block();
+    let lines = block
+        .lines()
+        .filter(|line| line.contains("--base <commit>`"));
+    let mut seen = 0;
+    for line in lines {
+        seen += 1;
+        if line.contains("in a workspace") || line.contains("In a workspace") {
+            continue;
+        }
+        let form = line
+            .split_once("`hard-eng ")
+            .and_then(|(_, rest)| rest.split_once('`'))
+            .map(|(form, _)| form.replace("<commit>", "HEAD~1"))
+            .ok_or("no command form")?;
+        let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+            .args(form.split(' '))
+            .current_dir(&root)
+            .env("XDG_DATA_HOME", &data)
+            .output()?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{line}\n{}",
+            String::from_utf8(out.stderr)?
+        );
+    }
+    assert!(seen >= 6, "{seen} lines with --base");
+    Ok(())
+}
