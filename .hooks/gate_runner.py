@@ -711,6 +711,7 @@ def check(
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
+            KEPT["references"][("full check",)] = " --full" if full else ""
             before_gates(groups, quick, base)
             stop_keeping("listings", "records")
             if shard != "merge":
