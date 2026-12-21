@@ -22,9 +22,7 @@ from regression_commands import (
 from regression_js_dart import _resolve_grouped_title
 from regression_shell import (
     expand_shell_value,
-    is_shell_wrapper,
     shell_segments,
-    split_env_prefix,
 )
 from regression_shell import (
     flag_values as _flag_values,
@@ -38,6 +36,8 @@ from reports import junit_root
 from shard_discovery import pytest_config_for_paths
 from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
+
+Selection = tuple[Path, Group, Gate, str]
 
 
 def _shard_has_file(root: Path, group: Group, part: str, test_path: str) -> bool:
@@ -214,7 +214,7 @@ def py_source_selector(path: Path, node: str) -> str | None:
     return _py_selector(node, {cls for cls, _ in _py_test_nodes(tree, {name})})
 
 
-def _py_junit_resolve(
+def _py_cases(
     root: Path,
     group: Group,
     gate: Gate,
@@ -222,10 +222,10 @@ def _py_junit_resolve(
     rel: str,
     test_path: str,
     node: str,
-) -> str | None:
+) -> tuple[list[ET.Element], set[str], str | None]:
     in_scope, extra_mods = _py_gate_scope(root, group, gate, test_path)
     if not in_scope:
-        return None
+        return [], set(), None
     cls_part, case_name = node.rsplit("::", 1) if "::" in node else (None, node)
     mods = {
         PurePosixPath(p).with_suffix("").as_posix().replace("/", ".")
@@ -236,6 +236,21 @@ def _py_junit_resolve(
         for elem in xml_root.findall(".//testcase")
         if _py_case_matches(elem, rel, test_path, mods, cls_part, case_name)
     ]
+    return matched, mods, cls_part
+
+
+def _py_junit_resolve(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    xml_root: ET.Element,
+    rel: str,
+    test_path: str,
+    node: str,
+) -> str | None:
+    matched, mods, cls_part = _py_cases(
+        root, group, gate, xml_root, rel, test_path, node
+    )
     if not matched or not all(
         c.find("failure") is None
         and c.find("error") is None
@@ -291,9 +306,9 @@ def _junit_case_matches(
     return nm == exact
 
 
-def _generic_junit_proven(
+def _generic_cases(
     root: Path, group: Group, xml_root: ET.Element, rel: str, test_path: str, node: str
-) -> bool:
+) -> list[ET.Element]:
     lang = group.get("language")
     leaf = node.rsplit("::", 1)[-1]
     exact = (
@@ -322,12 +337,7 @@ def _generic_junit_proven(
         cn = (elem.get("classname") or "").strip()
         if _junit_case_matches(lang, nm, cn, exact, leaf, swift_cls):
             matched.append(elem)
-    return bool(matched) and all(
-        c.find("failure") is None
-        and c.find("error") is None
-        and c.find("skipped") is None
-        for c in matched
-    )
+    return matched
 
 
 def _dart_done_matches(
@@ -336,11 +346,12 @@ def _dart_done_matches(
     rel: str,
     test_path: str,
     exact: str,
+    passed: bool,
 ) -> bool:
     if (
         event.get("hidden") is not False
         or event.get("skipped") is not False
-        or event.get("result") != "success"
+        or event.get("result") not in (("success",) if passed else ("failure", "error"))
     ):
         return False
     sp, name = tests.get(event.get("testID"), ("", ""))
@@ -354,6 +365,17 @@ def _dart_head_proven(
         events = dart_events(rep_path)
     except (OSError, ValueError):
         return False
+    return _dart_selected(root, events, rel, test_path, node, True)
+
+
+def _dart_selected(
+    root: Path,
+    events: Sequence[Mapping[str, object]],
+    rel: str,
+    test_path: str,
+    node: str,
+    passed: bool,
+) -> bool:
     leaf = node.rsplit("::", 1)[-1]
     exact = _resolve_grouped_title(root / test_path, leaf, DART_GROUPS)
     suites: dict[object, str] = {}
@@ -377,11 +399,11 @@ def _dart_head_proven(
                 str(t.get("name") or ""),
             )
         elif etype == "testDone" and _dart_done_matches(
-            event, tests, rel, test_path, exact
+            event, tests, rel, test_path, exact, passed
         ):
             matched = True
         elif etype == "done":
-            if event.get("success") is not True:
+            if event.get("success") is not passed:
                 return False
             found = found or matched
             suites.clear()
@@ -397,11 +419,12 @@ def _xcode_target_matches(target: str, nid: str, ancestors: tuple[str, ...]) -> 
     return len(parts) >= 3 and parts[-3].removesuffix(".xctest") == target
 
 
-def _xcode_node_passed(
+def _xcode_node_matches(
     nodes: list[object],
     target: str,
     cls: str,
     leaf: str,
+    result: str,
     ancestors: tuple[str, ...] = (),
 ) -> bool:
     for item in nodes:
@@ -409,7 +432,7 @@ def _xcode_node_passed(
             continue
         name = str(item.get("name") or "")
         nid = str(item.get("nodeIdentifier") or "")
-        if item.get("nodeType") == "Test Case" and item.get("result") == "Passed":
+        if item.get("nodeType") == "Test Case" and item.get("result") == result:
             targets = {f"{cls}/{leaf}", f"{cls}/{leaf}()"}
             class_ok = (
                 nid in targets
@@ -419,8 +442,8 @@ def _xcode_node_passed(
             if class_ok and _xcode_target_matches(target, nid, ancestors):
                 return True
         children = item.get("children")
-        if isinstance(children, list) and _xcode_node_passed(
-            children, target, cls, leaf, (*ancestors, name)
+        if isinstance(children, list) and _xcode_node_matches(
+            children, target, cls, leaf, result, (*ancestors, name)
         ):
             return True
     return False
@@ -490,6 +513,13 @@ def _xcode_head_proven(
         and passed > 0
     ):
         return False
+    return _xcode_selected((root, group, gate, node), rel, test_path, "Passed", since)
+
+
+def _xcode_selected(
+    selected: Selection, rel: str, test_path: str, result: str, since: float | None
+) -> bool:
+    root, group, gate, node = selected
     found = _xcode_test_nodes(root, group, gate, since)
     if found is None:
         return False
@@ -502,7 +532,7 @@ def _xcode_head_proven(
     cls = (
         _swift_declaring_class(root / test_path, leaf) or PurePosixPath(test_path).stem
     )
-    return _xcode_node_passed(nodes, target, cls, leaf)
+    return _xcode_node_matches(nodes, target, cls, leaf, result)
 
 
 def report_names_file(
@@ -585,9 +615,16 @@ def resolve_head_node(
         return None
     if kind == "python-tests" or group.get("language") == "python":
         return _py_junit_resolve(root, group, gate, xml_root, rel, test_path, node)
+    matched = _generic_cases(root, group, xml_root, rel, test_path, node)
     return (
         node
-        if _generic_junit_proven(root, group, xml_root, rel, test_path, node)
+        if matched
+        and all(
+            c.find("failure") is None
+            and c.find("error") is None
+            and c.find("skipped") is None
+            for c in matched
+        )
         else None
     )
 
@@ -622,7 +659,11 @@ def dart_json_verdict(output: str) -> str | None:
 
 
 def judge_xcode_summary(
-    summary_text: str, path: str, name: str, pre_fix: str
+    summary_text: str,
+    path: str,
+    name: str,
+    pre_fix: str,
+    selected: Selection | None = None,
 ) -> str | None:
     short = pre_fix[:12]
     try:
@@ -631,6 +672,14 @@ def judge_xcode_summary(
         summary = None
     if isinstance(summary, dict):
         passed, failed = summary.get("passedTests"), summary.get("failedTests")
+        if selected and not _xcode_selected(
+            selected,
+            _rel_to(path, selected[1]["path"]),
+            path,
+            "Failed" if failed else "Passed",
+            None,
+        ):
+            passed = failed = None
         if type(failed) is int and failed > 0:
             return None
         if type(passed) is int and passed > 0 and failed == 0:
@@ -686,11 +735,25 @@ def judge_outcome(
     name: str,
     pre_fix: str,
     copies: Sequence[str] = (),
+    selected: Selection | None = None,
 ) -> str | None:
     """Return None when the test ran and failed; else the refusal explaining pass or incomplete run."""
     short = pre_fix[:12]
     if lang == "dart":
         verdict = dart_json_verdict(output)
+        if (
+            selected
+            and verdict
+            and not _dart_selected(
+                selected[0],
+                dart_event_lines(output),
+                _rel_to(path, selected[1]["path"]),
+                path,
+                selected[3],
+                verdict == "pass",
+            )
+        ):
+            verdict = None
         if verdict == "fail":
             return None
         if verdict == "pass" and copies:
@@ -724,34 +787,6 @@ def judge_outcome(
     )
 
 
-def missing_runner(cmd: list[str], ran: subprocess.CompletedProcess[str]) -> bool:
-    output = (ran.stdout or "").strip().rpartition("\n")[2]
-    if ran.returncode == 1 and output.endswith(": No module named pytest"):
-        program = output.removesuffix(": No module named pytest")
-        return any(
-            Path(program).name == Path(words[0]).name
-            and words[i : i + 2] == ["-m", "pytest"]
-            for words in shell_segments(cmd)
-            for i in range(len(words) - 1)
-        )
-    if ran.returncode != 127 or not is_shell_wrapper(cmd):
-        return False
-    _, words = split_env_prefix(shell_segments(cmd)[-1])
-    if not words:
-        return False
-    program = words[0]
-    if not output.startswith((f"{cmd[0]}:", f"{Path(cmd[0]).name}:")):
-        return False
-    return output.endswith(
-        (
-            f": {program}: not found",
-            f": {program}: command not found",
-            f": command not found: {program}",
-            f": {program}: No such file or directory",
-        )
-    )
-
-
 def judge_junit(
     junit_path: Path,
     returncode: int,
@@ -762,6 +797,7 @@ def judge_junit(
     *,
     lang: str = "python",
     exact: str | None = None,
+    selected: Selection | None = None,
 ) -> str | None:
     short = pre_fix[:12]
     try:
@@ -770,7 +806,25 @@ def judge_junit(
         xml_root = None
     if xml_root is not None:
         cases = xml_root.findall(".//testcase")
-        if lang == "javascript" and exact is not None:
+        if selected:
+            root, group, gate, node = selected
+            rel = _rel_to(path, group["path"])
+            if lang == "python":
+                cases, _, _ = _py_cases(root, group, gate, xml_root, rel, path, node)
+            else:
+                cases = _generic_cases(root, group, xml_root, rel, path, node)
+            if (
+                lang == "javascript"
+                and not cases
+                and (failure := xml_root.find(".//failure[@type='ResolveMessage']"))
+                is not None
+            ):
+                detail = (failure.get("message") or "").partition(" from ")[0]
+                return (
+                    f"`{path}::{name}` could not start on the pre-fix tree "
+                    f"at `{short}` (exit {returncode}): {detail}"
+                )
+        elif lang == "javascript" and exact is not None:
             cases = [
                 c
                 for c in cases

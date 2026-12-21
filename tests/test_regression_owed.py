@@ -175,7 +175,16 @@ def bun_row(
     store.mkdir()
     program = store / "bun"
     program.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$0.log"\nexec "$REAL_BUN" "$@"\n'
+        '#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$0.log"\n'
+        'if [ -f calc.ts ]; then exec "$REAL_BUN" "$@"; fi\n'
+        '"$REAL_BUN" "$@" || status=$?\n[ "$status" = 1 ] || exit 2\n'
+        # Bun versions on PATH differ on whether a load error writes XML.
+        'for word in "$@"; do case $word in --reporter-outfile=*)\n'
+        '[ -s "${word#*=}" ] && exit 1\n'
+        "cat > \"${word#*=}\" <<'XML'\n"
+        '<testsuite file="tests/calc.test.ts"><testcase name="(unhandled error)">'
+        '<failure type="ResolveMessage" message="Cannot find module &apos;../calc&apos;"/>'
+        "</testcase></testsuite>\nXML\n;; esac; done\nexit 1\n"
     )
     program.chmod(0o755)
     log = store / "bun.log"

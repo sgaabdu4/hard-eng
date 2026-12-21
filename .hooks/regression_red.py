@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 import run_recap
 from change_size import judged_point
+from dart_test_report import dart_event_lines
 from gate_config import TEST_FOLDERS, Gate, Group
 from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
@@ -38,7 +39,6 @@ from regression_reports import (
     judge_junit,
     judge_outcome,
     judge_xcode_summary,
-    missing_runner,
     resolve_head_node,
 )
 from regression_shell import expand_shell_value as _expand_shell_value
@@ -67,7 +67,7 @@ class Target:
     group: Group
     gate: Gate
     fix_sha: str = ""
-    on_missing: Callable[[], None] | None = None
+    on_missing: Callable[[str], None] | None = None
 
 
 def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
@@ -645,30 +645,17 @@ def xcode_summary(
     )
 
 
-def _bun_load_failure(
-    item: Target, ran: subprocess.CompletedProcess[str]
-) -> str | None:
-    from gate_schedule import CI_LEAVES
-
-    if not CI_LEAVES.is_set() or not ran.returncode:
-        return None
-    output = (ran.stdout or "").partition("# Unhandled error between tests")[2]
-    missing = output.partition("error: Cannot find module ")[2]
-    if not missing:
-        return None
-    return (
-        f"`{item.path}::{item.name}` could not start on the pre-fix tree "
-        f"at `{item.pre_fix[:12]}` (exit {ran.returncode}): "
-        f"Cannot find module {missing.partition(' from ')[0]}"
-    )
-
-
-class MissingRunner(Exception):
-    """The selected runner could not start on this machine."""
+class NoResult(Exception):
+    """The proof run produced no report on this machine."""
 
 
 def run_proof(
-    cmd: list[str], cwd: Path, env: dict[str, str], timeout: float, report: Path | None
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float,
+    report: Path | None,
+    lang: str | None,
 ) -> subprocess.CompletedProcess[str]:
     try:
         ran = run_in_group(
@@ -680,17 +667,25 @@ def run_proof(
             timeout=timeout,
             errors="replace",
         )
-    except FileNotFoundError as error:
-        if report is not None and error.filename == cmd[0]:
-            raise MissingRunner from error
-        raise
-    if (
-        report is not None
-        and ran.returncode
-        and missing_runner(cmd, ran)
-        and not report.exists()
-    ):
-        raise MissingRunner
+    except (OSError, subprocess.TimeoutExpired) as error:
+        if report is None or report.exists():
+            raise
+        if isinstance(error, subprocess.TimeoutExpired):
+            output = error.stdout or b""
+            if isinstance(output, bytes):
+                output = output.decode(errors="replace")
+            last = output.strip().rpartition("\n")[2] or "no output"
+            raise NoResult(f"(timeout, no exit code): {last}") from error
+        raise NoResult(f"(no exit code): {error}") from error
+    if report is not None:
+        result = (
+            any("type" in event for event in dart_event_lines(ran.stdout or ""))
+            if lang == "dart"
+            else report.exists()
+        )
+        if not result:
+            last = (ran.stdout or "").strip().rpartition("\n")[2] or "no output"
+            raise NoResult(f"(exit {ran.returncode}): {last}")
     return ran
 
 
@@ -723,15 +718,18 @@ def _run_one_target(
     )
     if is_xcode and bundle.exists():
         shutil.rmtree(bundle)
-    if lang in {"python", "javascript"}:
-        junit_path.unlink(missing_ok=True)
+    report = bundle if is_xcode else junit_path
+    if item.on_missing and lang == "swift" and not is_xcode:
+        cmd.extend(["--xunit-output", str(report)])
+    if not is_xcode and (item.on_missing or lang in {"python", "javascript"}):
+        report.unlink(missing_ok=True)
     try:
         ran = run_proof(
-            cmd, work_cwd, env, timeout, junit_path if item.on_missing else None
+            cmd, work_cwd, env, timeout, report if item.on_missing else None, lang
         )
-    except MissingRunner:
+    except NoResult as error:
         assert item.on_missing is not None
-        item.on_missing()
+        item.on_missing(str(error))
         return None
     except (subprocess.TimeoutExpired, OSError) as error:
         launch = lang == "dart" and isinstance(error, OSError)
@@ -741,16 +739,16 @@ def _run_one_target(
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
             f"{copied_files(copies[0]) if launch else ''}"
         )
+    check: Gate = {**item.gate, "command": cmd}
+    selected = (tree, item.group, check, item.node) if item.on_missing else None
     if is_xcode:
         if not bundle.exists():
             return judge_xcode_summary("", item.path, item.name, item.pre_fix)
         summary = xcode_summary(bundle, work_cwd, env, timeout)
         return judge_xcode_summary(
-            summary.stdout or "", item.path, item.name, item.pre_fix
+            summary.stdout or "", item.path, item.name, item.pre_fix, selected
         )
-    if lang in {"python", "javascript"}:
-        if lang == "javascript" and (problem := _bun_load_failure(item, ran)):
-            return problem
+    if lang in {"python", "javascript"} or (lang == "swift" and item.on_missing):
         return judge_junit(
             junit_path,
             ran.returncode,
@@ -760,6 +758,7 @@ def _run_one_target(
             item.pre_fix,
             lang=lang,
             exact=exact,
+            selected=selected,
         )
     return judge_outcome(
         lang,
@@ -769,6 +768,7 @@ def _run_one_target(
         item.name,
         item.pre_fix,
         copies[1],
+        selected,
     )
 
 
