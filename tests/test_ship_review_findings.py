@@ -10,7 +10,7 @@ import pytest
 import ship_actions
 from conftest import commit, fake_cli, git
 from ship_record import record_ship
-from test_challenge import big, record_of, repair, shipment
+from test_challenge import assert_review_code, big, record_of, repair, shipment
 
 TWO_FINDINGS = (
     "src/a.py:3 breaks when empty\n- `src/b.py:9` leaks a file\nVERDICT: findings"
@@ -30,7 +30,7 @@ def review_with(
 ) -> str:
     fake_cli(tmp_path / "bin", "codex", output)
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert challenge.challenge(branch, None, None) == 0
+    assert_review_code(branch, challenge.challenge(branch, None, None))
     return git(branch, "rev-parse", "HEAD")
 
 

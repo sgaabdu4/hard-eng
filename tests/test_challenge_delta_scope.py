@@ -297,7 +297,7 @@ def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_c
         "src/a.py:2 `must fix` the restored value is wrong\nVERDICT: findings",
     )
     log.unlink(missing_ok=True)
-    assert challenge.challenge(branch, first_review, None) == 0
+    assert challenge.challenge(branch, first_review, None) == 1
     prompt = str(json.loads(log.read_text())["argv"][-1])
     assert (
         f"`git diff --no-ext-diff --no-renames --diff-algorithm=myers {amended} {head}`"

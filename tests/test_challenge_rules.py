@@ -11,6 +11,7 @@ import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import (
     FINDING,
+    assert_review_code,
     big,
     first_review,
     prompt_of,
@@ -61,7 +62,7 @@ def next_round(branch: Path, tmp_path: Path, value: int, output: str = FINDING) 
     """One more commit, a fix to the cited file, and one more review of it; the log of the reviewer program."""
     repair(branch, value)
     log = fake_cli(tmp_path / "bin", "codex", output)
-    assert challenge.challenge(branch, None, None) == 0
+    assert_review_code(branch, challenge.challenge(branch, None, None))
     return log
 
 
@@ -149,7 +150,8 @@ def test_a_second_run_at_the_same_commit_shows_its_review_and_starts_no_reviewer
     log = fake_cli(tmp_path / "bin", "codex", NEW + "VERDICT: findings")
     log.unlink()
     capsys.readouterr()
-    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
+    code = challenge_host.host_review(branch, None, None, (True, "", ""))
+    assert code == (1 if first == FINDING else 0)
     assert not log.exists()
     assert f"Independent review by codex at {git(branch, 'rev-parse', 'HEAD')}" in (
         capsys.readouterr().out
@@ -215,7 +217,7 @@ def test_the_second_round_with_findings_asks_whether_the_part_is_needed(
     commit(branch, "fix with a new guard file")
     on_fix_line = "src/b.py:1 the fix's new guard is wrong\nVERDICT: findings"
     fake_cli(tmp_path / "bin", "codex", on_fix_line)
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
     assert record_of(branch)["outcome"] == "findings"
     second = capsys.readouterr().out
     assert "This change has had 2 review rounds with findings" in second
@@ -238,7 +240,7 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
     third = capsys.readouterr().out
     assert "This change has had 3 review rounds with findings" in third
     assert "does the intended outcome need the part" in third
-    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD"))
+    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD")) == 1
     assert (
         "This change has had 3 review rounds with findings" in capsys.readouterr().out
     )
@@ -258,7 +260,7 @@ def test_the_reviewing_session_gets_no_fix_rules_and_the_working_session_does(
     assert "in a host session" in handed_in
     assert "Verify each finding against source first" not in handed_in
     session(monkeypatch, ASKER)
-    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD"))
+    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD")) == 1
     assert "Verify each finding against source first" in capsys.readouterr().out
 
 

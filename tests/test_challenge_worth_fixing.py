@@ -5,10 +5,13 @@ from pathlib import Path
 
 import challenge
 import challenge_bundle
+import challenge_host
 import pytest
 from conftest import git
+from test_challenge import big
 from test_challenge_closing_scope import save_checked_review
 from test_challenge_delta_round import counted, edit, reviewed, run
+from test_challenge_host import ASKER, PLAIN, session
 from test_join_review_workflow import find_join_error, refreshed_join
 
 FOLLOW_UP = (
@@ -35,6 +38,32 @@ def first(
     return git(branch, "rev-parse", "HEAD")
 
 
+@pytest.mark.parametrize("in_session", [True, False])
+def test_finished_review_shows_blockers_before_follow_ups(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    in_session: bool,
+) -> None:
+    big(branch)
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    blocker = "src/a.py:10 must fix The check returns too early."
+    follow_up = "src/b.py:20 worth fixing The import can move into the branch."
+    text = f"{blocker}\n{follow_up}\nVERDICT: findings"
+    challenge.save(branch, (head, point), "codex", ("findings", text), closing=[])
+    capsys.readouterr()
+    session(monkeypatch, ASKER if in_session else {})
+    code = challenge_host.host_review(branch, None, "claude", PLAIN)
+    assert capsys.readouterr().out == (
+        f"Independent review by codex at {head}: findings\n"
+        f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
+        "Blocking: 1 must fix point is open. Fix or decline each one:\n"
+        f"{blocker}\n{challenge.NOT_BLOCKING}\n{follow_up}\n{challenge.FIX_RULES}\n"
+    )
+    assert code == 1
+
+
 def test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them(
     branch: Path,
     tmp_path: Path,
@@ -46,7 +75,14 @@ def test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them(
     outcome, open_places, text = counted(branch)
     assert outcome == "clean"
     assert open_places == []
-    assert FOLLOW_UP in shown
+    assert shown.endswith(f"{FOLLOW_UP}\n")
+    session(monkeypatch, ASKER)
+    assert challenge_host.host_review(branch, None, None, PLAIN) == 0
+    assert capsys.readouterr().out == (
+        f"Independent review by codex at {head}: clean\n"
+        f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
+        f"{FOLLOW_UP}\n"
+    )
     assert text == f"{FOLLOW_UP}\nVERDICT: clean\n"
     assert text.endswith("VERDICT: clean\n")
     big = (False, "a big change")
@@ -66,8 +102,10 @@ def test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings(
     outcome, open_places, _ = counted(branch)
     assert outcome == "findings"
     assert open_places == ["src/a.py:3", "src/b.py:9"]
-    assert f"{challenge_bundle.NOT_BLOCKING}\n{BOTH.splitlines()[2]}" in (
-        capsys.readouterr().out
+    assert capsys.readouterr().out.endswith(
+        "Blocking: 2 must fix points are open. Fix or decline each one:\n"
+        f"{BOTH.splitlines()[0]}\n{BOTH.splitlines()[1]}\n"
+        f"{challenge.NOT_BLOCKING}\n{BOTH.splitlines()[2]}\n{challenge.FIX_RULES}\n"
     )
     with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\. "):
         challenge.shipping_note(branch, head, verdict=(False, "a big change"))
@@ -102,14 +140,22 @@ def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
 
 
 def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     output = (
         "`must fix` The cache is never cleared.\n"
         "src/a.py:3 `worth fixing` a fallback that the outcome does not need\n"
         "VERDICT: findings"
     )
-    first(branch, tmp_path, monkeypatch, output)
+    head = first(branch, tmp_path, monkeypatch, output)
+    assert capsys.readouterr().out.endswith(
+        "Blocking: 1 must fix point is open. Fix or decline each one:\n"
+        f"{challenge.store(branch, head).with_suffix('.txt')}\n"
+        f"{FOLLOW_UP}\n{challenge.FIX_RULES}\n"
+    )
     outcome, open_places, _ = counted(branch)
     assert outcome == "findings"
     assert open_places == [challenge.UNPLACED_MUST_FIX]
