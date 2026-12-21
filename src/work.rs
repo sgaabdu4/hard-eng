@@ -535,6 +535,12 @@ pub fn tool_command(program: &Path, root: &Path) -> Command {
             command.env(name, value);
         }
     }
+    #[cfg(debug_assertions)]
+    for name in ["HARD_ENG_TEST_GUARD", "HARD_ENG_TEST_DATA_HOME"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
     if std::env::var_os("TMPDIR").is_some() {
         command.env("TMPDIR", git::temp_dir());
     }

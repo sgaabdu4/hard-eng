@@ -242,6 +242,7 @@ pub fn data_dir(xdg: Option<&str>, home: Option<&str>) -> Result<PathBuf, ToolsE
 
 pub fn data_dir_from_env() -> Result<PathBuf, ToolsError> {
     let xdg = std::env::var("XDG_DATA_HOME").ok();
+    #[cfg(debug_assertions)]
     if let Some(guard) = std::env::var_os("HARD_ENG_TEST_GUARD") {
         let root = xdg.as_deref().map(Path::new);
         let caller = std::env::var_os("HARD_ENG_TEST_DATA_HOME");
