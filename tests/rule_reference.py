@@ -82,6 +82,13 @@ def performance(semgrep, configs, aliases, paths, broken_rust):
 
 
 def hook(row, path, text):
+    if row == 'shellcheckrc-guard':
+        import shellcheck_rc
+        return [int(hit.removeprefix(name + ':').split()[0])
+                for name, content in json.loads(text).items()
+                if Path(name).name in ('shellcheckrc', '.shellcheckrc')
+                for hit in shellcheck_rc.rc_hits(name, content)]
+
     import ai_retries
     import comments
     import e2e_writes

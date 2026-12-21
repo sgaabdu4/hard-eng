@@ -374,9 +374,14 @@ fn grammar_variants() -> Result<(), String> {
         if dimension == "edit" {
             forms.insert(site.clone());
         }
-        let (findings, partial) = engine
-            .scan_with_context([(path.as_str(), text.as_str(), context)])?
-            .into_parts();
+        let project = path.ends_with(".project");
+        let (findings, partial) = if project {
+            let files = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            engine.scan_project(&files)?
+        } else {
+            engine.scan_with_context([(path.as_str(), text.as_str(), context)])?
+        }
+        .into_parts();
         let mut lines = findings
             .iter()
             .filter(|h| h.rule.as_ref() == Some(&id))
@@ -388,7 +393,7 @@ fn grammar_variants() -> Result<(), String> {
             .flat_map(|p| &p.ranges)
             .map(|r| [r.bytes.start, r.bytes.end])
             .collect::<Vec<_>>();
-        let selected = engine.reads(&id, &path, context);
+        let selected = project || engine.reads(&id, &path, context);
         let record = json!([id, path, dimension, site, text, lines, ranges, selected]).to_string();
         writeln!(&mut out, "{record}").map_err(|e| e.to_string())?;
     }
