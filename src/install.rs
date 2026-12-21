@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 pub const START: &str = "<!-- hard-eng:start -->";
 const START_MARK: &str = "<!-- hard-eng:start";
 const END_MARK: &str = "<!-- hard-eng:end";
-const MARKER_REPAIR: &str = "keep your own text and remove every Hard Eng marker from the file: each piece of text from <!-- hard-eng:start or <!-- hard-eng:end to the next --> or to the end of its line. Remove the old block text too if it is not yours";
+const MARKER_REPAIR: &str = "keep your own text. Remove each whole Hard Eng marker comment, from <!-- hard-eng:start or <!-- hard-eng:end to the next --> on the same line, and keep the rest of that line. Where a line still holds <!-- hard-eng: with no --> after it, change that line so that it does not hold <!-- hard-eng: (the rest of the line is yours). Remove the old block text too if it is not yours";
 const BODY: &str = include_str!("../text/block.md");
 const OVERRIDE_BODY: &str =
     "Read and follow [shared instructions](AGENTS.md) before repository work.\n";
