@@ -379,9 +379,6 @@ def one_piece_keys(
     return ["\n".join([KEY_HEADER, *found])] if found else []
 
 
-HOME_PATH_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/[A-Za-z0-9_][A-Za-z0-9._-]*")
-
-
 def home_paths(
     added: dict[str, list[tuple[int, str]]], *, plans_only: bool
 ) -> list[str]:
@@ -394,6 +391,8 @@ def home_paths(
         for number, line in lines:
             if "/home/" not in line and "/Users/" not in line:
                 continue
+            from plan_coverage import HOME_PATH_RE
+
             if HOME_PATH_RE.search(line):
                 found.append(
                     f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
