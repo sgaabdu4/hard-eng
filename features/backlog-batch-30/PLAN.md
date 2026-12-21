@@ -118,21 +118,21 @@ Authority: Autonomous local implementation and commits under the builder brief. 
 ## Acceptance + steps
 
 - [ ] #1639, problem 1, the head contains the previous base → `tests/test_ci_usage.py::test_push_reuses_passed_pull_request_tree` ahead and identical keep reuse.
-- [ ] #1639, reproduction, a comparison whose status is `diverged`, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass` a stubbed merge, check and revert refuses the old pass.
+- [ ] Regression: #1639, reproduction, a comparison whose status is diverged, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass` refuses the old pass. Fixed files `.hooks/ci_usage.py` and `.hooks/shipping.py`.
 - [ ] #1639, brief 1, accept only when the tree of that base equals the tree of the previous base → `tests/test_ci_usage.py::test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base` the release merge keeps its pass only with host proof, including a different commit with the same tree.
 - [ ] #1639, brief 1, When the fact is missing or cannot be read, do not accept → `tests/test_ci_usage.py::test_diverged_push_needs_the_checked_base` missing or ambiguous evidence runs the work.
 - [ ] #1639, brief 1, a host fact shows that the tree they ran on equals the merged tree → `tests/test_reuse_evidence.py::test_a_diverged_base_requires_the_same_request` refuse a changed target and a different source repository.
 - [ ] Correction, 21 Dec 2026, find every caller of `_pull_request_head` and every test that needs the second arm → `tests/test_reuse_evidence.py::test_a_base_push_is_covered_by_its_merged_request_head` keep the arm for the release push and distinguish the job command. See Owners for callers and both tests.
-- [ ] #1640, suggestion 1, the secret scan of the history and the commit message check → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` a clean tip still checks the whole range, with no tests.
+- [ ] Regression: #1640, suggestion 1, the secret scan of the history and the commit message check → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` a clean tip still checks the whole range, with no tests. Fixed files `.hooks/ci_usage.py`, `.hooks/ci_jobs.py` and `.hooks/gate_runner.py`.
 - [ ] #1640, problem, a secret that one commit adds and a later commit removes → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` the scan sees both commits and can fail the job.
 - [ ] #1640, problem, commit message text that a rule refuses → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` the earlier message still fails the job.
-- [ ] #1640, suggestion 2, a push run of the base branch in the release range failed or was cancelled and no later full run covers its tree → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` a green tip cannot hide an uncovered push, a full pass can recover it.
+- [ ] Regression: #1640, suggestion 2, a push run of the base branch in the release range failed or was cancelled and no later full run covers its tree → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes[failure]` a green tip cannot hide an uncovered push. Fixed file `.hooks/ci_usage.py`.
 - [ ] #1640, problem 1, A direct push whose run fails. → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` the release proof refuses.
 - [ ] #1640, problem 2, A request merged while its checks are red → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` refuse a failed merge.
 - [ ] #1640, problem 2, merged outside `ship` when it is behind its base → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` a failed merged push cannot be skipped.
 - [ ] #1640, problem 3, Two quick pushes. → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` a cancelled first push refuses reuse.
 - [ ] #1640, problem and suggestion 2, a fault in a group that no later request changes → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` refuse reuse.
-- [ ] #1640, problem, a fault followed by a docs-only merge → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` Then the full check runs..
+- [ ] #1640, problem, a fault followed by a docs-only merge → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` Then the full check runs.
 - [ ] #1640 suggestion 2, Then the full check runs. → `tests/test_ci_reuse_delivery.py::test_uncovered_release_runs_checks` reaches the normal gates.
 - [ ] Brief, Count the host calls that each fix adds on the normal path (a task request that is up to date) and give the number → N/A — verify against the command log, commits, plan and final response.
 - [ ] Brief, Record the proof (test name or code line) in your report → N/A — verify against the command log, commits, plan and final response.
