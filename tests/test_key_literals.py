@@ -3,7 +3,7 @@
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import NoReturn, SupportsIndex, cast, override
 
 import pytest
 from comments import validate_rules, validate_suppressions
@@ -26,14 +26,21 @@ def test_home_path_miss_does_no_line_work(
     root = switch_root(tmp_path, "PLAN.md", "Title\n")
     (root / "PLAN.md").write_text("Title\n" + "Update the import.\n" * count)
     output = cast(Callable[..., str], subprocess.check_output)
-    checks: list[object] = []
+    checks: list[str] = []
     scans: list[str] = []
 
     class Text(str):
-        def __contains__(self, value: object) -> bool:
+        @override
+        def find(
+            self,
+            value: str,
+            start: SupportsIndex | None = None,
+            end: SupportsIndex | None = None,
+            /,
+        ) -> int:
             if value in ("/home/", "/Users/"):
                 checks.append(value)
-            return isinstance(value, str) and super().__contains__(value)
+            return super().find(value, start, end)
 
     def read(command: list[str], **kwargs: object) -> str:
         result = output(command, **kwargs)
@@ -48,6 +55,33 @@ def test_home_path_miss_does_no_line_work(
     validate_suppressions(root, "HEAD")
     assert scans == []
     assert sorted(checks) == ["/Users/", "/home/"]
+
+
+def test_only_added_roots_in_plans_reach_the_pattern(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import secret_text
+    from conftest import commit
+
+    path = "/home/" + "sample"
+    root = switch_root(tmp_path, "PLAN.md", path + "\n")
+    other = root / "features/two words/PLAN.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("Title\n")
+    commit(root, "Add another plan")
+    (root / "PLAN.md").write_text("Updated\n")
+    (root / "README.md").write_text(path + "\n")
+    other.write_text(f"Title\n++ heading\n{path}\n")
+    calls: list[str] = []
+
+    def scan(name: str, lines: list[tuple[int, str]]) -> list[str]:
+        calls.append(name)
+        assert lines == [(2, "++ heading"), (3, path)]
+        return []
+
+    monkeypatch.setattr(secret_text, "home_paths", scan)
+    validate_suppressions(root, "HEAD")
+    assert calls == ["features/two words/PLAN.md"]
 
 
 @pytest.mark.parametrize(
