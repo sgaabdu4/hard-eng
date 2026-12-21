@@ -11,7 +11,8 @@ FIX_RULES = (
     "dead code, and make no other repair. Add no new behaviour beyond the intended "
     "outcome, and do no rebase onto an unmerged branch. A finding can cite a line that "
     "this change did not change. If the base gives the same fault with no part of this "
-    "change, decline the finding in a `Review declined` line with that evidence. If this "
+    "change, decline the finding in a `Review declined` line with that evidence. Report "
+    "that base fault to the user as its own task; it does not block this change. If this "
     "change made the fault reachable, fix the change. Fix a fault in a part that "
     "the intended outcome needs with the smallest correct change: a check in the "
     "faulty code and a test are fine, and a new mode, option, fallback or stored "
@@ -29,14 +30,15 @@ FIX_RULES = (
     "is answered by it."
 )
 ORIGINS = (
-    "Each count is of cited `must fix` places with a file and a line, sorted by where "
-    "the cited line came from. The counts also hold places that this round marks as not "
-    "counted, and no `must fix` without a place. Made by a repair: the branch changed the "
+    "Each count is of `must fix` lines that cite a file and a line. Each such line counts "
+    "once, at its first cited place, sorted by where that cited line came from. The counts "
+    "also hold lines that this round marks as not counted, and no `must fix` line without "
+    "a place. Made by a repair: the branch changed the "
     "line after the last reviewed head. First change: the branch changed the line, but "
     "not after the last reviewed head. Made by a join: the branch did not change the "
     "line, and the base changed it after the last review. Base: the branch did not "
-    "change the line, and the base did not change it after the last review. In the "
-    "first round, each place is first change or base."
+    "change the line, and the base did not change it after the last review. In a review "
+    "with no earlier review record, each place is first change or base."
 )
 ROUNDS = "This change has had {count} review rounds with findings. "
 GENERAL = (
@@ -53,7 +55,8 @@ REPEATED = (
     "one generated table. Its rows are the counterexamples, the edges of the rule and "
     "inputs outside the rule. Expected values for an intended change come from the "
     "requirement. All other expected values come from a run of the same inputs on the "
-    "base branch. A finding in these files that does not share the cause gets its own "
+    "base branch. For a part that the base lacks, each expected value comes from the "
+    "requirement. A finding in these files that does not share the cause gets its own "
     "fix, as usual. If no rule fits, remove the added part, or ask the user if the "
     "outcome needs it."
 )
