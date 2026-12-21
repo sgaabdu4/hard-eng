@@ -648,9 +648,11 @@ def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
         words = TOOL_PART.findall(text)
         if not {"run", "script", "before_script", "after_script"}.intersection(words):
             continue
+        from itertools import pairwise
+
         if any(
             word == "reuse" and previous.rsplit("/", 1)[-1] == "hard-eng.py"
-            for previous, word in zip(words, words[1:])
+            for previous, word in pairwise(words)
         ):
             from reuse_rules import reuse_hits
 
