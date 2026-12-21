@@ -16,6 +16,7 @@ import reuse_evidence
 import shipping
 import tool_setup
 import yaml
+from agent_doc_text import REUSE_CONTROLS
 from whole_project import workflow_kinds, workflow_reuse_hits
 
 REFERENCES = Path(__file__).resolve().parents[1] / ".agents/skills/he/references"
@@ -55,6 +56,13 @@ def test_example(tmp_path: Path) -> None:
 )
 def test_guidance_actions(words: str) -> None:
     assert words in (REFERENCES / "ci-reuse.md").read_text()
+
+
+@pytest.mark.parametrize("name", sorted(REUSE_CONTROLS))
+def test_judge_controls_agree_with_the_check(tmp_path: Path, name: str) -> None:
+    job, expected = REUSE_CONTROLS[name]
+    text = "on: push\njobs:\n" + indent(job, "  ")
+    assert (workflow_kinds(tmp_path, {WORKFLOW: text}, set()) == []) is expected
 
 
 def test_link_line_says_when() -> None:
