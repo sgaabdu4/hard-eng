@@ -67,3 +67,7 @@ pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, Ch
     }
     expected(&work::load(root, base)?)
 }
+
+pub fn needs(job: &str) -> Option<&'static str> {
+    (job == COVERED).then_some(TEST)
+}
