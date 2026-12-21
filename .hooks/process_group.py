@@ -244,6 +244,8 @@ def gate_status_line(
     failed = code != 0 and not unfixed
     cap = vars(TRACKING).pop("cap", None)
     stop = stopped_note(code, cap if tests else None)
+    from python_setup import parallel_hint
+
     hint = stop or parallel_hint(code, tests, command, report_path)
     return (
         f"{'FAIL' if failed else 'PASS'} {gate['name']} "
@@ -263,6 +265,8 @@ def remembered_output(
     """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
     log.seek(0)
     text = log.read()
+    from generated_marks import generated_files_note
+
     note = generated_files_note(command, result.returncode, text) if result else ""
     text = note + remember(group, gate, text)
     return text if text.endswith("\n") or not text else f"{text}\n"
@@ -632,43 +636,6 @@ def ci_repro_note(
     print(
         f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {CHECK_CMD}{tail}",
         flush=True,
-    )
-
-
-GENERATED_FILES_NOTE = (
-    "Generated Dart files are missing in this checkout. Run the code generation of "
-    "this package, then run the check again. Give the gate that runs it the role "
-    "`generated` in hard-eng.gates.json: a new checkout then runs it one time before "
-    "this gate.\n"
-)
-
-
-def generated_files_note(command: list[str], code: int, output: str) -> str:
-    """The step to take when a failed Dart analysis reports generated files that do not exist."""
-    analysis = command[:2] in (["dart", "analyze"], ["flutter", "analyze"])
-    return (
-        GENERATED_FILES_NOTE
-        if code and analysis and "uri_has_not_been_generated" in output
-        else ""
-    )
-
-
-def parallel_hint(
-    code: int, tests: bool, command: list[str], report: Path | None = None
-) -> str:
-    """The advice for a failed parallel test run; none when its report holds no failed test."""
-    if code in {0, 5} or not tests or "-n auto" not in " ".join(command):
-        return ""
-    if report is not None:
-        from reports import junit_root
-
-        with suppress(OSError, SyntaxError):
-            tree = junit_root(report)
-            if not (tree.findall(".//failure") or tree.findall(".//error")):
-                return ""
-    return (
-        "\nThese tests ran in parallel (-n auto). If they pass serially, isolate "
-        "the state they share, or set -n 0 in this gate's command."
     )
 
 
