@@ -174,6 +174,7 @@ def github_stopped(
 
 def github_staging(
     name: str,
+    text: str,
     loaded: tuple[dict[object, object], dict[str, dict[object, object]]],
     release: str,
     done: str,
@@ -201,7 +202,12 @@ def github_staging(
         way = f"a pull request into `{release}`"
         hits.append(
             staging_finding(
-                name, job, deploy, way, unread, done + github_fix(jobs[job], release)
+                name,
+                job,
+                deploy,
+                way,
+                unread,
+                done + github_fix(text, job, jobs[job], release),
             )
         )
     return hits
@@ -304,21 +310,28 @@ def gitlab_needs(job: dict[object, object]) -> list[tuple[str, bool]]:
     return found
 
 
-def missing_parent(
+def templates(
     data: dict[object, object], job: object, seen: frozenset[str] = frozenset()
-) -> bool:
-    """Whether a template that the job extends, directly or through other templates, is not in the file."""
+) -> list[dict[object, object]] | None:
+    """The templates that the job extends, directly or through other templates; None when one is not in the file."""
     if not isinstance(job, dict) or job.get("extends") is None:
-        return False
+        return []
     try:
         parents = names(job["extends"])
     except Unread:
-        return True
-    return any(
-        not isinstance(data.get(p), dict)
-        or (p not in seen and missing_parent(data, data[p], seen | {p}))
-        for p in parents
-    )
+        return None
+    found: list[dict[object, object]] = []
+    for name in parents:
+        parent = data.get(name)
+        above = (
+            templates(data, parent, seen | {name})
+            if isinstance(parent, dict) and name not in seen
+            else []
+        )
+        if not isinstance(parent, dict) or above is None:
+            return None
+        found += [parent, *above]
+    return found
 
 
 def gitlab_stopped(
@@ -384,7 +397,7 @@ def gitlab_staging(
             met = gitlab_met(jobs[job], release, default, made)
         except Unread:
             return None
-        return None if met and missing_parent(data, data.get(job)) else met
+        return None if met and templates(data, data.get(job)) is None else met
 
     needs: dict[str, list[str]] = {}
     for job, body in jobs.items():
@@ -392,24 +405,35 @@ def gitlab_staging(
             needs[job] = [n for n, _ in gitlab_needs(body)]
         except Unread:
             needs[job] = []
-    hits: list[str] = []
+    found: dict[str, str] = {}
     for job, deploy in staged(
         needs, [j for j, body in jobs.items() if is_staging(body)]
     ).items():
         stop = gitlab_stopped(jobs, job, judge, frozenset())
         if not stop:
             way = f"a merge request into `{release}`"
-            hits.append(
-                staging_finding(
-                    name,
-                    job,
-                    deploy,
-                    way,
-                    stop is None,
-                    done + gitlab_fix(data, job, jobs[job], release),
-                )
-            )
-    return hits
+            fix = done + gitlab_fix(data, job, jobs[job], release)
+            found[job] = staging_finding(name, job, deploy, way, stop is None, fix)
+    joined = chains(found, needs)
+    return [hit + together(joined[job]) for job, hit in found.items()]
+
+
+def chains(found: dict[str, str], needs: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Each refused job with the refused jobs that one `needs` chain joins it to, in the order of the refusals."""
+    groups = {job: {job} for job in found}
+    for job in found:
+        for need in needs[job]:
+            if need in groups and groups[need] is not groups[job]:
+                joined = groups[job] | groups[need]
+                groups.update(dict.fromkeys(joined, joined))
+    return {job: [j for j in found if j in groups[job]] for job in found}
+
+
+def together(jobs: list[str]) -> str:
+    if len(jobs) < 2:
+        return ""
+    listed = ", ".join(f"`{job}`" for job in jobs[:-1])
+    return f". Change {listed} and `{jobs[-1]}` together, as a job whose needed job is absent from the pipeline is an error"
 
 
 def staged(needs: dict[str, list[str]], deploys: list[str]) -> dict[str, str]:
@@ -437,33 +461,71 @@ def staging_finding(
     return f"{name}: job `{job}` {what} on {way}{unread and ', and the reader cannot read its trigger or condition as one that stops such a request' or ''}; {fix}"
 
 
-def github_fix(job: dict[object, object], release: str) -> str:
+def condition_style(text: str, job: str) -> str | None:
+    """How the job's `if` is written in the file: None for a plain value, else its quote or block mark."""
+    import yaml
+
+    node = yaml.compose(text, Loader=yaml.SafeLoader)
+    for key in ("jobs", job, "if"):
+        node = (
+            next((v for k, v in node.value if k.value == key), None)
+            if isinstance(node, yaml.MappingNode)
+            else None
+        )
+    return node.style if isinstance(node, yaml.ScalarNode) else "?"
+
+
+def github_fix(text: str, job_id: str, job: dict[object, object], release: str) -> str:
+    """The exact condition line for a job with no condition or a plain one, when YAML loads it as the wanted condition; else the rule in words."""
+    import yaml
+
+    guard = f"github.base_ref != '{release}'"
     condition = job.get("if")
-    text = condition.strip() if isinstance(condition, str) else ""
-    text = (
-        text[3:-2].strip() if text.startswith("${{") and text.endswith("}}") else text
+    inner = condition.strip() if isinstance(condition, str) else ""
+    if inner.startswith("${{") and inner.endswith("}}"):
+        inner = inner[3:-2].strip()
+    wanted = f"${{{{ ({inner}) && {guard} }}}}" if inner else guard
+    line = f"if: {wanted}"
+    try:
+        exact = (condition is None or condition_style(text, job_id) is None) and (
+            yaml.safe_load(line) == {"if": wanted}
+        )
+    except yaml.YAMLError:
+        exact = False
+    fix = (
+        f"Set the job's condition to `{line}`"
+        if exact
+        else f"Make `{guard}` one top-level `&&` part of the job's whole condition, in a form that YAML loads"
     )
-    line = (
-        f"if: ${{{{ ({text}) && github.base_ref != '{release}' }}}}"
-        if text
-        else f"if: github.base_ref != '{release}'"
-    )
-    return f"Set the job's condition to `{line}`"
+    return f"{fix}. If the job also runs checks that the release request needs, move the deploy steps to a job of their own first"
 
 
 def gitlab_fix(
     data: dict[object, object], job_id: str, job: dict[object, object], release: str
 ) -> str:
-    first = f'`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"`'
+    """Exact lines only for a job whose limits are its own readable `rules`, or that has no limits and no template; else the rule in words."""
+    rule = f'if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"'
     own = data.get(job_id)
-    if isinstance(own, dict) and own.get("rules") is not None:
-        return f"Put these lines first under its `rules:`: {first} and `  when: never`"
-    if not {"rules", "only", "except"} & job.keys():
-        return f"Give it these `rules:` lines in place of any `only` or `except`: {first}, `  when: never` and `- when: on_success`"
+    own = own if isinstance(own, dict) else {}
+    limits = {"rules", "only", "except", "when"}
+    above = templates(data, own)
+    if above is not None and not any(limits & t.keys() for t in above):
+        if limits & job.keys() == {"rules"} and readable(own.get("rules")):
+            return f"Put these lines first under its `rules:`: `- {rule}` and `  when: never`"
+        if not limits & job.keys() and "extends" not in own:
+            return f"Give it these `rules:` lines: `- {rule}`, `  when: never` and `- when: on_success`"
     return (
-        f"Give it its own `rules:` with these lines first: {first} and `  when: never`, "
-        "then rules for the pipelines that its only, except or template rules allow now"
+        f"Give it `rules:` whose first item is `{rule}` with `when: never`, then rules that keep "
+        "the pipelines it runs in and the `when` it runs with now, and remove its `only` and `except`, "
+        "also those it takes from a template"
     )
+
+
+def readable(rules: object) -> bool:
+    try:
+        return all(isinstance(r, dict) and "!reference" not in r for r in flat(rules))
+    except Unread:
+        return False
 
 
 def staging_hits(
@@ -482,4 +544,4 @@ def staging_hits(
         )
     if name == ".gitlab-ci.yml":
         return gitlab_staging(name, loaded, release, default, done)
-    return github_staging(name, loaded, release, done)
+    return github_staging(name, text, loaded, release, done)
