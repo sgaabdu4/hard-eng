@@ -59,6 +59,12 @@ def _branch(
     git(root, "switch", "-q", "develop")
 
 
+def _with_alpha(tmp_path: Path) -> Path:
+    root = _project(tmp_path)
+    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    return root
+
+
 def _state(root: Path) -> tuple[str, ...]:
     return (
         git(root, "for-each-ref", "--format=%(refname) %(objectname)"),
@@ -109,8 +115,7 @@ def _joins(root: Path, ours: str, theirs: str) -> bool:
 def test_one_run_finds_the_conflict_and_reports_the_third_as_joined(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     _branch(root, "beta", {"app.txt": _text({3: "beta line"})})
     _branch(root, "gamma", {"notes.txt": "gamma notes\n"})
     tree = _merged_tree(root, "alpha", "gamma")
@@ -260,8 +265,7 @@ def test_a_rename_on_one_side_against_an_edit_on_the_other(
 def test_an_unknown_name_exits_2_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha", "missing")
     assert lines == []
     assert errors == ["Hard Eng: Git cannot resolve missing; nothing was joined."]
@@ -271,8 +275,7 @@ def test_an_unknown_name_exits_2_and_changes_nothing(
 def test_a_base_that_cannot_be_reached_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     git(root, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
     code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
     assert lines == []
@@ -621,8 +624,7 @@ def _loose(root: Path, revision: str) -> Path:
 def test_a_git_failure_that_is_not_a_conflict_exits_2_and_claims_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     _branch(root, "beta", {"beta.txt": "beta\n"})
     tip = _base_moves(root, {"notes.txt": "moved notes\n"})
     objects = root / ".git/objects"
@@ -680,8 +682,7 @@ def test_a_git_failure_that_is_not_a_conflict_exits_2_and_claims_nothing(
 def test_a_join_that_gives_no_tree_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     _orphan(root, "lonely", {"own.txt": "own\n"})
     run: Callable[..., object] = subprocess.run
 
@@ -728,8 +729,7 @@ def _refused(base: str) -> str:
 def test_an_empty_base_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     _branch(root, "stale", {"app.txt": _text({3: "stale line"})})
     code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha", base="")
     assert (code, lines, errors) == (2, [], [_refused("")])
@@ -751,8 +751,7 @@ def _unsafe(name: str) -> str:
 def test_a_name_with_a_control_or_line_break_character_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    root = _with_alpha(tmp_path)
     alpha = git(root, "rev-parse", "alpha")
     probes = [
         ("alpha\r", "develop"),
