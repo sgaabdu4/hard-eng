@@ -9,7 +9,7 @@ Journeys: N/A — a local check reads pipeline files. No screen or message flow.
 
 ## Sources + coverage
 
-Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full
+Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full
 Reviewer: The second reader found missing proof, limits and report rows, earlier work marked later, and launch and key choices without evidence. Added the rows, distinguished prior work and identified choices and sources.
 Deliverables: None
 
@@ -63,7 +63,7 @@ Deliverables: None
 - Brief, proof report: In scope — The closed lists (the gate forms, the launch forms). The table sizes. The tie table (shape, record, what `_judged` answers). The text of the new reference. What a later slice must do before Hard Eng's own workflow can use `reuse`
 - Issue suggestions 1 and 3, staging work in part A: In scope — the release rule tests pass unchanged
 - Issue suggestion 2, release diff jobs, actual pipeline edits and four-stage proof, design D5 and D6: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "do not add a `reuse` step to any workflow file of this repository."
-- Remaining tests: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "Do not run the rest shard: the coordinator runs it, because one heavy lock serves every branch."
+- Coordinator follow-up: In scope — also run the rest shard one time
 - Design D4 and D7, GitLab command, job rules and guidance: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "the GitLab half is a later slice."
 - Design D4 and security findings, detection of deploy commands, variables and live services beyond keys and secrets: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "With the key list this is the whole test for "a job with outside effects"; do not write a deploy detector."
 - Real projects and rollout: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "the coordinator runs the new check over real CI files on another machine before the merge"
@@ -131,6 +131,7 @@ Decision: The host also documents job snapshot and cache-mode and step backgroun
 - [ ] Logic: Run focused tests directly, one pytest process, no `-n` (Brief, working rules) → N/A — task worktree only, handover after each part, timed commands and logs, remove scratch at end. No full suite or full check.
 - [ ] Logic: test commits that are red on the unchanged code, then the code that makes them green, in at most three pairs (Brief, order) → N/A — second reader and plan commit first, failing logs and focused tests after fixes.
 - [ ] Logic: static, then quick (Brief, checks) → N/A — logs, repair findings separately and check commit order.
+- [ ] Logic: also run the rest shard one time (coordinator follow-up) → N/A — after the order check, run `check --base origin/develop --shard rest --plan-stage Ready` and repair findings separately.
 - [ ] Logic: leave `Status: Ready` (Brief, handoff) → N/A — check the plan and local branch. No push, PR or challenge.
 - [ ] Logic: The eleven rules with the finding line of each, word for word (Brief, report) → N/A — final message with branch, commits, failures, fixes, files, checks, limits, reader findings, timing scope and issue paragraph.
 - [ ] Logic: The closed lists (the gate forms, the launch forms). The table sizes. The tie table (shape, record, what `_judged` answers). The text of the new reference. What a later slice must do before Hard Eng's own workflow can use `reuse` (Brief, proof report) → N/A — final message.
@@ -139,7 +140,7 @@ Decision: The host also documents job snapshot and cache-mode and step backgroun
 
 Result: Passed
 Evidence: `check --base origin/develop --plan-stage Draft` on 9485dbc94 passed the two selected secret scans.
-Execution: One builder, one source reader. First test the guidance and add its example. Then test the workflow entry and record tie before implementing the check. Run static and quick once. Coordinator runs the rest shard and review.
+Execution: One builder, one source reader. First test the guidance and add its example. Then test the workflow entry and record tie before implementing the check. Run static and quick once. Run the rest shard after checking order. Coordinator reviews.
 
 ## Risks + recovery
 
