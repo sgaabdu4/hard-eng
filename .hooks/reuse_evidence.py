@@ -87,13 +87,14 @@ def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
     """Why the checkout's workflow file lets another job's record carry the name `job`; None when only this job can."""
     import yaml
 
-    from ci_jobs import workflow_jobs
     from shipping import ShippingError
 
     try:
-        jobs = workflow_jobs(yaml.safe_load((root / path).read_text(encoding="utf-8")))
+        jobs = _read_jobs(root / path)
     except yaml.YAMLError as error:
         raise ShippingError(f"{path} is not valid YAML") from error
+    if isinstance(jobs, str):
+        return f"{path} {jobs}."
     spec = jobs.get(job)
     if not isinstance(spec, dict):
         return f"{path} has no job {job}."
@@ -118,8 +119,6 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
     """Why a called workflow can run an inner job whose key is `job`, as such a job asks with the caller's file; None when no called file can."""
     import yaml
 
-    from ci_jobs import workflow_jobs
-
     if depth > MAX_CALL_DEPTH:
         return f"workflows more than {MAX_CALL_DEPTH} levels deep."
     if not _local_file(uses):
@@ -127,11 +126,11 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
     if not (root / uses).is_file():
         return f"{uses}, which is missing."
     try:
-        jobs = workflow_jobs(yaml.safe_load((root / uses).read_text(encoding="utf-8")))
+        jobs = _read_jobs(root / uses)
     except yaml.YAMLError:
         return f"{uses}, which is not valid YAML."
-    if not all(isinstance(key, str) for key in jobs):
-        return f"{uses}, which has a job key that is not a plain string."
+    if isinstance(jobs, str):
+        return f"{uses}, which {jobs}."
     if job in jobs:
         return f"{uses}, which has a job {job}."
     for inner in jobs.values():
@@ -142,6 +141,33 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
         ):
             return refusal
     return None
+
+
+def _read_jobs(path: Path) -> dict[object, object] | str:
+    """The `jobs` mapping of a workflow file whose keys the host reads as written; else why not: a key that two mapping keys fold into, or a job key that is no string."""
+    import yaml
+
+    from ci_jobs import workflow_jobs
+
+    text = path.read_text(encoding="utf-8")
+    builder = yaml.SafeLoader("")
+    nodes, seen = [yaml.compose(text, Loader=yaml.SafeLoader)], set()
+    while nodes:
+        node = nodes.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            keys = [builder.construct_object(key, deep=True) for key, _ in node.value]
+            if any(key in keys[:index] for index, key in enumerate(keys)):
+                return "has a repeated or folded key"
+            nodes.extend(child for pair in node.value for child in pair)
+        elif isinstance(node, yaml.SequenceNode):
+            nodes.extend(node.value)
+    jobs = workflow_jobs(yaml.safe_load(text))
+    if not all(isinstance(key, str) for key in jobs):
+        return "has a job key that is not a plain string"
+    return jobs
 
 
 def _local_file(uses: object) -> bool:
