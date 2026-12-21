@@ -19,6 +19,7 @@ from test_update_pr import (
     land,
     newer_release,
     publish,
+    push_a_fixed_update,
     squash_merge,
     use_fake_gh,
 )
@@ -156,11 +157,7 @@ def fixed_update_on_main_alone(
     """An update with a fix commit is squashed into main and not into develop, and a newer release is out; the newer revision."""
     source, target, _ = feature
     ships_to_develop(target)
-    newer_release(source, monkeypatch, "first update")
-    assert update_runner.apply_update(target) == 0
-    fix_update_branch(target)
-    git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
-    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", BRANCH)
+    push_a_fixed_update(source, target, monkeypatch)
     land(target, squash_merge)
     return newer_release(source, monkeypatch, "second update")
 
