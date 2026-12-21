@@ -96,8 +96,8 @@ Execution: One builder. The plan, the second reader, the test commits (red on th
 
 ## Risks + recovery
 
-- A narrower scope can miss a fault. Every package's entry is still validated in each check, and the shared checks still run. A package above or below the changed one reads its entry too: an analyzer leaves out a nested package that has its own gate of the same role. Such a package is selected only when `depends_on` or `impact_inputs` names it, the same as for each other file of the changed package today. Recovery: add the edge in `depends_on`.
-- After an update that also changes package entries, the check now runs the update proof, where it checked every package at once before. An unproven update still checks every package.
+- A narrower scope can miss a fault. Every package's entry is still validated in each check, and the shared checks still run. A package above or below the changed one reads its entry too: an analyzer leaves out a nested package that has its own gate of the same role. Such a package is selected only when `depends_on` or `impact_inputs` names it, the same as for each other file of the changed package today. The exact case: a child entry of the same language gains or loses a gate role that its parent also has, or changes its language, and the parent is neither the package whose folder holds the gates file nor linked. The comparison found 0 such cases in 62 commits; 14 left-out packages are above or below a changed entry, all of another language and with the same roles. Recovery: add the edge in `depends_on`.
+- After an update that also changes package entries, the check now runs the update proof, where it checked every package at once before. An unproven update still checks every package. In a project with one package, an update branch with a change in that package, or a package entry change, now runs the proof in each check on a clean tree, also in a hook, to give the right reason; the coordinator times it.
 
 ## ux_reference
 
@@ -106,7 +106,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the build has not started.
+Evidence: On the unchanged hook files, 3 of 8 update reason cases and 30 of 33 gates file cases failed; one of the 30 failed on a fault of the test helper, and a later commit repaired the helper. The later cases (root package, workflow that packages read, words for an unknown key) gave 4 failures before their fix. After the fixes, `tests/test_affected_selection.py` gave 126 passed, also with `CI=true`. Comparison: 62 commits of four repositories (three with one package, one with 7); base 178 package picks, now 151; each of the 27 left out has an unchanged entry, owns no changed file and depends on no changed entry. Timing on a fixture with 8 packages of 6 gates and one changed entry, two runs each: 16.4 s and 16.6 s with the old answer patched in, 2.1 s and 2.2 s with the fix. Pending: the hook timing and the review by the coordinator.
 E2E: N/A — no user journey; a check picks its packages and prints one line.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
