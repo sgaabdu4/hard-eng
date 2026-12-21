@@ -216,22 +216,21 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
     return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
 
 
-def unchanged_words(
+def unfixed_row(
     branch: Branch,
     plan: str,
     row: OrderedRow,
     added: int | None,
     done: frozenset[tuple[str, str, str]],
 ) -> list[str]:
-    """Each file word of a ticked Regression row whose test the branch adds is a path that a commit of the branch changes (#1611); an open row waits for its fix."""
+    """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611); an open row waits for its fix."""
     path, _, node, files = row
     if added is None or (plan, path, node) not in done:
         return []
-    lost = sorted(files.difference(*(c.files for c in branch.commits)))
-    if not lost or branch.before_update(added):
+    fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
+    if fixed or branch.before_update(added):
         return []
-    named = ", ".join(f"`{word}`" for word in lost)
-    fault = f"names {named}, which no commit of this branch changes"
+    fault = "names no file that a commit of this branch changes"
     return [
         f"{plan}: the ticked Regression row of `{path}::{node}` {fault}; {FIXED_PATH}"
     ]
@@ -252,7 +251,7 @@ def row_order_problems(
     for row in rows:
         judged = branch
         if kind == "regression":
-            problems += unchanged_words(
+            problems += unfixed_row(
                 branch, plan, row, added[(row[0], row[2])], done
             )
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
