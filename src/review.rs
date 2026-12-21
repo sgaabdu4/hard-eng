@@ -123,10 +123,20 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     if before.is_none() && input.change.values().any(|file| !file.repair.is_empty()) {
         return Err(Fault::RepairInFirstRound);
     }
-    let step = if open(newest, &input.declines).next().is_none() {
+    let newest_files = open_files(newest, &input.declines);
+    let files: BTreeSet<String> = before
+        .map(|before| open_files(before, &input.declines))
+        .unwrap_or_default()
+        .intersection(&newest_files)
+        .filter(|file| input.change.contains_key(**file))
+        .map(|file| file.to_string())
+        .collect();
+    let step = if newest_files.is_empty() {
         Step::Clean
-    } else {
+    } else if files.is_empty() {
         Step::Repair
+    } else {
+        Step::ChangeApproach { files }
     };
     Ok(Decision {
         step,
@@ -160,12 +170,16 @@ fn must_fix(reply: &Reply) -> impl Iterator<Item = &Finding> {
         .filter(|finding| finding.kind == Kind::MustFix)
 }
 
-fn open<'a>(reply: &'a Reply, declines: &'a [Decline]) -> impl Iterator<Item = &'a Finding> {
-    must_fix(reply).filter(|finding| {
-        !declines.iter().any(|decline| {
-            decline.place == finding.place
-                && decline.claim == finding.claim
-                && !decline.reason.trim().is_empty()
-        })
-    })
+fn open_files<'a>(reply: &'a Reply, declines: &[Decline]) -> BTreeSet<&'a str> {
+    must_fix(reply)
+        .filter(|finding| !declines.iter().any(|decline| settles(decline, finding)))
+        .flat_map(|finding| std::iter::once(&finding.place).chain(&finding.other_places))
+        .map(|place| place.file.as_str())
+        .collect()
+}
+
+fn settles(decline: &Decline, finding: &Finding) -> bool {
+    decline.place == finding.place
+        && decline.claim == finding.claim
+        && !decline.reason.trim().is_empty()
 }
