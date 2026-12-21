@@ -29,6 +29,8 @@ from test_regression_red import _python_group, _write_py_report
 from test_regression_red_round10 import _bun_group
 from test_swift import app_config, flutter_app, monorepo_app, write
 
+import proof_owner
+
 PYTHON = {"pyproject.toml": '[project]\nname="app"\n', "src/main.py": "x = 1\n"}
 JS = {
     "package.json": '{"packageManager":"bun@1.3.0","scripts":{"test:coverage":"bun test"}}',
@@ -309,7 +311,7 @@ def test_only_the_broken_test_gate_owes_a_proof(
     fix = commit(repository, "fix")
     monkeypatch.setattr(runner, "ROOT", repository)
     monkeypatch.setattr(process_group, "INSTALLS", {})
-    monkeypatch.setattr(regression_red, "INSTALLS", process_group.INSTALLS)
+    monkeypatch.setattr(proof_owner, "INSTALLS", process_group.INSTALLS)
 
     def run(group: Group, gate: Gate, *_args: object) -> bool:
         if group is py and gate["role"] == "tests":
@@ -331,7 +333,7 @@ def test_only_the_broken_test_gate_owes_a_proof(
         ]
         capsys.readouterr()
         assert (
-            regression_red.check_regressions(
+            proof_owner.check_regressions(
                 repository, fix, groups, runner.FAILED_GATES, None
             )
             == []
