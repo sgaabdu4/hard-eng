@@ -215,6 +215,12 @@ The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/ru
 
 What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
 
+## Stage job list
+
+`src/stage.rs` decides, for each job of a stage, run, covered or refused. The stages are task request, base push, release request and release push. Only a record of an earlier stage can cover a job, and only such records count as duplicates. The newest attempt of a run is read from every observation of that run, so a later observation can only take cover away. A job's identity hashes its name, class, definition digest, tools digest and tree. A Diff job's identity also hashes the base.
+
+Covered rests on two things. First, the host facts of the earlier run: repository, earlier stage, workflow, run, a positive attempt that is the newest one named for that run, job, tree, success, steps that ran, a request head that held its base, a known scope that holds the wanted one, and a host-side identity equal to the wanted identity. No required fact on either side may be empty. Second, the rule that the program never reads the result store in CI. A record can only take cover away. Two earlier records of a job for one run and attempt run the job, whether they come as two records or as the reader's ambiguous form. Only records of this job, of an earlier stage and not of the current run count as duplicates. An empty wanted scope also runs the job. Nothing is covered yet, because no writer fills these host facts.
+
 ## Install
 
 `hard-eng install [--root <dir>]` writes the Hard Eng block at line 1 of the project's `AGENTS.md`. The block text is in the binary. With its two marker lines, it is under 2,048 bytes. The end marker line holds the first 16 hex characters of the SHA-256 of the text between the markers: `<!-- hard-eng:end sha256:<hex> -->`. An existing `AGENTS.override.md` gets a one-line block, in the same form, that points to `AGENTS.md`. Install never creates that file.
