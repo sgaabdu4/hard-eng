@@ -187,10 +187,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Baseline above. Red and green results pending.
+Evidence: #1639 failed first on the reverted base. The focused CI usage, delivery reuse and job evidence tests now pass 220 cases. The ordinary request makes no host calls and a contained push makes four.
 E2E: N/A — no interactive journey, exercise CI decisions with local Git and stubbed host replies.
 Real service: Required — GitHub Actions: compare the changed host reads with real branch and workflow records before completion.
 AI calls: N/A — no model calls in CI proof.
-Retro: The test gate missed both defects. Add each failing case before its fix and keep its valid neighbor.
+Retro: #1639 escaped the test gate. Kept tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass and its equal-tree neighbor. The reader corrections are covered by the plan review. #1640 still needs a regression.
 Delivery target: Merge
 Delivery: Pending — required remote proof.

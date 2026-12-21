@@ -544,7 +544,8 @@ def _diverged(push: MergedPush, base_tree: str, merge_base_tree: str) -> None:
 
 def _checked_base(push: MergedPush, checked: str) -> list[dict[str, str]]:
     _diverged(push, "b" * 40, "b" * 40)
-    push.pulls[0]["head"] = {"sha": push.head, "ref": "topic"}
+    push.pulls[0]["head"] = {"sha": push.head, "ref": "topic", "label": "org:topic"}
+    push.responses["pulls?state=all&head=org%3Atopic&per_page=100"] = push.pulls
     push.pulls[0]["created_at"] = "2026-09-10T09:56:00Z"
     check = _check(push.head, check_suite={"id": 11})
     push.responses[f"commits/{push.head}/check-runs?per_page=100&filter=all"] = [
@@ -594,7 +595,7 @@ def test_reverted_base_invalidates_the_pass(
 
 
 @pytest.mark.parametrize(
-    "fault", ["missing", "unreadable", "tie", "gap", "other-suite"]
+    "fault", ["missing", "unreadable", "tie", "gap", "other-suite", "other-pr"]
 )
 def test_diverged_push_needs_the_checked_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
@@ -609,6 +610,8 @@ def test_diverged_push_needs_the_checked_base(
         changes[0]["timestamp"] = "2026-09-10T09:59:00Z"
     elif fault == "gap":
         changes[0]["after"] = "f" * 40
+    elif fault == "other-pr":
+        push.pulls.append({"number": 8, "closed_at": None})
     else:
         check = _check(push.head, id=2, check_suite={"id": 12})
         push.responses[f"commits/{push.head}/check-runs?per_page=100&filter=all"] = [
