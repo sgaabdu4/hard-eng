@@ -94,6 +94,19 @@ follows the outer string on line 2. The engine stops at the declaration
 in the block or class and reports only the outer use on line 3.
 Passing the function to `RegExp` on line 2 does not compile.
 
+These Dart cases still hide the outer string. Each input starts with
+`const p = 'a';` on line 1. The first five end with
+`void f() { RegExp(p); }` on line 3. The last ends on line 2.
+
+| Dart form | Line 2 | Reported lines | Missed line |
+| --- | --- | --- | --- |
+| Super parameter | `class B { B(String p); } class C extends B { C(super.p); }` | `[]` | 3 |
+| Top-level setter | `set p(String v) {}` | `[]` | 3 |
+| Method without a body | `abstract class C { void m(String p); }` | `[]` | 3 |
+| Extension type | `extension type E(String p) {}` | `[]` | 3 |
+| Parameter default | `void g({String s = p}) {}` | `[]` | 3 |
+| Collection guard reading the outer name | `void g(Object x) { print([if (x case String q when RegExp(p).hasMatch(q)) 1]); }` | `[]` | 2 |
+
 The lists below apply to identifiers inside recognised syntax only.
 Each grammar includes the shared row. An occurrence outside the listed
 positions and plain writes counts as a write of an unknown value.
