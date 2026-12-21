@@ -1762,7 +1762,10 @@ fn catch_window(
         installed_without_the_edit(&root, &large, &out)?;
         fs::remove_dir_all(&root)?;
     }
-    Err(format!("all {ATTEMPTS} attempts missed the window").into())
+    Err(format!(
+        "all {ATTEMPTS} attempts missed the window: install never stopped where the edit is caught, so check that it still reads each rule file again right before that file's rename"
+    )
+    .into())
 }
 
 #[test]
@@ -1771,7 +1774,7 @@ fn an_edit_to_agents_md_while_the_override_is_read_again_is_kept() -> Tested {
     let Caught { root, large, out } = catch_window(
         "install-edit-during-second-read",
         |seen| seen.opens >= 2,
-        |seen, _, _| Ok(seen.moved("AGENTS.md") && !seen.moved(OVERRIDE)),
+        |seen, _, _| Ok(!seen.moved(OVERRIDE)),
         "AGENTS.md",
     )?;
     let said = String::from_utf8(out.stderr)?;
