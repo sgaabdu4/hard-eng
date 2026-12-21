@@ -142,6 +142,13 @@ pub struct Changed {
     pub repair: BTreeSet<NonZeroU32>,
 }
 
+/// A file with no state was never in the change; `Left` was in it at an earlier read round and is not in it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileState {
+    Changed(Changed),
+    Left,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decline {
     pub point: NonZeroU32,
@@ -151,7 +158,7 @@ pub struct Decline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loop {
     pub history: Vec<Entry>,
-    pub change: BTreeMap<String, Changed>,
+    pub files: BTreeMap<String, FileState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,7 +292,7 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     let mut read = ledger.rounds.iter().rev();
     let newest = read.next().ok_or(Fault::NoRound)?;
     let before = read.next();
-    if before.is_none() && input.change.values().any(|file| !file.repair.is_empty()) {
+    if before.is_none() && input.files.values().any(repaired) {
         return Err(Fault::RepairInFirstRound);
     }
     let newest_files = ledger.open_files(newest);
@@ -293,7 +300,7 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
         .map(|before| ledger.open_files(before))
         .unwrap_or_default()
         .intersection(&newest_files)
-        .filter(|file| input.change.contains_key(**file))
+        .filter(|file| input.files.get(**file) != Some(&FileState::Left))
         .map(|file| file.to_string())
         .collect();
     let step = if newest_files.is_empty() {
@@ -305,7 +312,7 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     };
     Ok(Decision {
         step,
-        origins: origins(newest, &input.change),
+        origins: origins(newest, &input.files),
         points: newest
             .iter()
             .map(|(number, finding)| Point {
@@ -317,19 +324,29 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     })
 }
 
-fn origins(newest: &Round, change: &BTreeMap<String, Changed>) -> Origins {
+fn repaired(file: &FileState) -> bool {
+    match file {
+        FileState::Changed(lines) => !lines.repair.is_empty(),
+        FileState::Left => false,
+    }
+}
+
+fn origins(newest: &Round, files: &BTreeMap<String, FileState>) -> Origins {
     let mut counts = Origins::default();
     for (_, Finding { place, kind, .. }) in newest {
         if *kind == Kind::WorthFixing {
             continue;
         }
-        let file = change.get(&place.file);
+        let changed = match files.get(&place.file) {
+            Some(FileState::Changed(lines)) => Some(lines),
+            Some(FileState::Left) | None => None,
+        };
         let class = match place.line {
             None => &mut counts.no_place,
-            Some(line) if file.is_some_and(|file| file.repair.contains(&line)) => {
+            Some(line) if changed.is_some_and(|lines| lines.repair.contains(&line)) => {
                 &mut counts.repair
             }
-            Some(line) if file.is_some_and(|file| file.branch.contains(&line)) => {
+            Some(line) if changed.is_some_and(|lines| lines.branch.contains(&line)) => {
                 &mut counts.first_change
             }
             Some(_) => &mut counts.base,
