@@ -601,6 +601,7 @@ WORDS = {
     "name": ["total"],
     "mixed": [FIX, "total"],
     "unchanged": ["src/old.py"],
+    "new": ["src/new.py"],
 }
 
 
@@ -608,7 +609,9 @@ def _word_case(
     root: Path, monkeypatch: pytest.MonkeyPatch, words: str, test: str, mode: str
 ) -> list[str]:
     write(
-        root, {"src/old.py": "x = 0\n"} | ({TEST: TAX_TEST} if test == "base" else {})
+        root,
+        {"src/old.py": "x = 0\n", FIX: "x = 0\n"}
+        | ({TEST: TAX_TEST} if test == "base" else {}),
     )
     base = commit(root, "base")
     named = ", ".join(f"`{word}`" for word in WORDS[words])
@@ -621,11 +624,12 @@ def _word_case(
         },
     )
     commit(root, "plan")
-    steps = [(FIX, "x = 1\n"), (TEST, TAX_TEST)]
-    for name, text in steps if test == "late" else [(TEST, TAX_TEST), (FIX, "x = 1\n")]:
-        if not (name == TEST and test == "base"):
-            write(root, {name: text})
-            commit(root, name)
+    fix = {FIX: "x = 1\n", "src/new.py": "y = 1\n"}
+    steps = {"late": [fix, {TEST: TAX_TEST}], "pending": [{TEST: TAX_TEST}]}
+    for files in steps.get(test, [{TEST: TAX_TEST}, fix]):
+        if not (TEST in files and test == "base"):
+            write(root, files)
+            commit(root, ", ".join(files))
     if mode == "push":
         monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
     else:
@@ -640,27 +644,28 @@ def _word_case(
     return []
 
 
-def _unchanged(*words: str) -> str:
+def _no_path(*words: str) -> str:
     named = ", ".join(f"`{word}`" for word in words)
     return (
-        f"{PLAN}: the Regression row of `{TEST}::test_tax` names {named}, which no "
-        "commit of this branch changes; name each fixed file by its path"
+        f"{PLAN}: the Regression row of `{TEST}::test_tax` names {named}, which is no "
+        "path of the project or of a branch commit; name each fixed file by its path"
     )
 
 
+@pytest.mark.parametrize("mode", ["full", "push"])
 @pytest.mark.parametrize("words", ["name", "mixed"])
 def test_a_regression_word_that_no_commit_changes_is_a_plan_problem(
-    repository: Path, monkeypatch: pytest.MonkeyPatch, words: str
+    repository: Path, monkeypatch: pytest.MonkeyPatch, words: str, mode: str
 ) -> None:
-    assert _word_case(repository, monkeypatch, words, "before", "full") == [
-        _unchanged("total")
+    assert _word_case(repository, monkeypatch, words, "before", mode) == [
+        _no_path("total")
     ]
 
 
 WORD_FAMILIES = [
     f"{words}-{test}-{mode}"
     for words in WORDS
-    for test in ("before", "late", "base")
+    for test in ("before", "late", "base", "pending")
     for mode in ("full", "push")
 ]
 
@@ -675,16 +680,18 @@ BASE_WORDS = {family: list[str]() for family in WORD_FAMILIES} | {
     "changed-late-push": [LATE],
     "mixed-late-full": [LATE],
     "mixed-late-push": [LATE],
+    "new-late-full": [LATE],
+    "new-late-push": [LATE],
 }
 NEW_WORDS = {
-    f"{words}-{test}-{mode}": [_unchanged(word)]
-    for words, word in (
-        ("name", "total"),
-        ("mixed", "total"),
-        ("unchanged", "src/old.py"),
+    f"{words}-{test}-{mode}": [_no_path(word)]
+    for words, word, tests in (
+        ("name", "total", ("before", "late", "pending")),
+        ("mixed", "total", ("before", "late", "pending")),
+        ("new", "src/new.py", ("pending",)),
     )
-    for test in ("before", "late")
-    for mode in ["full"]
+    for test in tests
+    for mode in ("full", "push")
 }
 
 
