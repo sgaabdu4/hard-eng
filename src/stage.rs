@@ -1,5 +1,5 @@
 use crate::decision::Found;
-use crate::record::{Kind, Outcome, Writer};
+use crate::record::{Evidence, Kind, Outcome, Writer};
 use crate::tools::sha256_hex;
 use std::collections::BTreeMap;
 
@@ -188,6 +188,7 @@ fn check(holds: bool, reason: Reason) -> Result<(), Reason> {
 
 pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     let witness = &prior.witness;
+    check(now.source_holds_base, Reason::BaseNotInSource)?;
     check(
         witness.repo.eq_ignore_ascii_case(&now.repo),
         Reason::OtherRepository,
@@ -241,6 +242,18 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     check(
         record.inputs == identity(job, &now.tree, &now.base),
         Reason::OtherInputs,
+    )?;
+    check(
+        job.scope.iter().all(|unit| witness.scope.contains(unit)),
+        Reason::ScopeNotHeld,
+    )?;
+    check(
+        job.scope.iter().all(|unit| prior.scope.contains(unit)),
+        Reason::ScopeNotHeld,
+    )?;
+    check(
+        !matches!(record.evidence, Evidence::StoreHit { .. }),
+        Reason::StoreHit,
     )
 }
 
