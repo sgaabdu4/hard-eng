@@ -1,7 +1,8 @@
 mod scratch;
 mod support;
 
-use hard_eng::install::{END, START, marked_block};
+use hard_eng::install::{START, marked_block};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
@@ -10,6 +11,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 type Tested = Result<(), Box<dyn Error>>;
+
+const END: &str = "<!-- hard-eng:end -->";
+
+fn owned(body: &str) -> String {
+    let digest: String = Sha256::digest(body.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{START}\n{body}<!-- hard-eng:end sha256:{digest} -->\n")
+}
 
 const RECORD: &str = "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.";
 
@@ -171,7 +183,9 @@ fn read(root: &Path, name: &str) -> Result<String, Box<dyn Error>> {
     Ok(fs::read_to_string(root.join(name))?)
 }
 
-const OVERRIDE_BLOCK: &str = "<!-- hard-eng:start -->\nRead and follow [shared instructions](AGENTS.md) before repository work.\n<!-- hard-eng:end -->\n";
+fn override_block() -> String {
+    owned("Read and follow [shared instructions](AGENTS.md) before repository work.\n")
+}
 
 #[test]
 fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
@@ -209,13 +223,14 @@ fn install_replaces_an_old_block_in_place_and_keeps_the_project_lines() -> Teste
     support::write(
         &root,
         "AGENTS.md",
-        &format!("{START}\nan older block body\nwith two lines\n{END}\n{own}"),
+        &format!("{}{own}", owned("an older block body\nwith two lines\n")),
     )?;
     installed(&root)?;
     let after = read(&root, "AGENTS.md")?;
     assert_eq!(after, format!("{}{own}", marked_block()));
     assert_eq!(after.matches(START).count(), 1);
-    assert_eq!(after.matches(END).count(), 1);
+    assert_eq!(after.matches("<!-- hard-eng:end").count(), 1);
+    assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
     Ok(())
 }
 
@@ -275,7 +290,7 @@ fn an_existing_override_gets_the_one_line_block_and_keeps_its_lines() -> Tested 
     installed(&root)?;
     assert_eq!(
         read(&root, "AGENTS.override.md")?,
-        format!("{OVERRIDE_BLOCK}\n{own}")
+        format!("{}\n{own}", override_block())
     );
     Ok(())
 }
@@ -500,5 +515,151 @@ fn a_refusal_without_a_root_prints_the_plain_command() -> Tested {
     assert_eq!(out.status.code(), Some(1));
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(printed_command(&said)?, "hard-eng install");
+    Ok(())
+}
+
+fn refused_then_followed(
+    name: &str,
+    planted: &str,
+    edited: &str,
+    case: &str,
+) -> Result<String, Box<dyn Error>> {
+    let root = scratch::scratch(&format!("install-advice-{}", case.replace(' ', "-")))?;
+    support::write(&root, name, planted)?;
+    let said = refused(&root, case)?;
+    support::write(&root, name, edited)?;
+    follow(&said, &root)?;
+    let after = read(&root, name)?;
+    assert_eq!(
+        installed(&root)?.trim(),
+        "hard-eng install: unchanged",
+        "{case}"
+    );
+    Ok(after)
+}
+
+#[test]
+fn an_old_block_with_crlf_marker_lines_is_replaced_and_the_bytes_after_it_stay() -> Tested {
+    let root = scratch::scratch("install-crlf")?;
+    let body = "old line\r\n";
+    let old = owned(body).replace("\n", "\r\n").replace("\r\r\n", "\r\n");
+    support::write(&root, "AGENTS.md", &format!("{old}\r\n# Own\r\nrule\r\n"))?;
+    installed(&root)?;
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\r\n# Own\r\nrule\r\n", marked_block())
+    );
+    assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
+    Ok(())
+}
+
+#[test]
+fn a_replaced_block_gets_one_blank_line_before_the_project_text() -> Tested {
+    for (name, block) in [
+        ("AGENTS.md", marked_block()),
+        ("AGENTS.override.md", override_block()),
+    ] {
+        let root = scratch::scratch("install-no-blank")?;
+        support::write(&root, name, &format!("{}# Own\n", owned("old\n")))?;
+        installed(&root)?;
+        assert_eq!(read(&root, name)?, format!("{block}\n# Own\n"), "{name}");
+        assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_block_that_install_did_not_write_or_that_changed_is_refused() -> Tested {
+    let changed = owned("old line\n").replace("old line", "old lime");
+    let cases = [
+        ("one changed byte", changed),
+        (
+            "a plain end marker",
+            format!("{START}\nold\n{END}\n\n# Own\n"),
+        ),
+        (
+            "a far end marker with rules between",
+            format!("{START}\n# Own rules\n- keep this\n- and this\n{END}\n"),
+        ),
+        (
+            "an end marker in a fenced example",
+            format!("{START}\n# Own\n```\n{END}\n```\nmore\n"),
+        ),
+        (
+            "a wrong form",
+            format!("{START}\nold\n<!-- hard-eng:end sha256:XYZ -->\n"),
+        ),
+    ];
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        for (case, text) in &cases {
+            let root = scratch::scratch("install-not-owned")?;
+            support::write(&root, name, text)?;
+            let said = refused(&root, case)?;
+            assert!(said.contains("not written by install"), "{case}: {said}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn following_the_not_owned_advice_keeps_the_project_text() -> Tested {
+    let after = refused_then_followed(
+        "AGENTS.md",
+        &format!("{START}\n# Own rules\n{END}\n\nmore\n"),
+        "# Own rules\n\nmore\n",
+        "not owned",
+    )?;
+    assert_eq!(after, format!("{}\n# Own rules\n\nmore\n", marked_block()));
+    Ok(())
+}
+
+#[test]
+fn following_the_below_line_one_advice_keeps_the_example() -> Tested {
+    let after = refused_then_followed(
+        "AGENTS.md",
+        &format!("# Own\n\n```\n{START}\nexample\n{END}\n```\n"),
+        &format!("# Own\n\n```\n{START} (example)\nexample\n{END} (example)\n```\n"),
+        "below line one",
+    )?;
+    assert!(after.ends_with("\nexample\n<!-- hard-eng:end --> (example)\n```\n"));
+    Ok(())
+}
+
+#[test]
+fn following_the_marker_advice_installs_and_keeps_the_project_text() -> Tested {
+    for (case, planted, edited) in [
+        (
+            "two blocks",
+            format!("{}\n```\n{START}\n{END}\n```\nmine\n", marked_block()),
+            format!("{}\n```\n```\nmine\n", marked_block()),
+        ),
+        (
+            "a lone start",
+            format!("{START}\nmine\n"),
+            "mine\n".to_owned(),
+        ),
+        (
+            "an end before a start",
+            format!("{END}\nmine\n{START}\n"),
+            "mine\n".to_owned(),
+        ),
+        (
+            "other text beside the start marker",
+            format!("{START} own words\nmine\n"),
+            " own words\nmine\n".to_owned(),
+        ),
+    ] {
+        let after = refused_then_followed("AGENTS.md", &planted, &edited, case)?;
+        assert!(after.ends_with("mine\n"), "{case}: {after}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rule_file_with_a_byte_order_mark_is_refused_and_the_advice_works() -> Tested {
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        let after = refused_then_followed(name, "\u{feff}# Own\n", "# Own\n", "a byte order mark")?;
+        assert!(after.ends_with("\n# Own\n"), "{name}");
+    }
     Ok(())
 }
