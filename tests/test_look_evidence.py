@@ -295,6 +295,13 @@ def test_pictures_with_clean_reads_in_separate_records_start_no_read_together(
     assert passes_of(record) == [[head] for head in heads]
 
 
+def test_other_bytes_at_the_same_head_are_read(tmp_path: Path, project: Path) -> None:
+    images, heads = each_read_alone(tmp_path, project, 2, same_head=True)
+    images[1].write_bytes(PNG + b"other bytes")
+    assert sent(tmp_path, project, images)[0] == ["after-1.png"]
+    assert heads == [head_of(project)] * 2
+
+
 def test_a_new_picture_beside_two_records_is_the_only_one_read(
     tmp_path: Path, project: Path
 ) -> None:
