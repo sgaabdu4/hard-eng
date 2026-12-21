@@ -788,10 +788,9 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
 
 
 def pre_push_hook(checkout: Path) -> Path | None:
-    found = git_lines(
-        checkout, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"
-    )
-    hook = Path(found[0]) if found else None
+    # `--path-format=absolute` gives the file behind a linked hook, not the hook.
+    found = git_lines(checkout, "rev-parse", "--git-path", "hooks/pre-push")
+    hook = (checkout / found[0]).absolute() if found else None
     return hook if hook and hook.is_file() and os.access(hook, os.X_OK) else None
 
 
