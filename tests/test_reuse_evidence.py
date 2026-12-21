@@ -34,8 +34,11 @@ JOBS: dict[str, object] = {
 }
 
 
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC).timestamp()
+
+
 def _ended(hours_ago: float) -> str:
-    moment = datetime.fromtimestamp(time.time() - hours_ago * 3600, UTC)
+    moment = datetime.fromtimestamp(NOW - hours_ago * 3600, UTC)
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -101,6 +104,7 @@ def _host(
         return json.dumps(responses[endpoint])
 
     monkeypatch.setattr(shipping, "gh", github)
+    monkeypatch.setattr(time, "time", lambda: NOW)
     for name, value in {
         "GITHUB_JOB": JOB,
         "GITHUB_RUN_ID": str(RUN_NOW),
