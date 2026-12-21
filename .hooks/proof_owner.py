@@ -311,7 +311,10 @@ def _settings(root: Path, checks: Sequence[tuple[Check, str]]) -> list[object]:
 
 def _environment(root: Path, group: Group, gate: Gate) -> list[tuple[str, str]]:
     """The variables of the test tools and those that the gate's own command names."""
-    scripts = project_scripts(root / group["path"]).values()
+    homes = {root / group["path"]}
+    if group.get("language") == "javascript":
+        homes.add(bun_parts(gate["command"], root / group["path"])[2])
+    scripts = [text for home in homes for text in project_scripts(home).values()]
     text = " ".join([*gate["command"], *map(str, scripts)])
     return environment_values("PYTHON", *TOOL_VARIABLES, *NAMED_VARIABLE.findall(text))
 
