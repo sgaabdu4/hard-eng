@@ -644,6 +644,27 @@ fn an_expired_unreadable_or_ambiguous_record_runs_again() {
 }
 
 #[test]
+fn two_records_for_one_run_attempt_and_job_run_the_job() {
+    let spec = job("lint", Class::Tree);
+    let passed = base_push_prior(&spec);
+    let mut failed = passed.clone();
+    if let Found::Record(record) = &mut failed.found {
+        record.result = Outcome::Failure;
+    }
+    for list in [
+        vec![failed.clone(), passed.clone()],
+        vec![passed.clone(), failed],
+        vec![passed.clone(), passed],
+    ] {
+        let priors = BTreeMap::from([(spec.name.clone(), list)]);
+        assert_eq!(
+            plan(&release_request(), std::slice::from_ref(&spec), &priors),
+            vec![run("lint", Reason::RecordAmbiguous)]
+        );
+    }
+}
+
+#[test]
 fn a_record_of_another_job_runs_again() {
     assert_eq!(
         planted_record(|record| record.kind = Kind::CheckJob {
