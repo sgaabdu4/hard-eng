@@ -810,7 +810,7 @@ def _question_case(root: Path, family: str) -> str:
     else:
         try:
             plans.validate_plan(path)
-            found = []
+            found = list[str]()
         except ValueError as error:
             found = fault_entries(error)
     return "".join(SHOWN[entry[:40]] for entry in found)
