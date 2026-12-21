@@ -359,6 +359,8 @@ EDGES = {
     "textarea-plain": ("<textarea class=k>Go</textarea>", PLAIN),
     "submit-plain": ("<input type=submit class=k value=Go>", PLAIN),
     "icon-url-plain": ("<button class='k ico' aria-label=Go></button>", PLAIN),
+    "role-button-plain": ("<div role=button tabindex=0 class=k>Go</div>", PLAIN),
+    "role-link-plain": ("<div role=link tabindex=0 class=k>Go</div>", PLAIN),
 }
 
 
