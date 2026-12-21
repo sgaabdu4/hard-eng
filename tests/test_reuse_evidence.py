@@ -606,6 +606,26 @@ def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
     assert len(asked.calls) == 6
 
 
+def test_a_release_request_walks_back_two_steps_in_10_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    asked.runs()
+    tree = _native(asked.root, "rev-parse", "HEAD^{tree}")
+    _covered_push_run(asked, asked.head, tree)
+    _push_step(asked, DEEP, EARLIER + 3, DEEPER, tree)
+    code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == [
+        "reused=true",
+        (
+            f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEPER}, "
+            "which has this tree, 2 steps back."
+        ),
+    ]
+    assert code == 0
+    assert len(asked.calls) == 10
+
+
 WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
     "a-real-run-two-steps-back": (
         lambda asked: None,
