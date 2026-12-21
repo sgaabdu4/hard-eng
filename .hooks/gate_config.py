@@ -802,33 +802,6 @@ def validate_required_checks(
         validate_gate_hygiene(root, config, manifests)
 
 
-def _inherited_workspace_roles(
-    directory: Path,
-    language: str,
-    by_directory: dict[tuple[Path, str], Group],
-    shared_roles: set[str],
-) -> set[str]:
-    from project_setup import workspace_matches, workspace_members
-    from swift_setup import parent_roles
-
-    inherited = set(shared_roles)
-    if language == "deno":
-        from deno_setup import deno_workspace_matches
-
-        matcher = deno_workspace_matches
-    else:
-        matcher = workspace_matches
-    for owner in directory.parents:
-        parent = by_directory.get((owner, language))
-        if parent is not None and matcher(
-            str(directory.relative_to(owner)), workspace_members(owner, language)
-        ):
-            inherited.update(gate.get("role", "") for gate in parent["checks"])
-    if language == "swift":
-        inherited |= parent_roles(directory, by_directory)
-    return inherited
-
-
 def validate_package_services(
     root: Path,
     group: Group,
@@ -838,6 +811,7 @@ def validate_package_services(
     package_groups: list[Group] | None = None,
     deno_shared_roles: set[str] | None = None,
 ) -> None:
+    from dependency_graph import _inherited_workspace_roles
     from project_setup import dependency_command
 
     directory = (root / group["path"]).resolve()
