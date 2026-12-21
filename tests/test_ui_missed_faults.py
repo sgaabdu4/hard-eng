@@ -5,7 +5,7 @@ from types import ModuleType
 
 import pytest
 from measure_pages import found, measure_page_text
-from test_ui_faults_browser import PAIR, TOUCH_CSS, hits
+from test_ui_faults_browser import PAIR, PICTURE, TOUCH_CSS, hits
 from ui_capture import WIDTHS, capture
 from view_pages import bar_page
 
@@ -341,3 +341,34 @@ def test_stacked_rounded_controls_touch_only_when_they_draw_an_edge(
 ) -> None:
     found = hits(tmp_path, site, browser, "touching-blocks", PAIR, TOUCH_CSS + css)
     assert len(found) == count
+
+
+PLAIN = ".k{appearance:none;background-color:transparent;border:0}"
+EDGES = {
+    "file": ("<input type=file class=k>", ""),
+    "file-plain": ("<input type=file class=k>", PLAIN),
+    "image": (f"<input type=image class=k alt=Go src='{PICTURE}'>", ""),
+    "image-plain": (f"<input type=image class=k alt=Go src='{PICTURE}'>", PLAIN),
+    "bottom-border": ("<input class='k bb' value=Go>", ""),
+    "bottom-border-plain": ("<input class='k bb' value=Go>", PLAIN),
+    "text-plain": ("<input class=k value=Go>", PLAIN),
+    "date-plain": ("<input type=date class=k>", PLAIN),
+    "color-plain": ("<input type=color class=k>", PLAIN),
+    "range-plain": ("<input type=range class=k>", PLAIN),
+    "select-plain": ("<select class=k><option>Go</option></select>", PLAIN),
+    "textarea-plain": ("<textarea class=k>Go</textarea>", PLAIN),
+    "submit-plain": ("<input type=submit class=k value=Go>", PLAIN),
+    "icon-url-plain": ("<button class='k ico' aria-label=Go></button>", PLAIN),
+}
+
+
+@pytest.mark.parametrize(("control", "css"), EDGES.values(), ids=EDGES)
+def test_a_field_or_a_drawn_button_under_a_filled_block_still_touches(
+    tmp_path: Path, site: str, browser: ModuleType, control: str, css: str
+) -> None:
+    shapes = f'.ico{{width:24px;height:24px;background:url("{PICTURE}")}}.bb{{border:0;border-bottom:1px solid #333;background:none}}'
+    body = f"<div class=fill>Plan</div>{control}"
+    found = hits(
+        tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + shapes + css
+    )
+    assert len(found) == 1
