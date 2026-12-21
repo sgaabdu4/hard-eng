@@ -165,9 +165,10 @@ def project(
     language: str | None = "javascript",
     coverage: bool = True,
 ) -> Path:
-    """A package whose Fallow stand-in reads the coverage map and finds a CRAP score when the map shows an uncalled function; without `coverage`, its Fallow settings name no map, as a static run needs."""
+    """A package whose Fallow stand-in reads the coverage map and finds a CRAP score when the map shows an uncalled function; without `coverage`, its Fallow settings name no map, as a static run needs. The project starts on a developer machine, whatever CI variables the shell that runs pytest holds."""
     import resolved_settings
 
+    on_developer_machine(monkeypatch)
     tools = root.parent / f"{root.name}-tools"
     tools.mkdir()
     fallow = tools / "fallow"
@@ -647,12 +648,6 @@ def in_environment(monkeypatch: pytest.MonkeyPatch, environment: str) -> None:
 def on_developer_machine(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("GITHUB_ACTIONS", "GITLAB_CI", "CI"):
         monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def developer_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each test starts with no CI variable, whatever the shell that runs pytest holds."""
-    on_developer_machine(monkeypatch)
 
 
 def commands(text: str) -> list[str]:
