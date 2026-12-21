@@ -545,7 +545,11 @@ def readable(rules: object) -> bool:
 def staging_hits(
     name: str, text: str, release: str, default: str, done: str
 ) -> list[str]:
-    """The staging lines of one CI file; one line for a file that names a staging or preview environment and does not load."""
+    """The staging lines of one CI file; one line for a file that names a staging or preview environment and does not load; none without PyYAML, as the check run that has it judges the file."""
+    from importlib.util import find_spec
+
+    if find_spec("yaml") is None:
+        return []
     loaded = ci_document(name, text)
     if loaded is None:
         lower = text.lower()
