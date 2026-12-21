@@ -9,7 +9,7 @@ Journeys: N/A — local text checks only.
 
 ## Sources + coverage
 
-Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full.
+Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full; review round 1, read in full; repair brief 1, read in full.
 Reviewer: The second reader found three scope conflicts, missing cases, safeguards, workflow and report details, and unsupported claims about rows, prior cleanup and authority. Narrowed scope, added proof rows and checked the existing no-row rule, Git history and AGENTS.md line 11.
 Deliverables: None
 
@@ -69,7 +69,16 @@ Deliverables: None
 - #1580, sweep: In scope — never to list as an exception
 - #1618, mapping: In scope — The helper takes the added-lines mapping
 - #1618, module: In scope — Widen its docstring to cover text that must not be published.
-- #1618, speed: In scope — a line with no `/home/` and no `/Users/` costs one substring test.
+- Repair 1 ruling 1, identity: In scope — An issue or pull request: its number.
+- Repair 1 ruling 1, links: In scope — Any other link: its whole target.
+- Repair 1 ruling 1, punctuation: In scope — A bare URL ends before the sentence punctuation that follows it.
+- Repair 1 ruling 1, boundaries: In scope — Before: start of text, white space, an opening bracket or parenthesis, or an emphasis mark. After: end of text, white space, sentence punctuation, a closing bracket or parenthesis, or an emphasis mark.
+- Repair 1 ruling 1, priority: In scope — read targets and URLs first, then look for `#N` only in what is left.
+- Repair 1 ruling 1, pairs: In scope — The check must give it for every row, in a `Sources:` entry and in the request-only path.
+- Repair 1 ruling 1, sweep: In scope — Keep the nine tracked plans of the earlier sweep passing.
+- Repair 1 ruling 2, cost: In scope — On a text with neither root, the cost is at most two substring tests for the whole text and nothing per line.
+- Repair 1 ruling 2, first use: In scope — It is compiled on first use, so a miss compiles nothing and loads nothing.
+- Repair 1 ruling 3, imports: In scope — `body_problems` on plain PR text loads the same modules as on `origin/develop`.
 - #1618, new file: In scope — An untracked `features/x/PLAN.md`
 - #1618, container: In scope — in a Dockerfile
 - #1399, size: In scope — changes at most 3 lines of `.hooks/pr_text.py`
@@ -175,7 +184,16 @@ Authority: Coordinator's batch 18 brief under the 20 Dec backlog request. Local 
 - [ ] #1580, sweep (brief and preparer's report). never to list as an exception → N/A — inspect the diff, history and run logs for the handover.
 - [ ] #1618, mapping (brief and preparer's report). The helper takes the added-lines mapping → N/A — inspect the diff, history and run logs for the handover.
 - [ ] #1618, module (brief and preparer's report). Widen its docstring to cover text that must not be published. → N/A — inspect the diff, history and run logs for the handover.
-- [ ] #1618, speed (brief and preparer's report). a line with no `/home/` and no `/Users/` costs one substring test. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Repair 1 ruling 1, identity. An issue or pull request: its number. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
+- [ ] Repair 1 ruling 1, links. Any other link: its whole target. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
+- [ ] Repair 1 ruling 1, punctuation. A bare URL ends before the sentence punctuation that follows it. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
+- [ ] Repair 1 ruling 1, boundaries. Before: start of text, white space, an opening bracket or parenthesis, or an emphasis mark. After: end of text, white space, sentence punctuation, a closing bracket or parenthesis, or an emphasis mark. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
+- [ ] Repair 1 ruling 1, priority. read targets and URLs first, then look for `#N` only in what is left. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
+- [ ] Repair 1 ruling 1, pairs. The check must give it for every row, in a `Sources:` entry and in the request-only path. → `tests/test_plan_coverage.py::test_source_pairs`, compare generated pairs in both paths. Backticks count as wrappers.
+- [ ] Repair 1 ruling 1, sweep. Keep the nine tracked plans of the earlier sweep passing. → N/A — run the rule over every tracked feature plan and report each refusal.
+- [ ] Repair 1 ruling 2, cost. On a text with neither root, the cost is at most two substring tests for the whole text and nothing per line. → `tests/test_key_literals.py::test_home_path_miss_does_no_line_work`, count text checks and line visits on misses.
+- [ ] Repair 1 ruling 2, first use. It is compiled on first use, so a miss compiles nothing and loads nothing. → `tests/test_key_literals.py::test_home_path_miss_does_no_line_work`, count text checks and line visits on misses.
+- [ ] Repair 1 ruling 3, imports. `body_problems` on plain PR text loads the same modules as on `origin/develop`. → `tests/test_pr_text_local.py::test_plain_pr_text_loads_no_plan_modules`, compare fresh processes on the base and head.
 - [ ] #1618, new file (brief and preparer's report). An untracked `features/x/PLAN.md` → `tests/test_key_literals.py::test_home_folder_in_a_plan`, verify this case.
 - [ ] #1618, container (brief and preparer's report). in a Dockerfile → `tests/test_key_literals.py::test_home_folder_in_a_plan`, verify this case.
 - [ ] #1399, size (brief and preparer's report). changes at most 3 lines of `.hooks/pr_text.py` → N/A — inspect the diff, history and run logs for the handover.
