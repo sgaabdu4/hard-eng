@@ -16,6 +16,7 @@ pub struct Reply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
+    pub point: Option<NonZeroU32>,
     #[serde(deserialize_with = "object")]
     pub place: Place,
     #[serde(default, deserialize_with = "objects")]
@@ -128,9 +129,10 @@ impl Reply {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Round {
+pub enum Entry {
     Read(Reply),
     Carried,
+    Declined(Decline),
 }
 
 /// Line numbers are those of the head that the newest read round saw; a file with no changed line still has its entry.
@@ -142,22 +144,28 @@ pub struct Changed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decline {
-    pub place: Place,
-    pub claim: String,
+    pub point: NonZeroU32,
     pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loop {
-    pub rounds: Vec<Round>,
+    pub history: Vec<Entry>,
     pub change: BTreeMap<String, Changed>,
-    pub declines: Vec<Decline>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decision {
     pub step: Step,
     pub origins: Origins,
+    pub points: Vec<Point>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Point {
+    pub number: NonZeroU32,
+    pub finding: Finding,
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,21 +187,100 @@ pub struct Origins {
 pub enum Fault {
     NoRound,
     RepairInFirstRound,
+    UnknownPoint(NonZeroU32),
+    DeclinedPoint(NonZeroU32),
+    ClosedPoint(NonZeroU32),
+    PointNamedTwice(NonZeroU32),
+    DeclineOfUnknownPoint(NonZeroU32),
+    DeclineWithoutReason(NonZeroU32),
+}
+
+type Round<'a> = Vec<(NonZeroU32, &'a Finding)>;
+
+#[derive(Default)]
+struct Ledger<'a> {
+    rounds: Vec<Round<'a>>,
+    given: u32,
+    declined: BTreeSet<NonZeroU32>,
+}
+
+impl<'a> Ledger<'a> {
+    fn read(&mut self, reply: &'a Reply) -> Result<(), Fault> {
+        let known = self.given;
+        let mut round = Round::new();
+        for finding in &reply.findings {
+            let number = match finding.point {
+                Some(number) => self.named(number, known, &round)?,
+                None => {
+                    let next = NonZeroU32::MIN.saturating_add(self.given);
+                    self.given += 1;
+                    next
+                }
+            };
+            round.push((number, finding));
+        }
+        self.rounds.push(round);
+        Ok(())
+    }
+
+    fn named(&self, number: NonZeroU32, known: u32, round: &Round) -> Result<NonZeroU32, Fault> {
+        if number.get() > known {
+            Err(Fault::UnknownPoint(number))
+        } else if self.declined.contains(&number) {
+            Err(Fault::DeclinedPoint(number))
+        } else if !self.rounds.last().is_some_and(|last| holds(last, number)) {
+            Err(Fault::ClosedPoint(number))
+        } else if holds(round, number) {
+            Err(Fault::PointNamedTwice(number))
+        } else {
+            Ok(number)
+        }
+    }
+
+    fn decline(&mut self, decline: &Decline) -> Result<(), Fault> {
+        if decline.point.get() > self.given {
+            return Err(Fault::DeclineOfUnknownPoint(decline.point));
+        }
+        if decline.reason.trim().is_empty() {
+            return Err(Fault::DeclineWithoutReason(decline.point));
+        }
+        self.declined.insert(decline.point);
+        Ok(())
+    }
+
+    fn open_files(&self, round: &Round<'a>) -> BTreeSet<&'a str> {
+        round
+            .iter()
+            .filter(|(number, _)| !self.declined.contains(number))
+            .filter(|(_, finding)| finding.kind == Kind::MustFix)
+            .flat_map(|(_, finding)| std::iter::once(&finding.place).chain(&finding.other_places))
+            .map(|place| place.file.as_str())
+            .collect()
+    }
+}
+
+fn holds(round: &Round, number: NonZeroU32) -> bool {
+    round.iter().any(|(held, _)| *held == number)
 }
 
 pub fn decide(input: &Loop) -> Result<Decision, Fault> {
-    let mut read = input.rounds.iter().rev().filter_map(|round| match round {
-        Round::Read(reply) => Some(reply),
-        Round::Carried => None,
-    });
+    let mut ledger = Ledger::default();
+    for entry in &input.history {
+        match entry {
+            Entry::Read(reply) => ledger.read(reply)?,
+            Entry::Carried => {}
+            Entry::Declined(decline) => ledger.decline(decline)?,
+        }
+    }
+    let mut read = ledger.rounds.iter().rev();
     let newest = read.next().ok_or(Fault::NoRound)?;
     let before = read.next();
     if before.is_none() && input.change.values().any(|file| !file.repair.is_empty()) {
         return Err(Fault::RepairInFirstRound);
     }
-    let newest_files = open_files(newest, &input.declines);
+    let newest_files = ledger.open_files(newest);
     let files: BTreeSet<String> = before
-        .map(|before| open_files(before, &input.declines))
+        .map(|before| ledger.open_files(before))
         .unwrap_or_default()
         .intersection(&newest_files)
         .filter(|file| input.change.contains_key(**file))
@@ -209,12 +296,23 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     Ok(Decision {
         step,
         origins: origins(newest, &input.change),
+        points: newest
+            .iter()
+            .map(|(number, finding)| Point {
+                number: *number,
+                finding: Finding::clone(finding),
+                open: !ledger.declined.contains(number),
+            })
+            .collect(),
     })
 }
 
-fn origins(newest: &Reply, change: &BTreeMap<String, Changed>) -> Origins {
+fn origins(newest: &Round, change: &BTreeMap<String, Changed>) -> Origins {
     let mut counts = Origins::default();
-    for Finding { place, .. } in must_fix(newest) {
+    for (_, Finding { place, kind, .. }) in newest {
+        if *kind == Kind::WorthFixing {
+            continue;
+        }
         let file = change.get(&place.file);
         let class = match place.line {
             None => &mut counts.no_place,
@@ -229,25 +327,4 @@ fn origins(newest: &Reply, change: &BTreeMap<String, Changed>) -> Origins {
         *class += 1;
     }
     counts
-}
-
-fn must_fix(reply: &Reply) -> impl Iterator<Item = &Finding> {
-    reply
-        .findings
-        .iter()
-        .filter(|finding| finding.kind == Kind::MustFix)
-}
-
-fn open_files<'a>(reply: &'a Reply, declines: &[Decline]) -> BTreeSet<&'a str> {
-    must_fix(reply)
-        .filter(|finding| !declines.iter().any(|decline| settles(decline, finding)))
-        .flat_map(|finding| std::iter::once(&finding.place).chain(&finding.other_places))
-        .map(|place| place.file.as_str())
-        .collect()
-}
-
-fn settles(decline: &Decline, finding: &Finding) -> bool {
-    decline.place == finding.place
-        && decline.claim == finding.claim
-        && !decline.reason.trim().is_empty()
 }
