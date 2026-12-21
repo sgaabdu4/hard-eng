@@ -1031,7 +1031,7 @@ fn a_folder_or_a_link_at_a_claude_place_is_refused_with_move_it_away() -> Tested
 
 type Step = fn(&Path) -> Tested;
 
-const MARKER_REPAIR: &str = "keep your own text and remove every Hard Eng marker from the file: each piece of text from <!-- hard-eng:start or <!-- hard-eng:end to the next --> or to the end of its line. Remove the old block text too if it is not yours";
+const MARKER_REPAIR: &str = "keep your own text. Remove each whole Hard Eng marker comment, from <!-- hard-eng:start or <!-- hard-eng:end to the next --> on the same line, and keep the rest of that line. Where a line still holds <!-- hard-eng: with no --> after it, change that line so that it does not hold <!-- hard-eng: (the rest of the line is yours). Remove the old block text too if it is not yours";
 
 fn plant(root: &Path, name: &str, bytes: &[u8]) -> Tested {
     if let Some(parent) = root.join(name).parent() {
@@ -1041,25 +1041,46 @@ fn plant(root: &Path, name: &str, bytes: &[u8]) -> Tested {
     Ok(())
 }
 
-fn without_markers(text: &str) -> String {
+fn without_comments(line: &str) -> String {
     let mut out = String::new();
-    let mut rest = text;
+    let mut rest = line;
     loop {
         let next = ["<!-- hard-eng:start", "<!-- hard-eng:end"]
             .iter()
             .filter_map(|mark| rest.find(mark))
             .min();
-        let (Some(at), Some(before)) = (next, next.and_then(|at| rest.get(..at))) else {
+        let comment = next.and_then(|at| {
+            let close = rest.get(at..)?.find("-->")?;
+            Some((rest.get(..at)?, rest.get(at + close + 3..)?))
+        });
+        let Some((before, after)) = comment else {
             out.push_str(rest);
             return out;
         };
         out.push_str(before);
-        let from = rest.get(at..).unwrap_or_default();
-        let line_end = from.find('\n').unwrap_or(from.len());
-        let close = from.find("-->").map(|close| close + 3);
-        let cut = close.filter(|close| *close <= line_end).unwrap_or(line_end);
-        rest = from.get(cut..).unwrap_or_default();
+        rest = after;
     }
+}
+
+fn without_open_prefix(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("<!-- hard-eng:") {
+        let after = rest.get(at + 4..).unwrap_or_default();
+        out.push_str(rest.get(..at).unwrap_or_default());
+        if after.contains("-->") {
+            out.push_str("<!--");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn without_markers(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| without_open_prefix(&without_comments(line)))
+        .collect()
 }
 
 fn remove_markers(root: &Path, name: &str) -> Tested {
@@ -1100,6 +1121,10 @@ fn marker_rows() -> Vec<(&'static str, String)> {
         (
             "a far end marker",
             format!("{START}\n# Own rules\n- mine\n{END}\n"),
+        ),
+        (
+            "a marker prefix in a sentence",
+            "Use the prefix `<!-- hard-eng:start` to find generated rules.\nmine\n".to_owned(),
         ),
     ]
 }
@@ -1144,6 +1169,14 @@ fn every_marker_refusal_gives_one_repair_and_following_it_installs() -> Tested {
             let case = format!("{name}: {case}");
             let said = follow_row(&case, &root, &root, || remove_markers(&root, name))?;
             assert_eq!(next_step(&said), MARKER_REPAIR, "{case}");
+            if case.contains("prefix in a sentence") {
+                assert!(
+                    read(&root, name)?.contains(
+                        "Use the prefix ` hard-eng:start` to find generated rules.\nmine\n"
+                    ),
+                    "{case}: the person's sentence was not kept"
+                );
+            }
             assert!(
                 read(&root, name)?.contains("mine") || case.contains("changed"),
                 "{case}"
