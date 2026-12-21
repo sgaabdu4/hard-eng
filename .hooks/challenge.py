@@ -809,6 +809,8 @@ def save(
             kept = fresh_review(record["reviewer"]) if record.get("fresh") else "review"
             print(f"Independent review by {reviewer} at {revision}: {outcome}")
             print(f"Kept the earlier completed {kept} for this revision: {earlier}")
+            if earlier == "findings":
+                return say_fix(root, revision, earlier, record.get("covers"))
             return 0
     path.with_suffix(".txt").write_text(output)
     record = {
@@ -841,19 +843,29 @@ def save(
     announce(
         reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via, model
     )
-    if not via:
-        say_fix(root, revision, outcome, covers)
-    return 1 if outcome.startswith("not done") else 0
+    if via:
+        return 1 if outcome.startswith("not done") else 0
+    return say_fix(root, revision, outcome, covers)
 
 
-def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> None:
-    """Tell the working session, never the reviewing one, what to do with findings and which `worth fixing` points are follow-ups; from the second review of this branch that ended with findings, ask whether the part they lie in is needed."""
+def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> int:
+    """Show the working session what blocks and return its exit code."""
     output = store(root, revision).with_suffix(".txt")
     text = output.read_text(errors="replace") if output.is_file() else ""
-    if worth := [line for _, line, blocks in finding_lines(text) if not blocks]:
+    lines = finding_lines(text)
+    if outcome == "findings":
+        blocking = [line for _, line, blocks in lines if blocks]
+        if unplaced_must_fix(text):
+            blocking.append(str(output))
+        if blocking:
+            count = len(blocking)
+            points = "point is" if count == 1 else "points are"
+            print(f"Blocking: {count} must fix {points} open. Fix or decline each one:")
+            print("\n".join(blocking))
+    if worth := [line for _, line, blocks in lines if not blocks]:
         print("\n".join([NOT_BLOCKING, *worth]))
     if outcome != "findings":
-        return
+        return 0 if outcome == "clean" else 1
     from challenge_tree import conflicted_join, review_tree
 
     print(FIX_RULES)
@@ -866,6 +878,7 @@ def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> None
     )
     if count >= ROUNDS_FROM:
         print(ROUNDS.format(count=count))
+    return 1
 
 
 def undotted(root: Path, place: str) -> str:
