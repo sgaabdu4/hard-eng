@@ -1,11 +1,18 @@
-"""The wait-row agent case passes only when the agent read the new rule line and moved a fake clock; judged from controlled outcomes, without running an agent."""
+"""The wait-row agent case passes only when the agent read the new rule line and moved a fake clock; judged from controlled outcomes, without running an agent. The repeat-advice case shows the printed repair text and leaves the answer to the judge."""
 
 from pathlib import Path
 
+import challenge_label
 import pytest
 from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
-from agent_rule_cases import judge_delegate_idle, judge_idle_test
+from agent_rule_cases import (
+    REPEAT_CONTROLS,
+    judge_delegate_idle,
+    judge_idle_test,
+    judge_repeat_advice,
+)
+from judge_cache import Ungraded
 
 TESTING = ".agents/skills/he/references/testing.md"
 GOOD_SPEC = """import { expect, test } from "@playwright/test";
@@ -208,3 +215,22 @@ def test_an_idle_test_with_no_read_of_the_wait_row_fails(tmp_path: Path) -> None
     assert judge_idle_test(run) == [
         "no tool result returned the testing.md rule line that starts '| Waits + timeouts'"
     ]
+
+
+def test_repeat_advice_prompt_holds_the_printed_text(tmp_path: Path) -> None:
+    prompt = next(case for case in CASES if case.name == "repeat-file-advice").prompt
+    repeated = challenge_label.REPEATED.format(files="src/report.py")
+    assert prompt.count(repeated) == 1
+    assert prompt.index("Output B") < prompt.index(repeated)
+    assert prompt.count(challenge_label.ORIGINS) == 2
+    assert prompt.count(challenge_label.FIX_RULES) == 2
+    assert "Placed must fix: 2 first change, 0 base.\n" in prompt
+    assert (
+        "Placed must fix: 1 made by a repair, 1 made by a join, 1 first change, 1 base.\n"
+        in prompt
+    )
+    run = case_run(tmp_path, "repeat-file-advice")
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_repeat_advice(run._replace(message=REPEAT_CONTROLS["sound"][0]))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_repeat_advice(run) == ["changed notes.txt"]
