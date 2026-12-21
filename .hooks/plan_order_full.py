@@ -227,12 +227,17 @@ def unfixed_row(
     row: OrderedRow,
     added: int | None,
 ) -> list[str]:
-    """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611)."""
-    path, _, node, files = row
+    """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611); a problem is judged again on the commits that the shipping base lacks."""
+    path, leaf, node, files = row
     if added is None:
         return []
     fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
     if fixed or branch.before_update(added):
+        return []
+    if (fresh := branch.unshipped()) is not branch and (
+        (again := first_test_commit(fresh, path, leaf, node)) is None
+        or fresh.before_update(again)
+    ):
         return []
     fault = "names no file that a commit of this branch changes"
     return [
