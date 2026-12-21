@@ -136,7 +136,7 @@ Evidence: Pending — focused tests, static, quick and the rest shard after the 
 E2E: N/A — no user journey; an agent reads printed lines.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending — written at task end.
+Retro: Two escaped gaps from develop, each now caught at the tests gate that should have caught it, by a case that failed there before its fix: a Regression row word that no branch commit changes gave no verdict (`test_a_regression_word_that_no_commit_changes_is_a_plan_problem`), and a Ready plan's Blockers hid the coverage rows that wait on them (`test_a_ready_plan_reports_blockers_and_the_rows_that_wait_on_them`). The escaped-bug step asks for that case before the fix, and nothing more here; no new rule text and no new check. The new word rule caught this plan's own first Regression rows (a command name and a quoted step in backticks), and the plan was repaired.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
