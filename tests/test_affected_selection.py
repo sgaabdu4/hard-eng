@@ -777,7 +777,7 @@ BOTH_APPS = ("README.md", "apps/web/page.txt", "apps/api/page.txt")
 def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     caller: bool,
     proven: bool,
     changed: tuple[str, ...],
@@ -804,9 +804,9 @@ def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
         for path in ("apps/web", "apps/api")
     ]
     groups.append({"path": ".", "checks": []})
-    capsys.readouterr()
+    capfd.readouterr()
     assert affected_groups(target, groups, base, prove_update=True) == groups
-    assert capsys.readouterr().out == f"Checking every package: {reason}\n"
+    assert capfd.readouterr().out == f"Checking every package: {reason}\n"
 
 
 def entry(path: str, *depends_on: str, word: str = "x", reads: str = "") -> Group:
