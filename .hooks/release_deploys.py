@@ -1,11 +1,13 @@
-"""Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline; read by indent, as the CI gate job has no YAML library."""
+"""Only a push to the release branch starts a production deploy job, and no request into the release branch starts a staging deploy job, in a GitHub workflow or a GitLab pipeline; the production rule reads by indent, as the CI gate job has no YAML library, and the staging rule in `release_staging` reads the document that PyYAML loads."""
 
 from pathlib import Path
 
 RELEASE_HEADER = (
-    "CI production deploy: only the release merge deploys to production. Gate each job on "
+    "CI production deploy: only the release merge deploys to production, and a request into "
+    "the release branch starts no staging deploy. Gate each production job on "
     "the release branch, or move it to a workflow that only a push to that branch starts; "
-    "work merges to `develop` (.agents/skills/he/references/integrations.md, Release flow)"
+    "work merges to `develop`; each staging line names its fix "
+    "(.agents/skills/he/references/integrations.md, Release flow)"
 )
 GITLAB_KEYS = {
     "stages",
@@ -157,20 +159,26 @@ def keys(node: Node | None) -> list[str]:
     return [k for k in node or {} if k not in (VALUE, ITEMS, NODES)]
 
 
-def production(node: Node | None) -> bool:
+def environment_words(node: Node | None) -> list[str]:
+    """The words of an environment's name; none for an environment action that deploys nothing."""
     if unquoted(inline(child(node, "action"))) in NOT_DEPLOYS:
-        return False
+        return []
     target = inline(node)
     if target.startswith("{"):
         action = target.partition("action:")[2].split(",")[0].strip(" }'\"")
         if action in NOT_DEPLOYS:
-            return False
+            return []
         target = target.partition("name:")[2].split(",")[0].rstrip("}")
     target = target or inline(child(node, "name"))
-    return (
-        "production"
-        in "".join(c if c.isalpha() else " " for c in target.lower()).split()
-    )
+    return "".join(c if c.isalpha() else " " for c in target.lower()).split()
+
+
+def production(node: Node | None) -> bool:
+    return "production" in environment_words(node)
+
+
+def staging(node: Node | None) -> bool:
+    return bool({"staging", "preview"}.intersection(environment_words(node)))
 
 
 def judged(condition: str, release: str) -> list[str] | None:
@@ -507,9 +515,13 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     default = release_branch(root)
     release = "main" if default in ("", "develop") else default
     hits: list[str] = []
+    staged_hits: list[str] = []
     first = ""
-    for name, text in sorted(ci.items()):
+    base = shipping_base(gates)
+    done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
+    for name, source in sorted(ci.items()):
         read = gitlab_hits if name == ".gitlab-ci.yml" else github_hits
+        text = source
         if default == "develop":
             text = text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
                 "github.event.repository.default_branch", "'develop'"
@@ -517,6 +529,10 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
         found, job = read(name, outline(text), release)
         hits += found
         first = first or (f"{name}: job `{job}`" if job else "")
-    if first and shipping_base(gates) == release:
+        if base and base != release:
+            from release_staging import staging_hits
+
+            staged_hits += staging_hits(name, source, release, default, done)
+    if first and base == release:
         hits.append(move_steps(first, release, owed_cut(root, release)))
-    return hits
+    return hits + staged_hits

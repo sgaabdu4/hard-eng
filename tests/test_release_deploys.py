@@ -12,8 +12,10 @@ from conftest import commit, default_policy, git, init
 from debt import Record, shrink_problems
 from gate_config import DEBT_FILE
 from release_deploys import release_hits
+from release_fixture import released_root
 
 WORKFLOW = ".github/workflows/deploy.yml"
+released = pytest.fixture(released_root)
 
 
 def deploy(triggers: str, condition: str = "", environment: str = "production") -> str:
@@ -22,14 +24,6 @@ def deploy(triggers: str, condition: str = "", environment: str = "production") 
         f"on:\n{triggers}jobs:\n  ship:\n    runs-on: ubuntu-latest\n{gate}"
         f"    environment: {environment}\n    steps:\n      - run: ./deploy.sh\n"
     )
-
-
-@pytest.fixture
-def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
-    monkeypatch.delenv("GITLAB_CI", raising=False)
-    return tmp_path
 
 
 @pytest.mark.parametrize(
