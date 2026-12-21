@@ -366,7 +366,13 @@ fn owed_commands_quote_the_base_and_keep_both_folders() {
         Some(Path::new("source folder")),
         Some(Path::new("record folder")),
     );
-    let quoted = "hard-eng verify --base 'HEAD~1' --root 'source folder' --records 'record folder'";
+    let word = |s: &str| hard_eng::git::shell_word(Path::new(s));
+    let quoted = &format!(
+        "hard-eng verify --base {} --root {} --records {}",
+        word("HEAD~1"),
+        word("source folder"),
+        word("record folder")
+    );
     assert_eq!(lines[0].state, owed(Why::NoRecord, quoted));
     assert_eq!(
         lines[1].state,
@@ -523,7 +529,11 @@ fn check_prints_both_verify_commands_and_each_works_verbatim() -> Fine {
     )?;
     let path = std::env::var("PATH")?;
     let run = |line: &str| shell(&repo, top, &path, line);
-    let args = format!("--base {} --root ws --records $'record folder'", repo.base);
+    let args = format!(
+        "--base {} --root ws --records {}",
+        repo.base,
+        hard_eng::git::shell_word(Path::new("record folder"))
+    );
     let debt = last(&run(&format!("hard-eng check {args}"))?, 0, false);
     assert_eq!(debt, verify_debt(&format!("hard-eng verify {args}")));
     for command in debt.split(" run ").skip(1) {
@@ -584,7 +594,7 @@ fn a_failed_test_keeps_exit_one_and_names_the_failure() -> Fine {
     let line = last(&repo.run("verify")?, 1, false);
     assert!(line.contains(", 1 failed: js-test, 4 owed:"), "{line}");
     assert!(
-        line.contains("js-lint (no-key) run hard-eng check "),
+        line.contains("js-lint (no-record) run hard-eng check "),
         "{line}"
     );
     assert!(!line.contains(jobs::COVERED), "{line}");
@@ -757,7 +767,17 @@ fn usage_and_preparation_errors_end_without_a_pass() -> Fine {
     let repo = ws::repo("owed-error", false)?;
     for host in ["check", "verify"] {
         for (args, code) in [(vec![host], 2), (vec![host, "--base", "absent"], 1)] {
-            assert_eq!(last(&ws::hard_eng(&repo.root, &args)?, code, false), EMPTY);
+            let out = ws::hard_eng(&repo.root, &args)?;
+            let text = ws::text(&out.stderr) + &ws::text(&out.stdout);
+            assert_eq!(out.status.code(), Some(code), "{text}");
+            assert!(
+                !readiness(&text) && !text.contains(" passed here, "),
+                "{text}"
+            );
+            assert_eq!(
+                text.lines().last(),
+                Some("Nothing was checked. Fix the error above and run the same command again.")
+            );
         }
     }
     Ok(())
@@ -800,5 +820,177 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     );
     fs::remove_file(repo.root.join("main.dart"))?;
     assert_eq!(last(&run()?, 0, true), EMPTY);
+    Ok(())
+}
+
+fn change(repo: &mut ws::Repo, kind: &str) -> Fine {
+    if matches!(kind, "source" | "both") {
+        repo.append(MONEY, EDIT)?;
+    }
+    match kind {
+        "source" => Ok(()),
+        "both" | "test" => repo.edit("packages/shared/src/money.test.ts", |text| {
+            text.replace("whole cents", "integer cents")
+        }),
+        "no-tests" => {
+            let file = "packages/app-one/src/invoice.test.ts";
+            fs::remove_file(repo.root.join(file))?;
+            ws::git(&repo.root, &["add", "--", file])?;
+            ws::git(&repo.root, &["commit", "-qm", "no tests"])?;
+            repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+            fs::write(
+                repo.root.join("packages/app-one/src/types.ts"),
+                "export type Tag = number;\n",
+            )?;
+            Ok(())
+        }
+        "notes" => Ok(fs::write(
+            repo.root.join("packages/shared/README.md"),
+            "Notes\n",
+        )?),
+        "settings" => repo.append("packages/shared/tsconfig.json", "\n"),
+        _ => Err("unknown edit".into()),
+    }
+}
+
+#[test]
+fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
+    let path = std::env::var("PATH")?;
+    for (kind, total) in [
+        ("both", 6),
+        ("source", 6),
+        ("test", 5),
+        ("no-tests", 5),
+        ("notes", 3),
+        ("settings", 3),
+    ] {
+        for host in ["check", "verify"] {
+            let mut repo = ws::ready(&format!("owed-{kind}-{host}"))?;
+            change(&mut repo, kind)?;
+            ws::link_tree(
+                &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
+                &repo.xdg.join("hard-eng/tools/bun"),
+            )?;
+            let mut run = format!("hard-eng {host} --base {} --records ../records", repo.base);
+            let mut seen = BTreeSet::new();
+            let mut commands = BTreeSet::new();
+            loop {
+                let out = shell(&repo, &repo.root, &path, &run)?;
+                let text = ws::text(&out.stdout);
+                let done = format!("{total} passed here, 0 failed, 0 owed");
+                let line = last(&out, 0, text.lines().last() == Some(&done));
+                if line == done {
+                    assert!(text.contains(": pass "), "{kind} {host}: {text}");
+                    assert!(!commands.is_empty(), "{kind} {host}: {text}");
+                    break;
+                }
+                let (_, owed) = line
+                    .split_once(" owed: ")
+                    .ok_or_else(|| format!("{kind} {host}: {line}"))?;
+                let mut next = BTreeSet::new();
+                for entry in owed.split(", ") {
+                    let (debt, command) = entry.split_once(" run ").ok_or("missing command")?;
+                    assert!(
+                        seen.insert(debt.to_owned()),
+                        "{kind} {host} repeated {debt}: {line}"
+                    );
+                    next.insert(command);
+                }
+                assert_eq!(next.len(), 1, "{kind} {host}: {line}");
+                run = next.first().ok_or("no next command")?.to_string();
+                assert!(commands.insert(run.clone()), "{kind} {host} repeated {run}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn stopped(repo: &ws::Repo, out: &std::process::Output, passed: usize, missing: &[&str]) {
+    let commands = missing
+        .iter()
+        .map(|name| {
+            let host = jobs::host_job(name).unwrap_or_default();
+            format!(
+                "{name} (run-stopped) run hard-eng {host} --base {} --records {}",
+                repo.base,
+                hard_eng::git::shell_word(&repo.records)
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        last(out, 1, false),
+        format!(
+            "{passed} passed here, 0 failed, {} owed: {}",
+            missing.len(),
+            commands.join(", ")
+        )
+    );
+}
+
+#[test]
+fn missing_install_owes_every_job_instead_of_a_clean_run() -> Fine {
+    let repo = ws::repo("owed-uninstalled", false)?;
+    repo.append(MONEY, EDIT)?;
+    let out = repo.run("verify")?;
+    assert!(ws::text(&out.stderr).contains("no packages are installed"));
+    stopped(&repo, &out, 0, &JOBS);
+    Ok(())
+}
+
+#[test]
+fn a_tool_start_fault_keeps_the_completed_format_result() -> Fine {
+    let repo = ws::ready("owed-tool")?;
+    repo.append(MONEY, EDIT)?;
+    let path = git_probe(
+        &repo,
+        "mv ../xdg/hard-eng/tools ../xdg/hard-eng/unavailable",
+    )?;
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let error = ws::text(&out.stderr);
+    assert!(error.contains("bun cannot start"), "{error}");
+    stopped(&repo, &out, 1, &JOBS[1..]);
+    Ok(())
+}
+
+#[test]
+fn a_records_folder_fault_owes_the_planned_jobs() -> Fine {
+    let repo = ws::ready("owed-folder")?;
+    repo.append(MONEY, EDIT)?;
+    fs::write(&repo.records, "blocked")?;
+    for host in ["check", "verify"] {
+        let out = repo.run(host)?;
+        assert!(ws::text(&out.stderr).contains("a file operation failed"));
+        stopped(&repo, &out, 0, &JOBS);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_missing_sdk_owes_the_analyzer() -> Fine {
+    let mut repo = ws::repo("owed-sdk", false)?;
+    repo.root = repo.root.join("app");
+    fs::create_dir(&repo.root)?;
+    fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
+    let out = repo.run_with_env("check", &[("PATH", "/usr/bin:/bin")])?;
+    assert!(ws::text(&out.stderr).contains("Dart SDK unavailable"));
+    stopped(&repo, &out, 0, &[jobs::ANALYZE]);
+    Ok(())
+}
+
+#[test]
+fn a_record_write_fault_keeps_the_finished_jobs() -> Fine {
+    let repo = ws::ready("owed-record-write")?;
+    repo.append(MONEY, EDIT)?;
+    assert!(repo.run("check")?.status.success());
+    let records = repo.records(&[jobs::FORMAT])?;
+    let file = repo
+        .records
+        .join(&records[jobs::FORMAT].subject.tree)
+        .join("js-format.json");
+    fs::remove_file(&file)?;
+    fs::create_dir(file)?;
+    let out = repo.run("check")?;
+    assert!(ws::text(&out.stderr).contains("a file operation failed"));
+    stopped(&repo, &out, 4, &JOBS[4..]);
     Ok(())
 }

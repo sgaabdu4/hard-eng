@@ -738,3 +738,29 @@ impl RunLedger {
         (label, crate::owed::end_line(&lines))
     }
 }
+
+#[cfg(test)]
+mod prior_tests {
+    use super::*;
+
+    #[test]
+    fn a_non_regular_record_is_rejected_before_reading() -> Result<(), CheckError> {
+        let folder = TempFolder::create("record-kind")?;
+        fs::create_dir(folder.path().join("job.json")).map_err(io)?;
+        let mut ledger = RunLedger::default();
+        ledger.prior(folder.path(), "job", "current".into());
+        assert_eq!(ledger.records["job"], Err("not a regular record".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_errors_other_than_absence_are_unreadable() -> Result<(), CheckError> {
+        let folder = TempFolder::create("record-read")?;
+        let file = folder.path().join("file");
+        fs::write(&file, "").map_err(io)?;
+        let mut ledger = RunLedger::default();
+        ledger.prior(&file, "job", "current".into());
+        assert!(matches!(ledger.records.get("job"), Some(Err(_))));
+        Ok(())
+    }
+}
