@@ -278,15 +278,40 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
 }
 
 pub fn plan(now: &Now, jobs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) -> Vec<Verdict> {
+    let newest = newest_attempts(priors.values().flatten());
     jobs.iter()
         .map(|job| {
-            verdict(
-                now,
-                job,
-                priors.get(&job.name).map_or(&[][..], Vec::as_slice),
-            )
+            let seen: Vec<Prior> = priors
+                .get(&job.name)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|prior| consistent(prior, &newest))
+                .collect();
+            verdict(now, job, &seen)
         })
         .collect()
+}
+
+fn newest_attempts<'a>(priors: impl Iterator<Item = &'a Prior>) -> BTreeMap<&'a str, Option<u32>> {
+    let mut newest = BTreeMap::new();
+    for prior in priors {
+        let witness = &prior.witness;
+        let top = newest.entry(witness.run_id.as_str()).or_insert(Some(0));
+        *top = if witness.attempt == 0 || witness.newest_attempt == 0 {
+            None
+        } else {
+            top.map(|top| top.max(witness.attempt).max(witness.newest_attempt))
+        };
+    }
+    newest
+}
+
+fn consistent(prior: &Prior, newest: &BTreeMap<&str, Option<u32>>) -> Prior {
+    let mut seen = prior.clone();
+    if let Some(top) = newest.get(prior.witness.run_id.as_str()) {
+        seen.witness.newest_attempt = top.unwrap_or(0);
+    }
+    seen
 }
 
 fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
