@@ -222,9 +222,9 @@ def mask_links(line: str, found: list[int | None]) -> str:
     return " ".join([*rest, line[pos:]])
 
 
-def citations(text: str) -> list[int | None]:
+def citations(text: str, place: str, problems: list[str]) -> list[int | None]:
     """One number per issue citation and None per document citation."""
-    if "#" not in text and "/" not in text and "[" not in text:
+    if "#" not in text and "/" not in text and "[" not in text and "]" not in text:
         return []
     found: list[int | None] = []
 
@@ -235,6 +235,10 @@ def citations(text: str) -> list[int | None]:
     text = text.replace("`", "")
     if "[" in text:
         text = "\n".join(mask_links(line, found) for line in text.splitlines())
+    if "](" in text:
+        problems.append(
+            f"{place}: write each link on one line as `[label](target)`, with no title"
+        )
     for word in text.split():
         plain, *urls = URL_START.split(word)
         for url in urls:
@@ -245,8 +249,14 @@ def citations(text: str) -> list[int | None]:
 
 
 def request_only_errors(acceptance: str, rows: list[str]) -> list[str]:
-    problems = []
-    cited = set(citations("\n".join([acceptance, *rows])))
+    problems: list[str] = []
+    cited: set[int | None] = set()
+    for name, lines in (
+        ("Acceptance + steps line", acceptance.splitlines()),
+        ("coverage row", rows),
+    ):
+        for number, line in enumerate(lines, 1):
+            cited.update(citations(line, f"{name} {number}", problems))
     if len(cited - {None}) > 1:
         problems.append("the request is not the only source")
     if None in cited:
@@ -255,6 +265,26 @@ def request_only_errors(acceptance: str, rows: list[str]) -> list[str]:
         problems.append(
             "`Sources: N/A` holds no rows; delete the rows, or name each "
             "source on the `Sources:` line"
+        )
+    return problems
+
+
+def entry_errors(lines: list[str], entries: list[str]) -> list[str]:
+    problems: list[str] = []
+    texts = entries.copy()
+    start = next(i for i, line in enumerate(lines) if line.startswith("Sources:"))
+    for line in lines[start + 1 :]:
+        if line.startswith(("Reviewer:", "Deliverables:", "- ", "* ", "+ ")):
+            break
+        if texts and "](" in line.replace("`", ""):
+            texts[-1] += "\n" + line
+    counts = [
+        len(citations(entry, f"Sources: entry {index}", problems))
+        for index, entry in enumerate(texts, 1)
+    ]
+    if any(count > 1 for count in counts):
+        problems.append(
+            "an entry names one source one time; give each source its own entry"
         )
     return problems
 
@@ -294,11 +324,7 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
         return missing_lines
     entries = [entry.strip() for entry in split_outside(sources[0]) if entry.strip()]
     unread = [entry for entry in entries if not read_state(entry)]
-    problems: list[str] = []
-    if any(len(citations(entry)) > 1 for entry in entries):
-        problems.append(
-            "an entry names one source one time; give each source its own entry"
-        )
+    problems = entry_errors(lines, entries)
     if unread:
         problems.append(
             f"source '{unread[0][:60]}' is not read in full; read the parts that you have not read, and change "
