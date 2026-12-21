@@ -304,9 +304,11 @@ def test_ci_owes_an_unavailable_runner(
     finally:
         gate_schedule.CI_LEAVES.clear()
     reason = (
-        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
-        "code before the fix"
+        "its tests gate ./tests gave no result at the head (no exit code): "
+        "[Errno 2] No such file or directory: 'absent-python'"
     )
+    if xcode:
+        reason = "its tests gate ./tests needs Xcode on macOS"
     assert out == _expect(reason, f"{path}::test_tax")
 
 
@@ -379,8 +381,8 @@ def test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run(
     finally:
         gate_schedule.CI_LEAVES.clear()
     reason = (
-        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
-        "code before the fix"
+        "its tests gate ./tests gave no result at the head (no exit code): "
+        "[Errno 2] No such file or directory: 'absent-python'"
     )
     assert out == _expect(reason, TAX, RATE)
 
