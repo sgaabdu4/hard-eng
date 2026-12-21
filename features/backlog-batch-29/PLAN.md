@@ -9,7 +9,7 @@ Journeys: N/A — local review output and Git records only.
 
 ## Sources + coverage
 
-Sources: issue #1588, read in full; issue #1133, read in full as background on item 1 only; builder-brief.md of 21 Dec 2026, read in full; Coordinator additions of 21 Dec 2026, read in full; Coordinator text rulings of 21 Dec 2026, read in full.
+Sources: issue #1588, read in full; issue #1133, read in full as background on item 1 only; builder-brief.md of 21 Dec 2026, read in full; Coordinator additions of 21 Dec 2026, read in full; Coordinator text rulings of 21 Dec 2026, read in full; Coordinator repair 1 rulings of 21 Dec 2026, read in full.
 Reviewer: One reasoning reader saw only the three sources and plan. It found gaps in repeat advice, red and green proof, conditional limits, source handling, command restrictions and reporting. Added rows for these. Split out work already shipped under #1133, marked the cap unplanned and narrowed the carry and blocking claims to findings rounds and existing blockers.
 Deliverables: None
 
@@ -27,6 +27,10 @@ Deliverables: None
 - Text ruling 5: In scope — Explain the words in the text itself
 - Text ruling 6: In scope — say that the repeated-file check compares file names across consecutive reviews
 - Text judge case: In scope — Add one reading case to the case module that `tests/agent_checks.py` uses
+- Repair 1 ruling 1: In scope — a closing point is dropped only when its file was in the branch diff at the reviewed head and is not in the branch diff now
+- Repair 1 ruling 1, restored test: In scope — Put that test back to its form on `dde2a93a9`
+- Repair 1 ruling 2: In scope — a placed `must fix` on a path that a repair commit deleted counts as made by a repair
+- Repair 1 ruling 3: In scope — A stored record with no `origins` key is an old record: print no origins line for it
 
 - #1588 item 1 and brief 1 (1): In scope — When two rounds in a row each have a `must fix` in one file, the text that `challenge` prints after the review names each such file.
 - #1588 item 1 and brief 1 (2): In scope — stop case repairs in that file
@@ -211,6 +215,11 @@ Authority: Autonomous local implementation and commits under the batch 29 brief.
 - [x] Logic: Text ruling 5. “Explain the words in the text itself”: case repairs, the shared cause, the rule with every other input as on the base, the table rows, the two sources of expected values, findings that do not share the cause and the way out → `tests/test_challenge_rules.py::test_consecutive_findings_name_each_repeated_file` checks the whole text.
 - [x] Logic: Text ruling 6. “say that the repeated-file check compares file names across consecutive reviews” and cannot see the same fault after it moves to another file → `tests/test_challenge_rules.py::test_move_to_another_file_states_the_limit`.
 - [x] Logic: Text judge case. “Add one reading case to the case module that `tests/agent_checks.py` uses”: `repeat-file-advice` gives the printed output of a first and a second findings round and grades what the agent does next; `judge_rubric` moves to `tests/judge_cache.py`, so the case module uses it with no circular import → `tests/test_agent_rule_cases.py::test_repeat_advice_prompt_holds_the_printed_text`, then one Claude and one Codex `--judge` run.
+
+- [ ] Logic: Repair 1 ruling 1. “after a base move, a closing point is dropped only when its file was in the branch diff at the reviewed head and is not in the branch diff now. Every other point is kept, exactly as on the base `dde2a93a9`.” “Only the row "yes, then no" drops.” “Round 2 must keep the point and end with findings.” → `tests/test_challenge_closing_scope.py::test_a_point_on_an_unchanged_caller_survives_a_rebase` and `tests/test_challenge_closing_scope.py::test_closing_points_by_diff_state_after_a_base_move`, a table of 8 rows whose kept rows match a run on the base.
+- [ ] Logic: Repair 1 ruling 1, restored test. “Put that test back to its form on `dde2a93a9`. It must pass in that form.” → `tests/test_challenge.py::test_earlier_findings_survive_a_rebase_onto_a_moved_base`.
+- [ ] Logic: Repair 1 ruling 2. “a placed `must fix` on a path that a repair commit deleted counts as made by a repair. On a path that the branch deleted before the last reviewed head it counts as first change. The old path of a rename is a deleted path. Every other finding is sorted as now. No added Git call.” → `tests/test_challenge_delta_round.py::test_a_finding_on_a_file_deleted_in_round_one_is_a_first_change`, `tests/test_challenge_delta_round.py::test_a_finding_on_a_file_a_repair_deleted_is_made_by_a_repair` and `tests/test_challenge_delta_round.py::test_origin_of_each_path_state_and_change_time`, a table of 15 rows.
+- [ ] Logic: Repair 1 ruling 3. “A stored record with no `origins` key is an old record: print no origins line for it. A record whose `origins` is null means that Git failed: keep the failure line.” → `tests/test_challenge_worth_fixing.py::test_an_old_record_prints_no_origins_and_a_git_failure_keeps_its_line`.
 
 ## Baseline + execution
 
