@@ -198,6 +198,16 @@ fn each_identity_field_changes_the_identity() {
 }
 
 #[test]
+fn two_jobs_that_differ_only_in_class_have_two_identities() {
+    let staging = job("live", Class::Staging);
+    let production = job("live", Class::Production);
+    assert_ne!(
+        identity(&staging, TREE, PUSH_BASE),
+        identity(&production, TREE, PUSH_BASE)
+    );
+}
+
+#[test]
 fn moving_text_between_identity_fields_changes_the_identity() {
     let mut first = job("lint", Class::Tree);
     first.definition = "a:b".into();
@@ -397,6 +407,54 @@ fn each_reason_has_its_own_word() {
     ];
     let words: std::collections::BTreeSet<&str> = reasons.iter().map(Reason::word).collect();
     assert_eq!(words.len(), reasons.len());
+}
+
+type WitnessChange = fn(&mut Witness);
+
+#[test]
+fn a_record_alone_cannot_cover_when_one_host_fact_is_wrong() {
+    let spec = job("lint", Class::Tree);
+    let release_push = now(Stage::ReleasePush, "400", RELEASE_BASE);
+    let decide = |change: fn(&mut Witness)| {
+        let mut prior = trusted(&spec, Stage::ReleaseRequest, "300", RELEASE_BASE);
+        change(&mut prior.witness);
+        let priors = BTreeMap::from([(spec.name.clone(), vec![prior])]);
+        plan(&release_push, std::slice::from_ref(&spec), &priors)
+    };
+    assert_eq!(decide(|_| {}), vec![covered("lint", "300", 1)]);
+    let rows: [(&str, WitnessChange); 16] = [
+        ("repo", |w| w.repo = "example/other".into()),
+        ("stage", |w| w.stage = Stage::ReleasePush),
+        ("workflow", |w| w.workflow = "other".into()),
+        ("run", |w| w.run_id = "400".into()),
+        ("job", |w| w.job = "types".into()),
+        ("tree", |w| w.tree = "tree-2".into()),
+        ("inputs unknown", |w| w.inputs = None),
+        ("inputs", |w| w.inputs = Some("other-identity".into())),
+        ("head held base", |w| w.head_holds_base = false),
+        ("attempt", |w| w.attempt = 2),
+        ("newest attempt", |w| w.newest_attempt = 2),
+        ("zero attempt", |w| w.attempt = 0),
+        ("conclusion", |w| w.job_conclusion = Outcome::Failure),
+        ("ran steps", |w| w.ran_steps = false),
+        ("scope unknown", |w| w.scope = None),
+        ("scope", |w| w.scope = Some(vec!["unit-a".into()])),
+    ];
+    for (fact, change) in rows {
+        let verdicts = decide(change);
+        assert!(
+            matches!(verdicts.as_slice(), [Verdict::Run { .. }]),
+            "{fact}: {verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repository_name_that_differs_only_in_ascii_case_is_the_same_repository() {
+    assert_eq!(
+        planted(|_, _, prior| prior.witness.repo = "Example/App".into()),
+        vec![covered("lint", "200", 1)]
+    );
 }
 
 #[test]
