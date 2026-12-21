@@ -6,13 +6,13 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import run_recap
 from change_size import judged_point
 from gate_config import Gate, Group, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
-from gate_times import gate_budget
+from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, STOPPED
 from project_files import KEPT, is_ci_env
@@ -25,14 +25,14 @@ from regression_red import (
     _gate_block,
     _lockfile_failed,
     _parent_commit,
-    _ranked_owners,
+    _test_language,
     regression_red_problems,
     run_proof,
     run_targets,
     swift_lock,
     xcode_summary,
 )
-from regression_reports import py_source_selector, resolve_head_node
+from regression_reports import py_source_selector, report_names_file, resolve_head_node
 from regression_swift import XCODE_RESULT_BUNDLE
 
 NARROW_FLAGS = (
@@ -134,6 +134,8 @@ def _head_node(
     if ran.returncode:
         return None
     check: Gate = {**gate, "report": {**gate.get("report", {}), "tests": str(report)}}
+    if lang == "python":
+        check["command"] = cmd
     if lang == "dart":
         report.write_text(ran.stdout)
     if xcode:
@@ -191,17 +193,51 @@ def _head_target(
     )
 
 
+def _ci_owners(
+    root: Path, gates: list[Check], path: str, since: float | None
+) -> list[Check]:
+    language = _test_language(path)
+    if language is None:
+        return []
+    languages = {"javascript", "deno"} if language == "javascript" else {language}
+    rel = PurePosixPath(path)
+    candidates = [
+        (group, gate)
+        for group, gate in gates
+        if group.get("language") in languages and rel.is_relative_to(group["path"])
+    ]
+    depth = max((len(PurePosixPath(g["path"]).parts) for g, _ in candidates), default=0)
+    nearest = [
+        (g, t) for g, t in candidates if len(PurePosixPath(g["path"]).parts) == depth
+    ]
+    if len(nearest) > 1 and since is not None:
+        found = [
+            (g, t) for g, t in nearest if report_names_file(root, g, t, path, since)
+        ]
+        if len(found) == 1:
+            return found
+    return nearest
+
+
 def _ci_target(
     root: Path,
     gates: list[Check],
     cand: RegressionCandidate,
     timeout: float,
     tally: run_recap.Tally,
+    since: float | None,
 ) -> Target | str | None:
-    owners = _ranked_owners(cand.path, gates, root, without_suite=True)
+    owners = _ci_owners(root, gates, cand.path, since)
     name = f"`{cand.path}::{cand.node}`"
     if not owners:
         return f"{name}: {run_recap.NO_OWNER}."
+    if len(owners) > 1:
+        keys = ", ".join(gate_key(g, t, None) for g, t in owners)
+        tally.owe(
+            f"no single report from this check identifies its tests gate among {keys}",
+            cand,
+        )
+        return None
     group, gate = owners[0]
     why = _gate_block(root, group, gate, set(), INSTALLS)
     if why == "install":
@@ -225,7 +261,10 @@ def _ci_target(
 
 
 def _ci_proofs(
-    root: Path, candidates: list[RegressionCandidate], tally: run_recap.Tally
+    root: Path,
+    candidates: list[RegressionCandidate],
+    tally: run_recap.Tally,
+    since: float | None,
 ) -> list[str]:
     config = root / "hard-eng.gates.json"
     gates = _all_test_groups(config_groups(parse_config(config.read_text())))
@@ -233,7 +272,7 @@ def _ci_proofs(
     targets: list[Target] = []
     problems: list[str] = []
     for cand in dict.fromkeys(candidates):
-        result = _ci_target(root, gates, cand, timeout, tally)
+        result = _ci_target(root, gates, cand, timeout, tally, since)
         if isinstance(result, str):
             print(f"FAIL {result}", flush=True)
             problems.append(result)
@@ -269,7 +308,7 @@ def check_regressions(
         tally.report(0)
         return []
     if cands and CI_LEAVES.is_set():
-        problems = _ci_proofs(root, cands, tally)
+        problems = _ci_proofs(root, cands, tally, since)
     else:
         problems = regression_red_problems(
             root,

@@ -505,6 +505,38 @@ def _xcode_head_proven(
     return _xcode_node_passed(nodes, target, cls, leaf)
 
 
+def report_names_file(
+    root: Path, group: Group, gate: Gate, path: str, since: float
+) -> bool:
+    tests = gate.get("report", {}).get("tests")
+    if not tests:
+        return False
+    report = root / group["path"] / tests
+    rel = _rel_to(path, group["path"])
+    try:
+        if report.stat().st_mtime < since:
+            return False
+        if group.get("language") == "dart":
+            return any(
+                isinstance(suite := event.get("suite"), dict)
+                and bool(file := str(suite.get("path") or ""))
+                and _path_matches_attr(file, rel, path)
+                for event in dart_events(report)
+            )
+        xml = junit_root(report)
+    except (OSError, ValueError, ET.ParseError):
+        return False
+    mods = {p.removesuffix(".py").replace("/", ".") for p in (path, rel)}
+    return any(
+        _path_matches_attr(file, rel, path)
+        if (file := elem.get("file"))
+        else group.get("language") == "python"
+        and bool(cn := elem.get("classname"))
+        and _py_mod_match(cn, mods, None)
+        for elem in xml.iter()
+    )
+
+
 def resolve_head_node(
     root: Path,
     group: Group,
