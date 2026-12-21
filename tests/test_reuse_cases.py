@@ -1,5 +1,6 @@
 """The repair rules of `reuse`: closed name forms, local checks first, the whole record, two output lines, and which run tested which tree (#1617)."""
 
+import itertools
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import gate_runner
 import pytest
 import shipping
+from reuse_evidence import _name_refusal
 from test_reuse_evidence import (
     COVERED,
     EARLIER,
@@ -26,6 +28,7 @@ from test_reuse_evidence import (
 from test_shipping import _merged_push, _native
 
 PLAIN = {"runs-on": "ubuntu-latest"}
+SHARED = "./.github/workflows/shared.yml"
 NAMES: dict[str, tuple[dict[str, object], str]] = {
     "asking-name-not-a-string": (
         {JOB: PLAIN | {"name": 5}},
@@ -59,10 +62,57 @@ NAMES: dict[str, tuple[dict[str, object], str]] = {
         {"lint": PLAIN},
         f"Reason: {WORKFLOW} has no job {JOB}.",
     ),
-    "a-reusable-workflow": (
-        {JOB: PLAIN, "shared": {"uses": "./.github/workflows/shared.yml"}},
-        f"Reason: {WORKFLOW} has a job that calls a reusable workflow.",
+    "asking-job-calls-a-reusable-workflow": (
+        {JOB: {"uses": SHARED}},
+        f"Reason: job {JOB} calls a reusable workflow.",
     ),
+    "other-name-with-a-part-that-can-give-the-job": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "db-${{ matrix.part }}"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-an-empty-first-and-last-part": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "${{ matrix.a }}-${{ matrix.b }}"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-a-middle-part-the-job-holds": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "d${{ matrix.a }}-t${{ matrix.b }}s"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-a-quote-in-an-expression": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "db${{ format('}}x y{0}', matrix.a) }}"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-with-an-unclosed-expression": (
+        {JOB: PLAIN, "build": PLAIN | {"name": "db${{ matrix.a"}},
+        "Reason: job build has a name with an expression.",
+    ),
+    "other-name-equal-after-a-trim": (
+        {JOB: PLAIN, "build": PLAIN | {"name": f" {JOB}\n"}},
+        f"Reason: job build also has the display name {JOB}.",
+    ),
+    "matrix-job-with-the-plain-name": (
+        {JOB: PLAIN, "build": PLAIN | {"name": JOB, "strategy": {"matrix": {"shard": [1, 2]}}}},
+        f"Reason: job build also has the display name {JOB}.",
+    ),
+    "caller-with-the-plain-name": (
+        {JOB: PLAIN, "shared": {"name": JOB, "uses": SHARED}},
+        f"Reason: job shared also has the display name {JOB}.",
+    ),
+    "caller-with-an-expression-name-that-can-give-the-job": (
+        {JOB: PLAIN, "shared": {"name": "${{ inputs.kind }}-te", "uses": SHARED}},
+        "Reason: job shared has a name with an expression.",
+    ),
+}
+CANNOT: dict[str, dict[str, object]] = {
+    "other-name-whose-parts-the-job-cannot-hold": {"build": PLAIN | {"name": "unit ${{ matrix.shard }}"}},
+    "other-name-whose-last-part-the-job-does-not-end-with": {"build": PLAIN | {"name": "${{ matrix.part }}-te"}},
+    "other-name-with-a-middle-part-the-job-does-not-hold": {"build": PLAIN | {"name": "${{ matrix.a }}x${{ matrix.b }}"}},
+    "matrix-job-with-no-name": {"build": PLAIN | {"strategy": {"matrix": {"shard": [1, 2]}}}},
+    "matrix-job-with-another-plain-name": {"build": PLAIN | {"name": "unit", "strategy": {"matrix": {"shard": [1, 2]}}}},
+    "caller-with-no-name": {"shared": {"uses": SHARED}},
+    "caller-with-another-plain-name": {"shared": {"name": "Shared checks", "uses": SHARED}},
+    "caller-with-an-expression-name-the-job-cannot-hold": {"shared": {"name": "${{ inputs.kind }}-x", "uses": SHARED}},
+    "plain-name-with-a-space-inside": {"build": PLAIN | {"name": "db -tests"}},
 }
 
 
@@ -83,6 +133,61 @@ def test_a_job_name_outside_the_closed_forms_is_refused_with_no_call(
     asked.workflow(JOBS | {JOB: PLAIN | {"name": JOB}})
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[0] == "reused=true"
+
+
+@pytest.mark.parametrize("case", CANNOT)
+def test_a_name_that_cannot_give_the_job_is_not_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    asked = _release(tmp_path, monkeypatch)
+    asked.workflow(JOBS | CANNOT[case])
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines[:1] == ["reused=true"], lines
+
+
+ASKED = ("a-b", "ba_")
+FIRSTS = ("", "a", "a-", " a", "a ", "b", "x")
+MIDDLES = ("", "-", "b", " ", "x")
+LASTS = ("", "b", "-b", "b ", " b", "a", "_")
+
+
+def _fills(asked: str) -> list[str]:
+    letters = sorted(set(asked))
+    return ["".join(fill) for size in range(len(asked) + 1) for fill in itertools.product(letters, repeat=size)]
+
+
+def _collision(parts: tuple[str, ...], asked: str, caller: bool) -> tuple[str, ...] | None:
+    # A fill that gives the name without spaces is a piece of it, so these fills are every case.
+    for fill in itertools.product(_fills(asked), repeat=len(parts) - 1 + caller):
+        text = "".join(itertools.chain.from_iterable(itertools.zip_longest(parts, fill, fillvalue="")))
+        if text.strip() == asked:
+            return fill
+    return None
+
+
+def test_the_name_rule_refuses_exactly_the_names_that_can_give_the_job() -> None:
+    shapes = [(first, last) for first in FIRSTS for last in LASTS]
+    rows = [
+        (asked, parts, caller)
+        for asked in ASKED
+        for parts, caller in [
+            *[(shape, False) for shape in shapes],
+            *[(shape, True) for shape in shapes],
+            *[((first, middle, last), False) for first in FIRSTS for middle in MIDDLES for last in LASTS],
+        ]
+    ]
+    wrong = []
+    for asked, parts, caller in rows:
+        other = {"name": "${{ matrix.x }}".join(parts)} | ({"uses": SHARED} if caller else {})
+        refusal = _name_refusal({asked: {}, "build": other}, asked)
+        fill = _collision(parts, asked, caller)
+        expected = None if fill is None else "job build has a name with an expression."
+        if refusal != expected:
+            wrong.append((other["name"], caller, asked, fill, refusal))
+    assert (len(rows), wrong) == (686, [])
 
 
 def _push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
