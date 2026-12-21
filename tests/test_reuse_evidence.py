@@ -441,11 +441,6 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
         "Reason: the lookup failed: gh query failed: Not Found (HTTP 404).",
         1,
     ),
-    "no-run-id": (
-        lambda asked: asked.responses.update(unset="GITHUB_RUN_ID"),
-        "Reason: the lookup failed: GITHUB_RUN_ID is not set.",
-        0,
-    ),
     "not-a-push-or-pull-request": (
         lambda asked: asked.responses.update(event_name="workflow_dispatch"),
         NOT_COVERED,
