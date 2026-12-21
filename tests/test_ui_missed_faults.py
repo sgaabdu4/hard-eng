@@ -344,6 +344,7 @@ def test_stacked_rounded_controls_touch_only_when_they_draw_an_edge(
 
 
 PLAIN = ".k{appearance:none;background-color:transparent;border:0}"
+TIGHT = PLAIN + ".k{padding:0;min-height:0}"
 EDGES = {
     "file": ("<input type=file class=k>", ""),
     "file-plain": ("<input type=file class=k>", PLAIN),
@@ -361,6 +362,8 @@ EDGES = {
     "icon-url-plain": ("<button class='k ico' aria-label=Go></button>", PLAIN),
     "role-button-plain": ("<div role=button tabindex=0 class=k>Go</div>", PLAIN),
     "role-link-plain": ("<div role=link tabindex=0 class=k>Go</div>", PLAIN),
+    "before-icon-plain": ("<button class='k ic' aria-label=Go></button>", TIGHT),
+    "input-role-button-plain": ("<input role=button class=k value=Go>", TIGHT),
 }
 
 
@@ -368,7 +371,10 @@ EDGES = {
 def test_a_field_or_a_drawn_button_under_a_filled_block_still_touches(
     tmp_path: Path, site: str, browser: ModuleType, control: str, css: str
 ) -> None:
-    shapes = f'.ico{{width:24px;height:24px;background:url("{PICTURE}")}}.bb{{border:0;border-bottom:1px solid #333;background:none}}'
+    shapes = (
+        f'.ico{{width:24px;height:24px;background:url("{PICTURE}")}}.bb{{border:0;border-bottom:1px solid #333;background:none}}'
+        ".ic::before{content:'';display:block;width:24px;height:24px;background:#333}"
+    )
     body = f"<div class=fill>Plan</div>{control}"
     found = hits(
         tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + shapes + css
