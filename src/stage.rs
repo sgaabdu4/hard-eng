@@ -298,6 +298,10 @@ fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
             job: name,
             why: Reason::LiveJob,
         },
+        (Class::Tree | Class::Diff, _) if has_twin(priors) => Verdict::Run {
+            job: name,
+            why: Reason::RecordAmbiguous,
+        },
         (Class::Tree | Class::Diff, _) => {
             let mut first = None;
             for prior in priors {
@@ -320,4 +324,14 @@ fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
             }
         }
     }
+}
+
+fn has_twin(priors: &[Prior]) -> bool {
+    priors.iter().enumerate().any(|(index, prior)| {
+        priors.iter().skip(index + 1).any(|other| {
+            other.witness.run_id == prior.witness.run_id
+                && other.witness.attempt == prior.witness.attempt
+                && other.witness.job == prior.witness.job
+        })
+    })
 }
