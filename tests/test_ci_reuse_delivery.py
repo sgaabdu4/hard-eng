@@ -804,11 +804,11 @@ def _other_base_in_the_list(push: MergedPush) -> None:
     changes.append(changes[1] | {"ref": "refs/heads/other"})
 
 
-def _two_requests_with_one_head(push: MergedPush) -> None:
+def _two_requests_with_one_head(place: int, push: MergedPush) -> None:
     other = {"sha": push.head, "ref": "other", "label": "org:other"}
     earlier = {"number": 8, "closed_at": BEFORE_OPEN, "head": other}
     push.responses[REQUESTS] = push.pulls.copy()
-    push.pulls.insert(0, push.pulls[0] | earlier)
+    push.pulls.insert(place, push.pulls[0] | earlier)
 
 
 def _open_request_from_the_branch(push: MergedPush) -> None:
@@ -912,7 +912,8 @@ BROKEN = [
         (_only_the_merge, False),
         (_no_merge_yet, False),
         (_other_base_in_the_list, False),
-        (_two_requests_with_one_head, False),
+        (partial(_two_requests_with_one_head, 0), False),
+        (partial(_two_requests_with_one_head, 1), False),
         (_open_request_from_the_branch, False),
         (_retargeted, False),
         (_fork, False),
