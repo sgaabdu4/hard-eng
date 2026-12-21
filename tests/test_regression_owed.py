@@ -165,6 +165,11 @@ def test_a_gate_of_another_shard_owes_the_proof_to_that_shard(
         "Hard Eng: regression proof owed: 2 tests run in shard 2; that job proves them.",
         "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
     ]
+    one = _owed(shard_project, capsys, monkeypatch, chosen, cands[:1], shard="1")
+    assert one == [
+        "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 1 owed.",
+    ]
 
 
 def test_a_failed_install_owes_the_proof(
