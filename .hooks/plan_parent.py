@@ -62,8 +62,8 @@ class MissingJourneys(ValueError):
 
 class PlanFaults(ValueError):
     def __init__(self, entries: list[str]) -> None:
-        super().__init__("\n".join(entries))
-        self.entries = entries
+        self.entries = list(dict.fromkeys(entries))
+        super().__init__("\n".join(self.entries))
 
 
 def judge_plans(jobs: list[Callable[[], object]]) -> str:
@@ -95,21 +95,17 @@ def judge_plans(jobs: list[Callable[[], object]]) -> str:
 def each_stage(
     paths: list[Path], stage: Callable[[Path], str], note: str
 ) -> dict[Path, str]:
-    """The stage of each plan; every plan with no `Journeys:` line is named, and of the other faults only the first; a hook run, which never reads that line, stops at its first fault."""
+    """Report each faulty plan in a full check. Hooks stop at the first fault."""
     from plan_runs import plan_rules_run
 
     stages: dict[Path, str] = {}
     faults: list[str] = []
-    other = False
     for path in paths:
         try:
             stages[path] = stage(path)
         except ValueError as error:
-            journeys = isinstance(error.__cause__, MissingJourneys)
-            if journeys or not other:
-                faults.append(f"{error}{note}")
-            other = other or not journeys
-            if other and not plan_rules_run():
+            faults.append(f"{error}{note}")
+            if not plan_rules_run():
                 break
     if faults:
         raise PlanFaults(faults)

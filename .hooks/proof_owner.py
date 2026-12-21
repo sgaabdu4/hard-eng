@@ -75,7 +75,7 @@ def _save_full_cache(
 
 def _full_order_candidates(
     root: Path, point: str | None
-) -> tuple[list[RegressionCandidate], str | None]:
+) -> tuple[list[RegressionCandidate], list[str] | None]:
     if point is None or point == "HEAD":
         return [], None
     held = KEPT.get("references", {}).get(("regression_targets", str(root), point))
@@ -95,7 +95,12 @@ def _full_order_candidates(
             try:
                 order_problem(root, point)
             except ValueError as error:
-                return regression_candidates(root, point), str(error)
+                from plan_parent import PlanFaults
+
+                faults = (
+                    error.entries if isinstance(error, PlanFaults) else [str(error)]
+                )
+                return regression_candidates(root, point), faults
             cands = regression_candidates(root, point)
             held = kept(root, plain)
         if held is not None:
@@ -301,9 +306,9 @@ def check_regressions(
     if any(arg.startswith(NARROW_FLAGS[:cut]) for arg in sys.argv[1:]):
         return []
     point = base or judged_point(root)
-    cands, order_err = _full_order_candidates(root, point)
-    if order_err is not None:
-        print(f"FAIL {order_err}", flush=True)
+    cands, faults = _full_order_candidates(root, point)
+    for fault in faults or ():
+        print(f"FAIL {fault}", flush=True)
     tally = run_recap.Tally()
     if cands and CI_LEAVES.is_set():
         problems = _ci_proofs(root, cands, tally, since)
@@ -320,4 +325,4 @@ def check_regressions(
             tally=tally,
         )
     tally.report(len(problems))
-    return [order_err, *problems] if order_err is not None else problems
+    return [*faults, *problems] if faults else problems
