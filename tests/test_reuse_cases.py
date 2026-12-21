@@ -79,7 +79,10 @@ NAMES: dict[str, tuple[dict[str, object], str]] = {
         "Reason: job build has a name with an expression.",
     ),
     "other-name-with-a-quote-in-an-expression": (
-        {JOB: PLAIN, "build": PLAIN | {"name": "db${{ format('}}x y{0}', matrix.a) }}"}},
+        {
+            JOB: PLAIN,
+            "build": PLAIN | {"name": "db${{ format('}}x y{0}', matrix.a) }}"},
+        },
         "Reason: job build has a name with an expression.",
     ),
     "other-name-with-an-unclosed-expression": (
@@ -91,7 +94,10 @@ NAMES: dict[str, tuple[dict[str, object], str]] = {
         f"Reason: job build also has the display name {JOB}.",
     ),
     "matrix-job-with-the-plain-name": (
-        {JOB: PLAIN, "build": PLAIN | {"name": JOB, "strategy": {"matrix": {"shard": [1, 2]}}}},
+        {
+            JOB: PLAIN,
+            "build": PLAIN | {"name": JOB, "strategy": {"matrix": {"shard": [1, 2]}}},
+        },
         f"Reason: job build also has the display name {JOB}.",
     ),
     "caller-with-the-plain-name": (
@@ -104,14 +110,28 @@ NAMES: dict[str, tuple[dict[str, object], str]] = {
     ),
 }
 CANNOT: dict[str, dict[str, object]] = {
-    "other-name-whose-parts-the-job-cannot-hold": {"build": PLAIN | {"name": "unit ${{ matrix.shard }}"}},
-    "other-name-whose-last-part-the-job-does-not-end-with": {"build": PLAIN | {"name": "${{ matrix.part }}-te"}},
-    "other-name-with-a-middle-part-the-job-does-not-hold": {"build": PLAIN | {"name": "${{ matrix.a }}x${{ matrix.b }}"}},
-    "matrix-job-with-no-name": {"build": PLAIN | {"strategy": {"matrix": {"shard": [1, 2]}}}},
-    "matrix-job-with-another-plain-name": {"build": PLAIN | {"name": "unit", "strategy": {"matrix": {"shard": [1, 2]}}}},
+    "other-name-whose-parts-the-job-cannot-hold": {
+        "build": PLAIN | {"name": "unit ${{ matrix.shard }}"}
+    },
+    "other-name-whose-last-part-the-job-does-not-end-with": {
+        "build": PLAIN | {"name": "${{ matrix.part }}-te"}
+    },
+    "other-name-with-a-middle-part-the-job-does-not-hold": {
+        "build": PLAIN | {"name": "${{ matrix.a }}x${{ matrix.b }}"}
+    },
+    "matrix-job-with-no-name": {
+        "build": PLAIN | {"strategy": {"matrix": {"shard": [1, 2]}}}
+    },
+    "matrix-job-with-another-plain-name": {
+        "build": PLAIN | {"name": "unit", "strategy": {"matrix": {"shard": [1, 2]}}}
+    },
     "caller-with-no-name": {"shared": {"uses": SHARED}},
-    "caller-with-another-plain-name": {"shared": {"name": "Shared checks", "uses": SHARED}},
-    "caller-with-an-expression-name-the-job-cannot-hold": {"shared": {"name": "${{ inputs.kind }}-x", "uses": SHARED}},
+    "caller-with-another-plain-name": {
+        "shared": {"name": "Shared checks", "uses": SHARED}
+    },
+    "caller-with-an-expression-name-the-job-cannot-hold": {
+        "shared": {"name": "${{ inputs.kind }}-x", "uses": SHARED}
+    },
     "plain-name-with-a-space-inside": {"build": PLAIN | {"name": "db -tests"}},
 }
 
@@ -156,13 +176,23 @@ LASTS = ("", "b", "-b", "b ", " b", "a", "_")
 
 def _fills(asked: str) -> list[str]:
     letters = sorted(set(asked))
-    return ["".join(fill) for size in range(len(asked) + 1) for fill in itertools.product(letters, repeat=size)]
+    return [
+        "".join(fill)
+        for size in range(len(asked) + 1)
+        for fill in itertools.product(letters, repeat=size)
+    ]
 
 
-def _collision(parts: tuple[str, ...], asked: str, caller: bool) -> tuple[str, ...] | None:
+def _collision(
+    parts: tuple[str, ...], asked: str, caller: bool
+) -> tuple[str, ...] | None:
     # A fill that gives the name without spaces is a piece of it, so these fills are every case.
     for fill in itertools.product(_fills(asked), repeat=len(parts) - 1 + caller):
-        text = "".join(itertools.chain.from_iterable(itertools.zip_longest(parts, fill, fillvalue="")))
+        text = "".join(
+            itertools.chain.from_iterable(
+                itertools.zip_longest(parts, fill, fillvalue="")
+            )
+        )
         if text.strip() == asked:
             return fill
     return None
@@ -176,12 +206,19 @@ def test_the_name_rule_refuses_exactly_the_names_that_can_give_the_job() -> None
         for parts, caller in [
             *[(shape, False) for shape in shapes],
             *[(shape, True) for shape in shapes],
-            *[((first, middle, last), False) for first in FIRSTS for middle in MIDDLES for last in LASTS],
+            *[
+                ((first, middle, last), False)
+                for first in FIRSTS
+                for middle in MIDDLES
+                for last in LASTS
+            ],
         ]
     ]
     wrong = []
     for asked, parts, caller in rows:
-        other = {"name": "${{ matrix.x }}".join(parts)} | ({"uses": SHARED} if caller else {})
+        other = {"name": "${{ matrix.x }}".join(parts)} | (
+            {"uses": SHARED} if caller else {}
+        )
         refusal = _name_refusal({asked: {}, "build": other}, asked)
         fill = _collision(parts, asked, caller)
         expected = None if fill is None else "job build has a name with an expression."
