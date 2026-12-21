@@ -438,14 +438,7 @@ def _push_host(
         if endpoint.endswith("&event=push&per_page=100"):
             found = [run for run in runs if f"head_sha={run['head_sha']}&" in endpoint]
             return json.dumps([{"total_count": len(found), "workflow_runs": found}])
-        assert endpoint.endswith("/jobs?per_page=100")
-        step = {
-            "name": "Run required checks",
-            "status": "completed",
-            "conclusion": "success",
-        }
-        job = {"name": "build", "steps": [step], "conclusion": "success"}
-        return json.dumps([{"total_count": 1, "jobs": [job]}])
+        raise AssertionError(endpoint)
 
     monkeypatch.setattr(shipping, "gh", github)
 
