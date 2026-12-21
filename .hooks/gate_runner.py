@@ -681,7 +681,10 @@ def check(
                 workflow_checked=ci_jobs.merging_in_workflow(shard),
                 all_groups=gate is not None,
             )
-            groups = process_group.select_gate(
+            narrow = process_group.select_gate
+            if gate is not None:
+                from check_scope import select_gate as narrow
+            groups = narrow(
                 quick_groups(
                     ROOT,
                     ci_jobs.language_groups(every, languages, config["packages"]),

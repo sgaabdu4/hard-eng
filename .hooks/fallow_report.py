@@ -900,6 +900,11 @@ def lcov_counts(
 def write_istanbul(lcov: Path, directory: Path) -> None:
     """Give Fallow the Istanbul map Bun cannot write, with Fallow's own function spans."""
     istanbul = lcov.parent / "coverage-final.json"
+    if istanbul.exists():
+        from fallow_resolved import committed
+
+        if committed(directory, istanbul):
+            return
     # A map written after this lcov came from the same test run; only an older one is stale.
     if istanbul.exists() and istanbul.stat().st_mtime_ns < lcov.stat().st_mtime_ns:
         istanbul.unlink()
