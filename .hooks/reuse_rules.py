@@ -41,9 +41,8 @@ LAUNCH = re.compile(
     r" \.hooks/hard-eng\.py reuse(?: (.*))?"
 )
 HARD_ENG = re.compile(r"(?<![\w.-])hard-eng\.py(?![\w.-])")
-REUSE_COMMAND = re.compile(
-    r"""(?<![\w.-])hard-eng\.py["']?(?:[ \t]|\\\r?\n)+["']?reuse(?![\w.-])"""
-)
+REUSE = re.compile(r"(?<![\w.-])reuse(?![\w.-])")
+PLAIN = "write the reuse step in the plain form."
 EXTRA = re.compile(r"--job [\w-]+(?:[;|&>]|\s+(?!--job\b))")
 GATE = re.compile(r"steps\.([A-Za-z_][\w-]*)\.outputs\.reused\s*!=\s*'true'")
 SECRET = "remove outside secrets or run this job without reuse."
@@ -67,17 +66,24 @@ def _outside_secret(*values: object) -> bool:
     return any(OUTSIDE.search(text) for text in _strings(*values))
 
 
+def _asks(value: object) -> bool:
+    if not isinstance(value, str) or not (script := HARD_ENG.search(value)):
+        return False
+    return REUSE.search(value, script.end()) is not None
+
+
 def _launch_error(run: str, job: str) -> str | None:
-    match = LAUNCH.fullmatch(run.strip())
-    plain = "write the reuse step in the plain form."
+    match = LAUNCH.fullmatch(run.removesuffix("\n"))
     if not match:
-        return plain
+        if any("hard-eng.py" in line.partition("#")[2] for line in run.splitlines()):
+            return "remove the commented reuse command."
+        return PLAIN
     args = match[1] or ""
     expected = f"--job {job}"
     if args == expected:
         return None
     if EXTRA.match(args):
-        return plain
+        return PLAIN
     return f"pass --job {job} exactly once as a literal."
 
 
@@ -104,7 +110,9 @@ def _step_hits(where: str, step: Node, offset: int, step_id: str) -> list[str]:
     if _outside_secret(step):
         hits.append(f"{where}: {SECRET}")
     if offset and HARD_ENG.search(str(step.get("run", ""))):
-        hits.append(f"{where}: move other hard-eng.py commands to a job without reuse.")
+        hits.append(
+            f"{where}: move the step that names hard-eng.py to a job without reuse."
+        )
     if offset <= 0 and "if" in step:
         position = "before" if offset < 0 else "from"
         hits.append(f"{where}: remove if {position} the reuse step.")
@@ -119,7 +127,11 @@ def _job_hits(
     first = asks[0]
     at = f"{where} step {first + 1}"
     if len(asks) > 1:
-        return [f"{where} step {i + 1}: keep only one reuse step." for i in asks[1:]]
+        return [
+            f"{where} step {i + 1}: {error or 'keep only one reuse step.'}"
+            for i in asks
+            if (error := _launch_error(str(steps[i]["run"]), key)) or i != first
+        ]
     hits = _keys(where, job, JOB_KEYS)
     if job.get("name", key) != key:
         hits.append(f"{where}: omit name or set it to {key} as plain text.")
@@ -145,24 +157,41 @@ def _job_hits(
     return hits
 
 
+def _misplaced(node: Node, exclude: str) -> bool:
+    values = (v for k, v in node.items() if k not in ("name", exclude))
+    return any(_asks(text) for text in _strings(*values))
+
+
+def _inspect_job(name: str, key: object, job: Node, workflow: Node) -> list[str] | None:
+    where = f"{name} job {key}"
+    raw = job.get("steps")
+    steps: list[Node] = (
+        [s if isinstance(s, dict) else {} for s in raw] if isinstance(raw, list) else []
+    )
+    misplaced = [f"{where}: {PLAIN}"] if _misplaced(job, "steps") else []
+    misplaced.extend(
+        f"{where} step {i}: {PLAIN}"
+        for i, step in enumerate(steps, 1)
+        if _misplaced(step, "run")
+    )
+    asks = [i for i, step in enumerate(steps) if _asks(step.get("run"))]
+    if not asks:
+        return misplaced or None
+    if isinstance(key, str):
+        misplaced.extend(_job_hits(where, key, job, workflow, steps, asks))
+    return misplaced
+
+
 def _github_hits(name: str, workflow: Node) -> list[str]:
     jobs = workflow_jobs(workflow)
     hits: list[str] = []
     found = False
     for key, job in jobs.items():
-        if not isinstance(job, dict) or not isinstance(raw := job.get("steps"), list):
+        if not isinstance(job, dict):
             continue
-        steps: list[Node] = [s if isinstance(s, dict) else {} for s in raw]
-        asks = [
-            i
-            for i, step in enumerate(steps)
-            if isinstance(run := step.get("run"), str) and REUSE_COMMAND.search(run)
-        ]
-        if not asks:
-            continue
-        found = True
-        if isinstance(key, str):
-            hits.extend(_job_hits(f"{name} job {key}", key, job, workflow, steps, asks))
+        if (issues := _inspect_job(name, key, job, workflow)) is not None:
+            found = True
+            hits.extend(issues)
     if found:
         hits.extend(
             f"{name} job {key}: quote the job key so YAML reads it as text."
@@ -172,35 +201,17 @@ def _github_hits(name: str, workflow: Node) -> list[str]:
     return hits
 
 
-def _gitlab_hits(name: str, pipeline: Node) -> list[str]:
-    from gitlab_ci import gitlab_script
-
-    for key, job in pipeline.items():
-        if key in ("before_script", "after_script"):
-            where, script = str(key), gitlab_script(job)
-        elif isinstance(job, dict):
-            where = f"job {key}"
-            script = gitlab_script(
-                job.get("before_script"), job.get("script"), job.get("after_script")
-            )
-        else:
-            continue
-        if REUSE_COMMAND.search(script):
-            return [f"{name} {where}: remove reuse. It works only on GitHub Actions."]
-    return []
-
-
-def reuse_hits(name: str, text: str) -> list[str]:
+def reuse_hits(name: str, text: str, line: int) -> list[str]:
+    if name == ".gitlab-ci.yml":
+        return [f"{name}:{line}: remove reuse. It works only on GitHub Actions."]
     try:
         import yaml
     except ImportError:
-        return [f"{name}: run check with PyYAML to verify reuse."]
+        return []
     try:
         workflow = yaml.safe_load(text)
     except yaml.YAMLError:
         return [f"{name}: fix the YAML before using reuse."]
     if not isinstance(workflow, dict):
         return []
-    if name == ".gitlab-ci.yml":
-        return _gitlab_hits(name, workflow)
     return _github_hits(name, workflow)

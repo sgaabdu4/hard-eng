@@ -640,23 +640,58 @@ def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list
     return kinds
 
 
+def _reuse_lines(text: str) -> list[tuple[int, str, bool]]:
+    block: int | None = None
+    lines = []
+    for number, line in enumerate(text.splitlines(), 1):
+        body = line.lstrip()
+        if not body:
+            continue
+        spaces = len(line) - len(body)
+        if block is not None and spaces > block:
+            lines.append((number, line, True))
+            continue
+        block = None
+        if body.startswith("#"):
+            continue
+        header = body.partition("#")[0].rstrip().rstrip("+-0123456789")
+        if header.endswith(("|", ">")):
+            block = spaces + (2 if body.startswith("- ") and ":" in header else 0)
+        lines.append((number, line, False))
+    return lines
+
+
+def _reuse_line(text: str, gitlab: bool) -> int:
+    start = 0
+    for number, line, in_block in _reuse_lines(text):
+        if not gitlab and not in_block:
+            if line.lstrip().startswith("- "):
+                start = 0
+            if line.startswith("name:") or line.lstrip().startswith("- name:"):
+                continue
+        words = line.replace("\\n", " ").replace("\\r", " ").replace("\\t", " ")
+        for word in TOOL_PART.findall(
+            words.replace("+", " ").replace("@", " ").replace("/", " ")
+        ):
+            if word == "hard-eng.py":
+                start = number
+            elif start and word == "reuse":
+                return start
+    return 0
+
+
 def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
     hits: list[str] = []
     for name, text in pipelines.items():
         if "reuse" not in text or "hard-eng.py" not in text:
             continue
-        words = TOOL_PART.findall(text)
-        if not {"run", "script", "before_script", "after_script"}.intersection(words):
+        gitlab = name == ".gitlab-ci.yml"
+        if not gitlab and "jobs" not in text:
             continue
-        from itertools import pairwise
-
-        if any(
-            word == "reuse" and previous.rsplit("/", 1)[-1] == "hard-eng.py"
-            for previous, word in pairwise(words)
-        ):
+        if line := _reuse_line(text, gitlab):
             from reuse_rules import reuse_hits
 
-            hits.extend(reuse_hits(name, text))
+            hits.extend(reuse_hits(name, text, line))
     return hits
 
 

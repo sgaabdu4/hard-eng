@@ -577,7 +577,11 @@ def test_command_table(tmp_path: Path, form: str, shell: str, place: str) -> Non
 
 def test_file_mention(tmp_path: Path) -> None:
     _check(tmp_path, _change(TEST, "sha256sum .hooks/hard-eng.py"), f"{WORK}: {OTHER}")
-    _check(tmp_path, _change(TEST, json.dumps(f"echo ready # {COMMAND}")), COMMENT.replace(ASK, WORK))
+    _check(
+        tmp_path,
+        _change(TEST, json.dumps(f"echo ready # {COMMAND}")),
+        COMMENT.replace(ASK, WORK),
+    )
 
 
 @pytest.mark.parametrize(

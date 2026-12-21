@@ -4,6 +4,7 @@ Only a heavy job whose result depends solely on the tree may ask. If the work fi
 Never add `reuse` to deploys, staging journeys, live checks, Hard Eng’s own gate jobs, matrix jobs or called workflows.
 
 Use a runner with uv and the GitHub CLI. Keep setup unconditional. Match `--job` to the job key and put this exact `if` on every later step.
+Remove commented reuse commands and move other steps that name `hard-eng.py` to a job without reuse.
 
 ```yaml
 on: [push, pull_request]
