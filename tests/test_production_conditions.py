@@ -97,6 +97,21 @@ def assert_deploy(released: Path, case: tuple[str, str], way: str) -> None:
     ]
 
 
+def test_keep_job_order_when_environment_lists_branches_in_reverse(
+    released: Path,
+) -> None:
+    topic = "github.ref == 'refs/heads/topic'"
+    text = deploy(
+        "  push:\n",
+        f"{DEV_REF} && {topic}",
+        f"${{{{ {topic} && {DEV_REF} && 'production' }}}}",
+    )
+    assert release_hits(released, {WORKFLOW: text}) == [
+        f"{WORKFLOW}: job `ship` deploys to production on a push to `{branch}`; only a push to `main` may start it"
+        for branch in ("develop", "topic")
+    ]
+
+
 TRIGGERS = {
     "block": (
         "on:\n  push:\n    branches: [main, develop]\n  pull_request:",
