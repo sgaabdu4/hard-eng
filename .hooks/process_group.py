@@ -580,16 +580,19 @@ def rerun_note(
     *,
     static: bool = False,
 ) -> str:
-    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments."""
+    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments; the whole check when `--gate` cannot judge the gate."""
     import shlex
 
-    ref = KEPT.get("references", {}).get(("freshness base",))
-    resolved = base or (
-        ref[1]
-        if isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], str)
-        else ""
-    )
+    from check_scope import single_gate_judges
+
+    match KEPT.get("references", {}).get(("freshness base",)):
+        case tuple([_, str() as kept]):
+            resolved = base or kept
+        case _:
+            resolved = base
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    if not (static or single_gate_judges(group, gate)):
+        return f"\nRerun: {CHECK_CMD}{suffix}"
     target = shlex.quote(gate_selector(group, gate, groups))
     part = gate.get("part")
     mode = " --static" if static and not part else ""
