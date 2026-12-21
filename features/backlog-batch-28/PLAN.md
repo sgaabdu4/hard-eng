@@ -1,0 +1,161 @@
+# Batch 28, check reuse steps (#1617, part B)
+
+Status: Ready
+
+## Outcome + scope
+
+Refuse workflow shapes that hide whether a job did its work. Give GitHub Actions users one checked example. Leave the command and all workflows unchanged.
+Journeys: N/A — a local check reads pipeline files. No screen or message flow.
+
+## Sources + coverage
+
+Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full
+Reviewer: The second reader found missing proof, limits and report rows, earlier work marked later, and launch and key choices without evidence. Added the rows, distinguished prior work and identified choices and sources.
+Deliverables: None
+
+- Design D4, check owner: In scope — One new owner module, `.hooks/reuse_rules.py`
+- Brief, trigger: In scope — Only a `run:` text that holds `hard-eng.py` and then, as its sub-command, the word `reuse` makes a reuse step
+- Brief, cost: In scope — a project with no `reuse` text imports no new module in a whole check
+- Brief, load: In scope — `yaml.safe_load` and `ci_jobs.workflow_jobs`
+- Brief, key guard: In scope — A job key that the YAML reader gives as a non-string is a finding
+- Brief, launch forms: In scope — write the reuse step in the plain form
+- Brief 1, design D4: In scope — The step passes `--job` one time, as a literal equal to the key of its own job
+- Brief 2: In scope — A reuse job has exactly one such step and the step has an `id`
+- Brief 3: In scope — No step before the reuse step has an `if:`
+- Brief 4, design D3: In scope — Each step after it has the gate, and only the gate
+- Brief 4, near forms: In scope — Every other `if:` is refused
+- Brief 5: In scope — A reuse job with no gated step is refused
+- Brief 6: In scope — A closed list of keys
+- Brief 7: In scope — `name` is absent or equal to the job key, as a plain string
+- Brief 8, batch 27 Live runs: In scope — No step of a reuse job runs another `hard-eng.py` command
+- Brief 9, design D4: In scope — No `secrets.` value other than the job token is read in the job
+- Brief 9, workflow: In scope — or in the `env:` of the workflow
+- Brief 10: In scope — A file with the `workflow_call` trigger holds no reuse step
+- Brief 11: In scope — A `.gitlab-ci.yml` with a reuse step by the same exact trigger gets one finding
+- Security ruling 1, brief tie: In scope — The first is evidence. The second is not, and leads back
+- Brief tie, rules 3 to 6 and 8: In scope — show the wrong answer that `_judged` would give for it
+- Brief guidance, design D7: In scope — a heavy job whose result depends only on the tree
+- Brief guidance, exclusions: In scope — deploys, staging journeys, live checks, Hard Eng's own gate jobs, matrix jobs, called workflows
+- Brief guidance, route: In scope — One link to it from the release-flow line
+- Brief tests, issue suggestion 3: In scope — the release rule tests pass unchanged
+- Brief limits: In scope — no hook loads `reuse_rules`
+- Brief, cost guard: In scope — one substring test for each workflow file and no import, no parse and no process
+- Brief, negative: In scope — plain word "reuse" or "reusable" in any other place gives no finding and no load
+- Brief, findings: In scope — each must fail the real check entry (through `whole_project`, not only the module function), with the finding words asserted
+- Brief, fixture: In scope — Each planted case is that block with one change
+- Brief, gate forms: In scope — the gate under `&&`, `||`, `!`, with `always()`, with another step's id, with the output of another name, with `==` in place of `!=`, with `'false'`, with no quotes
+- Brief 6, job: In scope — `name`, `runs-on`, `needs`, `permissions`, `timeout-minutes`, `env`, `defaults`, `concurrency`, `outputs`, `container`, `services`, `steps`
+- Brief 6, step: In scope — `name`, `id`, `uses`, `with`, `run`, `shell`, `working-directory`, `env`, `timeout-minutes`, and `if`
+- Design D4: In scope — `secrets.DB_URL` in a reuse job
+- Design D7: In scope — tree-only jobs go into Hard Eng gates or the local-stack job where they fit
+- Brief, skill checks: In scope — No always-loaded file changes
+- Brief, independence: In scope — No row takes a value from the process that runs pytest
+- Brief, host evidence: In scope — A fact with no source stays on the refused side
+- Brief, command and previous work: In scope — No change to the `reuse` command or its rules
+- Brief, boundaries: In scope — no option, no dependency, no hook work and no workflow change
+- Brief, imports: In scope — must join `known_first_party` in the import sort settings
+- Brief, branch: In scope — at most 24 commits on the branch
+- Brief, working rules: In scope — Run focused tests directly, one pytest process, no `-n`
+- Brief, order: In scope — test commits that are red on the unchanged code, then the code that makes them green, in at most three pairs
+- Brief, checks: In scope — static, then quick
+- Brief, handoff: In scope — leave `Status: Ready`
+- Brief, report: In scope — The eleven rules with the finding line of each, word for word
+- Brief, proof report: In scope — The closed lists (the gate forms, the launch forms). The table sizes. The tie table (shape, record, what `_judged` answers). The text of the new reference. What a later slice must do before Hard Eng's own workflow can use `reuse`
+- Issue suggestions 1 and 3, staging work in part A: In scope — the release rule tests pass unchanged
+- Issue suggestion 2, release diff jobs, actual pipeline edits and four-stage proof, design D5 and D6: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "do not add a `reuse` step to any workflow file of this repository."
+- Remaining tests: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "Do not run the rest shard: the coordinator runs it, because one heavy lock serves every branch."
+- Design D4 and D7, GitLab command, job rules and guidance: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "the GitLab half is a later slice."
+- Design D4 and security findings, detection of deploy commands, variables and live services beyond keys and secrets: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "With the key list this is the whole test for "a job with outside effects"; do not write a deploy detector."
+- Real projects and rollout: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "the coordinator runs the new check over real CI files on another machine before the merge"
+- Review and delivery: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "A coordinator reviews, pushes and opens the pull request."
+
+## Repository context
+
+Owners: `.hooks/whole_project.py` already gathers both hosts' pipeline texts. `.hooks/reuse_evidence.py` reads job records. The new owner checks the file at that existing entry, without the release modules.
+Same cause: #1617 batch 20 rejects skipped steps. It cannot see work skipped inside a script (batch 27 Live runs, second-hand). Searched the generated workflows, hooks, command tests and skill references. No existing reuse job guard. Check all GitHub workflow files and the GitLab root pipeline here.
+Single source: `ci_jobs.workflow_jobs` and `workflow_events` read the workflow. `workflow_blocking` owns generated launch syntax. Only `reuse_rules` judges job shape. Only the new guidance owns the example. No second copy found in hooks, tests or skills.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous, batch 28 brief. Local plan, tests, guidance, check and commits only. Coordinator owns delivery.
+Decision: The [workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) makes the expression braces optional. [Expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions) requires single quotes inside the expression. Accept plain YAML or either YAML quote style, optional braces and spaces around `!=` in `steps.ID.outputs.reused != 'true'`. Refuse double quotes inside the expression.
+Decision: Plain launchers before `.hooks/hard-eng.py reuse --job KEY` are `python3`, `python3 -B`, `uv run --no-project --with pyyaml python` (batch 20), or that uv command with the generated mise prefix (workflow_blocking.CHECK_COMMAND). Refuse other launch syntax. The command itself writes GITHUB_OUTPUT. Builder choice from `.hooks/workflow_blocking.py` and `.github/workflows/hard-eng.yml` — optional `MISE_FETCH_REMOTE_VERSIONS_CACHE=1h`, then `bun x --package="$MISE_PACKAGE" mise` or `"${mise_command[@]}"`, `--no-config exec`, `uv@VERSION` or `"${tools[@]}"`, and `--` before uv. No pipes, extra commands, shell flags or redirects.
+Decision: The host also documents job snapshot and cache-mode and step background, wait, wait-all, cancel and parallel. Keep all refused. No other key is added. The file cannot prove what arbitrary scripts or actions do. Limit the check to the brief's syntax, keys and secrets. Refuse an unreadable candidate.
+
+## Acceptance + steps
+
+- [ ] Logic: One new owner module, `.hooks/reuse_rules.py` (Design D4, check owner) → `tests/test_reuse_rules.py::test_no_load` `.hooks/whole_project.py` has 905 lines. The rules would take it past 1,000. Only candidate files load the new owner.
+- [ ] Logic: Only a `run:` text that holds `hard-eng.py` and then, as its sub-command, the word `reuse` makes a reuse step (Brief, trigger) → `tests/test_reuse_rules.py::test_trigger` ignore unrelated names, steps and commands.
+- [ ] Logic: a project with no `reuse` text imports no new module in a whole check (Brief, cost) → `tests/test_reuse_rules.py::test_no_load` also no load for plain reuse or reusable.
+- [ ] Logic: `yaml.safe_load` and `ci_jobs.workflow_jobs` (Brief, load) → `tests/test_reuse_rules.py::test_unreadable` refuse unreadable candidate YAML or missing PyYAML. The check with PyYAML in CI judges the shape. Without it the command gives reused=false.
+- [ ] Logic: A job key that the YAML reader gives as a non-string is a finding (Brief, key guard) → `tests/test_reuse_rules.py::test_job_key` suggest quoting the written key as a repair, including on a sibling job.
+- [ ] Logic: write the reuse step in the plain form (Brief, launch forms) → `tests/test_reuse_rules.py::test_launch` accept only the listed launchers, refuse wrappers and shell branches.
+- [ ] Logic: The step passes `--job` one time, as a literal equal to the key of its own job (Brief 1, design D4) → `tests/test_reuse_rules.py::test_asked_job` refuse missing, repeated, dynamic and wrong names.
+- [ ] Logic: A reuse job has exactly one such step and the step has an `id` (Brief 2 and 6) → `tests/test_reuse_rules.py::test_step` refuse a second, unnamed or conditional reuse step.
+- [ ] Logic: No step before the reuse step has an `if:` (Brief 3) → `tests/test_reuse_rules.py::test_step` a skipped setup step makes a real run look covered.
+- [ ] Logic: Each step after it has the gate, and only the gate (Brief 4, design D3) → `tests/test_reuse_rules.py::test_gate` a second condition can hide a real run. An unguarded script can make a covered run look real.
+- [ ] Logic: Every other `if:` is refused (Brief 4, near forms) → `tests/test_reuse_rules.py::test_near_gate` wrong operand, operator, literal, boolean combinations and status functions all fail.
+- [ ] Logic: A reuse job with no gated step is refused (Brief 5) → `tests/test_reuse_rules.py::test_step` a covered run would have no skipped step.
+- [ ] Logic: A closed list of keys (Brief 6) → `tests/test_reuse_rules.py::test_keys` each allowed job or step key passes. Each other documented key fails by name. A continued failure can pass a job without proving the work.
+- [ ] Logic: `name` is absent or equal to the job key, as a plain string (Brief 7) → `tests/test_reuse_rules.py::test_name` different, non-string and computed names fail.
+- [ ] Logic: No step of a reuse job runs another `hard-eng.py` command (Brief 8, batch 27 Live runs) → `tests/test_reuse_rules.py::test_other_command` an internal decision to skip can leave all steps successful.
+- [ ] Logic: No `secrets.` value other than the job token is read in the job (Brief 9, design D4) → `tests/test_reuse_rules.py::test_secret` refuse outside secrets in env, with, run, container and services, including indexed reads.
+- [ ] Logic: or in the `env:` of the workflow (Brief 9, workflow) → `tests/test_reuse_rules.py::test_secret` check inherited secrets, leave unrelated jobs alone.
+- [ ] Logic: A file with the `workflow_call` trigger holds no reuse step (Brief 10) → `tests/test_reuse_rules.py::test_called` refuse the trigger in each event form.
+- [ ] Logic: A `.gitlab-ci.yml` with a reuse step by the same exact trigger gets one finding (Brief 11) → `tests/test_reuse_rules.py::test_gitlab` one GitHub-only repair even for several calls, including a job with environment and rules.
+- [ ] Logic: The first is evidence. The second is not, and leads back (Security ruling 1, brief tie) → `tests/test_reuse_rules.py::test_records` feed the successful and skipped example records to the real `_judged` with a fake jobs reply.
+- [ ] Regression: show the wrong answer that `_judged` would give for it (Brief tie, rules 3 to 6 and 8) in `.hooks/whole_project.py` and `.hooks/reuse_rules.py` → `tests/test_reuse_rules.py::test_records` plant each shape in the check and judge its misleading record. Rules 3 and 4 can skip setup or work on a real run, so the reader walks back. Rules 4, 5 and 8 can leave every step successful on a covered run, so it counts. Rule 6 can allow a failed step to continue, so a successful job with a failed step is refused even after work ran.
+- [ ] Logic: a heavy job whose result depends only on the tree (Brief guidance, design D7) → `tests/test_reuse_rules.py::test_example` the GitHub example from `.agents/skills/he/references/ci-reuse.md` passes the check.
+- [ ] Logic: deploys, staging journeys, live checks, Hard Eng's own gate jobs, matrix jobs, called workflows (Brief guidance, exclusions) → `tests/test_reuse_rules.py::test_example` read the example and inspect the exclusions and two-line reason.
+- [ ] Logic: One link to it from the release-flow line (Brief guidance, route) → `tests/test_reuse_rules.py::test_example` follow the link in `.agents/skills/he/references/integrations.md` to the example.
+- [ ] Logic: the release rule tests pass unchanged (Brief tests, issue suggestion 3) → `tests/test_release_staging.py::test_a_staging_deploy_that_a_release_request_starts_is_refused_on_github` plus test_release_deploys.py, test_release_real_forms.py and test_release_shapes.py.
+- [ ] Logic: no hook loads `reuse_rules` (Brief limits) → N/A — compare session, Stop, pre-push and guard with hook_work.py.
+- [ ] Logic: one substring test for each workflow file and no import, no parse and no process (Brief, cost guard) → `tests/test_reuse_rules.py::test_no_load` and inspect the lazy import. No call into release_deploys, release_staging or release_conditions.
+- [ ] Logic: plain word "reuse" or "reusable" in any other place gives no finding and no load (Brief, negative) → `tests/test_reuse_rules.py::test_no_load`.
+- [ ] Logic: each must fail the real check entry (through `whole_project`, not only the module function), with the finding words asserted (Brief, findings) → `tests/test_reuse_rules.py::test_step` and the other rule tables check file, job, step where present and exact repair.
+- [ ] Logic: Each planted case is that block with one change (Brief, fixture) → `tests/test_reuse_rules.py::test_example` and the mutations below.
+- [ ] Logic: the gate under `&&`, `||`, `!`, with `always()`, with another step's id, with the output of another name, with `==` in place of `!=`, with `'false'`, with no quotes (Brief, gate forms) → `tests/test_reuse_rules.py::test_near_gate` plus failure() and success() across the accepted product.
+- [ ] Logic: `name`, `runs-on`, `needs`, `permissions`, `timeout-minutes`, `env`, `defaults`, `concurrency`, `outputs`, `container`, `services`, `steps` (Brief 6, job) → `tests/test_reuse_rules.py::test_keys` also refuse if, strategy, uses, with, secrets, continue-on-error and environment including staging.
+- [ ] Logic: `name`, `id`, `uses`, `with`, `run`, `shell`, `working-directory`, `env`, `timeout-minutes`, and `if` (Brief 6, step) → `tests/test_reuse_rules.py::test_keys` refuse continue-on-error and all extra documented keys.
+- [ ] Logic: `secrets.DB_URL` in a reuse job (Design D4) → `tests/test_reuse_rules.py::test_secret` including the existing secret reader's indexed forms.
+- [ ] Logic: tree-only jobs go into Hard Eng gates or the local-stack job where they fit (Design D7) → N/A — inspect the short guidance, exclusions and two-line reason, with no history or design.
+- [ ] Logic: No always-loaded file changes (Brief, skill checks) → N/A — diff, Writing Great Skills reader, test_skill_links.py, test_agy_plugins.py, test_mcp_sync.py and configured Biome checks.
+- [ ] Logic: No row takes a value from the process that runs pytest (Brief, independence) → `tests/test_reuse_rules.py::test_records` and the CI=true rerun.
+- [ ] Logic: A fact with no source stays on the refused side (Brief, host evidence) → N/A — host syntax and expressions above and batch 20 job replies. Report any reader fault.
+- [ ] Logic: No change to the `reuse` command or its rules (Brief, command and previous work) → `tests/test_reuse_evidence.py::test_the_walk_back_finds_the_run_that_did_the_work` and diff. Batch 20 owns security rulings 1 to 7 as amended, D2 withdrawn. Leave batch 27 name work separate.
+- [ ] Logic: no option, no dependency, no hook work and no workflow change (Brief, boundaries) → N/A — inspect diff including the protected files in Where. No new hook entry or weakening, suppression, baseline or waiver.
+- [ ] Logic: must join `known_first_party` in the import sort settings (Brief, imports) → N/A — inspect Ruff configuration and run the import check.
+- [ ] Logic: at most 24 commits on the branch (Brief, branch) → N/A — check history, privacy, exact edits and files below 1,000 lines.
+- [ ] Logic: Run focused tests directly, one pytest process, no `-n` (Brief, working rules) → N/A — task worktree only, handover after each part, timed commands and logs, remove scratch at end. No full suite or full check.
+- [ ] Logic: test commits that are red on the unchanged code, then the code that makes them green, in at most three pairs (Brief, order) → N/A — second reader and plan commit first, failing logs and focused tests after fixes.
+- [ ] Logic: static, then quick (Brief, checks) → N/A — logs, repair findings separately and check commit order.
+- [ ] Logic: leave `Status: Ready` (Brief, handoff) → N/A — check the plan and local branch. No push, PR or challenge.
+- [ ] Logic: The eleven rules with the finding line of each, word for word (Brief, report) → N/A — final message with branch, commits, failures, fixes, files, checks, limits, reader findings, timing scope and issue paragraph.
+- [ ] Logic: The closed lists (the gate forms, the launch forms). The table sizes. The tie table (shape, record, what `_judged` answers). The text of the new reference. What a later slice must do before Hard Eng's own workflow can use `reuse` (Brief, proof report) → N/A — final message.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --base origin/develop --plan-stage Draft` on 9485dbc94 passed the two selected secret scans.
+Execution: One builder, one source reader. First test the guidance and add its example. Then test the workflow entry and record tie before implementing the check. Run static and quick once. Coordinator runs the rest shard and review.
+
+## Risks + recovery
+
+An unknown shape gets a repair. Remove the reuse step and run all work until the job fits. Covered records never extend the evidence window (security rulings 1 and 2 supersede D3). No live workflow changes.
+
+## ux_reference
+
+N/A — no visual interface changes.
+
+## Verification
+
+Result: Pending
+Evidence: Focused tests, static, quick and hook comparison due.
+E2E: N/A — local validation of workflow files, no application journey.
+Real service: N/A — the check makes no service calls. The record test supplies the job reply at the API boundary.
+AI calls: N/A — no model calls in the check.
+Retro: Escaped script skip in #1617, prevention at the test gate in `tests/test_reuse_rules.py::test_records`.
+Delivery target: Merge
+Delivery: Pending — coordinator review and remote checks.
