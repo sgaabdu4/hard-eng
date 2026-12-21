@@ -69,10 +69,10 @@ class PlanFaults(ValueError):
         separator: str = "\n",
         invalid: frozenset[Path] = frozenset(),
     ) -> None:
-        self.entries = entries
+        self.entries = list(dict.fromkeys(entries))
         self.separator = separator
         self.invalid = invalid
-        super().__init__(*entries)
+        super().__init__(*self.entries)
 
     @override
     def __str__(self) -> str:
