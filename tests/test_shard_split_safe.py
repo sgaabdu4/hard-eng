@@ -341,6 +341,21 @@ def watch_repeated(monkeypatch: pytest.MonkeyPatch) -> list[frozenset[str]]:
     return counted
 
 
+def watch_second_runs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    import gitleaks_scan
+
+    ran: list[list[str]] = []
+
+    def stand_in(
+        _role: str, command: list[str], *_: object, **__: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(gitleaks_scan, "run_gate_command", stand_in)
+    return ran
+
+
 def dart_project(root: Path) -> gate_config.Group:
     build(root, SIZES, TIMES)
     (root / "uv.lock").write_text("")
@@ -422,17 +437,9 @@ def monorepo(real: Path, path: str) -> gate_config.Group:
 def observe(
     monkeypatch: pytest.MonkeyPatch, root: Path, group: gate_config.Group
 ) -> tuple[set[str], list[str], set[str]]:
-    import gitleaks_scan
     from zone_rerun import rerun_behind_utc
 
     prefix = "" if group["path"] == "." else f"{group['path']}/"
-    ran: list[list[str]] = []
-
-    def stand_in(
-        _role: str, command: list[str], *_: object, **__: object
-    ) -> subprocess.CompletedProcess[bytes]:
-        ran.append(command)
-        return subprocess.CompletedProcess(command, 0)
 
     def collect(
         _root: Path, folder: gate_config.Group, *_: object
@@ -443,7 +450,7 @@ def observe(
         }
 
     with monkeypatch.context() as local:
-        local.setattr(gitleaks_scan, "run_gate_command", stand_in)
+        ran = watch_second_runs(local)
         local.setattr(shards, "collected", collect)
         judge_against(local, root, "main", {prefix + file_name("beta")})
         counted = watch_repeated(local)
@@ -608,7 +615,6 @@ def test_impact_starts_no_more_processes_than_the_base(
 def test_the_split_counts_twice_the_files_that_the_second_run_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
-    import gitleaks_scan
     from zone_rerun import rerun_behind_utc
 
     build(tmp_path, SIZES, TIMES)
@@ -616,15 +622,7 @@ def test_the_split_counts_twice_the_files_that_the_second_run_runs(
     judge_against(monkeypatch, tmp_path, base, changed)
     group = pytest_group(".", [shard_gate(3)])
     counted = watch_repeated(monkeypatch)
-    ran: list[list[str]] = []
-
-    def stand_in(
-        _role: str, command: list[str], *_: object, **__: object
-    ) -> subprocess.CompletedProcess[bytes]:
-        ran.append(command)
-        return subprocess.CompletedProcess(command, 0)
-
-    monkeypatch.setattr(gitleaks_scan, "run_gate_command", stand_in)
+    ran = watch_second_runs(monkeypatch)
     for part in ("1", "2", "3"):
         chosen = shards.shard_groups([group], part)[0]
         gate = chosen["checks"][0]
