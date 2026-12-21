@@ -1,18 +1,21 @@
 """#1454: `--gate` of a gate that reads coverage in the run is refused, and the refusal judges the gate that the run would start."""
 
 import json
+import shlex
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from gate_config import Gate
 from test_single_gate_coverage import (
+    MAP,
     OTHER,
     PERFORMANCE,
     READER,
     REFUSAL,
     SCAN,
     TESTS,
+    commands,
     entry_point,
     fallow_runs,
     project,
@@ -124,3 +127,67 @@ def test_the_refusal_judges_the_gate_that_the_run_selects(
     assert str(refused.value) == answer
     assert "Language filter" not in capsys.readouterr().out
     assert fallow_runs(tmp_path) == []
+
+
+HEALTH: Gate = {
+    "name": "health",
+    "role": "lint",
+    "command": [
+        *("fallow", "health", "--coverage", MAP, "--max-file-size", "0"),
+        *(
+            "--fail-on-issues",
+            "--format",
+            "json",
+            "--output-file",
+            "coverage/health.json",
+        ),
+    ],
+    "report": {"type": "fallow", "path": "coverage/health.json"},
+}
+HEALTH_RUN = " ".join(HEALTH["command"][1:])
+
+
+@pytest.mark.parametrize(
+    ("asked", "answer"),
+    [
+        ([], "refused"),
+        (["--quick"], "refused"),
+        (["--static", "--quick"], "runs"),
+        (["--static"], "Unknown gate: web/health."),
+    ],
+    ids=["whole", "quick", "static-quick", "static"],
+)
+def test_a_reader_that_the_run_keeps_is_refused_when_it_reads_coverage_in_that_run(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    asked: list[str],
+    answer: str,
+) -> None:
+    """The Fallow settings name no map; the gate reads coverage by its own `--coverage`. A Fallow gate with the role `lint` and its own `--coverage` stays in a quick run, so `--quick --gate` of it is refused, and the refusal's whole check runs the tests gate and the gate with its coverage; a static quick run keeps it without `--coverage`, so it runs alone and reads none; a static run keeps no `lint` gate, so the selector answers."""
+    checks = [*OTHER, TESTS, SCAN, HEALTH]
+    web = project(tmp_path, monkeypatch, runner, checks, coverage=False)
+    (web / "calls.txt").write_text("1")
+    words = [".hooks/hard-eng.py", "check", *asked, "--gate", "web/health"]
+    if answer == "runs":
+        entry_point(runner, monkeypatch, words)
+        checked = [line for line in capsys.readouterr().out.splitlines()]
+        assert [line for line in checked if line.startswith("CHECK ")] == [
+            "CHECK web/health"
+        ]
+        assert fallow_runs(tmp_path) == [HEALTH_RUN.replace(f" --coverage {MAP}", "")]
+        assert not (web / "coverage/junit.xml").exists()
+        return
+    with pytest.raises(ValueError) as refused:
+        entry_point(runner, monkeypatch, words)
+    assert fallow_runs(tmp_path) == []
+    if answer != "refused":
+        assert str(refused.value).startswith(answer)
+        return
+    assert str(refused.value) == REFUSAL.format(name="web/health", full="")
+    assert capsys.readouterr().out == ""
+    (printed,) = commands(str(refused.value))
+    entry_point(runner, monkeypatch, shlex.split(printed)[1:])
+    assert (web / "coverage/junit.xml").is_file()
+    assert HEALTH_RUN in fallow_runs(tmp_path)
