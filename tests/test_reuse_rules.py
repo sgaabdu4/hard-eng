@@ -357,6 +357,40 @@ def test_secret_forms(tmp_path: Path, read: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        """${{ format('{{"key":"{0}"}}', secrets.DB_URL) }}""",
+        "secrets['GITHUB_TOKEN']",
+        "toJSON(secrets)",
+        "SeCrEtS",
+        "secrets.GITHUB_TOKEN_EXTRA",
+        "secrets.GITHUB_TOKEN and secrets.DB_URL",
+    ],
+)
+@pytest.mark.parametrize("place", ["workflow", "job", "step", "with", "run"])
+def test_raw_secret(tmp_path: Path, text: str, place: str) -> None:
+    document = yaml.safe_load(_example())
+    job = document["jobs"]["tests"]
+    setup, _, work = job["steps"]
+    if place == "with":
+        setup["with"]["token"] = text
+        where = SETUP
+    elif place == "run":
+        work["run"] = f"echo {text}"
+        where = WORK
+    else:
+        owner = {"workflow": document, "job": job, "step": work}[place]
+        owner["env"] = {"CONFIG": text}
+        where = WORK if place == "step" else JOB
+    _check(tmp_path, yaml.safe_dump(document), f"{where}: {SECRET}")
+
+
+def test_token_and_nonwords(tmp_path: Path) -> None:
+    _check(tmp_path, _change(TEST, "echo nonsecrets secrets_dir secrets.GITHUB_TOKEN"))
+    _check(tmp_path, _change("jobs:", "jobs:\n  other: {env: {KEY: secrets.DB_URL}}"))
+
+
+@pytest.mark.parametrize(
     "trigger", ["workflow_call", "[push, workflow_call]", "{workflow_call: {}}"]
 )
 def test_called(tmp_path: Path, trigger: str) -> None:
