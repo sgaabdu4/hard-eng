@@ -139,17 +139,12 @@ def impact_tools(
                 for gate in group["checks"]
             )
         ):
-            from project_files import KEPT, keeping
             from shards import shard_needs_dart
 
-            with keeping("references"):
-                if base:
-                    KEPT["references"][("freshness base",)] = (root, base)
-                needs_dart = any(
-                    shard_needs_dart(root, group, gate, every or groups)
-                    for gate in group["checks"]
-                )
-            if needs_dart:
+            if any(
+                shard_needs_dart(root, group, gate, every or groups, base)
+                for gate in group["checks"]
+            ):
                 tools.append("dart@latest")
         if language == "javascript":
             tools.append(bun_specification(root, group, groups))

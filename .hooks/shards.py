@@ -311,9 +311,13 @@ def _code_uses_dart(path: Path) -> bool:
 
 
 def shard_needs_dart(
-    root: Path, group: Group, gate: Gate, every: list[Group] | None = None
+    root: Path,
+    group: Group,
+    gate: Gate,
+    every: list[Group] | None = None,
+    against: str = "",
 ) -> bool:
-    """True when this shard's pytest files invoke Hard Eng's Dart helpers or mark `dart`."""
+    """True when this shard's pytest files invoke Hard Eng's Dart helpers or mark `dart`; `against` is the base that the second run compares with."""
     if (
         gate.get("role") != "tests"
         or "pytest" not in gate["command"]
@@ -331,7 +335,12 @@ def shard_needs_dart(
         and part.isdecimal()
         and isinstance(count, int)
     ):
-        again = second_run_files(root, group, gate, gate["command"], base, sizes)
+        from project_files import KEPT, keeping
+
+        with keeping("references"):
+            if against:
+                KEPT["references"][("freshness base",)] = (root, against)
+            again = second_run_files(root, group, gate, gate["command"], base, sizes)
         names = split(shard_weights(root, group, base, sizes, again), count)[
             int(part) - 1
         ]
