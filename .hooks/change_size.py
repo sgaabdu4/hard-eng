@@ -857,7 +857,7 @@ def judged_stage(
         if point is not None:
             changed_files(root, point)
             key = state_key(root, point, plan_files(root))
-        jobs = [lambda: _validated(root, base, stage)]
+        jobs: list[Callable[[], object]] = [lambda: _validated(root, base, stage)]
         if not (passed(key) or passed(scoped(root, key))):
             jobs += _history(root, point)
         reached = judge_plans(jobs)
