@@ -382,7 +382,7 @@ pub(crate) fn run(
                 passed: false,
                 lines: vec![
                     "hard-eng: an analyzer input changed during the run".into(),
-                    ledger.invalidated(options),
+                    ledger.stopped_line(options),
                 ],
             });
         }
@@ -418,7 +418,7 @@ pub(crate) fn run(
         base: &base,
         changes: &changes,
     };
-    ledger.completed(&job);
+    ledger.note_failure(&job);
     let record = if hit {
         work::write_record_with(
             &stamp,

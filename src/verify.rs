@@ -187,7 +187,7 @@ fn verify_changed(
         (Some(ran), tested)
     };
 
-    ledger.completed(&tested);
+    ledger.note_failure(&tested);
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -210,14 +210,14 @@ fn verify_changed(
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let expected = jobs::selected(!lintable.is_empty(), !tested.skipped, !covered.skipped);
     ledger.plan(&loaded.base, expected);
-    ledger.completed(&covered);
+    ledger.note_failure(&covered);
     if !coverage_hit && hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
             lines: vec![
                 "a file changed during the run, so no record was written".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
-                ledger.invalidated(options),
+                ledger.stopped_line(options),
             ],
         });
     }
@@ -229,7 +229,7 @@ fn verify_changed(
             lines: vec![
                 "a file that verify reads changed during the run, so nothing was stored, no record was written and no result is given".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
-                ledger.invalidated(options),
+                ledger.stopped_line(options),
             ],
         });
     }

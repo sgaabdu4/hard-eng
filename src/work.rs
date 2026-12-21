@@ -680,7 +680,7 @@ pub fn describe(job: &Job) -> Vec<String> {
 pub(crate) struct RunLedger {
     base: String,
     expected: Vec<crate::jobs::Expected>,
-    completed: std::collections::BTreeMap<&'static str, bool>,
+    failed: std::collections::BTreeSet<&'static str>,
     records: std::collections::BTreeMap<String, Result<Record, String>>,
     keys: std::collections::BTreeMap<String, Option<String>>,
 }
@@ -699,10 +699,9 @@ impl RunLedger {
         }
     }
 
-    pub(crate) fn completed(&mut self, job: &Job) {
-        if !job.skipped {
-            self.completed
-                .insert(job.name, job.outcome == Outcome::Pass);
+    pub(crate) fn note_failure(&mut self, job: &Job) {
+        if !job.skipped && job.outcome != Outcome::Pass {
+            self.failed.insert(job.name);
         }
     }
 
@@ -720,7 +719,7 @@ impl RunLedger {
         })
     }
 
-    fn stopped_line(&self, options: &crate::check::Options) -> String {
+    pub(crate) fn stopped_line(&self, options: &crate::check::Options) -> String {
         use crate::owed::{Line, State, Why, command};
         let (root, records) = Self::folders(options);
         let lines: Vec<_> = self
@@ -728,29 +727,23 @@ impl RunLedger {
             .iter()
             .map(|item| {
                 let job = item.job.clone();
-                let state = match self.completed.get(job.as_str()) {
-                    Some(true) => State::Passed,
-                    Some(false) => State::Failed,
-                    None => match command(&job, &self.base, root, records) {
-                        Some(command) => State::Owed {
-                            why: Why::RunStopped,
-                            command,
-                        },
-                        None => State::Owed {
-                            why: Why::NoHost,
-                            command: "no command exists yet".into(),
-                        },
-                    },
+                let state = if self.failed.contains(job.as_str()) {
+                    State::Failed
+                } else if let Some(command) = command(&job, &self.base, root, records) {
+                    State::Owed {
+                        why: Why::RunStopped,
+                        command,
+                    }
+                } else {
+                    State::Owed {
+                        why: Why::NoHost,
+                        command: "no command exists yet".into(),
+                    }
                 };
                 Line { job, state }
             })
             .collect();
         crate::owed::end_line(&lines)
-    }
-
-    pub(crate) fn invalidated(&mut self, options: &crate::check::Options) -> String {
-        self.completed.clear();
-        self.stopped_line(options)
     }
 
     pub(crate) fn ran(&mut self, job: &Job, record: Record) {

@@ -225,13 +225,14 @@ fn run_checks(
                 },
             )?,
         };
+        ledger.note_failure(&job);
         if hasher.hash()? != context.tree {
             lines.push(format!(
                 "{}: a file changed during the run, so no record was written",
                 job.name
             ));
             lines.push("Next step: finish the edit, then run hard-eng check again.".to_owned());
-            lines.push(ledger.invalidated(options));
+            lines.push(ledger.stopped_line(options));
             return Ok(Summary {
                 passed: false,
                 lines,
@@ -247,7 +248,6 @@ fn run_checks(
                 job.name == jobs::FORMAT && matches!(job.outcome, Outcome::Findings { .. });
             lines.extend(describe(&job));
         }
-        ledger.completed(&job);
         finished.push((job, hit, saved));
     }
     if finished
@@ -270,7 +270,7 @@ fn run_checks(
                         job.name
                     ),
                     "Next step: finish the edit, then run hard-eng check again.".to_owned(),
-                    ledger.invalidated(options),
+                    ledger.stopped_line(options),
                 ],
             });
         }
