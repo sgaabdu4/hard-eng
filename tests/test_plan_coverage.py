@@ -51,64 +51,137 @@ def with_part(plan: str, part: str) -> str:
     return plan.replace(ANCHOR, part + ANCHOR)
 
 
-SOURCE_FORMS = (
-    ("#12", "#13"),
-    ("https://example.org/issues/12", "https://example.org/issues/13"),
-    ("https://example.org/pull/12", "https://example.org/pull/13"),
-    ("[install](install.md)", "[design](design.md)"),
-    ("[install](docs/API_(v2)/install.md)", "[design](docs/API_(v2)/design.md)"),
-    (
-        "[install](https://example.org/docs#1-install)",
-        "[design](https://example.org/guide#1-design)",
-    ),
-    ("https://example.org/brief", "https://example.org/notes"),
-    (
-        "https://example.org/report?fields=id,total",
-        "https://example.org/report?fields=id,status",
-    ),
+ENTRY = "an entry names one source one time; give each source its own entry"
+ISSUES = "the request is not the only source"
+DOCUMENT = "a linked document is a source; name it on the `Sources:` line"
+ISSUE_FORMS = (
+    "#{}",
+    "/issues/{}",
+    "/pull/{}",
+    "https://example.org/issues/{}",
+    "https://example.org/pull/{}",
+    "[bug](https://example.org/issues/{})",
 )
-WRAPPERS = ("{}", "_{}_", "*{}*", "**{}**", "({})", "See {}, then", "See {}.", "`{}`")
+DOCUMENT_FORMS = ("[spec](docs/spec.md)", "https://example.org/brief")
+WRAPPERS = ("{}", "_{}_", "*{}*", "**{}**", "`{}`", "({})", "{},", "{}.", "**{}.**")
 
 
-def source_pairs() -> Iterator[tuple[str, int]]:
-    for left, right in product(WRAPPERS, repeat=2):
-        for first, second in SOURCE_FORMS:
-            if left != right:
-                yield f"{left.format(first)} and {right.format(first)}", 1
-            yield f"{left.format(first)} and {right.format(second)}", 2
-        for first, second in product(SOURCE_FORMS[:3], repeat=2):
-            if first != second:
-                yield f"{left.format(first[0])} and {right.format(second[0])}", 1
+def dressings(form: str) -> Iterator[str]:
+    for wrapper in WRAPPERS:
+        yield wrapper.format(form)
+    label, _, path = form.partition("](")
+    target = path.removesuffix(")") or form
+    if form.startswith("#"):
+        target = f"/issues/{form[1:]}"
+    name = label[1:] if path else form
+    yield f'[{name}]({target} "Report")'
+    yield f"[{name}](<{target}>)"
+    yield f"[{name} [draft]]({target})"
+    for suffix in ("?fields=id,total", "?filter[team]=alpha", "#1-design"):
+        yield (
+            f"[{name}]({target}{suffix})"
+            if path or form.startswith("#")
+            else form + suffix
+        )
+    yield f"[{name}](docs/API_(v2)/{target})"
 
 
-def source_verdicts(pair: str) -> tuple[list[str], list[str]]:
+def entry_cases() -> Iterator[tuple[str, bool]]:
+    yield "client call, part two", False
+    for form in (*ISSUE_FORMS, *DOCUMENT_FORMS):
+        for first in dressings(form.format(12)):
+            yield first, False
+            yield f"{first} {first}", True
+            for separator, second in product(
+                (" ", " and ", ", "), (*ISSUE_FORMS, *DOCUMENT_FORMS)
+            ):
+                yield first + separator + second.format(12), True
+            for second in (
+                "https://example.org/issues/12",
+                "[spec](notes)",
+                "https://example.org/brief",
+            ):
+                yield first + "," + second, True
+
+
+def issue_cases() -> Iterator[tuple[str, bool]]:
+    yield "plain acceptance", False
+    for form in ISSUE_FORMS:
+        for first in dressings(form.format(12)):
+            yield first, False
+            for other in ISSUE_FORMS:
+                if form != other:
+                    yield f"{first} and {other.format(12)}", False
+                yield f"{first} and {other.format(13)}", True
+
+
+def request_cases() -> Iterator[tuple[str, bool]]:
+    documents = [item for form in DOCUMENT_FORMS for item in dressings(form)]
+    for document in documents:
+        yield document, True
+    for index, (text, different) in enumerate(issue_cases()):
+        yield text, different
+        yield f"{text} and {documents[index % len(documents)]}", True
+
+
+def source_errors(text: str, request: bool) -> list[str]:
     from plan_coverage import SECTION, form_errors
 
-    entry = ONE_SOURCE.replace("client call of 3 March", pair)
-    return (
-        form_errors(
-            {
-                SECTION: entry,
-                "Acceptance + steps": "Observe the configured command exit",
-            }
-        ),
-        form_errors({SECTION: NO_SOURCES, "Acceptance + steps": pair}),
+    entry = ONE_SOURCE.replace("client call of 3 March", text)
+    return form_errors(
+        {
+            SECTION: NO_SOURCES if request else entry,
+            "Acceptance + steps": text
+            if request
+            else "Observe the configured command exit",
+        }
     )
 
 
-def test_source_pairs() -> None:
-    wrong = []
-    rows = 0
-    for pair, count in source_pairs():
-        rows += 1
-        expected = (
-            (["separate the sources with `;`"], ["the request is not the only source"])
-            if count == 2
-            else ([], [])
-        )
-        if (actual := source_verdicts(pair)) != expected:
-            wrong.append((pair, count, actual))
-    assert len(wrong) == 0, (rows, wrong[:3])
+@pytest.mark.parametrize("request_only", [False, True])
+def test_source_pairs(request_only: bool) -> None:
+    cases = request_cases() if request_only else entry_cases()
+    wrong = [
+        (text, refuse)
+        for text, refuse in cases
+        if bool(source_errors(text, request_only)) != refuse
+    ]
+    assert len(wrong) == 0, wrong[:3]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (
+            "[install](docs/API_(v2)/install.md) and [design](docs/API_(v2)/design.md)",
+            DOCUMENT,
+        ),
+        (
+            "https://example.org/report?fields=id,total and https://example.org/report?fields=id,status",
+            DOCUMENT,
+        ),
+        (
+            "[install](https://example.org/docs#1-install) and [design](https://example.org/guide#1-design)",
+            DOCUMENT,
+        ),
+        ("https://example.org/brief is https://example.org/brief.", DOCUMENT),
+        ("_#12_ and _#13_", ISSUES),
+        (
+            "https://example.org/report?filter[team]=alpha and https://example.org/report?filter[team]=beta",
+            DOCUMENT,
+        ),
+        ("#12 and **https://example.org/issues/12.**", ""),
+        ("[Spec [draft]](docs/spec.md) and [Brief [draft]](docs/brief.md)", DOCUMENT),
+        ('#12 and [bug](https://example.org/issues/12 "Bug report")', ""),
+        ("#12 and [bug](<https://example.org/issues/12>)", ""),
+        ("/issues/12,/pull/13", ISSUES),
+    ],
+)
+def test_review_citations(text: str, reason: str) -> None:
+    assert (source_errors(text, False), source_errors(text, True)) == (
+        [ENTRY],
+        [reason] if reason else [],
+    )
 
 
 @pytest.mark.parametrize(
@@ -117,17 +190,18 @@ def test_source_pairs() -> None:
         ("[one](docs#1-install) and [two](guide#1-design)", True),
         ("#12 and [see](docs#12)", True),
         ("#12 and https://example.org/?next=/issues/12", True),
-        ("#12 and https://example.org/issues/12#1", False),
-        ("#12 and https://example.org/pull/12/files", False),
+        ("#12 and https://example.org/issues/12#1", True),
+        ("#12 and https://example.org/pull/12/files", True),
         ("#12 and /issues/13", True),
         ("#12 and /pull/13/files", True),
         ("#12 and /issues/13-notes", False),
         ("#12 and https://issues/12", True),
         ("[#1](…), [#2](…), [#3](…) and the brief", True),
-        ("#12 and [#12](notes)", False),
+        ("#12 and [#12](notes)", True),
         ("[see #12](notes) and [see #13](notes)", True),
-        ("[one](notes) and [two](notes)", False),
-        ("[#12](https://example.org/pull/13)", True),
+        ("[one](notes) and [two](notes)", True),
+        ("[#12](https://example.org/pull/13)", False),
+        ("[![icon](img.svg) #13](https://example.org/pull/12)", False),
         ("[item#12](a) and [item#12](b)", True),
         ("#12 and item#13", False),
         ("#12 and #13beta", False),
@@ -139,18 +213,18 @@ def test_source_pairs() -> None:
         ("#12 and #13:", True),
         ("#12 and `#13`", True),
         ("[one](a(b(c)d)e) and [two](a(b(c)d)f)", True),
-        ("https://example.org/a_(b) and (https://example.org/a_(b))", False),
+        ("https://example.org/a_(b) and (https://example.org/a_(b))", True),
         ("https://example.org/a_ and https://example.org/a", True),
         ("https://example.org/a,https://example.org/b", True),
         ("#12 and [number](12)", True),
         ("#12 and [brief](https://example.org/issues/12-notes)", True),
         ("#12 and https://example.org/path#/issues/12", True),
+        ("[both](/issues/12,/pull/13)", True),
+        ("https://example.org/issues/12,/pull/13", True),
     ],
 )
 def test_source_boundaries(text: str, multiple: bool) -> None:
-    from plan_coverage import several_sources
-
-    assert several_sources(text) is multiple
+    assert bool(source_errors(text, False)) is multiple
 
 
 @pytest.mark.parametrize(
@@ -177,7 +251,7 @@ def test_a_ready_plan_passes_with_each_named_item_given_a_status(
         ("client call of 3 March, part two", False),
         ("[one](notes)", False),
         ("[#12](u1)", False),
-        ("#12 and https://example.org/issues/12", False),
+        ("#12 and https://example.org/issues/12", True),
         ("[#12](https://example.org/pull/12)", False),
     ],
 )
@@ -186,32 +260,39 @@ def test_sources_in_one_entry(
 ) -> None:
     plan = ready(with_part(bare, ONE_SOURCE.replace("client call of 3 March", entry)))
     if grouped:
-        with pytest.raises(ValueError, match="separate the sources with `;`"):
+        with pytest.raises(ValueError, match=ENTRY):
             stage(tmp_path, plan)
         plan = ready(with_part(bare, PART))
     assert stage(tmp_path, plan) == "Ready"
 
 
 @pytest.mark.parametrize(
-    ("cited", "row", "multiple"),
+    ("cited", "row", "reason"),
     [
-        ("#1 and #2", "", True),
-        ("[one](a) and https://example.org/b", "", True),
-        ("", "- #1 and #2", True),
-        ("#1", "- [notes](agenda)", True),
-        ("#1", "", False),
-        ("#1 and /issues/1 and /pull/1", "", False),
-        ("[one](https://example.org/a)", "", False),
+        ("#1 and #2", "", ISSUES),
+        ("[one](a) and https://example.org/b", "", DOCUMENT),
+        ("", "- #1 and #2", ISSUES),
+        ("#1", "- [notes](agenda)", DOCUMENT),
+        ("#1", "", ""),
+        ("#1 and /issues/1 and /pull/1", "", ""),
+        ("#012 and #12", "", ""),
+        ("[one](https://example.org/a)", "", DOCUMENT),
+        ("[see #12](notes)", "", DOCUMENT),
+        ("[#12](https://example.org/pull/13)", "", ""),
+        ("[both](/issues/12,/pull/13)", "", ISSUES),
+        ("https://example.org/issues/12,/pull/13", "", ISSUES),
+        ("https://example.org/issues/12,https://example.org/brief", "", DOCUMENT),
+        ("#12 and https://example.org/path#/issues/12", "", ""),
     ],
 )
 def test_sources_in_a_request_only_plan(
-    tmp_path: Path, bare: str, cited: str, row: str, multiple: bool
+    tmp_path: Path, bare: str, cited: str, row: str, reason: str
 ) -> None:
     plan = ready(bare).replace("command exit →", f"command exit {cited} →")
-    if multiple:
-        with pytest.raises(ValueError, match="the request is not the only source"):
+    if reason:
+        with pytest.raises(ValueError, match=reason):
             stage(tmp_path, with_part(plan, NO_SOURCES + row + "\n"))
-    assert stage(tmp_path, with_part(plan, PART if multiple else NO_SOURCES)) == "Ready"
+    assert stage(tmp_path, with_part(plan, PART if reason else NO_SOURCES)) == "Ready"
 
 
 @pytest.mark.parametrize(
