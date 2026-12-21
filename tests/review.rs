@@ -631,7 +631,7 @@ fn only_an_open_must_fix_makes_a_file_repeated() {
         assert_eq!(step(&rounds, &settled), Ok(Step::Repair), "{claim}");
     }
     let worth_last = [
-        read(&[first.clone()]),
+        read(std::slice::from_ref(&first)),
         read(&[worth.clone(), other.clone()]),
     ];
     assert_eq!(step(&worth_last, &[]), Ok(Step::Repair));
