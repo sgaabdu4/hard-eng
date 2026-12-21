@@ -83,7 +83,7 @@ const inkEdge = (el, bottom) => {
   for (const n of [el, ...el.querySelectorAll("*")]) {
     if (!info.has(n) || preview(n) || (n.closest("svg") !== null && n.tagName !== "svg")) continue;
     const drawn = hard(n, side), lines = !drawn && n.matches(TEXT_EDGED) ? lineBoxes(textNodes(n)) : null;
-    const firm = drawn || !!lines?.length;
+    const firm = drawn || lines !== null;
     if (!firm && !hasText(n)) continue;
     const v = lines?.length ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
     if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
