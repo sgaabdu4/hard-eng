@@ -603,6 +603,12 @@ def test_quoted_yaml_break(tmp_path: Path, separator: str) -> None:
     _check(tmp_path, _change(COMMAND, value), PLAIN)
 
 
+@pytest.mark.parametrize("separator", ["\n- name: ", "\n- ", "+"])
+def test_script_tokens(tmp_path: Path, separator: str) -> None:
+    value = _scalar("|", COMMAND.replace(" reuse", separator + "reuse"), 10)
+    _check(tmp_path, _change(COMMAND, value), PLAIN)
+
+
 @pytest.mark.parametrize(
     "old,new,conclusions,finding",
     [
