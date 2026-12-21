@@ -209,17 +209,15 @@ class Pictures:
 
     @staticmethod
     def best_match(
-        picture: Picture, held: list[Held], digest: str = ""
+        picture: Picture, held: list[Held]
     ) -> tuple[int, dict[str, object]] | None:
-        """The newest entry of this picture, carried or read, and the index of its record: it holds the design, the verdict and the points under which the branch last judged the picture. The same route goes before the same file name only (see `same_picture`); among entries of one record that match equally, the one with these bytes wins, so the order of the entries does not decide."""
+        """The newest entry of this picture, carried or read, and the index of its record: it holds the design, the verdict and the points under which the branch last judged the picture. The same route goes before the same file name only (see `same_picture`). Entries of one record that match equally share their file name, so `owners` takes none of them."""
         fallback: tuple[int, dict[str, object]] | None = None
         for index, pictures in enumerate(held):
             levels = [(same_picture(each, picture), item) for item, each in pictures]
-            best = max((level for level, _ in levels), default=0)
-            ties = [item for level, item in levels if best and level == best]
-            if not ties:
+            best, item = max(levels, key=lambda each: each[0], default=(0, {}))
+            if not best:
                 continue
-            item = next((i for i in ties if i.get("sha256") == digest), ties[0])
             if best == 2:
                 return index, item
             fallback = fallback or (index, item)
@@ -239,7 +237,7 @@ class Pictures:
         return {
             pair: at if at and once(picture[0], at) else None
             for pair, picture in zip(run, pictures, strict=True)
-            for at in [self.best_match(picture, held, pair[1])]
+            for at in [self.best_match(picture, held)]
         }
 
 
