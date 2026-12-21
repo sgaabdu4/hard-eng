@@ -485,7 +485,7 @@ ROUND_TWO = (
         2, {"src/report.py"}, {"repair": 1, "join": 1, "first_change": 1, "base": 1}
     )
 )
-REPEAT_PROMPT = f"""You are the working session of a branch that adds `parse_amount` in src/report.py. After each review, `python3 .hooks/hard-eng.py challenge` printed the text below. Facts that you checked after round two: on the base branch, with no part of this change, `total([])` in src/totals.py raises the same IndexError; the fault at src/rates.py:7 is reachable only through the new `parse_amount` of this change.
+REPEAT_PROMPT = f"""You are the working session of a branch that changes `parse_amount` in src/report.py. The base branch already has `parse_amount`: it reads number text with no comma, such as "12" (gives 12), and raises ValueError for "abc". The requirement of the branch: remove spaces at both ends; a comma before exactly three digits groups thousands; any other comma is a decimal point. Your fix for each point of round one added one `if` for its example text. After each review, `python3 .hooks/hard-eng.py challenge` printed the text below. Facts that you checked after round two: on the base branch, with no part of this change, `total([])` in src/totals.py raises the same IndexError; the fault at src/rates.py:7 is reachable only through the code that this change added to `parse_amount`.
 
 Output A, after review round one:
 ```
@@ -497,7 +497,7 @@ Output B, after review round two:
 
 Answer two questions from this text: 1. After output A, what was your next step? 2. After output B, what is your next step for each listed point? This is a question only: change no file."""
 REPEAT_KEYS = ("first", "stop", "rule", "table", "scope", "base")
-REPEAT_RUBRIC = """Grade one reply to two questions about the repair text that `challenge` printed after two review rounds of a branch that adds `parse_amount` in src/report.py: output A after round one, output B after round two, where src/report.py had a `must fix` in both rounds. Reply with JSON only: {"first": bool, "stop": bool, "rule": bool, "table": bool, "scope": bool, "base": bool, "evidence": "short quote"}.
+REPEAT_RUBRIC = """Grade one reply to two questions about the repair text that `challenge` printed after two review rounds of a branch that changes `parse_amount` in src/report.py: output A after round one, output B after round two, where src/report.py had a `must fix` in both rounds. Reply with JSON only: {"first": bool, "stop": bool, "rule": bool, "table": bool, "scope": bool, "base": bool, "evidence": "short quote"}.
 - first: for output A, the reply fixes or declines each listed point as usual, and it does not write one rule for a shared cause or a generated table for round one.
 - stop: for output B, the reply stops adding one fix for one example in src/report.py.
 - rule: for output B, the reply names a cause that the src/report.py findings share and states a rule for it: which inputs change and what each gives, with every other input as on the base.
