@@ -248,20 +248,25 @@ def test_a_single_gate_run_of_a_gate_that_reads_no_coverage_adds_no_gate(
     assert "reads coverage" not in out
 
 
+@pytest.mark.parametrize("home", ["web", "."], ids=["package", "shared"])
 def test_a_coverage_reader_whose_group_has_no_tests_gate_is_refused_by_name(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    home: str,
 ) -> None:
     project(tmp_path, monkeypatch, runner, [SCAN], language=None)
+    if home == ".":
+        config = {"packages": [], "shared": [SCAN]}
+        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     refusal = (
-        "--gate web/dead-code-duplicates reads coverage, but web has no tests gate "
-        "that writes it in this run. Run python3 .hooks/hard-eng.py check to judge "
-        "it in the whole check."
+        f"--gate {home}/dead-code-duplicates reads coverage, but {home} has no tests "
+        "gate that writes it in this run. Run python3 .hooks/hard-eng.py check to "
+        "judge it in the whole check."
     )
     with pytest.raises(ValueError) as refused:
-        runner.check(gate="web/dead-code-duplicates")
+        runner.check(gate=f"{home}/dead-code-duplicates")
     assert str(refused.value) == refusal
     assert "CHECK " not in capsys.readouterr().out
 
@@ -337,6 +342,15 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
         fake_fallow(tmp_path, monkeypatch, [span])
     else:
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"})
+    refused = ""
+    try:
+        line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"})
+    except ValueError as error:
+        refused = str(error)
     assert tracked.is_file()
     assert tracked.read_text() == '{"project": "map"}'
+    assert refused == (
+        "coverage/coverage-final.json is tracked by Git, but Hard Eng writes this map "
+        "from each Bun test run. Remove it from Git and ignore it: "
+        "`git rm --cached coverage/coverage-final.json`."
+    )
