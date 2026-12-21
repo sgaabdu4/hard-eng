@@ -137,30 +137,48 @@ def test_an_unsupported_language_owes_the_proof(owe: Owe, fix: str) -> None:
     )
 
 
+def _shard_fix(root: Path) -> tuple[list[Group], list[Group], str]:
+    groups = project_groups(2)
+    config = json.dumps({"packages": groups, "shared": []})
+    (root / "hard-eng.gates.json").write_text(config)
+    with (root / ".git/config").open("a") as settings:
+        settings.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
+    fix = commit(root, "fix")
+    return groups, process_group.select_gate(groups, None, "1", groups), fix
+
+
+def _shard_cands(fix: str, *names: str) -> list[RegressionCandidate]:
+    files = frozenset({"lib.py"})
+    return [RegressionCandidate(n, "test_it", "test_it", files, fix) for n in names]
+
+
+def _first_shard(runner: ModuleType, groups: list[Group], chosen: list[Group]) -> bool:
+    gate = chosen[0]["checks"][0]
+    return runner.run_gate(chosen[0], gate, 300, threading.Lock(), groups)
+
+
+SHARD_FAILED = (
+    "its tests gate ./tests@shard failed in this check; a check in which it passes "
+    "proves it"
+)
+
+
 def test_a_gate_of_another_shard_owes_the_proof_to_that_shard(
     runner: ModuleType,
     shard_project: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    groups = project_groups(2)
-    config = json.dumps({"packages": groups, "shared": []})
-    (shard_project / "hard-eng.gates.json").write_text(config)
-    with (shard_project / ".git/config").open("a") as settings:
-        settings.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
-    fix = commit(shard_project, "fix")
-    chosen = process_group.select_gate(groups, None, "1", groups)
+    groups, chosen, fix = _shard_fix(shard_project)
     names = ["tests/test_b.py", "tests/check_c.py"]
-    files = frozenset({"lib.py"})
-    cands = [RegressionCandidate(n, "test_it", "test_it", files, fix) for n in names]
+    cands = _shard_cands(fix, *names)
     owed = partial(_owed, shard_project, capsys, monkeypatch, chosen, cands)
     unknown = (
         "the report of its tests gate ./tests@shard holds no passing result for it "
         "from this check"
     )
     assert owed(shard="1") == _expect(unknown, *(f"{n}::test_it" for n in names))
-    gate = chosen[0]["checks"][0]
-    assert runner.run_gate(chosen[0], gate, 300, threading.Lock(), groups) is False
+    assert _first_shard(runner, groups, chosen) is False
     assert owed(shard="1") == [
         "Hard Eng: regression proof owed: 2 tests run in shard 2; that job proves them.",
         "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
@@ -169,6 +187,90 @@ def test_a_gate_of_another_shard_owes_the_proof_to_that_shard(
     assert one == [
         "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
         "Hard Eng: regression proofs: 0 proved, 0 failed, 1 owed.",
+    ]
+
+
+@pytest.fixture
+def failed_shard(runner: ModuleType, shard_project: Path) -> tuple[list[Group], str]:
+    groups, chosen, fix = _shard_fix(shard_project)
+    test_a = shard_project / "tests/test_a.py"
+    test_a.write_text(test_a.read_text().replace("pass", "assert False"))
+    assert _first_shard(runner, groups, chosen) is True
+    assert runner.FAILED_GATES == ["./tests@shard"]
+    return chosen, fix
+
+
+def test_a_failed_shard_keeps_the_split_of_the_other_shard(
+    runner: ModuleType,
+    shard_project: Path,
+    failed_shard: tuple[list[Group], str],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chosen, fix = failed_shard
+    cands = _shard_cands(fix, "tests/test_a.py", "tests/test_b.py")
+    out = _owed(
+        shard_project, capsys, monkeypatch, chosen, cands, runner.FAILED_GATES, "1"
+    )
+    assert out == [
+        f"Hard Eng: regression proof owed: {SHARD_FAILED}: `tests/test_a.py::test_it`.",
+        "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
+
+
+def test_a_failed_gate_whose_split_keeps_every_test_here_prints_no_shard_line(
+    runner: ModuleType,
+    shard_project: Path,
+    failed_shard: tuple[list[Group], str],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chosen, fix = failed_shard
+    cands = _shard_cands(fix, "tests/test_a.py")
+    out = _owed(
+        shard_project, capsys, monkeypatch, chosen, cands, runner.FAILED_GATES, "1"
+    )
+    assert out == _expect(SHARD_FAILED, "tests/test_a.py::test_it")
+
+
+def test_a_failed_gate_with_no_saved_split_owes_each_proof_to_it(
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, chosen, fix = _shard_fix(shard_project)
+    names = ["tests/test_a.py", "tests/test_b.py"]
+    cands = _shard_cands(fix, *names)
+    failed = ["./tests@shard"]
+    out = _owed(shard_project, capsys, monkeypatch, chosen, cands, failed, "1")
+    assert out == _expect(SHARD_FAILED, *(f"{n}::test_it" for n in names))
+
+
+def test_of_two_gates_one_failed_each_test_keeps_its_own_gate_reason(
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, fix = _shard_fix(shard_project)
+    cands = _shard_cands(fix, "tests/test_b.py", "tests/child/test_child.py")
+    groups = project_groups(None)
+    out = _owed(shard_project, capsys, monkeypatch, groups, cands, ["./tests"])
+    failed = (
+        "its tests gate ./tests failed in this check; a check in which it passes "
+        "proves it"
+    )
+    no_head = (
+        "the report of its tests gate tests/child/tests holds no passing result for "
+        "it from this check"
+    )
+    assert out == [
+        f"Hard Eng: regression proof owed: {failed}: `tests/test_b.py::test_it`.",
+        (
+            f"Hard Eng: regression proof owed: {no_head}: "
+            "`tests/child/test_child.py::test_it`."
+        ),
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
     ]
 
 
