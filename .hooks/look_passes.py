@@ -3,7 +3,11 @@
 from pathlib import Path
 from typing import cast
 
+from look_answer import part_item
+from look_pictures import Pictures, carried, same_picture
 from look_records import _same, branch_records, failing_images
+
+type Record = dict[str, object]
 
 NEEDED = 1
 VERDICTS = ("clean", "findings")
@@ -146,6 +150,119 @@ def _earlier(records: list[dict[str, object]], item: dict[str, object]) -> list[
     return []
 
 
+def entry_disputes(record: Record, item: Record) -> list[Record]:
+    """The disputes of a record that clear an item on this entry. A carried dispute names its pictures by digest. Any other names the frames of its own review, so in a record with a review of its own it does not speak for a carried entry, whose frame name is from another run."""
+    disputes = cast(list[Record], record.get("disputes") or [])
+    if not disputes:
+        return []
+    from look_dispute import explaining
+
+    digest = str(item.get("sha256"))
+    named = [
+        entry
+        for entry in disputes
+        if digest in cast(list[str], entry.get("images", []))
+    ]
+    if carried(item) and not all(
+        carried(entry) for entry in cast(list[Record], record["images"])
+    ):
+        return named
+    framed = [entry for entry in disputes if "images" not in entry]
+    return [*named, *explaining({"images": [item], "disputes": framed}, {digest})]
+
+
+def disputes_hold(root: Path, head: str, record: Record, item: Record) -> bool:
+    """Whether each dispute that clears an item on this entry still holds at `head` (see `look_dispute.cites_hold`), judged with the Decision lines of the record that it is from."""
+    disputes = entry_disputes(record, item)
+    if not disputes:
+        return True
+    from look_dispute import cites_hold
+
+    own = record.get("decisions", [])
+    return all(
+        cites_hold(
+            root,
+            head,
+            {"disputes": [entry], "decisions": entry.get("decisions", own)},
+        )
+        for entry in disputes
+    )
+
+
+def carried_disputes(record: Record, covered: set[str]) -> list[Record]:
+    """The disputes that clear an item on these pictures of a record, as another record carries them: with the digests of the pictures, the head of the dispute and the Decision lines of its record, since the frame names mean nothing there."""
+    found: dict[int, tuple[Record, list[str]]] = {}
+    for item in cast(list[Record], record.get("images", [])):
+        digest = str(item.get("sha256"))
+        for entry in entry_disputes(record, item) if digest in covered else []:
+            pictures = found.setdefault(id(entry), (entry, []))[1]
+            if digest not in pictures:
+                pictures.append(digest)
+    source = {
+        "carried_from": record.get("head"),
+        "decisions": record.get("decisions", []),
+    }
+    return [{**source, **entry, "images": names} for entry, names in found.values()]
+
+
+def _clears(dispute: Record, rule: str, element: str) -> bool:
+    """Whether a dispute cleared this element under this rule."""
+    from look_ends import folded
+
+    texts = [*cast(list[str], dispute.get("items", [])), str(dispute.get("item"))]
+    return (
+        dispute.get("verdict") in ("disproved", "decision")
+        and rule in cast(list[str], dispute.get("rules", []))
+        and any(
+            (shown := part_item(text)[1]) and folded(shown.element) == element
+            for text in texts
+        )
+    )
+
+
+def _repeated(record: Record) -> dict[str, list[tuple[str, str]]]:
+    """The items, (rule, folded element) each, that this run did not count because they are new in a later read, by the frame of their picture."""
+    from look_ends import DELTA, NEW, folded
+
+    found: dict[str, list[tuple[str, str]]] = {}
+    for entry in cast(list[dict[str, str]], record.get("not_counted", [])):
+        shown = part_item(entry["item"])[1]
+        if shown and entry["reason"] in (NEW, DELTA):
+            point = (entry["rule"], folded(shown.element))
+            found.setdefault(shown.frame, []).append(point)
+    return found
+
+
+def repeated_disputes(
+    root: Path, record: Record, records: list[Record], sent: set[str]
+) -> list[Record]:
+    """The disputes that a read of this run rests on: the reviewer repeated an item that an earlier dispute cleared on the same picture, and code did not count it because the dispute took it off the earlier points. Each such entry keeps the newest of these disputes with its cites, also when it does not hold any more, so it covers no later head then."""
+    repeated = _repeated(record)
+    if not repeated:
+        return []
+    known = Pictures.read(root)
+    held = list(zip(records, known.held(records), strict=True))
+    found: list[Record] = []
+    for place, item in enumerate(cast(list[Record], record["images"]), 1):
+        digest = str(item.get("sha256"))
+        points = repeated.get(f"image-{place}.png", []) if digest in sent else []
+        file, route = known.entry(item)
+        names = {file, str(item.get("was") or file)}
+        earlier = (
+            entry
+            for source, entries in held
+            for other, picture in entries
+            if points and any(same_picture(picture, (name, route)) for name in names)
+            for entry in reversed(carried_disputes(source, {str(other["sha256"])}))
+        )
+        disputes = list(earlier)
+        for rule, element in points:
+            newest = next((e for e in disputes if _clears(e, rule, element)), None)
+            if newest and (row := {**newest, "images": [digest]}) not in found:
+                found.append(row)
+    return found
+
+
 def _failing(record: dict[str, object]) -> set[str] | None:
     """The digests that a Fail names in a findings record, none in any other record, and None when the Fails name no image."""
     return failing_images(record) if record.get("outcome") == "findings" else set()
@@ -170,9 +287,12 @@ def with_passes(
     sent: set[str],
     base: dict[str, object],
 ) -> None:
-    """Set the passes of each image entry of a record that this run writes. `sent` holds the digests that the run gave to the reviewer; each other entry was carried from `base` and keeps the passes that it had there."""
+    """Set the passes of each image entry of a record that this run writes, and the disputes that the entries rest on. `sent` holds the digests that the run gave to the reviewer; each other entry was carried from `base` and keeps the passes and disputes that it had there."""
     records = _verdicts(root, head)
     failing = _failing(record)
+    pictures = {
+        str(item.get("sha256")) for item in cast(list[Record], record["images"])
+    }
     kept = {
         str(item.get("sha256")): item
         for item in cast(list[dict[str, object]], base.get("images", []))
@@ -196,6 +316,11 @@ def with_passes(
             held = failing is None or digest in failing
             passes = [] if held else [*passes, head]
         item["passes"] = passes
+    if disputes := [
+        *carried_disputes(base, pictures - sent),
+        *repeated_disputes(root, record, records, sent),
+    ]:
+        record["disputes"] = disputes
 
 
 def with_cleared(record: dict[str, object], head: str, frames: set[str]) -> None:
@@ -217,7 +342,7 @@ def with_cleared(record: dict[str, object], head: str, frames: set[str]) -> None
 def held_back(
     root: Path, head: str, point: str, base: dict[str, object], covered: set[str]
 ) -> set[str]:
-    """The covered digests whose entry in `base` has the passes that let `look` hold it back."""
+    """The covered digests whose entry in `base` has the passes that let `look` hold it back, and rests on no dispute that stopped to hold."""
     entries = {
         str(item.get("sha256")): item
         for item in cast(list[dict[str, object]], base.get("images", []))
@@ -227,6 +352,7 @@ def held_back(
         for digest in covered
         if digest in entries
         and counted(root, head, point, entry_passes(base, entries[digest])) >= NEEDED
+        and disputes_hold(root, head, base, entries[digest])
     }
 
 
