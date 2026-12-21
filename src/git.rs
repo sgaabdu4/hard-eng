@@ -810,8 +810,8 @@ fn simultaneous_hashers_have_distinct_indexes() -> Result<(), GitError> {
     Ok(())
 }
 
-#[test]
-fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::error::Error>> {
+#[cfg(test)]
+fn guard_test_repo() -> Result<(crate::work::TempFolder, TreeHasher), Box<dyn std::error::Error>> {
     let folder = crate::work::TempFolder::create("guard-loss")?;
     let root = folder.path().join("repo");
     fs::create_dir(&root)?;
@@ -822,11 +822,17 @@ fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::
             .success()
     );
     fs::write(root.join("file"), "content")?;
-    let expected = TreeHasher::new(&root).hash()?;
     let hasher = TreeHasher {
         root,
         index: folder.path().join("index"),
     };
+    Ok((folder, hasher))
+}
+
+#[test]
+fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let expected = TreeHasher::new(&hasher.root).hash()?;
     let mut attempts = Vec::new();
     let result = hasher.hash_with(|guard| {
         let file = fs::File::create_new(guard)?;
@@ -844,12 +850,75 @@ fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::
     let mut lost = BTreeSet::new();
     let result = TreeHasher::new(&hasher.root).hash_with(|guard| {
         let file = fs::File::create_new(guard)?;
-        fs::remove_file(guard)?;
-        lost.insert(guard.to_owned());
+        if lost.len() < 12 {
+            fs::remove_file(guard)?;
+            assert!(lost.insert(guard.to_owned()));
+        }
         Ok(file)
     });
-    assert!(result.is_err());
-    assert_eq!(lost.len(), 4);
+    assert_eq!(result?, expected);
+    assert_eq!(lost.len(), 12);
+    Ok(())
+}
+
+#[test]
+fn cleanup_holding_the_guard_keeps_it_while_the_hash_retries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let expected = hasher.hash()?;
+    let mut held = None;
+    let result = hasher.hash_with(|guard| {
+        let file = fs::File::create_new(guard)?;
+        if held.is_none() {
+            let other = fs::File::open(guard)?;
+            other.lock()?;
+            held = Some(other);
+        }
+        Ok(file)
+    });
+    assert_eq!(result?, expected);
+    assert!(
+        hasher.index.with_added_extension("guard").exists(),
+        "deleted a busy guard"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_preexisting_guard_forces_a_new_name() -> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let expected = hasher.hash()?;
+    let guard = hasher.index.with_added_extension("guard");
+    fs::write(&guard, "owned")?;
+    assert_eq!(hasher.hash()?, expected);
+    assert_eq!(fs::read_to_string(guard)?, "owned");
+    Ok(())
+}
+
+#[test]
+fn a_creation_error_names_the_guard_and_previous_losses() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_folder, hasher) = guard_test_repo()?;
+    let mut attempts = 0;
+    let mut last = PathBuf::new();
+    let result = hasher.hash_with(|guard| {
+        attempts += 1;
+        if attempts <= 2 {
+            let file = fs::File::create_new(guard)?;
+            fs::remove_file(guard)?;
+            return Ok(file);
+        }
+        assert_eq!(attempts, 3, "retried a missing temporary folder");
+        last = guard.to_owned();
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing folder",
+        ))
+    });
+    let message = result.err().ok_or("accepted a missing folder")?.to_string();
+    for word in [shown(&last).as_str(), "2", "removed", "missing folder"] {
+        assert!(message.contains(word), "{message}");
+    }
     Ok(())
 }
 
@@ -865,6 +934,11 @@ fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::
         .read(true)
         .custom_flags(nix::libc::O_PATH)
         .open(&guard)?;
+    assert!(IndexCopy::lock(index.clone(), file.try_clone()?, false).is_err());
+    assert!(
+        guard.exists(),
+        "cleanup deleted another owner's guard on a lock error"
+    );
     assert!(IndexCopy::lock(index, file, true).is_err());
     assert!(!guard.exists(), "left an unlocked guard after a lock error");
     Ok(())
