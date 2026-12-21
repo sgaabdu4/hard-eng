@@ -320,7 +320,8 @@ def test_a_filtered_replay_list_is_not_kept_for_a_local_full_check(
 ) -> None:
     from branch_cache import remember, state_key
     from plans import plan_files
-    from regression_red import _full_order_candidates
+
+    from proof_owner import _full_order_candidates
 
     main, _ = interleaved(repository)
     git(repository, "update-ref", "refs/remotes/origin/develop", "HEAD")

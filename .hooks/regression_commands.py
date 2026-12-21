@@ -278,7 +278,9 @@ def _strip_uv_online_flags(tail: list[str]) -> list[str]:
     return cleaned
 
 
-def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
+def _pytest_prefix(prefix: list[str], *, detached: bool) -> list[str]:
+    if not detached:
+        return prefix
     for idx, tok in enumerate(prefix):
         if Path(tok).name != "uv":
             continue
@@ -785,7 +787,10 @@ def _setup_py_isolation(
     exec_cwd: Path,
     venv: Path | None,
     env: dict[str, str],
+    scratch: Path | None,
 ) -> tuple[str, Path]:
+    if scratch is not None:
+        return str(scratch / PY_JUNIT_FILE), scratch
     root_res, tree_res = root.resolve(), tree.resolve()
     guard_dir = tree_res.parent / "_he_py"
     guard_dir.mkdir(parents=True, exist_ok=True)
@@ -812,6 +817,7 @@ def _python_command(
     gate: Gate,
     rel: str,
     node_target: str,
+    scratch: Path | None,
 ) -> tuple[list[str], dict[str, str], Path] | None:
     env = test_env(tree)
     live_ctx = _python_shell_context(
@@ -847,12 +853,14 @@ def _python_command(
         for var in unsets:
             env.pop(var, None)
         env.update(shell_env)
-    prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
+    prefix = _pytest_prefix(
+        managed_command(tokens[: idx + 1], root_pkg), detached=scratch is None
+    )
     shell_lookup = {**env, **shell_env}
     eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_lookup, tree)
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
-    if SANDBOX_UV_TOOLS in env:
+    if scratch is None and SANDBOX_UV_TOOLS in env:
         from sandbox_uv_cache import cache_environment, replay_cache_options
 
         prefix = replay_cache_options(
@@ -866,7 +874,7 @@ def _python_command(
             prefix, exec_cwd, env, replay=(root.resolve(), tree.resolve())
         )
     else:
-        env = command_uv_env(prefix, env) or env
+        env = command_uv_env(prefix, env, directory=exec_cwd) or env
     venv = _resolve_python_venv(
         root,
         root_pkg,
@@ -890,7 +898,9 @@ def _python_command(
         sub = PurePosixPath(eff_cwd.relative_to(work_pkg.resolve()).as_posix())
         if PurePosixPath(rel).is_relative_to(sub):
             target_rel = PurePosixPath(rel).relative_to(sub).as_posix()
-    junit_xml, guard_dir = _setup_py_isolation(root, tree, work_pkg, eff_cwd, venv, env)
+    junit_xml, guard_dir = _setup_py_isolation(
+        root, tree, work_pkg, eff_cwd, venv, env, scratch
+    )
     shell_args = [*prefix, *setup]
     literal_args = [
         f"--junitxml={junit_xml}",
@@ -938,17 +948,27 @@ def build_run(
     node_target: str,
     *,
     exact: str | None = None,
+    scratch: Path | None = None,
 ) -> tuple[list[str], dict[str, str], Path] | None:
-    """Build `(command, env, cwd)` for a single pre-fix test across Python, Bun, Dart/Flutter, or Swift."""
+    """Build a single-test command for the checkout or its pre-fix tree."""
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
     rel = _rel_to(test_path, pkg)
     lang = group.get("language")
     if lang == "python":
-        return _python_command(root, tree, root_pkg, work_pkg, gate, rel, node_target)
+        return _python_command(
+            root, tree, root_pkg, work_pkg, gate, rel, node_target, scratch
+        )
     if lang == "javascript":
         return bun_command(
-            root, tree, root_pkg, gate, test_path, test_name, exact=exact
+            root,
+            tree,
+            root_pkg,
+            gate,
+            test_path,
+            test_name,
+            exact=exact,
+            scratch=scratch,
         )
     if lang == "dart":
         return dart_command(root_pkg, work_pkg, gate, rel, test_name, tree=tree)
@@ -965,6 +985,7 @@ def build_run(
             repo_root=root,
             sw_env=sw_env,
             tree=tree,
+            scratch=scratch,
         )
         if built is None:
             return None

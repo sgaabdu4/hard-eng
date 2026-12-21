@@ -10,6 +10,8 @@ import regression_red
 from conftest import commit, git
 from test_plan_order import FIX, PLAN, TEST, fix_plan, pin_plan, write
 
+import proof_owner
+
 
 def test_push_cache_does_not_hide_late_pin_and_mutation_still_enforces(
     repository: Path,
@@ -30,7 +32,7 @@ def test_push_cache_does_not_hide_late_pin_and_mutation_still_enforces(
     change_size.judged_stage(repository, base, "Ready", quick=False)
 
     monkeypatch.delenv("HARD_ENG_PUSH_REF")
-    assert regression_red.check_regressions(repository, base, [], [], None)
+    assert proof_owner.check_regressions(repository, base, [], [], None)
     assert f"pin first — `{TEST}::test_tax_pin`" in capsys.readouterr().out
     with pytest.raises(ValueError, match=f"pin first — `{TEST}::test_tax_pin`"):
         plan_order.order_problem(repository, base)
@@ -437,16 +439,13 @@ def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
     )
     base = commit(repository, "round5 base")
 
-    # 1. Push-only branch_cache pass triggers full order check and writes .full cache in regression_red
-    import regression_red
-
     full_key = branch_cache.state_key(repository, base, [])
     assert full_key is not None
     branch_cache.remember(full_key)
     assert branch_cache.passed(full_key) is True
     full_marker = full_key[0].with_name(full_key[1] + ".full")
     assert not full_marker.exists()
-    cands, err = regression_red._full_order_candidates(repository, base)
+    cands, err = proof_owner._full_order_candidates(repository, base)
     assert cands == [] and err is None and full_marker.is_file()
     assert branch_cache.passed(full_key) is True
 

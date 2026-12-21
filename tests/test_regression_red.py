@@ -725,6 +725,18 @@ def _stub_finish_check(
         monkeypatch.setattr(process_group, "ci_repro_note", spy_repro)
 
 
+NARROW_CASES = (
+    (True, False, None, None, True, False, None, False),
+    (False, True, None, None, True, False, None, False),
+    (False, False, "merge", None, True, False, None, True),
+    (False, False, None, "tests", True, False, None, True),
+    (False, False, None, None, False, False, None, False),
+    (False, False, None, None, True, True, None, False),
+    (False, False, None, None, True, False, "refs/heads/fix/test", False),
+    (False, False, None, None, True, False, None, True),
+)
+
+
 def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -746,14 +758,12 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
         ]
 
     repro_refused: list[object] = []
-    monkeypatch.setattr(regression_red, "regression_red_problems", fake_red)
+    monkeypatch.setattr("proof_owner.regression_red_problems", fake_red)
     _stub_finish_check(monkeypatch, repro_refused)
 
     lock_file = (repository / ".git/hard-eng-test-lock").open("w+")
     groups = [_python_group()]
     base = git(repository, "rev-parse", "HEAD")
-    none_late: list[str] = []
-    empty_settled: dict[str, bool] = {}
 
     try:
         for (
@@ -762,70 +772,11 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             shard,
             gate,
             verify_plan,
-            late,
+            deferred,
             env_val,
             partial,
-            settled,
-        ) in (
-            (True, False, None, None, True, none_late, None, False, {"./tests": False}),
-            (False, True, None, None, True, none_late, None, False, {"./tests": False}),
-            (False, False, "merge", None, True, none_late, None, True, empty_settled),
-            (
-                False,
-                False,
-                None,
-                "tests",
-                True,
-                none_late,
-                None,
-                True,
-                {"./tests": False},
-            ),
-            (
-                False,
-                False,
-                None,
-                None,
-                False,
-                none_late,
-                None,
-                False,
-                {"./tests": False},
-            ),
-            (
-                False,
-                False,
-                None,
-                None,
-                True,
-                ["late err"],
-                None,
-                False,
-                {"./tests": False},
-            ),
-            (
-                False,
-                False,
-                None,
-                None,
-                True,
-                none_late,
-                "refs/heads/fix/test",
-                False,
-                {"./tests": False},
-            ),
-            (
-                False,
-                False,
-                None,
-                None,
-                True,
-                none_late,
-                None,
-                True,
-                {"./tests@related": False},
-            ),
-        ):
+        ) in NARROW_CASES:
+            late = ["late err"] if deferred else []
             if env_val is None:
                 monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
             else:

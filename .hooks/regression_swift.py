@@ -901,6 +901,7 @@ def swift_command(
     repo_root: Path | None = None,
     sw_env: Mapping[str, str] | None = None,
     tree: Path | None = None,
+    scratch: Path | None = None,
 ) -> tuple[list[str], Path, dict[str, str]] | None:
     """Build `(command, work_cwd, seg_env)` for a single `xcodebuild` or `swift test` target."""
     cmd = gate["command"]
@@ -919,7 +920,7 @@ def swift_command(
         )
         cls_name = cls or PurePosixPath(rel_test).stem
         bundle_path = (
-            str(tree.resolve().parent / XCODE_RESULT_BUNDLE)
+            str((scratch or tree.resolve().parent) / XCODE_RESULT_BUNDLE)
             if tree is not None
             else XCODE_RESULT_BUNDLE
         )

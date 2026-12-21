@@ -1,10 +1,8 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
-import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -13,11 +11,12 @@ from pathlib import Path, PurePosixPath
 
 import run_recap
 from change_size import judged_point
+from dart_test_report import dart_event_lines
 from gate_config import TEST_FOLDERS, Gate, Group
 from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
-from process_group import INSTALLS, STOPPED, install_key, run_in_group
-from project_files import KEPT, is_ci_env
+from process_group import install_key, run_in_group
+from project_files import KEPT
 from py_test_splice import splice_python_tests
 from regression_commands import (
     PY_JUNIT_FILE,
@@ -30,8 +29,14 @@ from regression_commands import (
     supported_runner,
     test_env,
 )
-from regression_js_dart import BUN_JUNIT_FILE, _resolve_grouped_title, bun_parts
+from regression_js_dart import (
+    BUN_JUNIT_FILE,
+    _resolve_grouped_title,
+    bun_parts,
+)
 from regression_reports import (
+    UNNAMED,
+    UnnamedTest,
     copied_files,
     judge_junit,
     judge_outcome,
@@ -52,12 +57,6 @@ from tool_setup import managed_command
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
 JS_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
-NARROW_FLAGS = (
-    "--without-dependents",
-    "--related-tests",
-    "--only-language",
-    "--skip-language",
-)
 
 
 @dataclass(frozen=True)
@@ -70,6 +69,7 @@ class Target:
     group: Group
     gate: Gate
     fix_sha: str = ""
+    on_missing: Callable[[str], None] | None = None
 
 
 def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
@@ -228,6 +228,12 @@ def _pick_owner(
     return None
 
 
+def swift_lock(group: Group, files: frozenset[str]) -> bool:
+    return group.get("language") == "swift" and any(
+        PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"} for f in files
+    )
+
+
 def _targets(
     root: Path,
     point: str,
@@ -257,14 +263,7 @@ def _targets(
     for cand in cands:
         path, leaf, node, files, fix_sha = cand
         owners = _ranked_owners(path, eligible, root)
-        if (
-            owners
-            and owners[0][0].get("language") == "swift"
-            and any(
-                PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"}
-                for f in files
-            )
-        ):
+        if owners and swift_lock(owners[0][0], files):
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
         if (
@@ -626,12 +625,99 @@ def _remove_worktree(root: Path, tree: Path) -> None:
         raise RuntimeError(f"git worktree remove failed for {tree}: {detail}")
 
 
+def xcode_summary(
+    bundle: Path, cwd: Path, env: dict[str, str], timeout: float
+) -> subprocess.CompletedProcess[str]:
+    return run_in_group(
+        [
+            "xcrun",
+            "xcresulttool",
+            "get",
+            "test-results",
+            "summary",
+            "--path",
+            str(bundle),
+        ],
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=timeout,
+        errors="replace",
+    )
+
+
+class NoResult(Exception):
+    """The proof run produced no report on this machine."""
+
+
+def run_proof(
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float,
+    report: Path | None,
+    lang: str | None,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        ran = run_in_group(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        if report is None or report.exists():
+            raise
+        if isinstance(error, subprocess.TimeoutExpired):
+            output = error.stdout or b""
+            if isinstance(output, bytes):
+                output = output.decode(errors="replace")
+            last = output.strip().rpartition("\n")[2] or "no output"
+            raise NoResult(f"(timeout, no exit code): {last}") from error
+        raise NoResult(f"(no exit code): {error}") from error
+    if report is not None:
+        result = (
+            any("type" in event for event in dart_event_lines(ran.stdout or ""))
+            if lang == "dart"
+            else report.exists()
+        )
+        if not result:
+            last = (ran.stdout or "").strip().rpartition("\n")[2] or "no output"
+            raise NoResult(f"(exit {ran.returncode}): {last}")
+    return ran
+
+
 def _run_one_target(
     root: Path,
     tree: Path,
     item: Target,
     timeout: float,
     copies: tuple[Sequence[str], Sequence[str]] = ((), ()),
+) -> str | None:
+    if item.on_missing and item.group.get("language") == "python":
+        tree = tree.resolve()
+    try:
+        return _replay(root, tree, item, timeout, copies)
+    except NoResult as error:
+        assert item.on_missing is not None
+        item.on_missing(f"gave no result on the pre-fix tree {error}")
+        return None
+    except UnnamedTest:
+        assert item.on_missing is not None
+        item.on_missing(f"on the pre-fix tree: {UNNAMED}")
+        return None
+
+
+def _replay(
+    root: Path,
+    tree: Path,
+    item: Target,
+    timeout: float,
+    copies: tuple[Sequence[str], Sequence[str]],
 ) -> str | None:
     lang = item.group.get("language")
     exact = (
@@ -655,17 +741,14 @@ def _run_one_target(
     )
     if is_xcode and bundle.exists():
         shutil.rmtree(bundle)
-    if lang in {"python", "javascript"}:
-        junit_path.unlink(missing_ok=True)
+    report = bundle if is_xcode else junit_path
+    if item.on_missing and lang == "swift" and not is_xcode:
+        cmd.extend(["--xunit-output", str(report)])
+    if not is_xcode and (item.on_missing or lang in {"python", "javascript"}):
+        report.unlink(missing_ok=True)
     try:
-        ran = run_in_group(
-            cmd,
-            cwd=work_cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            errors="replace",
+        ran = run_proof(
+            cmd, work_cwd, env, timeout, report if item.on_missing else None, lang
         )
     except (subprocess.TimeoutExpired, OSError) as error:
         launch = lang == "dart" and isinstance(error, OSError)
@@ -675,30 +758,16 @@ def _run_one_target(
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
             f"{copied_files(copies[0]) if launch else ''}"
         )
+    check: Gate = {**item.gate, "command": cmd}
+    selected = (tree, item.group, check, item.node) if item.on_missing else None
     if is_xcode:
         if not bundle.exists():
             return judge_xcode_summary("", item.path, item.name, item.pre_fix)
-        summary = run_in_group(
-            [
-                "xcrun",
-                "xcresulttool",
-                "get",
-                "test-results",
-                "summary",
-                "--path",
-                str(bundle),
-            ],
-            cwd=work_cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            errors="replace",
-        )
+        summary = xcode_summary(bundle, work_cwd, env, timeout)
         return judge_xcode_summary(
-            summary.stdout or "", item.path, item.name, item.pre_fix
+            summary.stdout or "", item.path, item.name, item.pre_fix, selected
         )
-    if lang == "python":
+    if lang in {"python", "javascript"} or (lang == "swift" and item.on_missing):
         return judge_junit(
             junit_path,
             ran.returncode,
@@ -706,17 +775,10 @@ def _run_one_target(
             item.path,
             item.name,
             item.pre_fix,
-        )
-    if lang == "javascript":
-        return judge_junit(
-            junit_path,
-            ran.returncode,
-            ran.stdout or "",
-            item.path,
-            item.name,
-            item.pre_fix,
-            lang="javascript",
+            lang=lang,
             exact=exact,
+            selected=selected,
+            cwd=work_cwd,
         )
     return judge_outcome(
         lang,
@@ -726,6 +788,7 @@ def _run_one_target(
         item.name,
         item.pre_fix,
         copies[1],
+        selected,
     )
 
 
@@ -872,8 +935,7 @@ def regression_red_problems(
     point = base or judged_point(root)
     if point is None or point == "HEAD":
         return []
-    by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
-    for target in _targets(
+    targets = _targets(
         root,
         point,
         groups,
@@ -883,7 +945,13 @@ def regression_red_problems(
         candidates=candidates,
         since=since,
         tally=tally,
-    ):
+    )
+    return run_targets(root, targets)
+
+
+def run_targets(root: Path, targets: list[Target]) -> list[str]:
+    by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
+    for target in targets:
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
     if not by_env:
         return []
@@ -891,106 +959,4 @@ def regression_red_problems(
     problems: list[str] = []
     for (pre_fix, _), items in by_env.items():
         problems += _run_group(root, pre_fix, items, timeout)
-    return problems
-
-
-def _load_full_cache(key: tuple[Path, str]) -> list[RegressionCandidate] | None:
-    try:
-        raw = json.loads(key[0].with_name(key[1] + ".full").read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, list):
-        return None
-    return [
-        RegressionCandidate(
-            str(p), str(leaf), str(node), frozenset(str(f) for f in files), str(sha)
-        )
-        for p, leaf, node, files, sha in raw
-    ]
-
-
-def _save_full_cache(
-    key: tuple[Path, str], candidates: Sequence[RegressionCandidate]
-) -> None:
-    path = key[0].with_name(key[1] + ".full")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    rows = [[c.path, c.leaf, c.node, sorted(c.files), c.fix_sha] for c in candidates]
-    path.write_text(json.dumps(rows) + "\n")
-
-
-def _full_order_candidates(
-    root: Path, point: str | None
-) -> tuple[list[RegressionCandidate] | None, str | None]:
-    if point is None or point == "HEAD":
-        return [], None
-    held = KEPT.get("references", {}).get(("regression_targets", str(root), point))
-    if isinstance(held, list):
-        return [c for c in held if isinstance(c, RegressionCandidate)], None
-    from branch_cache import kept, passed, scoped, state_key
-    from plan_order import order_problem
-    from plans import plan_files
-    from project_files import keeping
-
-    plain = state_key(root, point, plan_files(root))
-    key = plain if passed(plain) else scoped(root, plain)
-    if key is not None and passed(key):
-        if (cached := _load_full_cache(key)) is not None:
-            return cached, None
-        try:
-            with keeping("references"):
-                order_problem(root, point)
-                loaded = KEPT.get("references", {}).get(
-                    ("regression_targets", str(root), point)
-                )
-                held = kept(root, plain)
-        except ValueError as error:
-            return None, str(error)
-        cands = (
-            [c for c in loaded if isinstance(c, RegressionCandidate)]
-            if isinstance(loaded, list)
-            else []
-        )
-        if held is not None:
-            _save_full_cache(held, cands)
-        return cands, None
-    return [], None
-
-
-def check_regressions(
-    root: Path,
-    base: str | None,
-    groups: list[Group],
-    failed_gates: Sequence[str],
-    shard: str | None,
-    since: float | None = None,
-) -> list[str]:
-    """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
-    if shard == "merge" or STOPPED.is_set():
-        return []
-    cut = 2 if os.environ.get("CI") or is_ci_env() else 4
-    if any(arg.startswith(NARROW_FLAGS[:cut]) for arg in sys.argv[1:]):
-        return []
-    point = base or judged_point(root)
-    cands, order_err = _full_order_candidates(root, point)
-    if order_err is not None:
-        print(f"FAIL {order_err}", flush=True)
-        return [order_err]
-    tally = run_recap.Tally()
-    if _lockfile_failed(groups, set(failed_gates)):
-        for cand in cands or []:
-            tally.owe(run_recap.LOCKFILE, cand)
-        tally.report(0)
-        return []
-    problems = regression_red_problems(
-        root,
-        point,
-        groups,
-        failed_gates,
-        shard=shard,
-        installs=INSTALLS,
-        candidates=cands,
-        since=since,
-        tally=tally,
-    )
-    tally.report(len(problems))
     return problems

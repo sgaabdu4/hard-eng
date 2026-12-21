@@ -259,7 +259,7 @@ def test_r9_multi_bun_owner_mixed_pytest_no_probe_and_language_scope(
         called.append("ran")
         return ["fail"]
 
-    monkeypatch.setattr(regression_red, "regression_red_problems", _rec)
+    monkeypatch.setattr("proof_owner.regression_red_problems", _rec)
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     _stub_finish_check(monkeypatch)
