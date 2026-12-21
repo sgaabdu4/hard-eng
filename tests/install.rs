@@ -211,6 +211,16 @@ fn printed_command(said: &str) -> Result<&str, Box<dyn Error>> {
         .ok_or_else(|| format!("no command to run again in {said:?}"))?)
 }
 
+fn binary_path() -> Result<std::ffi::OsString, Box<dyn Error>> {
+    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .parent()
+        .ok_or("binary folder")?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    Ok(std::env::join_paths(
+        std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
+    )?)
+}
+
 fn follow(said: &str, root: &Path) -> Result<String, Box<dyn Error>> {
     let command = printed_command(said)?;
     let name = root
@@ -218,13 +228,7 @@ fn follow(said: &str, root: &Path) -> Result<String, Box<dyn Error>> {
         .and_then(|name| name.to_str())
         .ok_or("root name")?;
     let elsewhere = scratch::scratch(&format!("{name}-elsewhere"))?;
-    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .parent()
-        .ok_or("binary folder")?;
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let search = std::env::join_paths(
-        std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
-    )?;
+    let search = binary_path()?;
     let out = Command::new("sh")
         .args(["-c", command])
         .current_dir(&elsewhere)
@@ -986,5 +990,74 @@ fn a_block_line_with_no_project_condition_works_in_a_plain_repository() -> Teste
         );
     }
     assert!(seen >= 6, "{seen} lines with --base");
+    Ok(())
+}
+
+#[test]
+fn a_shell_word_reads_back_as_the_same_bytes_in_sh_and_bash() -> Tested {
+    for text in [
+        "plain/path-1.md",
+        "my dir",
+        "it's",
+        "cost $HOME",
+        "back\\slash",
+        "say \"hi\"",
+        "caf\u{e9}",
+        "HEAD~1",
+        "",
+    ] {
+        let word = hard_eng::git::shell_word(Path::new(text));
+        for shell in ["sh", "bash"] {
+            let out = Command::new(shell)
+                .args(["-c", &format!("printf %s {word}")])
+                .output()?;
+            assert_eq!(
+                out.stdout,
+                text.as_bytes(),
+                "{shell} read {word} for {text:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_printed_retry_for_a_root_with_a_space_installs_there_through_sh() -> Tested {
+    let base = scratch::scratch("install-space-root")?;
+    let root = base.join("my dir");
+    fs::create_dir_all(&root)?;
+    fs::create_dir_all(base.join("$my dir"))?;
+    fs::write(root.join("AGENTS.md"), b"own \xff line\n")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root", "my dir"])
+        .current_dir(&base)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(printed_command(&said)?, "hard-eng install --root 'my dir'");
+    fs::write(root.join("AGENTS.md"), "own line\n")?;
+    let retry = Command::new("sh")
+        .args(["-c", printed_command(&said)?])
+        .current_dir(&base)
+        .env("PATH", binary_path()?)
+        .output()?;
+    assert_eq!(retry.status.code(), Some(0));
+    assert!(read(&root, "AGENTS.md")?.ends_with("\nown line\n"));
+    assert!(tree(&base.join("$my dir"))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_root_that_is_not_a_folder_prints_the_root_as_given_in_the_retry() -> Tested {
+    let base = scratch::scratch("install-root-retry")?;
+    support::write(&base, "it's here", "a file\n")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root", "it's here"])
+        .current_dir(&base)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(
+        printed_command(&said)?,
+        "hard-eng install --root 'it'\\''s here'"
+    );
     Ok(())
 }
