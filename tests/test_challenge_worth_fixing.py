@@ -139,6 +139,44 @@ def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
     )
 
 
+MIGRATION = "must fix The migration is missing."
+ROLLBACK = "must fix The rollback step is missing."
+PLACED = "src/a.py:10 must fix The check returns too early."
+
+
+@pytest.mark.parametrize(
+    ("review", "expected", "unplaced"),
+    [
+        (f"{MIGRATION}\n{ROLLBACK}", f"{MIGRATION}\n{ROLLBACK}", True),
+        (f"{MIGRATION}\n{PLACED}", f"{PLACED}\n{MIGRATION}", True),
+        (f"{challenge.NOT_COUNTED}{MIGRATION}\n{PLACED}", PLACED, False),
+        (f"{challenge.NOT_COUNTED}my notes.py:2 {ROLLBACK}\n{PLACED}", PLACED, False),
+    ],
+    ids=["two-unplaced", "placed-first", "not-counted", "not-counted-spaced-path"],
+)
+def test_blocking_lines_without_a_place(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    review: str,
+    expected: str,
+    unplaced: bool,
+) -> None:
+    text = f"{review}\nVERDICT: findings"
+    head = first(branch, tmp_path, monkeypatch, text)
+    heading = (
+        "Blocking: 2 must fix points are open. Fix or decline each one:"
+        if expected != PLACED
+        else "Blocking: 1 must fix point is open. Fix or decline each one:"
+    )
+    header = f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
+    assert capsys.readouterr().out.partition(header)[2] == (
+        f"{heading}\n{expected}\n{challenge.FIX_RULES}\n"
+    )
+    assert challenge.unplaced_must_fix(text) is unplaced
+
+
 def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
     branch: Path,
     tmp_path: Path,
@@ -152,8 +190,9 @@ def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
     )
     head = first(branch, tmp_path, monkeypatch, output)
     assert capsys.readouterr().out.endswith(
+        f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
         "Blocking: 1 must fix point is open. Fix or decline each one:\n"
-        f"{challenge.store(branch, head).with_suffix('.txt')}\n"
+        "`must fix` The cache is never cleared.\n"
         f"{FOLLOW_UP}\n{challenge.FIX_RULES}\n"
     )
     outcome, open_places, _ = counted(branch)
