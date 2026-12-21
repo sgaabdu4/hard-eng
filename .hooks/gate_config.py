@@ -470,10 +470,11 @@ def changed_packages(
     if isinstance(narrowed, str) and not names_migrated_caller(root, base, narrowed):
         return narrowed
     cleared = installed_update_paths(root, base)
+    kept = narrowed if isinstance(narrowed, str) else selected
     if names - other - cleared:
-        return narrowed if isinstance(narrowed, str) else selected
+        return kept
     if isinstance(narrowed, str) or narrowed == set(by_path):
-        return own_reason(root, base, other - cleared, by_path) or narrowed
+        return own_reason(root, base, other - cleared, by_path) or kept
     print(
         "Hard Eng update in this change matches its verified release; checking the "
         "packages the other changes affect.",
@@ -525,12 +526,12 @@ def packages_for(
             for path, prefixes in inputs.items()
             if any(Path(name).is_relative_to(prefix) for prefix in prefixes)
         }
+        matches = [path for path in by_path if Path(name).is_relative_to(path)]
         if name == "hard-eng.gates.json":
             if isinstance(entries := changed_entries(root, base), str):
                 return entries
-            selected.update(entries, consumers)
+            selected.update(entries, consumers, sorted(matches, key=len)[-1:])
             continue
-        matches = [path for path in by_path if Path(name).is_relative_to(path)]
         language = by_path[max(matches, key=len)].get("language") if matches else None
         if not consumers and (
             is_documentation(Path(name), language)
