@@ -32,6 +32,7 @@ OrderedRows = tuple[list[OrderedRow], bool]
 class FullJudged(NamedTuple):
     plans: dict[str, list[tuple[str, str]]]
     fixes: dict[str, OrderedRows]
+    causes: dict[str, str]
     pins: dict[str, OrderedRows]
     hotfixes: dict[str, str]
 
@@ -242,12 +243,12 @@ def row_order_problems(
 
 
 def full_regression_first(
-    branch: Branch, fixes: dict[str, OrderedRows]
+    branch: Branch, fixes: dict[str, OrderedRows], causes: dict[str, str]
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     missing = {plan for plan, (rows, bad) in fixes.items() if bad or not rows}
-    exempt = plan_order.old_fix_plans(branch, missing)
+    exempt = plan_order.old_fix_plans(branch, missing, causes)
     for plan, (rows, _) in fixes.items():
         if plan in missing and plan not in exempt:
             problems.append(
@@ -277,6 +278,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
 
     found: dict[str, list[tuple[str, str]]] = {}
     fixes: dict[str, OrderedRows] = {}
+    causes: dict[str, str] = {}
     pin_rows: dict[str, OrderedRows] = {}
     hotfixes: dict[str, str] = {}
     for path in plan_order.plan_files(root):
@@ -291,14 +293,15 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
         found[name] = [
             (p, node) for rest in rows for p, _, node in row_references(rest)
         ]
-        if not plan_order.same_cause(sections).startswith("N/A"):
+        if not (cause := plan_order.same_cause(sections)).startswith("N/A"):
+            causes[name] = cause
             fixes[name] = full_ordered_rows(sections, "Regression:")
         if (
             "Pin:" in sections.get("Acceptance + steps", "")
             and (pinned := pins(sections, root, changed)) is not None
         ):
             pin_rows[name] = pinned
-    return FullJudged(found, fixes, pin_rows, hotfixes)
+    return FullJudged(found, fixes, causes, pin_rows, hotfixes)
 
 
 def _full_order_problems(
@@ -309,7 +312,7 @@ def _full_order_problems(
     screens: set[str],
 ) -> tuple[list[str], list[RegressionCandidate]]:
     plan_issues = full_plan_first(branch, found.plans)
-    fix_issues, candidates = full_regression_first(branch, found.fixes)
+    fix_issues, candidates = full_regression_first(branch, found.fixes, found.causes)
     pin_issues: list[str] = pin_first(branch, found.pins) if found.pins else []
     mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
@@ -330,7 +333,7 @@ def _full_order_problems(
         for k, (rows, bad) in found.fixes.items()
         if k not in landed or rows
     }
-    fix_issues, candidates = full_regression_first(extra, judged_fixes)
+    fix_issues, candidates = full_regression_first(extra, judged_fixes, found.causes)
     if pin_issues:
         pin_issues = pin_first(extra, found.pins)
     if landed and mock_issues:

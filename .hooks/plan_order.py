@@ -723,7 +723,9 @@ def _regression_history(
     return rule, causes
 
 
-def old_fix_plans(branch: Branch, plans: set[str]) -> set[str]:
+def old_fix_plans(
+    branch: Branch, plans: set[str], parsed: dict[str, str] | None = None
+) -> set[str]:
     if not plans:
         return set()
     first = {
@@ -743,8 +745,12 @@ def old_fix_plans(branch: Branch, plans: set[str]) -> set[str]:
         if datetime.fromisoformat(written.date.split()[0]) < rule
         and (written.sha not in on_branch or written.sha == first[plan])
         and cause
-        == same_cause(
-            plan_sections((branch.root / plan).read_text(), allow_placeholders=True)
+        == (
+            parsed[plan]
+            if parsed is not None
+            else same_cause(
+                plan_sections((branch.root / plan).read_text(), allow_placeholders=True)
+            )
         )
     }
 
