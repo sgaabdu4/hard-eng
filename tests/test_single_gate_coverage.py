@@ -258,7 +258,7 @@ def test_a_coverage_reader_whose_group_has_no_tests_gate_is_refused_by_name(
 ) -> None:
     project(tmp_path, monkeypatch, runner, [SCAN], language=None)
     if home == ".":
-        config = {"packages": [], "shared": [SCAN]}
+        config: dict[str, list[Gate]] = {"packages": [], "shared": [SCAN]}
         (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     refusal = (
         f"--gate {home}/dead-code-duplicates reads coverage, but {home} has no tests "
