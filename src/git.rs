@@ -861,14 +861,19 @@ fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+fn index_path() -> PathBuf {
+    temp_dir().join(format!(
+        "hard-eng-index-{}-{}",
+        std::process::id(),
+        crate::work::unique()
+    ))
+}
+
 impl TreeHasher {
     pub fn new(root: &Path) -> TreeHasher {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
         TreeHasher {
             root: root.to_owned(),
-            index: temp_dir().join(format!("hard-eng-index-{}-{nanos}", std::process::id())),
+            index: index_path(),
         }
     }
 
