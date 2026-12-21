@@ -783,6 +783,29 @@ fn a_malformed_input_runs_every_tree_and_diff_job_and_keeps_refusals() {
 }
 
 #[test]
+fn an_empty_field_of_another_job_or_its_observation_runs_every_job() {
+    let lint = job("lint", Class::Tree);
+    let mut types = job("types", Class::Tree);
+    let good = priors_of(vec![base_push_prior(&lint), base_push_prior(&types)]);
+    let mut types_record = base_push_prior(&types);
+    types_record.witness.tree = String::new();
+    let bad_observation = priors_of(vec![base_push_prior(&lint), types_record]);
+    assert_eq!(
+        verdict_words(&plan(
+            &release_request(),
+            std::slice::from_ref(&lint),
+            &bad_observation
+        )),
+        vec!["lint: run empty-fact"]
+    );
+    types.definition = String::new();
+    assert_eq!(
+        verdict_words(&plan(&release_request(), &[lint, types], &good)),
+        vec!["lint: run empty-fact", "types: run empty-fact"]
+    );
+}
+
+#[test]
 fn a_record_of_another_repository_runs_again() {
     assert_eq!(
         planted(|_, _, prior| prior.witness.repo = "example/other".into()),
