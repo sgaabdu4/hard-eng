@@ -200,6 +200,35 @@ def coordinator_errors(
     return []
 
 
+ISSUE = r"(?:#|/(?:issues|pull)/)([0-9]+)\b"
+LINK = r"(?:\[[^\[\]\n]*)?\]\([^)]+\)|https?://[^\s,)<>\]]+"
+
+
+def several_sources(text: str) -> bool:
+    if "#" not in text and "/" not in text and "](" not in text:
+        return False
+    sources: set[str] = set()
+    for match in re.finditer(f"{LINK}|{ISSUE}", text):
+        token = match[0]
+        numbers = re.findall(ISSUE, token)
+        sources.update(numbers or [token.partition("](")[2].rstrip(")") or token])
+        if len(sources) > 1:
+            return True
+    return False
+
+
+def request_only_errors(acceptance: str, rows: list[str]) -> list[str]:
+    problems = []
+    if several_sources("\n".join([acceptance, *rows])):
+        problems.append("the request is not the only source")
+    if rows:
+        problems.append(
+            "`Sources: N/A` holds no rows; delete the rows, or name each "
+            "source on the `Sources:` line"
+        )
+    return problems
+
+
 def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]:
     part = sections.get(SECTION, "")
     lines = [line.strip() for line in part.splitlines()]
@@ -225,14 +254,7 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
             )
         ]
     if len(sources) == 1 and sources[0].startswith("N/A — "):
-        if rows:
-            return [
-                (
-                    "`Sources: N/A` holds no rows; delete the rows, or name each "
-                    "source on the `Sources:` line"
-                )
-            ]
-        return []
+        return request_only_errors(sections.get("Acceptance + steps", ""), rows)
     missing_lines = [
         f"needs one '{name}:' line: {wanted}"
         for name, wanted in LINES.items()
@@ -243,6 +265,8 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
     entries = [entry.strip() for entry in split_outside(sources[0]) if entry.strip()]
     unread = [entry for entry in entries if not read_state(entry)]
     problems: list[str] = []
+    if any(several_sources(entry) for entry in entries):
+        problems.append("separate the sources with `;`")
     if unread:
         problems.append(
             f"source '{unread[0][:60]}' is not read in full; read the parts that you have not read, and change "
