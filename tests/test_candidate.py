@@ -98,7 +98,10 @@ def _merged_tree(root: Path, ours: str, theirs: str) -> str:
 
 def _joins(root: Path, ours: str, theirs: str) -> bool:
     joined = ["git", "merge-tree", "--write-tree", ours, theirs]
-    return subprocess.run(joined, cwd=root, capture_output=True, check=False).returncode == 0
+    return (
+        subprocess.run(joined, cwd=root, capture_output=True, check=False).returncode
+        == 0
+    )
 
 
 def test_one_run_names_the_pair_and_its_files_and_reports_the_third_as_joined(
@@ -109,7 +112,9 @@ def test_one_run_names_the_pair_and_its_files_and_reports_the_third_as_joined(
     _branch(root, "beta", {"app.txt": _text({3: "beta line"})})
     _branch(root, "gamma", {"notes.txt": "gamma notes\n"})
     tree = _merged_tree(root, "alpha", "gamma")
-    code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha", "beta", "gamma")
+    code, lines, errors = _candidate(
+        root, monkeypatch, capsys, "alpha", "beta", "gamma"
+    )
     assert lines == [
         "alpha: joins.",
         "beta: does not join; it conflicts with alpha in app.txt.",
@@ -168,12 +173,18 @@ def test_a_member_that_fails_only_with_two_earlier_members_together(
     root = _project(tmp_path)
     _branch(root, "unlinked", {"notes.txt": "unlinked notes\n"})
     first = {number: f"new first {number}" for number in range(1, 9)}
-    _branch(root, "move", {"moved.txt": _text(first)}, moves=(("app.txt", "moved.txt"),))
+    _branch(
+        root, "move", {"moved.txt": _text(first)}, moves=(("app.txt", "moved.txt"),)
+    )
     middle = {number: f"middle change {number}" for number in range(11, 15)}
     _branch(root, "middle", {"app.txt": _text(middle)})
     _branch(root, "last", {"app.txt": _text({18: "last change"})})
-    assert all(_joins(root, earlier, "last") for earlier in ("unlinked", "move", "middle"))
-    code, lines, _ = _candidate(root, monkeypatch, capsys, "unlinked", "move", "middle", "last")
+    assert all(
+        _joins(root, earlier, "last") for earlier in ("unlinked", "move", "middle")
+    )
+    code, lines, _ = _candidate(
+        root, monkeypatch, capsys, "unlinked", "move", "middle", "last"
+    )
     assert lines[:4] == [
         "unlinked: joins.",
         "move: joins.",
@@ -191,7 +202,12 @@ def test_a_stacked_member_joins(
 ) -> None:
     root = _project(tmp_path)
     _branch(root, "lower", {"app.txt": _text({3: "lower line"})})
-    _branch(root, "upper", {"app.txt": _text({3: "lower line", 4: "upper line"})}, start="lower")
+    _branch(
+        root,
+        "upper",
+        {"app.txt": _text({3: "lower line", 4: "upper line"})},
+        start="lower",
+    )
     code, lines, _ = _candidate(root, monkeypatch, capsys, "lower", "upper")
     tree = git(root, "rev-parse", "upper^{tree}")
     assert lines == [
@@ -226,14 +242,19 @@ def test_a_rename_on_one_side_against_an_edit_on_the_other(
     _branch(root, "rename", {"moved.txt": _text({1: "renamed line"})}, moves=moves)
     _branch(root, "elsewhere", {"app.txt": _text({15: "edited elsewhere"})})
     _branch(root, "same", {"app.txt": _text({1: "edited first"})})
-    code, lines, _ = _candidate(root, monkeypatch, capsys, "rename", "elsewhere", "same")
+    code, lines, _ = _candidate(
+        root, monkeypatch, capsys, "rename", "elsewhere", "same"
+    )
     assert lines[:3] == [
         "rename: joins.",
         "elsewhere: joins.",
         "same: does not join; it conflicts with rename in moved.txt.",
     ]
     tree = lines[3].split("tree ")[1].split(",")[0]
-    assert git(root, "show", f"{tree}:moved.txt") == _text({1: "renamed line", 15: "edited elsewhere"}).strip()
+    assert (
+        git(root, "show", f"{tree}:moved.txt")
+        == _text({1: "renamed line", 15: "edited elsewhere"}).strip()
+    )
     assert code == 1
 
 
@@ -284,8 +305,30 @@ def test_the_base_is_the_remote_tip_not_the_stale_tracking_ref(
     root = _project(tmp_path)
     _branch(root, "gamma", {"notes.txt": "gamma notes\n"})
     other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-q", "-b", "develop", str(tmp_path / "origin.git"), str(other)], check=True)
-    git(other, "-c", "user.name=Other", "-c", "user.email=other@example.invalid", "commit", "-q", "--allow-empty", "-m", "newer")
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "-b",
+            "develop",
+            str(tmp_path / "origin.git"),
+            str(other),
+        ],
+        check=True,
+    )
+    git(
+        other,
+        "-c",
+        "user.name=Other",
+        "-c",
+        "user.email=other@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "newer",
+    )
     git(other, "push", "-q", "origin", "develop")
     newer = git(other, "rev-parse", "HEAD")
     assert git(root, "rev-parse", "origin/develop") != newer
@@ -326,14 +369,21 @@ def test_a_run_with_no_conflict_makes_one_merge_tree_call_for_each_member(
     def counted(command: object, *args: object, **kwargs: object) -> object:
         if isinstance(command, list) and command[:1] == ["git"]:
             words = [str(word) for word in command[1:]]
-            calls[next(word for word in words if word[0] != "-" and "=" not in word)] += 1
+            calls[
+                next(word for word in words if word[0] != "-" and "=" not in word)
+            ] += 1
             calls["batch"] += any(word.startswith("--batch-check") for word in words)
         return run(command, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", counted)
     code, _, _ = _candidate(root, monkeypatch, capsys, *APART)
     monkeypatch.setattr(subprocess, "run", run)
-    assert (calls["merge-tree"], calls["commit-tree"], calls["batch"], calls["diff"]) == (3, 2, 1, 0)
+    assert (
+        calls["merge-tree"],
+        calls["commit-tree"],
+        calls["batch"],
+        calls["diff"],
+    ) == (3, 2, 1, 0)
     assert code == 0
 
 
@@ -351,7 +401,12 @@ def test_no_hook_entry_loads_the_candidate_module() -> None:
         "print('module', 'candidate' in sys.modules)\n"
         "print('named', 'candidate' in deliver.DELIVER_COMMANDS)\n"
     )
-    done = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, check=True)
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", program],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     assert done.stdout.splitlines() == [
         "stop False",
         "session False",
