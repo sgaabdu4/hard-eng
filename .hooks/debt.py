@@ -552,9 +552,9 @@ def judged_late(
 
 
 def show_held(error: Exception) -> None:
-    from run_recap import raised
-
     if HELD and (held := HELD.pop())[3] is error:
+        from run_recap import raised
+
         raised(*held)
 
 
