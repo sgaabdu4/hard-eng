@@ -73,6 +73,8 @@ uncalled = [
     for name, entry in (json.loads(coverage.read_text()) if named else {{}}).items()
     if 0 in entry["f"].values()
 ]
+if pathlib.Path("fails.txt").is_file():
+    uncalled.append("a finding that needs no coverage")
 if uncalled:
     finding = {{"path": "src/grade.ts", "name": "grade", "line": 1, "crap": 31.0}}
     clean["health"]["findings"] = [{{**finding, "exceeded": "crap"}}]
@@ -103,6 +105,8 @@ REFUSAL = (
     "check{full}`."
 )
 SCAN_RUN = " ".join(SCAN["command"][1:])
+READER = "web/dead-code-duplicates"
+MERGE = process_group.MERGE_TAIL
 
 
 def nothing(*_arguments: object) -> None:
@@ -491,61 +495,286 @@ def no_reuse(*_arguments: object) -> bool:
     return False
 
 
-@pytest.mark.parametrize(
-    ("case", "asked", "rerun"),
-    [
-        ("local-full", " --full", "check --full"),
-        ("local", "", "check"),
-        ("hosted", " --base {base}", "check --full --base {base}"),
-        (
-            "hosted-rest-shard",
-            " --base {base} --shard rest",
-            "check --full --base {base}",
-        ),
-        ("hosted-merge-shard", " --base {base} --shard merge", None),
+LOCAL: list[tuple[str, str | None, str | None]] = [
+    ("", "", None),
+    ("--full", "--full", "--full"),
+    ("--static", "--static", "--static"),
+    ("--shard rest", "--shard rest", "--shard rest"),
+    ("--shard 1", None, None),
+    ("--shard merge", None, None),
+    ("--base {base}", "--base {base}", None),
+    ("--only-language javascript", "--only-language javascript", None),
+    ("--skip-language dart", "--skip-language dart", None),
+    ("--without-dependents", "--without-dependents", None),
+    ("--related-tests", "--related-tests", None),
+    ("--plan-stage Draft", "--plan-stage Draft", None),
+    ("--quick", None, None),
+    (f"--gate {READER}", "", "--full"),
+    ("--commit-secrets --base {base}", None, None),
+]
+HOSTED: list[tuple[str, str | None]] = [
+    ("--base {base}", "--base {base} --full"),
+    ("--full --base {base}", "--full --base {base}"),
+    ("--static --base {base}", "--static --base {base}"),
+    ("--shard rest --base {base}", "--shard rest --base {base}"),
+    ("--shard 1 --base {base}", None),
+    ("--shard merge --base {base}", None),
+    (
+        "--only-language javascript --base {base}",
+        "--only-language javascript --base {base} --full",
+    ),
+    ("--skip-language dart --base {base}", "--skip-language dart --base {base} --full"),
+    ("--without-dependents --base {base}", "--without-dependents --base {base} --full"),
+    ("--related-tests --base {base}", "--related-tests --base {base} --full"),
+    ("--plan-stage Draft --base {base}", "--plan-stage Draft --base {base} --full"),
+    ("--quick --base {base}", None),
+    (f"--gate {READER} --base {{base}}", "--full"),
+    ("--commit-secrets --base {base}", None),
+]
+ROWS = [
+    (kind, False, asked, keeps if kind == "keeps" else owned)
+    for asked, keeps, owned in LOCAL
+    for kind in ("keeps", "ci")
+] + [(kind, True, asked, line) for asked, line in HOSTED for kind in ("keeps", "ci")]
+HISTORY_REPORT: dict[str, object] = {
+    "version": "2.1.0",
+    "runs": [
+        {
+            "results": [],
+            "tool": {"driver": {"name": "gitleaks", "rules": [{"id": "generic"}]}},
+        }
     ],
+}
+HISTORY_RUN = (
+    "import pathlib; pathlib.Path('coverage').mkdir(exist_ok=True); "
+    "pathlib.Path('coverage/gitleaks-history.sarif')"
+    f".write_text({json.dumps(HISTORY_REPORT)!r})"
 )
-def test_the_rerun_line_of_a_failed_reader_runs_it_on_a_developer_machine(
+
+
+def ci_policy(root: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shipping policy that leaves the full check to CI, with the history scan and the CI workflow that it needs."""
+    from conftest import default_policy
+    from test_gate_runner_ci_owned import FILES
+    from test_push_check import HISTORY_SCAN
+
+    config = json.loads((root / "hard-eng.gates.json").read_text())
+    config["shipping"] = default_policy() | {"pre_push_checks": "ci"}
+    config["shared"] = [HISTORY_SCAN]
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
+    for name, text in FILES.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    stub = runner.prepare_command
+
+    def prepare(group: Group, gate: Gate, *arguments: object) -> list[str]:
+        if gate["name"] == "secrets-history":
+            return [sys.executable, "-c", HISTORY_RUN]
+        return stub(group, gate, *arguments)
+
+    monkeypatch.setattr(runner, "prepare_command", prepare)
+
+
+def pushed_project(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: ModuleType,
+    kind: str,
+    static: bool,
+    lib: bool = False,
+) -> tuple[Path, str]:
+    """A project whose reader fails, in `static` mode with no coverage read, pushed to a local origin; `kind` "ci" leaves the full check to CI by the policy of the origin's main; `lib` adds a second package with a passing gate."""
+    web = project(root, monkeypatch, runner, [*OTHER, TESTS, SCAN], coverage=not static)
+    if lib:
+        config = json.loads((root / "hard-eng.gates.json").read_text())
+        lint: Gate = {"name": "lint", "command": [sys.executable, "-c", "pass"]}
+        config["packages"].append({"path": "lib", "depends_on": [], "checks": [lint]})
+        (root / "hard-eng.gates.json").write_text(json.dumps(config))
+        (root / "lib").mkdir()
+        (root / "lib/notes.txt").write_text("a package\n")
+    (web / "calls.txt").write_text("1" if static else "0")
+    if static:
+        (web / "fails.txt").write_text("")
+    (root / ".gitignore").write_text("coverage/\n")
+    if kind == "ci":
+        ci_policy(root, runner, monkeypatch)
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "user.email", "fixture@example.invalid")
+    git(root, "branch", "-M", "main")
+    base = commit(root, "the package before the change")
+    origin = root.parent / f"{root.name}-origin.git"
+    git(root, "init", "--bare", "-q", str(origin))
+    git(root, "remote", "add", "origin", str(origin))
+    git(root, "push", "-q", "origin", "main")
+    git(root, "switch", "-qc", "feature/reader")
+    (web / "src/grade.ts").write_text("export const grade = 2;\n")
+    commit(root, "the change")
+    return web, base
+
+
+def on_hosted_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hosted runner sets both variables; the reuse read is the one network read."""
+    import ci_usage
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setattr(ci_usage, "reused_check", no_reuse)
+
+
+def on_developer_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("GITHUB_ACTIONS", "CI"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def commands(text: str) -> list[str]:
+    """Each `check` command in this text, from its first word to the end of its line or its closing backtick."""
+    found = []
+    for line in text.splitlines():
+        if (at := line.find(process_group.CHECK_CMD)) >= 0:
+            found.append(line[at:].split("`")[0].split(MERGE)[0].strip())
+    return found
+
+
+@pytest.mark.parametrize(
+    ("kind", "hosted", "asked", "line"),
+    ROWS,
+    ids=[f"{'hosted' if h else 'local'}-{k}-{a or 'whole'}" for k, h, a, _ in ROWS],
+)
+def test_the_one_printed_command_of_a_failed_reader_runs_it_again_in_the_same_mode(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    case: str,
+    kind: str,
+    hosted: bool,
     asked: str,
-    rerun: str | None,
+    line: str | None,
 ) -> None:
-    import ci_usage
-
-    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
-    (web / "calls.txt").write_text("0")
-    git(tmp_path, "config", "user.name", "Fixture")
-    git(tmp_path, "config", "user.email", "fixture@example.invalid")
-    base = commit(tmp_path, "the package before the change")
-    (web / "src/grade.ts").write_text("export const grade = 2;\n")
-    if case.startswith("hosted"):
-        monkeypatch.setenv("GITHUB_ACTIONS", "true")
-        monkeypatch.setattr(ci_usage, "reused_check", no_reuse)
-    elif case == "local-full":
-        monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
-    words = f"check{asked}".format(base=base).split()
-    entry_point(runner, monkeypatch, [".hooks/hard-eng.py", *words])
-    printed = [
-        line
-        for line in capsys.readouterr().out.splitlines()
-        if line.startswith("Rerun:")
-    ]
-    if rerun is None:
+    """Each row runs `check` with one option of the parser, on a developer machine or hosted, in a project that keeps its checks or one whose real policy leaves the full check to CI. A failed reader or a refusal prints exactly one command; a person who runs it word for word on a developer machine runs the reader again, in the same mode."""
+    static = "--static" in asked
+    web, base = pushed_project(tmp_path, monkeypatch, runner, kind, static)
+    if hosted:
+        on_hosted_runner(monkeypatch)
+    words = [".hooks/hard-eng.py", "check", *asked.format(base=base).split()]
+    refusal = ""
+    try:
+        entry_point(runner, monkeypatch, words)
+    except ValueError as error:
+        refusal = str(error)
+    seen = capsys.readouterr()
+    printed = commands(f"{seen.out}\n{seen.err}\n{refusal}")
+    if line is None:
         assert printed == []
-        assert fallow_runs(tmp_path) == []
+        assert fallow_runs(tmp_path).count(SCAN_RUN) == 0
         return
-    assert printed == [f"Rerun: python3 .hooks/hard-eng.py {rerun.format(base=base)}"]
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    if case != "local":
-        monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
+    expected = f"{process_group.CHECK_CMD} {line.format(base=base)}".strip()
+    assert printed == [expected]
+    on_developer_machine(monkeypatch)
+    junit = web / "coverage/junit.xml"
+    junit.unlink(missing_ok=True)
     before = fallow_runs(tmp_path).count(SCAN_RUN)
-    again = shlex.split(printed[0].removeprefix("Rerun: "))
+    again = shlex.split(expected)
     assert entry_point(runner, monkeypatch, again[1:]) == 1
     assert fallow_runs(tmp_path).count(SCAN_RUN) == before + 1
+    assert junit.is_file() is not static
+
+
+@pytest.mark.parametrize("kind", ["keeps", "ci"])
+@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
+def test_the_refusal_command_runs_the_reader_when_only_another_folder_changed(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    hosted: bool,
+) -> None:
+    """The refusal names the whole check without the run's `--base`: with that base, a change outside the reader's package selects no reader."""
+    web, base = pushed_project(tmp_path, monkeypatch, runner, kind, False, lib=True)
+    (web / "src/grade.ts").write_text(
+        "export function grade(score: number): string {\n"
+        "  return score > 5 ? 'A' : 'F';\n}\n"
+    )
+    (tmp_path / "lib/notes.txt").write_text("a change in another package\n")
+    if hosted:
+        on_hosted_runner(monkeypatch)
+    asked = ["check", "--gate", READER, "--base", base]
+    with pytest.raises(ValueError) as refused:
+        entry_point(runner, monkeypatch, [".hooks/hard-eng.py", *asked])
+    (printed,) = commands(str(refused.value))
+    on_developer_machine(monkeypatch)
+    again = shlex.split(printed)
+    assert entry_point(runner, monkeypatch, again[1:]) == 1
+    assert fallow_runs(tmp_path).count(SCAN_RUN) == 1
+    entry_point(runner, monkeypatch, [*again[1:], "--base", base])
+    assert fallow_runs(tmp_path).count(SCAN_RUN) == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "line"),
+    [
+        ("--quick --base {base}", "--quick --base {base}"),
+        ("--gate web/types --base {base}", "--gate web/types --base {base}"),
+        ("--base main", "--base {base} --full"),
+    ],
+)
+def test_the_ci_repro_line_of_a_failed_gate_runs_it_again_on_a_developer_machine(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    asked: str,
+    line: str,
+) -> None:
+    """A hosted run adds no `--full` to an option that stops the whole check, and gives the commit that a named base resolves to; the line, run word for word on a developer machine, runs the failed gate again."""
+    web, base = pushed_project(tmp_path, monkeypatch, runner, "keeps", False)
+    (web / "calls.txt").write_text("1")
+    failing_types(runner, monkeypatch)
+    on_hosted_runner(monkeypatch)
+    words = [".hooks/hard-eng.py", "check", *asked.format(base=base).split()]
+    assert entry_point(runner, monkeypatch, words) == 1
+    repro = [
+        command
+        for text in capsys.readouterr().out.splitlines()
+        if text.startswith("Hard Eng CI repro:")
+        for command in commands(text)
+    ]
+    expected = f"{process_group.CHECK_CMD} {line.format(base=base)}"
+    assert repro == [expected]
+    on_developer_machine(monkeypatch)
+    ran = web / "types-runs.txt"
+    before = ran.read_text().count("run")
+    assert entry_point(runner, monkeypatch, shlex.split(expected)[1:]) == 1
+    assert ran.read_text().count("run") == before + 1
+
+
+def test_every_option_of_the_check_parser_has_a_row_in_the_table(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The options come from the parser that `check` uses, so a new one fails here until the table gives it a local and a hosted row."""
+    import argparse
+
+    import ci_jobs
+
+    parsers: list[argparse.ArgumentParser] = []
+    real = ci_jobs.add_scope_options
+
+    def keep(checks: argparse.ArgumentParser) -> None:
+        parsers.append(checks)
+        real(checks)
+
+    monkeypatch.setattr(ci_jobs, "add_scope_options", keep)
+    with pytest.raises(SystemExit):
+        entry_point(runner, monkeypatch, [".hooks/hard-eng.py", "check", "--help"])
+    (checks,) = parsers
+    options = {
+        option
+        for action in checks._actions
+        if not isinstance(action, argparse._HelpAction)
+        for option in action.option_strings
+    }
+    for table in ([row[0] for row in LOCAL], [row[0] for row in HOSTED]):
+        named = {word for asked in table for word in asked.split()}
+        assert options - named == set()
 
 
 @pytest.mark.parametrize("shard", ["merge", "rest", "1"])
