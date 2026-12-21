@@ -9,7 +9,7 @@ Journeys: N/A — only CI job selection changes.
 
 ## Sources + coverage
 
-Sources: issue #1639, read in full; issue #1640, read in full; builder brief of 21 Dec 2026, read in full; coordinator correction of 21 Dec 2026, read in full.
+Sources: issue #1639, read in full; issue #1640, read in full; builder brief of 21 Dec 2026, read in full; coordinator correction of 21 Dec 2026, read in full; the review record and the reviewer's report of round 1 at `9a082059a` (7 findings), read in full; repair 1 brief of 21 Dec 2026, read in full.
 Reviewer: One isolated reader found missing caller evidence, separate forms, proof of fallback, reporting, command and process rows. It found no wrong status. Added those rows and limited the containment rule to the two source statuses. The authority quote comes from AGENTS.md and live verification from HE-REAL-SERVICE-RUN.
 Deliverables: None
 
@@ -99,6 +99,24 @@ Deliverables: None
 - Brief, report: In scope — What the second reader found and what you changed for it.
 - Brief, report: In scope — The static and quick results with exit codes and log paths, and the commit order line.
 - Brief, report: In scope — Anything you dropped, with the reason. What you did not check.
+- Repair 1 brief, ruling A: In scope — In `_pull_request_head` the second arm (comparison `diverged`, tree of the previous base equal to the tree of the merge base) gives a proof only when the base branch did not change from before the request opened until the merge push.
+- Repair 1 brief, ruling A, point 1: In scope — The branch activity reply is a list and each entry has the base ref.
+- Repair 1 brief, ruling A, point 2: In scope — Entry 0 has `before` equal to the previous base and `after` equal to the pushed revision.
+- Repair 1 brief, ruling A, point 3: In scope — Entry 1 exists, has `after` equal to the previous base, and its time is before the request's `created_at`.
+- Repair 1 brief, ruling A, point 4: In scope — Exactly one merged request of this branch lists the pushed commit.
+- Repair 1 brief, ruling A, point 5: In scope — `_single_request` holds, as now.
+- Repair 1 brief, ruling A, point 6: In scope — The allowed check suites are those of runs with event `pull_request`, the head commit, the head branch, the head repository, `created_at` not before the request opened, and both `created_at` and `run_started_at` before the merge.
+- Repair 1 brief, ruling A, point 6, names: In scope — Compare repository names through `_repo` on both sides, so letter case does not matter. A run with no head repository is skipped; it is not an error.
+- Repair 1 brief, ruling A, known loss: In scope — when the base gets a commit with an equal tree while the request is open, the checks run.
+- Repair 1 brief, ruling B: In scope — `_release_pushes` refuses the release proof when a push in the range has no passed run of its own.
+- Repair 1 brief, ruling B, point 1: In scope — At least one run exists with event `push`, this branch, this commit, and the workflow file that is running now.
+- Repair 1 brief, ruling B, point 1, other files: In scope — Runs of other workflow files do not count and do not refuse.
+- Repair 1 brief, ruling B, point 2: In scope — Each such run is `completed` with conclusion `success`.
+- Repair 1 brief, ruling B, point 3: In scope — The `before` of the push comes from the check suite of such a run, and that suite has `after` equal to the commit and the branch.
+- Repair 1 brief, ruling B, text: In scope — The refusal text for a run that did not pass becomes: `push run <id> ended <conclusion>`.
+- Repair 1 brief, ruling C: In scope — Decline them, each with one `Review declined` line in the form that `challenge` prints.
+- Repair 1 brief, proof: In scope — the contained arm (`ahead`, `identical`) and the release proof of a range with only passed pushes give the same result as on `4975f45be`.
+- Repair 1 brief, proof, host calls: In scope — ordinary task request, contained push, equal-tree push, release with 3 pushes. The first two must not rise.
 - #1640 suggestion 3: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "Suggestion 3 (`cancel-in-progress: false`) is not built: it adds runs, and with suggestion 2 a cancelled range already forces the full check."
 - Hook timing: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "The coordinator times them."
 - Delivery: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "A coordinator reviews, pushes and opens the pull request."
@@ -120,9 +138,9 @@ Authority: Autonomous local implementation and commits under the builder brief. 
 - [ ] #1639, problem 1, the head contains the previous base → `tests/test_ci_usage.py::test_push_reuses_passed_pull_request_tree` ahead and identical keep reuse.
 - [ ] #1639, reproduction, a comparison whose status is `diverged`, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass` refuses the old pass.
 - [ ] Regression: #1639, a base revert invalidates checks that ran on a different tree → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass`. Fixed files `.hooks/ci_usage.py` and `.hooks/shipping.py`.
-- [ ] #1639, brief 1, accept only when the tree of that base equals the tree of the previous base → `tests/test_ci_usage.py::test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base` the release merge keeps its pass only with host proof, including a different commit with the same tree.
-- [ ] #1639, brief 1, When the fact is missing or cannot be read, do not accept → `tests/test_ci_usage.py::test_diverged_push_needs_the_checked_base` missing or ambiguous evidence runs the work.
-- [ ] #1639, brief 1, a host fact shows that the tree they ran on equals the merged tree → `tests/test_reuse_evidence.py::test_a_diverged_base_requires_the_same_request` refuse a changed target and a different source repository.
+- [ ] #1639, brief 1, accept only when the tree of that base equals the tree of the previous base → `tests/test_ci_usage.py::test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base` the release merge keeps its pass when the base did not move while the request was open; a different commit with the same tree runs the checks.
+- [ ] #1639, brief 1, When the fact is missing or cannot be read, do not accept → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` missing or ambiguous evidence runs the work.
+- [ ] #1639, brief 1, a host fact shows that the tree they ran on equals the merged tree → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` refuse a changed target and a different source repository.
 - [ ] Correction, 21 Dec 2026, find every caller of `_pull_request_head` and every test that needs the second arm → `tests/test_reuse_evidence.py::test_a_base_push_is_covered_by_its_merged_request_head` keep the arm for the release push and distinguish the job command. See Owners for callers and both tests.
 - [ ] Regression: #1640, suggestion 1, the secret scan of the history and the commit message check → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` a clean tip still checks the whole range, with no tests. Fixed files `.hooks/ci_usage.py`, `.hooks/ci_jobs.py` and `.hooks/gate_runner.py`.
 - [ ] #1640, problem, a secret that one commit adds and a later commit removes → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` the scan sees both commits and can fail the job.
@@ -135,6 +153,24 @@ Authority: Autonomous local implementation and commits under the builder brief. 
 - [ ] #1640, problem and suggestion 2, a fault in a group that no later request changes → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` refuse reuse.
 - [ ] #1640, problem, a fault followed by a docs-only merge → `tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes` Then the full check runs.
 - [ ] #1640 suggestion 2, Then the full check runs. → `tests/test_ci_reuse_delivery.py::test_uncovered_release_runs_checks` reaches the normal gates.
+- [ ] Repair 1 brief, ruling A, In `_pull_request_head` the second arm (comparison `diverged`, tree of the previous base equal to the tree of the merge base) gives a proof only when the base branch did not change from before the request opened until the merge push. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` one row where all six points hold gives the proof, also for a rerun with `run_started_at` before the merge.
+- [ ] Repair 1 brief, ruling A, point 1, The branch activity reply is a list and each entry has the base ref. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling A, point 2, Entry 0 has `before` equal to the previous base and `after` equal to the pushed revision. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling A, point 3, Entry 1 exists, has `after` equal to the previous base, and its time is before the request's `created_at`. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling A, point 4, Exactly one merged request of this branch lists the pushed commit. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling A, point 5, `_single_request` holds, as now. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling A, point 6, The allowed check suites are those of runs with event `pull_request`, the head commit, the head branch, the head repository, `created_at` not before the request opened, and both `created_at` and `run_started_at` before the merge. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` each other value, each absent field and each time on the wrong side gives no proof, also a rerun with `run_started_at` after the merge.
+- [ ] Repair 1 brief, ruling A, point 6, names, Compare repository names through `_repo` on both sides, so letter case does not matter. A run with no head repository is skipped; it is not an error. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_a_base_that_did_not_move` uppercase letters and a run of a deleted fork beside the right run keep the proof.
+- [ ] Repair 1 brief, ruling A, known loss, when the base gets a commit with an equal tree while the request is open, the checks run. → `tests/test_ci_usage.py::test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base` expects no proof.
+- [ ] Repair 1 brief, ruling B, `_release_pushes` refuses the release proof when a push in the range has no passed run of its own. → `tests/test_ci_reuse_delivery.py::test_each_release_push_needs_its_own_pass` also refuses a later push with an equal tree after a failed push.
+- [ ] Repair 1 brief, ruling B, point 1, At least one run exists with event `push`, this branch, this commit, and the workflow file that is running now. → `tests/test_ci_reuse_delivery.py::test_each_release_push_needs_its_own_pass` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling B, point 1, other files, Runs of other workflow files do not count and do not refuse. → `tests/test_ci_reuse_delivery.py::test_each_release_push_needs_its_own_pass` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling B, point 2, Each such run is `completed` with conclusion `success`. → `tests/test_ci_reuse_delivery.py::test_each_release_push_needs_its_own_pass` conclusions `success`, `failure`, `cancelled`, `skipped`, `timed_out` and a run that is not completed, each at the release head and at a middle push; a rerun shown as `run_attempt` 2 with `success` keeps the proof.
+- [ ] Repair 1 brief, ruling B, point 3, The `before` of the push comes from the check suite of such a run, and that suite has `after` equal to the commit and the branch. → `tests/test_ci_reuse_delivery.py::test_each_release_push_needs_its_own_pass` each way to break it gives no proof.
+- [ ] Repair 1 brief, ruling B, text, The refusal text for a run that did not pass becomes: `push run <id> ended <conclusion>`. → `tests/test_ci_reuse_delivery.py::test_each_release_push_needs_its_own_pass` tests the words.
+- [ ] Repair 1 brief, ruling C, Decline them, each with one `Review declined` line in the form that `challenge` prints. → N/A — the plan check reads the `Review declined` lines below.
+- [ ] Repair 1 brief, proof, the contained arm (`ahead`, `identical`) and the release proof of a range with only passed pushes give the same result as on `4975f45be`. → `tests/test_ci_usage.py::test_push_reuses_passed_pull_request_tree` and `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` keep both.
+- [ ] Repair 1 brief, proof, host calls, ordinary task request, contained push, equal-tree push, release with 3 pushes. The first two must not rise. → N/A — one counting script against the base and the head with a stubbed host; the counts are in Verification.
 - [ ] Brief, Count the host calls that each fix adds on the normal path (a task request that is up to date) and give the number → N/A — verify against the command log, commits, plan and final response.
 - [ ] Brief, Record the proof (test name or code line) in your report → N/A — verify against the command log, commits, plan and final response.
 - [ ] Brief, Name the tests that prove the old stops still stop. → N/A — verify against the command log, commits, plan and final response.
@@ -180,6 +216,11 @@ Evidence: At `dde2a93a9`, focused pytest on test_ci_usage, test_ci_reuse_deliver
 Execution: One builder, one isolated reasoning reader of copied sources and plan. Start with #1639, then #1640. Use the assigned base, locked heavy runs, unique scratch folders and stubbed host replies. The coordinator owns hook timing and review. Use the prescribed tool path, 1200 seconds for focused tests and 1800 for gates. Machine instructions allow bounded foreground commands and require the fixed branch point.
 
 ## Risks + recovery
+
+Limit: when the base gets a commit with an equal tree while the request is open, the checks run. The proof reads only the two newest base changes and does not walk back through older base commits.
+Limit: a failed or cancelled base push is never repaired by another push. A rerun of the same run that passes repairs it, because the host then shows that run with conclusion `success`. Two quick pushes cancel the first run, so that release runs the full check.
+Limit: a push with no run of the workflow file that is running now gives no release proof, also when that file got a new name in the release range.
+Repair 1: Two closed rules replace the reasoning over older base commits and later passes. Plan first, then a red and a fix commit for ruling B, a red and a fix commit for ruling A, the ruling C lines, and one last plan commit. At most 22 commits on the branch.
 
 Missing host facts cost another run. Refuse reuse when the evidence is incomplete. Do not use commit dates as host evidence.
 
