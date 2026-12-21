@@ -118,7 +118,8 @@ Authority: Autonomous local implementation and commits under the builder brief. 
 ## Acceptance + steps
 
 - [ ] #1639, problem 1, the head contains the previous base → `tests/test_ci_usage.py::test_push_reuses_passed_pull_request_tree` ahead and identical keep reuse.
-- [ ] Regression: #1639, reproduction, a comparison whose status is diverged, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass` refuses the old pass. Fixed files `.hooks/ci_usage.py` and `.hooks/shipping.py`.
+- [ ] #1639, reproduction, a comparison whose status is `diverged`, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass` refuses the old pass.
+- [ ] Regression: #1639, a base revert invalidates checks that ran on a different tree → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass`. Fixed files `.hooks/ci_usage.py` and `.hooks/shipping.py`.
 - [ ] #1639, brief 1, accept only when the tree of that base equals the tree of the previous base → `tests/test_ci_usage.py::test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base` the release merge keeps its pass only with host proof, including a different commit with the same tree.
 - [ ] #1639, brief 1, When the fact is missing or cannot be read, do not accept → `tests/test_ci_usage.py::test_diverged_push_needs_the_checked_base` missing or ambiguous evidence runs the work.
 - [ ] #1639, brief 1, a host fact shows that the tree they ran on equals the merged tree → `tests/test_reuse_evidence.py::test_a_diverged_base_requires_the_same_request` refuse a changed target and a different source repository.
