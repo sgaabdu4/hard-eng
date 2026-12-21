@@ -1,4 +1,5 @@
 mod analyzer;
+pub mod batch;
 pub mod booking;
 pub mod bunfig;
 pub mod check;
