@@ -21,6 +21,16 @@ LINES = "".join(f"line_{number} = {number}\n" for number in range(1, 7))
 DELTA = "This is a delta round"
 WHOLE = "Read the whole change"
 NO_NEW_LINE = "No branch line is new since the last review"
+ORIGINS = (
+    "Each count is of cited `must fix` places with a file and a line, sorted by where "
+    "the cited line came from. The counts also hold places that this round marks as not "
+    "counted, and no `must fix` without a place. Made by a repair: the branch changed the "
+    "line after the last reviewed head. First change: the branch changed the line, but "
+    "not after the last reviewed head. Made by a join: the branch did not change the "
+    "line, and the base changed it after the last review. Base: the branch did not "
+    "change the line, and the base did not change it after the last review. In the "
+    "first round, each place is first change or base."
+)
 
 
 def reviewed(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -334,7 +344,7 @@ def test_placed_findings_by_origin(
     )
     clean_review_of_shared(branch, tmp_path, monkeypatch, first)
     shown = capsys.readouterr().out
-    assert "Placed must fix: 2 first change, 1 base.\n" in shown
+    assert f"Placed must fix: 2 first change, 1 base.\n{ORIGINS}\n" in shown
     assert "made by a repair" not in shown
     assert record_of(branch)["origins"] == {"first_change": 2, "base": 1}
     edit(branch, "shared.py", 5, "shared_5 = 'repair'\n")
@@ -349,7 +359,9 @@ def test_placed_findings_by_origin(
     counts = (
         "Placed must fix: 2 made by a repair, 0 made by a join, 1 first change, 2 base."
     )
-    assert capsys.readouterr().out.splitlines().count(counts) == 1
+    shown = capsys.readouterr().out
+    assert shown.splitlines().count(counts) == 1
+    assert f"{counts}\n{ORIGINS}\n" in shown
     assert record_of(branch)["origins"] == {
         "repair": 2,
         "join": 0,
