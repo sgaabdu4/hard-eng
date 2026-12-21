@@ -14,15 +14,15 @@ from gate_config import Gate, Group, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
 from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
-from process_group import INSTALLS, STOPPED
+from process_group import INSTALLS, STOPPED, install_key
 from project_files import KEPT, is_ci_env
 from regression_commands import PY_JUNIT_FILE, build_run
 from regression_js_dart import BUN_JUNIT_FILE
 from regression_red import (
-    MissingRunner,
+    SUPPORTED_LANGUAGES,
+    NoResult,
     Target,
     _all_test_groups,
-    _gate_block,
     _lockfile_failed,
     _parent_commit,
     _test_language,
@@ -105,6 +105,10 @@ def _full_order_candidates(
     return [], None
 
 
+class NeedsXcode(Exception):
+    """Only macOS can run an Xcode test."""
+
+
 def _head_node(
     root: Path,
     group: Group,
@@ -128,30 +132,28 @@ def _head_node(
     cmd, env, cwd = built
     report = scratch / (BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE)
     xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
+    if xcode and sys.platform != "darwin":
+        raise NeedsXcode
     if lang == "swift" and not xcode:
         cmd.extend(["--xunit-output", str(report)])
-    ran = run_proof(cmd, cwd, env, timeout, report)
+    ran = run_proof(
+        cmd, cwd, env, timeout, scratch / XCODE_RESULT_BUNDLE if xcode else report, lang
+    )
     if ran.returncode:
         return None
-    check: Gate = {**gate, "report": {**gate.get("report", {}), "tests": str(report)}}
-    if lang == "python":
-        check["command"] = cmd
+    check: Gate = {
+        **gate,
+        "command": cmd,
+        "report": {**gate.get("report", {}), "tests": str(report)},
+    }
     if lang == "dart":
         report.write_text(ran.stdout)
     if xcode:
-        check["command"] = cmd
         summary = xcode_summary(scratch / XCODE_RESULT_BUNDLE, cwd, env, timeout)
         if summary.returncode:
             return None
         report.write_text(summary.stdout)
     return resolve_head_node(root, group, check, cand.path, node)
-
-
-def _head_failure(name: str) -> str:
-    return (
-        f"{name} fails at the head, so it cannot prove the fix; "
-        "make it pass at the head first."
-    )
 
 
 def _head_target(
@@ -171,13 +173,19 @@ def _head_target(
     except (subprocess.TimeoutExpired, OSError):
         node = None
     if node is None:
-        return _head_failure(name)
+        return (
+            f"{name} fails at the head, so it cannot prove the fix; "
+            "make it pass at the head first."
+        )
     parent = _parent_commit(root, cand.fix_sha)
     if parent is None:
         return f"{name}: {run_recap.no_parent(cand.fix_sha)}."
 
-    def missing() -> None:
-        tally.owe(run_recap.blocked("runner", group, gate), cand)
+    def missing(detail: str) -> None:
+        tally.owe(
+            f"its tests gate {gate_key(group, gate, None)} gave no result on the pre-fix tree {detail}",
+            cand,
+        )
         tally.ran -= 1
 
     return Target(
@@ -239,24 +247,18 @@ def _ci_target(
         )
         return None
     group, gate = owners[0]
-    why = _gate_block(root, group, gate, set(), INSTALLS)
-    if why == "install":
-        return f"{name}: {run_recap.blocked(why, group, gate)}."
-    if why == "language" and group.get("language"):
-        tally.owe(run_recap.blocked(why, group, gate), cand)
+    if group.get("language") not in SUPPORTED_LANGUAGES:
+        tally.owe(run_recap.blocked("language", group, gate), cand)
         return None
-    if why:
-        return _head_failure(name)
-    if not (
-        group.get("language") == "swift"
-        and sys.platform != "darwin"
-        and "xcodebuild" in " ".join(gate["command"])
-    ):
-        try:
-            return _head_target(root, owners[0], cand, timeout, tally)
-        except MissingRunner:
-            pass
-    tally.owe(run_recap.blocked("runner", group, gate), cand)
+    if INSTALLS.get(install_key(group)) is False:
+        return f"{name}: {run_recap.blocked('install', group, gate)}."
+    key = gate_key(group, gate, None)
+    try:
+        return _head_target(root, owners[0], cand, timeout, tally)
+    except NeedsXcode:
+        tally.owe(f"its tests gate {key} needs Xcode on macOS", cand)
+    except NoResult as error:
+        tally.owe(f"its tests gate {key} gave no result at the head {error}", cand)
     return None
 
 
