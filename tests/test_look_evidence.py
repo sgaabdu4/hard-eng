@@ -21,6 +21,7 @@ from test_look_dispute import dispute, record_file, stored
 from test_look_ends import CHOICE, NEW, PLAN
 from test_look_findings_cover import answer, sent_files
 from test_look_full_read import unsent_log
+from test_look_rename import capture, move
 
 project = pytest.fixture(look_project)
 
@@ -43,19 +44,25 @@ def with_decision(project: Path, choice: str = CHOICE, above: str = "") -> int:
     return text.splitlines().index(choice) + 1
 
 
-def fail_first(tmp_path: Path, project: Path, count: int) -> list[Path]:
-    """A run that fails the first of `count` pictures."""
+def fail_first(
+    tmp_path: Path, project: Path, count: int, route: str = ""
+) -> list[Path]:
+    """A run that fails the first of `count` pictures, captured at `route` when it is given."""
     images = make_images(project, count)
+    if route:
+        capture(images[0], project, route)
     install_agent(tmp_path, "claude", count, answer(count, NEW))
     record = run_look(project, "claude", images, extra=["--plan", PLAN])
     assert record["outcome"] == "findings"
     return images
 
 
-def cleared(tmp_path: Path, project: Path, count: int = 1) -> tuple[list[Path], int]:
+def cleared(
+    tmp_path: Path, project: Path, count: int = 1, route: str = ""
+) -> tuple[list[Path], int]:
     """`count` pictures whose one Fail, on the first, a dispute by a Decision line cleared; the dispute also cites a source line."""
     line = with_decision(project)
-    images = fail_first(tmp_path, project, count)
+    images = fail_first(tmp_path, project, count, route)
     cites = [f"{PLAN}:{line}-{line}", f"{NOTE}:1-1"]
     assert dispute(project, images, NEW, cites) == 0
     return images, line
@@ -185,6 +192,20 @@ def test_an_item_that_code_clears_after_a_dispute_keeps_the_dispute_and_its_cite
     assert {key: kept[key] for key in old} == old
     edit(project, how)
     assert sent(tmp_path, project, images, answer(1, NEW))[0] == read
+
+
+def test_a_repeated_item_on_a_renamed_picture_keeps_the_dispute(
+    tmp_path: Path, project: Path
+) -> None:
+    images, _ = cleared(tmp_path, project, route="/leads")
+    next_head(project)
+    images = [move(images[0], project, "renamed.png", "/leads")]
+    files, record = sent(tmp_path, project, images, answer(1, NEW), "--all")
+    assert (files, record["outcome"]) == (["renamed.png"], "clean")
+    assert len(listed(record, "disputes")) == 1
+    edit(project, "moved")
+    capture(images[0], project, "/leads")
+    assert sent(tmp_path, project, images)[0] == ["renamed.png"]
 
 
 def test_a_repeated_item_after_a_stale_dispute_covers_no_later_head(
