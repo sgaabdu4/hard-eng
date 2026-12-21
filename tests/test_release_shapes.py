@@ -176,6 +176,14 @@ ORIGINS = {
     "included-template": gitlab(
         "  extends: .remote\n", MR_PIPELINE + "include:\n  - local: templates.yml\n"
     ),
+    "item-alias": gitlab(
+        "  rules:\n    - *mr\n",
+        MR_PIPELINE
+        + '.items:\n  - &mr\n    if: $CI_PIPELINE_SOURCE == "merge_request_event"\n',
+    ),
+    "job-alias": MR_PIPELINE
+    + ".base: &base\n  environment: staging\n  script: ./deploy.sh\n"
+    + f"  rules:\n{MR_RULE}deploy: *base\n",
     "plain-list": gitlab(f"  rules:\n{MR_RULE}"),
 }
 
@@ -189,6 +197,20 @@ def test_exact_gitlab_lines_print_only_for_rules_written_at_the_job(
     fix = found[0].split(DONE)[1]
     want = GITLAB_RULES_FIX if origin == "plain-list" else GITLAB_MOVE_FIX
     assert fix.startswith(want)
+
+
+def test_a_github_job_written_as_an_alias_gets_the_rule_in_words(
+    released: Path,
+) -> None:
+    text = (
+        github(PR, "github.actor != 'bot'").replace(
+            "  deploy:\n", "  deploy: &deploy\n"
+        )
+        + "  again: *deploy\n"
+    )
+    found = staging_hits_of(released, WORKFLOW, text)
+    assert len(found) == 2
+    assert all(hit.split(DONE)[1].startswith("Make ") for hit in found)
 
 
 OTHER_GITHUB = (
