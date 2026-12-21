@@ -14,8 +14,6 @@ from dependency_graph import (
     expand_dependents,
     impact_inputs,
     is_workflow,
-    names_migrated_caller,
-    own_reason,
     reachable,
     readers_above,
     shared_for,
@@ -110,6 +108,8 @@ GateConfig = TypedDict(
         "shipping": NotRequired[JsonObject],
         "browser": NotRequired[JsonObject],
         "e2e": NotRequired[JsonObject],
+        "nightly_e2e": NotRequired[JsonObject],
+        "text_walls": NotRequired[JsonObject],
         "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
     },
 )
@@ -466,15 +466,14 @@ def changed_packages(
     from update import installed_update_paths, maybe_installed
 
     other = {name for name in names if not maybe_installed(name)}
-    narrowed = packages_for(root, base, other, by_path)
-    if isinstance(narrowed, str) and not names_migrated_caller(root, base, narrowed):
+    first: list[str] = []
+    narrowed = packages_for(root, base, other, by_path, first)
+    if isinstance(narrowed, str):
         return narrowed
-    cleared = installed_update_paths(root, base)
-    kept = narrowed if isinstance(narrowed, str) else selected
-    if names - other - cleared:
-        return kept
-    if isinstance(narrowed, str) or narrowed == set(by_path):
-        return own_reason(root, base, other - cleared, by_path) or kept
+    if narrowed == set(by_path):
+        return f"the project's own changes reach every package, {first[0]} among them."
+    if (names - other) - installed_update_paths(root, base):
+        return selected
     print(
         "Hard Eng update in this change matches its verified release; checking the "
         "packages the other changes affect.",
@@ -504,14 +503,21 @@ def runs_checks(root: Path, base: str, name: str) -> bool:
 
 
 def packages_for(
-    root: Path, base: str, names: set[str], by_path: dict[str, Group]
+    root: Path,
+    base: str,
+    names: set[str],
+    by_path: dict[str, Group],
+    first: list[str] | None = None,
 ) -> set[str] | str:
+    """The packages that these names select, or why it is every package; `first` receives the first name that selects one."""
     from plans import is_documentation, is_plan_capture, plan_folders
 
     inputs = {path: impact_inputs(group) for path, group in by_path.items()}
     folders = plan_folders(root)
     selected: set[str] = set()
     for name in sorted(names):
+        if first is not None and not selected:
+            first[:] = [name]
         if runs_checks(root, base, name):
             return f"{name} changes how every package is checked."
         if name == DEBT_FILE:
