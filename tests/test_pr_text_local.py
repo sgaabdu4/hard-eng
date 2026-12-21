@@ -119,6 +119,29 @@ def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
         assert "UI changes require distinct Before and After" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("folder", ["Users", "home"])
+def test_home_folder_in_a_pr_body(folder: str) -> None:
+    from pr_text import body_problems
+
+    path = f"/{folder}/sample/brief.md"
+    line = len(_VALID.splitlines()) + 1
+    body = f"{_VALID}Brief: {path}\n\nfile://{path}\n"
+    assert body_problems(body) == [
+        f"PR body:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
+        for number in (line, line + 2)
+    ]
+    assert body_problems(body.replace(path, "~/x")) == []
+
+
+@pytest.mark.parametrize(
+    "path", ["~/x", "$HOME/x", "/home/<name>/x", "lib/features/home/x"]
+)
+def test_a_portable_path_in_a_pr_body_passes(path: str) -> None:
+    from pr_text import body_problems
+
+    assert body_problems(f"{_VALID}Brief: {path}\n") == []
+
+
 def test_a_body_that_does_not_open_with_summary_fails() -> None:
     from pr_text import body_problems
 
