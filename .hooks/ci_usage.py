@@ -339,7 +339,12 @@ def _release_revision(event: dict[str, JsonValue], base_branch: str) -> str | No
 
 
 def covering_revision(
-    root: Path, base: str, ref: str, release: str, contained_only: bool = False
+    root: Path,
+    base: str,
+    ref: str,
+    release: str,
+    contained_only: bool = False,
+    revision: str = "HEAD",
 ) -> str:
     """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a ShippingError says why none is."""
     from shipping import ShippingError, _repo, _sha, git
@@ -352,7 +357,8 @@ def covering_revision(
             _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow"),
             _sha(base, "push base"),
             ref.removeprefix("refs/heads/"),
-            contained_only=contained_only,
+            revision,
+            contained_only,
         )
     else:
         head = release
