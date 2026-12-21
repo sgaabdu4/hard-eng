@@ -183,6 +183,21 @@ def test_shared_package_paths_cannot_hide_a_declared_document_input(
     assert affected_groups(repository, groups, "HEAD") == groups
 
 
+def test_a_check_with_no_base_keeps_every_group(repository: Path) -> None:
+    groups: list[Group] = [
+        {"path": "lib", "checks": [], "depends_on": []},
+        {"path": "other", "checks": [], "depends_on": []},
+        {"path": ".", "checks": []},
+    ]
+    (repository / "lib").mkdir()
+    (repository / "lib/a.py").write_text("change")
+    assert [g["path"] for g in affected_groups(repository, groups, "HEAD")] == [
+        "lib",
+        ".",
+    ]
+    assert affected_groups(repository, groups, None) == groups
+
+
 @pytest.mark.parametrize(
     "docs",
     [
