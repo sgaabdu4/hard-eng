@@ -54,7 +54,9 @@ def test_home_folder_in_a_plan(
         *[f"/Users/{name}" for name in ("", ".a", "-a")],
     ],
 )
-def test_a_plan_can_name_a_folder_without_a_home_path(tmp_path: Path, line: str) -> None:
+def test_a_plan_can_name_a_folder_without_a_home_path(
+    tmp_path: Path, line: str
+) -> None:
     root = switch_root(tmp_path, "PLAN.md", "Title\n")
     (root / "PLAN.md").write_text(f"Title\n{line}\n")
     validate_suppressions(root, "HEAD")
