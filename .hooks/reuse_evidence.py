@@ -15,6 +15,7 @@ NOT_COVERED = (
 )
 
 Record = dict[str, JsonValue]
+Local = tuple[str, int, str]
 
 
 def reuse_command(root: Path, job: str, base: str) -> int:
@@ -28,17 +29,9 @@ def reuse_command(root: Path, job: str, base: str) -> int:
 
 
 def _answer(root: Path, job: str, base: str) -> tuple[bool, str]:
-    own = os.environ.get("GITHUB_JOB", "")
-    if job != own:
-        return (
-            False,
-            f"--job {job} names another job; GITHUB_JOB is {own or 'not set'}.",
-        )
-    try:
-        if refusal := _workflow_refusal(root, job):
-            return False, refusal
-    except (ValueError, OSError, ImportError) as error:
-        return False, f"the workflow file cannot be read: {error}."
+    local = _local(root, job)
+    if isinstance(local, str):
+        return False, local
     try:
         covered = _covering(root, base)
     except (ValueError, OSError) as error:
@@ -46,21 +39,43 @@ def _answer(root: Path, job: str, base: str) -> tuple[bool, str]:
     if covered is None:
         return False, NOT_COVERED
     try:
-        return _evidence(root, job, *covered)
+        return _evidence(root, job, local, *covered)
     except (ValueError, OSError) as error:
         return False, f"the lookup failed: {error}."
 
 
-def _workflow_refusal(root: Path, job: str) -> str | None:
-    """Why the checkout's workflow file lets another job's record carry the name `job`; None when only this job can."""
-    from ci_jobs import workflow_jobs
+def _local(root: Path, job: str) -> Local | str:
+    """The repository, the run now and the workflow file, each read from the environment or the checkout before any host call; else why one refuses."""
     from ci_usage import _workflow_path
-    from shipping import ShippingError
+    from shipping import _repo
 
+    own = os.environ.get("GITHUB_JOB", "")
+    if job != own:
+        return f"--job {job} names another job; GITHUB_JOB is {own or 'not set'}."
     path = _workflow_path()
     if not path:
         return "GITHUB_WORKFLOW_REF names no workflow file."
+    try:
+        if refusal := _workflow_refusal(root, path, job):
+            return refusal
+    except (ValueError, OSError, ImportError) as error:
+        return f"the workflow file cannot be read: {error}."
+    current = os.environ.get("GITHUB_RUN_ID", "")
+    if not (current.isascii() and current.isdigit() and int(current) > 0):
+        return "GITHUB_RUN_ID is not a run id."
+    try:
+        repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
+    except ValueError:
+        return "GITHUB_REPOSITORY is not an owner/name repository."
+    return repository, int(current), path
+
+
+def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
+    """Why the checkout's workflow file lets another job's record carry the name `job`; None when only this job can."""
     import yaml
+
+    from ci_jobs import workflow_jobs
+    from shipping import ShippingError
 
     try:
         jobs = workflow_jobs(yaml.safe_load((root / path).read_text(encoding="utf-8")))
@@ -108,17 +123,13 @@ def _covering(root: Path, base: str) -> tuple[str, tuple[str, ...]] | None:
 
 
 def _evidence(
-    root: Path, job: str, head: str, events: tuple[str, ...]
+    root: Path, job: str, local: Local, head: str, events: tuple[str, ...]
 ) -> tuple[bool, str]:
     """The newest allowed run on `head` decides; a record that skipped a step leads back at most two steps to the run that did the work."""
-    from ci_usage import _workflow_path
-    from shipping import ShippingError, _repo, _text
+    from shipping import _text
 
-    current = os.environ.get("GITHUB_RUN_ID", "")
-    if not current.isdigit():
-        raise ShippingError("GITHUB_RUN_ID is not set")
-    repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
-    left_out = {int(current): "is this run"}
+    repository, current, workflow = local
+    left_out = {current: "is this run"}
     runs, back = _runs(root, repository, head), 0
     while True:
         refused: list[str] = []
@@ -126,7 +137,7 @@ def _evidence(
             run
             for run in runs
             if not _left_out(
-                refused, run, repository, head, left_out, (_workflow_path(), events)
+                refused, run, repository, head, left_out, (workflow, events)
             )
         ]
         if not kept:
