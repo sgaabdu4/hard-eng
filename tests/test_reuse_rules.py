@@ -41,6 +41,31 @@ def test_example(tmp_path: Path) -> None:
     assert workflow_kinds(tmp_path, {WORKFLOW: block}, set()) == []
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Steps before the reuse step have no `if`.",
+        "Give the reuse step an `id`.",
+        "`if: steps.<id>.outputs.reused != 'true'`",
+        "Omit the job `name`, or set it to the job key.",
+        "Read no secret except `secrets.GITHUB_TOKEN`",
+        "Write each `hard-eng.py` command as plain text.",
+        "Skip work only through the step's `if`",
+    ],
+)
+def test_guidance_actions(words: str) -> None:
+    assert words in (REFERENCES / "ci-reuse.md").read_text()
+
+
+def test_link_line_says_when() -> None:
+    line = next(
+        line
+        for line in (REFERENCES / "integrations.md").read_text().splitlines()
+        if "Release flow =" in line
+    )
+    assert "To skip a heavy job when this tree already passed, see [CI reuse]" in line
+
+
 HEADER = "CI reuse: Keep the steps that did the work visible in the job record."
 JOB = f"{WORKFLOW} job tests"
 SETUP = f"{JOB} step 1"
@@ -52,12 +77,18 @@ COMMAND = f"{UV} {CALL}"
 GATE = "steps.prior.outputs.reused != 'true'"
 TEST = "./scripts/test.sh"
 LAST = f"      - if: {GATE}\n        run: {TEST}\n"
-PLAIN = f"{ASK}: write the reuse step in the plain form."
-ONLY = f"{WORK}: use only if: {GATE}."
-BEFORE = f"{SETUP}: remove if before the reuse step."
-AFTER = f"{ASK}: put at least one gated work step after reuse."
+PLAIN = (
+    f"{ASK}: write the reuse command in a step's `run`, "
+    "exactly as in ci-reuse.md, with only `--job <job key>`."
+)
+ONLY = f"{WORK}: set this step's `if` to exactly `{GATE}`."
+BEFORE = f"{SETUP}: remove the `if` key: steps before the reuse step always run."
+AFTER = (
+    f"{ASK}: add a work step after the reuse step. Set its `if` to exactly "
+    "`steps.<id>.outputs.reused != 'true'`, with the `id` of the reuse step."
+)
 OTHER = "move the step that names hard-eng.py to a job without reuse."
-SECRET = "remove outside secrets or run this job without reuse."
+SECRET = "use no secret except `secrets.GITHUB_TOKEN`, or run this job without reuse."
 
 
 def _change(old: str, new: str) -> str:
@@ -222,13 +253,13 @@ def test_asked_job(tmp_path: Path, args: str) -> None:
         (
             "id: prior",
             "id: prior\n        if: success()",
-            f"{ASK}: remove if from the reuse step.",
+            f"{ASK}: remove the `if` key: the reuse step always runs.",
         ),
         ("- uses:", "- if: false\n        uses:", BEFORE),
         (LAST, "", AFTER),
         (LAST, f"      - run: {COMMAND}\n{LAST}", f"{WORK}: keep only one reuse step."),
         (LAST, f"      - run: {TEST}\n", ONLY),
-        (LAST, f"{LAST}      - run: another\n", f"{JOB} step 4: use only if: {GATE}."),
+        (LAST, f"{LAST}      - run: another\n", ONLY.replace(WORK, f"{JOB} step 4")),
     ],
 )
 def test_step(tmp_path: Path, old: str, new: str, repair: str) -> None:
@@ -335,7 +366,7 @@ def test_keys(tmp_path: Path, scope: str, key: str, valid: bool) -> None:
         step = job["steps"][0 if key in ("uses", "with") else 2]
         step[key] = STEP_KEYS.get(key, True)
         where = WORK
-    repair = f"{where}: remove {key} or run this job without reuse."
+    repair = f"{where}: remove the `{key}` key or run this job without reuse."
     _check(tmp_path, yaml.safe_dump(workflow), *([] if valid else [repair]))
 
 
@@ -738,7 +769,7 @@ def test_command_alias(tmp_path: Path) -> None:
                 "      - id: prior"
             ),
             "SKSS",
-            f"{ASK}: remove if before the reuse step.",
+            BEFORE.replace(SETUP, ASK),
         ),
         (GATE, GATE + " && false", "SSK", ONLY),
         (
