@@ -43,7 +43,9 @@ Node = dict[str, object]
 
 
 def outline(text: str) -> Node:
-    """Each key's inline value under '', its list items under '-' and the mappings among them under '-:', nested by indent; enough of YAML for triggers, jobs and conditions."""
+    """Each key's inline value under '', its list items under '-' and the mappings among them under '-:', nested by indent; enough of YAML for triggers, jobs and conditions. When PyYAML loads the text, its document in that shape, so a folded value or an inline mapping arrives whole."""
+    if (document := parsed(text)) is not None:
+        return node_of(document[0])
     root: Node = {}
     stack: list[tuple[int, Node]] = [(-1, root)]
     block: tuple[int, Node] | None = None
@@ -62,6 +64,56 @@ def outline(text: str) -> Node:
         block, opened = add_key(stack, depth, stripped)
         owner = opened or owner
     return root
+
+
+def parsed(text: str) -> tuple[object] | None:
+    """The document that PyYAML loads from the text; None without PyYAML or when the text does not load."""
+    try:
+        import yaml
+
+        from gitlab_ci import load_ci_yaml
+    except ImportError:
+        return None
+    try:
+        return (load_ci_yaml(text),)
+    except yaml.YAMLError:
+        return None
+
+
+def node_of(value: object) -> Node:
+    """A parsed YAML value in the shape that `outline` builds: a mapping's keys (YAML 1.1 reads the key `on` as true), a list's items as text with the mappings among them but for `!reference` items, a scalar as its text on one line."""
+    if isinstance(value, dict):
+        return {
+            VALUE: "",
+            **{
+                ("on" if key is True else str(key)): node_of(v)
+                for key, v in value.items()
+            },
+        }
+    if isinstance(value, list):
+        return {
+            VALUE: "",
+            ITEMS: [item_text(item) for item in value],
+            NODES: [
+                {str(key): node_of(v) for key, v in item.items()}
+                for item in value
+                if isinstance(item, dict) and "!reference" not in item
+            ],
+        }
+    return {VALUE: item_text(value)}
+
+
+def item_text(value: object) -> str:
+    if isinstance(value, dict):
+        key, item = next(iter(value.items()), ("", ""))
+        return f"{key}: {item_text(item)}".strip() if key != "!reference" else key
+    if isinstance(value, bool):
+        return str(value).lower()
+    return (
+        ""
+        if value is None or isinstance(value, list)
+        else str(value).replace("\n", " ").strip()
+    )
 
 
 def content_lines(text: str) -> list[tuple[int, str]]:

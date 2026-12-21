@@ -292,7 +292,8 @@ def configure_gitlab_ci(
         print(f"GitLab CI: {TOKEN_HINT}.", file=sys.stderr)
 
 
-def _load_gitlab_yaml(text: str) -> object:
+def load_ci_yaml(text: str) -> object:
+    """The YAML document of a CI file, with each GitLab `!reference` as a mapping of that one key; raises ImportError without PyYAML and yaml.YAMLError when it does not load."""
     import yaml
 
     class _GitLabLoader(yaml.SafeLoader):
@@ -819,7 +820,7 @@ def _parse_pipeline(text: str) -> dict[object, object]:
     import yaml
 
     try:
-        raw = _load_gitlab_yaml(text)
+        raw = load_ci_yaml(text)
     except yaml.YAMLError as error:
         raise ValueError("cannot be read as YAML") from error
     resolved = _resolve_references(raw, raw) if isinstance(raw, dict) else None
