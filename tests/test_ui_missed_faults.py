@@ -455,8 +455,9 @@ PAINTS = {
     "picture-over-transparent": f'.card{{background:transparent url("{PICTURE}") center/cover}}',
     "unpainted": "",
     "invisible-picture": f'.card{{background:url("{PICTURE}") center/cover;opacity:0}}',
+    "small-picture-at-the-right": f'.card{{background:url("{PICTURE}") right center / 24px no-repeat}}',
 }
-UNCOVERED = ("unpainted", "invisible-picture")
+UNCOVERED = ("unpainted", "invisible-picture", "small-picture-at-the-right")
 TARGETS = {
     "link": "<a href=/x>Filters</a>",
     "button": "<button>Filters</button>",
