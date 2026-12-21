@@ -326,15 +326,29 @@ def owner_of(root: Path, folder: str) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("fallow", "folder", "absent"),
+    ("fallow", "folder", "absent", "places"),
     [
-        (True, "", False),
-        (False, "", False),
-        (True, "", True),
-        (True, "web", False),
-        (True, "component/inner", False),
+        (True, "", False, "root-root"),
+        (False, "", False, "root-root"),
+        (True, "", True, "root-root"),
+        (True, "web", False, "root-root"),
+        (True, "component/inner", False, "root-root"),
+        (True, "web", False, "package-root"),
+        (True, "web", False, "package-package"),
+        (True, "component/inner", False, "package-root"),
+        (True, "component/inner", False, "package-package"),
     ],
-    ids=["fallow", "no-fallow", "absent-on-disk", "package-in-a-folder", "submodule"],
+    ids=[
+        "fallow",
+        "no-fallow",
+        "absent-on-disk",
+        "package-in-a-folder",
+        "submodule",
+        "folder-checked-inside-run-from-root",
+        "folder-checked-inside-run-inside",
+        "submodule-checked-inside-run-from-root",
+        "submodule-checked-inside-run-inside",
+    ],
 )
 def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_function_records(
     tmp_path: Path,
@@ -342,8 +356,10 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
     fallow: bool,
     folder: str,
     absent: bool,
+    places: str,
 ) -> None:
-    """The printed `git rm` runs word for word from the project root and untracks the map in the repository that holds it, a submodule too, and changes no other index entry."""
+    """The check starts in the project root or in the package folder, and the printed `git rm` runs word for word from the project root or from the package folder: it names the package folder by its absolute path, so it untracks the map in the repository that holds it, a submodule too, and changes no other index entry."""
+    started, ran = places.split("-")
     root = tmp_path / "project"
     git(tmp_path, "init", "-q", "project")
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Fixture")
@@ -375,20 +391,20 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
         fake_fallow(tmp_path, monkeypatch, [span])
     else:
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    monkeypatch.chdir(root)
+    monkeypatch.chdir(package if started == "package" else root)
     sources = {package / "src/grade.ts"}
     with pytest.raises(ValueError) as refused:
         line_coverage(lcov, "lcov-tests", package, sources)
     assert tracked.exists() is not absent
     assert absent or tracked.read_text() == '{"project": "map"}'
-    name = f"{folder}/{MAP}".lstrip("/")
     assert str(refused.value) == (
-        f"{name} is tracked by Git, but Hard Eng writes this map from each Bun "
-        "test run. Remove it from Git and ignore it: "
-        f"`git -C {folder or '.'} rm --cached -- {MAP}`."
+        f"{package.resolve() / MAP} is tracked by Git, but Hard Eng writes this map "
+        "from each Bun test run. Remove it from Git and ignore it: "
+        f"`git -C {shlex.quote(str(package.resolve()))} rm --cached -- {MAP}`."
     )
     printed = shlex.split(str(refused.value).split("`")[1])
-    subprocess.run(printed, cwd=root, check=True, capture_output=True)
+    where = package if ran == "package" else root
+    subprocess.run(printed, cwd=where, check=True, capture_output=True)
     gone = f"{Path(folder).relative_to(owner.relative_to(root))}/{MAP}".lstrip("./")
     assert {repository: index(repository) for repository in before} == {
         repository: [e for e in entries if not e.endswith(f"\t{gone}")]
