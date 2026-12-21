@@ -378,7 +378,7 @@ def test_a_clean_record_gives_the_verdict_beside_a_findings_record(
     beside_a_fail(tmp_path, project, images[1], "bad-1.png")
     files, record = sent(tmp_path, project, images)
     assert (files, record["outcome"]) == ([], "clean")
-    assert not any(": Fail" in str(line) for line in cast(list[str], record["rules"]))
+    assert not any(": Fail" in line for line in cast(list[str], record["rules"]))
 
 
 def test_the_same_set_at_the_same_head_is_read_again_after_one_key_changed(
