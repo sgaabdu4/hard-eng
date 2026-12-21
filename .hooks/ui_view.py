@@ -968,7 +968,7 @@ for (const el of document.body.querySelectorAll("*")) {
     seen ??= first;
     cover = first.by;
     if (seen.layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
-      found.push({ rule: "covered-text", at: key, by: cover });
+      found.push({ rule: "covered-text", at: key, by: seen.by });
     }
   }
   const item = [key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover];
