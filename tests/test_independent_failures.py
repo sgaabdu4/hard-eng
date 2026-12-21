@@ -1,6 +1,7 @@
 """Cross-check failure handling against validation and the faults planted in plans."""
 
 import json
+import re
 from itertools import combinations
 from pathlib import Path
 from types import ModuleType
@@ -21,7 +22,8 @@ import run_recap
 from conftest import commit, git, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
-from plan_order import RegressionCandidate
+from plan_order import RegressionCandidate, order_problem
+from plan_parent import fault_entries
 from test_debt import ruff_lint
 from test_failure_recap import BLOCK, TWO, _checked
 from test_plan_order import FIX, PLAN, REGRESSION, ROW, TEST, fix_plan, plan
@@ -590,3 +592,106 @@ def test_one_default_check_reports_three_unrelated_faults(
     assert entry_point(runner, monkeypatch, [*check[:2], "--full", *check[2:]]) == 1
     assert verdict(capsys.readouterr().out)[-1] == "FAIL dead-code-duplicates"
     assert SCAN_RUN in fallow_runs(tmp_path)
+
+
+TAX_TEST = "def test_tax():\n    assert True\n"
+WORDS = {
+    "changed": [FIX],
+    "name": ["total"],
+    "mixed": [FIX, "total"],
+    "unchanged": ["src/old.py"],
+}
+
+
+def _word_case(
+    root: Path, monkeypatch: pytest.MonkeyPatch, words: str, test: str, mode: str
+) -> list[str]:
+    write(
+        root, {"src/old.py": "x = 0\n"} | ({TEST: TAX_TEST} if test == "base" else {})
+    )
+    base = commit(root, "base")
+    named = ", ".join(f"`{word}`" for word in WORDS[words])
+    write(
+        root,
+        {
+            PLAN: fix_plan(
+                f"- [ ] Regression: the total skips tax; {named} → `{TEST}::test_tax`"
+            )
+        },
+    )
+    commit(root, "plan")
+    steps = [(FIX, "x = 1\n"), (TEST, TAX_TEST)]
+    for name, text in steps if test == "late" else [(TEST, TAX_TEST), (FIX, "x = 1\n")]:
+        if not (name == TEST and test == "base"):
+            write(root, {name: text})
+            commit(root, name)
+    if mode == "push":
+        monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
+    else:
+        monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    try:
+        order_problem(root, base)
+    except ValueError as error:
+        return sorted(
+            re.sub(r"commit [0-9a-f]{12}", "commit <sha>", e)
+            for e in fault_entries(error)
+        )
+    return []
+
+
+def _unchanged(*words: str) -> str:
+    named = ", ".join(f"`{word}`" for word in words)
+    return (
+        f"{PLAN}: the Regression row of `{TEST}::test_tax` names {named}, which no "
+        "commit of this branch changes; name each fixed file by its path"
+    )
+
+
+@pytest.mark.parametrize("words", ["name", "mixed"])
+def test_a_regression_word_that_no_commit_changes_is_a_plan_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, words: str
+) -> None:
+    assert _word_case(repository, monkeypatch, words, "before", "full") == [
+        _unchanged("total")
+    ]
+
+
+WORD_FAMILIES = [
+    f"{words}-{test}-{mode}"
+    for words in WORDS
+    for test in ("before", "late", "base")
+    for mode in ("full", "push")
+]
+
+
+LATE = (
+    f"{PLAN}: regression first — `{TEST}::test_tax` was added in commit <sha>, with "
+    "or after the fix in commit <sha>; commit the failing test first: rebuild the "
+    "branch so that this commit comes first, then push it again"
+)
+BASE_WORDS = {family: list[str]() for family in WORD_FAMILIES} | {
+    "changed-late-full": [LATE],
+    "changed-late-push": [LATE],
+    "mixed-late-full": [LATE],
+    "mixed-late-push": [LATE],
+}
+NEW_WORDS = {
+    f"{words}-{test}-{mode}": [_unchanged(word)]
+    for words, word in (
+        ("name", "total"),
+        ("mixed", "total"),
+        ("unchanged", "src/old.py"),
+    )
+    for test in ("before", "late")
+    for mode in ["full"]
+}
+
+
+def test_the_word_rule_keeps_every_base_result_without_a_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for family in WORD_FAMILIES:
+        root = tmp_path / family
+        init(root)
+        wanted = sorted(BASE_WORDS[family] + NEW_WORDS.get(family, []))
+        assert _word_case(root, monkeypatch, *family.split("-")) == wanted, family
