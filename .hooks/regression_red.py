@@ -39,6 +39,7 @@ from regression_reports import (
     judge_junit,
     judge_outcome,
     judge_xcode_summary,
+    missing_runner,
     resolve_head_node,
 )
 from regression_shell import expand_shell_value as _expand_shell_value
@@ -67,6 +68,7 @@ class Target:
     group: Group
     gate: Gate
     fix_sha: str = ""
+    on_missing: Callable[[], None] | None = None
 
 
 def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
@@ -677,6 +679,37 @@ def _bun_load_failure(
     )
 
 
+class MissingRunner(Exception):
+    """The selected runner could not start on this machine."""
+
+
+def run_proof(
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout: float, report: Path | None
+) -> subprocess.CompletedProcess[str]:
+    try:
+        ran = run_in_group(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            errors="replace",
+        )
+    except FileNotFoundError as error:
+        if report is not None and error.filename == cmd[0]:
+            raise MissingRunner from error
+        raise
+    if (
+        report is not None
+        and ran.returncode
+        and missing_runner(cmd, ran)
+        and not report.exists()
+    ):
+        raise MissingRunner
+    return ran
+
+
 def _run_one_target(
     root: Path,
     tree: Path,
@@ -709,15 +742,13 @@ def _run_one_target(
     if lang in {"python", "javascript"}:
         junit_path.unlink(missing_ok=True)
     try:
-        ran = run_in_group(
-            cmd,
-            cwd=work_cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            errors="replace",
+        ran = run_proof(
+            cmd, work_cwd, env, timeout, junit_path if item.on_missing else None
         )
+    except MissingRunner:
+        assert item.on_missing is not None
+        item.on_missing()
+        return None
     except (subprocess.TimeoutExpired, OSError) as error:
         launch = lang == "dart" and isinstance(error, OSError)
         verb = "could not start" if launch else "did not run and fail"
@@ -733,17 +764,8 @@ def _run_one_target(
         return judge_xcode_summary(
             summary.stdout or "", item.path, item.name, item.pre_fix
         )
-    if lang == "python":
-        return judge_junit(
-            junit_path,
-            ran.returncode,
-            ran.stdout or "",
-            item.path,
-            item.name,
-            item.pre_fix,
-        )
-    if lang == "javascript":
-        if problem := _bun_load_failure(item, ran):
+    if lang in {"python", "javascript"}:
+        if lang == "javascript" and (problem := _bun_load_failure(item, ran)):
             return problem
         return judge_junit(
             junit_path,
@@ -752,7 +774,7 @@ def _run_one_target(
             item.path,
             item.name,
             item.pre_fix,
-            lang="javascript",
+            lang=lang,
             exact=exact,
         )
     return judge_outcome(
