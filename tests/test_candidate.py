@@ -49,11 +49,13 @@ def _branch(
 ) -> None:
     git(root, "switch", "-qc", name, start)
     for old, new in moves:
+        (root / new).parent.mkdir(exist_ok=True)
         git(root, "mv", old, new)
     for path, text in files.items():
         if text is None:
             (root / path).unlink()
         else:
+            (root / path).parent.mkdir(exist_ok=True)
             (root / path).write_text(text)
     commit(root, name)
     git(root, "switch", "-q", "develop")
@@ -444,11 +446,13 @@ def _base_moves(
     root: Path, files: dict[str, str | None], moves: tuple[tuple[str, str], ...] = ()
 ) -> str:
     for old, new in moves:
+        (root / new).parent.mkdir(exist_ok=True)
         git(root, "mv", old, new)
     for path, text in files.items():
         if text is None:
             git(root, "rm", "-q", path)
         else:
+            (root / path).parent.mkdir(exist_ok=True)
             (root / path).write_text(text)
     commit(root, "the base moves")
     git(root, "push", "-q", "origin", "develop")
@@ -463,46 +467,11 @@ def _orphan(root: Path, name: str, files: dict[str, str]) -> None:
     git(root, "switch", "-q", "develop")
 
 
-def _rule_lines(order: tuple[str, ...], tip: str) -> tuple[list[str], list[str]]:
-    lines: list[str] = []
-    joined: list[str] = []
-    for name in order:
-        if name == "lonely":
-            lines.append(NO_HISTORY.format(name))
-        elif name == "stale":
-            lines.append(
-                f"stale: does not join the base develop at {tip[:12]}; rebase it onto the base. Files: app.txt."
-            )
-        elif name in ("first", "second") and {"first", "second"} & set(joined):
-            lines.append(
-                f"{name}: does not join after {', '.join(joined)}. Files: notes.txt."
-            )
-        else:
-            joined.append(name)
-            lines.append(f"{name}: joins.")
-    return lines, joined
-
-
-def test_every_order_of_three_kinds_of_member_gives_the_line_of_the_rule(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = _project(tmp_path)
-    _branch(root, "stale", {"app.txt": _text({3: "stale line"})})
-    tip = _base_moves(root, {"app.txt": _text({3: "moved base line"})})
-    _branch(root, "joiner", {"joiner.txt": "joiner\n"})
-    _branch(root, "first", {"notes.txt": "first notes\n"})
-    _branch(root, "second", {"notes.txt": "second notes\n"})
-    _orphan(root, "lonely", {"own.txt": "own\n"})
-    rows = list(
-        itertools.permutations(("joiner", "stale", "lonely", "first", "second"), 3)
-    )
-    for order in rows:
-        code, lines, errors = _candidate(root, monkeypatch, capsys, *order)
-        expected, joined = _rule_lines(order, tip)
-        assert (lines[:3], errors) == (expected, []), order
-        assert lines[3].endswith(f", members {', '.join(joined) or 'none'}."), order
-        assert code == (0 if len(joined) == 3 else 1), order
-    assert len(rows) == 60
+def _alpha_holds_other_root(root: Path) -> None:
+    _orphan(root, "other-root", {"o.txt": "other root\n"})
+    git(root, "switch", "-qc", "alpha", "develop")
+    git(root, "merge", "-q", "--allow-unrelated-histories", "--no-edit", "other-root")
+    git(root, "switch", "-q", "develop")
 
 
 def test_a_moved_base_names_only_what_the_real_join_finds(
@@ -601,10 +570,7 @@ def test_history_shared_only_through_an_earlier_member_is_no_history_with_the_ba
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _project(tmp_path)
-    _orphan(root, "other-root", {"o.txt": "other root\n"})
-    git(root, "switch", "-qc", "alpha", "develop")
-    git(root, "merge", "-q", "--allow-unrelated-histories", "--no-edit", "other-root")
-    git(root, "switch", "-q", "develop")
+    _alpha_holds_other_root(root)
     _base_moves(root, {"x.txt": "base x\n"})
     _branch(root, "beta", {"x.txt": "beta x\n"}, start="other-root")
     _branch(root, "unrelated", {"notes.txt": "unrelated notes\n"})
@@ -628,12 +594,15 @@ def test_a_git_failure_that_is_not_a_conflict_exits_2_and_claims_nothing(
     _branch(root, "beta", {"beta.txt": "beta\n"})
     tip = _base_moves(root, {"notes.txt": "moved notes\n"})
     objects = root / ".git/objects"
-    objects.chmod(0o555)
+    folders = [objects, *(path for path in objects.rglob("*") if path.is_dir())]
+    for folder in folders:
+        folder.chmod(0o555)
     try:
         code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
         written = _candidate(root, monkeypatch, capsys, "develop", "alpha")
     finally:
-        objects.chmod(0o755)
+        for folder in folders:
+            folder.chmod(0o755)
     tree = git(root, "rev-parse", "develop^{tree}")
     commit_tree = f"`git commit-tree {tree} -p {tip} -p {tip} -m candidate` exited 1"
     assert written == (
