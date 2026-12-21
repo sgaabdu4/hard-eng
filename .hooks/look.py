@@ -781,6 +781,16 @@ def head_and_tree(root: Path) -> list[str]:
     return [head, tree]
 
 
+def sent_line(sent: int, digests: list[str], covered: set[str]) -> str:
+    """How many pictures of the run the reviewer gets, an earlier read holds back and code refused; the three counts add up to the pictures of the run."""
+    held = sum(digest in covered for digest in digests)
+    refused = len(digests) - sent - held
+    return (
+        f"Hard Eng: look: sent {sent} of {len(digests)} pictures to the reviewer; held back {held}"
+        + (f"; {refused} not sent because of measured findings" if refused else "")
+    )
+
+
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
     from look_passes import announce_carry, base_point, branch_point, with_passes
@@ -836,10 +846,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         for i, d in zip(images, digests, strict=True)
         if d not in covered and d not in skipped
     ]
-    print(
-        f"Hard Eng: look: sent {len(sent)} of {len(images)} pictures to the reviewer; "
-        f"held back {len(covered)}"
-    )
+    print(sent_line(len(sent), digests, covered))
     rules = plan_rules(root, Path(args.plan), head) if args.plan else None
     fresh = (
         review(
