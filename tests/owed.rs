@@ -1,8 +1,11 @@
+use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
+use ast_grep_language::SupportLang;
 use hard_eng::jobs::{self, Expected};
-use hard_eng::owed::{Line, State, Why, command, end_line, ledger};
+use hard_eng::owed::{self, Line, State, Why, command, end_line};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::path::Path;
 use std::process::Command;
 
 const TREE: &str = "abc123";
@@ -39,7 +42,7 @@ fn record(name: &str, result: Outcome) -> Record {
             base: BASE.into(),
             paths: vec![],
         },
-        inputs: "inputs".into(),
+        inputs: format!("key-{name}"),
         result,
         evidence: Evidence::ToolReport {
             path: format!("{name}.report"),
@@ -60,10 +63,19 @@ fn owed(why: Why, command: &str) -> State {
     }
 }
 
-fn incomplete(lines: &[Line]) -> String {
-    let text = end_line(lines);
+fn keys() -> BTreeMap<String, Option<String>> {
+    JOBS.into_iter()
+        .map(|name| (name.into(), Some(format!("key-{name}"))))
+        .collect()
+}
+
+fn ledger(expected: &[Expected], records: &Records, tree: &str, base: &str) -> Vec<Line> {
+    owed::ledger(expected, records, &keys(), tree, base, None, None)
+}
+
+fn readiness(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    for word in [
+    [
         "ready",
         "ship",
         "merge",
@@ -71,10 +83,23 @@ fn incomplete(lines: &[Line]) -> String {
         "complete",
         "green",
         "all passed",
-    ] {
-        assert!(!lower.contains(word), "{word} in {text}");
-    }
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+fn incomplete(lines: &[Line]) -> String {
+    let text = end_line(lines);
+    assert!(!readiness(&text), "{text}");
     text
+}
+
+#[test]
+fn success_words_are_detected_only_as_whole_words() {
+    assert!(!readiness("2 passed here, 1 failed, 0 owed"));
+    for text in ["check: pass,", "verify: pass (2 jobs)", "decide: allow"] {
+        assert!(readiness(text), "{text}");
+    }
 }
 
 #[test]
@@ -97,7 +122,10 @@ fn two_failures_count_together() {
     let lines = ledger(&expected(&JOBS), &records, TREE, BASE);
     assert_eq!(lines[0].state, State::Failed);
     assert_eq!(lines[3].state, State::Failed);
-    assert_eq!(incomplete(&lines), "4 passed here, 2 failed, 0 owed");
+    assert_eq!(
+        incomplete(&lines),
+        "4 passed here, 2 failed: js-format, js-types, 0 owed"
+    );
 }
 
 #[test]
@@ -122,7 +150,7 @@ fn check_alone_owes_both_verify_jobs_even_with_a_failure() {
     assert_eq!(lines[1].state, State::Failed);
     assert_eq!(
         incomplete(&lines),
-        format!("3 passed here, 1 failed, {debts}")
+        format!("3 passed here, 1 failed: js-lint, {debts}")
     );
 }
 
@@ -195,7 +223,7 @@ fn coverage_needs_a_failed_test() {
         lines[5].state,
         owed(Why::NeedsJob(jobs::TEST.into()), VERIFY)
     );
-    assert!(incomplete(&lines).starts_with("4 passed here, 1 failed, 1 owed"));
+    assert!(incomplete(&lines).starts_with("4 passed here, 1 failed: js-test, 1 owed"));
 }
 
 #[test]
@@ -207,7 +235,10 @@ fn a_passed_test_leaves_coverage_to_its_own_record() {
     );
     let lines = ledger(&expected(&JOBS), &records, TREE, BASE);
     assert_eq!(lines[5].state, State::Failed);
-    assert_eq!(incomplete(&lines), "5 passed here, 1 failed, 0 owed");
+    assert_eq!(
+        incomplete(&lines),
+        "5 passed here, 1 failed: changed-lines-covered, 0 owed"
+    );
     records.remove(jobs::COVERED);
     let lines = ledger(&expected(&JOBS), &records, TREE, BASE);
     assert_eq!(lines[5].state, owed(Why::NoRecord, VERIFY));
@@ -226,9 +257,118 @@ fn coverage_without_an_expected_test_stands_alone() {
 
 #[test]
 fn a_missing_job_without_a_host_cannot_offer_a_command() {
-    let lines = ledger(&expected(&["unknown"]), &Records::new(), TREE, BASE);
-    assert_eq!(lines[0].state, State::Failed);
-    assert_eq!(incomplete(&lines), "0 passed here, 1 failed, 0 owed");
+    for records in [
+        Records::new(),
+        Records::from([("unknown".into(), Ok(record("unknown", Outcome::Success)))]),
+    ] {
+        let keys = BTreeMap::from([("unknown".into(), Some("key-unknown".into()))]);
+        let lines = owed::ledger(
+            &expected(&["unknown"]),
+            &records,
+            &keys,
+            TREE,
+            BASE,
+            None,
+            None,
+        );
+        assert_eq!(lines[0].state, owed(Why::NoHost, "no command exists yet"));
+        assert_eq!(
+            incomplete(&lines),
+            "0 passed here, 0 failed, 1 owed: unknown (no-host) no command exists yet"
+        );
+    }
+}
+
+#[test]
+fn changed_inputs_invalidate_both_passes_and_failures() {
+    for result in [Outcome::Success, Outcome::Failure] {
+        let mut stale = record(jobs::LINT, result);
+        stale.inputs = "previous".into();
+        assert_lint_owed(Ok(stale), Why::OtherInputs, "other-inputs");
+    }
+}
+
+#[test]
+fn unavailable_and_absent_keys_cannot_prove_a_job() {
+    let mut current = keys();
+    current.insert(jobs::FORMAT.into(), None);
+    current.remove(jobs::LINT);
+    let lines = owed::ledger(
+        &expected(&JOBS),
+        &successes(),
+        &current,
+        TREE,
+        BASE,
+        None,
+        None,
+    );
+    assert_eq!(lines[0].state, owed(Why::NoKey, CHECK));
+    assert_eq!(lines[1].state, owed(Why::NoKey, CHECK));
+    assert_eq!(
+        incomplete(&lines),
+        format!(
+            "4 passed here, 0 failed, 2 owed: js-format (no-key) run {CHECK}, js-lint (no-key) run {CHECK}"
+        )
+    );
+}
+
+#[test]
+fn owed_commands_quote_the_base_and_keep_both_folders() {
+    let lines = owed::ledger(
+        &expected(&[jobs::TEST, jobs::COVERED]),
+        &Records::new(),
+        &keys(),
+        TREE,
+        "HEAD~1",
+        Some(Path::new("source folder")),
+        Some(Path::new("record folder")),
+    );
+    let quoted =
+        "hard-eng verify --base $'HEAD~1' --root $'source folder' --records $'record folder'";
+    assert_eq!(lines[0].state, owed(Why::NoRecord, quoted));
+    assert_eq!(
+        lines[1].state,
+        owed(Why::NeedsJob(jobs::TEST.into()), quoted)
+    );
+    assert_eq!(incomplete(&lines).matches(quoted).count(), 2);
+}
+
+#[test]
+fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
+    let doc = StrDoc::try_new(include_str!("../src/jobs.rs"), SupportLang::Rust)
+        .map_err(|error| error.to_string())?;
+    assert!(!doc.tree.root_node().has_error());
+    let tree = AstGrep::doc(doc);
+    let names: BTreeSet<_> = tree
+        .root()
+        .dfs()
+        .filter(|node| node.kind() == "string_literal")
+        .map(|node| node.text().trim_matches('"').to_owned())
+        .filter(|s| {
+            !matches!(
+                s.as_str(),
+                "." | jobs::WORKFLOW | jobs::CHECK_HOST | jobs::VERIFY_HOST
+            )
+        })
+        .collect();
+    let rules = [
+        (jobs::FORMAT, None),
+        (jobs::LINT, None),
+        (jobs::SWITCH_OFFS, None),
+        (jobs::TYPES, None),
+        (jobs::TEST, None),
+        (jobs::COVERED, Some(jobs::TEST)),
+        (jobs::ANALYZE, None),
+    ];
+    assert_eq!(
+        names,
+        rules.iter().map(|(name, _)| (*name).to_owned()).collect()
+    );
+    for (job, need) in rules {
+        assert!(jobs::host_job(job).is_some(), "{job}");
+        assert_eq!(jobs::needs(job), need, "{job}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -256,17 +396,27 @@ fn commands_match_binary_usage_and_include_the_given_base() -> Result<(), Box<dy
             .split(" | ")
             .find(|form| form.starts_with(&format!("{host} ")))
             .ok_or("missing host")?;
-        let required = form
-            .split(" [")
-            .next()
-            .ok_or("missing required arguments")?;
+        assert_eq!(
+            form,
+            format!("{host} --base <commit> [--root <dir>] [--records <dir>]")
+        );
         for name in jobs {
-            for base in [BASE, "123abc"] {
-                let wanted = format!("hard-eng {}", required.replace("<commit>", base));
-                assert_eq!(command(name, base), Some(wanted));
+            for (root, records, suffix) in [
+                (None, None, ""),
+                (Some("app"), None, " --root app"),
+                (None, Some("out"), " --records out"),
+                (Some("app"), Some("out"), " --root app --records out"),
+            ] {
+                for base in [BASE, "123abc"] {
+                    let wanted = format!("hard-eng {host} --base {base}{suffix}");
+                    assert_eq!(
+                        command(name, base, root.map(Path::new), records.map(Path::new)),
+                        Some(wanted)
+                    );
+                }
             }
         }
     }
-    assert_eq!(command("unknown", BASE), None);
+    assert_eq!(command("unknown", BASE, None, None), None);
     Ok(())
 }
