@@ -68,7 +68,10 @@ struct Request {
 
 pub fn gather(ask: &Ask, host: &Host) -> Gathered {
     let mut gathered = Gathered::default();
-    for head in ask.candidates {
+    let mut heads: Vec<&String> = ask.candidates.iter().collect();
+    heads.sort_unstable();
+    heads.dedup();
+    for head in heads {
         gather_one(ask, host, head, &mut gathered);
     }
     gathered
@@ -188,6 +191,9 @@ fn pick_run(ask: &Ask, host: &Host, head: &str) -> Result<Run, &'static str> {
         .filter(|run| run.path == ask.workflow && run.event == "pull_request")
         .max_by_key(|run| run.id)
         .ok_or("no request run of the workflow names this commit")?;
+    if run.head_sha != head {
+        return Err("the run names another commit");
+    }
     let own = run
         .head_repository
         .as_ref()
