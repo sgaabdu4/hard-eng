@@ -239,3 +239,129 @@ fn each_generated_cohort_gets_the_numbers_of_the_second_reading() {
     }
     assert_eq!(rows, 61_920);
 }
+
+type Case<'a> = (
+    &'a [(&'a str, u64, u64)],
+    &'a [(&'a str, u64)],
+    &'a str,
+    Option<Fault>,
+);
+
+#[test]
+fn each_fault_names_its_rule_and_keeps_the_line_of_every_other_rule() {
+    let above = |first, now| Some(Fault::AboveFirst { first, now });
+    let cases: [Case; 17] = [
+        (
+            &[],
+            &[("rule-x", 3)],
+            "rule-x",
+            Some(Fault::NoCohort { now: 3 }),
+        ),
+        (&[], &[("rule-x", 0)], "rule-x", None),
+        (
+            &[("rule-x", 5, 1), ("rule-x", 5, 1)],
+            &[("rule-x", 3)],
+            "rule-x",
+            Some(Fault::TwoCohorts),
+        ),
+        (
+            &[("rule-x", 5, 1), ("rule-x", 9, 2)],
+            &[("rule-x", 3)],
+            "rule-x",
+            Some(Fault::TwoCohorts),
+        ),
+        (
+            &[("rule-x", 5, 1), ("rule-x", 0, 2)],
+            &[("rule-x", 9)],
+            "rule-x",
+            Some(Fault::TwoCohorts),
+        ),
+        (
+            &[("rule-x", 5, 1), ("rule-x", 5, 1)],
+            &[],
+            "rule-x",
+            Some(Fault::TwoCohorts),
+        ),
+        (
+            &[("rule-x", 0, 1)],
+            &[("rule-x", 0)],
+            "rule-x",
+            Some(Fault::FirstZero),
+        ),
+        (
+            &[("rule-x", 0, 1)],
+            &[("rule-x", 3)],
+            "rule-x",
+            Some(Fault::FirstZero),
+        ),
+        (&[("rule-x", 0, 1)], &[], "rule-x", Some(Fault::FirstZero)),
+        (&[("rule-x", 5, 1)], &[], "rule-x", Some(Fault::NoCount)),
+        (&[("rule-x", 5, 1)], &[("rule-x", 6)], "rule-x", above(5, 6)),
+        (
+            &[("rule-x", 5, 10)],
+            &[("rule-x", 6)],
+            "rule-x",
+            above(5, 6),
+        ),
+        (
+            &[("rule-x", u64::MAX, 0)],
+            &[("rule-x", 3)],
+            "rule-x",
+            Some(Fault::TooLarge),
+        ),
+        (&[("", 5, 1)], &[("", 3)], "", Some(Fault::EmptyRule)),
+        (&[], &[("", 0)], "", Some(Fault::EmptyRule)),
+        (&[], &[("", 3)], "", Some(Fault::EmptyRule)),
+        (&[("", 5, 1), ("", 0, 1)], &[], "", Some(Fault::EmptyRule)),
+    ];
+    let good = Ok(Numbers {
+        first: 20,
+        counted: 3,
+        now: 14,
+        allowed: 12,
+        must_go: 2,
+    });
+    for (cohorts, counts, rule, fault) in cases {
+        for (kind, _) in KINDS {
+            let mut given = inputs(
+                BASE,
+                kind,
+                &[&[("rule-a", 20, 3)], cohorts, &[("rule-z", 20, 3)]].concat(),
+                &[&[("rule-a", 14), ("rule-z", 14)], counts].concat(),
+            );
+            let mut rows =
+                BTreeMap::from([("rule-a".to_owned(), good), ("rule-z".to_owned(), good)]);
+            rows.extend(fault.map(|fault| (rule.to_owned(), Err(fault))));
+            assert_eq!(
+                estimate(&given).rows,
+                rows,
+                "{kind:?} {cohorts:?} {counts:?}"
+            );
+            given.cohorts.reverse();
+            assert_eq!(estimate(&given).rows, rows, "reversed {cohorts:?}");
+        }
+    }
+}
+
+#[test]
+fn a_count_equal_to_the_first_count_is_no_fault() {
+    let seen = estimate(&inputs(
+        BASE,
+        Kind::Ordinary,
+        &[("rule-x", 5, 1)],
+        &[("rule-x", 5)],
+    ));
+    assert_eq!(numbers(&seen, "rule-x").must_go, 1);
+}
+
+#[test]
+fn an_empty_base_is_refused_and_every_rule_keeps_its_line() {
+    let cohorts = [("rule-a", 20, 3), ("rule-x", 0, 1)];
+    let counts = [("rule-a", 14), ("rule-x", 1)];
+    let named = estimate(&inputs(BASE, Kind::Ordinary, &cohorts, &counts));
+    let unnamed = estimate(&inputs("", Kind::Ordinary, &cohorts, &counts));
+    assert_eq!(unnamed.base, Err(Fault::EmptyBase));
+    assert_eq!(unnamed.rows, named.rows);
+    assert_eq!(numbers(&unnamed, "rule-a").must_go, 2);
+    assert_eq!(unnamed.rows.get("rule-x"), Some(&Err(Fault::FirstZero)));
+}
