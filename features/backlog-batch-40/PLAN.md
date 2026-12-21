@@ -115,7 +115,7 @@ N/A — no visual or printed change.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Red on base code: the read count test fails with `assert (150, 2) == (150, 1)` and the count of searches test with `assert (66, 6) == (22, 2)`; the other 30 tests of the new file pass there. After the fix, both test files run 117 tests, all passed, also with `CI=true`. The test files of the callers ran in groups after the fix, 664, 699, 35 and 146 tests, all passed; `plan_parent.py` has not changed since. `hot-paths .hooks/plan_parent.py` gives 0 findings. Static, quick and the rest shard run on the final head and are reported with it. Stop's check runs `gate_runner.check`, which is under `keeping("references", "listings", "records")`, and it judges the plans before it drops the listings. On the 373 plan tree of `2d71740f2`, with an added timer and an exit at the first gate, one Stop with no change judges every plan: 364 search calls on both sides. Base: 1,902 and 2,180 ms in the search, 3,770 and 4,178 ms from launch to first gate. Head: 11 and 14 ms, then 1,811 and 2,015 ms. Plan reads before the first gate: 2,275 on base and 1,894 on head; the issue's 3,394 was not reproduced. On this repository Stop made 0 search calls on both sides, and the cause was not checked. Launch to first gate there, base: 4,021, 1,982, 2,196, 964, 1,068 and 1,407 ms; head: 1,406, 1,220, 2,429, 1,665, 1,315 and 1,307 ms; no clear difference.
 E2E: N/A — no user journey changes.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI or paid call.
