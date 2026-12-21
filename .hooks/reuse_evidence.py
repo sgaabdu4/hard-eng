@@ -129,7 +129,16 @@ def _ran_refusal(root: Path, read: list[str]) -> str | None:
     if len(sha) not in (40, 64) or not all(char in "0123456789abcdef" for char in sha):
         return f"GITHUB_WORKFLOW_SHA is not a commit id, so {read[0]} cannot be compared with the run's workflow commit; set it to the commit id of the run's workflow file."
     try:
-        listing = git(root, "--literal-pathspecs", "ls-tree", "-z", sha, "--", *read)
+        listing = git(
+            root,
+            "--no-lazy-fetch",
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            sha,
+            "--",
+            *read,
+        )
     except ShippingError:
         return f"the run's workflow commit {sha} or its tree is not in this clone, so {read[0]} cannot be compared with it; fetch that commit, then run reuse again."
     blobs = {}
