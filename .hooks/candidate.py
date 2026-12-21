@@ -1,16 +1,15 @@
 """The trial join of ready branches onto the remote base tip, in landing order, with no checkout: each member joins or is named with what it conflicts with (#1401)."""
 
 import os
-import re
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from ship_actions import OBJECT_ID, remote_base
 from ship_record import _merge_tree, tree_of
 
 LIMIT = "Not checked: this joins text only; no check or test ran on the joined tree."
-OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 STAMP = {
     "GIT_AUTHOR_NAME": "Hard Eng candidate",
     "GIT_AUTHOR_EMAIL": "candidate@example.invalid",
@@ -102,8 +101,6 @@ def candidate_command(root: Path, base: str, members: Sequence[str]) -> int:
                 file=sys.stderr,
             )
         return 2
-    from ship_actions import remote_base
-
     branch = base.removeprefix("origin/")
     try:
         tip = remote_base(root, branch) or ""
