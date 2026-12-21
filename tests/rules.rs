@@ -383,6 +383,18 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             "class C { set q(String p) {} void g() { RegExp(p); } }",
             &[2],
         ),
+        (
+            "void g(Object x) {\nif (x case [String p]) {}\nRegExp(p); }",
+            &[4],
+        ),
+        (
+            "void g(Object x) {\nif (x case {'k': String p}) {}\nRegExp(p); }",
+            &[4],
+        ),
+        (
+            "void g(Object x) {\nif (x case String(length: var p)) {}\nRegExp(p); }",
+            &[4],
+        ),
     ] {
         check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
     }
