@@ -1621,26 +1621,46 @@ fn stopped(pid: u32) -> Result<bool, Box<dyn Error>> {
 }
 
 #[cfg(target_os = "linux")]
-fn reading_before_the_end(pid: u32, root: &Path) -> Result<bool, Box<dyn Error>> {
+fn stopped_after_the_whole_read(pid: u32, root: &Path) -> Result<bool, Box<dyn Error>> {
     let file = fs::canonicalize(root.join(OVERRIDE))?;
     let size = fs::metadata(&file)?.len();
     for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
         let entry = entry?;
-        if fs::read_link(entry.path()).is_ok_and(|target| target == file) {
-            let info = fs::read_to_string(format!(
-                "/proc/{pid}/fdinfo/{}",
-                entry.file_name().to_str().ok_or("fd name")?
-            ))?;
-            let pos: u64 = info
-                .lines()
-                .find_map(|line| line.strip_prefix("pos:"))
-                .ok_or("fdinfo pos")?
-                .trim()
-                .parse()?;
-            return Ok(pos < size);
+        if !fs::read_link(entry.path()).is_ok_and(|target| target == file) {
+            continue;
         }
+        let fd: u64 = entry.file_name().to_str().ok_or("fd name")?.parse()?;
+        let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}"))?;
+        let pos: u64 = info
+            .lines()
+            .find_map(|line| line.strip_prefix("pos:"))
+            .ok_or("fdinfo pos")?
+            .trim()
+            .parse()?;
+        let call = fs::read_to_string(format!("/proc/{pid}/syscall"))?;
+        let args: Vec<u64> = call
+            .split_whitespace()
+            .skip(1)
+            .take(3)
+            .map(|arg| u64::from_str_radix(arg.trim_start_matches("0x"), 16))
+            .collect::<Result<_, _>>()?;
+        return Ok(pos == size
+            && matches!(args[..], [call_fd, _, asked] if call_fd == fd && asked >= size));
     }
     Ok(false)
+}
+
+#[cfg(target_os = "linux")]
+fn ended(mut child: std::process::Child) -> Result<Output, Box<dyn Error>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while child.try_wait()?.is_none() {
+        if std::time::Instant::now() > deadline {
+            child.kill()?;
+            return Err(format!("install {} did not end in 60 seconds", child.id()).into());
+        }
+        std::thread::sleep(PAUSE);
+    }
+    Ok(child.wait_with_output()?)
 }
 
 #[cfg(target_os = "linux")]
@@ -1693,6 +1713,7 @@ fn catch_window(
         let mut child = spawn_install(&root)?;
         let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
         let mut seen = Seen::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let hit = loop {
             seen.take(&watch)?;
             if reached(&seen) {
@@ -1700,13 +1721,15 @@ fn catch_window(
                 if !stopped(child.id())? {
                     break false;
                 }
-                seen.take(&watch)?;
-                let hit = inside(&seen, child.id(), &root)?;
-                if hit {
-                    append(&root, edit)?;
-                }
+                let decided = seen.take(&watch).and_then(|()| {
+                    let hit = inside(&seen, child.id(), &root)?;
+                    if hit {
+                        append(&root, edit)?;
+                    }
+                    Ok(hit)
+                });
                 kill(pid, Signal::SIGCONT)?;
-                break hit;
+                break decided?;
             }
             if child.try_wait()?.is_some() {
                 seen.take(&watch)?;
@@ -1721,9 +1744,17 @@ fn catch_window(
                 )
                 .into());
             }
+            if std::time::Instant::now() > deadline {
+                child.kill()?;
+                return Err(format!(
+                    "install {} neither reached the window nor ended in 60 seconds",
+                    child.id()
+                )
+                .into());
+            }
             std::thread::sleep(PAUSE);
         };
-        let out = child.wait_with_output()?;
+        let out = ended(child)?;
         if hit {
             println!("attempts {attempt}");
             return Ok(Caught { root, large, out });
@@ -1762,7 +1793,7 @@ fn an_edit_to_the_override_after_the_first_rename_is_kept_and_install_refuses() 
         |seen, pid, root| {
             Ok(!seen.moved(OVERRIDE)
                 && seen.closes < 2
-                && (seen.opens < 2 || reading_before_the_end(pid, root)?))
+                && (seen.opens < 2 || stopped_after_the_whole_read(pid, root)?))
         },
         OVERRIDE,
     )?;
