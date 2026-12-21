@@ -3,6 +3,7 @@
 import itertools
 import subprocess
 import sys
+import zlib
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -660,6 +661,19 @@ def test_a_git_failure_that_is_not_a_conflict_exits_2_and_claims_nothing(
     assert errors[0].startswith(FAILED)
     assert errors[0].endswith(
         f" {git(root, 'rev-parse', 'beta')}` exited 128; nothing is claimed."
+    )
+    _branch(root, "parent", {"parent.txt": "parent\n"})
+    _branch(root, "child", {"child.txt": "child\n"}, start="parent")
+    broken = _loose(root, "parent")
+    broken.chmod(0o644)
+    body = b"not a commit body\n"
+    broken.write_bytes(zlib.compress(b"commit %d\x00" % len(body) + body))
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "child")
+    child = git(root, "rev-parse", "child")
+    assert (code, lines, errors) == (
+        2,
+        [],
+        [f"{FAILED}{tip} {child}` exited 128; nothing is claimed."],
     )
 
 
