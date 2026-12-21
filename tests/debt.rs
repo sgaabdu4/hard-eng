@@ -1,4 +1,7 @@
-use hard_eng::debt::{Fault, Kind, allowed};
+use hard_eng::debt::{Cohort, Estimate, Fault, Inputs, Kind, Numbers, allowed, estimate};
+use std::collections::BTreeMap;
+
+const BASE: &str = "base-commit-1";
 
 const KINDS: [(Kind, bool); 6] = [
     (Kind::Ordinary, true),
@@ -8,6 +11,60 @@ const KINDS: [(Kind, bool); 6] = [
     (Kind::VersionOnly, false),
     (Kind::Hotfix, false),
 ];
+
+fn inputs(base: &str, kind: Kind, cohorts: &[(&str, u64, u64)], counts: &[(&str, u64)]) -> Inputs {
+    Inputs {
+        base: base.into(),
+        kind,
+        cohorts: cohorts
+            .iter()
+            .map(|(rule, first, counted)| Cohort {
+                rule: (*rule).into(),
+                first: *first,
+                counted: *counted,
+            })
+            .collect(),
+        counts: counts
+            .iter()
+            .map(|(rule, now)| ((*rule).into(), *now))
+            .collect(),
+    }
+}
+
+fn numbers(estimate: &Estimate, rule: &str) -> Numbers {
+    match estimate.rows.get(rule) {
+        Some(Ok(numbers)) => *numbers,
+        other => unreachable!("{rule} has no numbers: {other:?}"),
+    }
+}
+
+fn second_reading(first: u64, counted: u64, now: u64) -> (u64, u64) {
+    let steps_left = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0][counted as usize];
+    let allowed = (0..=first)
+        .find(|whole| whole * 10 >= first * steps_left)
+        .unwrap_or(first);
+    let must_go = (0..=now).find(|gone| now - gone <= allowed).unwrap_or(now);
+    (allowed, must_go)
+}
+
+fn pay_eleven(first: u64) -> Vec<(u64, u64)> {
+    let mut now = first;
+    let mut counted = 0;
+    (0..11)
+        .map(|_| {
+            let seen = estimate(&inputs(
+                BASE,
+                Kind::Ordinary,
+                &[("rule-a", first, counted)],
+                &[("rule-a", now)],
+            ));
+            let row = numbers(&seen, "rule-a");
+            now -= row.must_go;
+            counted = Kind::Ordinary.counted_after(counted);
+            (row.allowed, row.must_go)
+        })
+        .collect()
+}
 
 #[test]
 fn a_first_count_of_twenty_steps_down_by_two_and_ends_at_the_tenth() {
@@ -66,4 +123,119 @@ fn a_change_that_owes_nothing_between_two_steps_takes_no_step() {
         allowed(20, counted)
     });
     assert_eq!(after, [18, 18, 16, 16, 16, 14].map(Ok));
+}
+
+#[test]
+fn a_cohort_of_twenty_is_paid_in_ten_equal_steps_over_eleven_pull_requests() {
+    assert_eq!(
+        pay_eleven(20),
+        [
+            (18, 2),
+            (16, 2),
+            (14, 2),
+            (12, 2),
+            (10, 2),
+            (8, 2),
+            (6, 2),
+            (4, 2),
+            (2, 2),
+            (0, 2),
+            (0, 0),
+        ]
+    );
+}
+
+#[test]
+fn a_cohort_of_one_is_paid_by_the_tenth_of_eleven_pull_requests() {
+    assert_eq!(
+        pay_eleven(1),
+        [
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (0, 1),
+            (0, 0),
+        ]
+    );
+}
+
+#[test]
+fn an_estimate_names_its_base_its_kind_and_the_numbers_of_each_rule() {
+    let cohorts = [("rule-a", 20, 3), ("rule-b", 5, 9), ("rule-c", 7, 0)];
+    let counts = [("rule-a", 14), ("rule-b", 4), ("rule-c", 2)];
+    for (kind, owes) in KINDS {
+        let seen = estimate(&inputs(BASE, kind, &cohorts, &counts));
+        assert_eq!(seen.base, Ok(BASE.into()));
+        assert_eq!(seen.kind, kind);
+        assert_eq!(seen.kind.owes(), owes);
+        let row = |first, counted, now, allowed, must_go| {
+            Ok(Numbers {
+                first,
+                counted,
+                now,
+                allowed,
+                must_go,
+            })
+        };
+        assert_eq!(
+            seen.rows,
+            BTreeMap::from([
+                ("rule-a".into(), row(20, 3, 14, 12, 2)),
+                ("rule-b".into(), row(5, 9, 4, 0, 4)),
+                ("rule-c".into(), row(7, 0, 2, 7, 0)),
+            ]),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn each_generated_cohort_gets_the_numbers_of_the_second_reading() {
+    let mut rows = 0;
+    for first in 1..=40_u64 {
+        let mut before = first;
+        assert_eq!(allowed(first, 0), Ok(first));
+        for counted in 0..=11_u64 {
+            let (allowed, _) = second_reading(first, counted, 0);
+            assert!(allowed <= before, "{first} at {counted}");
+            assert!(
+                counted < 9 || allowed == 0,
+                "the tenth pull request leaves {allowed} of {first}"
+            );
+            before = allowed;
+            for now in 0..=first {
+                let (_, must_go) = second_reading(first, counted, now);
+                for (kind, _) in KINDS {
+                    let seen = estimate(&inputs(
+                        BASE,
+                        kind,
+                        &[("rule-a", first, counted)],
+                        &[("rule-a", now)],
+                    ));
+                    assert_eq!(
+                        seen.rows,
+                        BTreeMap::from([(
+                            "rule-a".into(),
+                            Ok(Numbers {
+                                first,
+                                counted,
+                                now,
+                                allowed,
+                                must_go,
+                            })
+                        )]),
+                        "{kind:?}"
+                    );
+                    rows += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(rows, 61_920);
 }
