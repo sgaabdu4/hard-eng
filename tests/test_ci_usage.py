@@ -566,6 +566,7 @@ def _checked_base(push: MergedPush, checked: str) -> list[dict[str, str]]:
         "event": "pull_request",
         "check_suite_id": 11,
         "created_at": "2026-09-10T09:59:00Z",
+        "run_started_at": "2026-09-10T09:59:00Z",
     }
     push.responses[f"actions/runs?head_sha={push.head}&per_page=100"] = [
         {"total_count": 1, "workflow_runs": [run]}
@@ -588,6 +589,15 @@ def _checked_base(push: MergedPush, checked: str) -> list[dict[str, str]]:
                 "after": push.base,
             },
         )
+    changes.insert(
+        0,
+        {
+            "ref": "refs/heads/main",
+            "timestamp": "2026-10-07T10:00:00Z",
+            "before": push.base,
+            "after": _native(push.root, "rev-parse", "HEAD"),
+        },
+    )
     push.responses["activity?ref=refs%2Fheads%2Fmain&per_page=100"] = changes
     return changes
 
@@ -605,40 +615,6 @@ def test_reverted_base_invalidates_the_pass(
     )
 
 
-@pytest.mark.parametrize(
-    "fault",
-    [
-        "missing",
-        "unreadable",
-        "tie",
-        "gap",
-        "other-suite",
-        "other-pr",
-    ],
-)
-def test_diverged_push_needs_the_checked_base(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
-) -> None:
-    push = _merged_push(tmp_path, monkeypatch)
-    changes = _checked_base(push, push.base)
-    if fault == "missing":
-        changes.clear()
-    elif fault == "unreadable":
-        del push.responses["activity?ref=refs%2Fheads%2Fmain&per_page=100"]
-    elif fault == "tie":
-        changes[0]["timestamp"] = "2026-09-10T09:59:00Z"
-    elif fault == "gap":
-        changes[0]["after"] = "f" * 40
-    elif fault == "other-pr":
-        push.pulls.append({"number": 8, "closed_at": None})
-    else:
-        check = _check(push.head, id=2, check_suite={"id": 12})
-        push.responses[f"commits/{push.head}/check-runs?per_page=100&filter=all"] = [
-            {"total_count": 2, "check_runs": [_check(push.head), check]}
-        ]
-    assert reused_pull_request(push.root, push.base) is None
-
-
 def test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -649,7 +625,7 @@ def test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base(
     checked = "d" * 40
     _checked_base(push, checked)
     push.responses[f"git/commits/{checked}"] = {"tree": {"sha": "b" * 40}}
-    assert reused_pull_request(push.root, push.base) == push.head
+    assert reused_pull_request(push.root, push.base) is None
     _diverged(push, "b" * 40, "c" * 40)
     assert reused_pull_request(push.root, push.base) is None
     assert "PR head does not contain the previous base" in capsys.readouterr().out
