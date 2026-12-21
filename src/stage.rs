@@ -98,6 +98,7 @@ pub enum Reason {
     OtherJob,
     OtherTree,
     OlderAttempt,
+    ZeroAttempt,
     NotSuccess,
     HeadLacksBase,
     NoWork,
@@ -128,6 +129,7 @@ impl Reason {
             Reason::OtherJob => "other-job",
             Reason::OtherTree => "other-tree",
             Reason::OlderAttempt => "older-attempt",
+            Reason::ZeroAttempt => "zero-attempt",
             Reason::NotSuccess => "not-success",
             Reason::HeadLacksBase => "head-lacks-base",
             Reason::NoWork => "no-work",
@@ -205,6 +207,10 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     check(witness.job == job.name, Reason::OtherJob)?;
     check(witness.tree == now.tree, Reason::OtherTree)?;
     check(
+        witness.attempt > 0 && witness.newest_attempt > 0,
+        Reason::ZeroAttempt,
+    )?;
+    check(
         witness.attempt == witness.newest_attempt,
         Reason::OlderAttempt,
     )?;
@@ -243,6 +249,7 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     };
     check(*workflow == now.workflow, Reason::ForgedWriter)?;
     check(*run_id == witness.run_id, Reason::OtherRun)?;
+    check(*attempt > 0, Reason::ZeroAttempt)?;
     check(*attempt >= witness.newest_attempt, Reason::OlderAttempt)?;
     check(*attempt == witness.newest_attempt, Reason::ForgedWriter)?;
     check(record.result == Outcome::Success, Reason::NotSuccess)?;
