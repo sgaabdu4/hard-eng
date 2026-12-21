@@ -810,6 +810,40 @@ fn simultaneous_hashers_have_distinct_indexes() -> Result<(), GitError> {
     Ok(())
 }
 
+#[test]
+fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = crate::work::TempFolder::create("guard-loss")?;
+    let root = folder.path().join("repo");
+    fs::create_dir(&root)?;
+    assert!(
+        crate::work::tool_command(Path::new("git"), &root)
+            .args(["init", "-q"])
+            .status()?
+            .success()
+    );
+    fs::write(root.join("file"), "content")?;
+    let expected = TreeHasher::new(&root).hash()?;
+    let hasher = TreeHasher {
+        root,
+        index: folder.path().join("index"),
+    };
+    let mut attempts = Vec::new();
+    let result = hasher.hash_with(|guard| {
+        let file = fs::File::create_new(guard)?;
+        attempts.push(guard.to_owned());
+        if attempts.len() == 1 {
+            fs::remove_file(guard)?;
+            fs::write(guard, "replacement")?;
+        }
+        Ok(file)
+    });
+    assert_eq!(result?, expected);
+    assert_eq!(attempts.len(), 2, "used a replaced guard");
+    assert_ne!(attempts[0], attempts[1]);
+    assert_eq!(fs::read_to_string(&attempts[0])?, "replacement");
+    Ok(())
+}
+
 impl TreeHasher {
     pub fn new(root: &Path) -> TreeHasher {
         let nanos = std::time::SystemTime::now()
@@ -822,6 +856,13 @@ impl TreeHasher {
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
+        self.hash_with(|guard| fs::File::create_new(guard))
+    }
+
+    fn hash_with(
+        &self,
+        mut create: impl FnMut(&Path) -> std::io::Result<fs::File>,
+    ) -> Result<String, GitError> {
         static CLEANUP: std::sync::Once = std::sync::Once::new();
         CLEANUP.call_once(remove_abandoned_indexes);
         let top = repository(&self.root)?;
@@ -829,7 +870,8 @@ impl TreeHasher {
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
-        let _copy = IndexCopy::lock(&self.index, true)
+        let _copy = create(&self.index.with_added_extension("guard"))
+            .and_then(|file| IndexCopy::lock(&self.index, file))
             .map_err(|e| GitError(format!("the temporary index cannot be locked: {e}")))?;
         match fs::copy(&real, &self.index) {
             Ok(_) => keep_index_time(&real, &self.index)
@@ -858,14 +900,10 @@ struct IndexCopy<'a> {
 }
 
 impl<'a> IndexCopy<'a> {
-    fn lock(path: &'a Path, create: bool) -> std::io::Result<Self> {
+    fn lock(path: &'a Path, file: fs::File) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         // Git replaces the index inode, so the lock needs a stable sibling.
         let guard = path.with_added_extension("guard");
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(create)
-            .open(&guard)?;
         file.try_lock()?;
         let held = file.metadata()?;
         let named = fs::symlink_metadata(guard)?;
@@ -895,8 +933,9 @@ fn remove_abandoned_indexes() {
             && !owner.is_empty()
             && owner.bytes().all(|b| b.is_ascii_digit())
             && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && let Ok(file) = fs::OpenOptions::new().write(true).open(entry.path())
         {
-            drop(IndexCopy::lock(&entry.path().with_extension(""), false));
+            drop(IndexCopy::lock(&entry.path().with_extension(""), file));
         }
     }
 }
