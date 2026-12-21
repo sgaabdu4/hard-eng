@@ -8,24 +8,24 @@ use std::num::NonZeroU32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
-    pub findings: Vec<Finding>,
+    findings: Vec<Finding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
-    pub point: Option<NonZeroU32>,
-    pub place: Place,
-    pub other_places: Vec<Place>,
-    pub kind: Kind,
-    pub claim: String,
-    pub trigger: String,
-    pub remedy: String,
+    point: Option<NonZeroU32>,
+    place: Place,
+    other_places: Vec<Place>,
+    kind: Kind,
+    claim: String,
+    trigger: String,
+    remedy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Place {
-    pub file: String,
-    pub line: Option<NonZeroU32>,
+    file: String,
+    line: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +38,10 @@ pub enum Kind {
 impl Reply {
     pub fn new(findings: Vec<Finding>) -> Reply {
         Reply { findings }
+    }
+
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
     }
 
     pub fn from_json(text: &str) -> Result<Reply, serde_json::Error> {
@@ -69,12 +73,65 @@ impl Finding {
             remedy: told("remedy", remedy)?,
         })
     }
+
+    pub fn point(&self) -> Option<NonZeroU32> {
+        self.point
+    }
+
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    pub fn other_places(&self) -> &[Place] {
+        &self.other_places
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn claim(&self) -> &str {
+        &self.claim
+    }
+
+    pub fn trigger(&self) -> &str {
+        &self.trigger
+    }
+
+    pub fn remedy(&self) -> &str {
+        &self.remedy
+    }
 }
 
 impl Place {
     pub fn new(file: String, line: Option<NonZeroU32>) -> Result<Place, Fault> {
         plain_path(&file)?;
         Ok(Place { file, line })
+    }
+
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    pub fn line(&self) -> Option<NonZeroU32> {
+        self.line
+    }
+}
+
+impl Decline {
+    pub fn new(point: NonZeroU32, reason: String) -> Result<Decline, Fault> {
+        Ok(Decline {
+            point,
+            reason: told("reason", reason)?,
+        })
+    }
+
+    pub fn point(&self) -> NonZeroU32 {
+        self.point
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
     }
 }
 
@@ -124,6 +181,13 @@ struct RawPlace {
     line: Option<NonZeroU32>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDecline {
+    point: NonZeroU32,
+    reason: String,
+}
+
 impl<'de> Deserialize<'de> for Reply {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Reply, D::Error> {
         checked(from, |raw: RawReply| Ok(Reply::new(raw.findings)))
@@ -149,6 +213,12 @@ impl<'de> Deserialize<'de> for Finding {
 impl<'de> Deserialize<'de> for Place {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Place, D::Error> {
         checked(from, |raw: RawPlace| Place::new(raw.file, raw.line))
+    }
+}
+
+impl<'de> Deserialize<'de> for Decline {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Decline, D::Error> {
+        checked(from, |raw: RawDecline| Decline::new(raw.point, raw.reason))
     }
 }
 
@@ -200,10 +270,10 @@ pub enum FileState {
     Left,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Decline {
-    pub point: NonZeroU32,
-    pub reason: String,
+    point: NonZeroU32,
+    reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,7 +323,6 @@ pub enum Fault {
     ClosedPoint(NonZeroU32),
     PointNamedTwice(NonZeroU32),
     DeclineOfUnknownPoint(NonZeroU32),
-    DeclineWithoutReason(NonZeroU32),
 }
 
 impl fmt::Display for Fault {
@@ -271,6 +340,8 @@ impl fmt::Display for Fault {
         }
     }
 }
+
+impl std::error::Error for Fault {}
 
 type Round<'a> = Vec<(NonZeroU32, &'a Finding)>;
 
@@ -334,9 +405,6 @@ impl<'a> Ledger<'a> {
 
     fn decline(&mut self, decline: &Decline) -> Result<(), Fault> {
         self.open(decline.point, self.given, Fault::DeclineOfUnknownPoint)?;
-        if decline.reason.trim().is_empty() {
-            return Err(Fault::DeclineWithoutReason(decline.point));
-        }
         self.declined.insert(decline.point);
         Ok(())
     }
@@ -368,6 +436,9 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     let mut read = ledger.rounds.iter().rev();
     let newest = read.next().ok_or(Fault::NoRound)?;
     let before = read.next();
+    for file in input.files.keys() {
+        plain_path(file)?;
+    }
     if before.is_none() && input.files.values().any(repaired) {
         return Err(Fault::RepairInFirstRound);
     }
