@@ -89,7 +89,7 @@ Sizes on develop `477f557b5`: `gate_runner.py` 1,000, `process_group.py` 997, `g
 Builder's design within the sources' rules:
 - A Fallow gate with a `fallow` report (the template gate) reads coverage: refused, tested through `check`.
 - A Dart Decimate gate that is not a `boundaries` gate reads coverage; a `boundaries` Decimate gate reads none: as `gate_schedule.reads_coverage` decides, no test of its own.
-- The refusal, printed by the entry point after `Hard Eng: `: `--gate <path>/<gate> reads the coverage that the tests gates of the whole check write, so only the whole check judges it. Run `python3 .hooks/hard-eng.py check`.`, with ` --full` when the project leaves the full check to CI and ` --base <base>` when the run has one: tested.
+- The refusal, printed by the entry point after `Hard Eng: `: `--gate <path>/<gate> reads the coverage that the tests gates of the whole check write, so only the whole check judges it. Run `python3 .hooks/hard-eng.py check`.`, with ` --full` when the project leaves the full check to CI, and never with `--base`, because a base narrows the whole check to the changed packages and can leave the reader out: tested.
 - The `Rerun:` line of a failed reader: `Rerun: python3 .hooks/hard-eng.py check`, with ` --full` when the run had it and ` --base <base>` when it had one: tested.
 - A `--static` `--gate` run of a coverage reader runs its coverage-free form, as on develop: tested.
 - A `--shard` with `--gate`, also `--shard merge` with a downloaded `proven.txt`: the same refusal, before any early success: tested.
