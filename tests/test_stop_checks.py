@@ -311,6 +311,22 @@ def test_a_stop_blocks_when_git_cannot_read_the_session_base(
     assert "Verification could not run" in str(blocked["reason"])
 
 
+@pytest.mark.parametrize("ending", ["", ".", "..", ". "])
+def test_stop_error_has_one_full_stop(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    def broken(*_args: object) -> None:
+        raise ValueError(f"the base is gone{ending}")
+
+    monkeypatch.setattr(agent_hooks, "dirty_files", broken)
+    blocked = agent_hooks.completion(repository, {})
+    assert blocked["decision"] == "block"
+    assert blocked["reason"] == (
+        "Verification could not run: the base is gone. Report it; "
+        "repair only within the authorized task. No new authority."
+    )
+
+
 def test_a_session_record_asks_git_only_for_what_it_needs(repository: Path) -> None:
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
     (repository / "kept.py").write_text("value = 1\n")
