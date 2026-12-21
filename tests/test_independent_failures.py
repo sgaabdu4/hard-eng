@@ -640,6 +640,10 @@ def _word_case(
         monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
     else:
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    return _faults(root, base)
+
+
+def _faults(root: Path, base: str) -> list[str]:
     try:
         order_problem(root, base)
     except ValueError as error:
@@ -711,6 +715,46 @@ def test_the_word_rule_keeps_every_base_result_without_a_fault(
         init(root)
         wanted = sorted(BASE_WORDS[family] + NEW_WORDS.get(family, []))
         assert _word_case(root, monkeypatch, *family.split("-")) == wanted, family
+
+
+def _rows_and_test(root: Path, monkeypatch: pytest.MonkeyPatch, *rows: str) -> str:
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    base = git(root, "rev-parse", "HEAD")
+    write(root, {PLAN: fix_plan("\n".join(rows))})
+    commit(root, "plan")
+    write(root, {TEST: TAX_TEST})
+    commit(root, "failing test")
+    return base
+
+
+@pytest.mark.parametrize("ticked_first", [True, False])
+def test_an_open_row_beside_a_ticked_row_of_one_test_gets_no_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, ticked_first: bool
+) -> None:
+    done = f"- [x] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+    pending = f"- [ ] Regression: the sum skips tax; `src/b.py` → `{TEST}::test_tax`"
+    rows = (done, pending) if ticked_first else (pending, done)
+    base = _rows_and_test(repository, monkeypatch, *rows)
+    write(repository, {FIX: "x = 1\n"})
+    commit(repository, "fix")
+    assert _faults(repository, base) == []
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        "-  [x] Regression:",
+        "- [x]  Regression:",
+        "- [x]\tRegression:",
+        "1. [x] Regression:",
+    ],
+)
+def test_a_ticked_row_in_each_form_of_the_row_reader_is_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, box: str
+) -> None:
+    row = f"{box} the total skips tax; `total` → `{TEST}::test_tax`"
+    base = _rows_and_test(repository, monkeypatch, row)
+    assert _faults(repository, base) == [NO_FILE]
 
 
 @pytest.mark.parametrize("argv", ["check", "stop"])
