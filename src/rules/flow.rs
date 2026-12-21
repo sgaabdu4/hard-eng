@@ -199,6 +199,8 @@ impl<'a> Bindings<'a> {
                                 "switch_statement_case"
                                     | "switch_expression_case"
                                     | "if_statement"
+                                    | "if_element"
+                                    | "for_element"
                                     | "for_statement"
                                     | "pattern_variable_declaration"
                             )
@@ -206,11 +208,16 @@ impl<'a> Bindings<'a> {
                     {
                         match owner.kind().as_ref() {
                             "pattern_variable_declaration" => map.add(&n, name, Scope::Block, None),
-                            "if_statement" => {
+                            "if_statement" | "if_element" => {
                                 if let Some(guard) = owner.field("guard") {
                                     map.add(&guard, name.clone(), Scope::Region, None);
                                 }
                                 if let Some(body) = owner.field("consequence") {
+                                    map.add(&body, name, Scope::Region, None);
+                                }
+                            }
+                            "for_element" => {
+                                if let Some(body) = owner.field("body") {
                                     map.add(&body, name, Scope::Region, None);
                                 }
                             }
@@ -431,7 +438,7 @@ impl<'a> Bindings<'a> {
         }
         let resolve = |n: &Node| {
             let mut nested = false;
-            for scope in n.ancestors() {
+            for scope in std::iter::once(n.clone()).chain(n.ancestors()) {
                 let key = scope.node_id();
                 if scope.kind() == "class_definition" && nested {
                     continue;
@@ -609,6 +616,12 @@ pub(super) fn independent(call: &Node) -> bool {
 }
 
 fn known_position(id: &Node, target: bool) -> bool {
+    if target
+        && id.lang() == &Language::Dart
+        && id.parent().is_some_and(|p| p.kind() == "variable_pattern")
+    {
+        return true;
+    }
     id.ancestors().enumerate().all(|(depth, parent)| {
         let direct = depth == 0 && !target;
         let field = |key| {
