@@ -1,6 +1,6 @@
 # Backlog batch 19: a release request does not deploy to staging again
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -139,11 +139,11 @@ Authority: Autonomous — the coordinator's builder brief of 20 Dec 2026 authori
 - [x] Logic: the open forms are listed in the report: a reusable workflow (`workflow_call`) that a caller starts on a pull request; GitLab `include` files; the GitHub `merge_group` and `pull_request_review` events; a GitLab comparison with single quotes inside the `if`, refused now and likely a real form; a release-flow project whose CI files never name `production` gets no staging check, as the rule runs only where the production rule runs (brief) → N/A — the builder's report
 - [x] Logic: the tests assert on one value, never on a mapping from the process environment (brief, step 4) → N/A — the test file
 - [x] Logic: no project name and nothing project-specific in the rule, the tests, the plan or a commit message; no code comment; small exact edits, no file rewritten whole; no suppression, skip marker, ignore comment, allowlist entry or baseline (brief) → N/A — the static and quick checks and the coordinator's review of the diff
-- [ ] Logic: the builder's report holds the pass forms word for word, the refusal texts word for word for each host, the commands that reach the new code, the line counts of the changed hook files, one paragraph that a coordinator can post, and "partly fixed" for #1617, as part B stays open (brief) → N/A — the builder's final report
+- [x] Logic: the builder's report holds the pass forms word for word, the refusal texts word for word for each host, the commands that reach the new code, the line counts of the changed hook files, one paragraph that a coordinator can post, and "partly fixed" for #1617, as part B stays open (brief) → N/A — the builder's final report
 - [x] Logic: the plan passes the plan check and is the first commit, alone (brief, step 3) → N/A — the builder's log
 - [x] Logic: the `Reviewer:` line says what the second reader found; the Retro line says what the escaped-bug step asked, and the report names any ask beyond a test, unbuilt (brief) → N/A — this plan
 - [x] Logic: static and quick pass at the end, and the commit order holds: each finding is repaired in its own commit; `plan_order.order_problem` prints `order: None`; at most 60 commits (repair brief 3); only focused test files run, never the whole suite or `check --full` (brief) → N/A — the builder's logs
-- [ ] Logic: the builder stops at Ready and reports: no `challenge` run, `Status: Ready` kept (brief) → N/A — the builder's final report
+- [x] Logic: the builder stops at Ready and reports: no `challenge` run, `Status: Ready` kept (brief) → N/A — the builder's final report
 
 ## Baseline + execution
 
@@ -161,8 +161,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Builder's runs on this branch, repair round 3, on the coordinator's rebase onto develop: the release, strict-refusal and gate-speed test files, `tests/test_gitlab_ci.py` and every test file that reads `gitlab_ci`, `gitlab_tools`, `release_deploys`, `release_staging` or the release fixture, 19 files, 1,431 passed. The test commit was red where a text changes: 37 failed and 323 passed; after the fix the four release files gave 360 passed. Each staging refusal now gives the rule in words with the sharing sentence; the hand edits to the named pass forms pass on the old and the new code. The verdict table of every staging input that the release and strict-refusal tests feed, 288 inputs and 404 job rows, 250 of them refused, is equal row for row before and after the fix. Parses per CI file in the staging rule: the real GitLab fixture 4 before and 1 after, the real GitHub form 3 before and 1 after. `.hooks/release_staging.py` loses 141 lines and gains 38 (679 to 576). The base production tests and the production rule are as in repair 2. Line counts: `.hooks/release_deploys.py` 538, `.hooks/release_staging.py` 576, `.hooks/gitlab_ci.py` 967, `.hooks/whole_project.py` 905, `tests/conftest.py` 991. Pending: the coordinator's `hook_work.py`, rest shard and review.
+Result: Passed
+Evidence: Builder's runs on this branch, repair round 3, on the coordinator's rebase onto develop: the release, strict-refusal and gate-speed test files, `tests/test_gitlab_ci.py` and every test file that reads `gitlab_ci`, `gitlab_tools`, `release_deploys`, `release_staging` or the release fixture, 19 files, 1,431 passed. The test commit was red where a text changes: 37 failed and 323 passed; after the fix the four release files gave 360 passed. Each staging refusal now gives the rule in words with the sharing sentence; the hand edits to the named pass forms pass on the old and the new code. The verdict table of every staging input that the release and strict-refusal tests feed, 288 inputs and 404 job rows, 250 of them refused, is equal row for row before and after the fix. Parses per CI file in the staging rule: the real GitLab fixture 4 before and 1 after, the real GitHub form 3 before and 1 after. `.hooks/release_staging.py` loses 141 lines and gains 38 (679 to 576). The base production tests and the production rule are as in repair 2. Line counts: `.hooks/release_deploys.py` 538, `.hooks/release_staging.py` 576, `.hooks/gitlab_ci.py` 967, `.hooks/whole_project.py` 905, `tests/conftest.py` 991. Coordinator's runs on the final code, after the rebase onto develop `76821cd44`: the seven release and CI test files, 522 passed; static, quick and the rest shard pass with 5, 7 and 22 gates; the commit order check gives `None`; the red proof gives `bad: 0`. `hook_work.py`, head against that develop, for the stop, pre-push, session and two guard hooks: no count above the base, and each CPU difference inside the control band. Independent review by the other model family: three open rounds with findings, each repaired or ruled in this plan, and one closing round on the final code, which is clean. A read-only run of the rule over copies of 104 real CI files of other projects: 4 staging refusals, all true, none false, no unread warning and no error; each of the four jobs passed after a hand edit to the form that its refusal names, and the production findings were equal before and after.
 E2E: N/A — no user journey; the rule is proved by its unit tests.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
