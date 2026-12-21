@@ -216,8 +216,10 @@ def _refusal(code: int, out: list[str], message: str) -> None:
             FAILED,
             "Hard Eng: every failure of this run (1):",
             f"  regression proof failed: {message}",
-            "Hard Eng: verification failed; 1 failure that is not a gate is listed "
-            "above; the next stage is blocked.",
+            (
+                "Hard Eng: verification failed; 1 failure that is not a gate is listed "
+                "above; the next stage is blocked."
+            ),
         ],
     )
 
