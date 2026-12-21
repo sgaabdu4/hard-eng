@@ -238,7 +238,7 @@ def new_lines(
     cover: str | None,
     moved: bool | None = None,
     *,
-    branch_files: set[str] | None = None,
+    left_files: set[str] | None = None,
 ) -> list[str] | None:
     """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None, for an open round, when Git cannot give a diff or a file that the branch changed and that changed since the reviewed head has a name that no finding line can cite; no other file is checked."""
     since = _changed_lines(root, last, revision)
@@ -260,8 +260,8 @@ def new_lines(
     after = _changed_lines(root, cover or "", revision)
     if before is None or after is None or _uncitable(after.keys() & since.keys()):
         return None
-    if branch_files is not None:
-        branch_files.update(after)
+    if left_files is not None:
+        left_files.update(before.keys() - after.keys())
     places: list[str] = []
     for name, change in after.items():
         since_review = since.get(name, NO_CHANGE)

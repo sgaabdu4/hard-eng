@@ -377,12 +377,12 @@ def closing_scope(
     if not _delta_round(reviews):
         return [], None, None
     moved = start_moved(root, last, cover)
-    files = set[str]() if moved and points else None
-    changed = new_lines(root, last, revision, cover, moved, branch_files=files)
+    left = set[str]() if moved and points else None
+    changed = new_lines(root, last, revision, cover, moved, left_files=left)
     if changed is None:
         return [], None, None
-    if files is not None:
-        points = [p for p in points if undotted(root, p).rpartition(":")[0] in files]
+    if left:
+        points = [p for p in points if undotted(root, p).rpartition(":")[0] not in left]
     return [*points, *changed, DELTA_ROUND], None, changed if moved else None
 
 
