@@ -119,7 +119,88 @@ pub fn next(base: &Base, members: &[Member], facts: &Facts) -> Answer {
     if !refused.is_empty() {
         return Answer::Refused(refused);
     }
-    Answer::Nothing { aside: Vec::new() }
+    let Round { kept, aside } = match join_all(base, members, facts) {
+        Ok(round) => round,
+        Err(missing) => return Answer::Join(missing),
+    };
+    let aside = aside.into_values().collect();
+    let Some(whole) = kept.last() else {
+        return Answer::Nothing { aside };
+    };
+    match result(whole.tree, members, facts) {
+        Some(Checked::Passed) => Answer::Review {
+            tree: whole.tree.into(),
+            kept: kept.iter().map(|one| one.member.branch.clone()).collect(),
+            aside,
+        },
+        None | Some(Checked::Failed { .. }) => Answer::Check {
+            tree: whole.tree.into(),
+        },
+    }
+}
+
+struct Kept<'a> {
+    member: &'a Member,
+    tree: &'a str,
+}
+
+struct Round<'a> {
+    kept: Vec<Kept<'a>>,
+    aside: BTreeMap<usize, Aside>,
+}
+
+fn join_all<'a>(
+    base: &'a Base,
+    members: &'a [Member],
+    facts: &'a Facts,
+) -> Result<Round<'a>, Join> {
+    let mut kept: Vec<Kept> = Vec::new();
+    let mut aside = BTreeMap::new();
+    for (index, member) in members.iter().enumerate() {
+        let join = Join {
+            onto: kept
+                .last()
+                .map_or(base.tree.as_str(), |one| one.tree)
+                .into(),
+            member: member.branch.clone(),
+        };
+        match facts.joins.get(&join) {
+            None => return Err(join),
+            Some(Joined::Tree(tree)) => kept.push(Kept { member, tree }),
+            Some(Joined::Conflict { paths }) => {
+                let changers = kept
+                    .iter()
+                    .filter(|one| paths.iter().any(|path| one.member.paths.contains(path)));
+                aside.insert(
+                    index,
+                    Aside {
+                        member: member.branch.clone(),
+                        cause: Cause::Paths(paths.clone()),
+                        with: with(changers, With::Each),
+                    },
+                );
+            }
+        }
+    }
+    Ok(Round { kept, aside })
+}
+
+fn with<'a>(kept: impl Iterator<Item = &'a Kept<'a>>, many: fn(Vec<String>) -> With) -> With {
+    let names: Vec<String> = kept.map(|one| one.member.branch.name.clone()).collect();
+    match names.as_slice() {
+        [] => With::Base,
+        [one] => With::Member(one.clone()),
+        _ => many(names),
+    }
+}
+
+static PASSED: Checked = Checked::Passed;
+
+fn result<'a>(tree: &str, members: &[Member], facts: &'a Facts) -> Option<&'a Checked> {
+    if members.iter().any(|member| member.tree == tree) {
+        return Some(&PASSED);
+    }
+    facts.checks.get(tree)
 }
 
 fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
