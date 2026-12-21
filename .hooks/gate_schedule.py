@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TextIO, override
 
-from dependency_graph import independent_tests, reachable
+from dependency_graph import independent_tests, inside, reachable
 from gate_config import Gate, Group
 from process_group import STOPPED, stop_groups
 
@@ -134,11 +134,6 @@ def writes(gate: Gate) -> bool:
 
 def timed(gate: Gate) -> bool:
     return gate.get("role") == "performance"
-
-
-def inside(group: Group, folder: Group) -> bool:
-    path, parent = PurePosixPath(group["path"]), PurePosixPath(folder["path"])
-    return path == parent or parent in path.parents
 
 
 def stays_after(item: Check, earlier: Check) -> bool:
