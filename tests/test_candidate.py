@@ -104,7 +104,7 @@ def _joins(root: Path, ours: str, theirs: str) -> bool:
     )
 
 
-def test_one_run_names_the_pair_and_its_files_and_reports_the_third_as_joined(
+def test_one_run_finds_the_conflict_and_reports_the_third_as_joined(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _project(tmp_path)
@@ -117,7 +117,7 @@ def test_one_run_names_the_pair_and_its_files_and_reports_the_third_as_joined(
     )
     assert lines == [
         "alpha: joins.",
-        "beta: does not join; it conflicts with alpha in app.txt.",
+        "beta: does not join after alpha. Files: app.txt.",
         "gamma: joins.",
         f"Candidate: base {_tip(root)}, tree {tree}, members alpha, gamma.",
         LIMIT,
@@ -126,7 +126,7 @@ def test_one_run_names_the_pair_and_its_files_and_reports_the_third_as_joined(
     assert code == 1
 
 
-def test_the_landing_order_decides_which_member_is_named(
+def test_the_landing_order_decides_which_member_does_not_join(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _project(tmp_path)
@@ -135,13 +135,13 @@ def test_the_landing_order_decides_which_member_is_named(
     code, lines, _ = _candidate(root, monkeypatch, capsys, "keep", "drop")
     assert lines[:2] == [
         "keep: joins.",
-        "drop: does not join; it conflicts with keep in app.txt.",
+        "drop: does not join after keep. Files: app.txt.",
     ]
     assert code == 1
     code, lines, _ = _candidate(root, monkeypatch, capsys, "drop", "keep")
     assert lines[:2] == [
         "drop: joins.",
-        "keep: does not join; it conflicts with drop in app.txt.",
+        "keep: does not join after drop. Files: app.txt.",
     ]
     assert lines[2].endswith(", members drop.")
     assert code == 1
@@ -189,12 +189,9 @@ def test_a_member_that_fails_only_with_two_earlier_members_together(
         "unlinked: joins.",
         "move: joins.",
         "middle: joins.",
-        "last: does not join; it conflicts with move and middle together in app.txt.",
+        "last: does not join after unlinked, move, middle. Files: app.txt.",
     ]
     assert code == 1
-    from candidate import listed
-
-    assert listed(["one", "two", "three"]) == "one, two and three"
 
 
 def test_a_stacked_member_joins(
@@ -248,7 +245,7 @@ def test_a_rename_on_one_side_against_an_edit_on_the_other(
     assert lines[:3] == [
         "rename: joins.",
         "elsewhere: joins.",
-        "same: does not join; it conflicts with rename in moved.txt.",
+        "same: does not join after rename, elsewhere. Files: moved.txt.",
     ]
     tree = lines[3].split("tree ")[1].split(",")[0]
     assert (
@@ -391,7 +388,7 @@ def test_a_run_with_no_conflict_makes_one_merge_tree_call_for_each_member(
         calls["merge-tree"],
         calls["commit-tree"],
         calls["batch"],
-        calls["diff"],
+        calls["merge-base"],
     ) == (3, 2, 1, 0)
     assert code == 0
 
@@ -407,6 +404,12 @@ def test_no_hook_entry_loads_the_candidate_module() -> None:
         "    commands = ArgumentParser().add_subparsers()\n"
         "    deliver.add_deliver_commands(commands.add_parser)\n"
         "    print(entry, 'candidate' in commands.choices)\n"
+        "import io, runpy\n"
+        'sys.stdin = io.StringIO(\'{"tool_name": "Bash", "tool_input": {"command": "ls"}}\')\n'
+        "try:\n"
+        f"    runpy.run_path({str(HOOKS / 'polling.py')!r}, run_name='__main__')\n"
+        "except SystemExit as stop:\n"
+        "    print('guard', stop.code)\n"
         "print('module', 'candidate' in sys.modules)\n"
         "print('named', 'candidate' in deliver.DELIVER_COMMANDS)\n"
     )
@@ -416,10 +419,277 @@ def test_no_hook_entry_loads_the_candidate_module() -> None:
         text=True,
         check=True,
     )
-    assert done.stdout.splitlines() == [
+    assert [line for line in done.stdout.splitlines() if line[:1] != "{"] == [
         "stop False",
         "session False",
         "pre-push False",
+        "guard 0",
         "module False",
         "named True",
     ]
+
+
+NO_HISTORY = (
+    "{}: does not join; Git finds no history here that it shares with the base develop."
+)
+FAILED = "Hard Eng: Git gave no usable result: `git merge-tree --write-tree -z --name-only --no-messages "
+
+
+def _base_moves(
+    root: Path, files: dict[str, str | None], moves: tuple[tuple[str, str], ...] = ()
+) -> str:
+    for old, new in moves:
+        git(root, "mv", old, new)
+    for path, text in files.items():
+        if text is None:
+            git(root, "rm", "-q", path)
+        else:
+            (root / path).write_text(text)
+    commit(root, "the base moves")
+    git(root, "push", "-q", "origin", "develop")
+    return _tip(root)
+
+
+def _orphan(root: Path, name: str, files: dict[str, str]) -> None:
+    git(root, "switch", "-q", "--orphan", name)
+    for path, text in files.items():
+        (root / path).write_text(text)
+    commit(root, name)
+    git(root, "switch", "-q", "develop")
+
+
+def _rule_lines(order: tuple[str, ...], tip: str) -> tuple[list[str], list[str]]:
+    lines: list[str] = []
+    joined: list[str] = []
+    for name in order:
+        if name == "lonely":
+            lines.append(NO_HISTORY.format(name))
+        elif name == "stale":
+            lines.append(
+                f"stale: does not join the base develop at {tip[:12]}; rebase it onto the base. Files: app.txt."
+            )
+        elif name in ("first", "second") and {"first", "second"} & set(joined):
+            lines.append(
+                f"{name}: does not join after {', '.join(joined)}. Files: notes.txt."
+            )
+        else:
+            joined.append(name)
+            lines.append(f"{name}: joins.")
+    return lines, joined
+
+
+def test_every_order_of_three_kinds_of_member_gives_the_line_of_the_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _branch(root, "stale", {"app.txt": _text({3: "stale line"})})
+    tip = _base_moves(root, {"app.txt": _text({3: "moved base line"})})
+    _branch(root, "joiner", {"joiner.txt": "joiner\n"})
+    _branch(root, "first", {"notes.txt": "first notes\n"})
+    _branch(root, "second", {"notes.txt": "second notes\n"})
+    _orphan(root, "lonely", {"own.txt": "own\n"})
+    rows = list(
+        itertools.permutations(("joiner", "stale", "lonely", "first", "second"), 3)
+    )
+    for order in rows:
+        code, lines, errors = _candidate(root, monkeypatch, capsys, *order)
+        expected, joined = _rule_lines(order, tip)
+        assert (lines[:3], errors) == (expected, []), order
+        assert lines[3].endswith(f", members {', '.join(joined) or 'none'}."), order
+        assert code == (0 if len(joined) == 3 else 1), order
+    assert len(rows) == 60
+
+
+def test_a_moved_base_names_only_what_the_real_join_finds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    after = "beta: does not join after alpha, gamma. Files: notes.txt."
+    forms: list[
+        tuple[dict[str, str | None], tuple[tuple[str, str], ...], dict[str, str | None]]
+    ] = [
+        (
+            {"app.txt": _text({3: "from-base"})},
+            (),
+            {"app.txt": _text({3: "beta line"})},
+        ),
+        ({"old.txt": None}, (), {"old.txt": "recreated\n"}),
+        (
+            {"moved.txt": _text({1: "renamed first"})},
+            (("app.txt", "moved.txt"),),
+            {"moved.txt": _text({1: "beta first"})},
+        ),
+    ]
+    for number, (change, moves, beta) in enumerate(forms):
+        root = _project(tmp_path / f"form{number}")
+        (root / "old.txt").write_text("old\n")
+        _base_moves(root, {})
+        _branch(root, "alpha", dict(change), moves=moves)
+        _base_moves(root, dict(change), moves)
+        _branch(root, "gamma", {"notes.txt": "gamma notes\n"})
+        _branch(root, "beta", {**beta, "notes.txt": "beta notes\n"})
+        code, lines, _ = _candidate(root, monkeypatch, capsys, "alpha", "beta")
+        assert (lines[:2], code) == (["alpha: joins.", "beta: joins."], 0)
+        code, lines, _ = _candidate(root, monkeypatch, capsys, "alpha", "gamma", "beta")
+        assert (lines[:3], code) == (["alpha: joins.", "gamma: joins.", after], 1)
+    root = _project(tmp_path / "renamed")
+    _branch(
+        root,
+        "alpha",
+        {"app.txt": _text({n: f"alpha change {n}" for n in range(11, 15)})},
+    )
+    _branch(root, "beta", {"app.txt": _text({18: "beta change"})})
+    first = {number: f"new first {number}" for number in range(1, 9)}
+    _base_moves(root, {"moved.txt": _text(first)}, (("app.txt", "moved.txt"),))
+    _branch(root, "unrelated", {"notes.txt": "unrelated notes\n"})
+    code, lines, _ = _candidate(root, monkeypatch, capsys, "alpha", "beta")
+    assert (lines[:2], code) == (
+        ["alpha: joins.", "beta: does not join after alpha. Files: app.txt."],
+        1,
+    )
+    code, lines, _ = _candidate(root, monkeypatch, capsys, "unrelated", "alpha", "beta")
+    assert lines[2] == "beta: does not join after unrelated, alpha. Files: app.txt."
+    root = _project(tmp_path / "two-roots")
+    _branch(root, "alpha", {"shared.txt": "alpha shared\n"})
+    _orphan(root, "other-root", {"o.txt": "other root\n"})
+    git(root, "merge", "-q", "--allow-unrelated-histories", "--no-edit", "other-root")
+    git(root, "push", "-q", "origin", "develop")
+    _branch(root, "beta", {"shared.txt": "beta shared\n"}, start="other-root")
+    _branch(root, "unrelated", {"notes.txt": "unrelated notes\n"})
+    code, lines, _ = _candidate(root, monkeypatch, capsys, "unrelated", "alpha", "beta")
+    assert (lines[2], code) == (
+        "beta: does not join after unrelated, alpha. Files: shared.txt.",
+        1,
+    )
+
+
+def test_a_file_touched_by_earlier_members_names_every_member_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    first = {number: f"new first {number}" for number in range(1, 9)}
+    _branch(
+        root, "move", {"moved.txt": _text(first)}, moves=(("app.txt", "moved.txt"),)
+    )
+    _branch(
+        root,
+        "middle",
+        {"app.txt": _text({n: f"middle change {n}" for n in range(11, 15)})},
+    )
+    _branch(root, "last", {"app.txt": _text({18: "last change"})})
+    _branch(root, "clean_app", {"app.txt": _text({20: "clean change"})})
+    _branch(root, "clean1", {"app.txt": _text({10: "clean one"})})
+    _branch(root, "clean2", {"app.txt": _text({20: "clean two"})})
+    for before in (
+        ("clean_app", "move", "middle"),
+        ("clean1", "clean2", "move", "middle"),
+    ):
+        code, lines, _ = _candidate(root, monkeypatch, capsys, *before, "last")
+        assert lines[: len(before)] == [f"{name}: joins." for name in before]
+        assert (
+            lines[len(before)]
+            == f"last: does not join after {', '.join(before)}. Files: app.txt."
+        )
+        assert code == 1
+
+
+def test_history_shared_only_through_an_earlier_member_is_no_history_with_the_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _orphan(root, "other-root", {"o.txt": "other root\n"})
+    git(root, "switch", "-qc", "alpha", "develop")
+    git(root, "merge", "-q", "--allow-unrelated-histories", "--no-edit", "other-root")
+    git(root, "switch", "-q", "develop")
+    _base_moves(root, {"x.txt": "base x\n"})
+    _branch(root, "beta", {"x.txt": "beta x\n"}, start="other-root")
+    _branch(root, "unrelated", {"notes.txt": "unrelated notes\n"})
+    for before in (("alpha",), ("unrelated", "alpha"), ()):
+        code, lines, _ = _candidate(root, monkeypatch, capsys, *before, "beta")
+        assert lines[: len(before) + 1] == [f"{name}: joins." for name in before] + [
+            NO_HISTORY.format("beta")
+        ]
+        assert code == 1
+
+
+def _loose(root: Path, revision: str) -> Path:
+    name = git(root, "rev-parse", revision)
+    return root / ".git/objects" / name[:2] / name[2:]
+
+
+def test_a_git_failure_that_is_not_a_conflict_exits_2_and_claims_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    _branch(root, "beta", {"beta.txt": "beta\n"})
+    tip = _base_moves(root, {"notes.txt": "moved notes\n"})
+    objects = root / ".git/objects"
+    objects.chmod(0o555)
+    try:
+        code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
+    finally:
+        objects.chmod(0o755)
+    alpha = git(root, "rev-parse", "alpha")
+    assert (code, lines, errors) == (
+        2,
+        [],
+        [f"{FAILED}{tip} {alpha}` exited 128; nothing is claimed."],
+    )
+    _loose(root, "alpha^{tree}").unlink()
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
+    assert (code, lines, errors) == (
+        2,
+        [],
+        [f"{FAILED}{tip} {alpha}` exited 128; nothing is claimed."],
+    )
+    beta_tree = _loose(root, "beta^{tree}")
+    beta_tree.chmod(0o644)
+    beta_tree.write_bytes(b"not an object")
+    git(root, "branch", "-q", "clean", "develop")
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "clean", "beta")
+    assert (code, lines, len(errors)) == (2, [], 1)
+    assert errors[0].startswith(FAILED)
+    assert errors[0].endswith(
+        f" {git(root, 'rev-parse', 'beta')}` exited 128; nothing is claimed."
+    )
+
+
+def test_a_join_that_gives_no_tree_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    run: Callable[..., object] = subprocess.run
+
+    def empty(command: object, *args: object, **kwargs: object) -> object:
+        if isinstance(command, list) and "merge-tree" in command:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", empty)
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
+    monkeypatch.setattr(subprocess, "run", run)
+    alpha = git(root, "rev-parse", "alpha")
+    assert (code, lines, errors) == (
+        2,
+        [],
+        [f"{FAILED}{_tip(root)} {alpha}` exited 0; nothing is claimed."],
+    )
+
+
+def test_a_clone_with_no_identity_still_joins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _apart(tmp_path)
+    git(root, "config", "--unset", "user.name")
+    git(root, "config", "--unset", "user.email")
+    git(root, "config", "user.useConfigOnly", "true")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global-config"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for name in ("AUTHOR", "COMMITTER"):
+        monkeypatch.delenv(f"GIT_{name}_NAME", raising=False)
+        monkeypatch.delenv(f"GIT_{name}_EMAIL", raising=False)
+    monkeypatch.delenv("EMAIL", raising=False)
+    code, lines, errors = _candidate(root, monkeypatch, capsys, *APART)
+    assert (code, lines[:3], errors) == (0, [f"{name}: joins." for name in APART], [])
