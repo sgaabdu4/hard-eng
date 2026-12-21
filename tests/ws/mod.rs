@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 #[path = "../command/mod.rs"]
-mod command;
+pub(super) mod command;
 pub use command::{link_tree, program};
 
 pub const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
@@ -140,10 +140,7 @@ impl Repo {
         ]);
         if matches!(command, "verify" | "check") {
             if !self.xdg.exists() && !env.iter().any(|(key, _)| *key == "XDG_DATA_HOME") {
-                link_tree(
-                    &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
-                    &self.xdg.join("hard-eng/tools/bun"),
-                )?;
+                link_tree(&command::bun_dir()?, &self.xdg.join("hard-eng/tools/bun"))?;
             }
             program.env("XDG_DATA_HOME", &self.xdg);
         }
