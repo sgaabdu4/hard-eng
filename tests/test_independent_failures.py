@@ -4,7 +4,7 @@ import json
 from itertools import combinations
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import branch_cache
 import debt
@@ -218,7 +218,7 @@ def test_shared_lint_keeps_the_recorded_package_path(
     config = {"packages": [py], "shared": [shell]}
     write(repository, {"hard-eng.gates.json": json.dumps(config)})
     monkeypatch.setattr(runner, "ROOT", repository)
-    monkeypatch.setattr(runner, "run_limited_gate", lambda *_: True)
+    monkeypatch.setattr(runner, "run_limited_gate", Mock(return_value=True))
     with project_files.keeping("references"):
         assert runner.run_gates([py], 30, None)
         output = {gate_key(py, lint, None): "a.py:1 x\nb.py:1 y\n"}
@@ -250,7 +250,7 @@ def test_same_folder_tests_keep_the_project_peak(
         },
     )
     monkeypatch.setattr(runner, "ROOT", repository)
-    monkeypatch.setattr(runner, "run_limited_gate", lambda *_: False)
+    monkeypatch.setattr(runner, "run_limited_gate", Mock(return_value=False))
     with project_files.keeping("references"):
         assert not runner.run_gates(groups, 30, None)
         peak = gate_times.gate_peaks(repository, None)
@@ -258,7 +258,7 @@ def test_same_folder_tests_keep_the_project_peak(
             gate_key(g, g["checks"][0], None): 7168 * gate_times.MIB for g in groups
         }
         monkeypatch.setattr(gate_memory.SAMPLER, "peaks", measured)
-        monkeypatch.setattr(gate_memory, "measurable", lambda _: True)
+        monkeypatch.setattr(gate_memory, "measurable", Mock(return_value=True))
         capsys.readouterr()
         gate_memory.report_peaks(repository, None)
         assert [peak(g, g["checks"][0]) for g in groups] == [8192 * gate_times.MIB] * 2
