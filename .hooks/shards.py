@@ -218,7 +218,7 @@ def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float
 
 
 def shard_times_command(root: Path, runs: list[Path]) -> int:
-    """Rewrite the committed weights from the mean time of each file over the given runs; a file in no run keeps its weight, else scales by size."""
+    """Rewrite the committed weights from the mean time of each file over the given runs; a file in no run keeps its weight, else it has none and is named."""
     from gate_config import parse_config
 
     config = parse_config(
@@ -245,17 +245,24 @@ def shard_times_command(root: Path, runs: list[Path]) -> int:
             times[name] = max(1, round(1000 * sum(seen) / len(seen)))
         elif name in previous:
             times[name] = previous[name]
-    weights = scaled_weights(times, sizes)
     (root / group["path"] / SHARD_TIMES_FILE).write_text(
-        json.dumps(dict(sorted(weights.items())), indent=2) + "\n"
+        json.dumps(dict(sorted(times.items())), indent=2) + "\n"
     )
+    fresh = sum(any(name in run for run in taken) for name in times)
     print(
-        f"Wrote {len(weights)} weights to {SHARD_TIMES_FILE}: "
-        f"{sum(name in times for name in weights)} from times, "
-        f"{sum(name not in times for name in weights)} scaled by size, "
-        f"{len(set(previous) - set(weights))} removed.",
+        f"Wrote {len(times)} weights to {SHARD_TIMES_FILE}: "
+        f"{fresh} from the runs, {len(times) - fresh} kept, "
+        f"{len(set(previous) - set(times))} removed.",
         flush=True,
     )
+    if missing := sorted(set(sizes) - set(times)):
+        print(
+            f"{len(missing)} test file(s) have no recorded time; "
+            "give shard-times a CI run that ran them:",
+            flush=True,
+        )
+        for name in missing:
+            print(f"  {name}", flush=True)
     return 0
 
 
