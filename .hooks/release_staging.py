@@ -38,14 +38,31 @@ def ci_document(
     }
 
 
-def is_staging(job: dict[object, object]) -> bool:
-    """Whether the job's environment names staging or preview, read by the environment reader that the production rule uses."""
-    value = job.get("environment")
-    node: Node = (
-        {VALUE: "", **{str(k): {VALUE: str(v)} for k, v in value.items()}}
-        if isinstance(value, dict)
-        else {VALUE: "" if value is None else str(value)}
-    )
+def field[T](mapping: dict[object, object], key: object, *kinds: type[T]) -> T | None:
+    """The value at the key; None when the key is absent; Unread when the key holds a value of another type, null included."""
+    if key not in mapping:
+        return None
+    value = mapping[key]
+    if not isinstance(value, kinds):
+        raise Unread
+    return value
+
+
+def is_staging(job: dict[object, object]) -> bool | None:
+    """Whether the job's environment names staging or preview, read by the environment reader that the production rule uses; None when the reader cannot read it."""
+    try:
+        value = field(job, "environment", str, dict)
+        parts = (
+            {k: field(value, k, str) for k in ("name", "action")}
+            if isinstance(value, dict)
+            else {}
+        )
+    except Unread:
+        return None
+    node: Node = {
+        VALUE: value if isinstance(value, str) else "",
+        **{k: {VALUE: v} for k, v in parts.items() if v is not None},
+    }
     return staging(node)
 
 
@@ -64,13 +81,13 @@ def admits(event: object, release: str) -> bool | None:
     if not isinstance(event, dict) or {"branches", "branches-ignore"} <= event.keys():
         return None
     listing = "branches" in event
-    patterns = event.get("branches", event.get("branches-ignore"))
-    if patterns is None:
-        return True
     try:
-        literal = names(patterns) if isinstance(patterns, list) else []
+        patterns = field(event, "branches" if listing else "branches-ignore", list)
+        literal = None if patterns is None else names(patterns)
     except Unread:
         return None
+    if literal is None:
+        return True
     if not literal:
         return None
     if not listing and release in literal:
@@ -84,8 +101,8 @@ def request_events(
     document: dict[object, object], release: str
 ) -> dict[str, bool | None]:
     """Each pull request event of the workflow, with whether it can start on a request into the release branch."""
-    on = document.get(True, document.get("on"))
     try:
+        on = field(document, True if True in document else "on", str, list, dict)
         triggers = on if isinstance(on, dict) else dict.fromkeys(names(on))
     except Unread:
         return {"pull_request": None}
@@ -166,14 +183,14 @@ def github_stopped(
     body = jobs.get(job)
     if body is None:
         return None
+    if body.get("if") is False:
+        return True
     try:
-        if (condition := body.get("if")) is not None:
-            if not isinstance(condition, str):
-                raise Unread
+        if (condition := field(body, "if", str)) is not None:
             return any(
                 github_guard(arm, release, target) for arm in and_arms(condition)
             )
-        needed = names(body.get("needs") or [])
+        needed = names(field(body, "needs", str, list) or [])
     except Unread:
         return None
     after = [
@@ -200,21 +217,23 @@ def github_staging(
     needs: dict[str, list[str] | None] = {}
     for job, body in jobs.items():
         try:
-            needs[job] = names(body.get("needs") or [])
+            needs[job] = names(field(body, "needs", str, list) or [])
         except Unread:
             needs[job] = None
+    kinds = {job: is_staging(body) for job, body in jobs.items()}
     hits: list[str] = []
     for job, deploy in staged(
-        needs, [j for j, body in jobs.items() if is_staging(body)]
+        needs, [j for j, k in kinds.items() if k is not False]
     ).items():
         stop = github_stopped(jobs, job, release, target, frozenset())
         if stop:
             continue
+        what, sure = role(job, deploy, needs, kinds)
         unread = stop is None and not unsure(job, deploy, needs)
         unread = unread or None in events.values()
         way = f"a pull request into `{release}`"
-        fix = done + github_fix(text, job, jobs[job], release)
-        hits.append(staging_finding(name, job, deploy, way, unread, fix, needs))
+        fix = done + github_fix(text, job, jobs[job], release, sure and not unread)
+        hits.append(staging_finding(name, job, what, way, unread, fix))
     return hits
 
 
@@ -250,6 +269,7 @@ def gitlab_rules(rules: object, release: str, default: str) -> bool | None:
     first = items[0] if items else None
     if (
         isinstance(first, dict)
+        and rule_read(first)
         and first.keys() == {"if", "when"}
         and first["when"] == "never"
         and first["if"] in never
@@ -257,13 +277,19 @@ def gitlab_rules(rules: object, release: str, default: str) -> bool | None:
         return False
     if items and all(branch_rule(item) for item in items):
         return False
-    readable = all(
-        isinstance(item, dict)
-        and "!reference" not in item
-        and isinstance(item.get("if", ""), str)
-        for item in items
-    )
-    return True if readable else None
+    return True if all(rule_read(item) for item in items) else None
+
+
+def rule_read(item: object) -> bool:
+    """Whether a rule item is one the reader reads: a mapping with no `!reference`, whose `if` and `when` are absent or strings."""
+    if not isinstance(item, dict) or "!reference" in item:
+        return False
+    try:
+        field(item, "if", str)
+        field(item, "when", str)
+    except Unread:
+        return False
+    return True
 
 
 def refs(value: object) -> list[str]:
@@ -276,6 +302,7 @@ def gitlab_met(
     job: dict[object, object], release: str, default: str, made: bool | None
 ) -> bool | None:
     """Whether a merge request into the release branch starts the job by its own rules, `only` or `except`; `made` for a job with none, as GitLab adds such a job only to the merge request pipelines that the `workflow` rules make."""
+    field(job, "when", str)
     limits = {"rules", "only", "except"} & job.keys()
     if "rules" in limits:
         return None if len(limits) > 1 else gitlab_rules(job["rules"], release, default)
@@ -289,17 +316,15 @@ def gitlab_met(
 def gitlab_needs(job: dict[object, object]) -> list[tuple[str, bool]]:
     """Each job of this pipeline that this one needs, and whether that need is optional, from its `needs` and from each readable rule that can match a merge request; a need of another pipeline or project names none; Unread for a `needs` that is not a list of names and `job:` mappings."""
     lists = [
-        job.get("needs"),
+        field(job, "needs", list),
         *(
-            r.get("needs")
+            field(r, "needs", list)
             for r in readable_rules(job.get("rules"))
             if isinstance(r, dict) and not branch_rule(r)
         ),
     ]
     found: list[tuple[str, bool]] = []
     for value in (v for v in lists if v is not None):
-        if not isinstance(value, list):
-            raise Unread
         for need in value:
             if isinstance(need, dict) and {"project", "pipeline"} & need.keys():
                 continue
@@ -324,10 +349,10 @@ def templates(
     data: dict[object, object], job: object, seen: frozenset[str] = frozenset()
 ) -> list[dict[object, object]] | None:
     """The templates that the job extends, directly or through other templates; None when one is not in the file."""
-    if not isinstance(job, dict) or job.get("extends") is None:
+    if not isinstance(job, dict):
         return []
     try:
-        parents = names(job["extends"])
+        parents = names(field(job, "extends", str, list) or [])
     except Unread:
         return None
     found: list[dict[object, object]] = []
@@ -373,7 +398,10 @@ def workflow_made(
 ) -> tuple[bool | None, bool]:
     """Whether the `workflow` rules make a merge request pipeline into the release branch, for the jobs with no limits of their own, and whether they close it to every job; an `include` may hold those rules."""
     workflow = data.get("workflow")
-    rules = workflow.get("rules") if isinstance(workflow, dict) else None
+    try:
+        rules = field(workflow, "rules", list) if isinstance(workflow, dict) else None
+    except Unread:
+        return None, False
     if rules is None:
         return (
             None
@@ -415,16 +443,18 @@ def gitlab_staging(
             needs[job] = [n for n, _ in gitlab_needs(body)]
         except Unread:
             needs[job] = None
+    kinds = {job: is_staging(body) for job, body in jobs.items()}
     found: dict[str, str] = {}
     for job, deploy in staged(
-        needs, [j for j, body in jobs.items() if is_staging(body)]
+        needs, [j for j, k in kinds.items() if k is not False]
     ).items():
         stop = gitlab_stopped(jobs, job, judge, frozenset())
         if not stop:
             way = f"a merge request into `{release}`"
-            fix = done + gitlab_fix(data, job, jobs[job], release)
+            what, sure = role(job, deploy, needs, kinds)
             unread = stop is None and not unsure(job, deploy, needs)
-            found[job] = staging_finding(name, job, deploy, way, unread, fix, needs)
+            fix = done + gitlab_fix(data, job, jobs[job], release, sure and not unread)
+            found[job] = staging_finding(name, job, what, way, unread, fix)
     joined = chains(found, needs)
     return [hit + together(joined[job]) for job, hit in found.items()]
 
@@ -473,22 +503,38 @@ def unsure(job: str, deploy: str, needs: dict[str, list[str] | None]) -> bool:
     return job != deploy and needs[job] is None
 
 
-def staging_finding(
-    name: str,
+def role(
     job: str,
     deploy: str,
-    way: str,
-    unread: bool,
-    fix: str,
     needs: dict[str, list[str] | None],
+    kinds: dict[str, bool | None],
+) -> tuple[str, bool]:
+    """What the job does with staging, and whether the reader read each value that this rests on."""
+    if job == deploy:
+        return (
+            ("deploys to staging", True)
+            if kinds[job]
+            else (
+                "may deploy to staging, as the reader cannot read its `environment`,",
+                False,
+            )
+        )
+    if unsure(job, deploy, needs):
+        return (
+            f"may run after the staging deploy job `{deploy}`, as the reader cannot read its `needs`,",
+            False,
+        )
+    if kinds[deploy] is None:
+        return (
+            f"runs after the job `{deploy}`, whose `environment` the reader cannot read,",
+            False,
+        )
+    return f"runs after the staging deploy job `{deploy}`", True
+
+
+def staging_finding(
+    name: str, job: str, what: str, way: str, unread: bool, fix: str
 ) -> str:
-    what = (
-        "deploys to staging"
-        if job == deploy
-        else f"may run after the staging deploy job `{deploy}`, as the reader cannot read its `needs`,"
-        if unsure(job, deploy, needs)
-        else f"runs after the staging deploy job `{deploy}`"
-    )
     return f"{name}: job `{job}` {what} on {way}{unread and ', and the reader cannot read its trigger or condition as one that stops such a request' or ''}; {fix}"
 
 
@@ -506,8 +552,10 @@ def condition_style(text: str, job: str) -> str | None:
     return node.style if isinstance(node, yaml.ScalarNode) else "?"
 
 
-def github_fix(text: str, job_id: str, job: dict[object, object], release: str) -> str:
-    """The exact condition line for a job with no condition or a plain one, when YAML loads it as the wanted condition; else the rule in words."""
+def github_fix(
+    text: str, job_id: str, job: dict[object, object], release: str, read: bool
+) -> str:
+    """The exact condition line for a job that the reader read whole, with no condition or a plain one, when YAML loads it as the wanted condition; else the rule in words."""
     import yaml
 
     guard = f"github.base_ref != '{release}'"
@@ -518,8 +566,10 @@ def github_fix(text: str, job_id: str, job: dict[object, object], release: str) 
     wanted = f"${{{{ ({inner}) && {guard} }}}}" if inner else guard
     line = f"if: {wanted}"
     try:
-        exact = (condition is None or condition_style(text, job_id) is None) and (
-            yaml.safe_load(line) == {"if": wanted}
+        exact = (
+            read
+            and (condition is None or condition_style(text, job_id) is None)
+            and yaml.safe_load(line) == {"if": wanted}
         )
     except yaml.YAMLError:
         exact = False
@@ -532,14 +582,18 @@ def github_fix(text: str, job_id: str, job: dict[object, object], release: str) 
 
 
 def gitlab_fix(
-    data: dict[object, object], job_id: str, job: dict[object, object], release: str
+    data: dict[object, object],
+    job_id: str,
+    job: dict[object, object],
+    release: str,
+    read: bool,
 ) -> str:
-    """Exact lines only for a job whose limits are its own readable `rules`, or that has no limits and no template; else the rule in words."""
+    """Exact lines only for a job that the reader read whole, whose limits are its own readable `rules`, or that has no limits and no template; else the rule in words."""
     rule = f'if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"'
     own = data.get(job_id)
     own = own if isinstance(own, dict) else {}
     limits = {"rules", "only", "except", "when"}
-    above = templates(data, own)
+    above = templates(data, own) if read else None
     if above is not None and not any(limits & t.keys() for t in above):
         if limits & job.keys() == {"rules"} and readable(own.get("rules")):
             return f"Put these lines first under its `rules:`: `- {rule}` and `  when: never`"
@@ -554,7 +608,7 @@ def gitlab_fix(
 
 def readable(rules: object) -> bool:
     try:
-        return all(isinstance(r, dict) and "!reference" not in r for r in flat(rules))
+        return all(rule_read(r) for r in flat(rules))
     except Unread:
         return False
 
