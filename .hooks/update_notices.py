@@ -7,10 +7,13 @@ from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
+    REPAIR_SUBJECT,
     UPDATE_BRANCH,
     UPDATE_COMMAND,
+    UPDATE_REF,
     UpdateNeeded,
     last_result,
+    revision_at,
     update_running,
 )
 
@@ -20,12 +23,25 @@ if TYPE_CHECKING:
     import debt
     from gate_config import Gate
 
-UNFINISHED = (
-    f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
-    f"with `git branch <name> {UPDATE_BRANCH}`, "
+KEEP_IT = (
+    f"keep it on its own branch with `git branch <name> {UPDATE_BRANCH}`, "
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
 )
+UNFINISHED = (
+    f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
+    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, {KEEP_IT}"
+)
+LEFT_OVER = (
+    f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
+    f"beside an update that the base branch already holds; {KEEP_IT}"
+)
+
+
+def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
+    """The refusal for an update branch that has not landed: `update-pr` publishes nothing for a release that the base at `tip` holds, except a repair."""
+    held = revision_at(root, tip)
+    left_over = held is not None and held == revision_at(root, UPDATE_REF)
+    return LEFT_OVER if left_over and REPAIR_SUBJECT not in subjects else UNFINISHED
 
 
 def _git_changed_paths(root: Path, tip: str, head: str) -> set[str] | None:

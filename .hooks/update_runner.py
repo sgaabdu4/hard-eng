@@ -763,9 +763,9 @@ def existing_update(
             raise UpdateWorktreeBlocked(
                 f"{worktree} holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`."
             )
-        from update_notices import UNFINISHED
+        from update_notices import unfinished_note
 
-        return UNFINISHED
+        return unfinished_note(root, tip, [subject for _, subject, _ in commits])
     if worktree is not None:
         refuse_running_checkout(root, worktree, primary)
     return None
