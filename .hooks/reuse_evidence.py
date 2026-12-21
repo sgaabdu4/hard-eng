@@ -121,7 +121,7 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
 
     if depth > MAX_CALL_DEPTH:
         return f"workflows more than {MAX_CALL_DEPTH} levels deep."
-    if not _local_file(uses):
+    if not isinstance(uses, str) or not _local_file(uses):
         return f"{uses}, which is not a local file of this checkout."
     if not (root / uses).is_file():
         return f"{uses}, which is missing."
@@ -170,9 +170,9 @@ def _read_jobs(path: Path) -> dict[object, object] | str:
     return jobs
 
 
-def _local_file(uses: object) -> bool:
+def _local_file(uses: str) -> bool:
     """Whether `uses` names one file of the checkout's workflow folder, decided by the shape of the path and not by the letters of the name."""
-    if not isinstance(uses, str) or not uses.startswith(LOCAL_WORKFLOWS):
+    if not uses.startswith(LOCAL_WORKFLOWS):
         return False
     name = uses.removeprefix(LOCAL_WORKFLOWS)
     return (
