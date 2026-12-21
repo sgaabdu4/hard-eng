@@ -92,11 +92,11 @@ def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
         jobs = workflow_jobs(yaml.safe_load((root / path).read_text(encoding="utf-8")))
     except yaml.YAMLError as error:
         raise ShippingError(f"{path} is not valid YAML") from error
-    if any(isinstance(spec, dict) and "uses" in spec for spec in jobs.values()):
-        return f"{path} has a job that calls a reusable workflow."
     spec = jobs.get(job)
     if not isinstance(spec, dict):
         return f"{path} has no job {job}."
+    if "uses" in spec:
+        return f"job {job} calls a reusable workflow."
     if refusal := _name_refusal(jobs, job):
         return refusal
     strategy = spec.get("strategy")
@@ -111,13 +111,47 @@ def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
         name = other.get("name", key) if isinstance(other, dict) else key
         if not isinstance(name, str):
             return f"job {key} has a name that is not a plain string."
-        if "${{" in name:
+        if key == job and "${{" in name:
             return f"job {key} has a name with an expression."
         if key == job and name != job:
             return f"job {job} has the display name {name}."
-        if key != job and name == job:
+        if key != job and _can_give(parts := _display_parts(name, other), job):
+            if len(parts) > 1:
+                return f"job {key} has a name with an expression."
             return f"job {key} also has the display name {job}."
     return None
+
+
+def _display_parts(name: str, spec: object) -> list[str]:
+    """The literal parts of the display names that `name` can give, with any text between each two; a `'` or a missing `}}` leaves the rest unknown, and a caller with an expression gains an unknown tail."""
+    parts: list[str] = []
+    start = 0
+    while (opening := name.find("${{", start)) >= 0:
+        parts.append(name[start:opening])
+        closing = name.find("}}", opening + 3)
+        if closing < 0 or "'" in name[opening:closing]:
+            return [*parts, ""]
+        start = closing + 2
+    parts.append(name[start:])
+    if len(parts) > 1 and isinstance(spec, dict) and "uses" in spec:
+        parts.append("")
+    return parts
+
+
+def _can_give(parts: list[str], job: str) -> bool:
+    """Whether the parts, with any text in each gap and spaces trimmed from the ends, can give `job`, which holds no space."""
+    filled = [index for index, part in enumerate(parts) if part.strip()]
+    if not filled:
+        return len(parts) > 1
+    first, last = filled[0], filled[-1]
+    core = parts[first : last + 1]
+    head = ".*" if first > 0 and not core[0][0].isspace() else ""
+    tail = ".*" if last < len(parts) - 1 and not core[-1][-1].isspace() else ""
+    core[0] = core[0].lstrip()
+    core[-1] = core[-1].rstrip()
+    if any(char.isspace() for char in "".join(core)):
+        return False
+    return re.fullmatch(head + ".*".join(map(re.escape, core)) + tail, job) is not None
 
 
 def _covering(root: Path) -> _Step | None:
