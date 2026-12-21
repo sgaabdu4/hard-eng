@@ -514,24 +514,13 @@ def fetch_base(root: Path, base: str) -> str:
 
 
 def landed(root: Path, base: str, branch: str) -> bool:
-    """Every file the branch changed already matches the base, as after a squash merge; a branch whose commits change nothing has landed too."""
-    span = f"{base}...{branch}"
-    changed = subprocess.run(
-        ["git", "diff", "--name-only", "-z", span],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+    """Every file the branch changed already matches the base, or the default branch when the project ships elsewhere, as after a squash merge; a branch whose commits change nothing has landed too."""
+    from update_checkout import holds_changes, other_default
+
+    return holds_changes(root, base, branch) or (
+        (default := other_default(root)) is not None
+        and holds_changes(root, default, branch)
     )
-    names = [name for name in changed.stdout.split("\0") if name]
-    if changed.returncode != 0:
-        return False
-    if not names:
-        return True
-    same = subprocess.run(
-        ["git", "diff", "--quiet", base, branch, "--", *names], cwd=root, check=False
-    )
-    return same.returncode == 0
 
 
 def published(root: Path, base: str) -> bool:

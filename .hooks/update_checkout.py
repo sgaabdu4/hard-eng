@@ -70,6 +70,32 @@ def registered_update_checkout(root: Path, folder: Path) -> bool:
     ]
 
 
+def holds_changes(root: Path, base: str, branch: str) -> bool:
+    """Whether `base` holds each file that `branch` changed since they parted, byte for byte."""
+    changed = query(None, root, "diff", "--name-only", "-z", f"{base}...{branch}")
+    if changed is None:
+        return False
+    names = changed.split("\0")[:-1]
+    return (
+        not names
+        or query(None, root, "diff", "--quiet", base, branch, "--", *names) is not None
+    )
+
+
+def other_default(root: Path) -> str | None:
+    """The tip of the default branch on origin when the project ships to another branch; None when it is the shipping base or cannot be fetched."""
+    from debt_change import default_branch
+    from update_runner import fetch_base
+
+    default, base = default_branch(root)
+    if not base or base == default:
+        return None
+    try:
+        return fetch_base(root, default)
+    except subprocess.SubprocessError:
+        return None
+
+
 def branch_worktree(root: Path) -> Path | None:
     return update_checkout(root)[0]
 

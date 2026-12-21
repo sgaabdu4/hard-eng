@@ -841,6 +841,8 @@ def failed_push(root: Path, stopped: bool) -> int:
 
 
 def publish(root: Path, merge: bool = True) -> int:
+    from update_checkout import holds_changes
+
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
@@ -872,7 +874,7 @@ def publish(root: Path, merge: bool = True) -> int:
     repair = (
         revision == current
         and REPAIR_SUBJECT in subjects
-        and not landed(root, tip, UPDATE_REF)
+        and not holds_changes(root, tip, UPDATE_REF)
         and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
     )
     if revision is None or (revision == current and not repair):
