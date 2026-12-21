@@ -36,7 +36,9 @@ def _resolved(root: Path, names: Sequence[str]) -> list[str]:
         check=False,
     ).stdout.splitlines()
     found = dict(zip(asked, rows, strict=False))
-    return [row if OBJECT_ID.fullmatch(row := found.get(name, "")) else "" for name in names]
+    return [
+        row if OBJECT_ID.fullmatch(row := found.get(name, "")) else "" for name in names
+    ]
 
 
 def _commit(root: Path, tree: str, head: str, member: str) -> str:
@@ -81,7 +83,11 @@ def _cause(
         if pair and pair[1]:
             return f"{name}: does not join; it conflicts with {earlier} in {', '.join(dict.fromkeys(pair[2]))}."
     files = list(dict.fromkeys(paths))
-    named = [earlier for earlier, earlier_sha in joined if _touching(root, tip, earlier_sha, files)]
+    named = [
+        earlier
+        for earlier, earlier_sha in joined
+        if _touching(root, tip, earlier_sha, files)
+    ]
     together = named if len(named) > 1 else [earlier for earlier, _ in joined]
     return f"{name}: does not join; it conflicts with {listed(together)} together in {', '.join(files)}."
 
@@ -90,7 +96,10 @@ def candidate_command(root: Path, base: str, members: Sequence[str]) -> int:
     shas = _resolved(root, members)
     if unknown := [name for name, sha in zip(members, shas, strict=True) if not sha]:
         for name in unknown:
-            print(f"Hard Eng: Git cannot resolve {name}; nothing was joined.", file=sys.stderr)
+            print(
+                f"Hard Eng: Git cannot resolve {name}; nothing was joined.",
+                file=sys.stderr,
+            )
         return 2
     from ship_actions import remote_base
 
@@ -101,7 +110,10 @@ def candidate_command(root: Path, base: str, members: Sequence[str]) -> int:
     except ValueError as error:
         tip, reason = "", str(error)
     if not tip:
-        print(f"Hard Eng: cannot reach the base {branch} on origin: {reason}.", file=sys.stderr)
+        print(
+            f"Hard Eng: cannot reach the base {branch} on origin: {reason}.",
+            file=sys.stderr,
+        )
         return 2
     head, tree, code = tip, "", 0
     joined: list[tuple[str, str]] = []
@@ -109,7 +121,9 @@ def candidate_command(root: Path, base: str, members: Sequence[str]) -> int:
         merged = _merge_tree(root, (head, member[1]))
         if merged is None:
             code = 1
-            print(f"{member[0]}: does not join; it shares no history with the base {branch}.")
+            print(
+                f"{member[0]}: does not join; it shares no history with the base {branch}."
+            )
         elif merged[1]:
             code = 1
             print(_cause(root, branch, tip, member, joined, merged[2]))

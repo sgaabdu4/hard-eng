@@ -70,7 +70,9 @@ def add_candidate_command(add_parser: Callable[..., ArgumentParser]) -> None:
         help="Join the members onto the base tip on origin in landing order, with no checkout, and name the base, the member or the members that each one that does not join conflicts with",
     )
     joining.add_argument("--base", required=True, help="The base branch on origin")
-    joining.add_argument("members", nargs="+", help="Branch or commit names, in landing order")
+    joining.add_argument(
+        "members", nargs="+", help="Branch or commit names, in landing order"
+    )
 
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
