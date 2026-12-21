@@ -3099,3 +3099,145 @@ fn the_branch_binds_the_run_its_request_its_jobs_and_its_artifact() -> Result<()
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
+
+#[test]
+fn a_step_that_is_not_good_at_any_position_ends_in_run() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-steps")?;
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let bad = [
+        ("status", json!("in_progress"), "jobs.jobs[].steps[].status"),
+        (
+            "conclusion",
+            json!("failure"),
+            "jobs.jobs[].steps[].conclusion",
+        ),
+        (
+            "conclusion",
+            json!("skipped"),
+            "jobs.jobs[].steps[].conclusion",
+        ),
+        ("conclusion", Value::Null, "jobs.jobs[].steps[].conclusion"),
+    ];
+    let mut wrong = Vec::new();
+    for position in 0..2 {
+        for (field, value, fact) in &bad {
+            let mut changed = world(
+                &commits,
+                &[(LINT, Class::Tree)],
+                Earlier::Passed,
+                Shape::Whole,
+                None,
+            )?;
+            changed.jobs["jobs"][0]["steps"][position][*field] = value.clone();
+            let (got, gaps) = decide_beside(&commits, changed, &now, &specs)?;
+            let want_gaps = vec![gap_of(&commits.head, Some(LINT), fact)];
+            if got.len() != 1
+                || !got
+                    .iter()
+                    .all(|word| word.starts_with(&format!("{LINT}: run ")))
+                || gaps != want_gaps
+            {
+                wrong.push(format!(
+                    "step {position} {field} {value}: got {got:?} {gaps:?}, want run {want_gaps:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+fn not_commit_ids(head: &str) -> Vec<(&'static str, String)> {
+    let long: String = head.chars().chain(head.chars()).take(64).collect();
+    vec![
+        ("upper case", head.to_ascii_uppercase()),
+        ("39 digits", head.chars().take(39).collect()),
+        ("41 digits", format!("{head}0")),
+        ("63 digits", long.chars().take(63).collect()),
+        ("65 digits", format!("{long}0")),
+        (
+            "a letter outside hex",
+            format!("g{}", head.chars().skip(1).collect::<String>()),
+        ),
+    ]
+}
+
+#[test]
+fn a_candidate_or_request_base_that_is_not_a_lowercase_commit_id_reaches_no_call()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-commit-id")?;
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let forms = not_commit_ids(&commits.head);
+    assert!(
+        forms.iter().all(|(_, form)| *form != commits.head),
+        "{forms:?}"
+    );
+    let mut wrong = Vec::new();
+    for (case, form) in &forms {
+        let state = Arc::new(Mutex::new(world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?));
+        let fake = stand_in(Arc::clone(&state))?;
+        let host = host_at(fake.address());
+        let candidates = vec![form.clone()];
+        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let calls = fake.targets().len();
+        if gathered.gaps != vec![gap_of(form, None, "the candidate is not a commit id")]
+            || calls != 0
+            || !gathered.priors.is_empty()
+        {
+            wrong.push(format!(
+                "candidate {case}: {calls} calls, gaps {:?}",
+                gathered.gaps
+            ));
+        }
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        change_at(
+            &mut changed,
+            "runs.workflow_runs[].pull_requests[].base.sha",
+            Some(json!(form)),
+        )?;
+        let state = Arc::new(Mutex::new(changed));
+        let fake = stand_in(Arc::clone(&state))?;
+        let host = host_at(fake.address());
+        let candidates = vec![commits.head.clone()];
+        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
+        let want = vec![gap_of(
+            &commits.head,
+            None,
+            "runs.workflow_runs[].pull_requests[].base.sha",
+        )];
+        if gathered.gaps != want || seen.iter().any(|target| target.contains("/compare/")) {
+            wrong.push(format!(
+                "request base {case}: gaps {:?}, calls {seen:?}",
+                gathered.gaps
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
