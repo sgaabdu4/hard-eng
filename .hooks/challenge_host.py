@@ -345,8 +345,8 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
     )
 
 
-def shown(root: Path, revision: str) -> bool:
-    """Print the completed review of the whole branch at this revision, when there is one."""
+def shown(root: Path, revision: str) -> int | None:
+    """Print the completed review and return its exit code, or None if none was shown."""
     record = finished(root, revision) or carried(root, revision)
     if record:
         announce(
@@ -362,8 +362,8 @@ def shown(root: Path, revision: str) -> bool:
             path.write_text(json.dumps({**record, "seen": "yes"}))
         if note := carry_note(record):
             print(note)
-        say_fix(root, revision, record["outcome"], record.get("covers"))
-    return bool(record)
+        return say_fix(root, revision, record["outcome"], record.get("covers"))
+    return None
 
 
 def at_branch_point(root: Path, base: str | None) -> bool:
@@ -400,10 +400,10 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
         return 0
     mine = own_request(root, revision, base)
     fresh = not mine or mine.get("based") is False
-    if base is None and fresh and shown(root, revision):
+    if base is None and fresh and (code := shown(root, revision)) is not None:
         if mine:
             request_file(root, revision).unlink()
-        return 0
+        return code
     point = asked_point(mine) if mine else covered_point(root, base, revision)
     if problem := not_ready(root, base, point):
         print(
@@ -601,8 +601,8 @@ def host_review(
         for path, asked in own_requests(root):
             checked |= asked.get("revision") == revision and not asked.get("closed")
             path.unlink()
-        if whole and shown(root, revision):
-            return 0
+        if whole and (code := shown(root, revision)) is not None:
+            return code
         if git_text(root, "status", "--porcelain", "--untracked-files=no"):
             print(
                 "not done: the working tree has uncommitted changes; commit them first"

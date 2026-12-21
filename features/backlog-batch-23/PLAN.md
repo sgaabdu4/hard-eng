@@ -64,59 +64,59 @@ Authority: Autonomous — the batch brief assigns local commits and checks to th
 
 ## Acceptance + steps
 
-- [ ] Regression: a record with one blocking line and one line that does not block prints both lines, each under its own head line, and ends with a nonzero code. (#1642 suggestion 3) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` checks the reproduction in both routes, including the header, path and fix rules. Fixed files `.hooks/challenge.py` and `.hooks/challenge_host.py`.
-- [ ] Logic: For the working session, a plain `challenge` ends with 0 only when the outcome of the head's review is `clean`, or when there is nothing to review. (#1642 suggestion 2 and brief rule 1, working agent and scripts) → `tests/test_challenge_nothing_to_review.py::test_a_branch_with_no_change_past_its_branch_point_gets_no_review_and_no_record` and `tests/test_challenge_host.py::test_code_gates_before_review` cover both routes.
-- [ ] Logic: Find every return point of the command for the working session and give each a test row. (Brief rule 1, working session) → `tests/test_challenge_host.py::test_code_gates_before_review` covers gate failure, request, wait and clean. `tests/test_challenge_host.py::test_a_checkout_with_changed_or_new_files_gets_no_request` and `tests/test_challenge_host.py::test_local_refuses_tracked_edits_before_gates_can_overwrite_them` cover refusal.
-- [ ] Logic: An outcome `findings` ends with a nonzero code, also when its `must fix` point names no place. (Brief rule 1, local and retained reviews) → `tests/test_challenge.py::test_a_failed_rerun_keeps_the_completed_review_of_the_same_revision` covers fresh and retained outcomes. `tests/test_challenge.py::test_a_rejected_narrow_rerun_keeps_the_full_review_of_the_same_revision` covers retained findings. `tests/test_challenge.py::test_unavailable_reviewer_records_not_done` covers failure.
-- [ ] Logic: The reviewing session (the `--task` path) keeps its codes: say what they are and prove it with a test. (Brief rule 1, reviewing session) → `tests/test_challenge_host.py::test_a_host_session_takes_the_task_and_its_answer_is_the_record` and `tests/test_challenge_host.py::test_code_gates_before_review` prove successful task and hand-in for findings and clean. `tests/test_challenge_host.py::test_an_answer_without_an_exact_verdict_is_handed_in_again` covers refusal.
-- [ ] Logic: When the review holds lines that block, print one head line with their count, then each blocking line word for word, before the "Not blocking" part. (Brief rule 2 and #1642 suggestion 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` checks `Blocking: 1 must fix point is open. Fix or decline each one:`.
-- [ ] Logic: Two blocking lines: the plural head line. (Brief tests, plural) → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings` checks `Blocking: 2 must fix points are open. Fix or decline each one:` and both lines.
-- [ ] Logic: A `must fix` with no place (the `unplaced_must_fix` case): print the head line with the reviewer file path in place of the lines; do not guess a line. (Brief rule 2, no place) → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings` checks the path and nonzero code.
-- [ ] Logic: A record with only lines that do not block: today's output word for word, code 0. (Brief tests and #1642 suggestion 3) → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them` compares the text.
-- [ ] Logic: A carried record (`carried`) with outcome `clean` after a plan-only commit: code 0, as today. (Brief tests, carry) → `tests/test_challenge_carry.py::test_plan_or_doc_only_commits_after_a_clean_review_carry_without_a_model_call` checks both routes.
-- [ ] Logic: `finding_lines` already decides which lines block. Use it; write no second parser. (Brief rule 3) → `tests/test_challenge_worth_fixing.py::test_a_finding_line_with_no_weight_blocks` and diff inspection.
-- [ ] Logic: List every caller that reads the return value or the output of a plain `challenge` (Brief rule 4) → N/A — Inspect `deliver.py`, `ship_status.py`, pre-push, hooks, `he-ship` and `he-plan`. Report each effect.
-- [ ] Logic: A skill line that states the exit code or the output is corrected in the same batch, with the smallest edit. (Brief rule 4, skills) → N/A — Inspect the skill lines. After a skill edit run `tests/test_skill_links.py` and `biome ci` on `.agents/skills`.
-- [ ] Logic: No added process, Git call or file read on a run with a clean outcome. (Brief rule 5) → N/A — Inspect the clean path. The reviewer file is already read once in `say_fix`: do not read it again.
-- [ ] Logic: it stays at or under 1,000 with no folding of code to fit. (Brief rule 5 and commit count) → N/A — Count `.hooks/challenge.py` and every changed file. Move a whole block first only if needed.
-- [ ] Logic: The smallest change at the owner of the fault. (Brief ends, scope) → N/A — Inspect for new modules, checks, options, dependencies, comments, dead code removal and unrelated edits.
-- [ ] Logic: No check becomes weaker. Name the tests that prove the old stops still stop. (Brief ends, stops) → `tests/test_ship_review_findings.py::test_ship_refuses_a_review_with_findings_that_nothing_answers` and diff inspection for suppressions.
+- [x] Regression: a record with one blocking line and one line that does not block prints both lines, each under its own head line, and ends with a nonzero code. (#1642 suggestion 3) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` checks the reproduction in both routes, including the header, path and fix rules. Fixed files `.hooks/challenge.py` and `.hooks/challenge_host.py`.
+- [x] Logic: For the working session, a plain `challenge` ends with 0 only when the outcome of the head's review is `clean`, or when there is nothing to review. (#1642 suggestion 2 and brief rule 1, working agent and scripts) → `tests/test_challenge_nothing_to_review.py::test_a_branch_with_no_change_past_its_branch_point_gets_no_review_and_no_record` and `tests/test_challenge_host.py::test_code_gates_before_review` cover both routes.
+- [x] Logic: Find every return point of the command for the working session and give each a test row. (Brief rule 1, working session) → `tests/test_challenge_host.py::test_code_gates_before_review` covers gate failure, request, wait and clean. `tests/test_challenge_host.py::test_a_checkout_with_changed_or_new_files_gets_no_request` and `tests/test_challenge_host.py::test_local_refuses_tracked_edits_before_gates_can_overwrite_them` cover refusal.
+- [x] Logic: An outcome `findings` ends with a nonzero code, also when its `must fix` point names no place. (Brief rule 1, local and retained reviews) → `tests/test_challenge.py::test_a_failed_rerun_keeps_the_completed_review_of_the_same_revision` covers fresh and retained outcomes. `tests/test_challenge.py::test_a_rejected_narrow_rerun_keeps_the_full_review_of_the_same_revision` covers retained findings. `tests/test_challenge.py::test_unavailable_reviewer_records_not_done` covers failure.
+- [x] Logic: The reviewing session (the `--task` path) keeps its codes: say what they are and prove it with a test. (Brief rule 1, reviewing session) → `tests/test_challenge_host.py::test_a_host_session_takes_the_task_and_its_answer_is_the_record` and `tests/test_challenge_host.py::test_code_gates_before_review` prove successful task and hand-in for findings and clean. `tests/test_challenge_host.py::test_an_answer_without_an_exact_verdict_is_handed_in_again` covers refusal.
+- [x] Logic: When the review holds lines that block, print one head line with their count, then each blocking line word for word, before the "Not blocking" part. (Brief rule 2 and #1642 suggestion 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` checks `Blocking: 1 must fix point is open. Fix or decline each one:`.
+- [x] Logic: Two blocking lines: the plural head line. (Brief tests, plural) → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings` checks `Blocking: 2 must fix points are open. Fix or decline each one:` and both lines.
+- [x] Logic: A `must fix` with no place (the `unplaced_must_fix` case): print the head line with the reviewer file path in place of the lines; do not guess a line. (Brief rule 2, no place) → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings` checks the path and nonzero code.
+- [x] Logic: A record with only lines that do not block: today's output word for word, code 0. (Brief tests and #1642 suggestion 3) → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them` compares the text.
+- [x] Logic: A carried record (`carried`) with outcome `clean` after a plan-only commit: code 0, as today. (Brief tests, carry) → `tests/test_challenge_carry.py::test_plan_or_doc_only_commits_after_a_clean_review_carry_without_a_model_call` checks both routes.
+- [x] Logic: `finding_lines` already decides which lines block. Use it; write no second parser. (Brief rule 3) → `tests/test_challenge_worth_fixing.py::test_a_finding_line_with_no_weight_blocks` and diff inspection.
+- [x] Logic: List every caller that reads the return value or the output of a plain `challenge` (Brief rule 4) → N/A — Inspect `deliver.py`, `ship_status.py`, pre-push, hooks, `he-ship` and `he-plan`. Report each effect.
+- [x] Logic: A skill line that states the exit code or the output is corrected in the same batch, with the smallest edit. (Brief rule 4, skills) → N/A — Inspect the skill lines. After a skill edit run `tests/test_skill_links.py` and `biome ci` on `.agents/skills`.
+- [x] Logic: No added process, Git call or file read on a run with a clean outcome. (Brief rule 5) → N/A — Inspect the clean path. The reviewer file is already read once in `say_fix`: do not read it again.
+- [x] Logic: it stays at or under 1,000 with no folding of code to fit. (Brief rule 5 and commit count) → N/A — Count `.hooks/challenge.py` and every changed file. Move a whole block first only if needed.
+- [x] Logic: The smallest change at the owner of the fault. (Brief ends, scope) → N/A — Inspect for new modules, checks, options, dependencies, comments, dead code removal and unrelated edits.
+- [x] Logic: No check becomes weaker. Name the tests that prove the old stops still stop. (Brief ends, stops) → `tests/test_ship_review_findings.py::test_ship_refuses_a_review_with_findings_that_nothing_answers` and diff inspection for suppressions.
 - [ ] Logic: No hook becomes slower. Added work is allowed only when it is the fix itself and runs only in the fixed case; every other run costs the same. (Brief ends, hook work) → N/A — Trace Stop, pre-push, session and guard. The coordinator times them.
-- [ ] Logic: Every line that a fix prints has a test of its words. (Brief ends, proof) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` and the plural and unplaced cases above.
-- [ ] Logic: No project, client or person name and no local path in a test, the plan, a commit message or a fixture. (Brief ends, privacy) → N/A — Inspect the patch and history. A failing assertion must not print a mapping built from the process environment: assert on the one value.
-- [ ] Logic: Run the plan check, then commit the plan alone as the first commit. (Brief flow 1 to 3) → N/A — Check this plan, source rows, second reader repairs, Retro and delivery target before code.
+- [x] Logic: Every line that a fix prints has a test of its words. (Brief ends, proof) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` and the plural and unplaced cases above.
+- [x] Logic: No project, client or person name and no local path in a test, the plan, a commit message or a fixture. (Brief ends, privacy) → N/A — Inspect the patch and history. A failing assertion must not print a mapping built from the process environment: assert on the one value.
+- [x] Logic: Run the plan check, then commit the plan alone as the first commit. (Brief flow 1 to 3) → N/A — Check this plan, source rows, second reader repairs, Retro and delivery target before code.
 - [ ] Logic: One issue, one test commit, one fix commit. (Brief flow 3 to 4) → N/A — Keep the failing output on unchanged code. The regression test is the prevention.
 - [ ] Logic: After each fix run only its focused tests (Brief flow 5 to 6) → N/A — Find callers in tests and guard the file list. Run static then quick once. Repair each finding in its own commit and check order and the 12-commit limit.
 - [ ] Logic: Stop and report. Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`. (Brief flow 7, coordinator) → N/A — Check branch and plan state. The coordinator owns review, the rest shard, push and delivery.
 - [ ] Logic: Work only there. (Brief Where and Commands) → N/A — Check the isolated worktree, source copies, handover and timed logs. Follow the brief's command, Git, process and contact limits. No whole suite or full check.
 - [ ] Logic: The return points and their codes before and after; each printed line word for word; the callers and what changes for each; the skill lines you changed; the line count of `challenge.py`. (Brief report) → N/A — Check the final message against the report list, including head, count, red line, fix, files, passes, hook reach, issue result, reader repairs, logs, exit codes, order, omissions and limits.
 
-- [ ] Logic: If you need room, move one whole block to its owner in its own commit first. (Brief rule 5) → N/A — inspect the diff, log and handover.
-- [ ] Logic: move a test to a file with room before you squeeze one. (Brief commit count) → N/A — inspect the diff, log and handover.
-- [ ] Logic: No new module unless a file would pass 1,000 lines; if you add one, the plan has a row that says why. (Brief ends) → N/A — inspect the diff, log and handover.
-- [ ] Logic: A new `.hooks` module, if one is truly needed, must join `known_first_party` in the import sort settings. (Brief Commands) → N/A — inspect the diff, log and handover.
-- [ ] Logic: Remove dead old code only in the functions you touch, and only with proof that nothing calls it. (Brief ends) → N/A — inspect the diff, log and handover.
+- [x] Logic: If you need room, move one whole block to its owner in its own commit first. (Brief rule 5) → N/A — inspect the diff, log and handover.
+- [x] Logic: move a test to a file with room before you squeeze one. (Brief commit count) → N/A — inspect the diff, log and handover.
+- [x] Logic: No new module unless a file would pass 1,000 lines; if you add one, the plan has a row that says why. (Brief ends) → N/A — inspect the diff, log and handover.
+- [x] Logic: A new `.hooks` module, if one is truly needed, must join `known_first_party` in the import sort settings. (Brief Commands) → N/A — inspect the diff, log and handover.
+- [x] Logic: Remove dead old code only in the functions you touch, and only with proof that nothing calls it. (Brief ends) → N/A — inspect the diff, log and handover.
 - [ ] Logic: Keep it current after each part. (Brief Where, handover) → N/A — inspect the diff, log and handover.
 - [ ] Logic: If the skill asks for more than a test, name what it asks in your report and do not build it. (Brief flow 3, escaped bug) → N/A — inspect the diff, log and handover.
 - [ ] Logic: must print `order: None`. (Brief Commands, commit order) → N/A — inspect the diff, log and handover.
 - [ ] Logic: Say "partly fixed" where a part stays open. (Brief report) → N/A — inspect the diff, log and handover.
-- [ ] Logic: ask, empty, 0 (brief rule 1) → `tests/test_challenge_nothing_to_review.py::test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_asking_route`
-- [ ] Logic: ask, shown, 1 for findings and 0 for clean (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups`
-- [ ] Logic: ask, not ready, 1 (brief rule 1) → `tests/test_challenge_host.py::test_a_checkout_with_changed_or_new_files_gets_no_request`
-- [ ] Logic: ask, no request after failed gates, 1 (brief rule 1) → `tests/test_challenge_host.py::test_code_gates_before_review`
-- [ ] Logic: ask, open request, 1 (brief rule 1) → `tests/test_challenge_host.py::test_challenge_asks_the_working_session_before_any_local_program_runs`
-- [ ] Logic: ask, waiting, 1 (brief rule 1) → `tests/test_challenge_host.py::test_asking_again_keeps_the_running_review_and_says_where_it_stands`
-- [ ] Logic: local, empty, 0 (brief rule 1) → `tests/test_challenge_nothing_to_review.py::test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_local_route`
-- [ ] Logic: local, shown, 1 for findings and 0 for clean (brief rule 1) → `tests/test_challenge_rules.py::test_a_second_run_at_the_same_commit_shows_its_review_and_starts_no_reviewer`
-- [ ] Logic: local, dirty, 1 (brief rule 1) → `tests/test_challenge_host.py::test_local_refuses_tracked_edits_before_gates_can_overwrite_them`
-- [ ] Logic: local, failed gates, 1 (brief rule 1) → `tests/test_challenge_host.py::test_code_gates_before_review`
-- [ ] Logic: local, saved clean, 0 (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
-- [ ] Logic: local, saved findings, 1 (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings`
-- [ ] Logic: local, not done, 1 (brief rule 1) → `tests/test_challenge.py::test_unavailable_reviewer_records_not_done`
-- [ ] Logic: local, retained clean, 0 (brief rule 1) → `tests/test_challenge.py::test_a_failed_rerun_keeps_the_completed_review_of_the_same_revision`
-- [ ] Logic: local, retained findings, 1 (brief rule 1) → `tests/test_challenge.py::test_a_rejected_narrow_rerun_keeps_the_full_review_of_the_same_revision`
-- [ ] Logic: reviewer cannot request its own task, refusal, 1 (brief rule 1) → `tests/test_challenge_host.py::test_the_reviewing_session_cannot_ask_and_end_its_own_task`
-- [ ] Logic: reviewer cannot switch to local, refusal, 1 (brief rule 1) → `tests/test_challenge_host.py::test_the_reviewing_session_cannot_drop_its_task_for_the_local_programs`
+- [x] Logic: ask, empty, 0 (brief rule 1) → `tests/test_challenge_nothing_to_review.py::test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_asking_route`
+- [x] Logic: ask, shown, 1 for findings and 0 for clean (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` and `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
+- [x] Logic: ask, not ready, 1 (brief rule 1) → `tests/test_challenge_host.py::test_a_checkout_with_changed_or_new_files_gets_no_request`
+- [x] Logic: ask, no request after failed gates, 1 (brief rule 1) → `tests/test_challenge_host.py::test_code_gates_before_review`
+- [x] Logic: ask, open request, 1 (brief rule 1) → `tests/test_challenge_host.py::test_challenge_asks_the_working_session_before_any_local_program_runs`
+- [x] Logic: ask, waiting, 1 (brief rule 1) → `tests/test_challenge_host.py::test_asking_again_keeps_the_running_review_and_says_where_it_stands`
+- [x] Logic: local, empty, 0 (brief rule 1) → `tests/test_challenge_nothing_to_review.py::test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_local_route`
+- [x] Logic: local, shown, 1 for findings and 0 for clean (brief rule 1) → `tests/test_challenge_rules.py::test_a_second_run_at_the_same_commit_shows_its_review_and_starts_no_reviewer`
+- [x] Logic: local, dirty, 1 (brief rule 1) → `tests/test_challenge_host.py::test_local_refuses_tracked_edits_before_gates_can_overwrite_them`
+- [x] Logic: local, failed gates, 1 (brief rule 1) → `tests/test_challenge_host.py::test_code_gates_before_review`
+- [x] Logic: local, saved clean, 0 (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
+- [x] Logic: local, saved findings, 1 (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings`
+- [x] Logic: local, not done, 1 (brief rule 1) → `tests/test_challenge.py::test_unavailable_reviewer_records_not_done`
+- [x] Logic: local, retained clean, 0 (brief rule 1) → `tests/test_challenge.py::test_challenge_falls_back_to_a_fresh_host_session_when_every_other_agent_fails`
+- [x] Logic: local, retained findings, 1 (brief rule 1) → `tests/test_challenge.py::test_a_rejected_narrow_rerun_keeps_the_full_review_of_the_same_revision`
+- [x] Logic: reviewer cannot request its own task, refusal, 1 (brief rule 1) → `tests/test_challenge_host.py::test_the_reviewing_session_cannot_ask_and_end_its_own_task`
+- [x] Logic: reviewer cannot switch to local, refusal, 1 (brief rule 1) → `tests/test_challenge_host.py::test_the_reviewing_session_cannot_drop_its_task_for_the_local_programs`
 
 ## Baseline + execution
 
@@ -135,10 +135,10 @@ N/A — no visual surface changes.
 ## Verification
 
 Result: Pending
-Evidence: Focused tests, static and quick checks pending.
+Evidence: On unchanged code the mixed review omitted the blocking line in both routes. With the fix, 731 tests in 22 files passed. Hot paths found no issues. The clean route still reads the review text once. No shipping or planning skill states the old status or output. Static, quick and coordinator checks pending.
 E2E: N/A — local command with no interactive journey.
 Real service: N/A — tests use stand-in reviewers and local records.
 AI calls: N/A — no change to model calls.
-Retro: Escaped bug #1642 belongs at the test gate. Add `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` before the fix.
+Retro: Escaped bug #1642 belongs at the test gate. `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` failed on the missing blocking line before the fix. The working session also returned zero with findings. The regression tests cover both faults.
 Delivery target: Merge
 Delivery: Pending — required remote proof.
