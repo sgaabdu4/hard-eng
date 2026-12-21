@@ -88,17 +88,17 @@ def lists(
     return found
 
 
-def judge_against(
-    monkeypatch: pytest.MonkeyPatch, root: Path, base: str, changed: set[str]
-) -> None:
-    monkeypatch.setitem(KEPT, "references", {("freshness base",): (root, base)})
-    monkeypatch.setattr(gate_config, "changed_files", lambda _root, _base: changed)
-
-
-@pytest.fixture(autouse=True)
 def plain_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("PYTEST_ADDOPTS", "COVERAGE_RCFILE"):
         monkeypatch.delenv(name, raising=False)
+
+
+def judge_against(
+    monkeypatch: pytest.MonkeyPatch, root: Path, base: str, changed: set[str]
+) -> None:
+    plain_settings(monkeypatch)
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (root, base)})
+    monkeypatch.setattr(gate_config, "changed_files", lambda _root, _base: changed)
 
 
 def test_a_changed_test_file_counts_twice_on_a_branch(
@@ -143,6 +143,7 @@ def test_the_split_and_the_second_run_read_the_change_list_once(
 ) -> None:
     from zone_rerun import changed_test_files
 
+    plain_settings(monkeypatch)
     build(tmp_path, SIZES, TIMES)
     asked: list[str] = []
 
@@ -200,6 +201,7 @@ def git(folder: Path, *words: str) -> None:
 def test_two_runs_on_one_commit_give_equal_lists_on_every_shard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    plain_settings(monkeypatch)
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         monkeypatch.delenv(name, raising=False)
     first, second = tmp_path / "first", tmp_path / "second"
