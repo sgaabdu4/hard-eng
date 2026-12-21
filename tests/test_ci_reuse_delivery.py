@@ -9,12 +9,16 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import Mock
 
+import gate_config
 import plans
 import pytest
+import shipping
 from ci_usage import reused_pull_request
-from conftest import SOURCE
-from test_ci_usage import pull_request_ci
+from conftest import SOURCE, commit
+from test_ci_usage import _release_pr, pull_request_ci
+from test_push_check import FILES_SCAN, HISTORY_SCAN, a_secret
 from test_shipping import _check, _fixture, _native
 
 RETRY = "Running the checks again; "
@@ -379,3 +383,196 @@ def test_the_reuse_runs_before_the_tools_are_installed(
         env=os.environ | {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"},
     )
     assert done.stdout.splitlines()[-1] == pr.before, done.stderr
+
+
+def _release_commits(root: Path, case: str) -> tuple[str, str, str]:
+    config = root / "hard-eng.gates.json"
+    data = json.loads(config.read_text())
+    data["shared"] = [FILES_SCAN, HISTORY_SCAN]
+    config.write_text(json.dumps(data))
+    (root / ".claude").mkdir()
+    (root / ".claude/settings.json").write_text('{"attribution":{"commit":""}}')
+    base = commit(root, "Set checks")
+    if case in {"behind", "red"}:
+        _native(root, "switch", "-qc", "topic")
+    marker = root / "change.txt"
+    marker.write_text(a_secret() if case == "secret" else "change")
+    message = "Claude-Session: 123" if case == "message" else "First change"
+    first = commit(root, message)
+    if case in {"behind", "red"}:
+        _native(root, "switch", "-q", "-")
+        if case == "behind":
+            (root / "earlier.txt").write_text("earlier")
+            commit(root, "Advance the base")
+        _native(root, "merge", "-q", "--no-ff", "-m", "Merge topic", first)
+        first = _native(root, "rev-parse", "HEAD")
+    if case in {"clean", "secret", "message"}:
+        marker.unlink()
+    elif case in {"docs", "unrelated", "failure", "cancelled", "behind", "red"}:
+        name = "notes.md" if case == "docs" else "other.txt"
+        (root / name).write_text("next")
+        _native(root, "add", name)
+    _native(root, "add", "-u")
+    _native(root, "commit", "--allow-empty", "-qm", "Next change")
+    return base, first, _native(root, "rev-parse", "HEAD")
+
+
+def _release_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> tuple[Path, str, list[dict[str, object]]]:
+    pr = _release_pr(tmp_path, monkeypatch)
+    root = pr.root
+    base, first, head = _release_commits(root, case)
+    pr.pull["head"]["sha"] = head
+    pr.pull["base"]["sha"] = base
+    pr.event_path.write_text(json.dumps({"pull_request": pr.pull}))
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", "org/repo/.github/workflows/ci.yml@ref")
+    result = "cancelled" if case == "cancelled" else "failure"
+    if case in {"clean", "secret", "message"}:
+        result = "success"
+    runs: list[dict[str, object]] = [
+        {
+            "id": number,
+            "path": ".github/workflows/ci.yml",
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": sha,
+            "conclusion": conclusion,
+            "status": "completed",
+            "run_attempt": 1,
+        }
+        for number, sha, conclusion in [(10, first, result), (20, head, "success")]
+    ]
+
+    def github(_root: Path, *args: str) -> str:
+        endpoint = args[-1]
+        if endpoint.endswith(f"/commits/{head}/check-runs?per_page=100&filter=all"):
+            return json.dumps([{"total_count": 1, "check_runs": [_check(head)]}])
+        if endpoint.endswith("/actions/runs?branch=main&event=push&per_page=100"):
+            if case == "unreadable":
+                raise shipping.ShippingError("push history unavailable")
+            return json.dumps([{"total_count": len(runs), "workflow_runs": runs}])
+        assert endpoint.endswith("/actions/runs/20/attempts/1/jobs?per_page=100")
+        step = {
+            "name": "Run required checks",
+            "status": "completed",
+            "conclusion": "success" if case == "full" else "skipped",
+        }
+        job = {"name": "build", "steps": [step], "conclusion": "success"}
+        return json.dumps([{"total_count": 1, "jobs": [job]}])
+
+    monkeypatch.setattr(shipping, "gh", github)
+    return root, base, runs
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "failure",
+        "cancelled",
+        "behind",
+        "red",
+        "docs",
+        "unrelated",
+        "skipped",
+        "unreadable",
+        "full",
+        "other-branch",
+        "outside",
+        "older",
+        "other-workflow",
+    ],
+)
+def test_release_requires_covered_pushes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    root, base, runs = _release_range(tmp_path, monkeypatch, case)
+    if case == "other-branch":
+        runs[0]["head_branch"] = "other"
+    elif case == "outside":
+        runs[0]["head_sha"] = base
+    elif case == "older":
+        runs[1]["id"] = 9
+    elif case == "other-workflow":
+        runs[1]["path"] = ".github/workflows/other.yml"
+    answer = reused_pull_request(root, base)
+    if case in {"full", "other-branch", "outside"}:
+        assert answer == _native(root, "rev-parse", "HEAD")
+    else:
+        assert answer is None
+        reason = (
+            "push history unavailable"
+            if case == "unreadable"
+            else (
+                f"push run 10 ended {runs[0]['conclusion']} without a later full pass on its tree"
+            )
+        )
+        assert (
+            capsys.readouterr().out
+            == f"{RETRY}the earlier checks do not cover this PR: {reason}\n"
+        )
+
+
+def test_uncovered_release_runs_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: ModuleType,
+) -> None:
+    root, base, _ = _release_range(tmp_path, monkeypatch, "docs")
+    runner.__dict__["ROOT"] = root
+    groups = Mock(side_effect=ValueError("normal gate selection"))
+    monkeypatch.setattr(gate_config, "load_groups", groups)
+    with pytest.raises(ValueError, match="normal gate selection"):
+        runner.check(base=base)
+    groups.assert_called_once()
+
+
+@pytest.mark.parametrize("case", ["clean", "secret", "message"])
+@pytest.mark.parametrize("shard", [None, "rest"])
+def test_proven_release_checks_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    shard: str | None,
+) -> None:
+    root, base, _ = _release_range(tmp_path, monkeypatch, case)
+    runner.__dict__["ROOT"] = root
+    assert runner.impact(base, shard=shard) == 0
+    impact = capsys.readouterr().out.splitlines()
+    assert "proven=true" not in impact
+    assert "docs_only=true" in impact
+    monkeypatch.setattr("tool_setup.provision_tools", Mock())
+    seen = []
+
+    def scan(groups: list[gate_config.Group], *_args: object) -> bool:
+        gates = [gate for group in groups for gate in group["checks"]]
+        assert [gate["role"] for gate in gates] == ["secrets-history"]
+        assert f"--log-opts={base}..HEAD" in gates[0]["command"]
+        seen.append(base)
+        return a_secret() in _native(root, "log", "-p", f"{base}..HEAD")
+
+    monkeypatch.setattr("gate_runner.run_gates", scan)
+    if case == "message":
+        with pytest.raises(ValueError, match="has Claude attribution"):
+            runner.check(base=base, shard=shard)
+    else:
+        assert runner.check(base=base, shard=shard) == int(case == "secret")
+        assert seen == [base]
+
+
+def test_proven_release_keeps_the_test_shard_proof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, base, _ = _release_range(tmp_path, monkeypatch, "clean")
+    runner.__dict__["ROOT"] = root
+    assert runner.impact(base, shard="2") == 0
+    assert "proven=true" in capsys.readouterr().out.splitlines()
+    assert (root / "coverage/shards/2/proven.txt").is_file()
