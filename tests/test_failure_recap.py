@@ -20,10 +20,12 @@ import pytest
 import test_shards
 from conftest import commit, git
 from gate_config import DEBT_FILE, Gate, Group
+from plan_order import RegressionCandidate
 from test_debt_layouts import APPLE, update_project
 from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
 from test_plan_order import PLAN, plan, write
 from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
+from test_regression_red_round10 import _bun_group
 
 shard_project = test_shards.shard_project
 BLOCK = "Hard Eng: every failure of this run"
@@ -523,10 +525,17 @@ def test_a_failed_lock_keeps_independent_proofs(
     commit(repository, "second test")
     write(repository, "lib/value.py", "value = 2\n")
     commit(repository, "second fix")
-    lock: Gate = {"name": "locked", "role": "lockfiles", "command": ["false"]}
+    write(
+        repository,
+        "lib/pyproject.toml",
+        '[tool.uv.workspace]\nmembers = ["*"]\nexclude = ["spare"]\n',
+    )
+    monkeypatch.chdir(repository)
+    lock: Gate = {"name": "locked", "role": "lockfiles", "command": ["uv", "sync"]}
     groups: list[Group] = [
         {"path": "lib", "checks": [lock]},
         _python_group("lib/child"),
+        _python_group("lib/spare"),
         _python_group(),
     ]
     monkeypatch.setattr(process_group, "INSTALLS", {})
@@ -539,7 +548,8 @@ def test_a_failed_lock_keeps_independent_proofs(
                 process_group.install_key(group), "lockfiles", True
             )
             return True
-        _write_py_report(repository, CALC, ["test_tax"])
+        if group["path"] == ".":
+            _write_py_report(repository, CALC, ["test_tax"])
         return False
 
     checks = [(g, gate) for g in groups for gate in g["checks"]]
@@ -561,7 +571,88 @@ def test_a_failed_lock_keeps_independent_proofs(
             f"is listed above; {BLOCKED}"
         ),
     ]
-    assert ran == ["lib/locked", "./tests"]
+    assert sorted(ran) == ["./tests", "lib/locked", "lib/spare/tests"]
+
+
+@pytest.mark.parametrize(
+    ("folder", "broken"),
+    [("api", "javascript"), (".", "javascript"), (".", "python")],
+    ids=["nested-service", "bun-fails", "uv-fails"],
+)
+def test_only_the_failed_install_owes_its_proof(
+    runner: ModuleType,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    folder: str,
+    broken: str,
+) -> None:
+    js, _ = _bun_group(".")
+    py = _python_group(folder)
+    groups = [js, py]
+    for group, command in zip(
+        groups, [["bun", "install"], ["uv", "sync"]], strict=True
+    ):
+        group["depends_on"] = []
+        group["checks"].insert(
+            0, {"role": "lockfiles", "name": "lockfile", "command": command}
+        )
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": groups, "shared": []}),
+    )
+    write(repository, "bun.lock", "")
+    write(repository, f"{folder}/uv.lock", "")
+    ts = "tests/tax.test.ts"
+    python = (Path(folder) / CALC).as_posix()
+    write(repository, ts, 'test("test_tax", () => {});\n')
+    write(repository, python, "def test_tax(): assert True\n")
+    fix = commit(repository, "fix")
+    monkeypatch.setattr(runner, "ROOT", repository)
+    monkeypatch.setattr(process_group, "INSTALLS", {})
+    monkeypatch.setattr(regression_red, "INSTALLS", process_group.INSTALLS)
+    ran: list[str] = []
+
+    def run(group: Group, gate: Gate, *_args: object) -> bool:
+        language = group["language"]
+        if gate["role"] == "lockfiles":
+            return language == broken
+        ran.append(language)
+        if language == "python":
+            _write_py_report(repository, python, ["test_tax"], pkg=folder)
+        else:
+            write(
+                repository,
+                "bun.xml",
+                f'<testsuite file="{ts}"><testcase name="test_tax" file="{ts}"/></testsuite>',
+            )
+        return False
+
+    monkeypatch.setattr(runner, "run_limited_gate", run)
+    paths = {"javascript": ts, "python": python}
+    good = "python" if broken == "javascript" else "javascript"
+    with project_files.keeping("references"):
+        assert runner.run_gates(groups, 30, None) is None
+        assert ran == [good]
+        key = ("regression_targets", str(repository), fix)
+        project_files.KEPT["references"][key] = [
+            RegressionCandidate(path, "test_tax", "test_tax", frozenset({"value"}), fix)
+            for path in paths.values()
+        ]
+        capsys.readouterr()
+        with patch.object(regression_red, "_run_group", return_value=[]) as replay:
+            regression_red.check_regressions(
+                repository, fix, groups, runner.FAILED_GATES, None
+            )
+        assert capsys.readouterr().out.splitlines() == [
+            (
+                "Hard Eng: regression proof owed: a lockfile gate failed in this check; "
+                f"a check in which it passes proves it: `{paths[broken]}::test_tax`."
+            ),
+            "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
+        ]
+        assert [item.path for item in replay.call_args.args[2]] == [paths[good]]
 
 
 def test_a_clean_run_keeps_its_output_and_starts(
