@@ -1,4 +1,7 @@
-use hard_eng::review::{Finding, Kind, Place, Reply};
+use hard_eng::review::{
+    Changed, Decline, Fault, Finding, Kind, Loop, Place, Reply, Round, Step, decide,
+};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 const FINDING: &str = r#"{"place":{"file":"src/a.rs","line":7},"other_places":[{"file":"src/b.rs","line":null}],"kind":"must_fix","claim":"c","trigger":"t","remedy":"r"}"#;
@@ -10,19 +13,49 @@ fn place(file: &str, line: u32) -> Place {
     }
 }
 
-fn finding(kind: Kind, places: &[Place], claim: &str) -> Vec<Finding> {
-    places
-        .split_first()
-        .map(|(first, others)| Finding {
-            place: first.clone(),
-            other_places: others.to_vec(),
-            kind,
-            claim: claim.into(),
-            trigger: "t".into(),
-            remedy: "r".into(),
-        })
-        .into_iter()
+fn finding(kind: Kind, first: Place, others: &[Place], claim: &str) -> Finding {
+    Finding {
+        place: first,
+        other_places: others.to_vec(),
+        kind,
+        claim: claim.into(),
+        trigger: "t".into(),
+        remedy: "r".into(),
+    }
+}
+
+fn must(file: &str, line: u32, claim: &str) -> Finding {
+    finding(Kind::MustFix, place(file, line), &[], claim)
+}
+
+fn read(findings: &[Finding]) -> Round {
+    Round::Read(Reply {
+        findings: findings.to_vec(),
+    })
+}
+
+fn decline(file: &str, line: u32, claim: &str, reason: &str) -> Decline {
+    Decline {
+        place: place(file, line),
+        claim: claim.into(),
+        reason: reason.into(),
+    }
+}
+
+fn touched(files: &[&str]) -> BTreeMap<String, Changed> {
+    files
+        .iter()
+        .map(|file| (file.to_string(), Changed::default()))
         .collect()
+}
+
+fn step(rounds: &[Round], declines: &[Decline]) -> Result<Step, Fault> {
+    decide(&Loop {
+        rounds: rounds.to_vec(),
+        change: touched(&["a.rs", "b.rs"]),
+        declines: declines.to_vec(),
+    })
+    .map(|decision| decision.step)
 }
 
 fn reply_text(findings: &str) -> String {
@@ -39,13 +72,13 @@ fn refusal(text: &str) -> String {
 #[test]
 fn a_reply_reads_back_as_it_was_written() -> Result<(), serde_json::Error> {
     let reply = Reply {
-        findings: finding(
+        findings: vec![finding(
             Kind::MustFix,
-            &[place("src/a.rs", 7), place("src/b.rs", 0)],
+            place("src/a.rs", 7),
+            &[place("src/b.rs", 0)],
             "c",
-        ),
+        )],
     };
-    assert_eq!(reply.findings.len(), 1);
     assert_eq!(reply.to_json()?, reply_text(FINDING));
     assert_eq!(Reply::from_json(&reply.to_json()?)?, reply);
     let empty = Reply { findings: vec![] };
@@ -61,7 +94,7 @@ fn a_reply_may_leave_out_the_line_and_the_other_places() -> Result<(), serde_jso
         .replace("must_fix", "worth_fixing");
     assert_eq!(
         Reply::from_json(&reply_text(&short))?.findings,
-        finding(Kind::WorthFixing, &[place("src/a.rs", 0)], "c")
+        vec![finding(Kind::WorthFixing, place("src/a.rs", 0), &[], "c")]
     );
     Ok(())
 }
@@ -121,5 +154,142 @@ fn a_text_that_is_not_one_whole_reply_is_never_an_empty_list() {
     ] {
         let said = refusal(text);
         assert!(said.contains(fault), "{text}: {said}");
+    }
+}
+
+#[test]
+fn the_newest_round_with_no_open_must_fix_is_clean() {
+    let worth = finding(Kind::WorthFixing, place("a.rs", 3), &[], "c");
+    for newest in [vec![], vec![worth.clone()], vec![worth.clone(), worth]] {
+        let first = read(&newest);
+        assert_eq!(step(std::slice::from_ref(&first), &[]), Ok(Step::Clean));
+        let later = [read(&[must("a.rs", 3, "c")]), first];
+        assert_eq!(step(&later, &[]), Ok(Step::Clean));
+    }
+}
+
+#[test]
+fn an_open_must_fix_in_the_newest_round_is_a_repair_wherever_it_is() {
+    for newest in [
+        must("a.rs", 3, "c"),
+        must("a.rs", 0, "c"),
+        must("not-in-the-change.rs", 3, "c"),
+        must("not-in-the-change.rs", 0, "c"),
+    ] {
+        let round = read(&[newest]);
+        assert_eq!(
+            step(std::slice::from_ref(&round), &[]),
+            Ok(Step::Repair),
+            "{round:?}"
+        );
+        assert_eq!(
+            step(&[read(&[]), round.clone()], &[]),
+            Ok(Step::Repair),
+            "{round:?}"
+        );
+    }
+}
+
+#[test]
+fn a_loop_that_no_reviewer_read_is_refused_and_not_clean() {
+    assert_eq!(step(&[], &[]), Err(Fault::NoRound));
+    assert_eq!(step(&[Round::Carried], &[]), Err(Fault::NoRound));
+    assert_eq!(
+        step(&[Round::Carried, Round::Carried], &[]),
+        Err(Fault::NoRound)
+    );
+}
+
+#[test]
+fn a_carried_result_keeps_the_answer_of_the_round_before_it() {
+    let open = read(&[must("a.rs", 3, "c")]);
+    assert_eq!(step(&[open, Round::Carried], &[]), Ok(Step::Repair));
+    assert_eq!(step(&[read(&[]), Round::Carried], &[]), Ok(Step::Clean));
+}
+
+#[test]
+fn a_decline_settles_only_the_point_that_it_names_and_only_with_a_reason() {
+    let point = must("a.rs", 3, "c");
+    let two_places = finding(Kind::MustFix, place("a.rs", 3), &[place("b.rs", 9)], "c");
+    let clean = Ok(Step::Clean);
+    let open = Ok(Step::Repair);
+    for (row, newest, declined, expected) in [
+        (
+            "same point",
+            vec![point.clone()],
+            decline("a.rs", 3, "c", "why"),
+            &clean,
+        ),
+        (
+            "first place",
+            vec![two_places.clone()],
+            decline("a.rs", 3, "c", "why"),
+            &clean,
+        ),
+        (
+            "other place",
+            vec![two_places],
+            decline("b.rs", 9, "c", "why"),
+            &open,
+        ),
+        (
+            "no line",
+            vec![must("a.rs", 0, "c")],
+            decline("a.rs", 0, "c", "why"),
+            &clean,
+        ),
+        (
+            "no line for a line",
+            vec![point.clone()],
+            decline("a.rs", 0, "c", "why"),
+            &open,
+        ),
+        (
+            "other line",
+            vec![point.clone()],
+            decline("a.rs", 4, "c", "why"),
+            &open,
+        ),
+        (
+            "other file",
+            vec![point.clone()],
+            decline("b.rs", 3, "c", "why"),
+            &open,
+        ),
+        (
+            "other claim",
+            vec![point.clone()],
+            decline("a.rs", 3, "d", "why"),
+            &open,
+        ),
+        (
+            "no reason",
+            vec![point.clone()],
+            decline("a.rs", 3, "c", ""),
+            &open,
+        ),
+        (
+            "blank reason",
+            vec![point.clone()],
+            decline("a.rs", 3, "c", " \n"),
+            &open,
+        ),
+        (
+            "one of two at one place",
+            vec![point, must("a.rs", 3, "d")],
+            decline("a.rs", 3, "c", "why"),
+            &open,
+        ),
+    ] {
+        assert_eq!(&step(&[read(&newest)], &[declined]), expected, "{row}");
+    }
+}
+
+#[test]
+fn a_declined_point_stays_settled_in_every_later_round() {
+    let settled = [decline("a.rs", 3, "c", "why")];
+    let round = read(&[must("a.rs", 3, "c")]);
+    for count in 1..=8 {
+        assert_eq!(step(&vec![round.clone(); count], &settled), Ok(Step::Clean));
     }
 }
