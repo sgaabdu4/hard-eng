@@ -96,12 +96,18 @@ def changed_test_files(
     """The changed and added test files that the report type names, still on disk, relative to the group folder."""
     from gate_config import changed_files
     from plans import _is_test
+    from project_files import keep
 
     prefix = "" if group["path"] in {".", ""} else f"{PurePosixPath(group['path'])}/"
     pattern = TEST_NAMES.get(kind)
     return sorted(
         name[len(prefix) :]
-        for name in changed_files(root, base) or ()
+        for name in keep(
+            "references",
+            ("changed files", str(root), base),
+            lambda: changed_files(root, base),
+        )
+        or ()
         if pattern
         and name.startswith(prefix)
         and pattern.search(name[len(prefix) :])
