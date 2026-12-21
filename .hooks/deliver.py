@@ -67,7 +67,7 @@ def add_candidate_command(add_parser: Callable[..., ArgumentParser]) -> None:
         return
     joining = add_parser(
         "candidate",
-        help="Join the members onto the base tip on origin in landing order, with no checkout, and name the base, the member or the members that each one that does not join conflicts with",
+        help="Join the members onto the base tip on origin in landing order, with no checkout; name each member that does not join the base, or that does not join after the members before it, with the files",
     )
     joining.add_argument("--base", required=True, help="The base branch on origin")
     joining.add_argument(
