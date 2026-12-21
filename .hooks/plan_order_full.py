@@ -25,6 +25,7 @@ PIN_FORM = (
     f"that starts `{PIN_ROW}` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the refactor changes"
 )
+FIXED_PATH = "name each fixed file by its path"
 OrderedRow = tuple[str, str, str, frozenset[str]]
 OrderedRows = tuple[list[OrderedRow], bool]
 
@@ -214,6 +215,19 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
     return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
 
 
+def unchanged_words(
+    branch: Branch, plan: str, row: OrderedRow, added: int | None
+) -> list[str]:
+    """A file word of a Regression row whose test the branch adds names a file that a commit of the branch changes (#1611)."""
+    path, _, node, files = row
+    lost = [w for w in sorted(files) if all(w not in c.files for c in branch.commits)]
+    if added is None or not lost or branch.before_update(added):
+        return []
+    named = ", ".join(f"`{word}`" for word in lost)
+    fault = f"names {named}, which no commit of this branch changes"
+    return [f"{plan}: the Regression row of `{path}::{node}` {fault}; {FIXED_PATH}"]
+
+
 def row_order_problems(
     branch: Branch, plan: str, rows: list[OrderedRow], kind: str
 ) -> tuple[list[str], list[RegressionCandidate]]:
@@ -224,6 +238,8 @@ def row_order_problems(
     candidates: list[RegressionCandidate] = []
     for row in rows:
         judged = branch
+        if kind == "regression":
+            problems += unchanged_words(branch, plan, row, added[(row[0], row[2])])
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
         late = problem is not None and added[(row[0], row[2])] is not None
         if late and (fresh := branch.unshipped()) is not branch:
