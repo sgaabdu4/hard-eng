@@ -79,6 +79,8 @@ SETTINGS = frozenset(
     | {"bunfig.toml", "pubspec.yaml", "pubspec.lock", "build.yaml", "l10n.yaml"}
 )
 DART_RECORDS = ("package_config.json", "package_graph.json", "build/asset_graph.json")
+SYSTEM_PACKAGES = re.compile(r"(?m)^include-system-site-packages\s*=\s*true")
+NAMED_VARIABLE = re.compile(r"\$\{?(\w+)")
 LOCAL_PACKAGE = re.compile(rb"""[@"'\s](?:file|link|portal):""")
 TOOL_VARIABLES = tuple(
     f"{tool}_" for tool in ("UV", "PYTEST", "BUN", "NODE", "DART", "FLUTTER", "PUB")
@@ -202,7 +204,7 @@ def _python_packages(
     linked = [link for site in sites for link in _python_links(site)]
     if (
         python is None
-        or re.search(r"(?m)^include-system-site-packages\s*=\s*true", config)
+        or SYSTEM_PACKAGES.search(config)
         or not all(any(map(link.is_relative_to, inside)) for link in linked)
     ):
         return None
@@ -311,9 +313,7 @@ def _environment(root: Path, group: Group, gate: Gate) -> list[tuple[str, str]]:
     """The variables of the test tools and those that the gate's own command names."""
     scripts = project_scripts(root / group["path"]).values()
     text = " ".join([*gate["command"], *map(str, scripts)])
-    return environment_values(
-        "PYTHON", *TOOL_VARIABLES, *re.findall(r"\$\{?(\w+)", text)
-    )
+    return environment_values("PYTHON", *TOOL_VARIABLES, *NAMED_VARIABLE.findall(text))
 
 
 def _inputs(root: Path, checks: Sequence[tuple[Check, str]]) -> list[object] | None:
