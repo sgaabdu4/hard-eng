@@ -396,9 +396,27 @@ fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>
     Ok(wanted)
 }
 
+fn ends_in_a_file(root: &Path, relative: &str) -> bool {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    git::is_project_file(root, relative)
+        || (SETTINGS.contains(&name) || name.starts_with(".env"))
+            && root.join(relative).canonicalize().is_ok_and(|target| {
+                target.is_file()
+                    && git::repository(root).is_ok_and(|top| {
+                        target.starts_with(&top) && !target.starts_with(top.join(".git"))
+                    })
+            })
+}
+
+fn read_setting(root: &Path, relative: &str) -> Option<Vec<u8>> {
+    ends_in_a_file(root, relative)
+        .then(|| fs::read(root.join(relative)).ok())
+        .flatten()
+}
+
 fn write_settings(root: &Path, wanted: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
     for relative in wanted {
-        if !git::is_project_file(root, relative) {
+        if !ends_in_a_file(root, relative) {
             return Err(Repair::ProjectFile.refuse(format!(
                 "{relative} is a link, or lies behind a link, or is not a regular file"
             )));
@@ -430,7 +448,7 @@ fn env_files(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
 
 fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
     let file = join(folder, BUNFIG);
-    let Some(bytes) = git::read_project_file(root, &file) else {
+    let Some(bytes) = read_setting(root, &file) else {
         return Ok(Vec::new());
     };
     let text = String::from_utf8(bytes)
@@ -465,32 +483,30 @@ fn chase(
     if seen.len() > EXTENDS_LIMIT {
         return Err(Repair::Chain.refuse(format!("{relative} extends too many files")));
     }
-    let bytes = git::read_project_file(root, relative).ok_or_else(|| {
+    let bytes = read_setting(root, relative).ok_or_else(|| {
         Repair::ProjectFile.refuse(format!("{relative} is not a regular project file"))
     })?;
     let value = String::from_utf8(bytes)
         .ok()
         .and_then(|text| jsonc::parse(&text))
         .ok_or_else(|| Repair::Json.refuse(format!("{relative} is not valid JSON")))?;
-    let items: Vec<&str> = match value.get("extends") {
+    let extends = value.get("extends");
+    if extends.is_some() && !git::is_project_file(root, relative) {
+        return Err(Repair::ProjectFile.refuse(format!(
+            "{relative} is a link, or lies behind a link, and has an extends value"
+        )));
+    }
+    let names = match extends {
         None => return Ok(()),
-        Some(Value::String(one)) => vec![one.as_str()],
-        Some(Value::Array(many)) => many
-            .iter()
-            .map(|item| {
-                item.as_str().ok_or_else(|| {
-                    Repair::Extends.refuse(format!(
-                        "{relative} has an extends entry that is not text: {item}"
-                    ))
-                })
-            })
-            .collect::<Result<_, _>>()?,
-        Some(other) => {
-            return Err(Repair::Extends.refuse(format!(
-                "{relative} has an extends value that is not text: {other}"
-            )));
-        }
+        Some(Value::Array(many)) => many.iter().map(Value::as_str).collect(),
+        Some(one) => one.as_str().map(|one| vec![one]),
     };
+    let items: Vec<&str> = names.ok_or_else(|| {
+        Repair::Extends.refuse(format!(
+            "{relative} has an extends value that is not text: {}",
+            value["extends"]
+        ))
+    })?;
     for item in items {
         let target = tsc::base_file(root, relative, item).map_err(|why| {
             Repair::ProjectFile.refuse(format!("{relative} extends {item}: {why}"))
