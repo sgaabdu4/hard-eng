@@ -628,8 +628,16 @@ def test_a_git_failure_that_is_not_a_conflict_exits_2_and_claims_nothing(
     objects.chmod(0o555)
     try:
         code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
+        written = _candidate(root, monkeypatch, capsys, "develop", "alpha")
     finally:
         objects.chmod(0o755)
+    tree = git(root, "rev-parse", "develop^{tree}")
+    commit_tree = f"`git commit-tree {tree} -p {tip} -p {tip} -m candidate` exited 1"
+    assert written == (
+        2,
+        [],
+        [f"Hard Eng: Git gave no usable result: {commit_tree}; nothing is claimed."],
+    )
     alpha = git(root, "rev-parse", "alpha")
     assert (code, lines, errors) == (
         2,
@@ -660,6 +668,7 @@ def test_a_join_that_gives_no_tree_exits_2(
 ) -> None:
     root = _project(tmp_path)
     _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    _orphan(root, "lonely", {"own.txt": "own\n"})
     run: Callable[..., object] = subprocess.run
 
     def empty(command: object, *args: object, **kwargs: object) -> object:
@@ -669,13 +678,15 @@ def test_a_join_that_gives_no_tree_exits_2(
 
     monkeypatch.setattr(subprocess, "run", empty)
     code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha")
+    lonely = _candidate(root, monkeypatch, capsys, "lonely")
     monkeypatch.setattr(subprocess, "run", run)
-    alpha = git(root, "rev-parse", "alpha")
-    assert (code, lines, errors) == (
-        2,
-        [],
-        [f"{FAILED}{_tip(root)} {alpha}` exited 0; nothing is claimed."],
-    )
+    for name, result in (("alpha", (code, lines, errors)), ("lonely", lonely)):
+        sha = git(root, "rev-parse", name)
+        assert result == (
+            2,
+            [],
+            [f"{FAILED}{_tip(root)} {sha}` exited 0; nothing is claimed."],
+        )
 
 
 def test_a_clone_with_no_identity_still_joins(
