@@ -44,8 +44,14 @@ def _norm_path(raw: str) -> str:
     return PurePosixPath(raw).as_posix()
 
 
+def _plain(raw: str) -> bool:
+    """A path from the repository root: no leading `/`, no `..` part and no empty part."""
+    parts = raw.split("/")
+    return "" not in parts and ".." not in parts
+
+
 def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
-    if not raw or raw.startswith("/") or ".." in PurePosixPath(raw).parts:
+    if not _plain(raw):
         return None
     norm = _norm_path(raw)
     return norm if (norm in changed or (root / norm).is_file()) else None
@@ -75,10 +81,12 @@ def full_ordered_rows(
     keep_file: Callable[[str], str | None] | None = None,
     marks: list[bool] | None = None,
 ) -> OrderedRows:
-    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized paths; `marks` gets whether each row is ticked."""
+    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized plain paths; a row whose words are all prose keeps no file. `marks` gets whether each row is ticked."""
     found: list[OrderedRow] = []
     bad = False
-    keep = keep_file or (lambda w: _norm_path(w) if w and not w.isspace() else None)
+    keep = keep_file or (
+        lambda w: _norm_path(w) if _plain(w) and not w.isspace() else None
+    )
     for match in plan_order.CHECKBOX_REST.finditer(
         sections.get("Acceptance + steps", "")
     ):
@@ -86,12 +94,10 @@ def full_ordered_rows(
         if not rest.strip().startswith(label):
             continue
         tests = row_references(rest)
-        files = frozenset(
-            norm
-            for word in rest.split("`")[1::2]
-            if "::" not in word and (norm := keep(word)) is not None
-        )
-        if not tests or not files:
+        words = [word for word in rest.split("`")[1::2] if "::" not in word]
+        files = frozenset(norm for word in words if (norm := keep(word)) is not None)
+        prose = keep_file is None and any(w and not w.isspace() for w in words)
+        if not tests or not (files or prose):
             bad = True
             continue
         found += [(path, leaf, node, files) for path, leaf, node in tests]
@@ -450,7 +456,7 @@ def full_order_problem(root: Path, point: str) -> None:
         for path, _, _, files in rows
         for name in (path, *files)
     }
-    paths = mocks | tests | screens | features | ordered
+    paths = {p for p in mocks | tests | screens | features | ordered if _plain(p)}
     branch = plan_order.Branch(root, point, plan_order.read_history(root, point, paths))
     problems, candidates = _full_order_problems(
         branch, found, sorted(mocks), patterns, screens
