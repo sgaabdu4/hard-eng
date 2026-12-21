@@ -765,6 +765,7 @@ FIELDS: list[tuple[str, int, str, list[object]]] = [
     ("activity", 1, "ref", ["refs/heads/other"]),
     ("activity", 0, "before", ["f" * 40]),
     ("activity", 0, "after", ["f" * 40]),
+    ("activity", 0, "timestamp", [BEFORE_OPEN, "yesterday"]),
     ("activity", 1, "after", ["f" * 40]),
     ("activity", 1, "timestamp", [AT_OPEN, "2026-09-10T09:57:00Z"]),
     ("request", 0, "number", [8]),
@@ -862,6 +863,10 @@ def _all_points_hold(_push: MergedPush) -> None:
     pass
 
 
+def _merge_push_at_the_opening(push: MergedPush) -> None:
+    _rows(push, "activity")[0]["timestamp"] = AT_OPEN
+
+
 def _rerun_before_the_merge(push: MergedPush) -> None:
     rerun = {"run_attempt": 2, "run_started_at": "2026-10-07T09:59:59Z"}
     _rows(push, "run")[0] |= rerun
@@ -898,6 +903,7 @@ BROKEN = [
     ("change", "proven"),
     [
         (_all_points_hold, True),
+        (_merge_push_at_the_opening, True),
         (_rerun_before_the_merge, True),
         (_uppercase_names, True),
         (_run_of_a_deleted_fork, True),
