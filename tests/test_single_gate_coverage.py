@@ -487,6 +487,67 @@ def test_the_rerun_line_of_a_failed_coverage_reader_is_a_command_that_runs(
     assert after == before + tests
 
 
+def no_reuse(*_arguments: object) -> bool:
+    return False
+
+
+@pytest.mark.parametrize(
+    ("case", "asked", "rerun"),
+    [
+        ("local-full", " --full", "check --full"),
+        ("local", "", "check"),
+        ("hosted", " --base {base}", "check --full --base {base}"),
+        (
+            "hosted-rest-shard",
+            " --base {base} --shard rest",
+            "check --full --base {base}",
+        ),
+        ("hosted-merge-shard", " --base {base} --shard merge", None),
+    ],
+)
+def test_the_rerun_line_of_a_failed_reader_runs_it_on_a_developer_machine(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    asked: str,
+    rerun: str | None,
+) -> None:
+    import ci_usage
+
+    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
+    (web / "calls.txt").write_text("0")
+    git(tmp_path, "config", "user.name", "Fixture")
+    git(tmp_path, "config", "user.email", "fixture@example.invalid")
+    base = commit(tmp_path, "the package before the change")
+    (web / "src/grade.ts").write_text("export const grade = 2;\n")
+    if case.startswith("hosted"):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setattr(ci_usage, "reused_check", no_reuse)
+    elif case == "local-full":
+        monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
+    words = f"check{asked}".format(base=base).split()
+    entry_point(runner, monkeypatch, [".hooks/hard-eng.py", *words])
+    printed = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("Rerun:")
+    ]
+    if rerun is None:
+        assert printed == []
+        assert fallow_runs(tmp_path) == []
+        return
+    assert printed == [f"Rerun: python3 .hooks/hard-eng.py {rerun.format(base=base)}"]
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    if case != "local":
+        monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
+    before = fallow_runs(tmp_path).count(SCAN_RUN)
+    again = shlex.split(printed[0].removeprefix("Rerun: "))
+    assert entry_point(runner, monkeypatch, again[1:]) == 1
+    assert fallow_runs(tmp_path).count(SCAN_RUN) == before + 1
+
+
 @pytest.mark.parametrize("shard", ["merge", "rest", "1"])
 def test_a_coverage_reader_asked_with_a_shard_is_refused_before_any_early_success(
     runner: ModuleType,
