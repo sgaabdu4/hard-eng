@@ -914,7 +914,7 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
     Ok(())
 }
 
-fn stopped(repo: &ws::Repo, out: &std::process::Output, passed: usize, missing: &[&str]) {
+fn stopped(repo: &ws::Repo, out: &std::process::Output, missing: &[&str]) {
     let commands = missing
         .iter()
         .map(|name| {
@@ -929,7 +929,7 @@ fn stopped(repo: &ws::Repo, out: &std::process::Output, passed: usize, missing: 
     assert_eq!(
         last(out, 1, false),
         format!(
-            "{passed} passed here, 0 failed, {} owed: {}",
+            "0 passed here, 0 failed, {} owed: {}",
             missing.len(),
             commands.join(", ")
         )
@@ -942,12 +942,12 @@ fn missing_install_owes_every_job_instead_of_a_clean_run() -> Fine {
     repo.append(MONEY, EDIT)?;
     let out = repo.run("verify")?;
     assert!(ws::text(&out.stderr).contains("no packages are installed"));
-    stopped(&repo, &out, 0, &JOBS);
+    stopped(&repo, &out, &JOBS);
     Ok(())
 }
 
 #[test]
-fn a_tool_start_fault_keeps_the_completed_format_result() -> Fine {
+fn a_tool_start_fault_leaves_even_format_owed() -> Fine {
     let repo = ws::ready("owed-tool")?;
     repo.append(MONEY, EDIT)?;
     let path = git_probe(
@@ -957,7 +957,7 @@ fn a_tool_start_fault_keeps_the_completed_format_result() -> Fine {
     let out = repo.run_with_env("check", &[("PATH", &path)])?;
     let error = ws::text(&out.stderr);
     assert!(error.contains("bun cannot start"), "{error}");
-    stopped(&repo, &out, 1, &JOBS[1..]);
+    stopped(&repo, &out, &JOBS);
     Ok(())
 }
 
@@ -969,7 +969,7 @@ fn a_records_folder_fault_owes_the_planned_jobs() -> Fine {
     for host in ["check", "verify"] {
         let out = repo.run(host)?;
         assert!(ws::text(&out.stderr).contains("a file operation failed"));
-        stopped(&repo, &out, 0, &JOBS);
+        stopped(&repo, &out, &JOBS);
     }
     Ok(())
 }
@@ -982,12 +982,12 @@ fn a_missing_sdk_owes_the_analyzer() -> Fine {
     fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
     let out = repo.run_with_env("check", &[("PATH", "/usr/bin:/bin")])?;
     assert!(ws::text(&out.stderr).contains("Dart SDK unavailable"));
-    stopped(&repo, &out, 0, &[jobs::ANALYZE]);
+    stopped(&repo, &out, &[jobs::ANALYZE]);
     Ok(())
 }
 
 #[test]
-fn a_record_write_fault_keeps_the_finished_jobs() -> Fine {
+fn a_record_write_fault_leaves_even_finished_jobs_owed() -> Fine {
     let repo = ws::ready("owed-record-write")?;
     repo.append(MONEY, EDIT)?;
     assert!(repo.run("check")?.status.success());
@@ -1000,6 +1000,6 @@ fn a_record_write_fault_keeps_the_finished_jobs() -> Fine {
     fs::create_dir(file)?;
     let out = repo.run("check")?;
     assert!(ws::text(&out.stderr).contains("a file operation failed"));
-    stopped(&repo, &out, 4, &JOBS[4..]);
+    stopped(&repo, &out, &JOBS);
     Ok(())
 }
