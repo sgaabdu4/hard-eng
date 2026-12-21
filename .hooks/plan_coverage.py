@@ -200,6 +200,7 @@ def coordinator_errors(
     return []
 
 
+HOME_PATH_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/[A-Za-z0-9_][A-Za-z0-9._-]*")
 ISSUE = re.compile(r"(?:#|/(?:issues|pull)/)([0-9]+)\b")
 LINK = r"(?:\[[^\[\]\n]*)?\]\([^)]+\)|https?://[^\s,)<>\]]+"
 SOURCE_TOKEN = re.compile(f"{LINK}|{ISSUE.pattern}")
