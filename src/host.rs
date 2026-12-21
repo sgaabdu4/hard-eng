@@ -83,10 +83,18 @@ pub struct Run {
     pub head_repository: Option<RepoName>,
     pub head_commit: Option<HeadCommit>,
     pub pull_requests: Option<Vec<RunPull>>,
+    pub repository: Option<RunRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunRepository {
+    pub id: Option<u64>,
+    pub full_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HeadCommit {
+    pub id: Option<String>,
     pub tree_id: String,
 }
 
@@ -102,6 +110,12 @@ pub struct RunRef {
     #[serde(rename = "ref")]
     pub git_ref: String,
     pub sha: String,
+    pub repo: Option<EndRepo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EndRepo {
+    pub id: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +132,7 @@ pub struct Job {
     pub status: String,
     pub conclusion: Option<String>,
     pub steps: Option<Vec<Step>>,
+    pub run_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -146,14 +161,15 @@ pub struct Artifact {
     pub workflow_run: Option<ArtifactRun>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Compared {
-    merge_base_commit: Sha,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Compared {
+    pub base_commit: Option<Sha>,
+    pub merge_base_commit: Sha,
 }
 
-#[derive(Debug, Deserialize)]
-struct Sha {
-    sha: String,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Sha {
+    pub sha: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,10 +263,8 @@ impl Host {
         whole(&path, found.total_count, found.artifacts)
     }
 
-    pub fn merge_base(&self, repo: &str, base: &str, head: &str) -> Result<String, HostError> {
-        let path = format!("/repos/{repo}/compare/{base}...{head}?per_page=1");
-        let compared: Compared = self.json(&path)?;
-        Ok(compared.merge_base_commit.sha)
+    pub fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compared, HostError> {
+        self.json(&format!("/repos/{repo}/compare/{base}...{head}?per_page=1"))
     }
 
     pub fn download(&self, repo: &str, artifact: u64) -> Result<Vec<u8>, HostError> {
