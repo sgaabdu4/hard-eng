@@ -75,17 +75,21 @@ const drawsSide = (el, side) => {
   return s.boxShadow !== "none" || /gradient|url\(/.test(s.backgroundImage) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && opaque(s.backgroundColor)) || (w >= 1 && s[`border${side}Style`] !== "none" && opaque(s[`border${side}Color`]));
 };
 const TEXT_EDGED = "button,a[href],[role=button],[role=link]";
-const drawnControl = (el, side) => el.matches(CONTROLS) && (!el.matches(TEXT_EDGED) || drawsSide(el, side));
-const hard = (el, side) => el.matches("img,svg,video,canvas,hr") || drawnControl(el, side) || (box.has(el) && drawsSide(el, side));
+const generated = (el) => ["::before", "::after"].some((p) => !/^(none|normal)$/.test(getComputedStyle(el, p).content));
+const textLines = (el, side) => {
+  if (!el.matches(TEXT_EDGED) || drawsSide(el, side) || el.children.length || generated(el)) return null;
+  const lines = lineBoxes(ownText(el));
+  return lines.length ? lines : null;
+};
+const hard = (el, side) => el.matches("img,svg,video,canvas,hr") || (el.matches(CONTROLS) && !textLines(el, side)) || (box.has(el) && drawsSide(el, side));
 const inkEdge = (el, bottom) => {
   let edge = null;
   const side = bottom ? "Bottom" : "Top";
   for (const n of [el, ...el.querySelectorAll("*")]) {
     if (!info.has(n) || preview(n) || (n.closest("svg") !== null && n.tagName !== "svg")) continue;
-    const drawn = hard(n, side), lines = !drawn && n.matches(TEXT_EDGED) ? lineBoxes(textNodes(n)) : null;
-    const firm = drawn || lines !== null;
+    const lines = n.matches(CONTROLS) ? textLines(n, side) : null, firm = !!lines || hard(n, side);
     if (!firm && !hasText(n)) continue;
-    const v = lines?.length ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
+    const v = lines ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
     if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
   }
   return edge;
