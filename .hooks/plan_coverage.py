@@ -203,10 +203,25 @@ def coordinator_errors(
 ISSUE_REFERENCE = re.compile(r"(?<![^\s\[(*_])#([0-9]+)(?![^\s.,;:!?\])*_])")
 ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?![a-zA-Z0-9-])")
 URL_START = re.compile(r"https?://")
+SENTENCE_END = ".,;:!?"
+
+
+def issue_number(match: re.Match[str], *, bare: bool) -> int | None:
+    after = match.string[match.end() :]
+    if after.startswith(",") and ISSUE_PATH.match(after, 1):
+        after = ""
+    if bare:
+        after = after.rstrip(SENTENCE_END)
+    elif after.startswith("/") and len(after) > 1:
+        after = ""
+    return None if after else int(match[1])
 
 
 def cite_target(target: str, found: list[int | None]) -> None:
-    found.extend([int(number) for number in ISSUE_PATH.findall(target)] or [None])
+    from rule_files import destination_path
+
+    paths = ISSUE_PATH.finditer(destination_path(target))
+    found.extend([issue_number(match, bare=False) for match in paths] or [None])
 
 
 def mask_links(line: str, found: list[int | None]) -> str:
@@ -229,7 +244,7 @@ def citations(text: str, place: str, problems: list[str]) -> list[int | None]:
     found: list[int | None] = []
 
     def mask_path(match: re.Match[str]) -> str:
-        found.append(int(match[1]))
+        found.append(issue_number(match, bare=True))
         return "/"
 
     text = text.replace("`", "")
@@ -240,6 +255,10 @@ def citations(text: str, place: str, problems: list[str]) -> list[int | None]:
             f"{place}: write each link on one line as `[label](target)`, with no title"
         )
     for word in text.split():
+        word = word.rstrip(SENTENCE_END)
+        for opening, closing in (("(", ")"), ("[", "]"), ("*", "*"), ("_", "_")):
+            if word.startswith(opening):
+                word = word.rstrip(closing).rstrip(SENTENCE_END)
         plain, *urls = URL_START.split(word)
         for url in urls:
             cite_target(url, found)
@@ -248,14 +267,20 @@ def citations(text: str, place: str, problems: list[str]) -> list[int | None]:
     return found
 
 
-def request_only_errors(acceptance: str, rows: list[str]) -> list[str]:
+def request_only_errors(acceptance: str, lines: list[str]) -> list[str]:
     problems: list[str] = []
+    rows: list[str] = []
+    for line in lines:
+        if line.startswith(("- ", "* ", "+ ")):
+            rows.append(line[2:])
+        elif rows and "](" in line.replace("`", ""):
+            rows[-1] += "\n" + line
     cited: set[int | None] = set()
-    for name, lines in (
+    for name, texts in (
         ("Acceptance + steps line", acceptance.splitlines()),
         ("coverage row", rows),
     ):
-        for number, line in enumerate(lines, 1):
+        for number, line in enumerate(texts, 1):
             cited.update(citations(line, f"{name} {number}", problems))
     if len(cited - {None}) > 1:
         problems.append("the request is not the only source")
@@ -301,7 +326,6 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
         for name in LINES
     }
     sources = found["Sources"]
-    rows = [line[2:].strip() for line in lines if line.startswith(("- ", "* ", "+ "))]
     if not part.strip():
         return [
             (
@@ -314,7 +338,8 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
             )
         ]
     if len(sources) == 1 and sources[0].startswith("N/A — "):
-        return request_only_errors(sections.get("Acceptance + steps", ""), rows)
+        return request_only_errors(sections.get("Acceptance + steps", ""), lines)
+    rows = [line[2:].strip() for line in lines if line.startswith(("- ", "* ", "+ "))]
     missing_lines = [
         f"needs one '{name}:' line: {wanted}"
         for name, wanted in LINES.items()
