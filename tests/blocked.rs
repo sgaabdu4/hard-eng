@@ -1,4 +1,6 @@
-use hard_eng::blocked::{Blocked, Cause, Done, Kind, Left, Next, Owner};
+use hard_eng::blocked::{
+    Answer, Attempt, Blocked, Cause, Done, Fault, Kind, Left, Next, Owner, Uses, answer,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -257,7 +259,11 @@ fn a_repeated_field_is_refused_by_name_at_every_level() -> Outcome {
         ("\"type\":\"model\"", "\"type\":\"model\",", "type"),
         ("\"provider\":", "\"provider\":\"x\",", "provider"),
         ("\"inputs\":", "\"inputs\":\"x\",", "inputs"),
-        ("\"needs_blocked\":", "\"needs_blocked\":true,", "needs_blocked"),
+        (
+            "\"needs_blocked\":",
+            "\"needs_blocked\":true,",
+            "needs_blocked",
+        ),
         ("\"by\":", "\"by\":\"person\",", "by"),
     ] {
         assert!(text.contains(first), "{first} is not in {text}");
@@ -447,4 +453,194 @@ fn a_record_whose_left_work_does_not_hold_the_blocked_job_is_refused() {
             "{shape:?}"
         );
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Seen {
+    Finished,
+    Running,
+    Runner,
+    Model(usize, Kind),
+}
+
+const PROVIDERS: [&str; 4] = ["provider-a", "provider-b", "provider-c", "provider-z"];
+const OFF_LIST: usize = 3;
+
+fn attempt(seen: Seen) -> Attempt {
+    match seen {
+        Seen::Finished => Attempt::Finished,
+        Seen::Running => Attempt::Running,
+        Seen::Runner => Attempt::Stopped(runner("review")),
+        Seen::Model(provider, kind) => Attempt::Stopped(model(PROVIDERS[provider], kind)),
+    }
+}
+
+fn approved(count: usize) -> Vec<String> {
+    PROVIDERS[..count]
+        .iter()
+        .map(|name| (*name).into())
+        .collect()
+}
+
+fn alphabet(count: usize) -> Vec<Seen> {
+    let mut all = vec![Seen::Finished, Seen::Running, Seen::Runner];
+    for provider in (0..count).chain([OFF_LIST]) {
+        all.extend(KINDS.map(|kind| Seen::Model(provider, kind)));
+    }
+    all
+}
+
+fn wanted(count: usize, list: &[Seen]) -> Answer {
+    let last_kind = |provider: usize| {
+        list.iter().rev().find_map(|seen| match seen {
+            Seen::Model(named, kind) if *named == provider => Some(*kind),
+            _ => None,
+        })
+    };
+    let next_or_blocked = || {
+        let mut causes = Vec::new();
+        for provider in 0..count {
+            match last_kind(provider) {
+                None => return Answer::TryNext(PROVIDERS[provider].into()),
+                Some(kind) => causes.push(model(PROVIDERS[provider], kind)),
+            }
+        }
+        Answer::Blocked(causes)
+    };
+    match list.last() {
+        Some(Seen::Finished) => Answer::Done,
+        Some(Seen::Running) => Answer::Running,
+        Some(Seen::Runner) => Answer::Blocked(vec![runner("review")]),
+        Some(Seen::Model(..)) | None => next_or_blocked(),
+    }
+}
+
+#[test]
+fn every_attempt_list_up_to_four_long_gets_the_answer_of_the_rule() {
+    let mut count = 0;
+    for providers in 1..=3 {
+        let list = approved(providers);
+        let all = alphabet(providers);
+        let mut lists = vec![Vec::new()];
+        for length in 0..=4 {
+            for seen in &lists {
+                let attempts: Vec<Attempt> = seen.iter().copied().map(attempt).collect();
+                assert_eq!(
+                    answer(&Uses::Model { approved: &list }, &attempts),
+                    Ok(wanted(providers, seen)),
+                    "{providers} approved, {seen:?}"
+                );
+                count += 1;
+            }
+            if length < 4 {
+                lists = lists
+                    .iter()
+                    .flat_map(|seen| {
+                        all.iter().map(|next| {
+                            let mut longer = seen.clone();
+                            longer.push(*next);
+                            longer
+                        })
+                    })
+                    .collect();
+            }
+        }
+    }
+    assert_eq!(count, 434_653);
+}
+
+#[test]
+fn a_used_up_provider_gives_the_next_approved_one_and_the_last_gives_blocked() {
+    let list = approved(2);
+    let uses = Uses::Model { approved: &list };
+    let first = Attempt::Stopped(model("provider-a", Kind::Quota));
+    let again = Attempt::Stopped(model("provider-a", Kind::Silence));
+    let second = Attempt::Stopped(model("provider-b", Kind::SignIn));
+    assert_eq!(
+        answer(&uses, std::slice::from_ref(&first)),
+        Ok(Answer::TryNext("provider-b".into()))
+    );
+    assert_eq!(
+        answer(&uses, &[second.clone(), first.clone(), again]),
+        Ok(Answer::Blocked(vec![
+            model("provider-a", Kind::Silence),
+            model("provider-b", Kind::SignIn),
+        ]))
+    );
+    assert_eq!(
+        answer(&uses, &[first, second, Attempt::Finished]),
+        Ok(Answer::Done)
+    );
+}
+
+#[test]
+fn a_provider_off_the_list_is_never_named() {
+    let list = approved(1);
+    let uses = Uses::Model { approved: &list };
+    let off = Attempt::Stopped(model("provider-z", Kind::Quota));
+    let on = Attempt::Stopped(model("provider-a", Kind::Quota));
+    assert_eq!(
+        answer(&uses, std::slice::from_ref(&off)),
+        Ok(Answer::TryNext("provider-a".into()))
+    );
+    assert_eq!(
+        answer(&uses, &[on, off]),
+        Ok(Answer::Blocked(vec![model("provider-a", Kind::Quota)]))
+    );
+}
+
+#[test]
+fn a_provider_listed_twice_is_named_one_time() {
+    let list = vec!["provider-a".to_owned(), "provider-a".to_owned()];
+    assert_eq!(
+        answer(
+            &Uses::Model { approved: &list },
+            &[Attempt::Stopped(model("provider-a", Kind::Quota))]
+        ),
+        Ok(Answer::Blocked(vec![model("provider-a", Kind::Quota)]))
+    );
+}
+
+#[test]
+fn an_empty_approved_list_is_a_fault_with_its_name() {
+    for attempts in [
+        vec![],
+        vec![Attempt::Finished],
+        vec![Attempt::Running],
+        vec![Attempt::Stopped(runner("review"))],
+        vec![Attempt::Stopped(model("provider-a", Kind::Quota))],
+    ] {
+        let found = answer(&Uses::Model { approved: &[] }, &attempts);
+        assert_eq!(found, Err(Fault::NoApprovedProvider), "{attempts:?}");
+    }
+    assert_eq!(Fault::NoApprovedProvider.word(), "no-approved-provider");
+}
+
+#[test]
+fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
+    let stopped = Attempt::Stopped(runner("test"));
+    let model_stop = Attempt::Stopped(model("provider-a", Kind::Quota));
+    for (attempts, wanted) in [
+        (vec![Attempt::Finished], Ok(Answer::Done)),
+        (vec![Attempt::Running], Ok(Answer::Running)),
+        (
+            vec![stopped.clone()],
+            Ok(Answer::Blocked(vec![runner("test")])),
+        ),
+        (vec![stopped.clone(), Attempt::Running], Ok(Answer::Running)),
+        (vec![stopped, Attempt::Finished], Ok(Answer::Done)),
+        (vec![], Err(Fault::NoAttempt)),
+        (vec![model_stop.clone()], Err(Fault::ModelStopWithNoModel)),
+        (
+            vec![model_stop, Attempt::Finished],
+            Err(Fault::ModelStopWithNoModel),
+        ),
+    ] {
+        assert_eq!(answer(&Uses::Runner, &attempts), wanted, "{attempts:?}");
+    }
+    assert_eq!(Fault::NoAttempt.word(), "no-attempt");
+    assert_eq!(
+        Fault::ModelStopWithNoModel.word(),
+        "model-stop-with-no-model"
+    );
 }
