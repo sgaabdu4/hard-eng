@@ -26,7 +26,6 @@ GITLAB_GLOBAL_KEYS = frozenset(
         "before_script",
         "after_script",
         "cache",
-        "pages",
         "spec",
     )
 )
