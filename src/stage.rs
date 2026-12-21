@@ -187,6 +187,32 @@ fn check(holds: bool, reason: Reason) -> Result<(), Reason> {
 }
 
 pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
+    let witness = &prior.witness;
+    check(
+        witness.repo.eq_ignore_ascii_case(&now.repo),
+        Reason::OtherRepository,
+    )?;
+    check(
+        now.stage.earlier().contains(&witness.stage),
+        Reason::SameStage,
+    )?;
+    check(witness.run_id != now.run_id, Reason::CurrentRun)?;
+    check(witness.workflow == now.workflow, Reason::OtherWorkflow)?;
+    check(witness.job == job.name, Reason::OtherJob)?;
+    check(witness.tree == now.tree, Reason::OtherTree)?;
+    check(
+        witness.attempt == witness.newest_attempt,
+        Reason::OlderAttempt,
+    )?;
+    check(
+        witness.job_conclusion == Outcome::Success,
+        Reason::NotSuccess,
+    )?;
+    check(witness.ran_steps, Reason::NoWork)?;
+    check(
+        matches!(witness.stage, Stage::BasePush | Stage::ReleasePush) || witness.head_holds_base,
+        Reason::HeadLacksBase,
+    )?;
     let Found::Record(record) = &prior.found else {
         return Err(Reason::NoRecord);
     };
