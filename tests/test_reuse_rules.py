@@ -1,5 +1,14 @@
+import json
+import sys
+import time
+from collections.abc import Iterator
+from itertools import product
 from pathlib import Path
 
+import pytest
+import reuse_evidence
+import shipping
+import yaml
 from whole_project import workflow_kinds
 
 REFERENCES = Path(__file__).resolve().parents[1] / ".agents/skills/he/references"
@@ -7,7 +16,9 @@ WORKFLOW = ".github/workflows/tests.yml"
 
 
 def _example() -> str:
-    return (REFERENCES / "ci-reuse.md").read_text().split("```yaml\n")[1].split("```")[0]
+    return (
+        (REFERENCES / "ci-reuse.md").read_text().split("```yaml\n")[1].split("```")[0]
+    )
 
 
 def test_example(tmp_path: Path) -> None:
@@ -20,3 +31,411 @@ def test_example(tmp_path: Path) -> None:
     block = _example()
     assert "hard-eng.py reuse --job " in block
     assert workflow_kinds(tmp_path, {WORKFLOW: block}, set()) == []
+
+
+HEADER = "CI reuse: Keep the steps that did the work visible in the job record."
+JOB = f"{WORKFLOW} job tests"
+SETUP = f"{JOB} step 1"
+ASK = f"{JOB} step 2"
+WORK = f"{JOB} step 3"
+UV = "uv run --no-project --with pyyaml python"
+CALL = ".hooks/hard-eng.py reuse --job tests"
+COMMAND = f"{UV} {CALL}"
+GATE = "steps.prior.outputs.reused != 'true'"
+TEST = "./scripts/test.sh"
+LAST = f"      - if: {GATE}\n        run: {TEST}\n"
+PLAIN = f"{ASK}: write the reuse step in the plain form."
+ONLY = f"{WORK}: use only if: {GATE}."
+BEFORE = f"{SETUP}: remove if before the reuse step."
+AFTER = f"{ASK}: put at least one gated work step after reuse."
+OTHER = "move other hard-eng.py commands to a job without reuse."
+SECRET = "remove outside secrets or run this job without reuse."
+
+
+def _change(old: str, new: str) -> str:
+    block = _example()
+    assert block.count(old) == 1
+    return block.replace(old, new)
+
+
+def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
+    result = workflow_kinds(root, {name: text}, set())
+    assert result == ([(HEADER, list(expected))] if expected else [])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on: push\njobs: {}",
+        "name: reuse\njobs: {}",
+        "name: reusable\njobs: {}",
+        "jobs: {a: {steps: [{run: echo reuse}]}}",
+        "jobs: {a: {steps: [{run: hard-eng.py check --name reuse}]}}",
+        "jobs: {a: {steps: [{run: hard-eng.py reusable}]}}",
+        "jobs: {a: {steps: [{run: hard-eng.py reuse-later}]}}",
+    ],
+)
+def test_no_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    monkeypatch.setitem(sys.modules, "reuse_rules", None)
+    monkeypatch.setattr(
+        yaml, "safe_load", lambda _: pytest.fail("parsed unrelated YAML")
+    )
+    _check(tmp_path, text)
+
+
+@pytest.mark.parametrize("key", ["name", "shell", "working-directory"])
+def test_trigger(tmp_path: Path, key: str) -> None:
+    _check(tmp_path, _change(f"run: {COMMAND}", f"{key}: {COMMAND}"))
+
+
+def test_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _check(tmp_path, _example() + "[", f"{WORKFLOW}: fix the YAML before using reuse.")
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    _check(tmp_path, _example(), f"{WORKFLOW}: run check with PyYAML to verify reuse.")
+
+
+def test_job_key(tmp_path: Path) -> None:
+    _check(
+        tmp_path,
+        _change("jobs:", "jobs:\n  off: {}"),
+        f"{WORKFLOW} job False: quote the job key so YAML reads it as text.",
+    )
+    _check(tmp_path, _change("jobs:", "jobs:\n  'off': {}"))
+
+
+LAUNCHERS = [
+    "python3",
+    "python3 -B",
+    UV,
+    *[
+        f"{cache}{mise} --no-config exec {tools} -- {UV}"
+        for cache, mise, tools in product(
+            ("", "MISE_FETCH_REMOTE_VERSIONS_CACHE=1h "),
+            ('bun x --package="$MISE_PACKAGE" mise', '"${mise_command[@]}"'),
+            ("uv@0.14.0", '"${tools[@]}"'),
+        )
+    ],
+]
+
+
+@pytest.mark.parametrize(
+    "command,valid",
+    [(f"{launcher} {CALL}", True) for launcher in LAUNCHERS]
+    + [
+        (command, False)
+        for command in (
+            CALL,
+            f"python {CALL}",
+            f"python3 -I {CALL}",
+            f"uv run python {CALL}",
+            f"echo {COMMAND}",
+            f"if true; then {COMMAND}; fi",
+            f"true && {COMMAND}",
+            f"{COMMAND} | cat",
+            f'{COMMAND} >> "$GITHUB_OUTPUT"',
+            f"{COMMAND} || true",
+            f"{COMMAND} --base abc",
+            f"{COMMAND}; {COMMAND}",
+            COMMAND.replace("reuse", "'reuse'"),
+            COMMAND.replace(".hooks/hard-eng.py", '"./.hooks/hard-eng.py"'),
+            COMMAND.replace(" reuse", " \\\n  reuse"),
+        )
+    ],
+)
+def test_launch(tmp_path: Path, command: str, valid: bool) -> None:
+    script = command.replace("\n", "\n          ")
+    text = _change(f"run: {COMMAND}", f"run: |\n          {script}")
+    if "mise" in command:
+        text = text.replace(
+            "GH_TOKEN:", "GITHUB_TOKEN: ${{ github.token }}\n          GH_TOKEN:"
+        )
+    _check(tmp_path, text, *([] if valid else [PLAIN]))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        "",
+        "--job other",
+        "--job tests --job tests",
+        "--job $GITHUB_JOB",
+        "--job ${{ github.job }}",
+        "--job tests --job=other",
+    ],
+)
+def test_asked_job(tmp_path: Path, args: str) -> None:
+    _check(
+        tmp_path,
+        _change("--job tests", args),
+        f"{ASK}: pass --job tests exactly once as a literal.",
+    )
+
+
+@pytest.mark.parametrize(
+    "old,new,repair",
+    [
+        ("id: prior", "name: prior", f"{ASK}: give the reuse step an id."),
+        (
+            "id: prior",
+            "id: prior\n        if: success()",
+            f"{ASK}: remove if from the reuse step.",
+        ),
+        ("- uses:", "- if: false\n        uses:", BEFORE),
+        (LAST, "", AFTER),
+        (LAST, f"      - run: {COMMAND}\n{LAST}", f"{WORK}: keep only one reuse step."),
+        (LAST, f"      - run: {TEST}\n", ONLY),
+        (LAST, f"{LAST}      - run: another\n", f"{JOB} step 4: use only if: {GATE}."),
+    ],
+)
+def test_step(tmp_path: Path, old: str, new: str, repair: str) -> None:
+    _check(tmp_path, _change(old, new), repair)
+    _check(tmp_path, _example())
+
+
+def _gates() -> Iterator[str]:
+    for space, braces, quote in product(
+        ("", " ", "   "), (False, True), ("", "'", '"')
+    ):
+        condition = f"steps.prior.outputs.reused{space}!={space}'true'"
+        if braces:
+            condition = "${{" + space + condition + space + "}}"
+        if quote == "'":
+            condition = condition.replace("'", "''")
+        yield quote + condition + quote
+
+
+@pytest.mark.parametrize("gate", list(_gates()))
+def test_gate(tmp_path: Path, gate: str) -> None:
+    _check(tmp_path, _change(GATE, gate))
+
+
+def test_gate_uses_the_given_id(tmp_path: Path) -> None:
+    _check(tmp_path, _example().replace("prior", "unit-job"))
+
+
+BAD_GATES = [
+    f"{GATE} && true",
+    f"{GATE} || false",
+    f"!({GATE})",
+    *[f"{status}() && {GATE}" for status in ("always", "failure", "success")],
+    GATE.replace("prior", "other"),
+    GATE.replace("reused", "result"),
+    GATE.replace("!=", "=="),
+    GATE.replace("true", "false"),
+    GATE.replace("'true'", "true"),
+    GATE.replace("'true'", '"true"'),
+    GATE + " }}",
+    "${{ " + GATE,
+]
+
+
+@pytest.mark.parametrize("bad", BAD_GATES)
+@pytest.mark.parametrize("braces", [False, True])
+def test_near_gate(tmp_path: Path, bad: str, braces: bool) -> None:
+    condition = "${{ " + bad + " }}" if braces else bad
+    _check(tmp_path, _change(GATE, json.dumps(condition)), ONLY)
+
+
+JOB_KEYS = {
+    "name": "tests",
+    "runs-on": "ubuntu-latest",
+    "needs": "prepare",
+    "permissions": "read-all",
+    "timeout-minutes": 10,
+    "env": {"K": "v"},
+    "defaults": {"run": {"shell": "bash"}},
+    "concurrency": "unit",
+    "outputs": {"result": "${{ steps.prior.outputs.reused }}"},
+    "container": "image",
+    "services": {"db": {"image": "db"}},
+    "steps": None,
+}
+STEP_KEYS = {
+    "name": "work",
+    "id": "work",
+    "uses": "actions/checkout@v4",
+    "with": {"fetch-depth": 0},
+    "run": TEST,
+    "shell": "bash",
+    "working-directory": ".",
+    "env": {"K": "v"},
+    "timeout-minutes": 10,
+    "if": GATE,
+}
+BAD_JOB = (
+    "if strategy uses with secrets continue-on-error environment snapshot cache-mode"
+)
+BAD_STEP = "continue-on-error background wait wait-all cancel parallel"
+
+
+@pytest.mark.parametrize(
+    "scope,key,valid",
+    [
+        (scope, key, key in accepted)
+        for scope, accepted, refused in (
+            ("job", JOB_KEYS, BAD_JOB),
+            ("step", STEP_KEYS, BAD_STEP),
+        )
+        for key in [*accepted, *refused.split(), "unknown"]
+    ],
+)
+def test_keys(tmp_path: Path, scope: str, key: str, valid: bool) -> None:
+    workflow = yaml.safe_load(_example())
+    job = workflow["jobs"]["tests"]
+    if scope == "job":
+        if key != "steps":
+            job[key] = JOB_KEYS.get(key, "staging" if key == "environment" else True)
+        where = JOB
+    else:
+        step = job["steps"][0 if key in ("uses", "with") else 2]
+        step[key] = STEP_KEYS.get(key, True)
+        where = WORK
+    repair = f"{where}: remove {key} or run this job without reuse."
+    _check(tmp_path, yaml.safe_dump(workflow), *([] if valid else [repair]))
+
+
+@pytest.mark.parametrize("name", ["other", "true", "${{ github.job }}"])
+def test_name(tmp_path: Path, name: str) -> None:
+    _check(
+        tmp_path,
+        _change("runs-on:", f"name: {name}\n    runs-on:"),
+        f"{JOB}: omit name or set it to tests as plain text.",
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 .hooks/hard-eng.py check",
+        "hard-eng.py impact --base HEAD",
+        '"./hard-eng.py" ship',
+    ],
+)
+def test_other_command(tmp_path: Path, command: str) -> None:
+    _check(tmp_path, _change(TEST, json.dumps(command)), f"{WORK}: {OTHER}")
+    setup = _example().split("    steps:\n")[1].split("      - id:")[0]
+    text = _change(setup, f"      - run: {json.dumps(command)}\n")
+    _check(tmp_path, text, f"{SETUP}: {OTHER}")
+
+
+@pytest.mark.parametrize(
+    "old,new,where",
+    [
+        ("jobs:", "env: {KEY: 'VALUE'}\njobs:", JOB),
+        ("runs-on:", "env: {KEY: 'VALUE'}\n    runs-on:", JOB),
+        ("runs-on:", "container: {env: {KEY: 'VALUE'}}\n    runs-on:", JOB),
+        (
+            "runs-on:",
+            "services: {db: {credentials: {password: 'VALUE'}}}\n    runs-on:",
+            JOB,
+        ),
+        ("fetch-depth: 0", "token: VALUE", SETUP),
+        ("github.token", "secrets.DB_URL", ASK),
+        (TEST, "echo VALUE", WORK),
+    ],
+)
+def test_secret(tmp_path: Path, old: str, new: str, where: str) -> None:
+    value = new.replace("VALUE", "${{ secrets.DB_URL }}")
+    _check(tmp_path, _change(old, value), f"{where}: {SECRET}")
+    _check(tmp_path, _change(old, value.replace("DB_URL", "GITHUB_TOKEN")))
+
+
+@pytest.mark.parametrize(
+    "read", ["secrets['KEY']", "secrets[env.KEY]", "toJSON(secrets)", "SECRETS.KEY"]
+)
+def test_secret_forms(tmp_path: Path, read: str) -> None:
+    _check(tmp_path, _change("github.token", read), f"{ASK}: {SECRET}")
+
+
+@pytest.mark.parametrize(
+    "trigger", ["workflow_call", "[push, workflow_call]", "{workflow_call: {}}"]
+)
+def test_called(tmp_path: Path, trigger: str) -> None:
+    _check(
+        tmp_path,
+        _change("[push, pull_request]", trigger),
+        f"{ASK}: move reuse to a workflow without workflow_call.",
+    )
+
+
+def test_gitlab(tmp_path: Path) -> None:
+    name = ".gitlab-ci.yml"
+    text = f"tests:\n  environment: staging\n  rules: [{{when: always}}]\n  script:\n    - {COMMAND}\n"
+    _check(
+        tmp_path,
+        text + f"    - {CALL}\n",
+        f"{name} job tests: remove reuse. It works only on GitHub Actions.",
+        name=name,
+    )
+    _check(tmp_path, text.replace("reuse", "reusable"), name=name)
+
+
+@pytest.mark.parametrize(
+    "old,new,conclusions,finding",
+    [
+        (TEST, TEST, "SSS", ""),
+        (TEST, TEST, "SSK", ""),
+        ("- uses:", "- if: false\n        uses:", "KSS", BEFORE),
+        (GATE, GATE + " && false", "SSK", ONLY),
+        (
+            LAST,
+            "      - run: if test -z $COVERED; then ./scripts/test.sh; fi\n",
+            "SSS",
+            ONLY,
+        ),
+        (LAST, "", "SS", AFTER),
+        (
+            f"run: {TEST}",
+            f"continue-on-error: true\n        run: {TEST}",
+            "SSS",
+            f"{WORK}: remove continue-on-error or run this job without reuse.",
+        ),
+        (TEST, "python3 .hooks/hard-eng.py check", "SSS", f"{WORK}: {OTHER}"),
+    ],
+    ids=[
+        "real",
+        "covered",
+        "setup-skipped",
+        "extra-condition",
+        "internal-skip",
+        "no-work",
+        "continued-failure",
+        "gate-job",
+    ],
+)
+def test_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    old: str,
+    new: str,
+    conclusions: str,
+    finding: str,
+) -> None:
+    text = _change(old, new)
+    steps = yaml.safe_load(text)["jobs"]["tests"]["steps"]
+    results = [
+        {
+            "name": step.get("id") or step.get("uses") or step["run"],
+            "status": "completed",
+            "conclusion": "success" if result == "S" else "skipped",
+        }
+        for step, result in zip(steps, conclusions, strict=True)
+    ]
+    run: reuse_evidence.Record = {
+        "id": 7,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+    }
+    record = {
+        **run,
+        "name": "tests",
+        "steps": results,
+        "completed_at": "2026-01-01T00:00:00Z",
+    }
+    reply = json.dumps([{"total_count": 1, "jobs": [record]}])
+    monkeypatch.setattr(shipping, "gh", lambda *_: reply)
+    monkeypatch.setattr(time, "time", lambda: 1767225601)
+    done, _, back = reuse_evidence._judged(tmp_path, "org/repo", run, "tests", "head")
+    assert (done, back) == ("K" not in conclusions, "K" in conclusions)
+    _check(tmp_path, text, *([finding] if finding else []))
