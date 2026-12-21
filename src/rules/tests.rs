@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn project_examples_check_the_record_path_and_line() -> Result<(), String> {
+    let name = "settings.json.yml";
+    let rule = r##"
+id: settings
+language: json
+facts: shell-settings
+rule:
+  kind: pair
+  regex: '^"option":"shell"$'
+---
+bad:
+  - source: '{"shellcheckrc":"# note\nshell=bash"}'
+    path: shellcheckrc
+    lines: [2]
+good:
+  - source: '{"shellcheckrc":"enable=all"}'
+    path: shellcheckrc
+near:
+  - source: '{"other":"shell=bash"}'
+    path: other
+"##;
+    Engine::load(&[(name, rule)])?;
+    for (from, to) in [
+        ("shell-settings", "unknown"),
+        ("shell-settings", "null"),
+        ("facts:", "scope: json\nfacts:"),
+        ("facts:", "oncePerLine: true\nfacts:"),
+        ("path: shellcheckrc", "path: other"),
+        ("lines: [2]", "lines: [1]"),
+        ("enable=all", "shell=bash"),
+    ] {
+        let changed = rule.replacen(from, to, 1);
+        assert!(Engine::load(&[(name, &changed)]).is_err(), "{changed}");
+    }
+    let python = rule.replace("language: json", "language: python");
+    assert!(schema::documents("settings.python.yml", &python).is_err());
+    Ok(())
+}
+
+#[test]
 fn later_calls_keep_their_lines_after_a_damaged_initializer() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for (id, path, text, want) in [
