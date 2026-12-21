@@ -270,8 +270,9 @@ def test_an_inner_job_cannot_take_the_top_level_record(
         assert len(asked.calls) == 2
 
 
+CI_JOBS = JOBS | {"shared": {"uses": SHARED}}
 FILES: dict[str, object] = {
-    "ci.yml": JOBS | {"shared": {"uses": SHARED}},
+    "ci.yml": CI_JOBS,
     "shared.yml": {"build": PLAIN, "inner": {"uses": INNER}},
     "inner.yml": {"unit": PLAIN},
 }
@@ -283,7 +284,7 @@ RAN: dict[
     "equal-to-the-run": (FILES, {}, {}, "commit", None),
     "asking-file-differs": (
         FILES,
-        {"ci.yml": FILES["ci.yml"] | OTHER},
+        {"ci.yml": CI_JOBS | OTHER},
         {},
         "commit",
         f"{WORKFLOW} {DIFFERS}",
@@ -312,7 +313,7 @@ RAN: dict[
     "a-file-with-local-changes": (
         FILES,
         {},
-        {"ci.yml": FILES["ci.yml"] | OTHER},
+        {"ci.yml": CI_JOBS | OTHER},
         "commit",
         f"{WORKFLOW} {DIFFERS}",
     ),
