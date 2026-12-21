@@ -135,7 +135,10 @@ pub fn run_as(
     if loaded.changes.is_empty() {
         return Ok(Summary {
             passed: true,
-            lines: vec!["hard-eng verify: pass, no file changed".into()],
+            lines: vec![
+                "hard-eng verify: pass, no file changed".into(),
+                crate::owed::end_line(&[]),
+            ],
         });
     }
     if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
@@ -193,12 +196,16 @@ pub fn run_as(
         &source,
         before.as_deref(),
     )?;
+    let lintable = work::lintable(&loaded.root, &loaded.changes);
+    let expected = jobs::selected(!lintable.is_empty(), !tested.skipped, !covered.skipped);
+    let mut ledger = work::RunLedger::default();
     if !coverage_hit && hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
             lines: vec![
                 "a file changed during the run, so no record was written".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
+                ledger.finish(options, &expected, &tree, &loaded.base).1,
             ],
         });
     }
@@ -208,8 +215,9 @@ pub fn run_as(
         return Ok(Summary {
             passed: false,
             lines: vec![
-                "a file that verify reads changed during the run, so nothing was stored, no record was written and no pass is given".to_owned(),
+                "a file that verify reads changed during the run, so nothing was stored, no record was written and no result is given".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
+                ledger.finish(options, &expected, &tree, &loaded.base).1,
             ],
         });
     }
@@ -242,16 +250,29 @@ pub fn run_as(
     work::store_reason(&dir, reason)?;
     let finished = [tested, covered];
     for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
-        if hit {
+        let record = if hit {
             let evidence = Evidence::StoreHit {
                 path: crate::git::shown(&job.evidence),
                 key: job.inputs.clone(),
             };
-            write_record_with(&stamp, job, evidence)?;
+            write_record_with(&stamp, job, evidence)?
         } else {
-            write_record(&stamp, job)?;
-        }
+            write_record(&stamp, job)?
+        };
+        ledger.ran(job, record);
     }
+    if let Some(disk) = &reuse.disk {
+        crate::check::prior(
+            &mut ledger,
+            &loaded,
+            &stamp,
+            disk,
+            &options.tools.bun,
+            &lintable,
+            before.is_some(),
+        );
+    }
+    let (label, end) = ledger.finish(options, &expected, &tree, &loaded.base);
     let mut lines: Vec<String> = finished
         .iter()
         .filter(|job| !job.skipped)
@@ -261,13 +282,16 @@ pub fn run_as(
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
         return Ok(Summary {
             passed: true,
-            lines: vec![format!(
-                "hard-eng verify: pass ({} jobs, {} test files, {} packages{store}). Records: {}",
-                finished.len(),
-                tests.len(),
-                loaded.pick.packages().len(),
-                crate::git::shown(&dir)
-            )],
+            lines: vec![
+                format!(
+                    "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
+                    finished.len(),
+                    tests.len(),
+                    loaded.pick.packages().len(),
+                    crate::git::shown(&dir)
+                ),
+                end,
+            ],
         });
     }
     lines.extend(note);
@@ -275,6 +299,7 @@ pub fn run_as(
         "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
         crate::git::shown(&dir)
     ));
+    lines.push(end);
     Ok(Summary {
         passed: false,
         lines,
@@ -333,6 +358,7 @@ impl Naming<'_> {
 }
 
 struct Reuse {
+    disk: Option<key::Disk>,
     store: Option<Store>,
     ci: bool,
     named: Option<Result<Named, Unnamed>>,
@@ -357,18 +383,26 @@ impl Reuse {
             Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
             _ => None,
         };
+        let mut shared = None;
         let (tree, named) = std::thread::scope(|scope| {
             let git = scope.spawn(|| hasher.hash());
             let disk = (!naming.plans.is_empty()).then(|| naming.snapshot(store.as_ref()));
             let tree = git
                 .join()
                 .map_err(|_| CheckError("Git snapshot failed".into()))??;
-            let named = disk.map(|result| result.map(|snapshot| snapshot.finish(&tree)));
+            let named = disk.map(|result| {
+                result.map(|snapshot| {
+                    let (named, disk) = snapshot.finish_with_disk(&tree);
+                    shared = Some(disk);
+                    named
+                })
+            });
             Ok::<_, CheckError>((tree, named))
         })?;
         Ok((
             tree,
             Reuse {
+                disk: shared,
                 store,
                 ci,
                 named,
@@ -502,7 +536,7 @@ impl Reuse {
         );
         let refused = |why: &str| Some(format!("result store: {miss}, not stored ({why})"));
         let (Some(ran), Outcome::Pass) = (ran, outcome) else {
-            return refused("the test job did not pass");
+            return refused("the test job failed");
         };
         match save(store, &named.key, ran, loaded, required) {
             Ok(Saved::Stored) => finish(format!("result store: {miss}, stored, key {}", named.key)),

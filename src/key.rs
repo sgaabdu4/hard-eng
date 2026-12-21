@@ -114,12 +114,23 @@ fn text_of(path: &Path) -> Result<&str, Unnamed> {
 pub struct Snapshot {
     text: Text,
     packages: BTreeSet<String>,
+    disk: Disk,
 }
 
 impl Snapshot {
-    pub fn finish(mut self, tree: &str) -> Named {
+    pub fn finish(self, tree: &str) -> Named {
+        self.finish_with_disk(tree).0
+    }
+
+    pub(crate) fn finish_with_disk(mut self, tree: &str) -> (Named, Disk) {
         self.text.line(&["tree", tree]);
-        self.text.finish(self.packages)
+        (self.text.finish(self.packages), self.disk)
+    }
+}
+
+impl Disk {
+    pub(crate) fn digest(&self) -> &str {
+        &self.digest
     }
 }
 
@@ -129,11 +140,13 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
     let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
         unnamed("the package graph cannot name the packages that the tests depend on")
     })?;
-    text.disk(&Disk::read(inputs.root, store, inputs.left_out)?);
+    let disk = Disk::read(inputs.root, store, inputs.left_out)?;
+    text.disk(&disk);
     settings(inputs, &closure, &mut text)?;
     Ok(Snapshot {
         text,
         packages: closure,
+        disk,
     })
 }
 

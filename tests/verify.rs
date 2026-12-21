@@ -89,8 +89,8 @@ fn the_stated_change_runs_exactly_the_expected_test_files_and_writes_one_record(
         text(&out.stderr)
     );
     let line = text(&out.stdout);
-    assert_eq!(line.lines().count(), 1, "{line}");
-    assert!(line.starts_with("hard-eng verify: pass"), "{line}");
+    assert_eq!(line.lines().count(), 2, "{line}");
+    assert!(line.starts_with("hard-eng verify: ran"), "{line}");
 
     let records = repo.records(&JOBS)?;
     assert_eq!(records.len(), 2, "{records:?}");

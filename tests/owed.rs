@@ -489,6 +489,29 @@ fn verify_debt(run: &str) -> String {
     )
 }
 
+fn shell(
+    repo: &ws::Repo,
+    cwd: &Path,
+    path: &str,
+    line: &str,
+) -> Result<std::process::Output, Box<dyn Error>> {
+    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .parent()
+        .ok_or("binary folder")?;
+    let mut command = Command::new("bash");
+    for (name, value) in ws::program().get_envs() {
+        if value.is_none() {
+            command.env_remove(name);
+        }
+    }
+    Ok(command
+        .current_dir(cwd)
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .args(["-c", line])
+        .output()?)
+}
+
 #[test]
 fn check_prints_both_verify_commands_and_each_works_verbatim() -> Fine {
     let repo = ws::ready("owed-commands")?;
@@ -498,24 +521,8 @@ fn check_prints_both_verify_commands_and_each_works_verbatim() -> Fine {
         &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
         &repo.xdg.join("hard-eng/tools/bun"),
     )?;
-    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .parent()
-        .ok_or("binary folder")?;
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
-    let run = |line: &str| {
-        let mut command = Command::new("bash");
-        for (name, value) in ws::program().get_envs() {
-            if value.is_none() {
-                command.env_remove(name);
-            }
-        }
-        command
-            .current_dir(top)
-            .env("PATH", &path)
-            .env("XDG_DATA_HOME", &repo.xdg)
-            .args(["-c", line])
-            .output()
-    };
+    let path = std::env::var("PATH")?;
+    let run = |line: &str| shell(&repo, top, &path, line);
     let args = format!("--base {} --root ws --records $'record folder'", repo.base);
     let debt = last(&run(&format!("hard-eng check {args}"))?, 0, false);
     assert_eq!(debt, verify_debt(&format!("hard-eng verify {args}")));
@@ -541,11 +548,8 @@ fn check_then_verify_counts_all_six_and_can_say_pass() -> Fine {
 fn verify_alone_prints_four_working_check_commands() -> Fine {
     let repo = ws::ready("owed-reverse")?;
     repo.append(MONEY, EDIT)?;
-    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .parent()
-        .ok_or("binary folder")?;
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH")?);
-    let debt = last(&repo.run_with_env("verify", &[("PATH", &path)])?, 0, false);
+    let path = std::env::var("PATH")?;
+    let debt = last(&repo.run("verify")?, 0, false);
     let command = format!(
         "hard-eng check --base {} --records {}",
         repo.base,
@@ -561,13 +565,7 @@ fn verify_alone_prints_four_working_check_commands() -> Fine {
     );
     for printed in debt.split(" run ").skip(1) {
         let replay = printed.split(", ").next().ok_or("no command")?;
-        let out = Command::new("bash")
-            .args(["-c", replay])
-            .env_remove("CI")
-            .env("XDG_DATA_HOME", &repo.xdg)
-            .env("PATH", &path)
-            .current_dir(&repo.root)
-            .output()?;
+        let out = shell(&repo, &repo.root, &path, replay)?;
         assert!(last(&out, 0, false).starts_with("4 passed here, 0 failed, 2 owed: js-test "));
     }
     Ok(())
@@ -585,6 +583,10 @@ fn a_failed_test_keeps_exit_one_and_names_the_failure() -> Fine {
     break_test(&repo)?;
     let line = last(&repo.run("verify")?, 1, false);
     assert!(line.contains(", 1 failed: js-test, 4 owed:"), "{line}");
+    assert!(
+        line.contains("js-lint (no-key) run hard-eng check "),
+        "{line}"
+    );
     assert!(!line.contains(jobs::COVERED), "{line}");
     Ok(())
 }
@@ -663,6 +665,13 @@ fn verify_rejects_an_old_tree_base_key_or_unreadable_check_record() -> Fine {
         );
         fs::write(path, fresh)?;
     }
+    fs::write(repo.root.join("node_modules/extra"), "different input")?;
+    let line = last(&repo.run("verify")?, 0, false);
+    assert_eq!(
+        line.matches("(other-inputs) run hard-eng check ").count(),
+        4,
+        "{line}"
+    );
     Ok(())
 }
 
@@ -768,9 +777,18 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     let run = || repo.run_with_env("check", &[("PATH", &path)]);
     executable(&dart, r#"echo '{"version":1,"diagnostics":[]}'"#)?;
     assert_eq!(last(&run()?, 0, true), "1 passed here, 0 failed, 0 owed");
+    executable(&dart, "echo >> main.dart")?;
+    let moved = last(&run()?, 1, false);
+    assert!(
+        moved.starts_with(
+            "0 passed here, 0 failed, 1 owed: dart-analyze (no-key) run hard-eng check "
+        ),
+        "{moved}"
+    );
     executable(&dart, "echo invalid")?;
+    let (_, replay) = moved.split_once(" run ").ok_or("no analyzer command")?;
     assert_eq!(
-        last(&run()?, 1, false),
+        last(&shell(&repo, &repo.root, &path, replay)?, 1, false),
         "0 passed here, 1 failed: dart-analyze, 0 owed"
     );
     fs::remove_file(repo.root.join("main.dart"))?;

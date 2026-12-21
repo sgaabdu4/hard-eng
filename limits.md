@@ -8,6 +8,8 @@
 
 ## Limits
 
+- If Bun writes invalid JUnit XML, the test record says failure even though the run needs to be repeated.
+
 - The debug gate checks data folder lookups in the program and its tool children, but direct file access and the test helper `bun_dir()` that locates the installed Bun are outside this check.
 
 - Tree hashing requires advisory file locks in the temporary folder. If the filesystem does not support them, the hash fails. Each hash locks a guard file beside its temporary Git index. Git can replace the index while the guard stays locked. On return or error the program removes the index, Git lock and guard. On Linux, hang-up, interrupt and termination signals ignored at startup stay ignored when the program can read their mask from `/proc/self/status`. A missing or invalid mask leaves forwarding on for all three. On macOS the program replaces even inherited ignores for hang-up, interrupt and termination. It installs the handlers at the first tree hash or the first booked tool start, whichever comes first. For signals it handles, the program forwards the signal to running Git commands and finishes cleanup before taking the default action. A forced kill can leave files behind. The first hash in the next process scans the same temporary folder once and removes a copy only if it can lock its guard. This works across PID namespaces on filesystems with shared advisory locks. Cleanup is best effort and leaves older copies without guards alone.

@@ -150,6 +150,19 @@ pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(!changed_source(loaded)?.is_empty())
 }
 
+pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bool, CheckError> {
+    let packages = loaded.pick.packages();
+    if added
+        .lines
+        .iter()
+        .any(|line| counted(&packages, &line.path))
+        || added.unknown.iter().any(|path| counted(&packages, path))
+    {
+        return Ok(true);
+    }
+    Ok(!from_added(loaded, added)?.is_empty())
+}
+
 fn listed_lines(
     root: &Path,
     parts: &[(String, PathBuf)],

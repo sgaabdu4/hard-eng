@@ -140,6 +140,9 @@ fn run_job_command<T>(
 ) -> ExitCode {
     let Some(args) = parse_job_args(words, allow_records) else {
         eprintln!("{USAGE}");
+        if allow_records {
+            eprintln!("{}", crate::owed::end_line(&[]));
+        }
         return ExitCode::from(2);
     };
     match prepare_job(args, resolve)
@@ -161,6 +164,9 @@ fn run_job_command<T>(
         }
         Err(message) => {
             eprintln!("hard-eng: {message}");
+            if allow_records {
+                eprintln!("{}", crate::owed::end_line(&[]));
+            }
             ExitCode::FAILURE
         }
     }

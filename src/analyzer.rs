@@ -320,9 +320,17 @@ pub(crate) fn run(
     if changes.is_empty() {
         return Ok(Summary {
             passed: true,
-            lines: vec!["hard-eng check: pass, no file changed".into()],
+            lines: vec![
+                "hard-eng check: pass, no file changed".into(),
+                crate::owed::end_line(&[]),
+            ],
         });
     }
+    let expected = [jobs::Expected {
+        workflow: jobs::WORKFLOW.into(),
+        job: jobs::ANALYZE.into(),
+    }];
+    let mut ledger = work::RunLedger::default();
     let sdk = dart_sdk(&root, store)?;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
@@ -367,9 +375,13 @@ pub(crate) fn run(
             }
         };
         if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
-            return Err(CheckError(
-                "an analyzer input changed during the run".into(),
-            ));
+            return Ok(Summary {
+                passed: false,
+                lines: vec![
+                    "hard-eng: an analyzer input changed during the run".into(),
+                    ledger.finish(options, &expected, &tree, &base).1,
+                ],
+            });
         }
         if let Some(reason) = refusal {
             key = Err(reason);
@@ -403,7 +415,7 @@ pub(crate) fn run(
         base: &base,
         changes: &changes,
     };
-    if hit {
+    let record = if hit {
         work::write_record_with(
             &stamp,
             &job,
@@ -411,15 +423,17 @@ pub(crate) fn run(
                 path: git::shown(&job.evidence),
                 key: job.inputs.clone(),
             },
-        )?;
+        )?
     } else {
-        work::write_record(&stamp, &job)?;
-    }
+        work::write_record(&stamp, &job)?
+    };
+    ledger.ran(&job, record);
     let mut lines = work::describe(&job);
     lines.push(format!(
         "hard-eng check: {} (dart-analyze, result store: {reason}). Records: {}",
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));
+    lines.push(ledger.finish(options, &expected, &tree, &base).1);
     Ok(Summary { passed, lines })
 }

@@ -120,24 +120,35 @@ pub fn run_as(
     if crate::analyzer::app(&options.root) {
         return crate::analyzer::run(options, &writer, store.as_ref());
     }
+    let loaded = work::load(&options.root, &options.base)?;
+    if loaded.changes.is_empty() {
+        return Ok(Summary {
+            passed: true,
+            lines: vec![
+                "hard-eng check: pass, no file changed".into(),
+                crate::owed::end_line(&[]),
+            ],
+        });
+    }
+    let lintable = work::lintable(&loaded.root, &loaded.changes);
+    let hasher = TreeHasher::new(&loaded.root);
+    let tree = hasher.hash()?;
+    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+    let expected = jobs::selected(
+        !lintable.is_empty(),
+        crate::verify::scope(&loaded)?.runs(),
+        covered::has_added_source(&loaded, &added)?,
+    );
     let work::Loaded {
         root,
         base,
         changes,
         pick,
         head_packages,
+        diff_identity,
         ..
-    } = work::load(&options.root, &options.base)?;
-    if changes.is_empty() {
-        return Ok(Summary {
-            passed: true,
-            lines: vec!["hard-eng check: pass, no file changed".into()],
-        });
-    }
-    let lintable = work::lintable(&root, &changes);
+    } = loaded;
 
-    let hasher = TreeHasher::new(&root);
-    let tree = hasher.hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let mut context = Context {
@@ -163,6 +174,7 @@ pub fn run_as(
     let mut finished = Vec::new();
     let mut compiled = BTreeSet::new();
     let mut reason = None;
+    let mut ledger = work::RunLedger::default();
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = match context.reusable(name).transpose() {
             Ok(saved) => saved,
@@ -180,7 +192,7 @@ pub fn run_as(
         let hit = restored.is_some();
         let mut job = match restored {
             Some(job) => job,
-            None if name == jobs::SWITCH_OFFS => switch_off_job(&context)?,
+            None if name == jobs::SWITCH_OFFS => switch_off_job(&context, &added)?,
             None if name != jobs::TYPES && context.lintable.is_empty() => {
                 skipped(&context, name, "no changed JavaScript or TypeScript file")?
             }
@@ -205,6 +217,11 @@ pub fn run_as(
                 job.name
             ));
             lines.push("Next step: finish the edit, then run hard-eng check again.".to_owned());
+            lines.push(
+                ledger
+                    .finish(options, &expected, &context.tree, &context.base)
+                    .1,
+            );
             return Ok(Summary {
                 passed: false,
                 lines,
@@ -242,17 +259,25 @@ pub fn run_as(
                         job.name
                     ),
                     "Next step: finish the edit, then run hard-eng check again.".to_owned(),
+                    ledger
+                        .finish(options, &expected, &context.tree, &context.base)
+                        .1,
                 ],
             });
         }
     }
-    for (job, hit, entry) in finished {
-        if hit {
+    for (mut job, hit, entry) in finished {
+        if job.name == jobs::SWITCH_OFFS
+            && let Some(Ok(disk)) = context.disk.get()
+        {
+            job.inputs = switch_key(&context.tree, &context.base, &diff_identity, disk);
+        }
+        let record = if hit {
             let evidence = Evidence::StoreHit {
                 path: git::shown(&job.evidence),
                 key: job.inputs.clone(),
             };
-            work::write_record_with(&context.stamp(), &job, evidence)?;
+            work::write_record_with(&context.stamp(), &job, evidence)?
         } else {
             if let (Some(store), Some(_)) = (&store, &entry)
                 && !job.skipped
@@ -264,17 +289,19 @@ pub fn run_as(
             {
                 let _ = store.save_report(&job.inputs, &bytes);
             }
-            write_record(&context.stamp(), &job)?;
-        }
+            write_record(&context.stamp(), &job)?
+        };
+        ledger.ran(&job, record);
         if let (Some(_), Some(entry)) = (&store, entry)
             && let Some(change) = entry.named.change(hit)
         {
             reason.get_or_insert(change);
         }
     }
+    let (label, end) = ledger.finish(options, &expected, &context.tree, &context.base);
     if passed {
         lines = vec![format!(
-            "hard-eng check: pass ({ran} jobs, {} changed files, {} packages). Records: {}",
+            "hard-eng check: {label} ({ran} jobs, {} changed files, {} packages). Records: {}",
             context.changes.len(),
             context.pick.packages().len(),
             crate::git::shown(&context.dir)
@@ -302,6 +329,7 @@ pub fn run_as(
     if let Some(note) = reason {
         lines.push(note);
     }
+    lines.push(end);
     Ok(Summary { passed, lines })
 }
 
@@ -349,6 +377,13 @@ impl Reusable {
     }
 }
 
+struct Recipe {
+    file: &'static str,
+    format: Format,
+    flags: Vec<&'static str>,
+    rules: String,
+}
+
 impl Context<'_> {
     fn saved_report(&self, job: &Job, compiled: &BTreeSet<String>) -> Option<Vec<u8>> {
         if job.name != jobs::TYPES {
@@ -379,39 +414,12 @@ impl Context<'_> {
     }
 
     fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
-        let count = self.lintable.len();
-        let type_rules;
-        let (file, format, flags, rules) = match name {
-            jobs::TYPES
-                if !self.pick.packages().is_empty() && !self.dir.starts_with(&self.root) =>
-            {
-                type_rules = serde_json::to_string(&(
-                    self.pick.packages(),
-                    tsc::JOB_FLAGS,
-                    tsc::DECLARATION,
-                ))
-                .ok()?;
-                (
-                    TYPE_REPORT,
-                    Format::BunCheck,
-                    [TYPE_ARGS, &[LIST, LIST_ONLY]].concat(),
-                    type_rules.as_str(),
-                )
-            }
-            jobs::FORMAT if count > 0 => (
-                FORMAT_REPORT,
-                Format::BunFmt(count),
-                [FORMAT_ARGS, &[FORMAT_MODE, "--"]].concat(),
-                "",
-            ),
-            jobs::LINT if count > 0 => (
-                LINT_REPORT,
-                Format::BunLint(count),
-                [LINT_ARGS, &[LINT_FILE], LINT_OUTPUT, &["--"]].concat(),
-                LINT_SETTINGS,
-            ),
-            _ => return None,
-        };
+        let recipe = recipe(
+            name,
+            self.lintable.len(),
+            &self.pick,
+            self.dir.starts_with(&self.root),
+        )?;
         let hash = self.bun.content_hash().ok()?;
         let disk = match self.disk.get_or_init(|| {
             key::Disk::read(&self.root, self.store, std::slice::from_ref(&self.dir))
@@ -428,10 +436,10 @@ impl Context<'_> {
             files: &self.lintable,
         };
         Some(
-            key::check(&inputs, name, &flags, rules).map(|named| Reusable {
+            key::check(&inputs, name, &recipe.flags, &recipe.rules).map(|named| Reusable {
                 named,
-                evidence: self.dir.join(file),
-                format,
+                evidence: self.dir.join(recipe.file),
+                format: recipe.format,
             }),
         )
     }
@@ -631,12 +639,93 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
     })
 }
 
-fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
+fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe> {
+    match name {
+        jobs::TYPES if !pick.packages().is_empty() && !inside => Some(Recipe {
+            file: TYPE_REPORT,
+            format: Format::BunCheck,
+            flags: [TYPE_ARGS, &[LIST, LIST_ONLY]].concat(),
+            rules: serde_json::to_string(&(pick.packages(), tsc::JOB_FLAGS, tsc::DECLARATION))
+                .ok()?,
+        }),
+        jobs::FORMAT if count > 0 => Some(Recipe {
+            file: FORMAT_REPORT,
+            format: Format::BunFmt(count),
+            flags: [FORMAT_ARGS, &[FORMAT_MODE, "--"]].concat(),
+            rules: String::new(),
+        }),
+        jobs::LINT if count > 0 => Some(Recipe {
+            file: LINT_REPORT,
+            format: Format::BunLint(count),
+            flags: [LINT_ARGS, &[LINT_FILE], LINT_OUTPUT, &["--"]].concat(),
+            rules: LINT_SETTINGS.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) fn prior(
+    ledger: &mut work::RunLedger,
+    loaded: &work::Loaded,
+    stamp: &Stamp<'_>,
+    disk: &key::Disk,
+    bun: &work::Tool,
+    lintable: &[String],
+    named_sources: bool,
+) {
+    ledger.prior(
+        stamp.dir,
+        jobs::SWITCH_OFFS,
+        switch_key(stamp.tree, stamp.base, &loaded.diff_identity, disk),
+    );
+    let packages = loaded.pick.packages();
+    if !named_sources
+        || !lintable
+            .iter()
+            .all(|path| covered::counted(&packages, path))
+    {
+        return;
+    }
+    let Ok(hash) = bun.content_hash() else {
+        return;
+    };
+    let inputs = key::Check {
+        root: &loaded.root,
+        tree: stamp.tree,
+        base: stamp.base,
+        bun: &hash,
+        disk,
+        files: lintable,
+    };
+    for name in [jobs::FORMAT, jobs::LINT, jobs::TYPES] {
+        if let Some(recipe) = recipe(
+            name,
+            lintable.len(),
+            &loaded.pick,
+            stamp.dir.starts_with(&loaded.root),
+        ) && let Ok(named) = key::check(&inputs, name, &recipe.flags, &recipe.rules)
+        {
+            ledger.prior(stamp.dir, name, named.key);
+        }
+    }
+}
+
+fn switch_key(tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
+    tools::sha256_hex(
+        format!(
+            "switch-offs-added {} {tree} {base} {diff} {}",
+            env!("PROGRAM_BUILD"),
+            disk.digest()
+        )
+        .as_bytes(),
+    )
+}
+
+fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
-    let all = git::added_lines(&context.root, &context.base, &context.changes)?;
-    let added: Vec<AddedLine> = all
+    let added: Vec<&AddedLine> = all
         .lines
-        .into_iter()
+        .iter()
         .filter(|line| tsc::is_source(&line.path) && !has_modules_folder(&line.path))
         .collect();
     let unknown = all

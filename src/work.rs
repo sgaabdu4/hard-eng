@@ -598,7 +598,7 @@ pub struct Stamp<'a> {
     pub changes: &'a [Change],
 }
 
-pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
+pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<Record, CheckError> {
     let evidence = Evidence::ToolReport {
         path: crate::git::shown(&job.evidence),
     };
@@ -609,7 +609,7 @@ pub fn write_record_with(
     stamp: &Stamp<'_>,
     job: &Job,
     evidence: Evidence,
-) -> Result<(), CheckError> {
+) -> Result<Record, CheckError> {
     let result = match (&job.outcome, job.skipped) {
         (_, true) => Verdict::Skipped,
         (Outcome::Pass, false) => Verdict::Success,
@@ -638,7 +638,8 @@ pub fn write_record_with(
     let text = record
         .to_json()
         .map_err(|error| CheckError(format!("a record cannot be written: {error}")))?;
-    fs::write(stamp.dir.join(format!("{}.json", job.name)), text).map_err(io)
+    fs::write(stamp.dir.join(format!("{}.json", job.name)), text).map_err(io)?;
+    Ok(record)
 }
 
 pub fn describe(job: &Job) -> Vec<String> {
@@ -672,5 +673,68 @@ pub fn describe(job: &Job) -> Vec<String> {
             }
             lines
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RunLedger {
+    records: std::collections::BTreeMap<String, Result<Record, String>>,
+    keys: std::collections::BTreeMap<String, Option<String>>,
+}
+
+impl RunLedger {
+    pub(crate) fn ran(&mut self, job: &Job, record: Record) {
+        self.keys.insert(job.name.into(), Some(job.inputs.clone()));
+        self.records.insert(job.name.into(), Ok(record));
+    }
+
+    pub(crate) fn prior(&mut self, dir: &Path, name: &str, key: String) {
+        self.keys.insert(name.into(), Some(key));
+        let path = dir.join(format!("{name}.json"));
+        let record = match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => Err(e.to_string()),
+            Ok(m) if !m.is_file() => Err("not a regular record".into()),
+            Ok(_) => fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| Record::from_json(&text).map_err(|e| e.to_string())),
+        };
+        self.records.insert(name.into(), record);
+    }
+
+    pub(crate) fn finish(
+        &self,
+        options: &crate::check::Options,
+        expected: &[crate::jobs::Expected],
+        tree: &str,
+        base: &str,
+    ) -> (&'static str, String) {
+        let root = (options.root != Path::new(".")).then_some(options.root.as_path());
+        let defaults = options
+            .tools
+            .store
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|d| d.join("records"));
+        let records =
+            (defaults.as_ref() != Some(&options.records)).then_some(options.records.as_path());
+        let lines = crate::owed::ledger(
+            expected,
+            &self.records,
+            &self.keys,
+            tree,
+            base,
+            root,
+            records,
+        );
+        let label = if lines
+            .iter()
+            .all(|line| line.state == crate::owed::State::Passed)
+        {
+            "pass"
+        } else {
+            "ran"
+        };
+        (label, crate::owed::end_line(&lines))
     }
 }
