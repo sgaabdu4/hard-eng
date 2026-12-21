@@ -12,7 +12,7 @@ EVENTS = ("pull_request", "push")
 MAX_AGE_DAYS = 7
 MAX_STEPS_BACK = 2
 MAX_CALL_DEPTH = 2
-LOCAL_WORKFLOW = re.compile(r"\./\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")
+LOCAL_WORKFLOWS = "./.github/workflows/"
 BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 NOT_COVERED = (
     "no covering commit: this run is not a branch push or a release pull request "
@@ -122,7 +122,7 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
 
     if depth > MAX_CALL_DEPTH:
         return f"workflows more than {MAX_CALL_DEPTH} levels deep."
-    if not isinstance(uses, str) or not LOCAL_WORKFLOW.fullmatch(uses):
+    if not _local_file(uses):
         return f"{uses}, which is not a local file of this checkout."
     if not (root / uses).is_file():
         return f"{uses}, which is missing."
@@ -142,6 +142,18 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
         ):
             return refusal
     return None
+
+
+def _local_file(uses: object) -> bool:
+    """Whether `uses` names one file of the checkout's workflow folder, decided by the shape of the path and not by the letters of the name."""
+    if not isinstance(uses, str) or not uses.startswith(LOCAL_WORKFLOWS):
+        return False
+    name = uses.removeprefix(LOCAL_WORKFLOWS)
+    return (
+        not any(part in name for part in ("/", "@", "${{"))
+        and name not in (".", "..")
+        and name.endswith((".yml", ".yaml"))
+    )
 
 
 def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
