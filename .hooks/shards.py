@@ -208,7 +208,7 @@ def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, in
     }
     if not known:
         return sizes
-    ordered = sorted(times.values())
+    ordered = sorted(known.values())
     slow = ordered[(SLOW_PERCENTILE * len(ordered) + 99) // 100 - 1]
     return {name: known.get(name, slow) for name in sizes}
 
