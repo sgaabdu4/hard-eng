@@ -524,7 +524,7 @@ fn check_prints_both_verify_commands_and_each_works_verbatim() -> Fine {
     repo.append(MONEY, EDIT)?;
     let top = repo.root.parent().ok_or("missing parent")?;
     ws::link_tree(
-        &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
+        &ws::command::bun_dir()?,
         &repo.xdg.join("hard-eng/tools/bun"),
     )?;
     let path = std::env::var("PATH")?;
@@ -906,7 +906,7 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
             let mut repo = ws::ready(&format!("owed-{kind}-{host}"))?;
             change(&mut repo, kind)?;
             ws::link_tree(
-                &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
+                &ws::command::bun_dir()?,
                 &repo.xdg.join("hard-eng/tools/bun"),
             )?;
             let (cwd, args) = if kind == "both" {
