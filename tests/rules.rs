@@ -64,6 +64,7 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             "export default d;",
             "export { d as e };",
             "export { d } from \"./x\";",
+            "export { d as e } from \"./x\";",
             "export { e as d };",
         ] {
             web(read, &[3])?;
@@ -75,7 +76,9 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             for read in ["h(d as number);", "h(d satisfies number);", "h(d!);"] {
                 web(read, &[3])?;
             }
-            web("export = d;", &[])?;
+            web("export = d;", &[3])?;
+            web("export as namespace d;", &[3])?;
+            web("export = (d = 1);", &[])?;
         }
         if ext == "ts" {
             web("h(<number>d);", &[3])?;
@@ -151,6 +154,132 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             &[3],
         )?;
     }
+    for scope in [
+        "void g() { void p() {} RegExp(p); }",
+        "class C { void p() {} f() => RegExp(p); }",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("var p = 'a';\n{scope}\nf() => RegExp(p);"),
+            &[3],
+        )?;
+    }
+    for body in [
+        "switch (x) { case 1: void p() {} }",
+        "switch (x) { default: void p() {} }",
+        "for (; x > 0; x--) void p() {}",
+        "while (x > 0) void p() {}",
+        "do void p() {} while (x > 0);",
+        "if (x > 0) void p() {}",
+        "try { void p() {} } finally {}",
+        "final y = switch (x) { _ => () { void p() {} } };",
+        "final l = [for (var i = 0; i < x; i++) () { void p() {} }];",
+        "if (x case int _) void p() {}",
+        "switch (x) { case int _: void p() {} }",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("const p = 'a';\nvoid g(int x) {{ {body} RegExp(p); }}"),
+            &[2],
+        )?;
+    }
+    check(
+        "lib/a.dart",
+        "const p = 'a';\nvoid g(int x) { switch (x) { case 1: void p() {} RegExp(p);\ncase 2: RegExp(p); } }".into(),
+        &[3],
+    )?;
+    for member in [
+        "class C { String q = 'b'; String get p => q; void f() { RegExp(p); } }",
+        "extension E on int { void p() {} }",
+        "enum E { a; void p() {} }",
+    ] {
+        check(
+            "lib/a.dart",
+            format!("const p = 'a';\n{member}\nvoid f() {{ RegExp(p); }}"),
+            &[3],
+        )?;
+    }
+    for (body, expected) in [
+        (
+            "void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} p(); } }",
+            &[3][..],
+        ),
+        (
+            "class C { void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } } }",
+            &[3],
+        ),
+        (
+            "void g(String s) { switch (s) {\ncase p when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }",
+            &[3],
+        ),
+        (
+            "void g(String s) { if (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }",
+            &[2],
+        ),
+        (
+            "void g(String s) { for (; RegExp(p).hasMatch(s);) void p() { RegExp('$p'); } }",
+            &[2],
+        ),
+        (
+            "void g(String s) { while (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }",
+            &[2],
+        ),
+        (
+            "void g(String s) { do void p() { RegExp('$p'); } while (RegExp(p).hasMatch(s)); }",
+            &[2],
+        ),
+        (
+            "void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s): break;\ncase 2: void p() {} RegExp('$p'); } }",
+            &[3],
+        ),
+        (
+            "void g(String s) { if (RegExp(p).hasMatch(s)) void p() {} else RegExp(p); }",
+            &[2, 2],
+        ),
+        (
+            "class C { void m(int x) { if (x > 0) void p() {} RegExp(p); } void n() { RegExp(p); } }",
+            &[2, 2],
+        ),
+        (
+            "void g(int x) { switch (x) { default: void p() {} RegExp('$p'); } }",
+            &[],
+        ),
+        (
+            "void g(int x) { switch (x) { default: print(p); } }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
+        ("void g(int x) { switch (x) { default: RegExp(p); } }", &[2]),
+        (
+            "void g(int x, String s) { switch (x) {\np: case 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }",
+            &[3],
+        ),
+        ("void g() { mark: void p() {} RegExp('$p'); }", &[]),
+        (
+            "void g(Object x, String s) { switch (x) {\ncase String p when RegExp(p).hasMatch(s): break; } }",
+            &[],
+        ),
+    ] {
+        check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
+    }
+    for collection in [
+        "[if (c) p]",
+        "[if (p.isEmpty) 1]",
+        "[if (c) 1 else p]",
+        "[for (var i in [1]) p]",
+        "[for (var c in p.split('')) c]",
+        "[?p]",
+        "{...p}",
+        "{...[p]}",
+        "{...{1: p}}",
+    ] {
+        check(
+            "lib/a.dart",
+            format!(
+                "const p = 'a';\nvoid g(bool c) {{ final l = {collection}; }}\nvoid f() {{ RegExp(p); }}"
+            ),
+            &[],
+        )?;
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
@@ -169,6 +298,28 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
             "{source}"
         );
     }
+    let shared = include_str!("../rules/LIMITS.md")
+        .lines()
+        .find(|line| line.starts_with("| Shared |"))
+        .ok_or("missing shared read positions")?;
+    assert!(
+        shared.contains("collection values") && shared.contains("Dart exceptions"),
+        "{shared}"
+    );
+    let dart = include_str!("../rules/LIMITS.md")
+        .lines()
+        .find(|line| line.starts_with("| Dart |"))
+        .ok_or("missing Dart read positions")?;
+    assert_eq!(
+        dart,
+        concat!(
+            "| Dart | Iteration sources, expression bodies, named argument values, conditional ",
+            "expressions, thrown expressions and string substitutions. Plain list and map values ",
+            "are reads. A set entry, a map key, a null-aware element, a spread in a set or map ",
+            "literal and every part of an `if` or `for` element (including the condition, `else` ",
+            "branch and iteration source) count as writes. | Named argument labels and signature names |"
+        )
+    );
     Ok(())
 }
 

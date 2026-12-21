@@ -27,6 +27,24 @@ fn enclosing(n: &Node) -> Option<usize> {
     n.ancestors().find(function).map(|a| a.node_id())
 }
 
+fn dart_signature_scope<'a>(signature: &Node<'a>) -> Option<(Node<'a>, Scope)> {
+    signature.ancestors().find_map(|n| match n.kind().as_ref() {
+        "local_function_declaration" => {
+            let parent = n.ancestors().find(|p| p.kind() != "labeled_statement")?;
+            match parent.kind().as_ref() {
+                "block" => Some((parent, Scope::Region)),
+                "switch_statement_case" | "switch_statement_default" => {
+                    let colon = parent.children().find(|c| c.kind() == ":")?;
+                    Some((parent, Scope::CaseBody(colon.range().end)))
+                }
+                _ => Some((n, Scope::Region)),
+            }
+        }
+        "class_body" | "enum_body" | "extension_body" => Some((n, Scope::Region)),
+        _ => None,
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scope {
     Assign,
@@ -34,6 +52,7 @@ enum Scope {
     Block,
     Parameter,
     Region,
+    CaseBody(usize),
     Catch,
     Comprehension,
     Python,
@@ -243,7 +262,15 @@ impl<'a> Bindings<'a> {
                     if python { Scope::Python } else { Scope::Block },
                     None,
                 ),
-                "function_signature" => bind("parameters", Scope::Parameter, None),
+                "function_signature" | "getter_signature" => {
+                    bind("parameters", Scope::Parameter, None);
+                    if n.lang() == &Language::Dart
+                        && let Some(name) = n.field("name")
+                        && let Some((region, scope)) = dart_signature_scope(&n)
+                    {
+                        map.add(&region, name, scope, None);
+                    }
+                }
                 _ if function(&n) => {
                     bind("parameter", Scope::Parameter, None);
                     bind("parameters", Scope::Parameter, None);
@@ -333,7 +360,7 @@ impl<'a> Bindings<'a> {
                 } else {
                     n.ancestors().find(function)?
                 }),
-                Scope::Region => Some(n.clone()),
+                Scope::Region | Scope::CaseBody(_) => Some(n.clone()),
                 Scope::Catch => Some(if n.lang() == &Language::Dart {
                     n.next()?
                 } else {
@@ -367,7 +394,13 @@ impl<'a> Bindings<'a> {
                 }),
             };
             if let Some(scope) = &container {
-                declarations.insert(scope.node_id(), scope.clone());
+                let start = match w.scope {
+                    Scope::CaseBody(start) => start,
+                    _ => 0,
+                };
+                declarations
+                    .entry(scope.node_id())
+                    .or_insert_with(|| (scope.clone(), start));
             }
             sites.push((w, container));
         }
@@ -382,14 +415,19 @@ impl<'a> Bindings<'a> {
                 match overrides.get(&key) {
                     Some(Scope::Global) => return n.ancestors().last().map(|v| v.node_id()),
                     Some(Scope::Nonlocal) => continue,
-                    _ if declarations.contains_key(&key) => return Some(key),
+                    _ if declarations
+                        .get(&key)
+                        .is_some_and(|(_, start)| n.range().start >= *start) =>
+                    {
+                        return Some(key);
+                    }
                     _ => (),
                 }
             }
             None
         };
         let key = resolve(use_at)?;
-        let owner = declarations.get(&key)?.clone();
+        let owner = declarations.get(&key)?.0.clone();
         let selected = sites
             .into_iter()
             .filter_map(|(w, decl)| {
@@ -578,7 +616,15 @@ fn known_position(id: &Node, target: bool) -> bool {
             }
             "if_statement" | "while_statement" | "do_statement" => !direct || field("condition"),
             "pair_pattern" => !direct || field("key"),
-            "export_statement" => !direct || field("value"),
+            "constant_pattern" | "labeled_statement" => id.lang() == &Language::Dart,
+            "export_statement" => {
+                !direct
+                    || field("value")
+                    || (matches!(id.lang(), Language::TypeScript | Language::Tsx)
+                        && parent
+                            .children()
+                            .any(|token| matches!(token.kind().as_ref(), "=" | "namespace")))
+            }
             "map_element" | "throw_expression" => {
                 id.lang() == &Language::Dart
                     && parent
@@ -704,6 +750,7 @@ fn known_position(id: &Node, target: bool) -> bool {
             | "switch_default"
             | "switch_block"
             | "switch_statement_case"
+            | "switch_statement_default"
             | "switch_expression"
             | "switch_expression_case"
             | "match_statement"

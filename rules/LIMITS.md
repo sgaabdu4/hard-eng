@@ -61,6 +61,7 @@ not validate whether a declaration such as a late local await is legal.
 | Printing unread ranges | A command prints the record: not proven, no command is wired in this slice. |
 | Growable Boolean list | Needs a message with a repair that fits before it can stop. No real sites changed. |
 | Grammar pin freshness | At each language update, check the partial cases against its compiler and update the pinned reader for accepted syntax. |
+| Dart setters and named constructors (slice 3) | With `const p = 'a';` on line 1 and `void f() { RegExp(p); }` on line 3, either `class C { set p(String v) {} }` or `class C { C.p(); }` on line 2 hides the outer string from the engine. It misses the call on line 3. |
 
 Semgrep 1.187.0 also reports partial parses for `interface Box<in T>`,
 `interface Box<in out T>` and `import source x from "./a.wasm"`.
@@ -88,6 +89,12 @@ cannot be arithmetic or a cast through `unknown`. Direct call arguments
 can fold arithmetic. Following stops at depth 64 for web values, 12 for
 Python patterns and 8 for Dart patterns.
 
+The ruling of 20 December 2026 covers “Dart, a local function or a
+class method hides an outer string of the same name.” The reference
+follows the outer string on line 2. The engine stops at the declaration
+in the block or class and reports only the outer use on line 3.
+Passing the function to `RegExp` on line 2 does not compile.
+
 The lists below apply to identifiers inside recognised syntax only.
 Each grammar includes the shared row. An occurrence outside the listed
 positions and plain writes counts as a write of an unknown value.
@@ -96,24 +103,24 @@ The grammar can represent a non-variable name as its own token kind.
 
 | Grammar | Reads | Names that do not denote variables at this position |
 | --- | --- | --- |
-| Shared | Declaration values, assignment right sides, operands, conditions, calls and arguments, receivers, indices, grouping, collection values, expression statements, returns, interpolation and awaited expressions | Member names after a dot, labels, type names and import sources |
+| Shared | Declaration values, assignment right sides, operands, conditions, calls and arguments, receivers, indices, grouping, collection values (subject to the Dart exceptions below), expression statements, returns, interpolation and awaited expressions | Member names after a dot, labels, type names and import sources |
 | JavaScript and JSX | Initializers and increments in loop headers, iteration sources, constructor calls, arrow bodies, sequences, ternaries, spread, computed keys in subscripts, shorthand properties, export values and JSX expressions | Uncomputed property keys, binding keys in pairs, import names before an alias and export aliases |
-| TypeScript and TSX | Web reads, with export values limited to `export { d }`, `export default d` and `export { d as e }`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names plus type annotations |
+| TypeScript and TSX | Web reads, including `export { d }`, `export default d`, `export { d as e }` and `export = d`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names, type annotations and the namespace name in `export as namespace d` |
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
-| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. List values and map values are reads. A set entry and a map key count as writes. | Named argument labels and signature names |
+| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. Plain list and map values are reads. A set entry, a map key, a null-aware element, a spread in a set or map literal and every part of an `if` or `for` element (including the condition, `else` branch and iteration source) count as writes. | Named argument labels and signature names |
 
-In JavaScript, JSX, TypeScript and TSX, neither the re-exported name in
-`export { d } from "./x"` nor the alias in `export { e as d }` writes
-the local `d`. If the only write is `let d = 0`, the engine reports
+In JavaScript, JSX, TypeScript and TSX, `export { d } from "./x"` and
+`export { d as e } from "./x"` take `d` from another module. Neither
+form writes the local `d`. The alias in `export { e as d }` also leaves
+it alone. If the only write is `let d = 0`, the engine reports
 `setTimeout(run, d)` even when the reference does not. The ruling of
 20 December 2026 allows this engine-only finding because the local
 delay has one literal value.
 
-In TypeScript and TSX, `export = d` and `export as namespace d` have
-the same syntax tree. The identifier under `export_statement` has no
-field name, so the engine counts it as a write and stops following
-`d`. The ruling of 20 December 2026 records this known miss against
-the reference for follow-up alongside Dart function names (R2).
+In TypeScript and TSX, `export = d` reads the local value.
+The name in `export as namespace d` belongs to a separate namespace.
+Neither writes the local `d`. The `=` and `namespace` tokens distinguish
+these forms even though the identifier has no field name.
 The reviewer found `export =` in 48 of 48,004 real files. None used
 the exported name as a delay.
 
