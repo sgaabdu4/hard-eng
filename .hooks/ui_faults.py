@@ -7,6 +7,7 @@ FAULT_RULES = {
     "edge-text": "Spacing",
     "stuck-hidden": "States",
     "broken-image": "States",
+    "empty-busy": "States",
     "long-line": "Craft",
     "nested-card": "No clutter",
     "field-text": "Accessibility",

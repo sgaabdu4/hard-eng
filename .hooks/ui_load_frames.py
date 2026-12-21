@@ -58,8 +58,29 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
   parts[`${name} ${counts[name]}`] = [box.left, box.top + scrollY, box.right, box.bottom + scrollY].map(Math.round);
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
-return JSON.stringify({ blank, parts, ran });
+const held = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
+SEEN_JS
+return JSON.stringify({ blank, parts, ran, held, busy });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
+SEEN_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE); };
+const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
+const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
+const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
+const drawnBox = (el, s) => inked(s) || edged(s) || drawsPart(el);
+const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+const isMedia = (el) => el.localName.includes("-") || el.matches("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea,progress,meter");
+const climb = (set, el) => { for (let n = el; n && !set.has(n); n = n.parentElement) set.add(n); };
+const filled = new Set();
+for (const el of document.querySelectorAll("body *")) {
+  if (!seen(el)) continue;
+  const s = getComputedStyle(el);
+  if (readable(el, s) || isMedia(el) || drawnBox(el, s)) climb(filled, el);
+}
+const busy = {}, busyCounts = {};
+for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
+  const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
+  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el);
+}"""
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -94,9 +115,10 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, and whether a script file loaded."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and whether each busy region of the first screen shows anything."""
     return (
-        FRAME_SCRIPT.replace("BLANK_JS", BLANK_JS)
+        FRAME_SCRIPT.replace("SEEN_JS", SEEN_JS)
+        .replace("BLANK_JS", BLANK_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
         .replace("CONTENT_JSON", json.dumps(CONTENT))
     )
@@ -177,7 +199,7 @@ def frames_before_code(
 
 
 def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding]:
-    """A blank page or a missing frame part before the code runs, and a frame part that is missing or moved while the data loads."""
+    """A blank page or a missing frame part before the code runs, a frame part that is missing or moved while the data loads, and a busy region that shows nothing then."""
     parts = cast(dict[str, list[int]], loaded["parts"])
     early = cast(dict[str, list[int]], before["parts"])
     held = cast(dict[str, list[int]], loading["parts"])
@@ -196,7 +218,15 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
         if part not in held
         or any(abs(a - b) > MOVE_PX for a, b in zip(box, held[part], strict=True))
     ]
-    return found + moved
+    return found + moved + empty_busy(loading)
+
+
+def empty_busy(held: Frame) -> list[Finding]:
+    """Each busy region of the held page's first screen that paints nothing."""
+    if not held.get("held"):
+        return []
+    busy = cast(dict[str, bool], held["busy"])
+    return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
 
 
 StatePage = tuple[bool, list[Finding]]
