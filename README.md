@@ -92,7 +92,7 @@ A separate Linux trial used two worktrees, a 1,536 MiB memory ceiling and no swa
 
 In two separate projects, lint and format ran on three successive file lists each. Each project started with one worker and a 512 MiB reservation per job. On the second list the first project reused 7,952 KiB for the controller and 12,932 KiB per lint worker or 6,728 KiB per format worker. Both ran with eight workers. In a separate test overrun the reservation grew from 524,288 to 931,624 KiB. A waiting run used the new measured peak of 606,308 KiB when it started.
 
-For a booked tool, the parent forwards interrupt, terminate and hangup signals to its process group. A second signal kills the group. The spawning thread waits for the child and the booking ends after the tool stops. On Linux the kernel kills the direct child if its spawning thread dies. Grandchildren do not inherit that signal. If the parent is killed, the next booking recovers the lease once the group and any holders of the inherited guard have gone.
+For a booked tool, the parent forwards interrupt, terminate and hangup signals to its process group. On Linux it leaves signals marked as ignored in `/proc/self/status` alone. A second signal kills the group. The spawning thread waits for the child and the booking ends after the tool stops. On Linux the kernel kills the direct child if its spawning thread dies. Grandchildren do not inherit that signal. If the parent is killed, the next booking recovers the lease once the group and any holders of the inherited guard have gone.
 
 ## Reading reports
 

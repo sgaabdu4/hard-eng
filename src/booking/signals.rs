@@ -25,8 +25,56 @@ fn active() -> std::sync::MutexGuard<'static, Active> {
     ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(target_os = "linux")]
+fn ignored(status: &str, number: i32) -> bool {
+    (1..=64).contains(&number)
+        && status
+            .lines()
+            .find_map(|line| line.strip_prefix("SigIgn:"))
+            .map(str::trim)
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .is_some_and(|mask| mask & (1 << (number - 1)) != 0)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ignored_signals_follow_the_first_sigign_mask() {
+    for (status, expected) in [
+        ("SigIgn:\t0000000000000000", [false, false, false]),
+        ("SigIgn:\t0000000000000001", [true, false, false]),
+        ("SigIgn:\t0000000000000002", [false, true, false]),
+        (
+            "Name:\ttest\nSigIgn:\t8000000000004000\nSigCgt:\t0",
+            [false, false, true],
+        ),
+        ("", [false; 3]),
+        ("SigCgt:\t4003", [false; 3]),
+        ("SigIgn:\t", [false; 3]),
+        ("SigIgn:\tbad-mask", [false; 3]),
+        ("SigIgn:\t+1", [false; 3]),
+        ("SigIgn:\t1\nSigIgn:\t2", [true, false, false]),
+    ] {
+        assert_eq!(
+            [SIGHUP, SIGINT, SIGTERM].map(|n| ignored(status, n)),
+            expected,
+            "{status:?}"
+        );
+    }
+    assert!(ignored("SigIgn:\t8000000000000000", 64));
+}
+
 static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
-    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    let watched = [SIGINT, SIGTERM, SIGHUP];
+    #[cfg(target_os = "linux")]
+    let watched = {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        watched
+            .into_iter()
+            .filter(|&number| !ignored(&status, number))
+            .collect::<Vec<_>>()
+    };
+    let mut signals = Signals::new(watched)?;
     std::thread::Builder::new().spawn(move || {
         for number in signals.forever() {
             let mut state = active();
