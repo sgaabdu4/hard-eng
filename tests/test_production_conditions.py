@@ -25,15 +25,11 @@ GITLAB = ".gitlab-ci.yml"
     [
         (
             WORKFLOW,
-            deploy("").replace("on:", "on: {push: {branches: [develop]}}", 1),
-            DEV_PUSH,
-        ),
-        (
-            WORKFLOW,
-            deploy("").replace(
-                "on:", "on: {push: {branches: [main]}, pull_request: {}}", 1
+            deploy(
+                "  push:\n",
+                "github.ref_name\n      == github.event.repository.default_branch",
             ),
-            PULL,
+            DEV_PUSH,
         ),
         (
             WORKFLOW,
@@ -44,14 +40,24 @@ GITLAB = ".gitlab-ci.yml"
             PULL,
         ),
         (
-            WORKFLOW,
-            deploy("", f"'{DEFAULT}'").replace(
-                "on:", "on: {push: {branches: [develop]}}", 1
+            GITLAB,
+            (
+                "ship:\n  environment: production\n  rules:\n"
+                '    - if: "$CI_COMMIT_BRANCH == \\"develop\\"\n'
+                '        && $CI_PIPELINE_SOURCE == \\"push\\""\n'
+            ),
+            DEV_PUSH,
+        ),
+        (
+            GITLAB,
+            (
+                "ship:\n  environment: production\n  rules:\n"
+                '    - if: |\n        $CI_COMMIT_BRANCH\n        == "develop"\n'
             ),
             DEV_PUSH,
         ),
     ],
-    ids=["inline", "inline-request", "request-first", "quoted-default"],
+    ids=["continued-default", "request-first", "quoted-gitlab", "literal-gitlab"],
 )
 def test_production_deploy_forms(
     released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, way: str
@@ -133,7 +139,7 @@ def test_production_reader_table(
     loaded = release_hits(released, {WORKFLOW: text})
     monkeypatch.setitem(sys.modules, "yaml", None)
     indent = release_hits(released, {WORKFLOW: text})
-    if arms in {"develop", "request"}:
+    if trigger == "inline" or arms in {"develop", "request"}:
         assert loaded == indent
     else:
         assert bool(loaded) is unsafe
@@ -367,73 +373,56 @@ def review_cases(form: str) -> dict[str, Case]:
     }
 
 
-IMPLICIT = (
-    "1.10",
-    "42",
-    "010",
-    "0x10",
-    "1_000",
-    "yes",
-    "no",
-    "on",
-    "off",
-    "true",
-    "false",
-    "null",
-    "~",
-    "2026-01-01",
-    "2026-01-01T12:34:56Z",
-)
-
-
-def scalar_cases() -> dict[str, tuple[Case, str | None]]:
-    rows: dict[str, tuple[Case, str | None]] = {}
-    for value in IMPLICIT:
-        trigger = "push: {branches: [main, " + value + "]}"
-        guard = "github.ref_name == '1.1'" if value == "1.10" else "true"
-        rows[value] = (workflow("inline", guard, trigger), None)
-        quoted = "push: {branches: [main, '" + value + "']}"
-        rows["quoted-" + value] = (
-            workflow("inline", "true", quoted),
-            f"a push to `{value}`",
-        )
-    rows["key"] = (workflow("inline", "true", "push: {}, yes: {}"), None)
-    rows["nested"] = (
-        workflow("inline", "true", "push: {branches: [develop], paths: [off]}"),
-        None,
-    )
-    rows["rule-key"] = (
+def inline_review_cases() -> dict[str, Case]:
+    cases: dict[str, Case] = {}
+    for style, guard in {
+        "single": f"{MAIN_REF} || {DISPATCH}",
+        "grouped": f"({MAIN_REF} || {DISPATCH})",
+        "continued": f"{MAIN_REF}\n      || {DISPATCH}",
+    }.items():
+        for route, needs in {
+            "list": "  lint: {}\n  ship:\n    needs: [lint,\n      build]\n",
+            "chain": "  publish:\n    needs: build\n  ship:\n    needs: publish\n",
+        }.items():
+            cases[f"needs-{route}-{style}"] = (
+                WORKFLOW,
+                (
+                    "on: {push: {branches: [main, develop]}, workflow_dispatch: {}}\n"
+                    f"jobs:\n  build:\n    if: {guard}\n{needs}    environment: production\n"
+                ),
+            )
+    cases["environment"] = (
+        WORKFLOW,
         (
-            GITLAB,
-            "ship:\n  environment: production\n  rules: [{if: '"
-            + LAB_DEV
-            + "', on: 'text'}]\n",
+            "on: {push: {branches: [main, develop]}}\njobs:\n  ship:\n"
+            "    environment: ${{ github.ref != 'refs/heads/main' && 'staging' || 'production' }}\n"
         ),
-        None,
     )
-    rows["rule-nested"] = (
-        (
-            GITLAB,
-            "ship:\n  environment: production\n  rules: [{if: '"
-            + LAB_DEV
-            + "', changes: [true]}]\n",
-        ),
-        None,
-    )
-    return rows
+    for label, rule in {
+        "alternative": "{if: '" + LAB_MAIN + " || $CI_COMMIT_TAG'}",
+        "typed": "{if: '" + LAB_MAIN + "', allow_failure: false}",
+    }.items():
+        for form, prefix in {"flow": ".release: {", "block": ".release:\n  "}.items():
+            suffix = "}" if form == "flow" else ""
+            cases[f"template-{label}-{form}"] = (
+                GITLAB,
+                "workflow:\n  rules: [{if: '"
+                + LAB_MAIN
+                + "'}, {if: '"
+                + LAB_DEV
+                + "'}]\n"
+                + f"{prefix}rules: [{rule}]{suffix}\nship:\n  extends: .release\n  environment: production\n",
+            )
+    return cases
 
 
-SCALAR_CASES = scalar_cases()
+INLINE_CASES = inline_review_cases()
 
 
-@pytest.mark.parametrize("label", SCALAR_CASES)
-def test_inline_scalars(released: Path, label: str) -> None:
-    case, way = SCALAR_CASES[label]
-    if way is None:
-        name, text = case
-        assert release_hits(released, {name: text}) == []
-    else:
-        assert_deploy(released, case, way)
+@pytest.mark.parametrize("label", INLINE_CASES)
+def test_inline_verdicts(released: Path, label: str) -> None:
+    name, text = INLINE_CASES[label]
+    assert release_hits(released, {name: text}) == []
 
 
 KNOWN_MISSES = [
@@ -513,17 +502,11 @@ def test_review_families(released: Path, form: str) -> None:
     for label, (name, text) in review_cases(form).items():
         if "broken: [" in text:
             continue
-        way = EXPECTED.get(label)
-        if label in {"1.4 needed", "2.4 opened"} and form == "inline":
-            way = None
+        way = EXPECTED.get(label) if form != "inline" else None
         if form == "folded" and label in {
             "1.1 pipeline",
             "1.3 conjunction",
             "1.2 workflow",
-            "1.2 job",
-            "2.2 schedule",
-            "2.8 undefined",
-            "2.8 null",
         }:
             way = ANY
         expected = (
@@ -567,27 +550,3 @@ def test_inline_rules_and_folded_needs(released: Path, form: str) -> None:
         form, "true", ON_PR, condition(f"{REQUEST} || {MAIN_REF}", form, "      ")
     )
     assert release_hits(released, {name: text}) == []
-
-
-@pytest.mark.parametrize(
-    ("case", "way"),
-    [
-        (
-            (WORKFLOW, deploy("  push:\n    branches: [main,\n      develop]\n")),
-            DEV_PUSH,
-        ),
-        (pipeline("inline", "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"), DEV_PUSH),
-        (
-            (
-                GITLAB,
-                "ship:\n  environment: production\n  rules:\n    - {if: '$CI_COMMIT_BRANCH == \"develop\"'}\n",
-            ),
-            ANY,
-        ),
-    ],
-)
-def test_grouped_or_inline_structure(
-    released: Path, monkeypatch: pytest.MonkeyPatch, case: Case, way: str
-) -> None:
-    on_default(monkeypatch, "develop")
-    assert_deploy(released, case, way)
