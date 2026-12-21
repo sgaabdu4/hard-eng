@@ -268,32 +268,6 @@ def _compared_tree(comparison: dict[str, JsonValue], side: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _commit_tree(root: Path, repository: str, revision: str) -> str:
-    from shipping import _json, _object, _sha, gh
-
-    endpoint = f"repos/{repository}/git/commits/{revision}"
-    commit = _object(_json(gh(root, "api", endpoint), "PR commit"), "PR commit")
-    return _sha(_object(commit.get("tree"), "PR tree").get("sha"), "PR tree")
-
-
-def _base_at_run(
-    changes: list[dict[str, JsonValue]], base: str, opened: float, created: float
-) -> str | None:
-    """Walk back from the previous base to the PR opening, refusing gaps or movement while the run could have been queued."""
-    from shipping import _sha, _timestamp
-
-    for change in changes:
-        if change.get("after") != base:
-            return None
-        when = _timestamp(change.get("timestamp"), "base change")
-        if when < opened:
-            return base
-        if when <= created:
-            return None
-        base = _sha(change.get("before"), "base change")
-    return None
-
-
 def _single_request(
     root: Path,
     repository: str,
@@ -328,79 +302,81 @@ def _single_request(
     )
 
 
-def _same_source(run: dict[str, JsonValue], source: dict[str, JsonValue]) -> bool:
-    from shipping import _object, _repo, _text
-
-    return (
-        run.get("event") == "pull_request"
-        and run.get("head_sha") == source["sha"]
-        and run.get("head_branch") == _text(source, "ref", "head")
-        and _object(run.get("head_repository"), "run head").get("full_name")
-        == _repo(_object(source.get("repo"), "PR head").get("full_name"), "PR head")
-    )
-
-
-def _equal_base_suites(
+def _base_stayed(
     root: Path,
     repository: str,
     pull: dict[str, JsonValue],
     revision: str,
     base: str,
-    tree: str,
-) -> set[int]:
+) -> bool:
+    """Whether the merge push is the one base change since the request opened."""
     from urllib.parse import quote
 
-    from shipping import (
-        _api_items,
-        _json,
-        _object,
-        _run_identity,
-        _text,
-        _timestamp,
-        gh,
-    )
+    from shipping import _json, _object, _text, _timestamp, gh
 
-    branch = _text(_object(pull.get("base"), "base"), "ref", "base")
-    ref = f"refs/heads/{branch}"
+    ref = f"refs/heads/{_text(_object(pull.get('base'), 'base'), 'ref', 'base')}"
     endpoint = f"repos/{repository}/activity?ref={quote(ref, safe='')}&per_page=100"
     activity = _json(gh(root, "api", endpoint), "branch activity")
-    if not isinstance(activity, list):
-        return set()
+    if not isinstance(activity, list) or len(activity) < 2:
+        return False
     changes = [_object(item, "branch activity") for item in activity]
-    if any(change.get("ref") != ref for change in changes):
-        return set()
-    if (
-        changes
-        and changes[0].get("after") == revision
-        and changes.pop(0).get("before") != base
-    ):
-        return set()
+    merge, earlier = changes[:2]
+    opened = _timestamp(pull.get("created_at"), "PR")
+    return (
+        all(change.get("ref") == ref for change in changes)
+        and (merge.get("before"), merge.get("after")) == (base, revision)
+        and earlier.get("after") == base
+        and _timestamp(earlier.get("timestamp"), "base change") < opened
+        and _timestamp(merge.get("timestamp"), "base change") >= opened
+    )
+
+
+def _request_suites(
+    root: Path, repository: str, pull: dict[str, JsonValue]
+) -> set[int]:
+    """The check suites of the request's own runs that started while it was open."""
+    from shipping import _api_items, _object, _repo, _run_identity, _text, _timestamp
+
     source = _object(pull.get("head"), "head")
     head = _text(source, "sha", "head")
+    wanted = ("pull_request", head, _text(source, "ref", "head"))
+    home = _repo(_object(source.get("repo"), "PR head").get("full_name"), "PR head")
     opened = _timestamp(pull.get("created_at"), "PR")
     merged = _timestamp(pull.get("merged_at"), "PR")
-    if not _single_request(root, repository, pull, opened, revision):
-        return set()
-    runs = _api_items(
-        root,
-        f"repos/{repository}/actions/runs?head_sha={head}&per_page=100",
-        "workflow_runs",
-        "workflow runs",
-    )
+    endpoint = f"repos/{repository}/actions/runs?head_sha={head}&per_page=100"
     suites = set()
-    trees = {base: tree}
-    for run in runs:
-        if not _same_source(run, source):
-            continue
-        created = _timestamp(run.get("created_at"), "workflow run")
-        if not opened <= created < merged:
-            continue
-        checked = _base_at_run(changes, base, opened, created)
-        if checked and checked not in trees:
-            trees[checked] = _commit_tree(root, repository, checked)
-        if checked and trees[checked] == tree:
+    for run in _api_items(root, endpoint, "workflow_runs", "workflow runs"):
+        fork = run.get("head_repository")
+        if (
+            (run.get("event"), run.get("head_sha"), run.get("head_branch")) == wanted
+            and isinstance(fork, dict)
+            and _repo(fork.get("full_name"), "run head") == home
+            and opened <= _timestamp(run.get("created_at"), "workflow run") < merged
+            and _timestamp(run.get("run_started_at"), "workflow run") < merged
+        ):
             suites.add(_run_identity(run, "check_suite_id"))
     return suites
+
+
+def _equal_base_suites(
+    root: Path,
+    repository: str,
+    pulls: list[dict[str, JsonValue]],
+    revision: str,
+    base: str,
+) -> set[int]:
+    """The check suites that tested the head on this base; empty when the base moved while the one request was open."""
+    from shipping import _timestamp
+
+    if len(pulls) != 1:
+        return set()
+    pull = pulls[0]
+    opened = _timestamp(pull.get("created_at"), "PR")
+    if _base_stayed(root, repository, pull, revision, base) and _single_request(
+        root, repository, pull, opened, revision
+    ):
+        return _request_suites(root, repository, pull)
+    return set()
 
 
 def _pull_request_head(
@@ -410,31 +386,31 @@ def _pull_request_head(
     branch: str,
     revision: str = "HEAD",
 ) -> tuple[str, str, set[int] | None]:
-    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; a base of None takes the head whatever its base."""
-    from shipping import ShippingError, _compare, _json, _object, _sha, gh, git
+    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; a base of None takes the head whatever its base. The set names the only check suites that count, when the head does not contain the base."""
+    from shipping import ShippingError, _compare, _json, _object, _sha, _text, gh, git
 
     revision = git(root, "rev-parse", revision).strip()
     endpoint = f"repos/{repository}/commits/{revision}/pulls"
     value = _json(gh(root, "api", endpoint), "commit PRs")
     if not isinstance(value, list):
         raise ShippingError("commit PRs response is invalid")
-    heads = {}
-    for item in value:
-        pull = _object(item, "PR")
-        if (
-            pull.get("merged_at")
-            and _object(pull.get("base"), "PR base").get("ref") == branch
-        ):
-            head = _sha(_object(pull.get("head"), "PR head").get("sha"), "PR head")
-            heads[head] = pull
+    pulls = [
+        pull
+        for pull in (_object(item, "PR") for item in value)
+        if pull.get("merged_at")
+        and _object(pull.get("base"), "PR base").get("ref") == branch
+    ]
+    heads = {
+        _sha(_object(pull.get("head"), "PR head").get("sha"), "PR head")
+        for pull in pulls
+    }
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
-    head, pull = heads.popitem()
+    head = heads.pop()
     suites = None
-    if base is None:
-        return head, _commit_tree(root, repository, head), None
-    comparison = _compare(root, repository, base, head)
-    if comparison.get("status") not in {"ahead", "identical"}:
+    if base is not None and (comparison := _compare(root, repository, base, head)).get(
+        "status"
+    ) not in {"ahead", "identical"}:
         tree = _compared_tree(comparison, "base_commit")
         if (
             comparison.get("status") != "diverged"
@@ -442,8 +418,11 @@ def _pull_request_head(
             or tree != _compared_tree(comparison, "merge_base_commit")
         ):
             raise ShippingError("PR head does not contain the previous base")
-        suites = _equal_base_suites(root, repository, pull, revision, base, tree)
-    return head, _commit_tree(root, repository, head), suites
+        suites = _equal_base_suites(root, repository, pulls, revision, base)
+    endpoint = f"repos/{repository}/git/commits/{head}"
+    commit = _object(_json(gh(root, "api", endpoint), "PR commit"), "PR commit")
+    tree = _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
+    return head, tree, suites
 
 
 def _event() -> dict[str, JsonValue]:
