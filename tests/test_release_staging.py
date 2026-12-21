@@ -32,6 +32,11 @@ GITLAB_NEW_RULES_FIX = (
     "Give it these `rules:` lines in place of any `only` or `except`: "
     '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"`, `  when: never` and `- when: on_success`'
 )
+GITLAB_MOVE_FIX = (
+    "Give it its own `rules:` with these lines first: "
+    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` and `  when: never`, '
+    "then rules for the pipelines that its only, except or template rules allow now"
+)
 
 
 def gates(base: str = "develop") -> str:
@@ -392,14 +397,32 @@ def test_a_gitlab_near_miss_is_refused(released: Path, job: str, pipeline: str) 
             gitlab('  rules:\n    - if: $DEPLOY_PREVIEW == "yes"\n'),
             GITLAB_RULES_FIX,
         ),
-        (PIPELINE, gitlab("  extends: .elsewhere\n"), GITLAB_NEW_RULES_FIX),
+        (PIPELINE, gitlab("  extends: .elsewhere\n"), GITLAB_MOVE_FIX),
+        (
+            PIPELINE,
+            gitlab("  rules:\n    - !reference [.shared, rules]\n" + MR_RULE),
+            GITLAB_RULES_FIX,
+        ),
+        (
+            "workflow",
+            gitlab("", "workflow:\n  rules:\n    - !reference [.shared, rules]\n"),
+            GITLAB_NEW_RULES_FIX,
+        ),
     ],
-    ids=["github-condition", "github-filter", "gitlab-rule", "gitlab-outside-template"],
+    ids=[
+        "github-condition",
+        "github-filter",
+        "gitlab-rule",
+        "gitlab-outside-template",
+        "gitlab-reference-rule",
+        "gitlab-reference-workflow-rule",
+    ],
 )
 def test_a_condition_the_reader_cannot_follow_is_refused(
     released: Path, name: str, text: str, fix: str
 ) -> None:
     way = "a pull request" if name == WORKFLOW else "a merge request"
+    name = PIPELINE if name == "workflow" else name
     assert hits(released, name, text) == [
         f"{name}: job `deploy` deploys to staging on {way} into `main`{UNREAD}{DONE}{fix}"
     ]
@@ -455,7 +478,7 @@ def fixed(text: str, hit: str) -> str:
         (PIPELINE, gitlab(f"  rules:\n{MR_RULE}")),
         (
             PIPELINE,
-            gitlab("") + "journeys:\n  needs: [deploy]\n  only: [merge_requests]\n",
+            gitlab("") + "journeys:\n  needs: [deploy]\n  script: ./journeys.sh\n",
         ),
     ],
     ids=[
@@ -475,6 +498,30 @@ def test_the_printed_lines_make_the_refused_job_pass(
     for hit in found:
         text = fixed(text, hit)
     assert hits(released, name, text) == []
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        "  only: [develop, merge_requests]\n",
+        "  except: [tags]\n",
+        "  extends: .deploy\n",
+    ],
+    ids=["only", "except", "template-rules"],
+)
+def test_a_gitlab_job_with_only_or_template_rules_is_told_to_keep_its_limits(
+    released: Path, job: str
+) -> None:
+    template = f".deploy:\n  rules:\n{MR_RULE}"
+    text = template + gitlab(job)
+    assert hits(released, PIPELINE, text) == [
+        f"{PIPELINE}: job `deploy` deploys to staging on a merge request into `main`{DONE}{GITLAB_MOVE_FIX}"
+    ]
+    kept = (
+        '  rules:\n    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"\n      when: never\n'
+        '    - if: $CI_COMMIT_BRANCH == "develop"\n' + MR_RULE
+    )
+    assert hits(released, PIPELINE, template + gitlab(kept)) == []
 
 
 @pytest.mark.parametrize(
