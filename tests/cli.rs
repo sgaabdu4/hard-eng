@@ -4,6 +4,30 @@ mod scratch;
 use std::error::Error;
 
 #[test]
+fn the_gate_refuses_even_a_read_from_the_callers_data_folder() -> Result<(), Box<dyn Error>> {
+    let guard = scratch::scratch("caller-data")?;
+    let check = |root: &std::path::Path| {
+        command::program()?
+            .args(["tools", "path", "bun"])
+            .env("HARD_ENG_TEST_GUARD", &guard)
+            .env("XDG_DATA_HOME", root)
+            .output()
+    };
+    let marker = guard.join("accessed");
+    let private = check(&guard.join("private"))?;
+    assert!(String::from_utf8(private.stderr)?.contains("hard-eng tools install"));
+    assert!(!marker.exists());
+    let inherited = check(&guard)?;
+    assert!(!inherited.status.success());
+    assert!(
+        String::from_utf8(inherited.stderr)?.contains("test used the caller's data folder"),
+        "a read from the caller's data folder went undetected"
+    );
+    assert!(marker.exists());
+    Ok(())
+}
+
+#[test]
 fn verify_refuses_a_separate_store_path() -> Result<(), Box<dyn Error>> {
     let out = command::program()?
         .args(["verify", "--base", "missing", "--store", "other"])
