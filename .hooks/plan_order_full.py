@@ -36,6 +36,7 @@ class FullJudged(NamedTuple):
     causes: dict[str, str]
     pins: dict[str, OrderedRows]
     hotfixes: dict[str, str]
+    done: frozenset[tuple[str, str, str]]
 
 
 def _norm_path(raw: str) -> str:
@@ -216,23 +217,32 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
 
 
 def unchanged_words(
-    branch: Branch, plan: str, row: OrderedRow, added: int | None
+    branch: Branch,
+    plan: str,
+    row: OrderedRow,
+    added: int | None,
+    done: frozenset[tuple[str, str, str]],
 ) -> list[str]:
-    """A file word of a Regression row whose test the branch adds is a path of the project or of a branch commit (#1611); a path whose fix is not committed yet waits for it."""
+    """Each file word of a ticked Regression row whose test the branch adds is a path that a commit of the branch changes (#1611); an open row waits for its fix."""
     path, _, node, files = row
-    if added is None:
+    if added is None or (plan, path, node) not in done:
         return []
-    unchanged = files.difference(*(c.files for c in branch.commits))
-    lost = sorted(w for w in unchanged if not (branch.root / w).exists())
+    lost = sorted(files.difference(*(c.files for c in branch.commits)))
     if not lost or branch.before_update(added):
         return []
     named = ", ".join(f"`{word}`" for word in lost)
-    fault = f"names {named}, which is no path of the project or of a branch commit"
-    return [f"{plan}: the Regression row of `{path}::{node}` {fault}; {FIXED_PATH}"]
+    fault = f"names {named}, which no commit of this branch changes"
+    return [
+        f"{plan}: the ticked Regression row of `{path}::{node}` {fault}; {FIXED_PATH}"
+    ]
 
 
 def row_order_problems(
-    branch: Branch, plan: str, rows: list[OrderedRow], kind: str
+    branch: Branch,
+    plan: str,
+    rows: list[OrderedRow],
+    kind: str,
+    done: frozenset[tuple[str, str, str]] = frozenset(),
 ) -> tuple[list[str], list[RegressionCandidate]]:
     """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate."""
     added = _added(branch, rows)
@@ -242,7 +252,9 @@ def row_order_problems(
     for row in rows:
         judged = branch
         if kind == "regression":
-            problems += unchanged_words(branch, plan, row, added[(row[0], row[2])])
+            problems += unchanged_words(
+                branch, plan, row, added[(row[0], row[2])], done
+            )
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
         late = problem is not None and added[(row[0], row[2])] is not None
         if late and (fresh := branch.unshipped()) is not branch:
@@ -262,7 +274,10 @@ def row_order_problems(
 
 
 def full_regression_first(
-    branch: Branch, fixes: dict[str, OrderedRows], causes: dict[str, str]
+    branch: Branch,
+    fixes: dict[str, OrderedRows],
+    causes: dict[str, str],
+    done: frozenset[tuple[str, str, str]],
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
@@ -275,7 +290,7 @@ def full_regression_first(
                 f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
                 "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
             )
-        found, ready = row_order_problems(branch, plan, rows, "regression")
+        found, ready = row_order_problems(branch, plan, rows, "regression", done)
         problems += found
         candidates += ready
     return problems, candidates
@@ -300,6 +315,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
     causes: dict[str, str] = {}
     pin_rows: dict[str, OrderedRows] = {}
     hotfixes: dict[str, str] = {}
+    done: set[tuple[str, str, str]] = set()
     for path in plan_order.plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
@@ -315,12 +331,18 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
         if not (cause := plan_order.same_cause(sections)).startswith("N/A"):
             causes[name] = cause
             fixes[name] = full_ordered_rows(sections, "Regression:")
+            done.update(
+                (name, p, node)
+                for line in sections.get("Acceptance + steps", "").splitlines()
+                if line.strip()[2:].startswith(("[x] Regression:", "[X] Regression:"))
+                for p, _, node in row_references(line)
+            )
         if (
             "Pin:" in sections.get("Acceptance + steps", "")
             and (pinned := pins(sections, root, changed)) is not None
         ):
             pin_rows[name] = pinned
-    return FullJudged(found, fixes, causes, pin_rows, hotfixes)
+    return FullJudged(found, fixes, causes, pin_rows, hotfixes, frozenset(done))
 
 
 def _full_order_problems(
@@ -331,7 +353,9 @@ def _full_order_problems(
     screens: set[str],
 ) -> tuple[list[str], list[RegressionCandidate]]:
     plan_issues = full_plan_first(branch, found.plans)
-    fix_issues, candidates = full_regression_first(branch, found.fixes, found.causes)
+    fix_issues, candidates = full_regression_first(
+        branch, found.fixes, found.causes, found.done
+    )
     pin_issues: list[str] = pin_first(branch, found.pins) if found.pins else []
     mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
@@ -352,7 +376,9 @@ def _full_order_problems(
         for k, (rows, bad) in found.fixes.items()
         if k not in landed or rows
     }
-    fix_issues, candidates = full_regression_first(extra, judged_fixes, found.causes)
+    fix_issues, candidates = full_regression_first(
+        extra, judged_fixes, found.causes, found.done
+    )
     if pin_issues:
         pin_issues = pin_first(extra, found.pins)
     if landed and mock_issues:
