@@ -484,52 +484,6 @@ def test_each_refusal_gives_its_own_reason(
     assert len(asked.calls) == calls
 
 
-WORKFLOW_CASES: dict[str, tuple[dict[str, object], str]] = {
-    "a-display-name": (
-        {JOB: {"name": "Database tests", "runs-on": "ubuntu-latest"}},
-        f"Reason: job {JOB} has the display name Database tests.",
-    ),
-    "a-matrix": (
-        {JOB: {"strategy": {"matrix": {"shard": [1, 2]}}, "runs-on": "ubuntu-latest"}},
-        f"Reason: job {JOB} is expanded by a matrix.",
-    ),
-    "a-reusable-workflow": (
-        {
-            JOB: {"runs-on": "ubuntu-latest"},
-            "shared": {"uses": "./.github/workflows/shared.yml"},
-        },
-        f"Reason: {WORKFLOW} has a job that calls a reusable workflow.",
-    ),
-    "another-job-with-the-name": (
-        {
-            JOB: {"runs-on": "ubuntu-latest"},
-            "lint": {"name": JOB, "runs-on": "ubuntu-latest"},
-        },
-        f"Reason: job lint also has the display name {JOB}.",
-    ),
-    "no-job-of-the-key": (
-        {"lint": {"runs-on": "ubuntu-latest"}},
-        f"Reason: {WORKFLOW} has no job {JOB}.",
-    ),
-}
-
-
-@pytest.mark.parametrize("case", WORKFLOW_CASES)
-def test_a_job_may_ask_only_for_itself(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    case: str,
-) -> None:
-    jobs, reason = WORKFLOW_CASES[case]
-    asked = _release(tmp_path, monkeypatch)
-    asked.workflow(jobs)
-    code, lines = _reuse(monkeypatch, capsys, asked)
-    assert lines == ["reused=false", reason]
-    assert code == 0
-    assert asked.calls == []
-
-
 def test_a_name_that_is_not_the_asking_job_is_refused_with_no_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

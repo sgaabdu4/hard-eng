@@ -35,6 +35,10 @@ NAMES: dict[str, tuple[dict[str, object], str]] = {
         {JOB: PLAIN, "build": PLAIN | {"name": JOB}},
         f"Reason: job build also has the display name {JOB}.",
     ),
+    "no-job-of-the-key": (
+        {"lint": PLAIN},
+        f"Reason: {WORKFLOW} has no job {JOB}.",
+    ),
     "a-reusable-workflow": (
         {JOB: PLAIN, "shared": {"uses": "./.github/workflows/shared.yml"}},
         f"Reason: {WORKFLOW} has a job that calls a reusable workflow.",
