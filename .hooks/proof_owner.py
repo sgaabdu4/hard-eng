@@ -228,10 +228,6 @@ def _ci_proofs(
     root: Path, candidates: list[RegressionCandidate], tally: run_recap.Tally
 ) -> list[str]:
     config = root / "hard-eng.gates.json"
-    if not config.is_file():
-        for cand in candidates:
-            tally.owe(run_recap.no_gate(), cand)
-        return []
     gates = _all_test_groups(config_groups(parse_config(config.read_text())))
     timeout = gate_budget(root)
     targets: list[Target] = []

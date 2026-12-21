@@ -366,15 +366,19 @@ def test_ci_reports_each_blocked_candidate_once(
     ]
 
 
-def test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run(
-    owe: Owe, fix: str
+def test_ci_owes_each_proof_with_an_absent_runner(
+    owe: Owe, fix: str, repository: Path
 ) -> None:
+    _configure(repository, _one("python", ["absent-python", "-m", "pytest"]))
     gate_schedule.CI_LEAVES.set()
     try:
         out = owe(_bare(), [_cand(fix), _cand(fix, "test_rate")])
     finally:
         gate_schedule.CI_LEAVES.clear()
-    reason = "this check left its tests gates to CI; the CI run proves it"
+    reason = (
+        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
+        "code before the fix"
+    )
     assert out == _expect(reason, TAX, RATE)
 
 
@@ -742,6 +746,7 @@ def test_no_candidate_prints_no_count_line(owe: Owe) -> None:
 def test_owed_proofs_only_do_not_fail_the_check(
     repository: Path, fix: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _configure(repository, _one("python", ["absent-python", "-m", "pytest"]))
     _stub_finish_check(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
@@ -768,13 +773,17 @@ def test_owed_proofs_only_do_not_fail_the_check(
 
 
 def test_owed_lines_start_no_new_process(owe: Owe, fix: str, repository: Path) -> None:
+    _configure(repository, _one("deno", ["deno", "test"]))
+    cand = RegressionCandidate(
+        "tests/tax_test.ts", "tax", "tax", frozenset({"calc.ts"}), fix
+    )
     root = git(repository, "rev-list", "--max-parents=0", "HEAD")
     _write_py_report(repository, TEST, ["test_tax"])
     owed: list[list[str]] = []
     none: list[list[str]] = []
     gate_schedule.CI_LEAVES.set()
     try:
-        owe(_bare(), [_cand(fix)], watch=owed)
+        owe(_bare(), [cand], watch=owed)
         owe(_bare(), [], watch=none)
     finally:
         gate_schedule.CI_LEAVES.clear()
