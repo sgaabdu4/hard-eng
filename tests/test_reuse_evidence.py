@@ -164,7 +164,10 @@ def _reuse(
         code: object = gate_runner.main()
     except SystemExit as stop:
         code = stop.code
-    return code, capsys.readouterr().out.splitlines()
+    out = capsys.readouterr().out
+    assert out.count("\n") == 2
+    assert len(out.splitlines()) == 2
+    return code, out.splitlines()
 
 
 def test_a_job_that_did_its_work_on_this_tree_is_reused(
