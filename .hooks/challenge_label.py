@@ -60,6 +60,7 @@ REPEATED = (
     "fix, as usual. If no rule fits, remove the added part, or ask the user if the "
     "outcome needs it."
 )
+OLD_RECORD = object()
 MOVE_LIMIT = (
     "The repeated-file check compares the file names of two reviews in a row. "
     "It cannot see the same fault after the fault moves to another file."
@@ -77,7 +78,7 @@ def repair_advice(count: int, repeated: set[str], origins: object) -> None:
             f"Placed must fix: {later}{origins['first_change']} first change, {origins['base']} base."
         )
         print(ORIGINS)
-    else:
+    elif origins is None:
         print("Placed must fix: Git could not determine origins.")
     print(FIX_RULES)
     if count >= 2:

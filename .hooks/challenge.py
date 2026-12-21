@@ -848,7 +848,7 @@ def say_fix(
         print("\n".join([NOT_BLOCKING, *worth]))
     if outcome != "findings":
         return 0 if outcome == "clean" else 1
-    from challenge_label import repair_advice
+    from challenge_label import OLD_RECORD, repair_advice
 
     if earlier is None:
         earlier = fix_history(root, revision, str(record.get("covers") or ""))
@@ -861,7 +861,7 @@ def say_fix(
         repeated = blocking_files(root, lines) & blocking_files(
             root, finding_lines(previous)
         )
-    repair_advice(count, repeated, record.get("origins"))
+    repair_advice(count, repeated, record.get("origins", OLD_RECORD))
     return 1
 
 
