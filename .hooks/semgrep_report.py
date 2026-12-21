@@ -3,11 +3,22 @@
 import json
 import re
 from pathlib import Path
-from typing import TextIO, TypedDict
+from typing import IO, TYPE_CHECKING, TextIO, TypedDict
 
 from gate_config import nonproduction_source
 from generated_marks import generated_sources
 from source_scan import code_step, code_without_comments
+
+if TYPE_CHECKING:
+    import subprocess
+    from collections.abc import Callable
+
+    from gate_config import Gate, Group
+
+    Run = Callable[
+        [Group, Gate, list[str], Path, float, IO[str] | None, IO[str]],
+        subprocess.CompletedProcess[bytes],
+    ]
 
 Place = TypedDict("Place", {"line": int, "col": int})
 Span = TypedDict("Span", {"path": str, "start": Place, "end": Place})
@@ -373,3 +384,46 @@ def complete_log(log: TextIO) -> bool:
     except ValueError:
         return False
     return True
+
+
+def run_settled(
+    owner: "tuple[Group, Gate]",
+    command: list[str],
+    directory: Path,
+    timeout: float,
+    streams: "tuple[IO[str] | None, TextIO]",
+    report_path: Path | None,
+    uncut: list[str],
+    run: "Run",
+) -> "subprocess.CompletedProcess[bytes]":
+    """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
+    from hot_paths import pack_ids, semgrep_retry_command
+
+    result = run(*owner, command, directory, timeout, *streams)
+    scan = 1
+    while (
+        report_path is not None
+        and not result.returncode
+        and (left := timed_out(report_path, directory))
+        and complete_log(streams[1])
+    ):
+        note = f"Semgrep ran out of time on {', '.join(sorted(left))}"
+        if scan == SCANS:
+            print(f"{note} in all {SCANS} scans", flush=True)
+            break
+        scan += 1
+        print(f"{note}; scan {scan} of {SCANS}", flush=True)
+        streams[1].seek(0)
+        streams[1].truncate()
+        first = report_path.read_text()
+        report_path.unlink()
+        retry = semgrep_retry_command(uncut, left, directory)
+        try:
+            result = run(*owner, retry, directory, timeout, *streams)
+        except BaseException:
+            report_path.write_text(first)
+            raise
+        clear = not result.returncode and complete_log(streams[1])
+        merge_retry(report_path, first, left, clear)
+    pack_ids(command, report_path)
+    return result
