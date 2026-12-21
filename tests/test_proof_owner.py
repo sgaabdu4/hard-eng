@@ -76,6 +76,138 @@ def ci(owe: Owe) -> Iterator[Owe]:
 owe = owed.owe
 
 
+def test_pytest_subdirectory(repository: Path, ci: Owe) -> None:
+    gate = _python_group(cmd=["sh", "-c", "cd sub && pytest tests/"])
+    _configure(repository, [gate])
+    path = "sub/tests/test_a.py"
+    write(
+        repository,
+        path,
+        "from pathlib import Path\ndef test_x(): assert Path('value').read_text() == '2'\n",
+    )
+    write(repository, "sub/value", "1")
+    commit(repository, "test")
+    write(repository, "sub/value", "2")
+    cand = RegressionCandidate(
+        path, "test_x", "test_x", frozenset({"sub/value"}), commit(repository, "fix")
+    )
+    assert ci(_bare(), [cand]) == [PROVED]
+
+
+def test_pytest_rootdir(repository: Path, ci: Owe, fix: str) -> None:
+    group = _python_group()
+    group["checks"] = []
+    for name in ["unit", "integration"]:
+        gate = _python_group(cmd=["pytest", "--rootdir=tests", f"tests/{name}"])[
+            "checks"
+        ][0]
+        gate["name"] = name
+        gate["report"] = {"type": "python-tests", "tests": f"{name}.xml"}
+        group["checks"].append(gate)
+    _configure(repository, [group])
+    path = "tests/integration/test_tax.py"
+    write(repository, path, "def test_tax(): pass\n")
+    since = time.time()
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--rootdir=tests",
+            "tests/integration",
+            "--junitxml=integration.xml",
+        ],
+        cwd=repository,
+        check=True,
+    )
+    xml = (repository / "integration.xml").read_text()
+    assert 'classname="integration.test_tax"' in xml and ' file="' not in xml
+    cand = RegressionCandidate(path, "test_tax", "test_tax", frozenset({"calc"}), fix)
+    assert ci(_bare(), [cand], since=since) == _expect(
+        "no single report from this check identifies its tests gate among ./unit, ./integration",
+        f"{path}::test_tax",
+    )
+
+
+def test_dart_timeout(
+    repository: Path, ci: Owe, fix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "test/tax_test.dart"
+    write(repository, path, "test('tax', () {});\n")
+    _configure(repository, _one("dart", ["dart", "test"]))
+    events = (
+        '{"type":"suite","suite":{"id":1,"path":"test/tax_test.dart"}}\n'
+        '{"type":"testStart","test":{"id":2,"suiteID":1,"name":"tax"}}\n'
+        '{"type":"testDone","testID":2,"result":"failure","hidden":false,"skipped":false}\n'
+    )
+    error = subprocess.TimeoutExpired(["dart", "test"], 1, output=events.encode())
+    monkeypatch.setattr(regression_red, "run_in_group", Mock(side_effect=error))
+    cand = RegressionCandidate(path, "tax", "tax", frozenset({"calc"}), fix)
+    assert ci(_bare(), [cand]) == _expect(
+        "its tests gate ./tests gave no result at the head (timeout, no exit code): "
+        + events.splitlines()[-1],
+        f"{path}::tax",
+    )
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_bun_suffix(
+    repository: Path, ci: Owe, fix: str, second: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bun = shutil.which("bun")
+    assert bun
+    monkeypatch.setattr(bun_reach, "pinned_bun", lambda: ("pin", Path(bun).parent))
+    group = _one("javascript", ["bun", "test"])[0]
+    group["checks"] = []
+    path = "admin/tests/tax.test.ts"
+    since = time.time()
+    for name, file in [("main", "tests/tax.test.ts"), ("admin", path)]:
+        gate = _one("javascript", ["bun", "test", "--preload", f"./{name}.ts", file])[
+            0
+        ]["checks"][0]
+        gate["name"] = name
+        gate["report"] = {"type": "lcov-tests", "tests": f"{name}.xml"}
+        group["checks"].append(gate)
+        write(repository, f"{name}.ts", f'process.env.GATE = "{name}";\n')
+        write(
+            repository,
+            file,
+            'import {test, expect} from "bun:test";\ntest("tax", () => expect(process.env.GATE).toBe("admin"));\n',
+        )
+        if name == "main" or second:
+            write(
+                repository,
+                f"{name}.xml",
+                f'<testsuite file="{file}"><testcase name="tax"/></testsuite>',
+            )
+    _configure(repository, [group])
+    cand = RegressionCandidate(path, "tax", "tax", frozenset({"calc"}), fix)
+    starts: list[list[str]] = []
+    assert ci(_bare(), [cand], since=since, watch=starts) == _expect(
+        "no single report from this check identifies its tests gate among ./main, ./admin",
+        f"{path}::tax",
+    )
+    assert starts == []
+
+
+def test_report_directory(repository: Path) -> None:
+    group = _one("javascript", ["sh", "-c", "cd admin && bun test"])[0]
+    gate = group["checks"][0]
+    gate["report"] = {"type": "lcov-tests", "tests": "result.xml"}
+    write(repository, "admin/tests/tax.test.ts", "")
+    write(
+        repository,
+        "result.xml",
+        '<testsuite file="tests/tax.test.ts"><testcase name="tax"/></testsuite>',
+    )
+    assert regression_reports.report_names_file(
+        repository, group, gate, "admin/tests/tax.test.ts", 0
+    )
+    assert not regression_reports.report_names_file(
+        repository, group, gate, "tests/tax.test.ts", 0
+    )
+
+
 def test_python_package(repository: Path, ci: Owe) -> None:
     groups = [
         *_one("deno", ["deno", "test"]),
@@ -346,6 +478,17 @@ def test_pre_fix_without_report(repository: Path, ci: Owe) -> None:
 def test_syntax_error(repository: Path, ci: Owe, fix: str) -> None:
     _configure(repository, [_python_group()])
     write(repository, TEST, "def test_tax(:\n")
+    assert ci(_bare(), [owed._cand(fix)]) == _expect(
+        "its tests gate ./tests at the head: its result does not name this test",
+        owed.TAX,
+    )
+
+
+def test_selected_syntax_error(repository: Path, ci: Owe, fix: str) -> None:
+    _configure(repository, [_python_group()])
+    write(
+        repository, TEST, "def test_tax(): compile('def broken(:', 'input', 'exec')\n"
+    )
     assert ci(_bare(), [owed._cand(fix)], fails=True) == [
         f"FAIL `{owed.TAX}` fails at the head, so it cannot prove the fix; make it pass at the head first.",
         owed.FAILED,
@@ -374,6 +517,13 @@ def test_wrong_result(
     )
     program.chmod(0o755)
     _configure(repository, [_python_group(cmd=[str(program), "-m", "pytest"])])
+    if "other" in body:
+        stage = "on the pre-fix tree" if before else "at the head"
+        assert ci(_bare(), [cand]) == _expect(
+            f"its tests gate ./tests {stage}: its result does not name this test",
+            owed.TAX,
+        )
+        return
     out = ci(_bare(), [cand], fails=True)
     if before:
         assert out[0].startswith(
@@ -443,5 +593,5 @@ def test_pre_fix_test_identity(
 
     monkeypatch.setattr(regression_red, "run_in_group", run)
     problem = regression_red._run_one_target(tree, tree, item, 60)
-    assert missing == []
-    assert (problem is None) == (name == "tax")
+    assert missing == ([] if name == "tax" else ["its result does not name this test"])
+    assert problem is None

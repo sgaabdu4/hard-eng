@@ -246,13 +246,12 @@ def test_ci_rejects_a_test_that_passes_before_the_fix(bun_row: BunRow) -> None:
     )
 
 
-def test_ci_rejects_a_missing_import_before_the_fix(bun_row: BunRow) -> None:
-    before, code, out, _ = bun_row(None, 2)
-    _refusal(
-        code,
-        out,
-        f"`{BUN_ROW}` could not start on the pre-fix tree at `{before}` "
-        "(exit 1): Cannot find module '../calc'",
+def test_ci_owes_a_missing_import_before_the_fix(bun_row: BunRow) -> None:
+    _, code, out, _ = bun_row(None, 2)
+    assert code == 0
+    assert out[:2] == _expect(
+        "its tests gate ./tests on the pre-fix tree: its result does not name this test",
+        BUN_ROW,
     )
 
 
@@ -365,11 +364,11 @@ def test_ci_reports_each_blocked_candidate_once(
             "FAIL `Tests/Tax.swift::testTax`: its fix changes Podfile.lock or "
             "Package.resolved, and Hard Eng does not run a Swift test before such a fix."
         ),
-        (
-            f"FAIL `{RATE}` fails at the head, so it cannot prove the fix; "
-            "make it pass at the head first."
-        ),
-        "Hard Eng: regression proofs: 0 proved, 3 failed, 0 owed.",
+        _expect(
+            "its tests gate ./tests at the head: its result does not name this test",
+            RATE,
+        )[0],
+        "Hard Eng: regression proofs: 0 proved, 2 failed, 1 owed.",
     ]
     assert install == [
         (
