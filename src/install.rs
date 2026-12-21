@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub const START: &str = "<!-- hard-eng:start -->";
 const START_MARK: &str = "<!-- hard-eng:start";
 const END_MARK: &str = "<!-- hard-eng:end";
+const MARKER_REPAIR: &str = "keep your own text and remove every Hard Eng marker from the file: each piece of text from <!-- hard-eng:start or <!-- hard-eng:end to the next --> or to the end of its line. Remove the old block text too if it is not yours";
 const BODY: &str = include_str!("../text/block.md");
 const OVERRIDE_BODY: &str =
     "Read and follow [shared instructions](AGENTS.md) before repository work.\n";
@@ -182,13 +183,13 @@ fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallEr
             format!(
                 "{name} is a symbolic link. Install never writes through a link and never reads a rule file through one."
             ),
-            "replace the link with a plain file that holds the text".into(),
+            "move it away or remove it, or put a plain file in its place".into(),
         ));
     }
     if !found.is_file() {
         return Err(InstallError::new(
             format!("{name} is not a plain file."),
-            "move it away or replace it with a plain file".into(),
+            "move it away or remove it, or put a plain file in its place".into(),
         ));
     }
     Ok(Some(found))
@@ -299,7 +300,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
         ([], []) if lines.first().is_some_and(|line| line.contains(START_MARK)) => {
             return refuse(
                 format!("{name} has other text on line 1 beside the start marker ({START})."),
-                "keep any text of your own and remove the marker text from line 1",
+                MARKER_REPAIR,
             );
         }
         ([], []) => return Ok(format!("{block}\n{text}")),
@@ -309,7 +310,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
                 format!(
                     "{name} has a lone marker line: a start marker line ({START}) or an end marker line ({END_MARK} ... -->) without the other."
                 ),
-                "keep any text of your own and remove the lone marker line",
+                MARKER_REPAIR,
             );
         }
         _ => {
@@ -317,14 +318,14 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
                 format!(
                     "{name} has more than one start marker line ({START}) or end marker line ({END_MARK} ... -->), so install cannot tell which block is its own."
                 ),
-                "keep any text of your own, keep one marked block at line 1 and remove the other marker lines",
+                MARKER_REPAIR,
             );
         }
     };
     if end < start {
         return refuse(
             format!("{name} has its end marker line before its start marker line."),
-            "keep any text of your own and remove both marker lines",
+            MARKER_REPAIR,
         );
     }
     if start != 0 {
@@ -332,7 +333,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
             format!(
                 "{name} has a marked block below line 1. Install does not move it, because the text in it can be your own work."
             ),
-            "if the marker lines are part of an example of your own, change those lines so that no line holds only a marker; if it is an old Hard Eng block, remove it with both marker lines",
+            MARKER_REPAIR,
         );
     }
     let body = lines.get(1..end).unwrap_or_default().concat();
@@ -342,7 +343,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
             format!(
                 "{name} has a marked block at line 1, but the text between its markers was not written by install or was changed after it."
             ),
-            "keep any text of your own and remove the block with both marker lines",
+            MARKER_REPAIR,
         );
     }
     let rest = lines.get(end + 1..).unwrap_or_default().concat();
