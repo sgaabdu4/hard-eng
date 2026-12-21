@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TextIO, override
 
-from dependency_graph import independent_tests, inside, reachable
+from dependency_graph import independent_tests, inside, reachable, related
 from gate_config import Gate, Group
 from process_group import STOPPED, stop_groups
 
@@ -207,15 +207,6 @@ def gate_order(
         buckets.setdefault(pos, []).append(item)
     merged = [x for i, item in enumerate(order) for x in (*buckets.get(i, ()), item)]
     return setup + merged + buckets.get(len(order), []) + perf
-
-
-def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
-    return (
-        inside(first, second)
-        or inside(second, first)
-        or second["path"] in reach.get(first["path"], ())
-        or first["path"] in reach.get(second["path"], ())
-    )
 
 
 def clears_reports(group: Group, gate: Gate) -> bool:
