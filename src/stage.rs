@@ -272,6 +272,16 @@ pub fn plan(now: &Now, jobs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) 
 fn verdict(now: &Now, job: &JobSpec, priors: &[Prior]) -> Verdict {
     let name = job.name.clone();
     match (job.class, now.stage) {
+        (Class::Staging, Stage::ReleaseRequest | Stage::ReleasePush) => Verdict::Refused {
+            job: name,
+            reason: Reason::StagingOnRelease,
+        },
+        (Class::Production, Stage::TaskRequest | Stage::BasePush | Stage::ReleaseRequest) => {
+            Verdict::Refused {
+                job: name,
+                reason: Reason::ProductionOffRelease,
+            }
+        }
         (Class::Staging | Class::Production, _) => Verdict::Run {
             job: name,
             why: Reason::LiveJob,
