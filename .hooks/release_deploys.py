@@ -42,21 +42,6 @@ ITEMS = "-"
 NODES = "-:"
 VALUE = ""
 BLOCK_MARKS = {"|", "|-", "|+", ">", ">-", ">+"}
-STAGING = {"staging", "preview"}
-PULL_EVENTS = ("pull_request", "pull_request_target")
-BASE_SIDES = {"github.base_ref", "github.event.pull_request.base.ref"}
-REF_SIDES = {"github.ref", "github.ref_name"}
-SOURCE = "$CI_PIPELINE_SOURCE"
-TARGET = "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-UNREAD_WAY = ", and the reader cannot read its trigger or condition as one that stops such a request"
-GITLAB_FIRST = (
-    "Put these lines first under its `rules:`: "
-    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{0}"` and `  when: never`'
-)
-GITLAB_NEW = (
-    "Give it these `rules:` lines in place of any `only` or `except`: "
-    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{0}"`, `  when: never` and `- when: on_success`'
-)
 
 Node = dict[str, object]
 
@@ -247,7 +232,7 @@ def production(node: Node | None) -> bool:
 
 
 def staging(node: Node | None) -> bool:
-    return bool(STAGING.intersection(environment_words(node)))
+    return bool({"staging", "preview"}.intersection(environment_words(node)))
 
 
 def judged(condition: str, release: str) -> list[str] | None:
@@ -591,9 +576,17 @@ def github_stop(arm: str, event: str, release: str, default: str) -> bool:
     if excludes_event(arm.replace('"', "'"), event):
         return True
     for op, side, name in compared(arm, release):
-        if name is not None and op == "!=" and side in BASE_SIDES:
+        if (
+            name is not None
+            and op == "!="
+            and side in ("github.base_ref", "github.event.pull_request.base.ref")
+        ):
             return name == release
-        if name is not None and op == "==" and side in REF_SIDES:
+        if (
+            name is not None
+            and op == "=="
+            and side in ("github.ref", "github.ref_name")
+        ):
             held = {release, default} if event == "pull_request_target" else {release}
             return name.removeprefix("refs/heads/") not in held
     return False
@@ -604,9 +597,10 @@ def gitlab_arm(arm: str, release: str) -> bool | None:
     for op, side, name in compared(arm, release):
         if side == "$CI_COMMIT_BRANCH" and op == "==":
             return False
-        if name is not None and side in (SOURCE, TARGET):
-            wanted = "merge_request_event" if side == SOURCE else release
-            return (op == "==") == (name == wanted)
+        if name is not None and side == "$CI_PIPELINE_SOURCE":
+            return (op == "==") == (name == "merge_request_event")
+        if name is not None and side == "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME":
+            return (op == "==") == (name == release)
     return None
 
 
@@ -650,7 +644,7 @@ def staging_finding(
         if job == deploy
         else f"runs after the staging deploy job `{deploy}`"
     )
-    return f"{name}: job `{job}` {what} on {way}{UNREAD_WAY if unread else ''}; {fix}"
+    return f"{name}: job `{job}` {what} on {way}{unread and ', and the reader cannot read its trigger or condition as one that stops such a request' or ''}; {fix}"
 
 
 def admitted(triggers: Node | None, event: str, release: str) -> bool | None:
@@ -671,7 +665,11 @@ def github_staging(
     """The staging deploy jobs, and the jobs that need them, that a pull request into the release branch starts in one workflow."""
     triggers = child(doc, "on")
     named = listed(triggers) or keys(triggers)
-    events = {e: admitted(triggers, e, release) for e in PULL_EVENTS if e in named}
+    events = {
+        e: admitted(triggers, e, release)
+        for e in ("pull_request", "pull_request_target")
+        if e in named
+    }
     jobs = child(doc, "jobs")
     needs = {j: listed(child(child(jobs, j), "needs")) for j in keys(jobs)}
     deploys = [j for j in keys(jobs) if staging(child(child(jobs, j), "environment"))]
@@ -740,14 +738,16 @@ def gitlab_staging(name: str, doc: Node, release: str, done: str) -> list[str]:
         if met is False:
             continue
         own = child(doc, job_id)
-        form = GITLAB_FIRST if child(own, "rules") is not None else GITLAB_NEW
+        first = f'`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "{release}"`'
+        form = (
+            f"Put these lines first under its `rules:`: {first} and `  when: never`"
+            if child(own, "rules") is not None
+            else "Give it these `rules:` lines in place of any `only` or `except`: "
+            f"{first}, `  when: never` and `- when: on_success`"
+        )
         way = f"a merge request into `{release}`"
         unread = met is None or made is None
-        hits.append(
-            staging_finding(
-                name, job_id, deploy, way, unread, done + form.format(release)
-            )
-        )
+        hits.append(staging_finding(name, job_id, deploy, way, unread, done + form))
     return hits
 
 
