@@ -18,6 +18,7 @@ pub mod origin;
 pub mod owed;
 pub mod project;
 pub mod record;
+pub mod regression;
 pub mod report;
 pub mod review;
 pub mod rules;
