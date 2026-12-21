@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import challenge
+import challenge_label
 import pytest
 import ship_actions
 from conftest import commit, fake_cli, git
@@ -418,8 +419,8 @@ def test_a_closing_round_gets_the_decision_lines_too(
 def test_the_author_guidance_names_the_decision_form_beside_the_decline_form(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert "`Decision: <choice> — " in challenge.FIX_RULES
-    assert "Review declined:" in challenge.FIX_RULES
+    assert "`Decision: <choice> — " in challenge_label.FIX_RULES
+    assert "Review declined:" in challenge_label.FIX_RULES
     big(branch)
     review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
     with pytest.raises(ValueError) as refusal:

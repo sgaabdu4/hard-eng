@@ -362,7 +362,7 @@ def shown(root: Path, revision: str) -> int | None:
             path.write_text(json.dumps({**record, "seen": "yes"}))
         if note := carry_note(record):
             print(note)
-        return say_fix(root, revision, record["outcome"], record.get("covers"))
+        return say_fix(root, revision, record)
     return None
 
 

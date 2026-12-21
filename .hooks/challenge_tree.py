@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from challenge import PLACE_PATH, store
+from challenge import PLACE_PATH, finding_lines, store, undotted
 from ship_record import _is_ancestor, tree_of
 
 EQUAL_TREE = "equal-tree"
@@ -232,7 +232,13 @@ def start_moved(root: Path, last: str, cover: str | None) -> bool:
 
 
 def new_lines(
-    root: Path, last: str, revision: str, cover: str | None, moved: bool | None = None
+    root: Path,
+    last: str,
+    revision: str,
+    cover: str | None,
+    moved: bool | None = None,
+    *,
+    branch_files: set[str] | None = None,
 ) -> list[str] | None:
     """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None, for an open round, when Git cannot give a diff or a file that the branch changed and that changed since the reviewed head has a name that no finding line can cite; no other file is checked."""
     since = _changed_lines(root, last, revision)
@@ -254,6 +260,8 @@ def new_lines(
     after = _changed_lines(root, cover or "", revision)
     if before is None or after is None or _uncitable(after.keys() & since.keys()):
         return None
+    if branch_files is not None:
+        branch_files.update(after)
     places: list[str] = []
     for name, change in after.items():
         since_review = since.get(name, NO_CHANGE)
@@ -265,6 +273,55 @@ def new_lines(
             if number in fresh or _reviewed_line(number, since_review) not in reviewed
         )
     return places
+
+
+def finding_origins(
+    root: Path, reviewed: tuple[str, str | None], last: str, text: str
+) -> dict[str, int] | None:
+    revision, cover = reviewed
+    base = review_tree(cover) or cover
+    counts = {"repair": 0, "join": 0} if last else {}
+    counts.update(first_change=0, base=0)
+    places = [
+        undotted(root, place) for place, _, blocks in finding_lines(text) if blocks
+    ]
+    if not places:
+        return counts
+    if not base:
+        return None
+    branch = _changed_lines(root, base, revision)
+    repairs = _changed_lines(root, last, revision) if last else {}
+    joins = _base_changes(root, last, base) if last else {}
+    if branch is None or repairs is None or joins is None:
+        return None
+    for place in places:
+        name, _, line = place.rpartition(":")
+        number = int(line)
+        change = branch.get(name, NO_CHANGE)
+        if number in change[0]:
+            kind = (
+                "repair"
+                if number in repairs.get(name, NO_CHANGE)[0]
+                else "first_change"
+            )
+        else:
+            joined = joins.get(name, NO_CHANGE)[0]
+            kind = (
+                "join"
+                if joined and _reviewed_line(number, change) in joined
+                else "base"
+            )
+        counts[kind] += 1
+    return counts
+
+
+def _base_changes(root: Path, last: str, base: str) -> dict[str, Change] | None:
+    record = json.loads(store(root, last).with_suffix(".json").read_text())
+    cover = record.get("covers")
+    previous = review_tree(cover) or cover
+    if not previous:
+        return None
+    return _changed_lines(root, previous, base) if previous != base else {}
 
 
 def _uncitable(names: Iterable[str]) -> bool:
