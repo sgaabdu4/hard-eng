@@ -170,19 +170,25 @@ def shard_weights(
 
 
 def second_run_files(
-    root: Path, group: Group, gate: Gate, base: Path, sizes: dict[str, int]
+    root: Path,
+    group: Group,
+    gate: Gate,
+    command: list[str],
+    base: Path,
+    sizes: dict[str, int],
 ) -> frozenset[str]:
-    """The files of the split that CI runs again in the job of their shard: the ones `rerun_behind_utc` picks."""
+    """The files of the split that CI runs again in the job of their shard: the ones `rerun_behind_utc` picks, when it can narrow the command."""
     from project_files import keep
-    from zone_rerun import changed_test_files
+    from zone_rerun import changed_test_files, narrowed_command
 
     against = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
     if not against:
         return frozenset()
     directory = root / group["path"]
-    again = changed_test_files(
-        root, group, against, directory, gate.get("report", {}).get("type", "")
-    )
+    kind = gate.get("report", {}).get("type", "")
+    again = changed_test_files(root, group, against, directory, kind)
+    if not again or narrowed_command(kind, command, again, directory, Path(os.devnull)) is None:
+        return frozenset()
     return frozenset(
         name for name in sizes if os.path.relpath(base / name, directory) in again
     )
@@ -566,7 +572,7 @@ def part_command(
     base, sizes = discovered_files(root, group, command) or collected(
         root, group, gate, command, timeout
     )
-    repeated = second_run_files(root, group, gate, base, sizes)
+    repeated = second_run_files(root, group, gate, command, base, sizes)
     parts = split(shard_weights(root, group, base, sizes, repeated), gate["shards"])
     ASSIGNED[(str(root), group["path"], gate["name"])] = (
         base,
