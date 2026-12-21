@@ -62,6 +62,17 @@ def add_nightly_command(add_parser: Callable[..., ArgumentParser]) -> None:
     nightly.add_argument("--out", type=Path, help="Write JSON findings report here")
 
 
+def add_candidate_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] not in (["candidate"], ["-h"], ["--help"]):
+        return
+    joining = add_parser(
+        "candidate",
+        help="Join the members onto the base tip on origin in landing order, with no checkout, and name the base, the member or the members that each one that does not join conflicts with",
+    )
+    joining.add_argument("--base", required=True, help="The base branch on origin")
+    joining.add_argument("members", nargs="+", help="Branch or commit names, in landing order")
+
+
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
     add_parser(
@@ -184,13 +195,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
             help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
         )
         reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
-    if sys.argv[1:2] in (["candidate"], ["-h"], ["--help"]):
-        joining = add_parser(
-            "candidate",
-            help="Join the members onto the base tip on origin in landing order, with no checkout, and name the base, the member or the members that each one that does not join conflicts with",
-        )
-        joining.add_argument("--base", required=True, help="The base branch on origin")
-        joining.add_argument("members", nargs="+", help="Branch or commit names, in landing order")
+    add_candidate_command(add_parser)
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
