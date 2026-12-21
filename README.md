@@ -215,6 +215,23 @@ The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/ru
 
 What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
 
+## Install
+
+`hard-eng install [--root <dir>]` writes the Hard Eng block at line 1 of the project's `AGENTS.md`. The block text is in the binary. With its two marker lines, it is under 2,048 bytes. The end marker line holds the first 16 hex characters of the SHA-256 of the text between the markers: `<!-- hard-eng:end sha256:<hex> -->`. An existing `AGENTS.override.md` gets a one-line block, in the same form, that points to `AGENTS.md`. Install never creates that file.
+
+- The project's own lines stay byte for byte after one blank line.
+- An old block at line 1 is replaced only when its end marker holds the digest of the text now between the markers. A matching digest shows that the text is the text that the end marker was written for. It does not show who wrote it. Any other marked block is refused, because the text in it can be the person's own work. Marker lines can end with LF or CRLF.
+- Every marker refusal gives one repair: keep your own text, remove each whole marker comment and keep the rest of its line, and change a line that still holds `<!-- hard-eng:` with no `-->` after it so that it does not hold it.
+- A file is written only when its bytes change. Install writes and syncs a temporary file for each changed file in the same folder. A temporary file for an existing file is made with mode `0600` and gets the old file's mode once its bytes are synced.
+- Install reads each rule file again right before it replaces it. When a file changed, appeared or went away before the first rename, install removes every temporary file, changes nothing and refuses. When the second file changed after the first was written, install does not write the second, and the refusal names the first; the next run writes the rest.
+- Limit: an edit to a rule file while install runs can be lost. An edit after the last read of a file, in the instant before its rename, is lost. Do not edit the rule files while install runs.
+- When a write fails before the first rename, install removes every temporary file and changes nothing. When a rename fails after the first one, the first file stays written and the refusal names it; a second run writes the rest. A run that is killed can leave temporary files beside the rule files.
+- Limit: an unreadable CLAUDE file gets the advice to make it readable, and the next run can then refuse it for its content.
+- The rule files and the CLAUDE files may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one. It reads `.claude/CLAUDE.md` through a linked `.claude` folder, only to check it.
+- The CLAUDE files pass by their exact bytes. `CLAUDE.md` passes when its whole content is `@AGENTS.md` or `@./AGENTS.md`, with at most one LF or CRLF after it. `.claude/CLAUDE.md` passes in the same way with `@../AGENTS.md`. `CLAUDE.local.md` passes when its first line is exactly `@AGENTS.md` or `@./AGENTS.md`; any bytes may follow that line, and they stay private.
+- Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; a rule file (`AGENTS.md` or `AGENTS.override.md`) that is not UTF-8 or that starts with a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block whose text does not match the digest in its end marker; a CLAUDE file that does not pass; a rule file that changed while install ran. Each refusal ends with `Next step:` and the command as it was given.
+- A printed command quotes a path with POSIX single quotes, so it works in `sh` and `bash`. A path with a control character or with bytes that are not UTF-8 is printed in the `$'...'` form of `bash`, which `sh` does not read.
+
 ## Workflows
 
 `.github/workflows/ci.yml` runs on a pull request into `rebuild/**`. The job `gate` is this repository's own gate. The two host jobs `check` and `verify` run the command of that name once each. The project is `tests/fixtures/ts-workspace`. Each job checks out the pull request's head commit, installs the pinned tools, installs the project's locked packages with the pinned Bun and `--ignore-scripts`, runs the command, and keeps all its records as the artifact `records-check-<attempt>` or `records-verify-<attempt>`.

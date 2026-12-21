@@ -1,0 +1,430 @@
+use crate::git::shown;
+use crate::tools::sha256_hex;
+use crate::work::unique;
+use std::fmt;
+use std::fs;
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+pub const START: &str = "<!-- hard-eng:start -->";
+const START_MARK: &str = "<!-- hard-eng:start";
+const END_MARK: &str = "<!-- hard-eng:end";
+const MARKER_REPAIR: &str = "keep your own text. Remove each whole Hard Eng marker comment, from <!-- hard-eng:start or <!-- hard-eng:end to the next --> on the same line, and keep the rest of that line. Where a line still holds <!-- hard-eng: with no --> after it, change that line so that it does not hold <!-- hard-eng: (the rest of the line is yours). Remove the old block text too if it is not yours";
+const BODY: &str = include_str!("../text/block.md");
+const OVERRIDE_BODY: &str =
+    "Read and follow [shared instructions](AGENTS.md) before repository work.\n";
+const CLAUDE_POINTERS: [(&str, &[&str]); 3] = [
+    ("CLAUDE.md", &["@AGENTS.md", "@./AGENTS.md"]),
+    (".claude/CLAUDE.md", &["@../AGENTS.md"]),
+    ("CLAUDE.local.md", &["@AGENTS.md", "@./AGENTS.md"]),
+];
+
+pub fn marked_block() -> String {
+    wrap(BODY)
+}
+
+fn end_marker(body: &str) -> String {
+    let digest = sha256_hex(body.as_bytes());
+    format!(
+        "{END_MARK} sha256:{} -->",
+        digest.get(..16).unwrap_or(&digest)
+    )
+}
+
+fn wrap(body: &str) -> String {
+    format!("{START}\n{body}{}\n", end_marker(body))
+}
+
+#[derive(Debug)]
+pub struct InstallError {
+    pub reason: String,
+    pub next: String,
+}
+
+impl InstallError {
+    fn new(reason: String, next: String) -> InstallError {
+        InstallError { reason, next }
+    }
+}
+
+impl fmt::Display for InstallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} Next step: {}", self.reason, self.next)
+    }
+}
+
+impl std::error::Error for InstallError {}
+
+pub struct Outcome {
+    pub written: Vec<&'static str>,
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.written.is_empty() {
+            write!(f, "hard-eng install: unchanged")
+        } else {
+            write!(f, "hard-eng install: wrote {}", self.written.join(", "))
+        }
+    }
+}
+
+struct Change {
+    name: &'static str,
+    old: Option<Existing>,
+    new: String,
+}
+
+pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
+    if root.as_os_str().is_empty() {
+        return Err(InstallError::new(
+            "The root is empty.".into(),
+            "run `hard-eng install --root <project folder>` with the path of the project folder."
+                .into(),
+        ));
+    }
+    apply(root).map_err(|error| InstallError {
+        next: format!("{}, then run `{command}` again.", error.next),
+        ..error
+    })
+}
+
+fn apply(root: &Path) -> Result<Outcome, InstallError> {
+    if !fs::metadata(root).is_ok_and(|found| found.is_dir()) {
+        return Err(InstallError::new(
+            format!("{} is not a folder.", shown(root)),
+            format!(
+                "make {} the project's folder: create it, or first move away what is there",
+                shown(root)
+            ),
+        ));
+    }
+    for (name, pointer) in CLAUDE_POINTERS {
+        claude_pointer(root, name, pointer)?;
+    }
+    let mut changes = Vec::new();
+    let agents = read(root, "AGENTS.md")?;
+    let override_file = read(root, "AGENTS.override.md")?;
+    let first_read = [
+        ("AGENTS.md", agents.as_ref().map(|old| old.text.clone())),
+        (
+            "AGENTS.override.md",
+            override_file.as_ref().map(|old| old.text.clone()),
+        ),
+    ];
+    let new = place(
+        "AGENTS.md",
+        &marked_block(),
+        agents.as_ref().map(|old| old.text.as_str()),
+    )?;
+    changes.push(Change {
+        name: "AGENTS.md",
+        old: agents,
+        new,
+    });
+    if let Some(old) = override_file {
+        let block = wrap(OVERRIDE_BODY);
+        let new = place("AGENTS.override.md", &block, Some(&old.text))?;
+        changes.push(Change {
+            name: "AGENTS.override.md",
+            old: Some(old),
+            new,
+        });
+    }
+    let mut ready: Vec<(&'static str, PathBuf)> = Vec::new();
+    for change in changes {
+        if change.old.as_ref().map(|old| old.text.as_str()) == Some(change.new.as_str()) {
+            continue;
+        }
+        let mode = change.old.map(|old| old.permissions);
+        match prepare(root, change.name, &change.new, mode) {
+            Ok(temp) => ready.push((change.name, temp)),
+            Err(error) => {
+                remove_all(&ready);
+                return Err(write_failed(change.name, &error, &[]));
+            }
+        }
+    }
+    let mut written = Vec::new();
+    for (name, text) in first_read.iter().filter(|_| !ready.is_empty()) {
+        let now = match read(root, name) {
+            Ok(now) => now.map(|now| now.text),
+            Err(error) => {
+                remove_all(&ready);
+                return Err(error);
+            }
+        };
+        if now != *text {
+            remove_all(&ready);
+            return Err(changed(name, &written));
+        }
+        let Some((_, temp)) = ready.iter().find(|(ready_name, _)| ready_name == name) else {
+            continue;
+        };
+        if let Err(error) = fs::rename(temp, root.join(name)) {
+            remove_all(&ready);
+            return Err(write_failed(name, &error, &written));
+        }
+        written.push(*name);
+    }
+    Ok(Outcome { written })
+}
+
+fn changed(name: &str, written: &[&str]) -> InstallError {
+    let reason = if written.is_empty() {
+        format!("{name} changed while install ran, so install wrote nothing.")
+    } else {
+        format!(
+            "{name} changed while install ran, so install did not write it. {} is already written, and the next run writes the rest.",
+            written.join(", ")
+        )
+    };
+    InstallError::new(reason, "let the other edit finish".into())
+}
+
+fn write_failed(name: &str, error: &io::Error, written: &[&str]) -> InstallError {
+    let done = if written.is_empty() {
+        String::new()
+    } else {
+        format!(" {} is already written.", written.join(", "))
+    };
+    InstallError::new(
+        format!("cannot write {name}: {error}.{done}"),
+        "repair that fault".into(),
+    )
+}
+
+fn remove_all(ready: &[(&str, PathBuf)]) {
+    for (_, temp) in ready {
+        fs::remove_file(temp).ok();
+    }
+}
+
+struct Existing {
+    text: String,
+    permissions: fs::Permissions,
+}
+
+fn unreadable(name: &str, error: &io::Error) -> InstallError {
+    InstallError::new(
+        format!("cannot read {name}: {error}."),
+        format!("make {name} a readable file"),
+    )
+}
+
+fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallError> {
+    let found = match fs::symlink_metadata(root.join(name)) {
+        Ok(found) => found,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unreadable(name, &error)),
+    };
+    if found.file_type().is_symlink() {
+        return Err(InstallError::new(
+            format!(
+                "{name} is a symbolic link. Install never writes through a link and never reads a rule file through one."
+            ),
+            "move it away or remove it, or put a plain file in its place".into(),
+        ));
+    }
+    if !found.is_file() {
+        return Err(InstallError::new(
+            format!("{name} is not a plain file."),
+            "move it away or remove it, or put a plain file in its place".into(),
+        ));
+    }
+    Ok(Some(found))
+}
+
+fn claude_pointer(root: &Path, name: &str, pointers: &[&str]) -> Result<(), InstallError> {
+    let pointer = pointers.first().copied().unwrap_or_default();
+    let first_line = name == "CLAUDE.local.md";
+    let end_state = if first_line {
+        format!("a plain file whose first line is {pointer}")
+    } else {
+        format!("a plain file that holds only the line {pointer}")
+    };
+    let found = match fs::symlink_metadata(root.join(name)) {
+        Ok(found) => found,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(unreadable(name, &error)),
+    };
+    if !found.is_file() {
+        let kind = if found.file_type().is_symlink() {
+            "a symbolic link, and install does not follow it"
+        } else {
+            "not a plain file"
+        };
+        return Err(InstallError::new(
+            format!("{name} is {kind}."),
+            format!("move it away or remove it, or put {end_state} in its place"),
+        ));
+    }
+    let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
+    let passes = pointers.iter().any(|p| {
+        bytes.strip_prefix(p.as_bytes()).is_some_and(|rest| {
+            let ends = rest.strip_prefix(b"\r").unwrap_or(rest);
+            rest.is_empty() || (first_line && ends.starts_with(b"\n")) || ends == b"\n"
+        })
+    });
+    if passes {
+        return Ok(());
+    }
+    let spellings = pointers.join(" or ");
+    let (what, keep) = match name {
+        "CLAUDE.local.md" => (
+            format!("The first line of {name} is not a pointer line to AGENTS.md ({spellings})"),
+            "your private lines may follow that line".to_owned(),
+        ),
+        ".claude/CLAUDE.md" => (
+            format!("{name} is not one pointer line to AGENTS.md ({spellings}, with at most one line end after it)"),
+            "move any shared rules you keep into AGENTS.md first, and check each relative @ import path, because a path resolves from the folder of the file that holds it".to_owned(),
+        ),
+        _ => (
+            format!("{name} is not one pointer line to AGENTS.md ({spellings}, with at most one line end after it)"),
+            "move any shared rules you keep into AGENTS.md first".to_owned(),
+        ),
+    };
+    Err(InstallError::new(
+        format!("{what}."),
+        format!("make {name} {end_state} ({keep}), or remove it"),
+    ))
+}
+
+fn read(root: &Path, name: &str) -> Result<Option<Existing>, InstallError> {
+    let Some(found) = plain_file(root, name)? else {
+        return Ok(None);
+    };
+    let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        InstallError::new(
+            format!("{name} is not valid UTF-8 text."),
+            format!("save {name} as UTF-8"),
+        )
+    })?;
+    Ok(Some(Existing {
+        text,
+        permissions: found.permissions(),
+    }))
+}
+
+fn line_text(line: &str) -> &str {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+fn is_end(line: &str) -> bool {
+    let text = line_text(line);
+    text.starts_with(END_MARK) && text.ends_with("-->")
+}
+
+fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, InstallError> {
+    let Some(text) = existing.filter(|text| !text.is_empty()) else {
+        return Ok(block.to_owned());
+    };
+    let refuse = |reason: String, next: &str| Err(InstallError::new(reason, next.into()));
+    if text.starts_with('\u{feff}') {
+        return refuse(
+            format!(
+                "{name} starts with a byte order mark, and the block at line 1 would push it into the text."
+            ),
+            &format!("save {name} as UTF-8 without a byte order mark"),
+        );
+    }
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let found = |is: fn(&str) -> bool| -> Vec<usize> {
+        let marked = lines.iter().enumerate().filter(|(_, line)| is(line));
+        marked.map(|(index, _)| index).collect()
+    };
+    let starts = found(|line| line_text(line) == START);
+    let ends = found(is_end);
+    let (start, end) = match (starts.as_slice(), ends.as_slice()) {
+        ([], []) if lines.first().is_some_and(|line| line.contains(START_MARK)) => {
+            return refuse(
+                format!("{name} has other text on line 1 beside the start marker ({START})."),
+                MARKER_REPAIR,
+            );
+        }
+        ([], []) => return Ok(format!("{block}\n{text}")),
+        ([start], [end]) => (*start, *end),
+        ([_], []) | ([], [_]) => {
+            return refuse(
+                format!(
+                    "{name} has a lone marker line: a start marker line ({START}) or an end marker line ({END_MARK} ... -->) without the other."
+                ),
+                MARKER_REPAIR,
+            );
+        }
+        _ => {
+            return refuse(
+                format!(
+                    "{name} has more than one start marker line ({START}) or end marker line ({END_MARK} ... -->), so install cannot tell which block is its own."
+                ),
+                MARKER_REPAIR,
+            );
+        }
+    };
+    if end < start {
+        return refuse(
+            format!("{name} has its end marker line before its start marker line."),
+            MARKER_REPAIR,
+        );
+    }
+    if start != 0 {
+        return refuse(
+            format!(
+                "{name} has a marked block below line 1. Install does not move it, because the text in it can be your own work."
+            ),
+            MARKER_REPAIR,
+        );
+    }
+    let body = lines.get(1..end).unwrap_or_default().concat();
+    let marker = lines.get(end).map_or("", |line| line_text(line));
+    if marker != end_marker(&body) {
+        return refuse(
+            format!(
+                "{name} has a marked block at line 1, but the text between its markers does not match the digest in its end marker, so it can be your own work or it changed after the marker was written."
+            ),
+            MARKER_REPAIR,
+        );
+    }
+    let rest = lines.get(end + 1..).unwrap_or_default().concat();
+    if rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n") {
+        Ok(format!("{block}{rest}"))
+    } else {
+        Ok(format!("{block}\n{rest}"))
+    }
+}
+
+fn prepare(
+    root: &Path,
+    name: &str,
+    text: &str,
+    mode: Option<fs::Permissions>,
+) -> io::Result<PathBuf> {
+    let temp = root.join(format!(
+        ".{name}.hard-eng-{}-{}",
+        std::process::id(),
+        unique()
+    ));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    if mode.is_some() {
+        options.mode(0o600);
+    }
+    let written = options.open(&temp).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        if let Some(mode) = mode {
+            file.set_permissions(mode)?;
+        }
+        Ok(())
+    });
+    match written {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            fs::remove_file(&temp).ok();
+            Err(error)
+        }
+    }
+}
