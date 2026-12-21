@@ -1,9 +1,10 @@
-"""Secret key names and secret value forms: the light checks that env config and capture records share."""
+"""Secret keys, values and home paths that must stay out of published text."""
 
 from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|[._/-]+")
@@ -376,3 +377,26 @@ def one_piece_keys(
         if any(one_piece_at(line, at) for at in quote_places(line))
     ]
     return ["\n".join([KEY_HEADER, *found])] if found else []
+
+
+def home_paths(
+    added: dict[str, list[tuple[int, str]]], *, plans_only: bool
+) -> list[str]:
+    from plans import is_plan_path
+
+    found = []
+    pattern = None
+    for name, lines in added.items():
+        if plans_only and not is_plan_path(Path(name)):
+            continue
+        for number, line in lines:
+            if "/home/" not in line and "/Users/" not in line:
+                continue
+            pattern = pattern or re.compile(
+                r"(?<![\w.~-])/(?:home|Users)/[A-Za-z0-9_][A-Za-z0-9._-]*"
+            )
+            if pattern.search(line):
+                found.append(
+                    f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
+                )
+    return found

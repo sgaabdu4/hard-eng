@@ -941,9 +941,10 @@ def validate_suppressions(
     refusals = [switch_off_refusal(found)] if found else []
     refusals += design_edit_refusals(root, changed, empty)
     if any(added.values()):
-        from secret_text import one_piece_keys
+        from secret_text import home_paths, one_piece_keys
 
         refusals += one_piece_keys(added, UNOWNED)
+        refusals += home_paths(added, plans_only=True)
     if full:
         from whole_project import whole_blocks
 
