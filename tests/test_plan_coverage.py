@@ -1,6 +1,8 @@
 """A plan lists its sources and gives each item they name a status before it is ready."""
 
 import re
+from collections.abc import Iterator
+from itertools import product
 from pathlib import Path
 
 import change_size
@@ -47,6 +49,98 @@ def bare(completed_plan: str) -> str:
 
 def with_part(plan: str, part: str) -> str:
     return plan.replace(ANCHOR, part + ANCHOR)
+
+
+SOURCE_FORMS = (
+    ("#12", "#13"),
+    ("https://example.org/issues/12", "https://example.org/issues/13"),
+    ("https://example.org/pull/12", "https://example.org/pull/13"),
+    ("[install](install.md)", "[design](design.md)"),
+    ("[install](docs/API_(v2)/install.md)", "[design](docs/API_(v2)/design.md)"),
+    (
+        "[install](https://example.org/docs#1-install)",
+        "[design](https://example.org/guide#1-design)",
+    ),
+    ("https://example.org/brief", "https://example.org/notes"),
+    (
+        "https://example.org/report?fields=id,total",
+        "https://example.org/report?fields=id,status",
+    ),
+)
+WRAPPERS = ("{}", "_{}_", "*{}*", "**{}**", "({})", "See {}, then", "See {}.", "`{}`")
+
+
+def source_pairs() -> Iterator[tuple[str, int]]:
+    for left, right in product(WRAPPERS, repeat=2):
+        for first, second in SOURCE_FORMS:
+            if left != right:
+                yield f"{left.format(first)} and {right.format(first)}", 1
+            yield f"{left.format(first)} and {right.format(second)}", 2
+        for first, second in product(SOURCE_FORMS[:3], repeat=2):
+            if first != second:
+                yield f"{left.format(first[0])} and {right.format(second[0])}", 1
+
+
+def source_verdicts(pair: str) -> tuple[list[str], list[str]]:
+    from plan_coverage import SECTION, form_errors
+
+    entry = ONE_SOURCE.replace("client call of 3 March", pair)
+    return (
+        form_errors(
+            {
+                SECTION: entry,
+                "Acceptance + steps": "Observe the configured command exit",
+            }
+        ),
+        form_errors({SECTION: NO_SOURCES, "Acceptance + steps": pair}),
+    )
+
+
+def test_source_pairs() -> None:
+    wrong = []
+    rows = 0
+    for pair, count in source_pairs():
+        rows += 1
+        expected = (
+            (["separate the sources with `;`"], ["the request is not the only source"])
+            if count == 2
+            else ([], [])
+        )
+        if (actual := source_verdicts(pair)) != expected:
+            wrong.append((pair, count, actual))
+    assert len(wrong) == 0, (rows, wrong[:3])
+
+
+@pytest.mark.parametrize(
+    ("text", "multiple"),
+    [
+        ("[one](docs#1-install) and [two](guide#1-design)", True),
+        ("#12 and [see](docs#12)", True),
+        ("#12 and https://example.org/?next=/issues/12", True),
+        ("#12 and https://example.org/issues/12#1", False),
+        ("#12 and https://example.org/pull/12/files", False),
+        ("#12 and item#13", False),
+        ("#12 and #13beta", False),
+        ("#12 and #13-install", False),
+        ("#12 and [#13]", True),
+        ("#12 and (#13)", True),
+        ("#12 and #13!", True),
+        ("#12 and #13?", True),
+        ("#12 and #13:", True),
+        ("#12 and `#13`", True),
+        ("[one](a(b(c)d)e) and [two](a(b(c)d)f)", True),
+        ("https://example.org/a_(b) and (https://example.org/a_(b))", False),
+        ("https://example.org/a_ and https://example.org/a", True),
+        ("https://example.org/a,https://example.org/b", True),
+        ("#12 and [number](12)", True),
+        ("#12 and [brief](https://example.org/issues/12-notes)", True),
+        ("#12 and https://example.org/path#/issues/12", True),
+    ],
+)
+def test_source_boundaries(text: str, multiple: bool) -> None:
+    from plan_coverage import several_sources
+
+    assert several_sources(text) is multiple
 
 
 @pytest.mark.parametrize(
