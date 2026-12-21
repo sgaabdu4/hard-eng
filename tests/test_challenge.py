@@ -752,7 +752,8 @@ def test_a_failed_rerun_keeps_the_completed_review_of_the_same_revision(
     assert capsys.readouterr().out.endswith(
         "Kept the earlier completed review for this revision: findings\n"
         "Blocking: 1 must fix point is open. Fix or decline each one:\n"
-        f"src/a.py:3 breaks\n{challenge.FIX_RULES}\n"
+        "src/a.py:3 breaks\nPlaced must fix: 0 first change, 1 base.\n"
+        f"{challenge.FIX_RULES}\n"
     )
     record = json.loads(
         challenge.store(branch, git(branch, "rev-parse", "HEAD"))
