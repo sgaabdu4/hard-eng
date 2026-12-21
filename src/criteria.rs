@@ -109,6 +109,32 @@ pub enum Verdict {
     Blocked,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Form,
+    Path,
+    Name,
+}
+
+impl Reason {
+    fn class(&self) -> Class {
+        match self {
+            Reason::NotPlainPath(_) | Reason::NotInBase(_) | Reason::MissingFile(_) => Class::Path,
+            Reason::SharedId(_) | Reason::UnknownRule(_) => Class::Name,
+            Reason::NotJson(_)
+            | Reason::NotObject
+            | Reason::UnknownVersion
+            | Reason::UnknownField
+            | Reason::MissingField
+            | Reason::RepeatedField
+            | Reason::Empty
+            | Reason::NotText
+            | Reason::NotList
+            | Reason::UnsupportedKind(_) => Class::Form,
+        }
+    }
+}
+
 impl Reading {
     pub fn verdict(&self) -> Verdict {
         let faulty = |row: &Judged| matches!(row.result, RowResult::Faulty(_));
@@ -231,12 +257,25 @@ impl Kind {
     }
 }
 
-#[derive(Default)]
-struct Walk {
+struct Walk<'a> {
+    moment: Moment,
+    facts: &'a Facts,
+    shared: &'a BTreeSet<String>,
     faults: Vec<Fault>,
+    missing: Vec<Missing>,
 }
 
-impl Walk {
+impl<'a> Walk<'a> {
+    fn new(moment: Moment, facts: &'a Facts, shared: &'a BTreeSet<String>) -> Walk<'a> {
+        Walk {
+            moment,
+            facts,
+            shared,
+            faults: Vec::new(),
+            missing: Vec::new(),
+        }
+    }
+
     fn fault(&mut self, field: &str, reason: Reason) {
         self.faults.push(Fault {
             field: field.into(),
@@ -325,11 +364,19 @@ impl Walk {
                 &ROW_FIELDS,
                 entries.iter(),
                 |walk, name, field, value| match name {
-                    "id" => id = walk.text(field, value),
+                    "id" => id = walk.id(field, value),
                     "text" => text = walk.text(field, value),
                     _ => proof = walk.proof(field, value),
                 },
             );
+        }
+        if self
+            .faults
+            .iter()
+            .any(|fault| fault.reason.class() == Class::Form)
+        {
+            self.faults
+                .retain(|fault| fault.reason.class() != Class::Path);
         }
         let row = match (&id, text, proof) {
             (Some(id), Some(text), Some(proof)) => Some(Row {
@@ -341,10 +388,19 @@ impl Walk {
         };
         let result = match row {
             _ if !self.faults.is_empty() => RowResult::Faulty(self.faults),
+            _ if !self.missing.is_empty() => RowResult::Waiting(self.missing),
             Some(row) => RowResult::Ready(row),
             None => RowResult::Faulty(self.faults),
         };
         Judged { id, result }
+    }
+
+    fn id(&mut self, field: &str, json: &Json) -> Option<String> {
+        let id = self.text(field, json)?;
+        if self.shared.contains(id.as_str()) {
+            self.fault(field, Reason::SharedId(id.clone()));
+        }
+        Some(id)
     }
 
     fn proof(&mut self, field: &str, json: &Json) -> Option<Proof> {
@@ -372,10 +428,10 @@ impl Walk {
             entries.iter(),
             |walk, key, field, value| match key {
                 "kind" => walk.kind(key, field, value),
-                "file" => file = walk.any_text(field, value),
+                "file" => file = walk.test_file(field, value, kind),
                 "test" => name = walk.text(field, value),
-                "rule" => rule = walk.text(field, value),
-                "fixes" => fixes = walk.items(field, value, Self::any_text),
+                "rule" => rule = walk.rule(field, value),
+                "fixes" => fixes = walk.items(field, value, Self::fix),
                 _ => same_cause = walk.same_cause(field, value),
             },
         );
@@ -405,9 +461,83 @@ impl Walk {
         }
         Some(SameCause::Places(self.items(field, json, Self::text)))
     }
+
+    fn rule(&mut self, field: &str, json: &Json) -> Option<String> {
+        let rule = self.text(field, json)?;
+        if !self.facts.rules.contains(&rule) {
+            self.fault(field, Reason::UnknownRule(rule.clone()));
+        }
+        Some(rule)
+    }
+
+    fn path(&mut self, field: &str, json: &Json) -> Option<String> {
+        let path = self.any_text(field, json)?;
+        let plain = !path.contains('\\')
+            && path
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..");
+        if !plain {
+            self.fault(field, Reason::NotPlainPath(path));
+            return None;
+        }
+        Some(path)
+    }
+
+    fn test_file(&mut self, field: &str, json: &Json, kind: Kind) -> Option<String> {
+        let path = self.path(field, json)?;
+        if kind == Kind::Pin && !self.facts.base.contains(&path) {
+            self.fault(field, Reason::NotInBase(path.clone()));
+        }
+        if !self.facts.head.contains(&path) {
+            self.absent(field, &path);
+        }
+        Some(path)
+    }
+
+    fn fix(&mut self, field: &str, json: &Json) -> Option<String> {
+        let path = self.path(field, json)?;
+        if !self.facts.base.contains(&path) && !self.facts.head.contains(&path) {
+            self.absent(field, &path);
+        }
+        Some(path)
+    }
+
+    fn absent(&mut self, field: &str, path: &str) {
+        match self.moment {
+            Moment::Plan => self.missing.push(Missing {
+                field: field.into(),
+                path: path.into(),
+            }),
+            Moment::Verify => self.fault(field, Reason::MissingFile(path.into())),
+        }
+    }
 }
 
-pub fn judge(text: &str, _moment: Moment, _facts: &Facts) -> Reading {
+fn shared_ids(rows: &[&Json]) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut shared = BTreeSet::new();
+    for row in rows {
+        let Json::Object(entries) = row else {
+            continue;
+        };
+        let ids: BTreeSet<&str> = entries
+            .iter()
+            .filter_map(|(name, value)| match value {
+                Json::Text(id) if name == "id" => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        shared.extend(
+            ids.iter()
+                .filter(|id| seen.contains(*id))
+                .map(|id| id.to_string()),
+        );
+        seen.extend(ids);
+    }
+    shared
+}
+
+pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let entries = match serde_json::from_str(text) {
         Ok(Json::Object(entries)) => entries,
         Ok(_) => return Reading::ended_by("file", Reason::NotObject),
@@ -419,7 +549,8 @@ pub fn judge(text: &str, _moment: Moment, _facts: &Facts) -> Reading {
     {
         return Reading::ended_by("schema_version", Reason::UnknownVersion);
     }
-    let mut walk = Walk::default();
+    let no_id = BTreeSet::new();
+    let mut walk = Walk::new(moment, facts, &no_id);
     let mut rows: Vec<&Json> = Vec::new();
     walk.fields(
         "",
@@ -433,8 +564,12 @@ pub fn judge(text: &str, _moment: Moment, _facts: &Facts) -> Reading {
             }
         },
     );
+    let shared = shared_ids(&rows);
     Reading {
         faults: walk.faults,
-        rows: rows.iter().map(|row| Walk::default().row(row)).collect(),
+        rows: rows
+            .iter()
+            .map(|row| Walk::new(moment, facts, &shared).row(row))
+            .collect(),
     }
 }
