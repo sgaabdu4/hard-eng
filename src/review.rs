@@ -1,6 +1,7 @@
+use crate::tools::sha256_hex;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Error, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
@@ -231,8 +232,25 @@ where
     D: Deserializer<'de>,
     Raw: Deserialize<'de>,
 {
-    let raw = from.deserialize_map(ObjectVisitor(PhantomData))?;
+    let Object(raw) = Object::deserialize(from)?;
     build(raw).map_err(Error::custom)
+}
+
+fn objects<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let list = Vec::<Object<T>>::deserialize(from)?;
+    Ok(list.into_iter().map(|Object(value)| value).collect())
+}
+
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_map(ObjectVisitor(PhantomData)).map(Object)
+    }
 }
 
 struct ObjectVisitor<T>(PhantomData<T>);
@@ -254,6 +272,31 @@ pub enum Entry {
     Read(Reply),
     Carried,
     Declined(Decline),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct History {
+    entries: Vec<Recorded>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Recorded {
+    Read {
+        #[serde(deserialize_with = "objects")]
+        findings: Vec<Numbered>,
+    },
+    Carried {},
+    Declined {
+        decline: Decline,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Numbered {
+    number: NonZeroU32,
+    finding: Finding,
 }
 
 /// Line numbers are those of the head that the newest read round saw; a file with no changed line still has its entry.
@@ -278,7 +321,7 @@ pub struct Decline {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loop {
-    pub history: Vec<Entry>,
+    pub history: History,
     pub files: BTreeMap<String, FileState>,
 }
 
@@ -294,6 +337,12 @@ pub struct Point {
     pub number: NonZeroU32,
     pub finding: Finding,
     pub open: bool,
+}
+
+impl Point {
+    pub fn blocks(&self) -> bool {
+        self.open && self.finding.kind == Kind::MustFix
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,6 +372,7 @@ pub enum Fault {
     ClosedPoint(NonZeroU32),
     PointNamedTwice(NonZeroU32),
     DeclineOfUnknownPoint(NonZeroU32),
+    HistoryDamaged,
 }
 
 impl fmt::Display for Fault {
@@ -336,6 +386,7 @@ impl fmt::Display for Fault {
                 out,
                 "the file name {path:?} is not a plain path from the repository root"
             ),
+            Fault::HistoryDamaged => out.write_str("the history is damaged"),
             other => write!(out, "{other:?}"),
         }
     }
@@ -343,97 +394,164 @@ impl fmt::Display for Fault {
 
 impl std::error::Error for Fault {}
 
-type Round<'a> = Vec<(NonZeroU32, &'a Finding)>;
+impl History {
+    pub fn add(&mut self, entry: Entry) -> Result<(), Fault> {
+        let recorded = match entry {
+            Entry::Read(reply) => Recorded::Read {
+                findings: self.numbered(reply)?,
+            },
+            Entry::Carried => {
+                let newest = self.rounds().next_back().ok_or(Fault::NoRound)?;
+                if self.points(newest).iter().any(Point::blocks) {
+                    return Err(Fault::CarriedAfterOpen);
+                }
+                Recorded::Carried {}
+            }
+            Entry::Declined(decline) => {
+                self.check_open(decline.point, Fault::DeclineOfUnknownPoint)?;
+                Recorded::Declined { decline }
+            }
+        };
+        self.entries.push(recorded);
+        Ok(())
+    }
 
-#[derive(Default)]
-struct Ledger<'a> {
-    rounds: Vec<Round<'a>>,
-    given: u32,
-    declined: BTreeSet<NonZeroU32>,
-}
-
-impl<'a> Ledger<'a> {
-    fn read(&mut self, reply: &'a Reply) -> Result<(), Fault> {
-        let known = self.given;
-        let mut round = Round::new();
-        for finding in &reply.findings {
+    fn numbered(&self, reply: Reply) -> Result<Vec<Numbered>, Fault> {
+        let mut given = self.given();
+        let mut round = vec![];
+        for finding in reply.findings {
             let number = match finding.point {
                 Some(number) => {
-                    self.open(number, known, Fault::UnknownPoint)?;
+                    self.check_open(number, Fault::UnknownPoint)?;
                     if holds(&round, number) {
                         return Err(Fault::PointNamedTwice(number));
                     }
                     number
                 }
                 None => {
-                    let next = NonZeroU32::MIN.saturating_add(self.given);
-                    self.given += 1;
+                    let next = NonZeroU32::MIN.saturating_add(given);
+                    given = next.get();
                     next
                 }
             };
-            round.push((number, finding));
+            round.push(Numbered { number, finding });
         }
-        self.rounds.push(round);
-        Ok(())
+        Ok(round)
     }
 
-    fn open(
+    fn check_open(
         &self,
         number: NonZeroU32,
-        known: u32,
         unknown: fn(NonZeroU32) -> Fault,
     ) -> Result<(), Fault> {
-        if number.get() > known {
+        let newest = self.rounds().next_back().unwrap_or_default();
+        if number.get() > self.given() {
             Err(unknown(number))
-        } else if self.declined.contains(&number) {
+        } else if self.declined(number) {
             Err(Fault::DeclinedPoint(number))
-        } else if !self.rounds.last().is_some_and(|last| holds(last, number)) {
+        } else if !holds(newest, number) {
             Err(Fault::ClosedPoint(number))
         } else {
             Ok(())
         }
     }
 
-    fn carried(&self) -> Result<(), Fault> {
-        let newest = self.rounds.last().ok_or(Fault::NoRound)?;
-        if self.open_files(newest).is_empty() {
-            Ok(())
-        } else {
-            Err(Fault::CarriedAfterOpen)
-        }
+    fn rounds(&self) -> impl DoubleEndedIterator<Item = &[Numbered]> {
+        self.entries.iter().filter_map(|entry| match entry {
+            Recorded::Read { findings } => Some(findings.as_slice()),
+            Recorded::Carried {} | Recorded::Declined { .. } => None,
+        })
     }
 
-    fn decline(&mut self, decline: &Decline) -> Result<(), Fault> {
-        self.open(decline.point, self.given, Fault::DeclineOfUnknownPoint)?;
-        self.declined.insert(decline.point);
-        Ok(())
+    fn given(&self) -> u32 {
+        let numbers = self.rounds().flatten().map(|held| held.number.get());
+        numbers.max().unwrap_or(0)
     }
 
-    fn open_files(&self, round: &Round<'a>) -> BTreeSet<&'a str> {
+    fn declined(&self, number: NonZeroU32) -> bool {
+        self.entries.iter().any(|entry| match entry {
+            Recorded::Declined { decline } => decline.point == number,
+            Recorded::Read { .. } | Recorded::Carried {} => false,
+        })
+    }
+
+    fn points(&self, round: &[Numbered]) -> Vec<Point> {
         round
             .iter()
-            .filter(|(number, _)| !self.declined.contains(number))
-            .filter(|(_, finding)| finding.kind == Kind::MustFix)
-            .flat_map(|(_, finding)| std::iter::once(&finding.place).chain(&finding.other_places))
-            .map(|place| place.file.as_str())
+            .map(|held| Point {
+                number: held.number,
+                finding: held.finding.clone(),
+                open: !self.declined(held.number),
+            })
             .collect()
+    }
+
+    fn digest(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_vec(&self.entries).map(|bytes| sha256_hex(&bytes))
     }
 }
 
-fn holds(round: &Round, number: NonZeroU32) -> bool {
-    round.iter().any(|(held, _)| *held == number)
+fn holds(round: &[Numbered], number: NonZeroU32) -> bool {
+    round.iter().any(|held| held.number == number)
+}
+
+impl From<Recorded> for Entry {
+    fn from(recorded: Recorded) -> Entry {
+        match recorded {
+            Recorded::Read { findings } => Entry::Read(Reply::new(
+                findings.into_iter().map(|held| held.finding).collect(),
+            )),
+            Recorded::Carried {} => Entry::Carried,
+            Recorded::Declined { decline } => Entry::Declined(decline),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SavedHistory<'a> {
+    digest: String,
+    entries: &'a [Recorded],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHistory {
+    digest: String,
+    #[serde(deserialize_with = "objects")]
+    entries: Vec<Recorded>,
+}
+
+impl Serialize for History {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        SavedHistory {
+            digest: self.digest().map_err(<S::Error as ser::Error>::custom)?,
+            entries: &self.entries,
+        }
+        .serialize(to)
+    }
+}
+
+impl<'de> Deserialize<'de> for History {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<History, D::Error> {
+        checked(from, |raw: RawHistory| {
+            replayed(&raw).ok_or(Fault::HistoryDamaged)
+        })
+    }
+}
+
+/// The replay cannot see each loss, for example of the last entry or of a clean round; the digest can.
+fn replayed(raw: &RawHistory) -> Option<History> {
+    let mut history = History::default();
+    for entry in &raw.entries {
+        history.add(entry.clone().into()).ok()?;
+    }
+    let same = history.entries == raw.entries && history.digest().ok()? == raw.digest;
+    same.then_some(history)
 }
 
 pub fn decide(input: &Loop) -> Result<Decision, Fault> {
-    let mut ledger = Ledger::default();
-    for entry in &input.history {
-        match entry {
-            Entry::Read(reply) => ledger.read(reply)?,
-            Entry::Carried => ledger.carried()?,
-            Entry::Declined(decline) => ledger.decline(decline)?,
-        }
-    }
-    let mut read = ledger.rounds.iter().rev();
+    let history = &input.history;
+    let mut read = history.rounds().rev().map(|round| history.points(round));
     let newest = read.next().ok_or(Fault::NoRound)?;
     let before = read.next();
     for file in input.files.keys() {
@@ -442,15 +560,12 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     if before.is_none() && input.files.values().any(repaired) {
         return Err(Fault::RepairInFirstRound);
     }
-    let newest_files = ledger.open_files(newest);
-    let files: BTreeSet<String> = before
-        .map(|before| ledger.open_files(before))
-        .unwrap_or_default()
-        .intersection(&newest_files)
+    let files: BTreeSet<String> = blocking_files(&before.unwrap_or_default())
+        .intersection(&blocking_files(&newest))
         .filter(|file| input.files.get(**file) != Some(&FileState::Left))
         .map(|file| file.to_string())
         .collect();
-    let step = if newest_files.is_empty() {
+    let step = if !newest.iter().any(Point::blocks) {
         Step::Clean
     } else if files.is_empty() {
         Step::Repair
@@ -459,16 +574,19 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     };
     Ok(Decision {
         step,
-        origins: origins(newest, &input.files),
-        points: newest
-            .iter()
-            .map(|(number, finding)| Point {
-                number: *number,
-                finding: Finding::clone(finding),
-                open: !ledger.declined.contains(number),
-            })
-            .collect(),
+        origins: origins(&newest, &input.files),
+        points: newest,
     })
+}
+
+fn blocking_files(points: &[Point]) -> BTreeSet<&str> {
+    let findings = points.iter().filter(|point| point.blocks());
+    findings
+        .flat_map(|Point { finding, .. }| {
+            std::iter::once(&finding.place).chain(&finding.other_places)
+        })
+        .map(|place| place.file.as_str())
+        .collect()
 }
 
 fn repaired(file: &FileState) -> bool {
@@ -478,9 +596,10 @@ fn repaired(file: &FileState) -> bool {
     }
 }
 
-fn origins(newest: &Round, files: &BTreeMap<String, FileState>) -> Origins {
+fn origins(newest: &[Point], files: &BTreeMap<String, FileState>) -> Origins {
     let mut counts = Origins::default();
-    for (_, Finding { place, kind, .. }) in newest {
+    for Point { finding, .. } in newest {
+        let Finding { place, kind, .. } = finding;
         if *kind == Kind::WorthFixing {
             continue;
         }
