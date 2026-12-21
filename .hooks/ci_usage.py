@@ -531,43 +531,8 @@ def _covering_head(
     return head
 
 
-def _full_pass(root: Path, repository: str, run: dict[str, JsonValue]) -> bool:
-    from shipping import _api_items, _object, _run_identity
-
-    run_id = _run_identity(run, "id")
-    attempt = _run_identity(run, "run_attempt")
-    jobs = _api_items(
-        root,
-        f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
-        "jobs",
-        "push jobs",
-    )
-    ran = False
-    for job in jobs:
-        steps = job.get("steps")
-        if not isinstance(steps, list):
-            return False
-        for item in steps:
-            step = _object(item, "push step")
-            if step.get("name") == "Run required checks":
-                if (
-                    step.get("status") != "completed"
-                    or step.get("conclusion") != "success"
-                    or job.get("conclusion") != "success"
-                ):
-                    return False
-                ran = True
-    return ran
-
-
-def _push_history(
-    root: Path,
-    repository: str,
-    branch: str,
-    head: str,
-    trees: dict[str, str],
-    base: str,
-) -> list[dict[str, JsonValue]]:
+def _passed_push(root: Path, repository: str, branch: str, head: str) -> str:
+    """The commit before the push of `head`, when each run of this workflow file on that push passed."""
     from shipping import (
         ShippingError,
         _json,
@@ -576,60 +541,43 @@ def _push_history(
         _run_identity,
         _sha,
         gh,
-        git,
         newest_run,
     )
 
-    pushes = []
-    seen = set()
-    while head in trees:
-        runs = _push_runs(root, repository, head, branch)
-        if head in seen or not runs:
-            raise ShippingError("base push history is incomplete")
-        for run in runs:
-            if (run.get("head_sha"), run.get("event"), run.get("status")) != (
-                head,
-                "push",
-                "completed",
-            ):
-                raise ShippingError("base push history is incomplete")
-        seen.add(head)
-        pushes.extend(runs)
-        suite = _run_identity(newest_run(runs), "check_suite_id")
-        endpoint = f"repos/{repository}/check-suites/{suite}"
-        push = _object(_json(gh(root, "api", endpoint), "push suite"), "push suite")
-        if push.get("after") != head or push.get("head_branch") != branch:
-            raise ShippingError("base push history is incomplete")
-        head = _sha(push.get("before"), "push suite")
-    if head != base:
-        try:
-            git(root, "merge-base", "--is-ancestor", head, base)
-        except ShippingError as error:
-            raise ShippingError("base push history is incomplete") from error
-    return pushes
+    wanted = ("push", head, _workflow_path())
+    runs = [
+        run
+        for run in _push_runs(root, repository, head, branch)
+        if (run.get("event"), run.get("head_sha"), run.get("path")) == wanted
+    ]
+    if not runs or any(run.get("status") != "completed" for run in runs):
+        raise ShippingError("base push history is incomplete")
+    for run in runs:
+        if run.get("conclusion") != "success":
+            raise ShippingError(
+                f"push run {_run_identity(run, 'id')} ended {run.get('conclusion')}"
+            )
+    suite = _run_identity(newest_run(runs), "check_suite_id")
+    endpoint = f"repos/{repository}/check-suites/{suite}"
+    push = _object(_json(gh(root, "api", endpoint), "push suite"), "push suite")
+    if push.get("after") != head or push.get("head_branch") != branch:
+        raise ShippingError("base push history is incomplete")
+    return _sha(push.get("before"), "push suite")
 
 
 def _release_pushes(root: Path, base: str, head: str, branch: str) -> None:
-    from shipping import ShippingError, _repo, _run_identity, _sha, _text, git
+    from shipping import ShippingError, _repo, _sha, git
 
     span = f"{_sha(base, 'release base')}..{head}"
-    log = git(root, "log", "--format=%H %T", span)
-    if not log.strip():
-        return
-    trees = dict(line.split() for line in log.splitlines())
+    unproven = set(git(root, "rev-list", span).split())
     repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
-    pushes = _push_history(root, repository, branch, head, trees, base)
-    later: dict[tuple[str, str], list[dict[str, JsonValue]]] = {}
-    for run in sorted(pushes, key=lambda row: _run_identity(row, "id"), reverse=True):
-        key = _text(run, "path", "push"), trees[_sha(run.get("head_sha"), "push")]
-        if _text(run, "conclusion", "push") == "success":
-            later.setdefault(key, []).append(run)
-        elif not any(
-            _full_pass(root, repository, passed) for passed in later.get(key, [])
-        ):
-            raise ShippingError(
-                f"push run {run['id']} ended {run.get('conclusion')} without a later full pass on its tree"
-            )
+    while head in unproven:
+        unproven.remove(head)
+        head = _passed_push(root, repository, branch, head)
+    try:
+        git(root, "merge-base", "--is-ancestor", head, base)
+    except ShippingError as error:
+        raise ShippingError("base push history is incomplete") from error
 
 
 def _delivery_plan(diff: str) -> str | None:
