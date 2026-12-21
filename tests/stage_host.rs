@@ -459,10 +459,16 @@ fn stand_in(state: Arc<Mutex<World>>) -> Result<Fake, Box<dyn Error>> {
         if rest == "/actions/runs" {
             return Reply::json(&world.runs);
         }
-        if rest.starts_with(&format!("/actions/runs/{RUN}/attempts/")) && rest.ends_with("/jobs") {
+        let run = &world.runs["workflow_runs"][0];
+        let newest = run["run_attempt"].as_u64().unwrap_or(0);
+        if rest == format!("/actions/runs/{RUN}/attempts/{newest}/jobs") {
             return Reply::json(&world.jobs);
         }
-        if rest.starts_with("/compare/") {
+        let base = run["pull_requests"][0]["base"]["sha"]
+            .as_str()
+            .unwrap_or("");
+        let head = run["head_sha"].as_str().unwrap_or("");
+        if rest == format!("/compare/{base}...{head}") {
             return Reply::json(&world.compare);
         }
         if rest == format!("/actions/runs/{RUN}/artifacts") {
@@ -1129,6 +1135,54 @@ fn fact_rows() -> Vec<FactRow> {
             then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
         },
         FactRow {
+            fact: "the record artifact names another commit",
+            edit: |w, c| {
+                w.artifacts["artifacts"][0]["workflow_run"]["head_sha"] = json!(c.base);
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
+        },
+        FactRow {
+            fact: "an older run of the commit came first in the list",
+            edit: |w, _| {
+                let mut older = w.runs["workflow_runs"][0].clone();
+                older["id"] = json!(RUN - 1);
+                let newest = w.runs["workflow_runs"][0].clone();
+                w.runs = json!({"total_count": 2, "workflow_runs": [older, newest]});
+                Ok(())
+            },
+            then: Then::Prior(|_| {}),
+        },
+        FactRow {
+            fact: "the run passed on its second attempt",
+            edit: |w, c| {
+                let second = Facts {
+                    newest: 2,
+                    ..facts_of(Earlier::Passed)
+                };
+                let record = written_record(LINT, Class::Tree, c, &second, Outcome::Success)?;
+                w.runs["workflow_runs"][0]["run_attempt"] = json!(2);
+                w.jobs["jobs"][0]["run_attempt"] = json!(2);
+                w.artifacts["artifacts"][0]["name"] = json!("records-check-2");
+                w.blob = zip_of(&[(
+                    "records/js-lint.json".into(),
+                    record.to_json()?.into_bytes(),
+                )])?;
+                Ok(())
+            },
+            then: Then::Prior(|p| {
+                p.witness.attempt = 2;
+                p.witness.newest_attempt = 2;
+                if let Found::Record(record) = &mut p.found {
+                    record.writer = Writer::CiRun {
+                        workflow: WORKFLOW.into(),
+                        run_id: RUN.to_string(),
+                        attempt: 2,
+                    };
+                }
+            }),
+        },
+        FactRow {
             fact: "the record artifact names another attempt",
             edit: |w, _| {
                 w.artifacts["artifacts"][0]["name"] = json!("records-check-2");
@@ -1184,6 +1238,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
     let specs = vec![spec];
     let now = now_for(&commits, &commits.head, &commits.base)?;
     let mut wrong = Vec::new();
+    let mut covered = Vec::new();
     let rows = fact_rows();
     for row in &rows {
         let mut changed = world(
@@ -1213,11 +1268,65 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
         if gathered.gaps.is_empty() == gap_wanted {
             wrong.push(format!("{}: gaps {:?}", row.fact, gathered.gaps));
         }
-        if got != expected || expected.iter().any(|word| word.contains("covered")) {
+        if got != expected {
             wrong.push(format!("{}: got {got:?}, want {expected:?}", row.fact));
         }
+        if expected.iter().any(|word| word.contains("covered")) {
+            covered.push(row.fact);
+        }
     }
-    assert_eq!(rows.len(), 33);
+    assert_eq!(rows.len(), 36);
+    assert_eq!(
+        covered,
+        vec![
+            "an older run of the commit came first in the list",
+            "the run passed on its second attempt"
+        ]
+    );
     assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_job_the_adapter_cannot_judge_from_its_record_alone_runs() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-unread")?;
+    let analyze = hard_eng::jobs::ANALYZE;
+    let mut specs = Vec::new();
+    for name in [analyze, "unknown-job"] {
+        specs.push(wanted(
+            &commits,
+            &commits.head,
+            name,
+            Class::Tree,
+            vec!["src/a.txt".into()],
+        )?);
+    }
+    let state = Arc::new(Mutex::new(world(
+        &commits,
+        &[(analyze, Class::Tree)],
+        Earlier::Passed,
+        Shape::Whole,
+        None,
+    )?));
+    let fake = stand_in(state)?;
+    let host = host_at(fake.address());
+    let candidates = vec![commits.head.clone()];
+    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    assert_eq!(
+        words(&plan(&now, &specs, &gathered.priors)),
+        vec![
+            format!("{analyze}: run record-unreadable"),
+            "unknown-job: run no-prior".to_owned()
+        ]
+    );
+    assert_eq!(
+        gathered
+            .gaps
+            .iter()
+            .map(|gap| gap.job.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some("unknown-job")]
+    );
     Ok(())
 }
