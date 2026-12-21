@@ -28,7 +28,12 @@ from regression_commands import (
     supported_runner,
     test_env,
 )
-from regression_js_dart import BUN_JUNIT_FILE, _resolve_grouped_title, bun_parts
+from regression_js_dart import (
+    BUN_JUNIT_FILE,
+    _resolve_grouped_title,
+    bun_filters,
+    bun_parts,
+)
 from regression_reports import (
     copied_files,
     judge_junit,
@@ -137,28 +142,35 @@ def _gate_positional_paths(root: Path, group: Group, gate: Gate) -> list[PurePos
     return paths
 
 
-def _bun_gate_sub(root: Path, group: Group, gate: Gate) -> PurePosixPath | None:
-    if group.get("language") != "javascript":
-        return None
+def _bun_score(
+    root: Path, group: Group, gate: Gate, rel: PurePosixPath, without_suite: bool
+) -> int:
     _, args, resolved_dir, _ = bun_parts(gate["command"], root / group["path"])
-    if not args:
-        return None
     root_res = root.resolve()
     res_dir = resolved_dir.resolve()
-    if res_dir.is_relative_to(root_res):
-        return PurePosixPath(res_dir.relative_to(root_res).as_posix())
-    return None
-
-
-def _gate_path_score(root: Path, group: Group, gate: Gate, rel: PurePosixPath) -> int:
-    if (bun_sub := _bun_gate_sub(root, group, gate)) is not None:
-        if bun_sub == PurePosixPath("."):
-            return 1
-        return (
-            2 + len(bun_sub.parts)
-            if (rel == bun_sub or rel.is_relative_to(bun_sub))
-            else -1
+    if not args or not res_dir.is_relative_to(root_res):
+        return 1
+    sub = PurePosixPath(res_dir.relative_to(root_res))
+    if not rel.is_relative_to(sub):
+        return -1
+    if without_suite and "test" in args[1:] and (filters := bun_filters(args)):
+        path = rel.relative_to(sub).as_posix()
+        return max(
+            (
+                3 + len(PurePosixPath(f).parts)
+                for f in filters
+                if f.removeprefix("./") in path
+            ),
+            default=-1,
         )
+    return 2 + len(sub.parts) if sub.parts else 1
+
+
+def _gate_path_score(
+    root: Path, group: Group, gate: Gate, rel: PurePosixPath, without_suite: bool
+) -> int:
+    if group.get("language") == "javascript":
+        return _bun_score(root, group, gate, rel, without_suite)
     pos_paths = _gate_positional_paths(root, group, gate)
     if not pos_paths:
         return 1
@@ -170,19 +182,27 @@ def _gate_path_score(root: Path, group: Group, gate: Gate, rel: PurePosixPath) -
 
 
 def _ranked_owners(
-    test_path: str, test_groups: list[tuple[Group, Gate]], root: Path
+    test_path: str,
+    test_groups: list[tuple[Group, Gate]],
+    root: Path,
+    *,
+    without_suite: bool = False,
 ) -> list[tuple[Group, Gate]]:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
     scored: list[tuple[tuple[int, int], int, Group, Gate]] = []
     for idx, (group, gate) in enumerate(test_groups):
-        if wanted_lang is not None and group.get("language") != wanted_lang:
-            continue
         pkg = PurePosixPath(group["path"])
-        depth = 0 if pkg == PurePosixPath(".") else len(pkg.parts)
-        if depth != 0 and not rel.is_relative_to(pkg):
+        depth = len(pkg.parts)
+        if not rel.is_relative_to(pkg):
             continue
-        p_score = _gate_path_score(root, group, gate, rel)
+        language = group.get("language")
+        if without_suite and language not in SUPPORTED_LANGUAGES:
+            scored.append(((depth, 0), -idx, group, gate))
+            continue
+        if wanted_lang is not None and language != wanted_lang:
+            continue
+        p_score = _gate_path_score(root, group, gate, rel, without_suite)
         if p_score < 0:
             continue
         scored.append(((depth, p_score), -idx, group, gate))

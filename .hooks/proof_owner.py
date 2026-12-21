@@ -191,13 +191,16 @@ def _ci_target(
     timeout: float,
     tally: run_recap.Tally,
 ) -> Target | str | None:
-    owners = _ranked_owners(cand.path, gates, root)
+    owners = _ranked_owners(cand.path, gates, root, without_suite=True)
     name = f"`{cand.path}::{cand.node}`"
     if not owners:
         return f"{name}: {run_recap.NO_OWNER}."
     first = "runner"
     for group, gate in owners:
         why = _gate_block(root, group, gate, set(), INSTALLS)
+        if why == "language":
+            tally.owe(run_recap.blocked(why, group, gate), cand)
+            return None
         if (group, gate) == owners[0] and why:
             first = why
         if why == "install":
