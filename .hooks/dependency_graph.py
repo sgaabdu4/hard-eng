@@ -25,6 +25,11 @@ def owner_language(by_path: dict[str, Group], name: str) -> str | None:
     return by_path[max(matches, key=len)].get("language") if matches else None
 
 
+def inside(group: Group, folder: Group) -> bool:
+    path, parent = PurePosixPath(group["path"]), PurePosixPath(folder["path"])
+    return path == parent or parent in path.parents
+
+
 def failed_locks(groups: list[Group], failed: set[str]) -> list[Group]:
     from gate_times import gate_key
 
