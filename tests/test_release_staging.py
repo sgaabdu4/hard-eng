@@ -460,6 +460,7 @@ def test_a_gitlab_near_miss_is_refused(
         (PIPELINE, gitlab("  rules:\n    - if: true\n")),
         (PIPELINE, gitlab("  needs: [{name: build}]\n")),
         (PIPELINE, gitlab("  only: 5\n")),
+        (PIPELINE, gitlab('  only:\n    variables: [$DEPLOY == "yes"]\n')),
         (PIPELINE, gitlab("  extends: .elsewhere\n")),
     ],
     ids=[
@@ -473,6 +474,7 @@ def test_a_gitlab_near_miss_is_refused(
         "gitlab-condition-type",
         "gitlab-needs",
         "gitlab-only",
+        "gitlab-only-without-refs",
         "gitlab-template-outside-the-file",
     ],
 )
@@ -525,6 +527,24 @@ def test_a_job_whose_needs_the_reader_cannot_read_is_refused_beside_a_staging_de
             f"as the reader cannot read its `needs`, on {way} into `main`"
         )
     ]
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        "  needs: [{pipeline: $PARENT_PIPELINE_ID, job: prep}]\n"
+        + f"  rules:\n{MR_RULE}",
+        "  needs: [{project: group/other, job: prep, ref: main}]\n"
+        + f"  rules:\n{MR_RULE}",
+        "  rules: !reference [.from_an_include, rules]\n",
+    ],
+    ids=["pipeline-need", "project-need", "rules-from-an-include"],
+)
+def test_a_job_that_names_no_local_need_gets_no_line_beside_a_guarded_staging_deploy(
+    released: Path, job: str
+) -> None:
+    text = gitlab(f"  rules:\n{NEVER_ON_MAIN}{MR_RULE}build:\n{job}  script: ./b.sh\n")
+    assert hits(released, PIPELINE, text) == []
 
 
 @pytest.mark.parametrize(
