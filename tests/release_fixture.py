@@ -87,6 +87,12 @@ def hits(root: Path, name: str, text: str, base: str = "develop") -> list[str]:
     return release_hits(root, {name: text}, gates(base))
 
 
+def refused_on_request(root: Path, name: str, text: str) -> tuple[list[str], str]:
+    """Each refusal of the file up to its fix, and the host's words for a request."""
+    way = "a pull request" if name == WORKFLOW else "a merge request"
+    return [hit.split(DONE)[0] for hit in hits(root, name, text)], way
+
+
 COMMIT_BRANCH = '    - if: $CI_COMMIT_BRANCH == "develop"\n'
 ON_PUSH = '    - if: $CI_PIPELINE_SOURCE == "push"\n'
 
