@@ -1,7 +1,7 @@
 use hard_eng::review::{
-    Changed, Decline, Fault, Finding, Kind, Loop, Place, Reply, Round, Step, decide,
+    Changed, Decline, Fault, Finding, Kind, Loop, Origins, Place, Reply, Round, Step, decide,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 const FINDING: &str = r#"{"place":{"file":"src/a.rs","line":7},"other_places":[{"file":"src/b.rs","line":null}],"kind":"must_fix","claim":"c","trigger":"t","remedy":"r"}"#;
@@ -292,4 +292,120 @@ fn a_declined_point_stays_settled_in_every_later_round() {
     for count in 1..=8 {
         assert_eq!(step(&vec![round.clone(); count], &settled), Ok(Step::Clean));
     }
+}
+
+fn lines(numbers: &[u32]) -> BTreeSet<NonZeroU32> {
+    numbers
+        .iter()
+        .filter_map(|line| NonZeroU32::new(*line))
+        .collect()
+}
+
+fn origins(rounds: &[Round], repair: &[u32], declines: &[Decline]) -> Result<Origins, Fault> {
+    let mut change = touched(&["a.rs", "b.rs"]);
+    change.insert(
+        "a.rs".into(),
+        Changed {
+            branch: lines(&[10, 11, 12]),
+            repair: lines(repair),
+        },
+    );
+    decide(&Loop {
+        rounds: rounds.to_vec(),
+        change,
+        declines: declines.to_vec(),
+    })
+    .map(|decision| decision.origins)
+}
+
+const NONE: Origins = Origins {
+    repair: 0,
+    first_change: 0,
+    base: 0,
+    no_place: 0,
+};
+const REPAIR: Origins = Origins { repair: 1, ..NONE };
+const FIRST: Origins = Origins {
+    first_change: 1,
+    ..NONE
+};
+const BASE: Origins = Origins { base: 1, ..NONE };
+const NO_PLACE: Origins = Origins {
+    no_place: 1,
+    ..NONE
+};
+
+#[test]
+fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
+    let positions = [
+        ("branch and repair", 12, FIRST, REPAIR),
+        ("repair only", 20, BASE, REPAIR),
+        ("branch only", 10, FIRST, FIRST),
+        ("neither", 30, BASE, BASE),
+        ("no line", 0, NO_PLACE, NO_PLACE),
+    ];
+    let refused = Err(Fault::RepairInFirstRound);
+    let mut rows = 0;
+    for (position, line, in_first, in_later) in positions {
+        for (kind, first, later) in [
+            (Kind::MustFix, in_first, in_later),
+            (Kind::WorthFixing, NONE, NONE),
+        ] {
+            let round = read(&[finding(kind, place("a.rs", line), &[], "c")]);
+            let one = [round.clone()];
+            let two = [read(&[]), round];
+            for (rounds, repair, expected) in [
+                (&one[..], &[][..], Ok(first)),
+                (&one[..], &[12, 20][..], refused),
+                (&two[..], &[12, 20][..], Ok(later)),
+            ] {
+                rows += 1;
+                assert_eq!(
+                    origins(rounds, repair, &[]),
+                    expected,
+                    "{position}, {kind:?}, {} rounds, repair lines {repair:?}",
+                    rounds.len()
+                );
+            }
+        }
+    }
+    assert_eq!(rows, 30);
+}
+
+#[test]
+fn a_carried_result_does_not_make_the_first_round_a_later_one() {
+    let first = read(&[must("a.rs", 12, "c")]);
+    for rounds in [[Round::Carried, first.clone()], [first, Round::Carried]] {
+        assert_eq!(origins(&rounds, &[12], &[]), Err(Fault::RepairInFirstRound));
+        assert_eq!(origins(&rounds, &[], &[]), Ok(FIRST));
+    }
+}
+
+#[test]
+fn the_origins_count_each_must_fix_of_the_newest_round_once_at_its_first_place() {
+    let several = finding(
+        Kind::MustFix,
+        place("a.rs", 10),
+        &[place("a.rs", 12), place("a.rs", 30), place("b.rs", 0)],
+        "c",
+    );
+    let newest = [
+        several,
+        must("a.rs", 12, "c"),
+        must("a.rs", 20, "c"),
+        must("a.rs", 30, "c"),
+        must("b.rs", 10, "c"),
+        must("not-in-the-change.rs", 10, "c"),
+        must("a.rs", 0, "c"),
+    ];
+    let rounds = [read(&[must("a.rs", 11, "older")]), read(&newest)];
+    let expected = Origins {
+        repair: 2,
+        first_change: 1,
+        base: 3,
+        no_place: 1,
+    };
+    assert_eq!(origins(&rounds, &[12, 20], &[]), Ok(expected));
+    let settled = [decline("a.rs", 12, "c", "why")];
+    assert_eq!(origins(&rounds, &[12, 20], &settled), Ok(expected));
 }
