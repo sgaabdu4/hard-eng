@@ -700,6 +700,7 @@ fn git_probe(repo: &ws::Repo, action: &str) -> Result<String, Box<dyn Error>> {
         &format!(
             r#"echo "$*" >> "$0.log"
 case " $* " in
+  *" ls-tree "*) if test -e "$0.settings"; then cp "$0.settings" bunfig.toml; fi ;;
   *" add -A "*) if test -e "$0.add"; then {action}; else touch "$0.add"; fi ;;
 esac
 exec '{}' "$@""#,
@@ -1022,90 +1023,228 @@ fn a_record_write_fault_leaves_even_finished_jobs_owed() -> Fine {
     Ok(())
 }
 
-#[test]
-fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
+fn refused_input(repo: &mut ws::Repo, case: &str) -> Fine {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
+    let root = &repo.root;
+    let extra = root.join("node_modules/extra");
+    let shared = root.join("packages/shared");
+    let config = shared.join("jsconfig.json");
+    match case {
+        "records" => repo.records = extra,
+        "ancestor" => fs::write(root.with_file_name("tsconfig.json"), "{}")?,
+        "nested" => fs::create_dir_all(extra.join(".git"))?,
+        "dangling" => symlink("absent", extra)?,
+        "outside" => symlink("../.git", extra)?,
+        "name" => fs::write(
+            root.join("node_modules")
+                .join(std::ffi::OsStr::from_bytes(b"\xff")),
+            "",
+        )?,
+        "fifo" => assert!(Command::new("mkfifo").arg(extra).status()?.success()),
+        "unreadable" | "folder" => {
+            if case == "folder" {
+                fs::create_dir(&extra)?;
+            } else {
+                fs::write(&extra, "")?;
+            }
+            fs::set_permissions(extra, fs::Permissions::from_mode(0o000))?;
+        }
+        "env" | "no-tests" | "package-env" => {
+            let folder = if case == "package-env" {
+                fs::write(shared.join("bunfig.toml"), "")?;
+                &shared
+            } else {
+                root
+            };
+            fs::write(folder.join(".env.shared"), "TAG=1\n")?;
+            symlink(".env.shared", folder.join(".env"))?;
+            ws::git(folder, &["add", "--", ".env", ".env.shared"])?;
+        }
+        "package" | "extension" => {
+            let target = if case == "package" {
+                let dir = root.join("node_modules/@fixture/cfg");
+                fs::create_dir_all(&dir)?;
+                fs::write(dir.join("package.json"), r#"{"name":"@fixture/cfg"}"#)?;
+                fs::copy(root.join("tsconfig.base.json"), dir.join("tsconfig.json"))?;
+                "@fixture/cfg/tsconfig.json"
+            } else {
+                "../../tsconfig.base"
+            };
+            repo.edit("packages/shared/tsconfig.json", |s| {
+                s.replace("../../tsconfig.base.json", target)
+            })?;
+        }
+        "link" => symlink("tsconfig.json", config)?,
+        "missing" => fs::write(config, r#"{"extends":"./absent.json"}"#)?,
+        "json" => fs::write(config, "{")?,
+        "entry" => fs::write(config, r#"{"extends":[1]}"#)?,
+        "value" => fs::write(config, r#"{"extends":1}"#)?,
+        "chain" => {
+            fs::write(config, r#"{"extends":"./1.json"}"#)?;
+            for i in 1..=64 {
+                fs::write(
+                    shared.join(format!("{i}.json")),
+                    format!(r#"{{"extends":"./{}.json"}}"#, i + 1),
+                )?;
+            }
+        }
+        "preload" => {
+            fs::write(shared.join("setup.ts"), "")?;
+            repo.append(
+                "bunfig.toml",
+                "\n[test]\npreload = [\"./packages/../packages/shared/setup.ts\"]\n",
+            )?;
+        }
+        "graph" => repo.edit("packages/consumer/package.json", |s| {
+            s.replace("@fixture/app-one", "@fixture/missing")
+        })?,
+        "text" | "toml" => {}
+        _ => return Err("unknown refusal".into()),
+    }
+    ws::git(root, &["add", "--", "packages", "bunfig.toml"])?;
+    ws::git(root, &["commit", "--allow-empty", "-qm", "settings"])?;
+    repo.base = ws::git(root, &["rev-parse", "HEAD"])?;
+    change(repo, if case == "no-tests" { case } else { "source" })
+}
 
-    let mut repo = ws::ready("owed-refused")?;
-    repo.append(MONEY, EDIT)?;
-    let records = repo.records.clone();
-    let extra = repo.root.join("node_modules/extra");
-    let above = repo.root.with_file_name("tsconfig.json");
-    let bad_name = repo
-        .root
-        .join("node_modules")
-        .join(std::ffi::OsStr::from_bytes(b"\xff"));
-    let jobs = JOBS
-        .map(|name| format!("{name} (digest-refused)"))
-        .join(", ");
-    for (case, why, repair) in [
+#[test]
+fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
+    use hard_eng::key::{self, Inputs, Start};
+    use std::os::unix::ffi::OsStrExt;
+    let link = "Fix the link so it resolves to a project file or folder outside .git.";
+    let file = "Use a regular project file with no links in its path.";
+    let unsupported = "The key does not read this setting yet. The jobs stay owed until it does.";
+    let extends = "Set extends to a path or a list of paths.";
+    let read = "Fix the input error and make the project files readable before retrying.";
+    for (case, repair) in [
+        ("no-tests", file),
+        ("env", file),
+        ("extension", unsupported),
+        ("package", unsupported),
+        ("package-env", file),
+        ("link", file),
+        ("missing", file),
+        ("json", "Fix the JSON in the settings file."),
+        ("entry", extends),
+        ("value", extends),
+        ("chain", "Reduce the settings chain to at most 64 files."),
+        (
+            "preload",
+            "Use a plain ./ path to a project file for the preload.",
+        ),
+        ("graph", "Fix the workspace package names and dependencies."),
+        ("text", "Save the settings file as UTF-8 text."),
+        ("toml", "Fix the TOML in the Bun settings file."),
         (
             "records",
-            "the store or records folder is inside the project",
             "Move the store and records folders outside the project.",
         ),
         (
             "ancestor",
-            &format!(
-                "{} lies above the project root and Bun reads it",
-                hard_eng::git::shown(&above)
-            ),
             "Move the project out from under that Bun input.",
         ),
-        (
-            "nested",
-            "node_modules/extra is a submodule or nested repository",
-            "Move the nested repository outside the project.",
-        ),
-        (
-            "dangling",
-            "R2: the link node_modules/extra points at nothing",
-            "Fix the link so it resolves to a project file or folder outside .git.",
-        ),
-        (
-            "outside",
-            "R2: the link node_modules/extra points outside the project",
-            "Fix the link so it resolves to a project file or folder outside .git.",
-        ),
-        (
-            "name",
-            "a name in node_modules is not UTF-8",
-            "Use UTF-8 names for project files and links.",
-        ),
-        (
-            "fifo",
-            "node_modules/extra is not a regular file",
-            "Move special files outside the project.",
-        ),
+        ("nested", "Move the nested repository outside the project."),
+        ("dangling", link),
+        ("outside", link),
+        ("name", "Use UTF-8 names for project files and links."),
+        ("fifo", "Move special files outside the project."),
+        ("unreadable", read),
+        ("folder", read),
     ] {
-        match case {
-            "records" => repo.records = extra.clone(),
-            "ancestor" => fs::write(&above, "{}")?,
-            "nested" => fs::create_dir_all(extra.join(".git"))?,
-            "dangling" => symlink("absent", &extra)?,
-            "outside" => symlink("../.git", &extra)?,
-            "name" => fs::write(&bad_name, "")?,
-            _ => assert!(Command::new("mkfifo").arg(&extra).status()?.success()),
+        let mut repo = ws::ready(&format!("owed-refused-{case}"))?;
+        let records = repo.records.clone();
+        refused_input(&mut repo, case)?;
+        let bunfig = repo.root.join("bunfig.toml");
+        let probe = if matches!(case, "text" | "toml") {
+            let path = git_probe(&repo, ":")?;
+            let original = fs::read(&bunfig)?;
+            let bytes: &[u8] = if case == "text" {
+                b"# \xff\n"
+            } else {
+                b"unknown = 1\nunknown = 2\n"
+            };
+            fs::write(repo.root.with_file_name("bin/git.settings"), bytes)?;
+            fs::write(&bunfig, bytes)?;
+            Some((path, original))
+        } else {
+            None
+        };
+        let empty = BTreeSet::new();
+        let inputs = Inputs {
+            root: &repo.root,
+            base: &repo.base,
+            bun: "",
+            flags: &[],
+            packages: &BTreeSet::from(["packages/shared".into()]),
+            starts: ["", "packages/shared"]
+                .map(|folder| Start {
+                    folder,
+                    paths: &[],
+                    expected: &empty,
+                })
+                .into(),
+            left_out: std::slice::from_ref(&repo.records),
+        };
+        let why = key::snapshot(&inputs, None)
+            .err()
+            .ok_or_else(|| format!("no refusal for {case}"))?
+            .0;
+        let names: Vec<_> = JOBS
+            .into_iter()
+            .filter(|name| case != "no-tests" || *name != jobs::TEST)
+            .collect();
+        let jobs = names
+            .iter()
+            .map(|name| format!("{name} (digest-refused)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let wanted = format!(
+            "0 passed here, 0 failed, {} owed: {jobs}. Digest refused ({why}). {repair}",
+            names.len()
+        );
+        for order in [["check", "verify"], ["verify", "check"]] {
+            for host in order.repeat(3) {
+                let out = if let Some((path, original)) = &probe {
+                    fs::write(&bunfig, original)?;
+                    repo.run_with_env(host, &[("PATH", path)])?
+                } else {
+                    repo.run(host)?
+                };
+                assert_eq!(last(&out, 0, false), wanted, "{case} {host}");
+                assert!(!ws::text(&out.stdout).contains("run hard-eng"));
+            }
         }
-        let wanted =
-            format!("0 passed here, 0 failed, 6 owed: {jobs}. Digest refused ({why}). {repair}");
-        for host in ["check", "verify", "check"] {
-            assert_eq!(last(&repo.run(host)?, 0, false), wanted, "{case} {host}");
-        }
+        eprintln!("{case}: {wanted}");
+        let extra = repo.root.join("node_modules/extra");
         match case {
             "records" => {
-                repo.records.clone_from(&records);
-                fs::remove_dir_all(&extra)?;
+                repo.records = records;
+                fs::remove_dir_all(extra)?;
             }
-            "ancestor" => fs::remove_file(&above)?,
-            "nested" => fs::remove_dir_all(&extra)?,
-            "name" => fs::remove_file(&bad_name)?,
-            _ => fs::remove_file(&extra)?,
+            "ancestor" => fs::remove_file(repo.root.with_file_name("tsconfig.json"))?,
+            "nested" => fs::remove_dir_all(extra)?,
+            "name" => fs::remove_file(
+                repo.root
+                    .join("node_modules")
+                    .join(std::ffi::OsStr::from_bytes(b"\xff")),
+            )?,
+            "dangling" | "outside" | "fifo" | "unreadable" => fs::remove_file(extra)?,
+            "folder" => fs::remove_dir(extra)?,
+            "text" | "toml" => fs::write(bunfig, probe.ok_or("missing settings")?.1)?,
+            _ => {
+                let commit = if case == "no-tests" { "HEAD^" } else { "HEAD" };
+                ws::git(&repo.root, &["revert", "--no-edit", commit])?;
+                repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+            }
         }
+        assert!(repo.run("check")?.status.success());
+        assert_eq!(
+            last(&repo.run("verify")?, 0, true),
+            format!("{} passed here, 0 failed, 0 owed", names.len()),
+            "{case}"
+        );
     }
-    assert!(repo.run("check")?.status.success());
-    assert_eq!(last(&repo.run("verify")?, 0, true), ALL);
     Ok(())
 }
 
