@@ -1,5 +1,7 @@
 """A follow-up push on a companion-env update branch: the debt rule judges it from the branch point, the changed-line rules keep the push base, and a failed release check is reported with the other refusals."""
 
+import json
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -9,7 +11,9 @@ import debt_change
 import debt_update
 import push_text
 import pytest
-from conftest import commit, copy_product_docs
+from conftest import commit, copy_product_docs, git, init
+from debt import Record
+from gate_config import DEBT_FILE, SOURCE_FILE
 from test_debt_hop import _existing_debt_env_update
 from test_debt_schedule import project
 
@@ -104,3 +108,76 @@ def test_a_failed_release_check_leaves_fixed_rule_lines_refused(
     failed = mock.Mock(side_effect=ValueError("release check failed"))
     monkeypatch.setattr(debt_change, "resolved_update_base", failed)
     assert debt_change.keeps_fixed_rules(project, "HEAD") is False
+
+
+LINE = Counter({"a.py:N holds a TODO marker": 1})
+OLD_RECORD = Record({}, {"HE-COMMENT-LINES": LINE}, [(1, 0)])
+
+
+def update_branch(root: Path, base_holds: str) -> str:
+    """An update commit that carries the record, on a base that holds the named files; the base."""
+    init(root)
+    (root / "a.py").write_text("a = 1\n")
+    (root / "hard-eng.gates.json").write_text('{"packages": [], "shared": []}')
+    (root / ".hooks").mkdir()
+    pins = "TOOL_VERSIONS: dict[str, str] = {}\n"
+    (root / ".hooks/tool_setup.py").write_text(pins)
+    if "install" in base_holds:
+        (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    if "record" in base_holds:
+        (root / DEBT_FILE).write_text(OLD_RECORD.text())
+    base = commit(root, "The base")
+    git(root, "switch", "-qc", "hard-eng/update")
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
+    (root / DEBT_FILE).write_text(OLD_RECORD.text())
+    commit(root, "Update Hard Eng")
+    return base
+
+
+@pytest.mark.parametrize("change", ["update", "join"])
+@pytest.mark.parametrize(
+    ("base_holds", "place"),
+    [
+        ("install", "the base branch"),
+        ("install and record", "this branch"),
+        ("nothing", "this branch"),
+    ],
+)
+def test_each_finding_line_names_the_one_place_of_its_fix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    base_holds: str,
+    place: str,
+    change: str,
+) -> None:
+    root = tmp_path / "project"
+    base = update_branch(root, base_holds)
+    never = Counter({"rule HE-NO-SWITCH-OFF": 1, "rule HE-ENV-CONFIG": 2})
+    found = OLD_RECORD
+    if change == "join":
+        found = Record({}, {"HE-COMMENT-LINES": LINE + LINE}, [(2, 0)])
+        joined = mock.Mock(return_value=OLD_RECORD)
+        monkeypatch.setattr(debt_change, "join_base", joined)
+        monkeypatch.setattr(debt, "require_shrink", mock.Mock())
+    derived = mock.Mock(
+        return_value=(found, ["./tests"], Counter({"./lint": 1}), never, [])
+    )
+    monkeypatch.setattr(debt, "derived", derived)
+    monkeypatch.setattr(
+        debt_change, "first_record_kind", mock.Mock(return_value="sole")
+    )
+    with pytest.raises(ValueError) as refused:
+        debt_update.judge_update(root, base, ([], []), (set(), {}))
+    head = "HE-DEBT-SHRINK-ONLY: "
+    can_never = "that hard-eng.debt.json can never record; fix them on"
+    expected = [
+        f"{head}./tests changed in this release and fails in a way hard-eng.debt.json cannot record; fix it on {place}",
+        f"{head}./lint has 1 finding {can_never} {place}",
+        f"{head}rule HE-ENV-CONFIG has 2 findings {can_never} {place}",
+        f"{head}rule HE-NO-SWITCH-OFF has 1 finding {can_never} {place}",
+    ]
+    if change == "join":
+        expected.append(
+            f"{head}hard-eng.debt.json lacks 1 finding that the merged tree still fails with; fix them on {place}"
+        )
+    assert str(refused.value).splitlines() == expected
