@@ -1760,6 +1760,7 @@ fn catch_window(
             return Ok(Caught { root, large, out });
         }
         installed_without_the_edit(&root, &large, &out)?;
+        fs::remove_dir_all(&root)?;
     }
     Err(format!("all {ATTEMPTS} attempts missed the window").into())
 }
