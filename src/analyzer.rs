@@ -312,6 +312,7 @@ pub(crate) fn run(
     options: &crate::check::Options,
     writer: &Writer,
     store: Option<&Store>,
+    ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     git::refuse_hidden(&root)?;
@@ -326,11 +327,13 @@ pub(crate) fn run(
             ],
         });
     }
-    let expected = [jobs::Expected {
-        workflow: jobs::WORKFLOW.into(),
-        job: jobs::ANALYZE.into(),
-    }];
-    let mut ledger = work::RunLedger::default();
+    ledger.plan(
+        &base,
+        vec![jobs::Expected {
+            workflow: jobs::WORKFLOW.into(),
+            job: jobs::ANALYZE.into(),
+        }],
+    );
     let sdk = dart_sdk(&root, store)?;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
@@ -379,7 +382,7 @@ pub(crate) fn run(
                 passed: false,
                 lines: vec![
                     "hard-eng: an analyzer input changed during the run".into(),
-                    ledger.finish(options, &expected, &tree, &base).1,
+                    ledger.invalidated(options),
                 ],
             });
         }
@@ -415,6 +418,7 @@ pub(crate) fn run(
         base: &base,
         changes: &changes,
     };
+    ledger.completed(&job);
     let record = if hit {
         work::write_record_with(
             &stamp,
@@ -434,6 +438,6 @@ pub(crate) fn run(
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));
-    lines.push(ledger.finish(options, &expected, &tree, &base).1);
+    lines.push(ledger.finish(options, &tree).1);
     Ok(Summary { passed, lines })
 }

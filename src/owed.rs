@@ -14,6 +14,7 @@ pub enum State {
 pub enum Why {
     NoHost,
     NoKey,
+    RunStopped,
     OtherInputs,
     NoRecord,
     OtherTree,
@@ -28,6 +29,7 @@ impl Why {
         match self {
             Self::NoHost => "no-host",
             Self::NoKey => "no-key",
+            Self::RunStopped => "run-stopped",
             Self::OtherInputs => "other-inputs",
             Self::NoRecord => "no-record",
             Self::OtherTree => "other-tree",

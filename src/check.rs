@@ -113,12 +113,22 @@ pub fn run_as(
     writer: Writer,
     ci: Option<OsString>,
 ) -> Result<Summary, CheckError> {
+    let mut ledger = work::RunLedger::default();
+    run_checks(options, writer, ci, &mut ledger).or_else(|error| ledger.stopped(options, error))
+}
+
+fn run_checks(
+    options: &Options,
+    writer: Writer,
+    ci: Option<OsString>,
+    ledger: &mut work::RunLedger,
+) -> Result<Summary, CheckError> {
     let store = match &options.tools.store {
         Some(path) if !origin::in_ci(&writer, ci) => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
     if crate::analyzer::app(&options.root) {
-        return crate::analyzer::run(options, &writer, store.as_ref());
+        return crate::analyzer::run(options, &writer, store.as_ref(), ledger);
     }
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
@@ -132,13 +142,16 @@ pub fn run_as(
     }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let hasher = TreeHasher::new(&loaded.root);
-    let tree = hasher.hash()?;
+    let tree = hasher
+        .hash()
+        .inspect_err(|_| ledger.plan_if_missing(&loaded))?;
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
     let expected = jobs::selected(
         !lintable.is_empty(),
         crate::verify::scope(&loaded)?.runs(),
         covered::has_added_source(&loaded, &added)?,
     );
+    ledger.plan(&loaded.base, expected);
     let work::Loaded {
         root,
         base,
@@ -175,7 +188,7 @@ pub fn run_as(
     let mut finished = Vec::new();
     let mut compiled = BTreeSet::new();
     let mut reason = None;
-    let mut ledger = work::RunLedger::default();
+
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = match context.reusable(name).transpose() {
             Ok(saved) => saved,
@@ -218,11 +231,7 @@ pub fn run_as(
                 job.name
             ));
             lines.push("Next step: finish the edit, then run hard-eng check again.".to_owned());
-            lines.push(
-                ledger
-                    .finish(options, &expected, &context.tree, &context.base)
-                    .1,
-            );
+            lines.push(ledger.invalidated(options));
             return Ok(Summary {
                 passed: false,
                 lines,
@@ -238,6 +247,7 @@ pub fn run_as(
                 job.name == jobs::FORMAT && matches!(job.outcome, Outcome::Findings { .. });
             lines.extend(describe(&job));
         }
+        ledger.completed(&job);
         finished.push((job, hit, saved));
     }
     if finished
@@ -260,9 +270,7 @@ pub fn run_as(
                         job.name
                     ),
                     "Next step: finish the edit, then run hard-eng check again.".to_owned(),
-                    ledger
-                        .finish(options, &expected, &context.tree, &context.base)
-                        .1,
+                    ledger.invalidated(options),
                 ],
             });
         }
@@ -299,7 +307,7 @@ pub fn run_as(
             reason.get_or_insert(change);
         }
     }
-    let (label, end) = ledger.finish(options, &expected, &context.tree, &context.base);
+    let (label, end) = ledger.finish(options, &context.tree);
     if passed {
         lines = vec![format!(
             "hard-eng check: {label} ({ran} jobs, {} changed files, {} packages). Records: {}",

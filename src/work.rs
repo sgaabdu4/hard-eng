@@ -678,11 +678,81 @@ pub fn describe(job: &Job) -> Vec<String> {
 
 #[derive(Default)]
 pub(crate) struct RunLedger {
+    base: String,
+    expected: Vec<crate::jobs::Expected>,
+    completed: std::collections::BTreeMap<&'static str, bool>,
     records: std::collections::BTreeMap<String, Result<Record, String>>,
     keys: std::collections::BTreeMap<String, Option<String>>,
 }
 
 impl RunLedger {
+    pub(crate) fn plan(&mut self, base: &str, expected: Vec<crate::jobs::Expected>) {
+        self.base = base.into();
+        self.expected = expected;
+    }
+
+    pub(crate) fn plan_if_missing(&mut self, loaded: &Loaded) {
+        if self.expected.is_empty()
+            && let Ok(expected) = crate::jobs::expected(loaded)
+        {
+            self.plan(&loaded.base, expected);
+        }
+    }
+
+    pub(crate) fn completed(&mut self, job: &Job) {
+        if !job.skipped {
+            self.completed
+                .insert(job.name, job.outcome == Outcome::Pass);
+        }
+    }
+
+    pub(crate) fn stopped(
+        &self,
+        options: &crate::check::Options,
+        error: CheckError,
+    ) -> Result<Summary, CheckError> {
+        if self.expected.is_empty() {
+            return Err(error);
+        }
+        Ok(Summary {
+            passed: false,
+            lines: vec![format!("hard-eng: {error}"), self.stopped_line(options)],
+        })
+    }
+
+    fn stopped_line(&self, options: &crate::check::Options) -> String {
+        use crate::owed::{Line, State, Why, command};
+        let (root, records) = Self::folders(options);
+        let lines: Vec<_> = self
+            .expected
+            .iter()
+            .map(|item| {
+                let job = item.job.clone();
+                let state = match self.completed.get(job.as_str()) {
+                    Some(true) => State::Passed,
+                    Some(false) => State::Failed,
+                    None => match command(&job, &self.base, root, records) {
+                        Some(command) => State::Owed {
+                            why: Why::RunStopped,
+                            command,
+                        },
+                        None => State::Owed {
+                            why: Why::NoHost,
+                            command: "no command exists yet".into(),
+                        },
+                    },
+                };
+                Line { job, state }
+            })
+            .collect();
+        crate::owed::end_line(&lines)
+    }
+
+    pub(crate) fn invalidated(&mut self, options: &crate::check::Options) -> String {
+        self.completed.clear();
+        self.stopped_line(options)
+    }
+
     pub(crate) fn ran(&mut self, job: &Job, record: Record) {
         self.keys.insert(job.name.into(), Some(job.inputs.clone()));
         self.records.insert(job.name.into(), Ok(record));
@@ -702,13 +772,7 @@ impl RunLedger {
         self.records.insert(name.into(), record);
     }
 
-    pub(crate) fn finish(
-        &self,
-        options: &crate::check::Options,
-        expected: &[crate::jobs::Expected],
-        tree: &str,
-        base: &str,
-    ) -> (&'static str, String) {
+    fn folders(options: &crate::check::Options) -> (Option<&Path>, Option<&Path>) {
         let root = (options.root != Path::new(".")).then_some(options.root.as_path());
         let defaults = options
             .tools
@@ -718,12 +782,21 @@ impl RunLedger {
             .map(|d| d.join("records"));
         let records =
             (defaults.as_ref() != Some(&options.records)).then_some(options.records.as_path());
+        (root, records)
+    }
+
+    pub(crate) fn finish(
+        &self,
+        options: &crate::check::Options,
+        tree: &str,
+    ) -> (&'static str, String) {
+        let (root, records) = Self::folders(options);
         let lines = crate::owed::ledger(
-            expected,
+            &self.expected,
             &self.records,
             &self.keys,
             tree,
-            base,
+            &self.base,
             root,
             records,
         );

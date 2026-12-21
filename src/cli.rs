@@ -138,10 +138,12 @@ fn run_job_command<T>(
     resolve: fn(&Rc<Installed>) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
+    const NOT_CHECKED: &str =
+        "Nothing was checked, so fix the error above and run the same command again.";
     let Some(args) = parse_job_args(words, allow_records) else {
         eprintln!("{USAGE}");
         if allow_records {
-            eprintln!("{}", crate::owed::end_line(&[]));
+            eprintln!("{NOT_CHECKED}");
         }
         return ExitCode::from(2);
     };
@@ -165,7 +167,7 @@ fn run_job_command<T>(
         Err(message) => {
             eprintln!("hard-eng: {message}");
             if allow_records {
-                eprintln!("{}", crate::owed::end_line(&[]));
+                eprintln!("{NOT_CHECKED}");
             }
             ExitCode::FAILURE
         }

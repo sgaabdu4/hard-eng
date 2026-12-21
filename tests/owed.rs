@@ -742,6 +742,7 @@ fn moved(host: &str, file: &str, name: &str) -> Fine {
         "{line}"
     );
     assert_eq!(line.matches(" run hard-eng ").count(), 6);
+    assert_eq!(line.matches("(run-stopped)").count(), 6);
     Ok(())
 }
 
@@ -776,7 +777,7 @@ fn usage_and_preparation_errors_end_without_a_pass() -> Fine {
             );
             assert_eq!(
                 text.lines().last(),
-                Some("Nothing was checked. Fix the error above and run the same command again.")
+                Some("Nothing was checked, so fix the error above and run the same command again.")
             );
         }
     }
@@ -808,7 +809,7 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     let moved = last(&run()?, 1, false);
     assert!(
         moved.starts_with(
-            "0 passed here, 0 failed, 1 owed: dart-analyze (no-key) run hard-eng check "
+            "0 passed here, 0 failed, 1 owed: dart-analyze (run-stopped) run hard-eng check "
         ),
         "{moved}"
     );

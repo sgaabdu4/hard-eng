@@ -141,6 +141,20 @@ pub fn run_as(
             ],
         });
     }
+    let mut ledger = work::RunLedger::default();
+    verify_changed(options, writer, ci, &loaded, &mut ledger).or_else(|error| {
+        ledger.plan_if_missing(&loaded);
+        ledger.stopped(options, error)
+    })
+}
+
+fn verify_changed(
+    options: &Options,
+    writer: Writer,
+    ci: Option<std::ffi::OsString>,
+    loaded: &work::Loaded,
+    ledger: &mut work::RunLedger,
+) -> Result<Summary, CheckError> {
     if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
         return Err(CheckError(format!(
             "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
@@ -151,12 +165,12 @@ pub fn run_as(
     let records = work::absolute(&options.records)?;
     fs::create_dir_all(&records).map_err(io)?;
 
-    let scope = scope(&loaded)?;
+    let scope = scope(loaded)?;
     let tests = scope.tests.clone();
-    let (plans, owners) = plan_starts(&loaded, &tests);
+    let (plans, owners) = plan_starts(loaded, &tests);
     let naming = Naming {
         options,
-        loaded: &loaded,
+        loaded,
         plans: &plans,
         owners: &owners,
         left_out: left_out(options, &records),
@@ -167,12 +181,13 @@ pub fn run_as(
     fs::create_dir_all(&dir).map_err(io)?;
     let dir = fs::canonicalize(dir).map_err(io)?;
     let (ran, tested) = if plans.is_empty() {
-        (None, test_job(&loaded, &dir, &scope, None, reuse.key())?)
+        (None, test_job(loaded, &dir, &scope, None, reuse.key())?)
     } else {
         let (ran, tested) = reuse.obtain(&naming, &dir, &scope)?;
         (Some(ran), tested)
     };
 
+    ledger.completed(&tested);
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -185,28 +200,24 @@ pub fn run_as(
     };
     let coverage_key = || match (&source, &reuse.named, &tested.outcome) {
         (Source::Report(parts), Some(Ok(test)), Outcome::Pass) => {
-            key::coverage(&loaded, test, parts).ok()
+            key::coverage(loaded, test, parts).ok()
         }
         _ => None,
     };
     let before = coverage_key();
-    let (covered, coverage_hit, required) = reuse.coverage(
-        &loaded,
-        &options.tools.bun,
-        &dir,
-        &source,
-        before.as_deref(),
-    )?;
+    let (covered, coverage_hit, required) =
+        reuse.coverage(loaded, &options.tools.bun, &dir, &source, before.as_deref())?;
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let expected = jobs::selected(!lintable.is_empty(), !tested.skipped, !covered.skipped);
-    let mut ledger = work::RunLedger::default();
+    ledger.plan(&loaded.base, expected);
+    ledger.completed(&covered);
     if !coverage_hit && hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
             lines: vec![
                 "a file changed during the run, so no record was written".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
-                ledger.finish(options, &expected, &tree, &loaded.base).1,
+                ledger.invalidated(options),
             ],
         });
     }
@@ -218,7 +229,7 @@ pub fn run_as(
             lines: vec![
                 "a file that verify reads changed during the run, so nothing was stored, no record was written and no result is given".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
-                ledger.finish(options, &expected, &tree, &loaded.base).1,
+                ledger.invalidated(options),
             ],
         });
     }
@@ -227,7 +238,7 @@ pub fn run_as(
         && !covered.skipped
         && matches!(covered.outcome, Outcome::Pass);
     let note = reuse.finish(
-        &loaded,
+        loaded,
         ran.as_ref(),
         &tested.outcome,
         save_coverage.then_some(&covered),
@@ -263,16 +274,9 @@ pub fn run_as(
         ledger.ran(job, record);
     }
     if let Some(disk) = &reuse.disk {
-        crate::check::prior(
-            &mut ledger,
-            &loaded,
-            &stamp,
-            disk,
-            &options.tools.bun,
-            &lintable,
-        );
+        crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable);
     }
-    let (label, end) = ledger.finish(options, &expected, &tree, &loaded.base);
+    let (label, end) = ledger.finish(options, &tree);
     let mut lines: Vec<String> = finished
         .iter()
         .filter(|job| !job.skipped)
