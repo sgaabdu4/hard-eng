@@ -11,6 +11,7 @@ from release_fixture import (
     GITLAB_MOVE_FIX,
     MR_PIPELINE,
     MR_RULE,
+    NEEDS_UNREAD,
     NEVER_ON_MAIN,
     NEVER_ON_RELEASE,
     ON_PUSH,
@@ -494,8 +495,9 @@ def test_an_unknown_shape_is_refused_as_one_the_reader_cannot_read(
     released: Path, name: str, text: str
 ) -> None:
     found, way = refused_on_request(released, name, text)
+    own = NEEDS_UNREAD if "needs" in text else ""
     assert found == [
-        f"{name}: job `deploy` deploys to staging on {way} into `main`{UNREAD}"
+        f"{name}: job `deploy` deploys to staging on {way} into `main`{UNREAD}{own}"
     ]
 
 
