@@ -82,7 +82,7 @@ def needs_lock(root: Path, group: Group, owner: Group) -> bool:
 
 
 def independent_tests(
-    root: Path,
+    root: Path | None,
     ordered: list[tuple[Group, Gate]],
     owner: Group,
     waiting: list[int],
@@ -92,20 +92,19 @@ def independent_tests(
 
     from project_files import keep
 
-    keep("references", ("failed locks",), list).append(owner)
-    kept = [
-        i
-        for i in waiting
-        if ordered[i][1].get("role") in {"lockfiles", "generated", "tests"}
-        and not needs_lock(root, ordered[i][0], owner)
-    ]
-    if os.environ.get("HARD_ENG_PUSH_REF") or not any(
-        ordered[i][1].get("role") == "tests" for i in kept
-    ):
-        print("Dependency setup failed; remaining checks were not run.")
-        return []
-    finished.update(set(waiting).difference(kept))
-    return kept
+    if root is not None and not os.environ.get("HARD_ENG_PUSH_REF"):
+        keep("references", ("failed locks",), list).append(owner)
+        kept = [
+            i
+            for i in waiting
+            if ordered[i][1].get("role") in {"lockfiles", "generated", "tests"}
+            and not needs_lock(root, ordered[i][0], owner)
+        ]
+        if any(ordered[i][1].get("role") == "tests" for i in kept):
+            finished.update(set(waiting).difference(kept))
+            return kept
+    print("Dependency setup failed; remaining checks were not run.")
+    return []
 
 
 def child_groups(group: Group, role: str | None, groups: list[Group]) -> list[Group]:
