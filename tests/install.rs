@@ -1,5 +1,6 @@
 mod scratch;
 mod support;
+mod ws;
 
 use hard_eng::install::{START, marked_block};
 use sha2::{Digest, Sha256};
@@ -894,60 +895,6 @@ fn a_linked_claude_folder_is_read_only_to_check_its_file() -> Tested {
     Ok(())
 }
 
-fn git(dir: &Path, args: &[&str]) -> Tested {
-    let out = hard_eng::work::tool_command(Path::new("git"), dir)
-        .args([
-            "-c",
-            "user.name=fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-        ])
-        .args(args)
-        .output()?;
-    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
-    Ok(())
-}
-
-#[test]
-fn a_block_line_with_no_project_condition_works_in_a_plain_repository() -> Tested {
-    let root = scratch::scratch("install-block-truth")?;
-    let data = scratch::scratch("install-block-truth-data")?;
-    git(&root, &["init", "-q"])?;
-    git(&root, &["commit", "-q", "--allow-empty", "-m", "base"])?;
-    support::write(&root, "notes.txt", "a change\n")?;
-    git(&root, &["add", "--", "notes.txt"])?;
-    git(&root, &["commit", "-q", "-m", "change"])?;
-    let block = marked_block();
-    let lines = block
-        .lines()
-        .filter(|line| line.contains("--base <commit>`"));
-    let mut seen = 0;
-    for line in lines {
-        seen += 1;
-        if line.contains("in a workspace") || line.contains("In a workspace") {
-            continue;
-        }
-        let form = line
-            .split_once("`hard-eng ")
-            .and_then(|(_, rest)| rest.split_once('`'))
-            .map(|(form, _)| form.replace("<commit>", "HEAD~1"))
-            .ok_or("no command form")?;
-        let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
-            .args(form.split(' '))
-            .current_dir(&root)
-            .env("XDG_DATA_HOME", &data)
-            .output()?;
-        assert_eq!(
-            out.status.code(),
-            Some(0),
-            "{line}\n{}",
-            String::from_utf8(out.stderr)?
-        );
-    }
-    assert!(seen >= 6, "{seen} lines with --base");
-    Ok(())
-}
-
 #[test]
 fn a_shell_word_reads_back_as_the_same_bytes_in_sh_and_bash() -> Tested {
     for text in [
@@ -1402,5 +1349,134 @@ fn an_edit_made_while_install_runs_is_kept_and_install_refuses() -> Tested {
     );
     follow(&said, &root)?;
     assert!(read(&root, "AGENTS.md")?.ends_with("\nown line\nappended during install\n"));
+    Ok(())
+}
+
+struct Kind {
+    name: &'static str,
+    root: PathBuf,
+    base: String,
+    workspace: bool,
+    modules: bool,
+    map: bool,
+    repo: Option<ws::Repo>,
+}
+
+fn plain_kind(name: &'static str, files: &[(&str, &str)]) -> Result<Kind, Box<dyn Error>> {
+    let root = scratch::scratch(&format!("install-truth-{name}"))?;
+    ws::git(&root, &["init", "-q"])?;
+    for (path, text) in files {
+        support::write(&root, path, text)?;
+        ws::git(&root, &["add", "--", path])?;
+    }
+    ws::git(&root, &["commit", "-q", "--allow-empty", "-m", "base"])?;
+    let base = ws::git(&root, &["rev-parse", "HEAD"])?;
+    support::write(&root, "notes.txt", "a change\n")?;
+    Ok(Kind {
+        name,
+        root,
+        base,
+        workspace: false,
+        modules: false,
+        map: false,
+        repo: None,
+    })
+}
+
+fn fixture_kind(name: &'static str, modules: bool, map: bool) -> Result<Kind, Box<dyn Error>> {
+    let mut repo = if modules {
+        ws::ready(&format!("install-truth-{name}"))?
+    } else {
+        ws::repo(&format!("install-truth-{name}"), false)?
+    };
+    if !map {
+        ws::git(&repo.root, &["rm", "-q", "--", "hard-eng.json"])?;
+        ws::git(&repo.root, &["commit", "-q", "-m", "no deploy map"])?;
+        repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+    }
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nexport const truthLine = 1;\n",
+    )?;
+    Ok(Kind {
+        name,
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        workspace: true,
+        modules,
+        map,
+        repo: Some(repo),
+    })
+}
+
+fn run_line(kind: &Kind, command: &str) -> Result<Output, Box<dyn Error>> {
+    match (&kind.repo, command) {
+        (Some(repo), "check" | "verify") => repo.run(command),
+        _ => ws::hard_eng(&kind.root, &[command, "--base", &kind.base]),
+    }
+}
+
+#[test]
+fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
+    let kinds = [
+        plain_kind("plain", &[])?,
+        plain_kind(
+            "empty-workspace",
+            &[(
+                "package.json",
+                "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"packages/*\"]}\n",
+            )],
+        )?,
+        fixture_kind("workspace", true, true)?,
+        fixture_kind("not-installed", false, true)?,
+        fixture_kind("no-deploy-map", true, false)?,
+    ];
+    let block = marked_block();
+    let lines: Vec<&str> = block
+        .lines()
+        .filter(|line| line.contains(" --base <commit>`"))
+        .collect();
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    for line in lines {
+        let command = line
+            .split_once("`hard-eng ")
+            .and_then(|(_, rest)| rest.split_once(' '))
+            .map(|(command, _)| command)
+            .ok_or("no command word")?;
+        let lower = line.to_lowercase();
+        let needs_modules = lower.contains("with installed packages");
+        let needs_map = lower.contains("with a deploy map");
+        assert!(lower.contains("in a workspace"), "{line}");
+        for kind in &kinds {
+            let expected =
+                kind.workspace && (kind.modules || !needs_modules) && (kind.map || !needs_map);
+            let out = run_line(kind, command)?;
+            let said = ws::text(&out.stderr);
+            assert_eq!(
+                out.status.code() == Some(0),
+                expected,
+                "{command} in {}: {line}\n{said}",
+                kind.name
+            );
+            if !expected && !kind.workspace {
+                assert!(
+                    said.contains("no package was found"),
+                    "{command} in {}: {said}",
+                    kind.name
+                );
+            }
+        }
+    }
+    let workspace = kinds
+        .get(2)
+        .and_then(|kind| kind.repo.as_ref())
+        .ok_or("workspace kind")?;
+    let check_line = block
+        .lines()
+        .find(|line| line.contains("`hard-eng check "))
+        .ok_or("check line")?;
+    assert!(check_line.contains("format, lint, types and added switch-offs"));
+    let records = workspace.records(&["js-format", "js-lint", "js-types", "switch-offs-added"])?;
+    assert_eq!(records.len(), 4, "{:?}", records.keys());
     Ok(())
 }
