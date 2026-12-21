@@ -9,14 +9,14 @@ Journeys: N/A — only check output changes, with no screen or message journey.
 
 ## Sources + coverage
 
-Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, all four reviews and repair briefs, all read in full.
+Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, all four repair briefs and reviews, the closing review and the exit for area A, all read in full.
 Reviewer: The independent reader found an unsupported rule for existing stops, missing proof of a missing commit, and gaps in the final count, hook paths, stop list, S1 handoff, red evidence, edit limits, safety and report rows. Added those rows and kept existing owed reasons as preservation tests. The Later rows keep the standing authority required by HE-SOURCE-COVERAGE alongside the coordinator ruling.
 Deliverables: None
 
-- Repair 4, A: In scope — A proof command is asked only when the owner's tests gate is not blocked.
-- Repair 4, A: In scope — an install result counts as passed only when it is exactly `True`, for an owner that has an install step.
-- Repair 4, A: In scope — a blocked proof is owed with its reason.
-- Repair 4, A: In scope — a failed lock in package a does not block a proof whose owner has no link to that lock, and whose own install ran and passed.
+- Exit A: In scope — For suites left to CI (`CI_LEAVES` set), `check_regressions` gives exactly develop's result at `6da43067b329`.
+- Exit A: In scope — when a lockfile gate failed, every candidate is owed with the lockfile reason, no command is asked, and the tally reports as on develop.
+- Exit A: In scope — The full local path keeps slice S2.
+- Exit A: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026: "Under CI ownership a failed lock owes every proof, as on develop; a finer rule is its own issue."
 - Repair 4, B: In scope — a Ready parent is progress-checked when its own file changed in any way (a tick-only change too) or when one of its steps changed.
 - Repair 4, B: In scope — a fault in an unrelated plan does not stop the progress check of the others, and each independent fault is counted.
 - Repair 3, N1: In scope — Each stored key keeps the form of `origin/develop`.
@@ -87,7 +87,7 @@ Single source: Keep the form in plan_order, proof wording and recap in run_recap
 
 Blockers: None
 Authority: Autonomous work under the coordinator's batch 25 brief, local commits only. The coordinator authorizes the S1 join, reviews and delivers.
-Repair 4 supersedes the validated-only parent rule. Compare with develop at 6da43067b329. In table A only ci-install-independent-passed, ci-lockfile-independent-passed, local-install-independent-passed and local-lockfile-independent-passed run instead of owing the proof. Each uses its own successful install. The workspace rows set the root result and leave the member without one.
+Repair 4 supersedes the validated-only parent rule. Compare with develop at 6da43067b329. The exit for area A limits the earlier independent proof rules to full local runs. Table A has 20 CI rows matching develop, including a pending workspace sync and a pending generate gate. Of 18 local rows only local-install-independent-passed and local-lockfile-independent-passed differ. The scheduler runs each prerequisite gate before the tests gate in those runs.
 In table B keep the unrelated fault and also report the missing tick for removed and moved with any step flags, and none with either step changed. A new Ready step alone also checks an unchanged parent with a missing tick, even in a clean run. Develop missed that parent and stopped at the unrelated fault.
 Repair 3: The coordinator withdrew the change to stored keys. Keep the identity of a failed gate in memory for this check only. Join S1 after the coordinator confirms it landed, within 44 commits.
 Limit: A failed shared install stops the packages under it, also one with its own install.
@@ -95,10 +95,9 @@ Limit: A refused stage ends the plan checks of that run; the parent progress fau
 
 ## Acceptance + steps
 
-- [ ] Logic: A proof command is asked only when the owner's tests gate is not blocked. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`
-- [ ] Logic: an install result counts as passed only when it is exactly `True`, for an owner that has an install step. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`
-- [ ] Logic: a blocked proof is owed with its reason. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`, `tests/test_regression_owed.py::test_ci_reports_each_blocked_candidate_once`
-- [ ] Logic: a failed lock in package a does not block a proof whose owner has no link to that lock, and whose own install ran and passed. (Repair 4, A) → `tests/test_proof_owner.py::test_proof_prerequisites`
+- [ ] Logic: For suites left to CI (`CI_LEAVES` set), `check_regressions` gives exactly develop's result at `6da43067b329`. (Exit A) → `tests/test_proof_owner.py::test_proof_prerequisites`, `tests/test_proof_owner.py::test_ci_stops_at_an_order_error_after_a_cached_push`, `tests/test_regression_owed.py::test_ci_reports_each_blocked_candidate_once`
+- [ ] Logic: when a lockfile gate failed, every candidate is owed with the lockfile reason, no command is asked, and the tally reports as on develop. (Exit A) → `tests/test_proof_owner.py::test_proof_prerequisites`
+- [ ] Logic: The full local path keeps slice S2. (Exit A) → `tests/test_proof_owner.py::test_proof_prerequisites`, `tests/test_failure_recap.py::test_a_failed_lock_keeps_independent_proofs`
 - [ ] Logic: a Ready parent is progress-checked when its own file changed in any way (a tick-only change too) or when one of its steps changed. (Repair 4, B) → `tests/test_plan_parent.py::test_changed_parent_progress`
 - [ ] Logic: a fault in an unrelated plan does not stop the progress check of the others, and each independent fault is counted. (Repair 4, B) → `tests/test_plan_parent.py::test_changed_parent_progress`
 
