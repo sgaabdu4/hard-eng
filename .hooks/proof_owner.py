@@ -153,7 +153,7 @@ def _head_node(
         if summary.returncode:
             return None
         report.write_text(summary.stdout)
-    return resolve_head_node(root, group, check, cand.path, node)
+    return resolve_head_node(root, group, check, cand.path, node, cwd=cwd)
 
 
 def _head_target(

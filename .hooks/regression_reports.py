@@ -108,9 +108,9 @@ def _context_pos_scope(
 
 
 def _py_gate_scope(
-    root: Path, group: Group, gate: Gate, test_path: str
+    root: Path, group: Group, gate: Gate, test_path: str, cwd: Path | None = None
 ) -> tuple[bool, set[str]]:
-    pkg_dir = root / group["path"]
+    pkg_dir = cwd or root / group["path"]
     root_res = root.resolve()
     test_res = (root / test_path).resolve()
     test_posix = PurePosixPath(test_path)
@@ -222,8 +222,9 @@ def _py_cases(
     rel: str,
     test_path: str,
     node: str,
+    cwd: Path | None = None,
 ) -> tuple[list[ET.Element], set[str], str | None]:
-    in_scope, extra_mods = _py_gate_scope(root, group, gate, test_path)
+    in_scope, extra_mods = _py_gate_scope(root, group, gate, test_path, cwd)
     if not in_scope:
         return [], set(), None
     cls_part, case_name = node.rsplit("::", 1) if "::" in node else (None, node)
@@ -247,9 +248,10 @@ def _py_junit_resolve(
     rel: str,
     test_path: str,
     node: str,
+    cwd: Path | None = None,
 ) -> str | None:
     matched, mods, cls_part = _py_cases(
-        root, group, gate, xml_root, rel, test_path, node
+        root, group, gate, xml_root, rel, test_path, node, cwd
     )
     if not matched or not all(
         c.find("failure") is None
@@ -575,6 +577,7 @@ def resolve_head_node(
     node: str,
     *,
     since: float | None = None,
+    cwd: Path | None = None,
 ) -> str | None:
     """Return the verified nodeid when `gate`'s HEAD report proves `test_path::node` ran and passed, else None."""
     part = gate.get("part")
@@ -614,7 +617,7 @@ def resolve_head_node(
     except (OSError, ValueError, ET.ParseError):
         return None
     if kind == "python-tests" or group.get("language") == "python":
-        return _py_junit_resolve(root, group, gate, xml_root, rel, test_path, node)
+        return _py_junit_resolve(root, group, gate, xml_root, rel, test_path, node, cwd)
     matched = _generic_cases(root, group, xml_root, rel, test_path, node)
     return (
         node
@@ -798,6 +801,7 @@ def judge_junit(
     lang: str = "python",
     exact: str | None = None,
     selected: Selection | None = None,
+    cwd: Path | None = None,
 ) -> str | None:
     short = pre_fix[:12]
     try:
@@ -810,7 +814,9 @@ def judge_junit(
             root, group, gate, node = selected
             rel = _rel_to(path, group["path"])
             if lang == "python":
-                cases, _, _ = _py_cases(root, group, gate, xml_root, rel, path, node)
+                cases, _, _ = _py_cases(
+                    root, group, gate, xml_root, rel, path, node, cwd
+                )
             else:
                 cases = _generic_cases(root, group, xml_root, rel, path, node)
             if (
