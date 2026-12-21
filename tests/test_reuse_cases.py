@@ -1,7 +1,6 @@
 """The repair rules of `reuse`: closed name forms, local checks first, the whole record, two output lines, and which run tested which tree (#1617)."""
 
 import itertools
-import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -19,9 +18,11 @@ from test_reuse_evidence import (
     STEPS,
     WORKFLOW,
     Asked,
+    _called,
     _covered_push_run,
     _host,
     _job,
+    _ran,
     _release,
     _reuse,
     _run,
@@ -170,15 +171,6 @@ def test_a_name_that_cannot_give_the_job_is_not_refused(
     assert lines[:1] == ["reused=true"], lines
 
 
-def _called(asked: Asked, files: dict[str, object]) -> None:
-    folder = asked.root / ".github/workflows"
-    for name, jobs in files.items():
-        text = jobs if isinstance(jobs, str) else json.dumps({"jobs": jobs})
-        (folder / name).write_text(text)
-        with (asked.root / ".git/info/exclude").open("a") as exclude:
-            exclude.write(f"/.github/workflows/{name}\n")
-
-
 INNER = "./.github/workflows/inner.yml"
 DEEP = "./.github/workflows/deep.yml"
 NESTED: dict[str, tuple[dict[str, object], str | None]] = {
@@ -276,6 +268,119 @@ def test_an_inner_job_cannot_take_the_top_level_record(
     else:
         assert lines[0] == "reused=true"
         assert len(asked.calls) == 2
+
+
+FILES: dict[str, object] = {
+    "ci.yml": JOBS | {"shared": {"uses": SHARED}},
+    "shared.yml": {"build": PLAIN, "inner": {"uses": INNER}},
+    "inner.yml": {"unit": PLAIN},
+}
+OTHER = {"extra": PLAIN}
+DIFFERS = "differs from the run's workflow commit {sha}; check out that commit with no local changes, or fetch it."
+RAN: dict[
+    str, tuple[dict[str, object], dict[str, object], dict[str, object], str, str | None]
+] = {
+    "equal-to-the-run": (FILES, {}, {}, "commit", None),
+    "asking-file-differs": (
+        FILES,
+        {"ci.yml": FILES["ci.yml"] | OTHER},
+        {},
+        "commit",
+        f"{WORKFLOW} {DIFFERS}",
+    ),
+    "called-file-differs-at-depth-1": (
+        FILES,
+        {"shared.yml": {"build": PLAIN, "inner": {"uses": INNER}} | OTHER},
+        {},
+        "commit",
+        f".github/workflows/shared.yml {DIFFERS}",
+    ),
+    "called-file-differs-at-depth-2": (
+        FILES,
+        {"inner.yml": {"unit": PLAIN} | OTHER},
+        {},
+        "commit",
+        f".github/workflows/inner.yml {DIFFERS}",
+    ),
+    "called-file-renamed-in-the-run": (
+        FILES,
+        {"inner.yml": None, "other.yml": {"unit": PLAIN}},
+        {},
+        "commit",
+        ".github/workflows/inner.yml is not in the run's workflow commit {sha}; check out that commit, or fetch it.",
+    ),
+    "a-file-with-local-changes": (
+        FILES,
+        {},
+        {"ci.yml": FILES["ci.yml"] | OTHER},
+        "commit",
+        f"{WORKFLOW} {DIFFERS}",
+    ),
+    "commit-not-in-the-clone": (
+        FILES,
+        {},
+        {},
+        "1" * 40,
+        "the run's workflow commit {sha} is not in this clone; fetch it, or check out the commit that the run uses.",
+    ),
+    "variable-not-set": (
+        FILES,
+        {},
+        {},
+        "",
+        "GITHUB_WORKFLOW_SHA is not a commit id, so the workflow files cannot be compared with the run's.",
+    ),
+    "reviewer-run-renamed-the-inner-job": (
+        {
+            "ci.yml": {"test": PLAIN, "integration": {"uses": SHARED}},
+            "shared.yml": {"unit": PLAIN},
+        },
+        {"shared.yml": {"test": PLAIN}},
+        {},
+        "commit",
+        f".github/workflows/shared.yml {DIFFERS}",
+    ),
+}
+
+
+def _write(asked: Asked, files: dict[str, object]) -> None:
+    for name, jobs in files.items():
+        if jobs is None:
+            (asked.root / ".github/workflows" / name).unlink(missing_ok=True)
+        elif name == "ci.yml" and isinstance(jobs, dict):
+            asked.workflow(jobs)
+        else:
+            _called(asked, {name: jobs})
+
+
+@pytest.mark.parametrize("case", RAN)
+def test_each_file_the_rule_read_must_be_the_one_the_run_used(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    files, in_the_run, local, revision, reason = RAN[case]
+    job = "test" if case.startswith("reviewer") else JOB
+    asked = _release(tmp_path, monkeypatch)
+    monkeypatch.setenv("GITHUB_JOB", job)
+    asked.jobs(_job(name=job))
+    _write(asked, files | in_the_run)
+    sha = _ran(asked.root) if revision == "commit" else revision
+    _write(asked, files | {name: None for name in in_the_run if name not in files})
+    _write(asked, local)
+    if sha:
+        monkeypatch.setenv("GITHUB_WORKFLOW_SHA", sha)
+    else:
+        monkeypatch.delenv("GITHUB_WORKFLOW_SHA", raising=False)
+    _code, lines = _reuse(monkeypatch, capsys, asked, job, ran=False)
+    if reason is None:
+        assert lines[0] == "reused=true", lines
+    else:
+        assert (lines, asked.calls) == (
+            ["reused=false", f"Reason: {reason.replace('{sha}', sha)}"],
+            [],
+        )
 
 
 ASKED = ("a-b", "ba_")
