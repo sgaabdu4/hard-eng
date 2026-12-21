@@ -1,5 +1,5 @@
 use crate::decision::Found;
-use crate::record::Outcome;
+use crate::record::{Kind, Outcome, Writer};
 use crate::tools::sha256_hex;
 use std::collections::BTreeMap;
 
@@ -213,9 +213,31 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
         matches!(witness.stage, Stage::BasePush | Stage::ReleasePush) || witness.head_holds_base,
         Reason::HeadLacksBase,
     )?;
-    let Found::Record(record) = &prior.found else {
-        return Err(Reason::NoRecord);
+    let record = match &prior.found {
+        Found::Record(record) => record,
+        Found::NoArtifact => return Err(Reason::NoRecord),
+        Found::Expired => return Err(Reason::RecordExpired),
+        Found::Unreadable(_) => return Err(Reason::RecordUnreadable),
+        Found::Ambiguous => return Err(Reason::RecordAmbiguous),
     };
+    check(
+        matches!(&record.kind, Kind::CheckJob { job: named } if *named == job.name),
+        Reason::OtherJob,
+    )?;
+    let Writer::CiRun {
+        workflow,
+        run_id,
+        attempt,
+    } = &record.writer
+    else {
+        return Err(Reason::ForgedWriter);
+    };
+    check(*workflow == now.workflow, Reason::ForgedWriter)?;
+    check(*run_id == witness.run_id, Reason::OtherRun)?;
+    check(*attempt >= witness.newest_attempt, Reason::OlderAttempt)?;
+    check(*attempt == witness.newest_attempt, Reason::ForgedWriter)?;
+    check(record.result == Outcome::Success, Reason::NotSuccess)?;
+    check(record.subject.tree == now.tree, Reason::OtherTree)?;
     check(
         record.inputs == identity(job, &now.tree, &now.base),
         Reason::OtherInputs,
