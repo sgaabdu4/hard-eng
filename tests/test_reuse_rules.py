@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Iterator
 from itertools import product
 from pathlib import Path
+from textwrap import indent
 from unittest.mock import Mock
 
 import debt
@@ -54,7 +55,7 @@ PLAIN = f"{ASK}: write the reuse step in the plain form."
 ONLY = f"{WORK}: use only if: {GATE}."
 BEFORE = f"{SETUP}: remove if before the reuse step."
 AFTER = f"{ASK}: put at least one gated work step after reuse."
-OTHER = "move other hard-eng.py commands to a job without reuse."
+OTHER = "move the step that names hard-eng.py to a job without reuse."
 SECRET = "remove outside secrets or run this job without reuse."
 
 
@@ -78,7 +79,9 @@ def _check(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
         "name: hard-eng.py reuse\njobs: {}",
         "# hard-eng.py reuse --job tests\njobs: {}",
         "jobs: {a: {steps: [{run: echo reuse}]}}",
-        "jobs: {a: {steps: [{run: hard-eng.py check --name reuse}]}}",
+        "# hard-eng.py reuse --job tests\njobs: {a: {steps: [{run: echo hello}]}}",
+        "jobs: {a: {steps: [{run: echo hello}]}}\n  # hard-eng.py reuse",
+        "jobs: {a: {steps: [{run: echo reuse hard-eng.py}]}}",
         "jobs: {a: {steps: [{run: hard-eng.py reusable}]}}",
         "jobs: {a: {steps: [{run: hard-eng.py reuse-later}]}}",
     ],
@@ -94,13 +97,25 @@ def test_no_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> 
 
 @pytest.mark.parametrize("key", ["name", "shell", "working-directory"])
 def test_trigger(tmp_path: Path, key: str) -> None:
-    _check(tmp_path, _change(f"run: {COMMAND}", f"{key}: {COMMAND}"))
+    text = _change(f"run: {COMMAND}", f"{key}: {COMMAND}\n        run: echo hello")
+    _check(tmp_path, text, *([] if key == "name" else [PLAIN]))
 
 
 def test_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _check(tmp_path, _example() + "[", f"{WORKFLOW}: fix the YAML before using reuse.")
     monkeypatch.setitem(sys.modules, "yaml", None)
-    _check(tmp_path, _example(), f"{WORKFLOW}: run check with PyYAML to verify reuse.")
+    _check(tmp_path, _example())
+    _check(tmp_path, _change("id: prior", "name: prior"))
+    _check(
+        tmp_path,
+        _change(f"run: {COMMAND}", f"name: {COMMAND}\n        run: echo hello"),
+    )
+    _check(
+        tmp_path,
+        f"build:\n  script: {COMMAND}",
+        f".gitlab-ci.yml:2: {GITLAB}",
+        name=".gitlab-ci.yml",
+    )
 
 
 def test_job_key(tmp_path: Path) -> None:
@@ -141,6 +156,8 @@ LAUNCHERS = [
             CALL,
             f"python {CALL}",
             f"python3 -I {CALL}",
+            f" {COMMAND}",
+            f"{COMMAND} ",
             f"uv run python {CALL}",
             f"echo {COMMAND}",
             f"if true; then {COMMAND}; fi",
@@ -158,7 +175,7 @@ LAUNCHERS = [
 )
 def test_launch(tmp_path: Path, command: str, valid: bool) -> None:
     script = command.replace("\n", "\n          ")
-    text = _change(f"run: {COMMAND}", f"run: |\n          {script}")
+    text = _change(f"run: {COMMAND}", f"run: |2\n          {script}")
     if "mise" in command:
         text = text.replace(
             "GH_TOKEN:", "GITHUB_TOKEN: ${{ github.token }}\n          GH_TOKEN:"
@@ -410,7 +427,9 @@ def test_no_reuse_debt(
     if not recorded:
         monkeypatch.setattr(gate_runner, "ROOT", repository)
         monkeypatch.setattr(tool_setup, "ensure_python_runtime", Mock())
-        monkeypatch.setattr(gate_runner.gate_config, "load_groups", Mock(return_value=[]))
+        monkeypatch.setattr(
+            gate_runner.gate_config, "load_groups", Mock(return_value=[])
+        )
         monkeypatch.setattr(gate_runner, "provision_tools", Mock())
         monkeypatch.setattr(gate_runner, "run_gates", Mock())
         monkeypatch.setattr(gate_runner, "FAILED_GATES", [])
@@ -452,16 +471,128 @@ def test_gitlab(tmp_path: Path) -> None:
     _check(
         tmp_path,
         text + f"    - {CALL}\n",
-        f"{name} job tests: remove reuse. It works only on GitHub Actions.",
+        f"{name}:5: {GITLAB}",
         name=name,
     )
     _check(tmp_path, text.replace("reuse", "reusable"), name=name)
     _check(
         tmp_path,
         f"before_script:\n  - {COMMAND}\n",
-        f"{name} before_script: remove reuse. It works only on GitHub Actions.",
+        f"{name}:2: {GITLAB}",
         name=name,
     )
+    _check(
+        tmp_path,
+        f"tests:\n  run: [{{name: prior, script: '{COMMAND}'}}]",
+        f"{name}:2: {GITLAB}",
+        name=name,
+    )
+    _check(tmp_path, f"# {COMMAND}\ntests:\n  script: echo ready", name=name)
+    _check(tmp_path, f"odd: !reference [{COMMAND}]", f"{name}:1: {GITLAB}", name=name)
+
+
+BREAKS = {
+    "single": ("", COMMAND),
+    "backslash": ("|-", COMMAND.replace(" reuse", " \\\nreuse")),
+    "backtick": ("|-", COMMAND.replace(" reuse", " `\nreuse")),
+    "folded": (">-", COMMAND.replace(" reuse", "\nreuse")),
+    "script": ("|", "echo setup\n" + COMMAND + "\necho done"),
+}
+PLACES = [
+    "run",
+    "step env",
+    "job env",
+    "step name",
+    "yaml comment",
+    "shell comment",
+    "script",
+    "before_script",
+    "step list",
+]
+COMMENT = f"{ASK}: remove the commented reuse command."
+GITLAB = "remove reuse. It works only on GitHub Actions."
+
+
+def _scalar(style: str, body: str, spaces: int) -> str:
+    return style + "\n" + indent(body, " " * spaces) if style else body
+
+
+def _table_workflow(place: str, shell: str, style: str, body: str) -> str:
+    setting = "" if not shell else f"shell: {shell}\n        "
+    inert = f"{setting}run: echo ready"
+    if place == "yaml comment":
+        return indent(body, "# ") + "\n" + _change(f"run: {COMMAND}", inert)
+    if place == "job env":
+        return _change(f"run: {COMMAND}", inert).replace(
+            "runs-on:", f"env:\n      TASK: {_scalar(style, body, 8)}\n    runs-on:"
+        )
+    if place == "step env":
+        return _change(f"run: {COMMAND}", inert).replace(
+            "GH_TOKEN:", f"TASK: {_scalar(style, body, 12)}\n          GH_TOKEN:"
+        )
+    if place == "step name":
+        value = f"name: {_scalar(style, body, 10)}\n        {inert}"
+    elif place == "shell comment":
+        value = f"{setting}run: |\n{indent(body, '          # ')}\n          echo ready"
+    else:
+        value = f"{setting}run: {_scalar(style, body, 10)}"
+    return _change(f"run: {COMMAND}", value)
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("shell", ["", "bash", "pwsh"])
+@pytest.mark.parametrize("form", BREAKS)
+def test_command_table(tmp_path: Path, form: str, shell: str, place: str) -> None:
+    style, body = BREAKS[form]
+    if place in ("script", "before_script", "step list"):
+        prefix = f"tests:\n  variables:\n    SHELL: {shell or 'default'}\n"
+        if place == "step list":
+            text = (
+                prefix
+                + "  run:\n    - name: prior\n      script: "
+                + _scalar(style, body, 8)
+            )
+        else:
+            text = prefix + f"  {place}: " + _scalar(style, body, 4)
+        line = next(
+            i for i, row in enumerate(text.splitlines(), 1) if "hard-eng.py" in row
+        )
+        _check(
+            tmp_path, text, f".gitlab-ci.yml:{line}: {GITLAB}", name=".gitlab-ci.yml"
+        )
+        return
+    text = _table_workflow(place, shell, style, body)
+    if place in ("yaml comment", "step name"):
+        _check(tmp_path, text)
+    elif place == "run" and form in ("single", "folded"):
+        _check(tmp_path, text)
+        _check(tmp_path, text.replace(GATE, "always()"), ONLY)
+    elif place == "shell comment":
+        _check(tmp_path, text, COMMENT)
+    else:
+        _check(tmp_path, text, PLAIN.replace(ASK, JOB) if place == "job env" else PLAIN)
+
+
+def test_file_mention(tmp_path: Path) -> None:
+    _check(tmp_path, _change(TEST, "sha256sum .hooks/hard-eng.py"), f"{WORK}: {OTHER}")
+    _check(tmp_path, _change(TEST, f"echo ready # {COMMAND}"), COMMENT.replace(ASK, WORK))
+
+
+@pytest.mark.parametrize(
+    "old,new,where",
+    [
+        ("fetch-depth: 0", f"task: {COMMAND}", SETUP),
+        ("github.token", COMMAND, ASK),
+        (TEST, "hard-eng.py check --name reuse", WORK),
+    ],
+)
+def test_other_ask(tmp_path: Path, old: str, new: str, where: str) -> None:
+    _check(tmp_path, _change(old, new), PLAIN.replace(ASK, where))
+
+
+def test_command_in_job_without_run(tmp_path: Path) -> None:
+    text = f"jobs:\n  tests:\n    env:\n      TASK: {COMMAND}\n    steps: [{{uses: local}}]"
+    _check(tmp_path, text, PLAIN.replace(ASK, JOB))
 
 
 @pytest.mark.parametrize(
