@@ -200,7 +200,6 @@ def coordinator_errors(
     return []
 
 
-HOME_PATH_RE = re.compile(r"(?<![\w.~-])/(?:home|Users)/[A-Za-z0-9_][A-Za-z0-9._-]*")
 SOURCE_START = re.compile(
     r"\[[^\[\]\n]*\]\(|https?://|(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])"
 )

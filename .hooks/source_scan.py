@@ -435,6 +435,38 @@ def reply_candidates(
     return found
 
 
+HOME_ROOTS = ("/home/", "/Users/")
+
+
+def has_home_root(text: str) -> bool:
+    return HOME_ROOTS[0] in text or HOME_ROOTS[1] in text
+
+
+def text_home_paths(name: str, text: str) -> list[str]:
+    if not has_home_root(text):
+        return []
+    from secret_text import home_paths
+
+    return home_paths(name, enumerate(text.splitlines(), 1))
+
+
+def home_diff_headers(diff: str) -> Iterator[str]:
+    """New file headers for patches with a home root on an added line."""
+    for root in HOME_ROOTS:
+        pos = diff.find(root)
+        while pos != -1:
+            line = diff.rfind("\n", 0, pos) + 1
+            if diff[line] == "+":
+                patch = diff.rfind("\ndiff --git ", 0, line) + 1
+                header = diff.find("\n+++ ", patch, line)
+                if header != -1 and header + 1 < line:
+                    yield diff[header + 5 : diff.index("\n", header + 1)]
+                    pos = diff.find("\ndiff --git ", pos)
+                    if pos == -1:
+                        break
+            pos = diff.find(root, pos + 1)
+
+
 def split_outside(line: str) -> list[str]:
     """Split a line at semicolons that are outside quotes and brackets."""
     parts: list[str] = []
