@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
-from plans import _parse_sections
+from plans import _parse_sections, plain_path
 from py_test_boundaries import has_py_test, py_case_unresolvable
 from test_boundaries import (
     TEMPLATE_SUFFIXES,
@@ -44,14 +44,8 @@ def _norm_path(raw: str) -> str:
     return PurePosixPath(raw).as_posix()
 
 
-def _plain(raw: str) -> bool:
-    """A path from the repository root: no leading `/`, no `..` part and no empty part."""
-    parts = raw.split("/")
-    return "" not in parts and ".." not in parts
-
-
 def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
-    if not _plain(raw):
+    if not plain_path(raw):
         return None
     norm = _norm_path(raw)
     return norm if (norm in changed or (root / norm).is_file()) else None
@@ -85,7 +79,7 @@ def full_ordered_rows(
     found: list[OrderedRow] = []
     bad = False
     keep = keep_file or (
-        lambda w: _norm_path(w) if _plain(w) and not w.isspace() else None
+        lambda w: _norm_path(w) if plain_path(w) and not w.isspace() else None
     )
     for match in plan_order.CHECKBOX_REST.finditer(
         sections.get("Acceptance + steps", "")
@@ -456,7 +450,7 @@ def full_order_problem(root: Path, point: str) -> None:
         for path, _, _, files in rows
         for name in (path, *files)
     }
-    paths = {p for p in mocks | tests | screens | features | ordered if _plain(p)}
+    paths = {p for p in mocks | tests | screens | features | ordered if plain_path(p)}
     branch = plan_order.Branch(root, point, plan_order.read_history(root, point, paths))
     problems, candidates = _full_order_problems(
         branch, found, sorted(mocks), patterns, screens
