@@ -17,4 +17,15 @@ if [ "$listed" -eq 0 ]; then
     echo "gate: no test is listed. At least one real test must run." >&2
     exit 1
 fi
-cargo test --locked
+guard=$(mktemp -d)
+trap 'rm -f "$guard/accessed"; rmdir "$guard"' EXIT
+export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export HARD_ENG_TEST_GUARD="$guard"
+export XDG_DATA_HOME="$guard"
+status=0
+cargo test --locked || status=$?
+if [ -e "$guard/accessed" ]; then
+    echo "gate: a test used the caller's data folder. Give it a private XDG_DATA_HOME." >&2
+    exit 1
+fi
+exit "$status"

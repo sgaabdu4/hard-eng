@@ -242,6 +242,19 @@ pub fn data_dir(xdg: Option<&str>, home: Option<&str>) -> Result<PathBuf, ToolsE
 
 pub fn data_dir_from_env() -> Result<PathBuf, ToolsError> {
     let xdg = std::env::var("XDG_DATA_HOME").ok();
+    if let Some(guard) = std::env::var_os("HARD_ENG_TEST_GUARD") {
+        let root = xdg.as_deref().map(Path::new);
+        let caller = std::env::var_os("HARD_ENG_TEST_DATA_HOME");
+        if xdg.as_deref().is_none_or(str::is_empty)
+            || root == Some(Path::new(&guard))
+            || root == caller.as_deref().map(Path::new)
+        {
+            let _ = fs::File::create_new(Path::new(&guard).join("accessed"));
+            return Err(ToolsError::Io(
+                "a test used the caller's data folder. Give it a private XDG_DATA_HOME".into(),
+            ));
+        }
+    }
     let home = std::env::var("HOME").ok();
     data_dir(xdg.as_deref(), home.as_deref())
 }
