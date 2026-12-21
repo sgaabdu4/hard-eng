@@ -213,6 +213,19 @@ def _group_path_found(text: str, name: str, file: Path) -> bool:
     return _template_fits(text, leaf, at, file)
 
 
+def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
+    from requirement_registry import registry_entries, requirement_tests
+
+    entries, _ = registry_entries(root)
+    tests = requirement_tests(root)
+    return sorted(
+        requirement
+        for requirement in requirements
+        if entries.get(requirement, ("retired",))[0] == "retired"
+        or requirement not in tests
+    )
+
+
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
     missing = []
     texts: dict[Path, str] = {}
