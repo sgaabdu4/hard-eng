@@ -7,6 +7,7 @@ from pathlib import Path
 import bun_reach
 import gate_schedule
 import pytest
+import regression_commands
 import test_regression_owed as owed
 from conftest import commit
 from plan_order import RegressionCandidate
@@ -119,3 +120,32 @@ def test_deno_package(repository: Path, ci: Owe, fix: str, package: str) -> None
     reason = f"Hard Eng has no run before the fix for deno tests of {package}/tests"
     assert ci(_bare(), [cand], watch=starts) == _expect(reason, f"{path}::tax")
     assert starts == []
+
+
+@pytest.mark.parametrize("head,offline", [(True, False), (True, True), (False, False)])
+def test_uv_rights(repository: Path, head: bool, offline: bool) -> None:
+    tools = ["pytest", "pytest-cov", "pytest-xdist"]
+    prefix = ["uv", "run", *(["--offline"] if offline else [])]
+    for tool in tools:
+        prefix.extend(["--with", tool, "--upgrade-package", tool])
+    group = _python_group(cmd=[*prefix, "pytest", "-n", "auto"])
+    tree = repository if head else repository.parent / "tree"
+    tree.mkdir(exist_ok=True)
+    built = regression_commands.build_run(
+        repository,
+        tree,
+        group,
+        group["checks"][0],
+        TEST,
+        "test_tax",
+        "test_tax",
+        scratch=repository.parent if head else None,
+    )
+    assert built is not None
+    cmd = built[0]
+    if head:
+        assert cmd[: len(prefix)] == prefix
+    else:
+        assert "--offline" in cmd and "--no-sync" in cmd
+        assert "--upgrade-package" not in cmd
+    assert [cmd[i + 1] for i, word in enumerate(cmd) if word == "--with"] == tools
