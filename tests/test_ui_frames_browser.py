@@ -528,7 +528,9 @@ def test_capture_waits_for_content_the_page_fetches_after_load(
 
 
 @pytest.mark.parametrize(
-    ("steps", "pause"), [(5, 0.3), (3, 0.65)], ids=["fast", "slow"]
+    ("steps", "pause", "late"),
+    [(5, 0.3, ""), (3, 0.65, ""), (3, 0.65, "now"), (3, 0.65, "later")],
+    ids=["fast", "slow", "src-after-insert", "src-in-a-later-step"],
 )
 def test_capture_waits_for_scripts_the_page_loads_after_load(
     tmp_path: Path,
@@ -538,6 +540,7 @@ def test_capture_waits_for_scripts_the_page_loads_after_load(
     monkeypatch: pytest.MonkeyPatch,
     steps: int,
     pause: float,
+    late: str,
 ) -> None:
     monkeypatch.setattr(Provider, "chain", steps)
     monkeypatch.setattr(Provider, "pause", pause)
@@ -545,6 +548,13 @@ def test_capture_waits_for_scripts_the_page_loads_after_load(
         "addEventListener('load', () => document.head.append(Object.assign("
         f"document.createElement('script'), {{ src: '{provider}/step1.js' }})));"
     )
+    if late:
+        put = f"s.src = '{provider}/step1.js'"
+        put = put if late == "now" else f"setTimeout(() => {{ {put}; }}, 50)"
+        chain = (
+            "addEventListener('load', () => { const s = document.createElement('script');"
+            f" document.head.append(s); {put}; }});"
+        )
     (tmp_path / "pages/blank.html").write_text("<!doctype html><title>B</title>")
     page = host_page("/blank.html", chain).replace("<iframe", "<iframe hidden")
     assert capture(tmp_path, site, browser, page, "#total") == 0
