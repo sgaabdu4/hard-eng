@@ -17,6 +17,7 @@ from conftest import commit, fake_cli, git
 from test_challenge import record_of
 from test_challenge_carry import carries, carries_as_a_same_change_rebase
 from test_challenge_delta import review_now
+from test_gate_speed import counted_git
 
 FIRST = "src/a.py:3 `must fix` the list is read while it is empty\nVERDICT: findings"
 LINES = "".join(f"line_{number} = {number}\n" for number in range(1, 7))
@@ -524,18 +525,47 @@ def change_paths(branch: Path, short: str) -> None:
     git(branch, "mv", f"renamed_{short}.py", f"renamed_{short}_new.py")
 
 
+AT_P, NOT_AT_P = "at the previous base", "not at the previous base"
+AT_L, NOT_AT_L = "at the last reviewed head", "not at the last reviewed head"
+DELETED_PATH_ROWS = {
+    (AT_P, AT_L, "deleted"): ("deleted_repair.py", "repair"),
+    (AT_P, AT_L, "old path of a rename"): ("renamed_repair.py", "repair"),
+    (AT_P, NOT_AT_L, "deleted"): ("deleted_before.py", "first_change"),
+    (AT_P, NOT_AT_L, "old path of a rename"): ("renamed_before.py", "first_change"),
+    (NOT_AT_P, AT_L, "deleted"): ("both_deleted.py", "repair"),
+    (NOT_AT_P, AT_L, "old path of a rename"): ("both_renamed.py", "repair"),
+    (NOT_AT_P, NOT_AT_L, "deleted"): ("joined_deleted.py", "repair"),
+    (NOT_AT_P, NOT_AT_L, "old path of a rename"): ("joined_renamed.py", "repair"),
+    ("branch added", "a repair removed", "deleted"): ("branch_deleted.py", "repair"),
+    ("branch added", "a repair removed", "old path of a rename"): (
+        "branch_renamed.py",
+        "repair",
+    ),
+    ("on the old base", "the base move removed", "deleted"): ("dropped.py", "base"),
+}
+
+
+def drop_paths(branch: Path, stem: str) -> None:
+    (branch / f"{stem}_deleted.py").unlink()
+    git(branch, "mv", f"{stem}_renamed.py", f"{stem}_renamed_new.py")
+
+
+@pytest.mark.parametrize("join", ["rebase", "merge"])
 def test_origin_of_each_path_state_and_change_time(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, join: str
 ) -> None:
     monkeypatch.setenv("CLAUDECODE", "1")
     git(branch, "checkout", "-q", "main")
     for short in CHANGE_TIMES.values():
         for stem in ("edited", "deleted", "renamed", "untouched"):
             (branch / f"{stem}_{short}.py").write_text(LINES)
+    (branch / "dropped.py").write_text(LINES)
     commit(branch, "main adds the files")
     git(branch, "checkout", "-q", "feature")
     git(branch, "rebase", "-q", "main")
     change_paths(branch, "before")
+    for name in ("both_deleted", "both_renamed", "branch_deleted", "branch_renamed"):
+        (branch / f"{name}.py").write_text(LINES)
     run(
         branch,
         tmp_path,
@@ -543,17 +573,34 @@ def test_origin_of_each_path_state_and_change_time(
         "edited_before.py:2 must fix: x\nVERDICT: findings",
     )
     last = git(branch, "rev-parse", "HEAD")
+    git(branch, "checkout", "-q", "main")
+    for name in ("joined_deleted", "joined_renamed", "both_deleted", "both_renamed"):
+        (branch / f"{name}.py").write_text(LINES)
+    (branch / "dropped.py").unlink()
+    commit(branch, "the base move adds and removes files")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, *(["rebase", "-q"] if join == "rebase" else ["merge", "-q"]), "main")
     change_paths(branch, "repair")
+    for stem in ("joined", "both", "branch"):
+        drop_paths(branch, stem)
     head = commit(branch, "repair")
     point = git(branch, "merge-base", "HEAD", "main")
     rows = list(itertools.product(PATH_STATES, CHANGE_TIMES))
     found = {}
-    for state, time in rows:
-        text = f"{path_of(state, time)}:2 must fix: x\nVERDICT: findings"
-        counts = challenge_tree.finding_origins(branch, (head, point), last, text)
+    for key, cited in [
+        *((row, path_of(*row)) for row in rows),
+        *((row, path) for row, (path, _) in DELETED_PATH_ROWS.items()),
+    ]:
+        text = f"{cited}:2 must fix: x\nVERDICT: findings"
+        with counted_git() as starts:
+            counts = challenge_tree.finding_origins(branch, (head, point), last, text)
         assert counts is not None
-        found[state, time] = [kind for kind, number in counts.items() if number]
-    assert found == {
+        assert len(starts) == 3, starts
+        found[key] = [kind for kind, number in counts.items() if number]
+    with counted_git() as starts:
+        challenge_tree.finding_origins(branch, (head, point), None, text)
+    assert len(starts) == 1, starts
+    assert found == {row: [kind] for row, (_, kind) in DELETED_PATH_ROWS.items()} | {
         (state, time): [
             "base"
             if state == "untouched" or time == "none"
