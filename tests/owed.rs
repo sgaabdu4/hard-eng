@@ -506,7 +506,7 @@ fn shell(
     }
     Ok(command
         .current_dir(cwd)
-        .env("PATH", format!("{}:{path}", bin.display()))
+        .env("PATH", format!("{}:{path}", hard_eng::git::path_text(bin)?))
         .env("XDG_DATA_HOME", &repo.xdg)
         .args(["-c", line])
         .output()?)
@@ -696,7 +696,11 @@ exec '{}' "$@""#,
             ws::text(&git.stdout).trim()
         ),
     )?;
-    Ok(format!("{}:{}", dir.display(), std::env::var("PATH")?))
+    Ok(format!(
+        "{}:{}",
+        hard_eng::git::path_text(&dir)?,
+        std::env::var("PATH")?
+    ))
 }
 
 #[test]
@@ -766,7 +770,10 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     let dart = sdk.join("bin/dart");
     fs::create_dir_all(sdk.join("bin"))?;
     fs::write(sdk.join("version"), "3.14.1")?;
-    let path = format!("{}:/usr/bin:/bin", sdk.join("bin").display());
+    let path = format!(
+        "{}:/usr/bin:/bin",
+        hard_eng::git::path_text(&sdk.join("bin"))?
+    );
     repo.root = repo.root.join("app");
     fs::create_dir(&repo.root)?;
     fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
