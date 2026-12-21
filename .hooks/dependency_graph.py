@@ -564,6 +564,33 @@ def shared_for(
     return [*installs, groups[-1]]
 
 
+def names_migrated_caller(root: Path, base: str, reason: str) -> bool:
+    """Whether the reason names a sibling workflow whose permissions an update migrated."""
+    from update import is_sibling_workflow
+
+    name = reason.partition(" ")[0]
+    if not is_sibling_workflow(name):
+        return False
+    from ci_mise_cache import migrated_callers
+
+    return bool(migrated_callers(root, base, [name]))
+
+
+def own_reason(
+    root: Path, base: str, names: set[str], by_path: dict[str, Group]
+) -> str | None:
+    """Why these project changes reach every package, or None when they do not."""
+    from gate_config import packages_for
+
+    reached = packages_for(root, base, names, by_path)
+    if isinstance(reached, str):
+        return reached
+    if reached != set(by_path):
+        return None
+    name = next(n for n in sorted(names) if packages_for(root, base, {n}, by_path))
+    return f"the project's own changes reach every package, {name} among them."
+
+
 def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str]:
     """A file of another language than its group is also read by the nearest group above it of its own."""
     suffix = Path(name).suffix
