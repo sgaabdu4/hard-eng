@@ -2,23 +2,28 @@
 
 import inspect
 import json
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 import change_size
 import debt
 import gate_config
+import gate_schedule
 import plans
 import process_group
+import project_files
 import pytest
 import test_shards
 from conftest import commit, git
-from gate_config import DEBT_FILE
+from gate_config import DEBT_FILE, Gate, Group
 from test_debt_layouts import APPLE, update_project
 from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
-from test_regression_red import _python_group
+from test_plan_order import PLAN, plan, write
+from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
 
 shard_project = test_shards.shard_project
 BLOCK = "Hard Eng: every failure of this run"
@@ -362,3 +367,212 @@ def test_a_passing_run_prints_no_block(
 ) -> None:
     out = _finish(repository, capsys, monkeypatch, [])
     assert not [line for line in out if line.startswith(BLOCK)]
+
+
+CALC = "tests/test_calc.py"
+TAX = f"{CALC}::test_tax"
+FORM = (
+    f"{PLAN}: the Same cause line names a fix, so it needs an acceptance row that "
+    "starts `- [ ] Regression:` and names, each in backticks, the test as "
+    "`<test path>::<test>` and each file that the fix changes; the test fails before "
+    "the fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
+)
+FAILED = "Hard Eng: regression proofs: 0 proved, 1 failed, 0 owed."
+
+
+def _history(root: Path, extra: str = "", *, correct: bool = False) -> tuple[str, str]:
+    row = f"- [ ] Regression: `{TAX}` fixes `src/calc.py`"
+    check = "total(1) == 2" if correct else "total(0) == 0"
+    base, before = _setup_calc_fix(
+        root,
+        f"from src.calc import total\n\ndef test_tax():\n    assert {check}\n",
+        "def total(x): return x * 2\n",
+        f"{row}\n{extra}",
+    )
+    return base, f"`{TAX}` {PASSES.replace('abc123456789', before[:12])}"
+
+
+def _checked(
+    root: Path,
+    base: str,
+    groups: list[Group],
+    capsys: pytest.CaptureFixture[str],
+    gates: list[str] | None = None,
+) -> tuple[bool, list[str], int]:
+    capsys.readouterr()
+    with (
+        project_files.keeping("references"),
+        (root / ".git/lock").open("w+") as lock,
+    ):
+        stage, late = change_size.deferred_stage(root, base, "Ready", False, True)
+        refused = debt.refused_at_end(late)
+        with patch.object(subprocess, "Popen", wraps=subprocess.Popen) as starts:
+            failed = process_group.finish_check(
+                lock,
+                root,
+                base,
+                (None, frozenset(), 0.0, True),
+                (refused or bool(gates), stage, gates or [], late, []),
+                (False, False, None, None, groups),
+            )
+    return failed, capsys.readouterr().out.splitlines(), starts.call_count
+
+
+@pytest.mark.parametrize("fault", ["features/a/PLAN.md", PLAN], ids=["other", "same"])
+def test_a_deferred_fault_keeps_another_plans_skip_and_proof(
+    repository: Path, capsys: pytest.CaptureFixture[str], fault: str
+) -> None:
+    base, proof = _history(repository)
+    content = (repository / PLAN).read_text() if fault == PLAN else plan()
+    write(repository, fault, content.replace("## Risks + recovery", ""))
+    commit(repository, "plan lacks a section")
+    report = _write_py_report(repository, CALC, ["test_tax"])
+    report.write_text(
+        report.read_text().replace(
+            "</testsuite>",
+            '<testcase name="test_works"><skipped/></testcase></testsuite>',
+        )
+    )
+    failed, out, _ = _checked(repository, base, [_python_group()], capsys)
+    assert failed
+    assert out == [
+        "FAIL plan acceptance tests were skipped: test_works",
+        f"FAIL {proof}",
+        FAILED,
+        f"{BLOCK} (3):",
+        f"  plan fault: {fault}: plan needs one filled '## Risks + recovery' section",
+        f"  regression proof failed: {proof}",
+        "  plan test skipped: test_works",
+        f"Hard Eng: verification failed; 3 failures that are not gates are listed above; {BLOCKED}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad", [f"`{TAX}`", "`src/calc.py`"], ids=["no-file", "no-test"]
+)
+def test_a_malformed_row_keeps_the_good_row(
+    repository: Path, capsys: pytest.CaptureFixture[str], bad: str
+) -> None:
+    base, proof = _history(repository, f"- [ ] Regression: {bad}")
+    _write_py_report(repository, CALC, ["test_tax"])
+    failed, out, _ = _checked(repository, base, [_python_group()], capsys)
+    extra = (
+        []
+        if TAX in bad
+        else [
+            (
+                f"  plan fault: {PLAN}: Acceptance + steps line needs a `path::test name` "
+                f"reference, a requirement ID or N/A — reason: Regression: {bad}"
+            )
+        ]
+    )
+    count = len(extra) + 2
+    assert failed
+    assert out == [
+        f"FAIL {proof}",
+        FAILED,
+        f"{BLOCK} ({count}):",
+        *extra,
+        f"  plan fault: {FORM}",
+        f"  regression proof failed: {proof}",
+        f"Hard Eng: verification failed; {count} failures that are not gates are listed above; {BLOCKED}",
+    ]
+
+
+def test_a_cached_push_keeps_the_good_row_when_full_history_fails(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base, proof = _history(repository, "- [ ] Pin: N/A — no file")
+    _write_py_report(repository, CALC, ["test_tax"])
+    commit(repository, "head result")
+    with monkeypatch.context() as push:
+        push.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
+        change_size.judged_stage(repository, base, "Ready", quick=False)
+    failed, out, _ = _checked(repository, base, [_python_group()], capsys)
+    pin = (
+        f"{PLAN}: a Pin row needs an acceptance row that starts `- [ ] Pin:` and "
+        "names, each in backticks, the test as `<test path>::<test>` and each file "
+        "that the refactor changes"
+    )
+    assert failed
+    assert out == [
+        f"FAIL {pin}",
+        f"FAIL {proof}",
+        FAILED,
+        f"{BLOCK} (2):",
+        f"  regression proof failed: {pin}",
+        f"  regression proof failed: {proof}",
+        f"Hard Eng: verification failed; {TWO}; {BLOCKED}",
+    ]
+
+
+def test_a_failed_lock_keeps_independent_proofs(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base, proof = _history(repository)
+    other = "lib/child/tests/test_more.py"
+    path = repository / PLAN
+    row = f"- [ ] Regression: `{other}::test_more` fixes `lib/value.py`"
+    path.write_text(path.read_text().replace("## Baseline", f"{row}\n## Baseline"))
+    commit(repository, "second row")
+    write(repository, other, "def test_more(): assert True\n")
+    commit(repository, "second test")
+    write(repository, "lib/value.py", "value = 2\n")
+    commit(repository, "second fix")
+    lock: Gate = {"name": "locked", "role": "lockfiles", "command": ["false"]}
+    groups: list[Group] = [
+        {"path": "lib", "checks": [lock]},
+        _python_group("lib/child"),
+        _python_group(),
+    ]
+    monkeypatch.setattr(process_group, "INSTALLS", {})
+    ran: list[str] = []
+
+    def run(group: Group, gate: Gate) -> bool:
+        ran.append(f"{group['path']}/{gate['name']}")
+        if gate is lock:
+            process_group.note_install(
+                process_group.install_key(group), "lockfiles", True
+            )
+            return True
+        _write_py_report(repository, CALC, ["test_tax"])
+        return False
+
+    checks = [(g, gate) for g in groups for gate in g["checks"]]
+    assert gate_schedule.run_checks(checks, run, groups) is not False
+    failed, out, _ = _checked(repository, base, groups, capsys, ["lib/locked"])
+    assert failed
+    assert out == [
+        f"FAIL {proof}",
+        (
+            "Hard Eng: regression proof owed: a lockfile gate failed in this check; "
+            f"a check in which it passes proves it: `{other}::test_more`."
+        ),
+        "Hard Eng: regression proofs: 0 proved, 1 failed, 1 owed.",
+        f"{BLOCK} (2):",
+        "  gate failed: lib/locked",
+        f"  regression proof failed: {proof}",
+        (
+            "Hard Eng: verification failed in lib/locked; 1 failure that is not a gate "
+            f"is listed above; {BLOCKED}"
+        ),
+    ]
+    assert ran == ["lib/locked", "./tests"]
+
+
+def test_a_clean_run_keeps_its_output_and_starts(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, _ = _history(repository, correct=True)
+    _write_py_report(repository, CALC, ["test_tax"])
+    failed, out, starts = _checked(repository, base, [_python_group()], capsys)
+    assert not failed
+    assert out == [
+        "Hard Eng: regression proofs: 1 proved, 0 failed, 0 owed.",
+        "Hard Eng: planning checks passed — ready for build within the authorized scope.",
+    ]
+    assert starts == 11

@@ -796,11 +796,11 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 repository,
                 base,
                 (None, frozenset(), 0.0, verify_plan),
-                (False, "Complete", [], late, []),
+                (bool(late), "Complete", [], late, []),
                 (quick, static, shard, gate, groups),
             )
-            assert calls == [], (quick, static, shard, gate, verify_plan, late, env_val)
-            assert not failed
+            assert calls == ([(repository, base, shard)] if late else [])
+            assert failed is bool(late)
 
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
