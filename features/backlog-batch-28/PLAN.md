@@ -9,7 +9,7 @@ Journeys: N/A — a local check reads pipeline files. No screen or message flow.
 
 ## Sources + coverage
 
-Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full; round 1 review read in full; batch 28 repair 1 brief read in full
+Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full; round 1 review read in full; batch 28 repair 1 brief read in full; round 2 review and batch 28 repair 2 brief read in full
 Reviewer: The second reader found missing proof, limits and report rows, earlier work marked later, and launch and key choices without evidence. Added the rows, distinguished prior work and identified choices and sources.
 Deliverables: None
 
@@ -47,8 +47,12 @@ Deliverables: None
 - Repair 4, finding 9, case A: In scope — no hook path loads `reuse_rules` or compiles a new pattern
 - Repair 4, finding 9, case B: In scope — the check that pre-push starts loads `reuse_rules` one time
 - Repair 5, findings 10 to 12: In scope — a fixture workflow must be able to produce, on the host, the step conclusions of its row
-- Brief, cost guard: In scope — one substring test for each workflow file and no import, no parse and no process
-- Brief, negative: In scope — plain word "reuse" or "reusable" in any other place gives no finding and no load
+- Repair 2, filter: In scope — the result through `workflow_reuse_hits` equals the result of `reuse_hits` called directly on the same file
+- Repair 2, cost: In scope — a file that holds both words and asks no reuse (a comment, a step name, two unrelated values) costs one import of `reuse_rules` and one YAML parse
+- Repair 2, absent words: In scope — A file that lacks one of the two words costs no import, no parse and no compile
+- Repair 2, step values: In scope — Make it read every string value of the step
+- Repair 2, limit: In scope — a request whose words are hidden inside the word itself with a YAML escape, or that is built at run time (a variable, an expression, a script file), is not read
+- Repair 2, permissions: In scope — each job that reaches the internal skip states `checks: read`
 - Brief, findings: In scope — each must fail the real check entry (through `whole_project`, not only the module function), with the finding words asserted
 - Brief, fixture: In scope — Each planted case is that block with one change
 - Brief, gate forms: In scope — the gate under `&&`, `||`, `!`, with `always()`, with another step's id, with the output of another name, with `==` in place of `!=`, with `'false'`, with no quotes
@@ -62,7 +66,7 @@ Deliverables: None
 - Brief, command and previous work: In scope — No change to the `reuse` command or its rules
 - Repair boundaries: In scope — No push, no PR, no `challenge`.
 - Brief, imports: In scope — must join `known_first_party` in the import sort settings
-- Brief, branch: In scope — at most 24 commits on the branch
+- Repair 2, branch: In scope — at most 31 commits on the branch in all
 - Brief, working rules: In scope — Run focused tests directly, one pytest process, no `-n`
 - Brief, order: In scope — test commits that are red on the unchanged code, then the code that makes them green, in at most three pairs
 - Brief, checks: In scope — static, then quick
@@ -93,6 +97,8 @@ Decision: Plain launchers before `.hooks/hard-eng.py reuse --job KEY` are `pytho
 Decision: The host also documents job snapshot and cache-mode and step background, wait, wait-all, cancel and parallel. Keep all refused. No other key is added. The file cannot prove what arbitrary scripts or actions do. Limit the check to the brief's syntax, keys and secrets. Refuse an unreadable candidate.
 Decision: Repair 1 replaces the earlier trigger and cost assumptions. Only the exact dotted spelling `secrets.GITHUB_TOKEN` is exempt. `github.token` stays allowed. Every other whole word secrets, in any case, is refused even inside quotes. Leave the shared expression reader unchanged.
 Decision: Scan GitHub values for the filename followed by the reuse token. A step name alone is descriptive. Keep shell comments inside script blocks and refuse commented commands. Move any other step naming the file out of the reuse job. These safe refusals avoid interpreting shell syntax. Without PyYAML the GitHub rule returns no findings like workflow_blocking and ci_cache. CI with PyYAML judges the shape. GitLab is a text check even without PyYAML. [GitLab run](https://docs.gitlab.com/ci/yaml/#run) documents an experimental list of named steps with script or step.
+Decision: Repair 2 replaces the line reader. Test only for raw `reuse` and `hard-eng.py`, plus `jobs` on GitHub. A line reader can mistake a matrix value for a label or miss a YAML separator. The command does not enforce these checks later, so accept the extra load and let the parsed values decide. Point 1 labels and comments and point 2 separate values still pass. Against b3189ea12 the three escaped separators (hex, short and long Unicode) must now report the bad gate, the three matrix name cases (include, version, cases) must report the misplaced command and the three work variables (CHECK, HE, PY) must report the file mention. The [Checks permissions table](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps#repository-permissions-for-checks) requires read access for check runs (coordinator, 21 Dec 2026).
+Decision: Round 3 is final. Judge the filter by the two results. Remove and document any rule part that refuses a correct workflow. Hidden requests are the stated limit. Any other fix may only remove or narrow, with the same reviewer checking its reproductions.
 
 ## Acceptance + steps
 
@@ -123,15 +129,19 @@ Decision: Scan GitHub values for the filename followed by the reuse token. A ste
 - [x] Logic: the release rule tests pass unchanged (Brief tests, issue suggestion 3) → `tests/test_release_staging.py::test_a_staging_deploy_that_a_release_request_starts_is_refused_on_github` plus test_release_deploys.py, test_release_real_forms.py and test_release_shapes.py.
 - [x] Logic: read each string value at any depth of the job mapping and of the workflow-level `env`, as raw text (repair 1, findings 1 and 2) → `tests/test_reuse_rules.py::test_raw_secret` reject format, indexed, mixed-case and unwrapped reads. Reproduce the shared reader cut separately on develop.
 - [x] Logic: Every `CI reuse` finding blocks (repair 2, finding 3) → `tests/test_reuse_rules.py::test_no_reuse_debt` exercise adopt and a changed secret against an old entry. Add just CI reuse to `.hooks/debt.py` NEVER_RULES.
-- [x] Logic: A file with no candidate loads no module (repair 3, finding 4) → `tests/test_reuse_rules.py::test_no_load` exclude YAML comments even above real jobs. Follow workflow_blocking and ci_cache when PyYAML is absent.
+- [x] Logic: A file with no candidate loads no module (repair 3, finding 4) → `tests/test_reuse_rules.py::test_no_load` only raw candidates reach the structure reader.
 - [x] Logic: Shell comments and file mentions (findings 5 and 6) stay refused (repair 3, findings 5 and 6) → `tests/test_reuse_rules.py::test_file_mention` and the generated table check both repairs.
 - [x] Logic: whatever the line breaks, continuation marks or shell (repair 3, finding 7) → `tests/test_reuse_rules.py::test_command_table` cover all 135 combinations of five line forms, three shells and nine places. Include ordered tokens outside run and ignore step names.
 - [x] Logic: the rule needs no job structure (repair 3, finding 8) → `tests/test_reuse_rules.py::test_gitlab` and the table catch script, before_script and the named step list with one file and line finding.
 - [x] Logic: no hook path loads `reuse_rules` or compiles a new pattern (repair 4, finding 9, case A) → N/A — hook_work.py against d87da82a5928 passed both verdicts on all five entries. Standard pre-push held at 1,988 imports, 2,736 opens and 4,536 regex compiles.
 - [x] Logic: the check that pre-push starts loads `reuse_rules` one time (repair 4, finding 9, case B) → N/A — the same base and the checked example with both workflow gates, offline. One import, four opens and 18 regex compiles added. Both sides started 83 processes and passed all five gates. Counts increased as expected for this case. CPU stayed within the control band.
 - [x] Logic: a fixture workflow must be able to produce, on the host, the step conclusions of its row (repair 5, findings 10 to 12) → `tests/test_reuse_rules.py::test_records` keep checkout, skip optional setup, read the prior output in the script and give the gate its base and token. Inspect the other five rows.
-- [x] Logic: one substring test for each workflow file and no import, no parse and no process (Brief, cost guard) → `tests/test_reuse_rules.py::test_no_load` and inspect the lazy import. No call into release_deploys, release_staging or release_conditions.
-- [x] Logic: plain word "reuse" or "reusable" in any other place gives no finding and no load (Brief, negative) → `tests/test_reuse_rules.py::test_no_load`.
+- [ ] Logic: the result through `workflow_reuse_hits` equals the result of `reuse_hits` called directly on the same file (repair 2, filter) → `tests/test_reuse_rules.py::test_command_table` compare every original row and every review input through both entries.
+- [ ] Logic: a file that holds both words and asks no reuse (a comment, a step name, two unrelated values) costs one import of `reuse_rules` and one YAML parse (repair 2, cost) → N/A — measure the first load on one GitHub file, including imports, opens, regex compiles, YAML parses and time. It gets no finding.
+- [ ] Logic: A file that lacks one of the two words costs no import, no parse and no compile (repair 2, absent words) → `tests/test_reuse_rules.py::test_no_load` plus all five hook entries against d87da82a5928.
+- [ ] Logic: Make it read every string value of the step (repair 2, step values) → `tests/test_reuse_rules.py::test_command_table` use the secret scan’s one reader for other Hard Eng commands.
+- [ ] Logic: a request whose words are hidden inside the word itself with a YAML escape, or that is built at run time (a variable, an expression, a script file), is not read (repair 2, limit) → N/A — state the limit in the guidance. Keep literal words separated by escaped spaces in scope.
+- [ ] Logic: each job that reaches the internal skip states `checks: read` (repair 2, permissions) → `tests/test_reuse_rules.py::test_example` and `tests/test_reuse_rules.py::test_records` read the permission in the example and the gate job.
 - [x] Logic: each must fail the real check entry (through `whole_project`, not only the module function), with the finding words asserted (Brief, findings) → `tests/test_reuse_rules.py::test_step` and the other rule tables check file, job, step where present and exact repair.
 - [x] Logic: Each planted case is that block with one change (Brief, fixture) → `tests/test_reuse_rules.py::test_example` and the mutations below.
 - [x] Logic: the gate under `&&`, `||`, `!`, with `always()`, with another step's id, with the output of another name, with `==` in place of `!=`, with `'false'`, with no quotes (Brief, gate forms) → `tests/test_reuse_rules.py::test_near_gate` plus failure() and success() across the accepted product.
@@ -145,7 +155,7 @@ Decision: Scan GitHub values for the filename followed by the reuse token. A ste
 - [x] Logic: No change to the `reuse` command or its rules (Brief, command and previous work) → `tests/test_reuse_evidence.py::test_the_walk_back_finds_the_run_that_did_the_work` and diff. Batch 20 owns security rulings 1 to 7 as amended, D2 withdrawn. Leave batch 27 name work separate.
 - [x] Logic: No push, no PR, no `challenge`. (repair 1, limits) → N/A — inspect the branch. No option, dependency or workflow changes.
 - [x] Logic: must join `known_first_party` in the import sort settings (Brief, imports) → N/A — inspect Ruff configuration and run the import check.
-- [x] Logic: at most 24 commits on the branch (Brief, branch) → N/A — check history, privacy, exact edits and files at or below 1,000 lines.
+- [ ] Logic: at most 31 commits on the branch in all (repair 2, branch) → N/A — check history, privacy, exact edits and files at or below 1,000 lines.
 - [ ] Logic: Run focused tests directly, one pytest process, no `-n` (Brief, working rules) → N/A — task worktree only, handover after each part, timed commands and logs, remove scratch at end. No full suite or full check.
 - [ ] Logic: test commits that are red on the unchanged code, then the code that makes them green, in at most three pairs (Brief, order) → N/A — second reader and plan commit first, failing logs and focused tests after fixes.
 - [x] Logic: static, then quick (Brief, checks) → N/A — logs, repair findings separately and check commit order.
@@ -171,7 +181,7 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: Missing link reproduced before the guidance. Example, skill links and integration readers passed (160 tests). Biome checked 454 files. Reader flagged ambiguity about existing gates. Clarified they need no reuse step. The unchanged entry returned no finding for 102 planted cases including the internal skip. After repair, 619 focused tests passed and 169 passed with CI=true. All 37 documented keys matched the test tables. Actionlint and the check both accepted the same 18 gate forms. Static and quick passed at Ready. Their defaults required Complete. Commit order passed and the rest shard passed with the regression proof owed to the main tests gate. Pre-push counters showed extra regex compiles. The existing command tokenizer now selects candidates before loading any new regex. The focused and CI counts held after the change. Repair 1 found 93 wrong results in 135 command cases. All pass after the fix. Four adoption and stale record tests pass for secrets and gates. Actionlint accepts all eight record fixtures. With the prior output set to true the script skipped work, and with false it ran work. The old script ran work both times. The checked example passes actionlint and the offline zizmor audit with explicit permissions, names and concurrency. Final focused tests passed (1,234), including skill links. All 359 reuse cases passed with CI=true. Biome checked 454 files.
+Evidence: Missing link reproduced before the guidance. Example, skill links and integration readers passed (160 tests). Biome checked 454 files. Reader flagged ambiguity about existing gates. Clarified they need no reuse step. The unchanged entry returned no finding for 102 planted cases including the internal skip. After repair, 619 focused tests passed and 169 passed with CI=true. All 37 documented keys matched the test tables. Actionlint and the check both accepted the same 18 gate forms. Static and quick passed at Ready. Their defaults required Complete. Commit order passed and the rest shard passed with the regression proof owed to the main tests gate. Pre-push counters showed extra regex compiles. Repair 1 used the existing command tokenizer before loading any new regex. The focused and CI counts held after the change. Repair 1 found 93 wrong results in 135 command cases. All pass after the fix. Four adoption and stale record tests pass for secrets and gates. Actionlint accepts all eight record fixtures. With the prior output set to true the script skipped work, and with false it ran work. The old script ran work both times. The checked example passes actionlint and the offline zizmor audit with explicit permissions, names and concurrency. Final focused tests passed (1,234), including skill links. All 359 reuse cases passed with CI=true. Biome checked 454 files.
 E2E: N/A — local validation of workflow files, no application journey.
 Real service: N/A — the check makes no service calls. The record test supplies the job reply at the API boundary.
 AI calls: N/A — no model calls in the check.
