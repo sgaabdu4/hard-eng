@@ -200,22 +200,64 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
         )?;
     }
     for (body, expected) in [
-        ("void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} p(); } }", &[3][..]),
-        ("class C { void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } } }", &[3]),
-        ("void g(String s) { switch (s) {\ncase p when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }", &[3]),
-        ("void g(String s) { if (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }", &[2]),
-        ("void g(String s) { for (; RegExp(p).hasMatch(s);) void p() { RegExp('$p'); } }", &[2]),
-        ("void g(String s) { while (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }", &[2]),
-        ("void g(String s) { do void p() { RegExp('$p'); } while (RegExp(p).hasMatch(s)); }", &[2]),
-        ("void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s): break;\ncase 2: void p() {} RegExp('$p'); } }", &[3]),
-        ("void g(String s) { if (RegExp(p).hasMatch(s)) void p() {} else RegExp(p); }", &[2, 2]),
-        ("class C { void m(int x) { if (x > 0) void p() {} RegExp(p); } void n() { RegExp(p); } }", &[2, 2]),
-        ("void g(int x) { switch (x) { default: void p() {} RegExp('$p'); } }", &[]),
-        ("void g(int x) { switch (x) { default: print(p); } }\nvoid f() { RegExp(p); }", &[3]),
+        (
+            "void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} p(); } }",
+            &[3][..],
+        ),
+        (
+            "class C { void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } } }",
+            &[3],
+        ),
+        (
+            "void g(String s) { switch (s) {\ncase p when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }",
+            &[3],
+        ),
+        (
+            "void g(String s) { if (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }",
+            &[2],
+        ),
+        (
+            "void g(String s) { for (; RegExp(p).hasMatch(s);) void p() { RegExp('$p'); } }",
+            &[2],
+        ),
+        (
+            "void g(String s) { while (RegExp(p).hasMatch(s)) void p() { RegExp('$p'); } }",
+            &[2],
+        ),
+        (
+            "void g(String s) { do void p() { RegExp('$p'); } while (RegExp(p).hasMatch(s)); }",
+            &[2],
+        ),
+        (
+            "void g(int x, String s) { switch (x) {\ncase 1 when RegExp(p).hasMatch(s): break;\ncase 2: void p() {} RegExp('$p'); } }",
+            &[3],
+        ),
+        (
+            "void g(String s) { if (RegExp(p).hasMatch(s)) void p() {} else RegExp(p); }",
+            &[2, 2],
+        ),
+        (
+            "class C { void m(int x) { if (x > 0) void p() {} RegExp(p); } void n() { RegExp(p); } }",
+            &[2, 2],
+        ),
+        (
+            "void g(int x) { switch (x) { default: void p() {} RegExp('$p'); } }",
+            &[],
+        ),
+        (
+            "void g(int x) { switch (x) { default: print(p); } }\nvoid f() { RegExp(p); }",
+            &[3],
+        ),
         ("void g(int x) { switch (x) { default: RegExp(p); } }", &[2]),
-        ("void g(int x, String s) { switch (x) {\np: case 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }", &[3]),
+        (
+            "void g(int x, String s) { switch (x) {\np: case 1 when RegExp(p).hasMatch(s):\nvoid p() {} RegExp('$p'); } }",
+            &[3],
+        ),
         ("void g() { mark: void p() {} RegExp('$p'); }", &[]),
-        ("void g(Object x, String s) { switch (x) {\ncase String p when RegExp(p).hasMatch(s): break; } }", &[]),
+        (
+            "void g(Object x, String s) { switch (x) {\ncase String p when RegExp(p).hasMatch(s): break; } }",
+            &[],
+        ),
     ] {
         check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
     }

@@ -61,6 +61,7 @@ not validate whether a declaration such as a late local await is legal.
 | Printing unread ranges | A command prints the record: not proven, no command is wired in this slice. |
 | Growable Boolean list | Needs a message with a repair that fits before it can stop. No real sites changed. |
 | Grammar pin freshness | At each language update, check the partial cases against its compiler and update the pinned reader for accepted syntax. |
+| Dart setters and named constructors (slice 3) | With `const p = 'a';` on line 1 and `void f() { RegExp(p); }` on line 3, either `class C { set p(String v) {} }` or `class C { C.p(); }` on line 2 hides the outer string from the engine. It misses the call on line 3. |
 
 Semgrep 1.187.0 also reports partial parses for `interface Box<in T>`,
 `interface Box<in out T>` and `import source x from "./a.wasm"`.
@@ -106,7 +107,7 @@ The grammar can represent a non-variable name as its own token kind.
 | JavaScript and JSX | Initializers and increments in loop headers, iteration sources, constructor calls, arrow bodies, sequences, ternaries, spread, computed keys in subscripts, shorthand properties, export values and JSX expressions | Uncomputed property keys, binding keys in pairs, import names before an alias and export aliases |
 | TypeScript and TSX | Web reads, including `export { d }`, `export default d`, `export { d as e }` and `export = d`, plus the value in an assertion, `satisfies` or non-null expression, unless used as a target | Web names, type annotations and the namespace name in `export as namespace d` |
 | Python | Iteration sources, comprehension and generator results and filters, slice bounds, defaults, keyword values, conditional expressions, dictionary keys and values, adjacent strings and raised expressions | Keyword names, dotted import components and scope directives |
-| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. Plain list and map values are reads. A set entry, a map key, an `if` element, a `for` element, a null-aware element and a spread in a map count as writes. | Named argument labels and signature names |
+| Dart | Iteration sources, expression bodies, named argument values, conditional expressions, thrown expressions and string substitutions. Plain list and map values are reads. A set entry, a map key, a null-aware element, a spread in a set or map literal and every part of an `if` or `for` element (including the condition, `else` branch and iteration source) count as writes. | Named argument labels and signature names |
 
 In JavaScript, JSX, TypeScript and TSX, `export { d } from "./x"` and
 `export { d as e } from "./x"` take `d` from another module. Neither
