@@ -275,28 +275,6 @@ def bun_parts(
     return merged, clean, resolved, prefix_segs
 
 
-def bun_filters(args: list[str]) -> list[str]:
-    values = BUN_VALUE_FLAGS | {
-        "--reporter",
-        "--reporter-outfile",
-        "--coverage-dir",
-        "--coverage-reporter",
-        "--test-name-pattern",
-        "-t",
-        "--rerun-each",
-        "--seed",
-        "--max-concurrency",
-    }
-    filters: list[str] = []
-    words = iter(args[args.index("test", 1) + 1 :])
-    for word in words:
-        if word in values:
-            next(words, None)
-        elif not word.startswith("-"):
-            filters.append(word)
-    return filters
-
-
 def bun_overlay_entries(
     cmd: list[str],
     root_pkg: Path,
