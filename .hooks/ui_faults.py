@@ -9,6 +9,7 @@ FAULT_RULES = {
     "broken-image": "States",
     "empty-busy": "States",
     "late-control": "States",
+    "changed-heading": "States",
     "long-line": "Craft",
     "nested-card": "No clutter",
     "field-text": "Accessibility",
