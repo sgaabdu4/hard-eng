@@ -20,6 +20,8 @@ WORKFLOW = ".github/workflows/ci.yml"
 EARLIER = 800
 RUN_NOW = 900
 SAME = {"full_name": "acme/widget"}
+BRANCH = "feature/shipping"
+DEEP_BRANCH = "feature/deep"
 NOT_COVERED = (
     "Reason: no covering commit: this run is not a branch push or a release pull request "
     "of a project with a shipping policy."
@@ -53,6 +55,7 @@ def _run(head: str, **changes: object) -> dict[str, object]:
         "conclusion": "success",
         "repository": SAME,
         "head_repository": SAME,
+        "head_branch": BRANCH,
     }
     return run | changes
 
@@ -125,6 +128,21 @@ def _host(
     asked.runs(_run(head))
     asked.jobs(_job())
     return asked
+
+
+def _merged_request(
+    asked: Asked, pull: dict[str, object], number: int, branch: str, head: str
+) -> None:
+    """The merged request of a base push as the host lists it: its head branch, the one request from that branch with its head, and events with no base change."""
+    pull["number"] = number
+    pull["head"] = {"sha": head, "ref": branch, "repo": SAME}
+    asked.responses[f"pulls?state=all&head=acme:{branch}&per_page=100"] = [
+        {"number": number, "head": {"sha": head, "ref": branch}}
+    ]
+    asked.responses[f"issues/{number}/events?per_page=100"] = [
+        {"event": "merged"},
+        {"event": "closed"},
+    ]
 
 
 def _release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
@@ -207,6 +225,7 @@ def test_a_base_push_needs_a_head_that_contains_the_base(
 ) -> None:
     push = _merged_push(tmp_path, monkeypatch)
     asked = _host(monkeypatch, push.root, push.base, push.head, push.responses)
+    _merged_request(asked, push.pulls[0], 7, BRANCH, push.head)
     asked.runs(_run(push.head, event="pull_request"))
     code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[0] == "reused=true"
@@ -216,6 +235,8 @@ def test_a_base_push_needs_a_head_that_contains_the_base(
         ["compare", f"{push.base}...{push.head}"],
         ["commits", push.head],
         ["actions", "runs"],
+        ["pulls"],
+        ["7", "events"],
         ["1", "jobs"],
     ]
     same_tree = {"commit": {"tree": {"sha": "a" * 40}}}
@@ -573,18 +594,17 @@ def _covered_push_run(asked: Asked, revision: str, tree: str) -> None:
         {"total_count": 1, "jobs": [_job(run_id=EARLIER + 1, steps=COVERED)]}
     ]
     asked.responses[f"check-suites/{SUITE}"] = {"before": BEFORE, "after": revision}
-    asked.responses[f"commits/{revision}/pulls"] = [
-        {
-            "number": 6,
-            "merged_at": "2026-12-01T10:00:00Z",
-            "base": {"ref": "develop"},
-            "head": {"sha": DEEP},
-        }
-    ]
+    deep: dict[str, object] = {
+        "merged_at": "2026-12-01T10:00:00Z",
+        "base": {"ref": "develop"},
+    }
+    _merged_request(asked, deep, 6, DEEP_BRANCH, DEEP)
+    asked.responses[f"commits/{revision}/pulls"] = [deep]
     asked.responses[f"compare/{BEFORE}...{DEEP}"] = {"status": "ahead"}
     asked.responses[f"git/commits/{DEEP}"] = {"tree": {"sha": tree}}
+    deep_run = _run(DEEP, event="pull_request", head_branch=DEEP_BRANCH)
     asked.responses[f"actions/runs?head_sha={DEEP}&per_page=100"] = [
-        {"total_count": 1, "workflow_runs": [_run(DEEP, event="pull_request")]}
+        {"total_count": 1, "workflow_runs": [deep_run]}
     ]
     runs = asked.responses[f"actions/runs?head_sha={revision}&per_page=100"]
     assert isinstance(runs, list)
@@ -608,7 +628,7 @@ def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
         ),
     ]
     assert code == 0
-    assert len(asked.calls) == 8
+    assert len(asked.calls) == 10
 
 
 WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
@@ -619,13 +639,13 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {DEEP}, "
             "which has this tree, 2 steps back."
         ),
-        12,
+        16,
     ),
     "a-covered-job-at-each-depth": (
         lambda asked: asked.jobs(_job(steps=COVERED)),
         "reused=false",
         f"Reason: {ATTEMPT} 1 skipped the step Run the database tests, so it did not do the work.",
-        12,
+        16,
     ),
     "another-tree-two-steps-back": (
         lambda asked: asked.responses.update(
@@ -633,13 +653,13 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         ),
         "reused=false",
         "Reason: step 2 back has no covering commit: the covering PR tested a different tree.",
-        10,
+        12,
     ),
     "a-record-older-than-7-days-two-steps-back": (
         lambda asked: asked.jobs(_job(completed_at="2026-01-02T03:04:05Z")),
         "reused=false",
         f"Reason: {ATTEMPT} 1 ended at 2026-01-02T03:04:05Z, more than 7 days ago.",
-        12,
+        16,
     ),
     "only-a-covered-request-run": (
         lambda asked: asked.runs(
@@ -647,7 +667,7 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         ),
         "reused=false",
         "Reason: no earlier run on {head} counts: run 802 did not do the work.",
-        5,
+        7,
     ),
     "a-failed-job-ends-the-walk": (
         lambda asked: asked.responses.update(
@@ -662,7 +682,7 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         ),
         "reused=false",
         f"Reason: job {JOB} in run {EARLIER + 2} attempt 1 ended failure.",
-        5,
+        7,
     ),
 }
 
@@ -677,6 +697,7 @@ def test_the_walk_back_finds_the_run_that_did_the_work(
     change, reused, reason, calls = WALKS[case]
     push = _merged_push(tmp_path, monkeypatch)
     asked = _host(monkeypatch, push.root, push.base, push.head, push.responses)
+    _merged_request(asked, push.pulls[0], 7, BRANCH, push.head)
     request = _run(push.head, id=EARLIER + 2, event="pull_request")
     asked.runs(request)
     asked.responses[f"actions/runs/{EARLIER + 2}/attempts/1/jobs?per_page=100"] = [
