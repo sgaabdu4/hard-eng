@@ -215,6 +215,17 @@ The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/ru
 
 What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
 
+## Install
+
+`hard-eng install [--root <dir>]` writes the Hard Eng block at line 1 of the project's `AGENTS.md`. The block text is in the binary. With its two marker lines, it is under 2,048 bytes. The end marker line holds the first 16 hex characters of the SHA-256 of the text between the markers: `<!-- hard-eng:end sha256:<hex> -->`. An existing `AGENTS.override.md` gets a one-line block, in the same form, that points to `AGENTS.md`. Install never creates that file.
+
+- The project's own lines stay byte for byte after one blank line.
+- An old block at line 1 is replaced only when its end marker holds the digest of the text now between the markers. Any other marked block is refused, because the text in it can be the person's own work. Marker lines can end with LF or CRLF.
+- A file is written only when its bytes change. Install writes and syncs a temporary file for each changed file in the same folder before the first rename. A temporary file for an existing file is made with mode `0600` and gets the old file's mode before the rename. When a write fails before the first rename, install removes every temporary file and changes nothing.
+- The rule files and the CLAUDE files may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one. It reads `.claude/CLAUDE.md` through a linked `.claude` folder, only to check it.
+- `CLAUDE.md` passes when it holds only `@AGENTS.md` or `@./AGENTS.md`. `.claude/CLAUDE.md` passes when it holds only `@../AGENTS.md`. `CLAUDE.local.md` passes when one of its lines, before its first fenced block or comment, is `@AGENTS.md` or `@./AGENTS.md`; its other lines stay private.
+- Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; text that is not UTF-8; a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block that install did not write or that changed; a CLAUDE file that does not pass. Each refusal ends with `Next step:` and the command as it was given.
+
 ## Workflows
 
 `.github/workflows/ci.yml` runs on a pull request into `rebuild/**`. The job `gate` is this repository's own gate. The two host jobs `check` and `verify` run the command of that name once each. The project is `tests/fixtures/ts-workspace`. Each job checks out the pull request's head commit, installs the pinned tools, installs the project's locked packages with the pinned Bun and `--ignore-scripts`, runs the command, and keeps all its records as the artifact `records-check-<attempt>` or `records-verify-<attempt>`.
