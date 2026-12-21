@@ -1,4 +1,4 @@
-"""Only a push to the release branch starts a production deploy job, and no request into the release branch starts a staging deploy job, in a GitHub workflow or a GitLab pipeline; the production rule reads the document that PyYAML loads, or reads by indent without it, and the staging rule reads only the loaded document."""
+"""Only a push to the release branch starts a production deploy job, and no request into the release branch starts a staging deploy job, in a GitHub workflow or a GitLab pipeline; the production rule reads by indent, as the CI gate job has no YAML library, and the staging rule in `release_staging` reads the document that PyYAML loads."""
 
 from pathlib import Path
 
@@ -526,8 +526,7 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
             text = text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
                 "github.event.repository.default_branch", "'develop'"
             )
-        doc = outline(text)
-        found, job = read(name, doc, release)
+        found, job = read(name, outline(text), release)
         hits += found
         first = first or (f"{name}: job `{job}`" if job else "")
         if base and base != release:
