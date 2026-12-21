@@ -100,6 +100,13 @@ fn covered(name: &str, run_id: &str, attempt: u32) -> Verdict {
     }
 }
 
+fn refused(name: &str, reason: Reason) -> Verdict {
+    Verdict::Refused {
+        job: name.into(),
+        reason,
+    }
+}
+
 fn release_request() -> Now {
     now(Stage::ReleaseRequest, "300", RELEASE_BASE)
 }
@@ -626,4 +633,34 @@ fn a_base_that_the_source_lacks_runs_every_tree_and_diff_job() {
             run("live-look", Reason::LiveJob),
         ]
     );
+}
+
+#[test]
+fn a_staging_job_on_a_release_is_refused() {
+    let jobs = vec![
+        job("preview-deploy", Class::Staging),
+        job("preview-journeys", Class::Staging),
+    ];
+    for stage in [Stage::ReleaseRequest, Stage::ReleasePush] {
+        assert_eq!(
+            plan(&now(stage, "300", RELEASE_BASE), &jobs, &BTreeMap::new()),
+            vec![
+                refused("preview-deploy", Reason::StagingOnRelease),
+                refused("preview-journeys", Reason::StagingOnRelease),
+            ],
+            "{stage:?}"
+        );
+    }
+}
+
+#[test]
+fn a_production_job_before_the_release_push_is_refused() {
+    let jobs = vec![job("ship", Class::Production)];
+    for stage in [Stage::TaskRequest, Stage::BasePush, Stage::ReleaseRequest] {
+        assert_eq!(
+            plan(&now(stage, "300", RELEASE_BASE), &jobs, &BTreeMap::new()),
+            vec![refused("ship", Reason::ProductionOffRelease)],
+            "{stage:?}"
+        );
+    }
 }
