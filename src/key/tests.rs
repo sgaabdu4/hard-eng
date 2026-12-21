@@ -1,0 +1,200 @@
+use super::{
+    BTreeSet, Disk, Path, PathBuf, Text, Unnamed, fs, settings, sha256_hex, write_settings,
+};
+use crate::work::{TempFolder, tool_command};
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+type Fine = Result<(), Box<dyn std::error::Error>>;
+const NAMES: [&str; 5] = [
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+    "bunfig.toml",
+    ".env",
+];
+
+fn body(name: &str) -> &'static str {
+    match name {
+        "bunfig.toml" => "# settings\n",
+        ".env" => "TAG=1\n",
+        _ => "{}\n",
+    }
+}
+
+struct Project {
+    _folder: TempFolder,
+    top: PathBuf,
+    root: PathBuf,
+}
+
+impl Project {
+    fn create(name: &str, kind: &str, text: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let folder = TempFolder::create("key-link")?;
+        let top = folder.path().canonicalize()?.join("repository");
+        let (root, store) = (top.join("app"), top.join("store"));
+        fs::create_dir_all(&root)?;
+        fs::create_dir_all(store.join("folder"))?;
+        assert!(
+            tool_command(Path::new("git"), &top)
+                .args(["init", "-q"])
+                .status()?
+                .success()
+        );
+        fs::write(store.join(name), text)?;
+        fs::write(folder.path().join("outside"), text)?;
+        fs::write(top.join(".git/inside"), text)?;
+        if kind == "link to a special file" {
+            std::os::unix::net::UnixListener::bind(store.join("socket"))?;
+        }
+        let start = root.join("start");
+        if kind == "folder link" {
+            symlink("../store", start)?;
+        } else {
+            fs::create_dir(&start)?;
+            let target = match kind {
+                "file link" => name,
+                "link to a folder" => "folder",
+                "link to a special file" => "socket",
+                "link to nothing" => "absent",
+                "link into .git" => "../.git/inside",
+                "link out of the repository" => "../../outside",
+                _ => return Err(format!("unknown kind {kind}").into()),
+            };
+            symlink(Path::new("../../store").join(target), start.join(name))?;
+        }
+        Ok(Self {
+            _folder: folder,
+            top,
+            root,
+        })
+    }
+
+    fn read(&self) -> Result<String, Unnamed> {
+        let mut text = Text::default();
+        let closure = BTreeSet::from(["start".to_owned()]);
+        settings(&self.root, ["start"].into_iter(), &closure, &mut text)?;
+        Ok(text.body)
+    }
+
+    fn digest(&self) -> Result<String, String> {
+        Disk::directory(&self.top, None, |_| Ok(())).map_err(|error| error.0)
+    }
+}
+
+#[test]
+fn a_linked_setting_is_read_only_when_it_ends_in_a_repository_file() -> Fine {
+    for name in NAMES {
+        for (kind, reads) in [
+            ("file link", true),
+            ("folder link", true),
+            ("link to nothing", false),
+            ("link out of the repository", false),
+            ("link into .git", false),
+            ("link to a folder", false),
+            ("link to a special file", false),
+        ] {
+            let case = format!("{name} {kind}");
+            let project = Project::create(name, kind, body(name))?;
+            let path = format!("start/{name}");
+            let found = project.read();
+            if !reads {
+                let cause = found.err().ok_or_else(|| format!("{case}: accepted"))?;
+                assert!(cause.0.starts_with(&path), "{case}: {}", cause.0);
+                continue;
+            }
+            let target = project.top.join("store").join(name);
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o640))?;
+            let line = |text: &str, mode: &str| {
+                let digest = sha256_hex(text.as_bytes());
+                format!("\"setting\" \"{path}\" \"{mode}\" \"{digest}\" \n")
+            };
+            let read = || {
+                project
+                    .read()
+                    .map_err(|error| format!("{case}: {}", error.0))
+            };
+            assert_eq!(read()?, line(body(name), "640"), "{case}");
+            let digest = project.digest()?;
+            let edited = format!("{}\n", body(name));
+            fs::write(&target, &edited)?;
+            assert_eq!(read()?, line(&edited, "640"), "{case}");
+            assert_ne!(project.digest()?, digest, "{case}");
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
+            assert_eq!(read()?, line(&edited, "600"), "{case}");
+
+            let digest = project.digest()?;
+            let copy = project.top.join("copy");
+            fs::create_dir(&copy)?;
+            fs::copy(&target, copy.join(name))?;
+            let with_copy = project.digest()?;
+            assert_ne!(with_copy, digest, "{case}");
+            let (link, to) = if kind == "folder link" {
+                (project.root.join("start"), PathBuf::from("../copy"))
+            } else {
+                (project.root.join(&path), Path::new("../../copy").join(name))
+            };
+            fs::remove_file(&link)?;
+            symlink(to, link)?;
+            assert_eq!(read()?, line(&edited, "600"), "{case}");
+            assert_ne!(project.digest()?, with_copy, "{case}: the link text");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_linked_compiler_setting_with_extends_is_refused() -> Fine {
+    for name in ["tsconfig.json", "jsconfig.json"] {
+        for kind in ["file link", "folder link"] {
+            for value in [r#""./base.json""#, "[]", "null"] {
+                let text = format!(r#"{{"extends":{value}}}"#);
+                let project = Project::create(name, kind, &text)?;
+                for dir in ["app/start", "store"] {
+                    if dir == "store" || kind == "file link" {
+                        fs::write(project.top.join(dir).join("base.json"), "{}")?;
+                    }
+                }
+                let cause = project
+                    .read()
+                    .err()
+                    .ok_or_else(|| format!("{name} {kind} {value}: accepted"))?;
+                assert_eq!(
+                    cause.0,
+                    format!(
+                        "start/{name} is a link, or lies behind a link, and has an extends value"
+                    )
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_linked_file_that_holds_no_setting_is_refused() -> Fine {
+    let project = Project::create("value.ts", "file link", "export {};\n")?;
+    let wanted = BTreeSet::from(["start/value.ts".to_owned()]);
+    let cause = write_settings(&project.root, &wanted, &mut Text::default())
+        .err()
+        .ok_or("accepted")?;
+    assert_eq!(
+        cause.0,
+        "start/value.ts is a link, or lies behind a link, or is not a regular file"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_linked_bun_setting_still_has_its_preload_checked() -> Fine {
+    let text = "[test]\npreload = [\"../outside.ts\"]\n";
+    for kind in ["file link", "folder link"] {
+        let project = Project::create("bunfig.toml", kind, text)?;
+        let cause = project.read().err().ok_or("accepted")?;
+        assert!(
+            cause.0.contains("the preload \"../outside.ts\""),
+            "{}",
+            cause.0
+        );
+    }
+    Ok(())
+}

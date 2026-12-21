@@ -458,6 +458,84 @@ mod tests {
     use super::{Entry, Index, Stat, fs};
 
     #[test]
+    fn a_disk_or_tool_refusal_keeps_failures_and_prints_its_repair_on_one_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{jobs, owed};
+        let folder = crate::work::TempFolder::create("disk-refusals")?;
+        let root = folder.path().canonicalize()?.join("project");
+        fs::create_dir(&root)?;
+        assert!(
+            crate::work::tool_command(std::path::Path::new("git"), &root)
+                .args(["init", "-q"])
+                .status()?
+                .success()
+        );
+        let read = |project: &std::path::Path| super::Disk::read(project, None, &[]).err();
+        let install = read(&root);
+        fs::create_dir(root.join("node_modules"))?;
+        assert!(read(&root).is_none());
+        let alias = root.with_file_name("alias");
+        std::os::unix::fs::symlink(&root, &alias)?;
+        let file = root.join("a\nb");
+        fs::write(&file, "old")?;
+        let entry = |stat| Entry {
+            path: "a\nb".into(),
+            stat,
+            value: String::new(),
+        };
+        let mut moved = entry(Some(Stat::read(&file).map_err(|error| error.0)?));
+        fs::write(&file, "longer")?;
+        let tool = crate::work::Tool::from(root.join("absent"));
+        let expected = [jobs::FORMAT, jobs::TEST].map(|job| jobs::Expected {
+            workflow: jobs::WORKFLOW.into(),
+            job: job.into(),
+        });
+        let failed = std::collections::BTreeSet::from([jobs::FORMAT]);
+        for (cause, words, repair) in [
+            (
+                install,
+                "nothing is installed",
+                "Install the project packages.",
+            ),
+            (
+                read(&alias),
+                "project is outside the repository",
+                "Run from a project inside the repository.",
+            ),
+            (
+                super::in_parallel(&mut [entry(None)], |_, _| {
+                    std::panic::resume_unwind(Box::new(()))
+                })
+                .err(),
+                "a file could not be checked",
+                "Retry with the project files available and unchanged.",
+            ),
+            (
+                moved.hash(&root, &Index::default(), 0).err(),
+                "a b changed while reading",
+                "Finish editing the file before retrying.",
+            ),
+            (
+                tool.content_hash()
+                    .map_err(|error| super::Repair::Tool.refuse(error.0))
+                    .err(),
+                "a file operation failed",
+                "Make the pinned Bun executable readable.",
+            ),
+        ] {
+            let cause = cause.ok_or_else(|| format!("no refusal: {words}"))?;
+            let line = owed::refused(&expected, &failed, &cause);
+            assert!(
+                line.starts_with("0 passed here, 1 failed: js-format, 1 owed: js-test (digest-refused). Digest refused ("),
+                "{line}"
+            );
+            assert!(line.contains(words) && !line.contains('\n'), "{line}");
+            assert!(line.ends_with(&format!("). {repair}")), "{line}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn pin_rereads_a_file_within_the_clock_grain() -> Result<(), Box<dyn std::error::Error>> {
         let folder = crate::work::TempFolder::create("pin-age")?;
         let sdk = folder.path().join("install");
