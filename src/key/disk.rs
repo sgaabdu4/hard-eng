@@ -237,12 +237,12 @@ impl Disk {
             return Err(Repair::Records.refuse("the store or records folder is inside the project"));
         }
         above_root(&root)?;
-        if !installed(project, &root) {
-            return Err(Repair::Install.refuse("nothing is installed"));
-        }
         let prefix = project
             .strip_prefix(&root)
             .map_err(|_| Repair::Repository.refuse("project is outside the repository"))?;
+        if !installed(project, &root) {
+            return Err(Repair::Install.refuse("nothing is installed"));
+        }
         Self::scan(&root, prefix, store, |_| Ok(()))
     }
 
