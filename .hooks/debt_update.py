@@ -438,7 +438,9 @@ def _judge_join_or_merged(
     if not (actual is not None and foreign(root, base, actual)) and (
         dropped := dropped_foreign_mark(root, base, actual, True)
     ):
-        raise ValueError("\n".join(dropped))
+        from run_recap import Failures
+
+        raise Failures(dropped)
     if (
         not foreign(root, base, current)
         and join_base(root, base, own_record(root, base)) is not None
@@ -455,7 +457,9 @@ def _judge_join_or_merged(
                 f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} holds {extra} recorded line{'s' * (extra != 1)} already fixed on this branch; run {ADOPT}"
             )
         if problems:
-            raise ValueError("\n".join(problems))
+            from run_recap import Failures
+
+            raise Failures(problems)
         return 0
     if merged_change(root, base, current):
         require_shrink(root, base)
@@ -567,7 +571,9 @@ def judge_update(
         if kind == "env":
             problems += env_update_problems(root, base, current, before, not only)
     if problems:
-        raise ValueError("\n".join(problems))
+        from run_recap import Failures
+
+        raise Failures(problems)
     return 0
 
 

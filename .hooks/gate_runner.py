@@ -652,6 +652,13 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
+def mark_part(shard: str | None, proven: bool) -> None:
+    if shard:
+        from shards import mark_shard
+
+        mark_shard(ROOT, shard, proven)
+
+
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -673,7 +680,7 @@ def check(
     import plans
     import process_group
     from ci_setup import push_base, require_ci_base
-    from debt import checked_rules, judged_late, judging_job, refused_at_end
+    from debt import checked_rules, judged_late, judging_job, refused_at_end, show_held
     from reports import quick_groups
 
     try:
@@ -690,10 +697,7 @@ def check(
         elif not gate and proven_elsewhere(
             base, quick, languages if judging_job(shard) else None, full
         ):
-            if shard:
-                from shards import mark_shard
-
-                mark_shard(ROOT, shard, True)
+            mark_part(shard, True)
             return 0
         with gate_times.check_lock(ROOT) as lock:
             installed = process_group.read_installed(lock, ROOT)
@@ -733,13 +737,13 @@ def check(
                 config["packages"],
             )
             timeout = timeout or gate_times.gate_budget(ROOT)
-            plan_stage, late = change_size.deferred_stage(
+            stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
             )
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
             if not part:
-                rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+                rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
             before_gates(groups, quick, base)
@@ -747,31 +751,30 @@ def check(
             if shard != "merge":
                 provision_tools(ROOT, groups, timeout)
                 if not quick and not part:
-                    judge_settings(groups, timeout, config)
+                    judge_settings(groups, timeout, config, (plan_stage, shard, gate))
             related = base if related_tests else None
             started = time.time()
+            judge = partial(adopt, chosen=languages)
             failed = (
                 (run_gates(groups, timeout, related) is not False)
                 | refused_at_end([*late, *rules[1]])
-                | judged_late(
-                    partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
-                )
+                | judged_late(judge, FAILED_GATES, shard, ROOT, base, (late, rules[1]))
             )
             failed = process_group.finish_check(
                 lock,
                 ROOT,
                 base,
                 (start, installed, started, verify_plan),
-                (failed, plan_stage, FAILED_GATES, late, rules[1]),
+                (failed, stage, FAILED_GATES, late, rules[1]),
                 (quick, static, shard, gate, groups),
             )
-            if shard:
-                from shards import mark_shard
-
-                mark_shard(ROOT, shard, False)
+            if not failed and ("limit lines",) in KEPT["references"]:
+                print(*keep("references", ("limit lines",), list), sep="\n")
+            mark_part(shard, False)
             return int(failed)
     except Exception as error:
         process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
+        show_held(error)
         raise
 
 
@@ -791,14 +794,16 @@ def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> Non
         staging_skip_check(ROOT, changed)
 
 
-def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
+def judge_settings(
+    groups: list[Group], timeout: float, config: GateConfig, asked: tuple[object, ...]
+) -> None:
     """The full check judges what the tools print and what the ignore file hides, once they are installed; each group is judged against every group of the project, not only the changed ones."""
     from gitleaks_entries import validate_entries
     from resolved_settings import validate_resolved
 
     every = gate_config.config_groups(config)
     validate_entries(ROOT, timeout)
-    validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True)
+    validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True, asked=asked)
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:

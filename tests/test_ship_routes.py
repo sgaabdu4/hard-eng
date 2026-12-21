@@ -581,7 +581,7 @@ def test_a_plan_only_join_amend_keeps_the_clean_review(
 
     assert ship_status.reviewed(root, head)
     capsys.readouterr()
-    assert challenge_host.shown(root, head)
+    assert challenge_host.shown(root, head) == 0
     assert f"Carried from the clean review at {old}" in capsys.readouterr().out
 
 
@@ -708,7 +708,7 @@ def test_a_second_join_review_with_findings_prints_the_round_guidance(
     second = ("findings", "extra.py:1 use the correct value\nVERDICT: findings")
     challenge.save(root, (head, covers), "codex", second, via=via, closing=[])
     if via:
-        assert challenge_host.shown(root, head)
+        assert challenge_host.shown(root, head) == 1
     assert (
         "This change has had 2 review rounds with findings." in capsys.readouterr().out
     )

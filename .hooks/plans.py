@@ -133,12 +133,15 @@ def report_stage(
     quick: bool = False,
     static: bool = False,
     ran: int = 1,
+    others: tuple[list[str], list[str], list[str], list[str], bool] | None = None,
 ) -> None:
     from gate_schedule import CI_LEAVES
 
     owed = CI_LEAVES.owed if CI_LEAVES.is_set() else ()
     if failed:
-        where = f" in {', '.join(sorted(gates))}" if gates else ""
+        from run_recap import recap
+
+        where = recap(gates, others)
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
         return
     if ran == 0:

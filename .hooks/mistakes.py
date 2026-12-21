@@ -8,6 +8,7 @@ from pathlib import Path
 
 from plans import plan_files
 from requirement_registry import REQUIREMENT_ID, registry_entries
+from run_recap import BLOCK, EDITS, LABELS
 
 USAGE = (
     "usage: hard-eng.py mistakes\n\n"
@@ -28,6 +29,10 @@ TEST_REF = re.compile(r"[\w./-]+\.(?:py|ts|tsx|js|jsx|dart|rs|swift|go)::[A-Za-z
 NOISE = re.compile(r"`[^`]*`|\b[0-9a-f]{7,}\b|\b\d+\b")
 SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 FORMATTER_PATH_LINES = ("would reformat:", "--- ", "+++ ")
+RECAP_LINE = re.compile(
+    "|".join(re.escape(start) for start in (BLOCK, *LABELS, EDITS)),
+    re.IGNORECASE,
+)
 
 
 def _diagnostic_lines(text: str) -> list[str]:
@@ -43,6 +48,7 @@ def _diagnostic_lines(text: str) -> list[str]:
         line
         for line in lines
         if not SUMMARY_LINE.match(line)
+        and not RECAP_LINE.match(line)
         and not line.lower().startswith(FORMATTER_PATH_LINES)
     ] + gates
 

@@ -6,6 +6,7 @@ import challenge
 import pytest
 from challenge_bundle import checked_verdict
 from conftest import commit, git
+from test_challenge import assert_review_code
 from test_challenge_delta_round import lose_tree
 from test_gate_speed import counted_git, started
 
@@ -18,7 +19,8 @@ def save_checked_review(
 ) -> None:
     outcome, points = checked_verdict(root, "codex", reviewed, False, text)
     assert not outcome.startswith("not done")
-    assert challenge.save(root, reviewed, "codex", (outcome, text), closing=points) == 0
+    code = challenge.save(root, reviewed, "codex", (outcome, text), closing=points)
+    assert_review_code(root, code)
 
 
 def reviewed_with_findings(branch: Path) -> str:

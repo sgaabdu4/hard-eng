@@ -161,7 +161,11 @@ def test_the_check_names_the_gates_owed_to_ci(
             "Complete",
             3,
             True,
-            ["Hard Eng: verification failed in lint; the next stage is blocked."],
+            [
+                "Hard Eng: every failure of this run (1):",
+                "  gate failed: lint",
+                "Hard Eng: verification failed in lint; the next stage is blocked.",
+            ],
         ),
     ],
 )

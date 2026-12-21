@@ -655,7 +655,7 @@ def test_the_skip_rule_fails_a_plan_test_that_the_report_shows_skipped(
         "report": {"tests": "tests.xml", "type": "python-tests"},
     }
     groups: list[gate_config.Group] = [{"path": ".", "checks": [check]}]
-    assert change_size.plan_skips(root, None, groups, 0) is skipped
+    assert bool(change_size.plan_skips(root, None, groups, 0)) is skipped
     printed = capsys.readouterr().out
     assert ("plan acceptance tests were skipped: test_skip" in printed) is skipped
 

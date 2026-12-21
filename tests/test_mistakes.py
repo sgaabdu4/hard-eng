@@ -214,3 +214,22 @@ def test_mistakes_help_succeeds() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "mistakes" in result.stdout
+
+
+def test_mistakes_leaves_out_the_recap_block_of_a_failed_check(tmp_path: Path) -> None:
+    root = _setup_repo(tmp_path)
+    for fault in ("the Status line is missing", "the Sources line is missing"):
+        failures.repeat_note(
+            root,
+            f"FAIL plan: {fault}\n"
+            "Hard Eng: every failure of this run (3):\n"
+            f"  plan fault: plan: {fault}\n"
+            "  regression proof failed: `tests/test_a.py::test_x` fails here\n"
+            "  update judgement failed: HE-DEBT-SHRINK-ONLY: a stale record line\n"
+            "Hard Eng: verification failed; 3 failures that are not gates are listed "
+            "above; the next stage is blocked.\n",
+        )
+        (root / "app.py").write_text(f"x = {len(fault)}\n")
+    lines = _run_mistakes(root)
+    assert not [line for line in lines if "every failure" in line or ": plan:" in line]
+    assert not [line for line in lines if "proof failed" in line or "judgement" in line]

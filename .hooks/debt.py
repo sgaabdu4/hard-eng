@@ -111,6 +111,7 @@ OUTPUTS: dict[str, str] = {}
 RAN: dict[str, bool] = {}
 LATE: list[tuple[Path, str]] = []
 AFTER_RUN: list[bool] = []
+HELD: list[tuple[list[str], list[str], list[str], ValueError]] = []
 UNREADABLE = "unreadable report"
 
 
@@ -530,6 +531,7 @@ def judged_late(
     shard: str | None,
     root: Path,
     base: str | None,
+    refused: tuple[list[str], list[str]] = ([], []),
 ) -> bool:
     """The deferred judge of this check's update PR, after its own run; the check reports its own failed gates."""
     asked = LATE[:]
@@ -540,10 +542,20 @@ def judged_late(
     AFTER_RUN.append(shard == "rest")
     try:
         return bool(adopt(judged=base))
+    except ValueError as error:
+        HELD[:] = [(kept, *refused, error)]
+        raise
     finally:
         LATE.clear()
         AFTER_RUN.clear()
         failed[:] = kept
+
+
+def show_held(error: Exception) -> None:
+    if HELD and (held := HELD.pop())[3] is error:
+        from run_recap import raised
+
+        raised(*held)
 
 
 def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bool:
@@ -856,19 +868,11 @@ def schedule_problems(
     return []
 
 
-class RuleFindings(ValueError):
-    """Rule findings of a change, with the changed paths that the check still needs."""
-
-    def __init__(self, message: str, changed: set[str]) -> None:
-        super().__init__(message)
-        self.changed = changed
-
-
 def checked_rules(
     root: Path, base: str | None, screens: bool, quick: bool, stage: str | None
 ) -> tuple[set[str], list[str]]:
     """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file, a bad base and a waiting mark stop first. The quick check stops at once. The debt rule judges a follow-up update push from its branch point; the changed-line rules keep `base`."""
-    from comments import validate_rules
+    from comments import RuleFindings, validate_rules
 
     if quick:
         require_shrink(root, debt_point(root, base), full=False)
@@ -882,7 +886,7 @@ def checked_rules(
     try:
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
-        changed, rule_errors = found.changed, [str(found)]
+        changed, rule_errors = found.changed, found.entries
     if not pending:
         refused = _debt_refusals(root, base, current)
     return changed, [*refused, *rule_errors]

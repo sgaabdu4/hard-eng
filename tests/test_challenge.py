@@ -161,6 +161,10 @@ def record_of(root: Path) -> dict[str, str]:
     return json.loads(path.read_text())
 
 
+def assert_review_code(root: Path, code: int) -> None:
+    assert code == {"clean": 0, "findings": 1}[record_of(root)["outcome"]]
+
+
 @pytest.mark.parametrize(
     "output",
     ["", "Traceback (most recent call last):\nError", "Looks fine.", "verdict: clean"],
@@ -274,7 +278,7 @@ def test_codex_host_runs_claude_with_read_only_tools_and_no_git_write_flags(
     log = fake_cli(tmp_path / "bin", "claude", "src/a.py:3 breaks\nVERDICT: findings")
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.setenv("CODEX_THREAD_ID", "thread")
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
     ran = json.loads(log.read_text())
     argv = ran["argv"]
     assert ran["stdin_is_null"]
@@ -387,7 +391,7 @@ def challenge_beside_clean_agy_and_claude(
     agy_log = fake_cli(tmp_path / "bin", "agy", "VERDICT: clean")
     host_log = fake_cli(tmp_path / "bin", "claude", "VERDICT: clean")
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert challenge.challenge(branch, None, None) == 0
+    assert_review_code(branch, challenge.challenge(branch, None, None))
     return agy_log, host_log
 
 
@@ -448,7 +452,7 @@ def test_agy_reviewer_runs_read_only_with_session_settings(
     fake_cli(tmp_path / "bin", "claude", "", 1, "quota exhausted")
     log = fake_cli(tmp_path / "bin", "agy", "app.py:1 bug\nVERDICT: findings")
     monkeypatch.setenv("CODEX_THREAD_ID", "thread")
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
     ran = json.loads(log.read_text())
     argv = ran["argv"]
     assert ran["stdin_is_null"]
@@ -685,8 +689,8 @@ def test_a_rejected_narrow_rerun_keeps_the_full_review_of_the_same_revision(
     head = commit(branch, "later")
     fake_cli(tmp_path / "bin", "codex", "src/a.py:3 breaks\nVERDICT: findings")
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert challenge.challenge(branch, None, None) == 0
-    assert challenge.challenge(branch, "HEAD~1", None) == 0
+    assert challenge.challenge(branch, None, None) == 1
+    assert challenge.challenge(branch, "HEAD~1", None) == 1
     assert "src/a.py:3" in Path(record_of(branch)["output"]).read_text()
     with pytest.raises(ValueError, match=r"src/a\.py:3"):
         challenge.shipping_note(branch, head)
@@ -708,9 +712,9 @@ def test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review
     (branch / "extra.py").write_text("value = 6\n")
     head = commit(branch, "branch code after the merge")
     fake_cli(tmp_path / "bin", "codex", "extra.py:1 breaks\nVERDICT: findings")
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
-    assert challenge.challenge(branch, old, None) == 0
+    assert challenge.challenge(branch, old, None) == 1
     with pytest.raises(ValueError, match=r"extra\.py:1"):
         challenge.shipping_note(branch, head)
 
@@ -732,15 +736,24 @@ def test_a_small_change_needs_no_review(branch: Path) -> None:
 
 
 def test_a_failed_rerun_keeps_the_completed_review_of_the_same_revision(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     big(branch)
     fake_cli(tmp_path / "bin", "codex", "src/a.py:3 breaks\nVERDICT: findings")
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
+    capsys.readouterr()
     fake_cli(tmp_path / "bin", "codex", "", 1, "Not signed in")
     fake_cli(tmp_path / "bin", "agy", "", 1, "Not signed in")
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
+    assert capsys.readouterr().out.endswith(
+        "Kept the earlier completed review for this revision: findings\n"
+        "Blocking: 1 must fix point is open. Fix or decline each one:\n"
+        f"src/a.py:3 breaks\n{challenge.FIX_RULES}\n"
+    )
     record = json.loads(
         challenge.store(branch, git(branch, "rev-parse", "HEAD"))
         .with_suffix(".json")
@@ -810,7 +823,7 @@ def first_review(
     big(branch)
     fake_cli(tmp_path / "bin", "codex", output)
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert challenge.challenge(branch, None, None) == 0
+    assert_review_code(branch, challenge.challenge(branch, None, None))
     return git(branch, "rev-parse", "HEAD")
 
 
@@ -897,7 +910,7 @@ def test_the_command_prints_how_many_earlier_reviews_and_decisions_it_passed(
     (branch / "features/x").mkdir(parents=True)
     (branch / "features/x/PLAN.md").write_text("Review declined: a :: b\n")
     commit(branch, "decide")
-    assert challenge.challenge(branch, None, None) == 0
+    assert challenge.challenge(branch, None, None) == 1
     assert (
         "Delta round: 1 lines of the last review are checked again and a new point counts "
         f"only on a line changed since {reviewed[:12]}; plan decisions passed: 1"

@@ -1,0 +1,573 @@
+"""Each regression candidate that a check does not prove is named as owed, with its reason (#1634)."""
+
+import json
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Sequence
+from functools import partial
+from pathlib import Path
+from types import ModuleType
+from typing import cast
+
+import gate_schedule
+import process_group
+import project_files
+import pytest
+import regression_red
+import test_shards
+from conftest import commit, git
+from gate_config import Gate, Group
+from plan_order import RegressionCandidate, order_problem
+from test_regression_red import (
+    _python_group,
+    _setup_calc_fix,
+    _stub_finish_check,
+    _write_py_report,
+)
+from test_shards import LOG_HOOKS, project_groups
+
+shard_project = test_shards.shard_project
+TEST = "tests/test_calc.py"
+TAX = f"{TEST}::test_tax"
+RATE = f"{TEST}::test_rate"
+NO_HEAD = (
+    "the report of its tests gate ./tests holds no passing result for it from this "
+    "check"
+)
+Owe = Callable[..., list[str]]
+
+
+def _cand(
+    fix: str, name: str = "test_tax", files: str = "src/calc.py"
+) -> RegressionCandidate:
+    return RegressionCandidate(TEST, name, name, frozenset({files}), fix)
+
+
+def _owed(
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    groups: list[Group],
+    cands: Sequence[RegressionCandidate],
+    failed: Sequence[str] = (),
+    shard: str | None = None,
+    *,
+    watch: list[list[str]] | None = None,
+    fails: bool = False,
+) -> list[str]:
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    base = git(repo, "rev-parse", "HEAD")
+    capsys.readouterr()
+    with project_files.keeping("references"):
+        project_files.KEPT["references"][("regression_targets", str(repo), base)] = (
+            list(cands)
+        )
+        real: Callable[..., object] = subprocess.Popen
+
+        def counting(args: object, *rest: object, **keywords: object) -> object:
+            if watch is not None and isinstance(args, list):
+                watch.append([str(word) for word in cast(list[object], args)])
+            return real(args, *rest, **keywords)
+
+        monkeypatch.setattr(subprocess, "Popen", counting)
+        try:
+            found = regression_red.check_regressions(repo, base, groups, failed, shard)
+        finally:
+            monkeypatch.setattr(subprocess, "Popen", real)
+        assert bool(found) is fails
+    return capsys.readouterr().out.splitlines()
+
+
+@pytest.fixture
+def owe(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Owe:
+    return partial(_owed, repository, capsys, monkeypatch)
+
+
+@pytest.fixture
+def fix(repository: Path) -> str:
+    (repository / "src").mkdir(exist_ok=True)
+    (repository / "src/calc.py").write_text("def total(x: int) -> int:\n    return x\n")
+    return commit(repository, "fix")
+
+
+def _expect(reason: str, *names: str) -> list[str]:
+    shown = ", ".join(f"`{name}`" for name in names)
+    return [
+        f"Hard Eng: regression proof owed: {reason}: {shown}.",
+        f"Hard Eng: regression proofs: 0 proved, 0 failed, {len(names)} owed.",
+    ]
+
+
+def _bare() -> list[Group]:
+    return [cast(Group, {**_python_group(), "checks": []})]
+
+
+def _one(language: str, command: list[str]) -> list[Group]:
+    gate = cast(Gate, {"name": "tests", "role": "tests", "command": command})
+    return [cast(Group, {"path": ".", "language": language, "checks": [gate]})]
+
+
+def test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run(
+    owe: Owe, fix: str
+) -> None:
+    gate_schedule.CI_LEAVES.set()
+    try:
+        out = owe(_bare(), [_cand(fix), _cand(fix, "test_rate")])
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    reason = "this check left its tests gates to CI; the CI run proves it"
+    assert out == _expect(reason, TAX, RATE)
+
+
+def test_a_check_with_no_tests_gate_owes_the_proof(owe: Owe, fix: str) -> None:
+    assert owe(_bare(), [_cand(fix)]) == _expect("no tests gate ran in this check", TAX)
+
+
+def test_an_unsupported_language_owes_the_proof(owe: Owe, fix: str) -> None:
+    files = frozenset({"src/lib.rs"})
+    cand = RegressionCandidate("src/lib.rs", "test_tax", "test_tax", files, fix)
+    reason = "Hard Eng has no run before the fix for rust tests of ./tests"
+    assert owe(_one("rust", ["cargo", "test"]), [cand]) == _expect(
+        reason, "src/lib.rs::test_tax"
+    )
+
+
+def _shard_fix(
+    root: Path, groups: list[Group] | None = None
+) -> tuple[list[Group], list[Group], str]:
+    groups = groups or project_groups(2)
+    config = json.dumps({"packages": groups, "shared": []})
+    (root / "hard-eng.gates.json").write_text(config)
+    with (root / ".git/config").open("a") as settings:
+        settings.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
+    fix = commit(root, "fix")
+    return groups, process_group.select_gate(groups, None, "1", groups), fix
+
+
+def _shard_cands(fix: str, *names: str) -> list[RegressionCandidate]:
+    files = frozenset({"lib.py"})
+    return [RegressionCandidate(n, "test_it", "test_it", files, fix) for n in names]
+
+
+def _first_shard(runner: ModuleType, groups: list[Group], chosen: list[Group]) -> bool:
+    gate = chosen[0]["checks"][0]
+    return runner.run_gate(chosen[0], gate, 300, threading.Lock(), groups)
+
+
+SHARD_FAILED = (
+    "its tests gate ./tests@shard failed in this check; a check in which it passes "
+    "proves it"
+)
+
+
+def test_a_gate_of_another_shard_owes_the_proof_to_that_shard(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    groups, chosen, fix = _shard_fix(shard_project)
+    names = ["tests/test_b.py", "tests/check_c.py"]
+    cands = _shard_cands(fix, *names)
+    owed = partial(_owed, shard_project, capsys, monkeypatch, chosen, cands)
+    unknown = (
+        "the report of its tests gate ./tests@shard holds no passing result for it "
+        "from this check"
+    )
+    assert owed(shard="1") == _expect(unknown, *(f"{n}::test_it" for n in names))
+    assert _first_shard(runner, groups, chosen) is False
+    assert owed(shard="1") == [
+        "Hard Eng: regression proof owed: 2 tests run in shard 2; that job proves them.",
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
+    one = _owed(shard_project, capsys, monkeypatch, chosen, cands[:1], shard="1")
+    assert one == [
+        "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 1 owed.",
+    ]
+
+
+@pytest.fixture
+def failed_shard(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Owe:
+    groups, chosen, fix = _shard_fix(shard_project)
+    test_a = shard_project / "tests/test_a.py"
+    test_a.write_text(test_a.read_text().replace("pass", "assert False"))
+    assert _first_shard(runner, groups, chosen) is True
+    assert runner.FAILED_GATES == ["./tests@shard"]
+
+    def owed(*names: str) -> list[str]:
+        cands = _shard_cands(fix, *names)
+        failed = runner.FAILED_GATES
+        return _owed(shard_project, capsys, monkeypatch, chosen, cands, failed, "1")
+
+    return owed
+
+
+def test_a_failed_shard_keeps_the_split_of_the_other_shard(failed_shard: Owe) -> None:
+    assert failed_shard("tests/test_a.py", "tests/test_b.py") == [
+        f"Hard Eng: regression proof owed: {SHARD_FAILED}: `tests/test_a.py::test_it`.",
+        "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
+
+
+def test_a_failed_gate_whose_split_keeps_every_test_here_prints_no_shard_line(
+    failed_shard: Owe,
+) -> None:
+    assert failed_shard("tests/test_a.py") == _expect(
+        SHARD_FAILED, "tests/test_a.py::test_it"
+    )
+
+
+def test_a_failed_gate_with_no_saved_split_owes_each_proof_to_it(
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, chosen, fix = _shard_fix(shard_project)
+    names = ["tests/test_a.py", "tests/test_b.py"]
+    cands = _shard_cands(fix, *names)
+    failed = ["./tests@shard"]
+    out = _owed(shard_project, capsys, monkeypatch, chosen, cands, failed, "1")
+    assert out == _expect(SHARD_FAILED, *(f"{n}::test_it" for n in names))
+
+
+def test_of_two_gates_one_failed_each_test_keeps_its_own_gate_reason(
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, fix = _shard_fix(shard_project)
+    cands = _shard_cands(fix, "tests/test_b.py", "tests/child/test_child.py")
+    groups = project_groups(None)
+    out = _owed(shard_project, capsys, monkeypatch, groups, cands, ["./tests"])
+    failed = (
+        "its tests gate ./tests failed in this check; a check in which it passes "
+        "proves it"
+    )
+    no_head = (
+        "the report of its tests gate tests/child/tests holds no passing result for "
+        "it from this check"
+    )
+    assert out == [
+        f"Hard Eng: regression proof owed: {failed}: `tests/test_b.py::test_it`.",
+        (
+            f"Hard Eng: regression proof owed: {no_head}: "
+            "`tests/child/test_child.py::test_it`."
+        ),
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
+
+
+NESTED, CHILD = "tests/child/test_big.py", "tests/child/test_child.py"
+COVERED = json.dumps(
+    {"files": {"lib.py": {"summary": {"covered_lines": 1, "num_statements": 1}}}}
+)
+
+
+def _line(reason: str, name: str) -> str:
+    return f"Hard Eng: regression proof owed: {reason}: `{name}::test_it`."
+
+
+def _count(owed: int) -> str:
+    return f"Hard Eng: regression proofs: 0 proved, 0 failed, {owed} owed."
+
+
+def _failed(key: str) -> str:
+    return f"its tests gate {key} failed in this check; a check in which it passes proves it"
+
+
+def _unproved(key: str) -> str:
+    return f"the report of its tests gate {key} holds no passing result for it from this check"
+
+
+OWN_GATE_ROWS = {
+    "parent_passes_nested_fails_sharded": (
+        2,
+        NESTED,
+        (".", "tests/child"),
+        (NESTED, CHILD),
+        [
+            _line(_failed("tests/child/tests@shard"), NESTED),
+            "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
+            _count(2),
+        ],
+    ),
+    "parent_passes_nested_fails": (
+        None,
+        NESTED,
+        (".", "tests/child"),
+        (NESTED,),
+        [_line(_failed("tests/child/tests"), NESTED), _count(1)],
+    ),
+    "nested_passes_parent_fails_nested_test": (
+        None,
+        "tests/test_a.py",
+        (".",),
+        (CHILD,),
+        [_line(_unproved("tests/child/tests"), CHILD), _count(1)],
+    ),
+    "parent_fails_parent_test": (
+        None,
+        "tests/test_a.py",
+        (".",),
+        ("tests/test_b.py",),
+        [_line(_failed("./tests"), "tests/test_b.py"), _count(1)],
+    ),
+    "both_pass": (
+        None,
+        "",
+        (),
+        ("tests/test_b.py", CHILD),
+        [
+            _line(_unproved("./tests"), "tests/test_b.py"),
+            _line(
+                "the reports of its tests gates tests/child/tests, ./tests hold no "
+                "passing result for it from this check",
+                CHILD,
+            ),
+            _count(2),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("shards", "broken", "ran", "names", "lines"),
+    OWN_GATE_ROWS.values(),
+    ids=OWN_GATE_ROWS.keys(),
+)
+def test_an_owed_proof_takes_the_reason_of_the_most_specific_gate_that_ran_the_test(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    shards: int | None,
+    broken: str,
+    ran: tuple[str, ...],
+    names: tuple[str, ...],
+    lines: list[str],
+) -> None:
+    (shard_project / NESTED).write_text(
+        f"def test_it() -> None:\n    pass\n# {'x' * 3000}\n"
+    )
+    log = str(shard_project / "log.txt")
+    (shard_project / "conftest.py").write_text(LOG_HOOKS.format(log=log, low=COVERED))
+    groups = project_groups(shards)
+    groups[1]["checks"] = [test_shards.shard_gate(shards)]
+    _, chosen, fix = _shard_fix(shard_project, groups)
+    if broken:
+        test = shard_project / broken
+        test.write_text(test.read_text().replace("pass", "assert False"))
+    shard = "1" if shards else None
+    chosen = chosen if shards else groups
+    for group in [group for group in chosen if group["path"] in ran]:
+        runner.run_gate(group, group["checks"][0], 300, threading.Lock(), groups)
+    cands = _shard_cands(fix, *names)
+    failed = runner.FAILED_GATES
+    out = _owed(shard_project, capsys, monkeypatch, chosen, cands, failed, shard)
+    assert (len(failed), out) == (int(bool(broken)), lines)
+
+
+def test_a_failed_install_owes_the_proof(
+    owe: Owe, fix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(process_group.INSTALLS, "python:.", False)
+    reason = (
+        "the install or code generation of . failed in this check; a check after "
+        "it passes proves it"
+    )
+    assert owe([_python_group()], [_cand(fix)]) == _expect(reason, TAX)
+
+
+def test_a_failed_tests_gate_owes_the_proof(owe: Owe, fix: str) -> None:
+    out = owe([_python_group()], [_cand(fix)], ["./tests"])
+    reason = (
+        "its tests gate ./tests failed in this check; a check in which it passes "
+        "proves it"
+    )
+    assert out == _expect(reason, TAX)
+
+
+def test_an_unsupported_runner_owes_the_proof(owe: Owe, fix: str) -> None:
+    out = owe([_python_group(cmd=["make", "test"])], [_cand(fix)])
+    reason = (
+        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
+        "code before the fix"
+    )
+    assert out == _expect(reason, TAX)
+
+
+def test_a_test_with_no_owner_gate_owes_the_proof(owe: Owe, fix: str) -> None:
+    reason = "no tests gate of this check runs tests at its path in its language"
+    assert owe([_python_group("sub")], [_cand(fix)]) == _expect(reason, TAX)
+
+
+def test_a_swift_lock_fix_owes_the_proof(owe: Owe, fix: str) -> None:
+    path = "Tests/AppTests/TaxTests.swift"
+    files = frozenset({"Package.resolved"})
+    cand = RegressionCandidate(path, "testTax", "testTax", files, fix)
+    reason = (
+        "its fix changes Podfile.lock or Package.resolved, and Hard Eng does not run "
+        "a Swift test before such a fix"
+    )
+    assert owe(_one("swift", ["swift", "test"]), [cand]) == _expect(
+        reason, f"{path}::testTax"
+    )
+
+
+def test_no_passing_head_result_owes_the_proof(owe: Owe, fix: str) -> None:
+    assert owe([_python_group()], [_cand(fix)]) == _expect(NO_HEAD, TAX)
+    path = "sub/tests/test_m.py"
+    sub = RegressionCandidate(path, "test_v", "test_v", frozenset({"sub/m.py"}), fix)
+    both = (
+        "the reports of its tests gates sub/tests, ./tests hold no passing result "
+        "for it from this check"
+    )
+    assert owe([_python_group(), _python_group("sub")], [_cand(fix), sub]) == [
+        _expect(NO_HEAD, TAX)[0],
+        _expect(both, f"{path}::test_v")[0],
+        "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
+    ]
+
+
+def test_a_fix_with_no_parent_owes_the_proof(owe: Owe, repository: Path) -> None:
+    root = git(repository, "rev-list", "--max-parents=0", "HEAD")
+    _write_py_report(repository, TEST, ["test_tax"])
+    out = owe([_python_group()], [_cand(root)])
+    assert out == _expect(f"its fix commit {root[:12]} has no parent commit", TAX)
+
+
+def test_a_failed_lockfile_gate_owes_every_proof(owe: Owe, fix: str) -> None:
+    lock = cast(Gate, {"name": "locked", "role": "lockfiles", "command": ["true"]})
+    group = _python_group()
+    groups = [cast(Group, {**group, "checks": [lock, *group["checks"]]})]
+    out = owe(groups, [_cand(fix), _cand(fix, "test_rate")], ["./locked"])
+    reason = (
+        "a lockfile gate failed in this check; a check in which it passes proves it"
+    )
+    assert out == _expect(reason, TAX, RATE)
+
+
+def test_the_count_line_counts_proved_failed_and_owed_once(
+    owe: Owe, fix: str, repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_py_report(repository, TEST, ["test_tax", "test_rate"])
+
+    def one_fails(
+        _root: Path, _pre: str, items: list[regression_red.Target], _limit: float
+    ) -> list[str]:
+        return [
+            f"`{item.path}::{item.name}` failed here"
+            for item in items
+            if item.name == "test_rate"
+        ]
+
+    monkeypatch.setattr(regression_red, "_run_group", one_fails)
+    cands = [_cand(fix), _cand(fix), _cand(fix, "test_rate"), _cand(fix, "test_gone")]
+    assert owe([_python_group()], cands, fails=True) == [
+        _expect(NO_HEAD, f"{TEST}::test_gone")[0],
+        "Hard Eng: regression proofs: 1 proved, 1 failed, 1 owed.",
+    ]
+
+
+def test_no_candidate_prints_no_count_line(owe: Owe) -> None:
+    assert owe([_python_group()], []) == []
+
+
+def test_owed_proofs_only_do_not_fail_the_check(
+    repository: Path, fix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_finish_check(monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    base = git(repository, "rev-parse", "HEAD")
+    key = ("regression_targets", str(repository), base)
+    gate_schedule.CI_LEAVES.set()
+    try:
+        with (
+            project_files.keeping("references"),
+            (repository / ".git/owed-lock").open("w+") as lock,
+        ):
+            project_files.KEPT["references"][key] = [_cand(fix)]
+            failed = process_group.finish_check(
+                lock,
+                repository,
+                base,
+                (None, frozenset(), 0.0, True),
+                (False, "Complete", [], [], []),
+                (False, False, None, None, _bare()),
+            )
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    assert failed is False
+
+
+def test_owed_lines_start_no_new_process(owe: Owe, fix: str, repository: Path) -> None:
+    root = git(repository, "rev-list", "--max-parents=0", "HEAD")
+    _write_py_report(repository, TEST, ["test_tax"])
+    owed: list[list[str]] = []
+    none: list[list[str]] = []
+    gate_schedule.CI_LEAVES.set()
+    try:
+        owe(_bare(), [_cand(fix)], watch=owed)
+        owe(_bare(), [], watch=none)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    assert (owed, none) == ([], [])
+    parent: list[list[str]] = []
+    owe([_python_group()], [_cand(root)], watch=parent)
+    assert parent == [["git", "rev-parse", "--verify", f"{root}^"]]
+
+
+def test_a_gate_with_no_language_owes_the_proof(owe: Owe, fix: str) -> None:
+    gate = cast(Gate, {"name": "tests", "role": "tests", "command": ["make", "test"]})
+    groups = [cast(Group, {"path": ".", "checks": [gate]})]
+    files = frozenset({"src/lib.rs"})
+    cand = RegressionCandidate("src/lib.rs", "test_tax", "test_tax", files, fix)
+    reason = "the group of its tests gate ./tests names no language"
+    assert owe(groups, [cand]) == _expect(reason, "src/lib.rs::test_tax")
+
+
+def test_an_owed_case_is_named_by_its_full_plan_node(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = "\n".join(
+        f"- [ ] Regression: {why}; `src/calc.py` → `{TEST}::test_total[{case}]`"
+        for why, case in (("zero", "zero"), ("dup", "zero"), ("pos", "positive"))
+    )
+    cases = "[pytest.param(0, 0, id='zero'), pytest.param(5, 10, id='positive')]"
+    test = (
+        "import pytest\nfrom src.calc import total\n\n"
+        f"@pytest.mark.parametrize('x,want', {cases})\n"
+        "def test_total(x: int, want: int) -> None:\n    assert total(x) == want\n"
+    )
+    fixed = "def total(x: int) -> int:\n    return x * 2\n"
+    base, _ = _setup_calc_fix(repository, test, fixed, rows)
+    _write_py_report(repository, TEST, ["test_total[positive]"])
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    capsys.readouterr()
+    with project_files.keeping("references"):
+        assert order_problem(repository, base) is None
+        found = regression_red.check_regressions(
+            repository, base, [_python_group()], [], None
+        )
+    assert (found, capsys.readouterr().out.splitlines()) == (
+        [],
+        [
+            _expect(NO_HEAD, f"{TEST}::test_total[zero]")[0],
+            "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
+        ],
+    )

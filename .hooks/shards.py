@@ -36,6 +36,7 @@ DART_TEST_USAGE = re.compile(
 )
 COLLECTED_FILE = re.compile(r"^(\S.*): [0-9]+$", re.MULTILINE)
 KEPT = "coverage/shards"
+ASSIGNED: dict[tuple[str, str, str], tuple[Path, dict[str, str]]] = {}
 PROVEN = "proven.txt"
 FALLOW_STEP = "      - name: Keep the Fallow report"
 RAN = "ran.txt"
@@ -533,9 +534,12 @@ def part_command(
     base, sizes = discovered_files(root, group, command) or collected(
         root, group, gate, command, timeout
     )
-    names = split(shard_weights(root, group, base, sizes), gate["shards"])[
-        int(gate["part"]) - 1
-    ]
+    parts = split(shard_weights(root, group, base, sizes), gate["shards"])
+    ASSIGNED[(str(root), group["path"], gate["name"])] = (
+        base,
+        {name: str(number) for number, part in enumerate(parts, 1) for name in part},
+    )
+    names = parts[int(gate["part"]) - 1]
     folder = shard_folder(root, gate["part"], group)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "shard-files.txt").write_text("".join(f"{name}\n" for name in names))

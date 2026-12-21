@@ -30,7 +30,7 @@ def test_push_cache_does_not_hide_late_pin_and_mutation_still_enforces(
     change_size.judged_stage(repository, base, "Ready", quick=False)
 
     monkeypatch.delenv("HARD_ENG_PUSH_REF")
-    assert regression_red.check_regressions(repository, base, [], [], None) is True
+    assert regression_red.check_regressions(repository, base, [], [], None)
     assert f"pin first — `{TEST}::test_tax_pin`" in capsys.readouterr().out
     with pytest.raises(ValueError, match=f"pin first — `{TEST}::test_tax_pin`"):
         plan_order.order_problem(repository, base)
