@@ -940,7 +940,7 @@ const paintsAt = (n, x, y) => {
   if (!pointIn(box, x, y) || !visiblePaint(n)) return false;
   if (n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99) return true;
   const clips = cssParts(s.backgroundImage, ",").map((image, index) => image.startsWith("url(") && intersectPaint(backgroundRect(box, s, index), box));
-  return clips.map((clip, index) => clip && backgroundImageRect(box, s, clip, index)).some((area, index) => area && (area !== clips[index] || backgroundLayer(s.backgroundRepeat, index) === "repeat") && pointIn(area, x, y));
+  return clips.map((clip, index) => clip && backgroundImageRect(box, s, clip, index)).some((area, index) => area && (area !== clips[index] || backgroundLayer(s.backgroundRepeat, index) === "repeat" || backgroundLayer(s.backgroundSize, index) === "cover") && pointIn(area, x, y));
 };
 const coveredAt = (el, hit, paintsHit, x, y) => {
   const by = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
