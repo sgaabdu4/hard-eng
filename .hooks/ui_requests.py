@@ -137,11 +137,12 @@ const tracked = (target, ends, count = storage) => {
 const scripts = { pending: 0, last: 0 };
 Object.defineProperty(window, "__heScripts", { value: scripts });
 const made = new WeakSet(), counted = new WeakSet();
+let anyMade = false;
 const RUNS = /^((text|application)[/](x-)?(java|ecma)script|text[/](javascript1[.][0-5]|jscript|livescript)|module|)$/;
 const realCreate = Document.prototype.createElement;
 Document.prototype.createElement = function (...args) {
   const el = realCreate.apply(this, args);
-  if (el.localName === "script") made.add(el);
+  if (el.localName === "script") { made.add(el); anyMade = true; }
   return el;
 };
 const loads = (s) => made.has(s) && !counted.has(s) && s.isConnected && s.hasAttribute("src") && !s.noModule && RUNS.test((s.getAttribute("type") || "").trim().toLowerCase());
@@ -152,6 +153,7 @@ const count = (s) => {
   tracked(s, ["load", "error"], scripts);
 };
 new MutationObserver((records) => {
+  if (!anyMade) return;
   for (const record of records) {
     if (empty.has(record.target)) {
       if (record.type === "childList") empty.delete(record.target);
