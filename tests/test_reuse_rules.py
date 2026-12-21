@@ -607,10 +607,16 @@ def test_quoted_yaml_break(tmp_path: Path, separator: str) -> None:
     _check(tmp_path, _change(COMMAND, value), PLAIN)
 
 
-@pytest.mark.parametrize("separator", ["\n- name: ", "\n- ", "+"])
+@pytest.mark.parametrize("separator", ["\n- name: ", "\n- ", "+", " \\"])
 def test_script_tokens(tmp_path: Path, separator: str) -> None:
     value = _scalar("|", COMMAND.replace(" reuse", separator + "reuse"), 10)
     _check(tmp_path, _change(COMMAND, value), PLAIN)
+
+
+def test_command_alias(tmp_path: Path) -> None:
+    label = f"- name: &task {COMMAND}\n        id: prior"
+    text = _change("- id: prior", label).replace(f"run: {COMMAND}", "run: *task")
+    _check(tmp_path, text.replace(GATE, "always()"), ONLY)
 
 
 @pytest.mark.parametrize(
