@@ -543,6 +543,17 @@ DELETED_PATH_ROWS = {
     ),
     ("on the old base", "the base move removed", "deleted"): ("dropped.py", "base"),
 }
+FINDING_ON_DELETED = "deleted_before.py:2 must fix: x\nVERDICT: findings"
+NO_JOIN_ROW = {
+    (
+        "only on the moved base",
+        "the branch took neither a rebase nor a merge",
+        "added",
+    ): (
+        "joined_deleted.py",
+        "base",
+    ),
+}
 
 
 def drop_paths(branch: Path, stem: str) -> None:
@@ -550,7 +561,7 @@ def drop_paths(branch: Path, stem: str) -> None:
     git(branch, "mv", f"{stem}_renamed.py", f"{stem}_renamed_new.py")
 
 
-@pytest.mark.parametrize("join", ["rebase", "merge"])
+@pytest.mark.parametrize("join", ["rebase", "merge", "neither"])
 def test_origin_of_each_path_state_and_change_time(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, join: str
 ) -> None:
@@ -579,28 +590,32 @@ def test_origin_of_each_path_state_and_change_time(
     (branch / "dropped.py").unlink()
     commit(branch, "the base move adds and removes files")
     git(branch, "checkout", "-q", "feature")
-    git(branch, *(["rebase", "-q"] if join == "rebase" else ["merge", "-q"]), "main")
+    if join != "neither":
+        git(branch, join, "-q", "main")
     change_paths(branch, "repair")
-    for stem in ("joined", "both", "branch"):
+    for stem in (
+        ("both", "branch") if join == "neither" else ("joined", "both", "branch")
+    ):
         drop_paths(branch, stem)
+    table = NO_JOIN_ROW if join == "neither" else DELETED_PATH_ROWS
     head = commit(branch, "repair")
     point = git(branch, "merge-base", "HEAD", "main")
     rows = list(itertools.product(PATH_STATES, CHANGE_TIMES))
     found = {}
     for key, cited in [
         *((row, path_of(*row)) for row in rows),
-        *((row, path) for row, (path, _) in DELETED_PATH_ROWS.items()),
+        *((row, path) for row, (path, _) in table.items()),
     ]:
         text = f"{cited}:2 must fix: x\nVERDICT: findings"
         with counted_git() as starts:
             counts = challenge_tree.finding_origins(branch, (head, point), last, text)
         assert counts is not None
-        assert len(starts) == 3, starts
+        assert len(starts) == (2 if join == "neither" else 3), starts
         found[key] = [kind for kind, number in counts.items() if number]
     with counted_git() as starts:
-        challenge_tree.finding_origins(branch, (head, point), None, text)
+        challenge_tree.finding_origins(branch, (head, point), "", FINDING_ON_DELETED)
     assert len(starts) == 1, starts
-    assert found == {row: [kind] for row, (_, kind) in DELETED_PATH_ROWS.items()} | {
+    assert found == {row: [kind] for row, (_, kind) in table.items()} | {
         (state, time): [
             "base"
             if state == "untouched" or time == "none"
