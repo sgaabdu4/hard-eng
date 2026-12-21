@@ -61,7 +61,7 @@ pub struct Now {
     pub source_holds_base: bool,
 }
 
-/// Every field is host-attested, or derived by the caller from host facts only.
+/// Every field is host-attested or derived from host facts only; `inputs` is `identity` of the host-attested tree, base and that tree's files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Witness {
     pub repo: String,
@@ -70,6 +70,7 @@ pub struct Witness {
     pub run_id: String,
     pub job: String,
     pub tree: String,
+    pub inputs: Option<String>,
     pub head_holds_base: bool,
     pub attempt: u32,
     pub newest_attempt: u32,
@@ -107,6 +108,7 @@ pub enum Reason {
     ForgedWriter,
     OtherRun,
     OtherInputs,
+    InputsUnknown,
     ScopeNotHeld,
     StoreHit,
     LiveJob,
@@ -136,6 +138,7 @@ impl Reason {
             Reason::ForgedWriter => "forged-writer",
             Reason::OtherRun => "other-run",
             Reason::OtherInputs => "other-inputs",
+            Reason::InputsUnknown => "inputs-unknown",
             Reason::ScopeNotHeld => "scope-not-held",
             Reason::StoreHit => "store-hit",
             Reason::LiveJob => "live-job",
@@ -214,6 +217,11 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
         matches!(witness.stage, Stage::BasePush | Stage::ReleasePush) || witness.head_holds_base,
         Reason::HeadLacksBase,
     )?;
+    let wanted = identity(job, &now.tree, &now.base);
+    let Some(host_inputs) = &witness.inputs else {
+        return Err(Reason::InputsUnknown);
+    };
+    check(*host_inputs == wanted, Reason::OtherInputs)?;
     let record = match &prior.found {
         Found::Record(record) => record,
         Found::NoArtifact => return Err(Reason::NoRecord),
@@ -239,10 +247,7 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     check(*attempt == witness.newest_attempt, Reason::ForgedWriter)?;
     check(record.result == Outcome::Success, Reason::NotSuccess)?;
     check(record.subject.tree == now.tree, Reason::OtherTree)?;
-    check(
-        record.inputs == identity(job, &now.tree, &now.base),
-        Reason::OtherInputs,
-    )?;
+    check(record.inputs == wanted, Reason::OtherInputs)?;
     check(
         job.scope.iter().all(|unit| witness.scope.contains(unit)),
         Reason::ScopeNotHeld,
