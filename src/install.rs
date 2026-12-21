@@ -177,7 +177,9 @@ fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallEr
     };
     if found.file_type().is_symlink() {
         return Err(InstallError::new(
-            format!("{name} is a symbolic link, and install never reads or writes through a link."),
+            format!(
+                "{name} is a symbolic link. Install never writes through a link and never reads a rule file through one."
+            ),
             "replace the link with a plain file that holds the text".into(),
         ));
     }
