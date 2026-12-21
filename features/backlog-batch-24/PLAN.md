@@ -113,7 +113,7 @@ Authority: Batch 24 brief authorizes local commits for S1 only. The coordinator 
 - [ ] Logic: the interpreter is present and the runner module is absent (`python -m pytest`) (Repair 4) → `tests/test_proof_owner.py::test_missing_runner`
 - [ ] Logic: an Xcode test off macOS (Repair 4) → `tests/test_regression_owed.py::test_ci_owes_an_unavailable_runner`
 - [ ] Logic: Every other end without a result for the test fails the proof with today's words. (Repair 4) → `tests/test_proof_owner.py::test_launch_failure`
-- [ ] Logic: Remove the missing-config fallback and change the old deferral test to a configured project with an absent runner. (Repair 5) → `tests/test_regression_owed.py::test_ci_owes_each_proof_with_an_absent_runner`
+- [ ] Logic: Remove the missing-config fallback and change the old deferral test to a configured project with an absent runner. (Repair 5) → `tests/test_regression_owed.py::test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run`
 - [ ] Logic: Keep the repair cases in `tests/test_proof_owner.py` because adding both launch stages and their controls to the 829-line owed tests would exceed 1,000 lines. → N/A — check line counts.
 
 - [ ] Logic: Every candidate ends in one of three states that the run prints: proved, failed, or owed with its reason and the place that will run it. No candidate drops with no line. (Issue 1634 item 1) → `tests/test_regression_owed.py::test_ci_proves_a_good_row` and `tests/test_regression_owed.py::test_the_count_line_counts_proved_failed_and_owed_once` preserve batch 16.
