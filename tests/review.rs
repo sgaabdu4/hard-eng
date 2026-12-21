@@ -1,6 +1,6 @@
 use hard_eng::review::{
-    Changed, Decision, Decline, Entry, Fault, Finding, Kind, Loop, Origins, Place, Point, Reply,
-    Step, decide,
+    Changed, Decision, Decline, Entry, Fault, FileState, Finding, Kind, Loop, Origins, Place,
+    Point, Reply, Step, decide,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -54,17 +54,17 @@ fn decline(point: u32, reason: &str) -> Entry {
     })
 }
 
-fn touched(files: &[&str]) -> BTreeMap<String, Changed> {
+fn touched(files: &[&str]) -> BTreeMap<String, FileState> {
     files
         .iter()
-        .map(|file| (file.to_string(), Changed::default()))
+        .map(|file| (file.to_string(), FileState::Changed(Changed::default())))
         .collect()
 }
 
 fn judge(history: &[Entry]) -> Result<Decision, Fault> {
     decide(&Loop {
         history: history.to_vec(),
-        change: touched(&["a.rs", "b.rs"]),
+        files: touched(&["a.rs", "b.rs"]),
     })
 }
 
@@ -316,17 +316,17 @@ fn lines(numbers: &[u32]) -> BTreeSet<NonZeroU32> {
 }
 
 fn origins(history: &[Entry], repair: &[u32]) -> Result<Origins, Fault> {
-    let mut change = touched(&["a.rs", "b.rs"]);
-    change.insert(
+    let mut files = touched(&["a.rs", "b.rs"]);
+    files.insert(
         "a.rs".into(),
-        Changed {
+        FileState::Changed(Changed {
             branch: lines(&[10, 11, 12]),
             repair: lines(repair),
-        },
+        }),
     );
     decide(&Loop {
         history: history.to_vec(),
-        change,
+        files,
     })
     .map(|decision| decision.origins)
 }
@@ -510,7 +510,7 @@ fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
 
 #[test]
 fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
-    let change = touched(&["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"]);
+    let files = touched(&["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"]);
     let a = |claim| musts(&["a.rs"], claim);
     for (row, rounds, wanted) in [
         (
@@ -544,7 +544,7 @@ fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
     ] {
         let input = Loop {
             history: rounds,
-            change: change.clone(),
+            files: files.clone(),
         };
         assert_eq!(
             decide(&input).map(|decision| decision.step),
@@ -556,13 +556,13 @@ fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
 
 #[test]
 fn a_must_fix_of_every_origin_counts_for_the_repeated_file() {
-    let mut change = touched(&["a.rs"]);
-    change.insert(
+    let mut files = touched(&["a.rs"]);
+    files.insert(
         "a.rs".into(),
-        Changed {
+        FileState::Changed(Changed {
             branch: lines(&[10]),
             repair: lines(&[20]),
-        },
+        }),
     );
     for (line, origin) in [(20, REPAIR), (10, FIRST), (30, BASE), (0, NO_PLACE)] {
         let decision = decide(&Loop {
@@ -570,7 +570,7 @@ fn a_must_fix_of_every_origin_counts_for_the_repeated_file() {
                 read(&[must("a.rs", 5, "1")]),
                 read(&[must("a.rs", line, "2")]),
             ],
-            change: change.clone(),
+            files: files.clone(),
         });
         assert_eq!(
             decision.map(|decision| (Ok(decision.step), decision.origins)),
@@ -581,19 +581,50 @@ fn a_must_fix_of_every_origin_counts_for_the_repeated_file() {
 }
 
 #[test]
-fn a_file_that_left_the_change_is_not_named_and_its_open_point_still_blocks() {
-    let rounds = vec![musts(&["a.rs", "b.rs"], "1"), musts(&["a.rs", "b.rs"], "2")];
-    for (files, wanted) in [
-        (&["a.rs", "b.rs"][..], approach(&["a.rs", "b.rs"])),
-        (&["b.rs"][..], approach(&["b.rs"])),
-        (&["c.rs"][..], Ok(Step::Repair)),
-        (&[][..], Ok(Step::Repair)),
+fn only_a_file_that_was_in_the_change_and_is_not_in_it_now_is_dropped() {
+    let changed = || Some(FileState::Changed(Changed::default()));
+    let mut rows = 0;
+    for (earlier, now, state, when_repeated) in [
+        ("in", "in", changed(), approach(&["a.rs"])),
+        ("in", "not in", Some(FileState::Left), Ok(Step::Repair)),
+        ("not in", "in", changed(), approach(&["a.rs"])),
+        ("not in", "not in", None, approach(&["a.rs"])),
+    ] {
+        for (first, wanted) in [("a.rs", when_repeated), ("b.rs", Ok(Step::Repair))] {
+            let decision = decide(&Loop {
+                history: vec![musts(&[first], "1"), musts(&["a.rs"], "2")],
+                files: state
+                    .iter()
+                    .map(|state| ("a.rs".into(), state.clone()))
+                    .collect(),
+            });
+            assert_eq!(
+                decision.map(|decision| (Ok(decision.step), decision.origins)),
+                Ok((wanted, BASE)),
+                "{earlier} the change, {now} the change now, first round in {first}"
+            );
+            rows += 1;
+        }
+    }
+    assert_eq!(rows, 8);
+}
+
+#[test]
+fn a_file_that_left_the_change_keeps_the_other_repeated_file_and_blocks_clean() {
+    let history = vec![musts(&["a.rs", "b.rs"], "1"), musts(&["a.rs", "b.rs"], "2")];
+    for (left, wanted) in [
+        (&["a.rs"][..], approach(&["b.rs"])),
+        (&["a.rs", "b.rs"][..], Ok(Step::Repair)),
+        (&["c.rs"][..], approach(&["a.rs", "b.rs"])),
     ] {
         let decision = decide(&Loop {
-            history: rounds.clone(),
-            change: touched(files),
+            history: history.clone(),
+            files: left
+                .iter()
+                .map(|file| (file.to_string(), FileState::Left))
+                .collect(),
         });
-        assert_eq!(decision.map(|decision| decision.step), wanted, "{files:?}");
+        assert_eq!(decision.map(|decision| decision.step), wanted, "{left:?}");
     }
 }
 
