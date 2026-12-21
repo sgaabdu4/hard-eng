@@ -71,6 +71,16 @@ def _workflow_refusal(root: Path, job: str) -> str | None:
     spec = jobs.get(job)
     if not isinstance(spec, dict):
         return f"{path} has no job {job}."
+    if refusal := _name_refusal(jobs, job):
+        return refusal
+    strategy = spec.get("strategy")
+    if isinstance(strategy, dict) and "matrix" in strategy:
+        return f"job {job} is expanded by a matrix."
+    return None
+
+
+def _name_refusal(jobs: dict[object, object], job: str) -> str | None:
+    """Why a job's display name could be `job` without being the asking job; each name must be a plain string."""
     for key, other in jobs.items():
         name = other.get("name", key) if isinstance(other, dict) else key
         if not isinstance(name, str):
@@ -81,9 +91,6 @@ def _workflow_refusal(root: Path, job: str) -> str | None:
             return f"job {job} has the display name {name}."
         if key != job and name == job:
             return f"job {key} also has the display name {job}."
-    strategy = spec.get("strategy")
-    if isinstance(strategy, dict) and "matrix" in strategy:
-        return f"job {job} is expanded by a matrix."
     return None
 
 
