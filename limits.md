@@ -10,6 +10,10 @@
 
 - If the input digest cannot be computed, jobs that need it stay owed until the reported cause is fixed, for example by moving the records folder outside the project.
 
+- The key cannot yet read a linked `.env*` file or a `tsconfig` that extends a package or a file without an explicit `.json` extension, so the jobs stay owed while those settings are in use.
+
+- If a run stops after both the test and coverage jobs fail, the end line counts coverage as failed where a normal run reports `needs-job js-test`.
+
 - A file, path or test name containing the word `pass` or `allow` can put that word in a finding or command while jobs are still owed.
 
 - If Bun writes invalid JUnit XML, the test record says failure even though the run needs to be repeated.
