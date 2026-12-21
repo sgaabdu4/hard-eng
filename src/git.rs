@@ -944,12 +944,18 @@ fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+#[test]
+fn two_indexes_in_the_same_clock_tick_have_different_names() {
+    assert_ne!(index_name(42, 123, 0), index_name(42, 123, 1));
+}
+
+fn index_name(pid: u32, nanos: u128, counter: u64) -> String {
+    format!("hard-eng-index-{pid}-{nanos}{counter:020}")
+}
+
 fn index_path() -> PathBuf {
-    temp_dir().join(format!(
-        "hard-eng-index-{}-{}",
-        std::process::id(),
-        crate::work::unique()
-    ))
+    let (nanos, counter) = crate::work::unique_parts();
+    temp_dir().join(index_name(std::process::id(), nanos, counter))
 }
 
 impl TreeHasher {

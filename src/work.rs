@@ -519,12 +519,17 @@ pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), Check
 }
 
 pub fn unique() -> u128 {
+    let (nanos, counter) = unique_parts();
+    (nanos << u64::BITS) | u128::from(counter)
+}
+
+pub(crate) fn unique_parts() -> (u128, u64) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    (nanos << u64::BITS) | u128::from(NEXT.fetch_add(1, Ordering::Relaxed))
+    (nanos, NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 pub fn tool_command(program: &Path, root: &Path) -> Command {
