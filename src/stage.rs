@@ -76,7 +76,7 @@ pub struct Witness {
     pub newest_attempt: u32,
     pub job_conclusion: Outcome,
     pub ran_steps: bool,
-    pub scope: Vec<String>,
+    pub scope: Option<Vec<String>>,
 }
 
 /// `witness` is host-attested; `found` and `scope` are run-written and may only make a job run again.
@@ -111,6 +111,8 @@ pub enum Reason {
     OtherInputs,
     InputsUnknown,
     ScopeNotHeld,
+    ScopeUnknown,
+    EmptyScope,
     StoreHit,
     LiveJob,
     StagingOnRelease,
@@ -142,6 +144,8 @@ impl Reason {
             Reason::OtherInputs => "other-inputs",
             Reason::InputsUnknown => "inputs-unknown",
             Reason::ScopeNotHeld => "scope-not-held",
+            Reason::ScopeUnknown => "scope-unknown",
+            Reason::EmptyScope => "empty-scope",
             Reason::StoreHit => "store-hit",
             Reason::LiveJob => "live-job",
             Reason::StagingOnRelease => "staging-on-release",
@@ -255,8 +259,12 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     check(record.result == Outcome::Success, Reason::NotSuccess)?;
     check(record.subject.tree == now.tree, Reason::OtherTree)?;
     check(record.inputs == wanted, Reason::OtherInputs)?;
+    check(!job.scope.is_empty(), Reason::EmptyScope)?;
+    let Some(host_scope) = &witness.scope else {
+        return Err(Reason::ScopeUnknown);
+    };
     check(
-        job.scope.iter().all(|unit| witness.scope.contains(unit)),
+        job.scope.iter().all(|unit| host_scope.contains(unit)),
         Reason::ScopeNotHeld,
     )?;
     check(
