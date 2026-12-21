@@ -9,6 +9,7 @@ from types import ModuleType
 
 import change_size
 import debt
+import gate_config
 import plans
 import process_group
 import pytest
@@ -205,21 +206,52 @@ def test_a_raised_update_judgement_reaches_the_block_with_the_failed_gate(
     del record["gates"]["app/swift-lint"]
     (shard_project / DEBT_FILE).write_text(json.dumps(record))
     git(shard_project, "commit", "-qam", "a Swift gate with no record")
-    capsys.readouterr()
-    with pytest.raises(ValueError, match="lacks 1 it finds") as raised:
-        runner.check(base=base, verify_plan=False, languages=APPLE, full=True)
+    block, problems = _late_block(runner, base, capsys)
     rule = (
         "HE-DEBT-SHRINK-ONLY: a new hard-eng.debt.json starts with one schedule of "
         "its 1 lines and prs 0; run `python3 .hooks/hard-eng.py adopt`"
     )
-    out = capsys.readouterr().out.splitlines()
-    heads = [line for line in out if line.startswith(BLOCK)]
-    assert heads == [f"{BLOCK} (3):"]
-    assert out[out.index(heads[0]) + 1 :][:3] == [
+    assert "lacks 1 it finds" in problems[0]
+    assert block == [
+        f"{BLOCK} (3):",
         "  gate failed: app/swift-lint",
         f"  rule refusal: {rule}",
-        f"  update judgement failed: {raised.value}",
+        f"  update judgement failed: {problems[0]}",
     ]
+
+
+def test_one_update_judgement_with_two_problems_gives_two_block_lines(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base, _ = update_project(runner, shard_project, monkeypatch, None, False)
+    config = json.loads((shard_project / "hard-eng.gates.json").read_text())
+    groups = config["packages"]
+    swift = next(group for group in groups if group["path"] == "app")
+    swift["checks"][0]["command"] = [sys.executable, "-c", "raise SystemExit(1)"]
+    monkeypatch.setattr(gate_config, "load_groups", test_shards.serve(groups))
+    block, problems = _late_block(runner, base, capsys)
+    assert (len(problems), block) == (
+        2,
+        [
+            f"{BLOCK} (3):",
+            "  gate failed: app/swift-lint",
+            *(f"  update judgement failed: {problem}" for problem in problems),
+        ],
+    )
+
+
+def _late_block(
+    runner: ModuleType, base: str, capsys: pytest.CaptureFixture[str]
+) -> tuple[list[str], list[str]]:
+    capsys.readouterr()
+    with pytest.raises(ValueError) as raised:
+        runner.check(base=base, verify_plan=False, languages=APPLE, full=True)
+    out = capsys.readouterr().out.splitlines()
+    start = next((n for n, line in enumerate(out) if line.startswith(BLOCK)), len(out))
+    return out[start:], str(raised.value).splitlines()
 
 
 @pytest.mark.parametrize(
