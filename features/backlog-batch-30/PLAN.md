@@ -9,7 +9,7 @@ Journeys: N/A — only CI job selection changes.
 
 ## Sources + coverage
 
-Sources: issue #1639, read in full; issue #1640, read in full; builder brief of 21 Dec 2026, read in full; coordinator correction of 21 Dec 2026, read in full; the review record and the reviewer's report of round 1 at `9a082059a` (7 findings), read in full; repair 1 brief of 21 Dec 2026, read in full; the coordinator's ruling of 21 Dec 2026 that changes point 2 of ruling A, read in full.
+Sources: issue #1639, read in full; issue #1640, read in full; builder brief of 21 Dec 2026, read in full; coordinator correction of 21 Dec 2026, read in full; the review record and the reviewer's report of round 1 at `9a082059a` (7 findings), read in full; repair 1 brief of 21 Dec 2026, read in full; the coordinator's ruling of 21 Dec 2026 that changes point 2 of ruling A, read in full; repair 2 brief (ruling D) and the report of the comparison with real host records, read in full.
 Reviewer: One isolated reader found missing caller evidence, separate forms, proof of fallback, reporting, command and process rows. It found no wrong status. Added those rows and limited the containment rule to the two source statuses. The authority quote comes from AGENTS.md and live verification from HE-REAL-SERVICE-RUN.
 Deliverables: None
 
@@ -118,13 +118,20 @@ Deliverables: None
 - Repair 1 brief, ruling C: In scope — Decline them, each with one `Review declined` line in the form that `challenge` prints.
 - Repair 1 brief, proof: In scope — the contained arm (`ahead`, `identical`) and the release proof of a range with only passed pushes give the same result as on `4975f45be`.
 - Repair 1 brief, proof, host calls: In scope — ordinary task request, contained push, equal-tree push, release with 3 pushes. The first two must not rise.
+- Repair 2 brief, ruling D, table row 1: In scope — A is none, N is any: no proof; the words "PR checks do not prove the previous base tree"
+- Repair 2 brief, ruling D, table row 2: In scope — A passed, N is the same run as A: holds
+- Repair 2 brief, ruling D, table row 3: In scope — A passed, N is another run, newer, passed: holds
+- Repair 2 brief, ruling D, table row 4: In scope — A passed, N is another run, newer, failed, truncated or not completed: no proof, with the words that the head prints now for that state of a check
+- Repair 2 brief, ruling D, table row 5: In scope — A failed, truncated or not completed, N is any: no proof, with the words that the head prints now for that state
+- Repair 2 brief, ruling D, names: In scope — A = the newest candidate of that name whose suite is in the allowed suites of ruling A point 6. N = the newest candidate of that name in any suite.
+- Repair 2 brief, ruling D, all names: In scope — The proof needs every required name to hold.
 - #1640 suggestion 3: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "Suggestion 3 (`cancel-in-progress: false`) is not built: it adds runs, and with suggestion 2 a cancelled range already forces the full check."
 - Hook timing: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "The coordinator times them."
 - Delivery: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "A coordinator reviews, pushes and opens the pull request."
 
 ## Repository context
 
-Owners: At the branch point, `.hooks/ci_usage.py:352` is the sole caller of `_pull_request_head`. Lines 665 and 373 reach it on a push through `covering_revision`. A real release merge (#1662) has a previous base outside the head, with the same tree as the merge base. Two tests use this arm, `tests/test_ci_usage.py:546` and `tests/test_reuse_evidence.py:271`. The job command calls `covering_revision` at `.hooks/reuse_evidence.py:288` and `:348` with no base. It refuses request runs and checks the push job itself.
+Owners: At the branch point, `.hooks/ci_usage.py:352` is the sole caller of `_pull_request_head`. Lines 665 and 373 reach it on a push through `covering_revision`. A real release merge (#1662) has a previous base outside the head, with the same tree as the merge base. By the real records, the equal-tree arm is the arm of a release push. The landings on the task branch take the contained arm, so point 3 of ruling A costs no landing there. Two tests use this arm, `tests/test_ci_usage.py:546` and `tests/test_reuse_evidence.py:271`. The job command calls `covering_revision` at `.hooks/reuse_evidence.py:288` and `:348` with no base. It refuses request runs and checks the push job itself.
 Same cause: #1617 left the existing proof unchanged. Searched covering callers, delivery-only reuse, job evidence, impact and check. Only the push proof uses the equal-base exception. Both impact and check can skip the release history.
 Single source: Keep host proof in `.hooks/ci_usage.py`, check selection in `.hooks/shipping.py` and reuse the history and attribution owners in `.hooks/gitleaks_scan.py` and `.hooks/commit_attribution.py`. Searched hooks and workflows for other copies. The release proof follows the previous push in each host check suite. The impact and check paths share its result through the existing per-command references.
 
@@ -183,6 +190,13 @@ Review declined: .hooks/ci_usage.py:585 push runs and check suites of another re
 - [ ] Repair 1 brief, ruling C, Decline them, each with one `Review declined` line in the form that `challenge` prints. → N/A — the plan check reads the `Review declined` lines below.
 - [ ] Repair 1 brief, proof, the contained arm (`ahead`, `identical`) and the release proof of a range with only passed pushes give the same result as on `4975f45be`. → `tests/test_ci_usage.py::test_push_reuses_passed_pull_request_tree` and `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` keep both.
 - [ ] Repair 1 brief, proof, host calls, ordinary task request, contained push, equal-tree push, release with 3 pushes. The first two must not rise. → N/A — one counting script against the base and the head with a stubbed host; the counts are in Verification.
+- [x] Logic: Repair 2 brief, ruling D, table row 1, A is none, N is any: no proof; the words "PR checks do not prove the previous base tree" → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_asks_two_questions_for_each_check`
+- [x] Logic: Repair 2 brief, ruling D, table row 2, A passed, N is the same run as A: holds → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_asks_two_questions_for_each_check`
+- [x] Logic: Repair 2 brief, ruling D, table row 3, A passed, N is another run, newer, passed: holds → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_asks_two_questions_for_each_check`
+- [x] Logic: Repair 2 brief, ruling D, table row 4, A passed, N is another run, newer, failed, truncated or not completed: no proof, with the words that the head prints now for that state of a check → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_asks_two_questions_for_each_check`
+- [x] Logic: Repair 2 brief, ruling D, table row 5, A failed, truncated or not completed, N is any: no proof, with the words that the head prints now for that state → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_asks_two_questions_for_each_check`
+- [x] Logic: Repair 2 brief, ruling D, names, A = the newest candidate of that name whose suite is in the allowed suites of ruling A point 6. N = the newest candidate of that name in any suite. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_asks_two_questions_for_each_check`
+- [x] Logic: Repair 2 brief, ruling D, all names, The proof needs every required name to hold. → `tests/test_reuse_evidence.py::test_the_equal_tree_arm_needs_every_required_check`
 - [ ] Brief, Count the host calls that each fix adds on the normal path (a task request that is up to date) and give the number → N/A — verify against the command log, commits, plan and final response.
 - [ ] Brief, Record the proof (test name or code line) in your report → N/A — verify against the command log, commits, plan and final response.
 - [ ] Brief, Name the tests that prove the old stops still stop. → N/A — verify against the command log, commits, plan and final response.
@@ -232,7 +246,10 @@ Execution: One builder, one isolated reasoning reader of copied sources and plan
 Limit: when the base gets a commit with an equal tree while the request is open, the checks run. The proof reads only the two newest base changes and does not walk back through older base commits.
 Limit: a failed or cancelled base push is never repaired by another push. A rerun of the same run that passes repairs it, because the host then shows that run with conclusion `success`. Two quick pushes cancel the first run, so that release runs the full check.
 Limit: a push with no run of the workflow file that is running now gives no release proof, also when that file got a new name in the release range.
+Limit: when a second push reaches the base before the first push run reads the activity list, the first run does its checks.
+Limit: a required check name with no run in the request's own suites gives no proof, also when a push run of the same commit passed.
 Repair 1: Two closed rules replace the reasoning over older base commits and later passes. Plan first, then a red and a fix commit for ruling B, a red and a fix commit for ruling A, the ruling C lines, and one last plan commit. At most 22 commits on the branch.
+Repair 2: A comparison with real host records showed that the newest run of a required check is often from the push run of the head branch, so the equal-tree arm refused real release pushes. Ruling D asks two questions for each name. One red commit, one fix commit, one evidence commit. At most 24 commits on the branch.
 
 Missing host facts cost another run. Refuse reuse when the evidence is incomplete. Do not use commit dates as host evidence.
 
