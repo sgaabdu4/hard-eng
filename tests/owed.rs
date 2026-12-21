@@ -505,7 +505,7 @@ fn shell(
         .parent()
         .ok_or("binary folder")?;
     let mut command = Command::new("bash");
-    for (name, value) in ws::program().get_envs() {
+    for (name, value) in ws::program()?.get_envs() {
         if value.is_none() {
             command.env_remove(name);
         }
