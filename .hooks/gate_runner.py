@@ -650,6 +650,10 @@ def check(
         config = gate_config.parse_config(
             gate_config.kept_text(ROOT / "hard-eng.gates.json")
         )
+        if gate is not None and not static:
+            from check_scope import refuse_reader
+
+            refuse_reader(ROOT, config, gate)
         if shard == "merge":
             from shards import proven_shard
 
@@ -683,10 +687,7 @@ def check(
                 workflow_checked=ci_jobs.merging_in_workflow(shard),
                 all_groups=gate is not None,
             )
-            narrow = process_group.select_gate
-            if gate is not None:
-                from check_scope import select_gate as narrow
-            groups = narrow(
+            groups = process_group.select_gate(
                 quick_groups(
                     ROOT,
                     ci_jobs.language_groups(every, languages, config["packages"]),
