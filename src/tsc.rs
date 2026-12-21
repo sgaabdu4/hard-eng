@@ -23,7 +23,11 @@ pub fn is_source(path: &str) -> bool {
         .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
 }
 
-fn base_file(root: &Path, folder: &str, base: &str) -> Result<String, String> {
+pub(crate) fn base_file(root: &Path, from: &str, base: &str) -> Result<String, String> {
+    if base.starts_with('/') {
+        return Err(format!("absolute settings base {base} is not supported"));
+    }
+    let folder = from.rsplit_once('/').map_or("", |(dir, _)| dir);
     for dir in Path::new(folder).ancestors() {
         let relative = base.starts_with("./") || base.starts_with("../");
         let request = if relative {
@@ -73,14 +77,7 @@ pub fn settings(root: &Path, file: &str) -> Result<String, String> {
             .map(str::to_owned);
         layers.push(config);
         let Some(base) = base else { break };
-        if base.starts_with('/') {
-            return Err(format!("absolute settings base {base} is not supported"));
-        }
-        current = base_file(
-            root,
-            current.rsplit_once('/').map_or("", |(dir, _)| dir),
-            &base,
-        )?;
+        current = base_file(root, &current, &base)?;
     }
     let mut effective = serde_json::Map::new();
     let mut options = serde_json::Map::new();
