@@ -200,9 +200,10 @@ def coordinator_errors(
     return []
 
 
+ISSUE_REFERENCE = re.compile(r"(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])")
 SOURCE_START = re.compile(
     r"\[[^\[\]\n]*\]\(|https?://|/(?:issues|pull)/[0-9]+(?![^/#\s.,;:!?\])*_`])"
-    r"|(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])"
+    f"|{ISSUE_REFERENCE.pattern}"
 )
 ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?:/|$)")
 
@@ -244,13 +245,14 @@ def link_target(text: str, match: re.Match[str]) -> tuple[str, int]:
     return target, end
 
 
-def link_identity(target: str) -> tuple[str, str]:
+def link_sources(opening: str, target: str) -> set[tuple[str, str]]:
+    numbers = ISSUE_REFERENCE.findall(opening) if opening.startswith("[") else []
     path = target.partition("#")[0].partition("?")[0]
     if path.startswith(("http://", "https://")):
         path = "/" + path.partition("://")[2].partition("/")[2]
     if issue := ISSUE_PATH.search(path):
-        return "issue", issue[1]
-    return "link", target
+        numbers.append(issue[1])
+    return {("issue", number) for number in numbers} or {("link", target)}
 
 
 def several_sources(text: str) -> bool:
@@ -265,7 +267,7 @@ def several_sources(text: str) -> bool:
         else:
             target, pos = link_target(text, match)
             if target:
-                sources.add(link_identity(target))
+                sources.update(link_sources(match[0], target))
         if len(sources) > 1:
             return True
     return False
