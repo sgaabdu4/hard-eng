@@ -2,17 +2,36 @@
 
 import json
 import os
+import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 import run_recap
 from change_size import judged_point
-from gate_config import Group
+from gate_config import Gate, Group, config_groups, parse_config
+from gate_schedule import CI_LEAVES, Check
+from gate_times import gate_budget
 from plan_order import RegressionCandidate
-from process_group import INSTALLS, STOPPED
+from process_group import INSTALLS, STOPPED, run_in_group
 from project_files import KEPT, is_ci_env
-from regression_red import _lockfile_failed, regression_red_problems
+from regression_commands import PY_JUNIT_FILE, build_run
+from regression_js_dart import BUN_JUNIT_FILE
+from regression_red import (
+    Target,
+    _all_test_groups,
+    _gate_block,
+    _lockfile_failed,
+    _parent_commit,
+    _ranked_owners,
+    regression_red_problems,
+    run_targets,
+    swift_lock,
+    xcode_summary,
+)
+from regression_reports import resolve_head_node
+from regression_swift import XCODE_RESULT_BUNDLE
 
 NARROW_FLAGS = (
     "--without-dependents",
@@ -84,6 +103,134 @@ def _full_order_candidates(
     return [], None
 
 
+def _run_head(
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout: float
+) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return run_in_group(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            errors="replace",
+        )
+    except (subprocess.TimeoutExpired, OSError) as error:
+        if isinstance(error, FileNotFoundError) and error.filename == cmd[0]:
+            raise
+        return None
+
+
+def _head_node(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    cand: RegressionCandidate,
+    scratch: Path,
+    timeout: float,
+) -> str | None:
+    built = build_run(
+        root, root, group, gate, cand.path, cand.leaf, cand.node, scratch=scratch
+    )
+    if built is None:
+        return None
+    cmd, env, cwd = built
+    lang = group.get("language")
+    report = scratch / (BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE)
+    xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
+    if lang == "swift" and not xcode:
+        cmd.extend(["--xunit-output", str(report)])
+    ran = _run_head(cmd, cwd, env, timeout)
+    if ran is None or ran.returncode:
+        return None
+    check: Gate = {**gate, "report": {**gate.get("report", {}), "tests": str(report)}}
+    if lang == "dart":
+        report.write_text(ran.stdout)
+    if xcode:
+        check["command"] = cmd
+        summary = xcode_summary(scratch / XCODE_RESULT_BUNDLE, cwd, env, timeout)
+        if summary.returncode:
+            return None
+        report.write_text(summary.stdout)
+    return resolve_head_node(root, group, check, cand.path, cand.node)
+
+
+def _head_target(
+    root: Path, owner: Check, cand: RegressionCandidate, timeout: float
+) -> Target | str:
+    group, gate = owner
+    name = f"`{cand.path}::{cand.node}`"
+    if swift_lock(group, cand.files):
+        return f"{name}: {run_recap.SWIFT_LOCK}."
+    with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
+        node = _head_node(root, group, gate, cand, Path(directory), timeout)
+    if node is None:
+        return (
+            f"{name} fails at the head, so it cannot prove the fix; "
+            "make it pass at the head first."
+        )
+    parent = _parent_commit(root, cand.fix_sha)
+    if parent is None:
+        return f"{name}: {run_recap.no_parent(cand.fix_sha)}."
+    return Target(
+        cand.path, cand.leaf, node, cand.files, parent, group, gate, cand.fix_sha
+    )
+
+
+def _ci_target(
+    root: Path,
+    gates: list[Check],
+    cand: RegressionCandidate,
+    timeout: float,
+    tally: run_recap.Tally,
+) -> Target | str | None:
+    owners = _ranked_owners(cand.path, gates, root)
+    name = f"`{cand.path}::{cand.node}`"
+    if not owners:
+        return f"{name}: {run_recap.NO_OWNER}."
+    first = "runner"
+    for group, gate in owners:
+        why = _gate_block(root, group, gate, set(), INSTALLS)
+        if (group, gate) == owners[0] and why:
+            first = why
+        if why == "install":
+            return f"{name}: {run_recap.blocked(why, group, gate)}."
+        if why or (
+            sys.platform != "darwin" and "xcodebuild" in " ".join(gate["command"])
+        ):
+            continue
+        try:
+            return _head_target(root, (group, gate), cand, timeout)
+        except FileNotFoundError:
+            continue
+    tally.owe(run_recap.blocked(first, *owners[0]), cand)
+    return None
+
+
+def _ci_proofs(
+    root: Path, candidates: list[RegressionCandidate], tally: run_recap.Tally
+) -> list[str]:
+    config = root / "hard-eng.gates.json"
+    if not config.is_file():
+        for cand in candidates:
+            tally.owe(run_recap.no_gate(), cand)
+        return []
+    gates = _all_test_groups(config_groups(parse_config(config.read_text())))
+    timeout = gate_budget(root)
+    targets: list[Target] = []
+    problems: list[str] = []
+    for cand in dict.fromkeys(candidates):
+        result = _ci_target(root, gates, cand, timeout, tally)
+        if isinstance(result, str):
+            print(f"FAIL {result}", flush=True)
+            problems.append(result)
+        elif result is not None:
+            targets.append(result)
+    tally.ran = len(targets) + len(problems)
+    return problems + run_targets(root, targets)
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -109,16 +256,19 @@ def check_regressions(
             tally.owe(run_recap.LOCKFILE, cand)
         tally.report(0)
         return []
-    problems = regression_red_problems(
-        root,
-        point,
-        groups,
-        failed_gates,
-        shard=shard,
-        installs=INSTALLS,
-        candidates=cands,
-        since=since,
-        tally=tally,
-    )
+    if cands and CI_LEAVES.is_set():
+        problems = _ci_proofs(root, cands, tally)
+    else:
+        problems = regression_red_problems(
+            root,
+            point,
+            groups,
+            failed_gates,
+            shard=shard,
+            installs=INSTALLS,
+            candidates=cands,
+            since=since,
+            tally=tally,
+        )
     tally.report(len(problems))
     return problems

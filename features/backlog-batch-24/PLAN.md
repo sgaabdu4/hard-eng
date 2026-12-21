@@ -146,7 +146,7 @@ Authority: Batch 24 brief authorizes local commits for S1 only. The coordinator 
 
 Result: Passed
 Evidence: On develop at `76821cd44`, uv run pytest on the five files that name check_regressions or _full_order_candidates passed all 60 cases. Draft plan validation passed. Design section 2 measured Bun at 0.005 to 0.007 s at head and 0.053 s before the fix, Flutter at 1.04 to 1.09 s and 5.11 to 5.87 s. Swift unmeasured.
-Execution: One builder. One second reader before the plan commit. Move the functions unchanged, commit failing tests, then fix. Check focused files, static, quick, hook work and commit order. The coordinator runs the rest shard and review.
+Execution: One builder. One second reader before the plan commit. Commit failing tests before the move, move the functions unchanged, then fix. Check focused files, static, quick, hook work and commit order. The coordinator runs the rest shard and review.
 
 ## Risks + recovery
 
@@ -159,11 +159,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Awaiting measured Bun and pytest costs and focused results.
+Evidence: On two scratch projects with one row each, median of five runs, counting direct process starts. Pinned Bun 1.5.0 took 0.0041 s and one start at head, 0.0131 s and six starts before the fix. Pytest via uv took 0.1081 s and one start at head, 0.1221 s and six starts before the fix. Each pre-fix figure includes one Git parent lookup, four Git calls for the tree and one runner. Candidate discovery excluded. The 17 focused files passed 305 tests before the final ordering repair. The existing lockfile stop belongs to S2.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service called.
 AI calls: N/A — no model calls.
-Retro: Escaped bug #1634, tests gate. Reproduce with `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` and verify a valid row.
+Retro: Escaped bug #1634, tests gate. Reproduce with `tests/test_regression_owed.py::test_ci_rejects_a_test_that_passes_before_the_fix` and verify a valid row. The order check counts the move as the first fix. Put the red commit before the move. Focused lint caught test imports, a split message and complexity. The final gates check the repairs.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator owns the PR, CI and merge.
