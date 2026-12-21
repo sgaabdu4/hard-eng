@@ -471,9 +471,9 @@ fn world(
         "total_count": 2,
         "artifacts": [
             {"id": CHECK_ARCHIVE, "name": format!("records-check-{}", facts.newest), "expired": false,
-             "workflow_run": {"id": RUN, "head_sha": commits.head}},
+             "workflow_run": {"id": RUN, "repository_id": 1, "head_repository_id": 1, "head_sha": commits.head}},
             {"id": VERIFY_ARCHIVE, "name": format!("records-verify-{}", facts.newest), "expired": false,
-             "workflow_run": {"id": RUN, "head_sha": commits.head}}
+             "workflow_run": {"id": RUN, "repository_id": 1, "head_repository_id": 1, "head_sha": commits.head}}
         ]
     });
     Ok(World {
@@ -1658,6 +1658,7 @@ fn field_rows() -> Vec<FieldRow> {
             |v| json!(v.other_base),
             SELF,
         ),
+        row("compare.status", |_| json!("diverged"), SELF),
         row("artifacts.total_count", |_| json!(3), ARTIFACTS_UNREAD),
         row("artifacts.artifacts", |_| json!([]), ARTIFACTS_UNREAD),
         row("artifacts.artifacts[].id", |_| json!(99), DOWNLOAD),
@@ -1680,6 +1681,16 @@ fn field_rows() -> Vec<FieldRow> {
         row(
             "artifacts.artifacts[].workflow_run.head_sha",
             |v| json!(v.base),
+            SELF,
+        ),
+        row(
+            "artifacts.artifacts[].workflow_run.repository_id",
+            |_| json!(2),
+            SELF,
+        ),
+        row(
+            "artifacts.artifacts[].workflow_run.head_repository_id",
+            |_| json!(2),
             SELF,
         ),
     ]
@@ -1916,7 +1927,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
-    assert_eq!((rows.len(), worlds), (50, 172));
+    assert_eq!((rows.len(), worlds), (53, 182));
     Ok(())
 }
 
@@ -1938,7 +1949,27 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 52);
+    assert_eq!(declared.len(), 55);
+    let methods: Vec<&str> = include_str!("../src/host.rs")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub fn "))
+        .filter_map(|rest| rest.split('(').next())
+        .collect();
+    assert_eq!(
+        methods,
+        vec![
+            "is_repo_name",
+            "api_address",
+            "new",
+            "pull",
+            "runs",
+            "jobs",
+            "artifacts",
+            "compare",
+            "download"
+        ],
+        "a new host call needs its reply type among the roots of the field table"
+    );
 }
 
 #[test]
