@@ -1,0 +1,450 @@
+use hard_eng::blocked::{Blocked, Cause, Done, Kind, Left, Next, Owner};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::error::Error;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+const KINDS: [Kind; 5] = [
+    Kind::Quota,
+    Kind::SignIn,
+    Kind::Connection,
+    Kind::TimeOut,
+    Kind::Silence,
+];
+
+fn digest(mark: char) -> String {
+    String::from(mark).repeat(64)
+}
+
+fn object(mark: char) -> String {
+    String::from(mark).repeat(40)
+}
+
+fn done(job: &str, mark: char) -> Done {
+    Done {
+        job: job.into(),
+        inputs: digest(mark),
+    }
+}
+
+fn left(job: &str, needs_blocked: bool) -> Left {
+    Left {
+        job: job.into(),
+        needs_blocked,
+    }
+}
+
+fn runner(job: &str) -> Cause {
+    Cause::RunnerStopped { job: job.into() }
+}
+
+fn model(provider: &str, kind: Kind) -> Cause {
+    Cause::Model {
+        provider: provider.into(),
+        kind,
+    }
+}
+
+fn start_runner() -> Next {
+    Next::StartRunner { by: Owner::Person }
+}
+
+fn sign_in() -> Next {
+    Next::SignIn { by: Owner::Person }
+}
+
+fn wait_or_choose() -> Next {
+    Next::WaitOrChoose {
+        by: Owner::AgentApp,
+    }
+}
+
+fn record(cause: Cause, left: Vec<Left>, next: Next) -> Blocked {
+    Blocked {
+        cause,
+        tree: object('1'),
+        base: object('2'),
+        settings: digest('3'),
+        done: vec![done("lint", 'a'), done("types", 'b')],
+        left,
+        next,
+    }
+}
+
+fn runner_record() -> Blocked {
+    record(runner("test"), vec![left("test", true)], start_runner())
+}
+
+fn model_record(kind: Kind) -> Blocked {
+    let next = match kind {
+        Kind::SignIn => sign_in(),
+        Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence => wait_or_choose(),
+    };
+    record(model("provider-a", kind), vec![left("review", true)], next)
+}
+
+fn going_on() -> Blocked {
+    record(
+        runner("test"),
+        vec![left("test", true), left("docs", false)],
+        Next::DoLeftWork {},
+    )
+}
+
+fn every_shape() -> Vec<Blocked> {
+    let mut shapes = vec![runner_record(), going_on()];
+    shapes.extend(KINDS.map(model_record));
+    shapes
+}
+
+fn value_of(record: &Blocked) -> Result<Value, Box<dyn Error>> {
+    Ok(serde_json::from_str(&record.to_json()?)?)
+}
+
+fn refusal(value: &Value) -> String {
+    match Blocked::from_json(&value.to_string()) {
+        Ok(record) => format!("accepted {record:?}"),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn paths(value: &Value, at: &str, seen: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, inner) in fields {
+                let path = format!("{at}/{name}");
+                paths(inner, &path, seen);
+                seen.insert(path);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                paths(item, at, seen);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+fn change(value: &mut Value, pointer: &str, new: Value) -> Outcome {
+    *value.pointer_mut(pointer).ok_or("no such place")? = new;
+    Ok(())
+}
+
+#[test]
+fn the_record_holds_these_fields_and_no_other() -> Outcome {
+    let mut seen = BTreeSet::new();
+    for shape in every_shape() {
+        paths(&value_of(&shape)?, "", &mut seen);
+    }
+    let seen: Vec<&str> = seen.iter().map(String::as_str).collect();
+    assert_eq!(
+        seen,
+        [
+            "/base",
+            "/cause",
+            "/cause/job",
+            "/cause/kind",
+            "/cause/provider",
+            "/cause/type",
+            "/done",
+            "/done/inputs",
+            "/done/job",
+            "/left",
+            "/left/job",
+            "/left/needs_blocked",
+            "/next",
+            "/next/by",
+            "/next/type",
+            "/settings",
+            "/tree",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn each_shape_reads_back_as_written() -> Outcome {
+    for shape in every_shape() {
+        assert_eq!(Blocked::from_json(&shape.to_json()?)?, shape);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_words_of_the_causes_and_the_next_actions_are_fixed() -> Outcome {
+    let words: Vec<(Value, Value)> = every_shape()
+        .iter()
+        .map(|shape| value_of(shape).map(|value| (value["cause"].clone(), value["next"].clone())))
+        .collect::<Result<_, _>>()?;
+    let model = |kind: &str| json!({"type": "model", "provider": "provider-a", "kind": kind});
+    let wait = json!({"type": "wait_or_choose", "by": "agent_app"});
+    let runner = json!({"type": "runner_stopped", "job": "test"});
+    assert_eq!(
+        words,
+        [
+            (
+                runner.clone(),
+                json!({"type": "start_runner", "by": "person"})
+            ),
+            (runner, json!({"type": "do_left_work"})),
+            (model("quota"), wait.clone()),
+            (model("sign_in"), json!({"type": "sign_in", "by": "person"})),
+            (model("connection"), wait.clone()),
+            (model("time_out"), wait.clone()),
+            (model("silence"), wait),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unknown_field_is_refused_by_name_at_every_level() -> Outcome {
+    for shape in every_shape() {
+        for pointer in ["", "/cause", "/done/0", "/left/0", "/next"] {
+            let mut value = value_of(&shape)?;
+            value
+                .pointer_mut(pointer)
+                .and_then(Value::as_object_mut)
+                .ok_or("no such level")?
+                .insert("token".into(), json!("x"));
+            let text = refusal(&value);
+            assert!(text.contains("unknown field `token`"), "{pointer}: {text}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_missing_field_is_refused_by_name_at_every_level() -> Outcome {
+    let mut count = 0;
+    for shape in every_shape() {
+        for pointer in ["", "/cause", "/done/0", "/left/0", "/next"] {
+            let whole = value_of(&shape)?;
+            let names: Vec<String> = whole
+                .pointer(pointer)
+                .and_then(Value::as_object)
+                .ok_or("no such level")?
+                .keys()
+                .cloned()
+                .collect();
+            for name in names {
+                let mut value = whole.clone();
+                value
+                    .pointer_mut(pointer)
+                    .and_then(Value::as_object_mut)
+                    .ok_or("no such level")?
+                    .remove(&name);
+                let text = refusal(&value);
+                assert!(
+                    text.contains(&format!("missing field `{name}`")),
+                    "{pointer}: {text}"
+                );
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 109);
+    Ok(())
+}
+
+#[test]
+fn a_repeated_field_is_refused_by_name_at_every_level() -> Outcome {
+    let text = model_record(Kind::Quota).to_json()?;
+    for (first, again, name) in [
+        ("\"tree\":", "\"tree\":\"x\",", "tree"),
+        ("\"type\":\"model\"", "\"type\":\"model\",", "type"),
+        ("\"provider\":", "\"provider\":\"x\",", "provider"),
+        ("\"inputs\":", "\"inputs\":\"x\",", "inputs"),
+        ("\"needs_blocked\":", "\"needs_blocked\":true,", "needs_blocked"),
+        ("\"by\":", "\"by\":\"person\",", "by"),
+    ] {
+        assert!(text.contains(first), "{first} is not in {text}");
+        let twice = text.replacen(first, &format!("{again}{first}"), 1);
+        let error = Blocked::from_json(&twice).err().map(|e| e.to_string());
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|text| text.contains(&format!("duplicate field `{name}`"))),
+            "{name}: {error:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cause_or_an_action_off_the_closed_lists_is_refused() -> Outcome {
+    for (pointer, bad) in [
+        ("/cause/type", "other"),
+        ("/cause/type", "disk_full"),
+        ("/cause/kind", "other"),
+        ("/cause/kind", "Quota"),
+        ("/cause/kind", ""),
+        ("/next/type", "merge"),
+        ("/next/by", "owner"),
+    ] {
+        let mut value = value_of(&model_record(Kind::Quota))?;
+        change(&mut value, pointer, json!(bad))?;
+        let text = refusal(&value);
+        assert!(
+            text.contains(&format!("unknown variant `{bad}`")),
+            "{pointer}: {text}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn only_the_one_written_form_is_read() -> Outcome {
+    let whole = value_of(&model_record(Kind::Quota))?;
+    let positional = json!([
+        whole["cause"],
+        whole["tree"],
+        whole["base"],
+        whole["settings"],
+        whole["done"],
+        whole["left"],
+        whole["next"],
+    ]);
+    let mut cases = vec![positional];
+    for (pointer, form) in [
+        ("/done/0", json!(["lint", digest('a')])),
+        ("/left/0", json!(["review", true])),
+        ("/cause", json!(["model", "provider-a", "quota"])),
+        ("/cause/kind", json!({"quota": null})),
+        ("/next", json!(["wait_or_choose", "agent_app"])),
+        ("/next/by", json!({"agent_app": null})),
+    ] {
+        let mut value = whole.clone();
+        change(&mut value, pointer, form)?;
+        cases.push(value);
+    }
+    for case in cases {
+        let text = refusal(&case);
+        assert!(!text.starts_with("accepted"), "{case}: {text}");
+    }
+    let text = whole.to_string();
+    for bad in [String::new(), format!("[{text}]"), format!("{text}{text}")] {
+        assert!(Blocked::from_json(&bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_text_outside_the_form_of_its_field_is_refused_by_name_on_both_sides() -> Outcome {
+    let hex = |length: usize| "a".repeat(length);
+    let never = [
+        String::new(),
+        " ".into(),
+        "Quota used up, try again".into(),
+        "person@example.invalid".into(),
+        "https://example.invalid/run".into(),
+        "/srv/work/file".into(),
+        "example.invalid".into(),
+        "TOKEN_abc".into(),
+        "line\nbreak".into(),
+        "é".into(),
+    ];
+    let names = ["-a", "a-", "a--b", "Test"].map(String::from);
+    let objects = [
+        hex(39),
+        hex(41),
+        hex(63),
+        hex(65),
+        "A".repeat(40),
+        "g".repeat(40),
+    ];
+    let digests = [hex(40), hex(63), hex(65), "A".repeat(64), "g".repeat(64)];
+    let fields: [(&str, &str, &[String]); 7] = [
+        ("/cause/provider", "cause.provider", &names),
+        ("/tree", "tree", &objects),
+        ("/base", "base", &objects),
+        ("/settings", "settings", &digests),
+        ("/done/1/job", "done.job", &names),
+        ("/done/1/inputs", "done.inputs", &digests),
+        ("/left/0/job", "left.job", &names),
+    ];
+    let whole = value_of(&model_record(Kind::Quota))?;
+    for (pointer, field, more) in fields {
+        for bad in never.iter().chain(more) {
+            let mut value = whole.clone();
+            change(&mut value, pointer, json!(bad))?;
+            let text = refusal(&value);
+            assert!(
+                text.contains(&format!("field `{field}`")),
+                "{field} {bad:?}: {text}"
+            );
+        }
+    }
+    for bad in never.iter().chain(&names) {
+        let written = record(runner(bad), vec![left("test", true)], start_runner()).to_json();
+        let text = written.err().map(|error| error.to_string());
+        assert!(
+            text.as_ref()
+                .is_some_and(|text| text.contains("field `cause.job`")),
+            "{bad:?}: {text:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_object_of_either_git_hash_length_is_read() -> Outcome {
+    for length in [40, 64] {
+        let mut shape = runner_record();
+        shape.tree = "0123456789abcdef".repeat(4).chars().take(length).collect();
+        shape.base = shape.tree.clone();
+        assert_eq!(Blocked::from_json(&shape.to_json()?)?, shape);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_job_named_twice_is_refused() {
+    let twice_done = Blocked {
+        done: vec![done("lint", 'a'), done("lint", 'b')],
+        ..runner_record()
+    };
+    let twice_left = Blocked {
+        left: vec![left("test", true), left("test", true)],
+        ..runner_record()
+    };
+    let done_and_left = Blocked {
+        done: vec![done("test", 'a')],
+        ..runner_record()
+    };
+    for (shape, job) in [
+        (twice_done, "lint"),
+        (twice_left, "test"),
+        (done_and_left, "test"),
+    ] {
+        let text = shape.to_json().err().map(|error| error.to_string());
+        assert_eq!(
+            text,
+            Some(format!("the blocked record names the job `{job}` twice"))
+        );
+    }
+}
+
+#[test]
+fn a_record_whose_left_work_does_not_hold_the_blocked_job_is_refused() {
+    for (cause, work) in [
+        (runner("test"), vec![]),
+        (runner("test"), vec![left("test", false)]),
+        (runner("test"), vec![left("docs", true)]),
+        (model("provider-a", Kind::Quota), vec![]),
+        (
+            model("provider-a", Kind::Quota),
+            vec![left("review", false)],
+        ),
+    ] {
+        let shape = record(cause, work, Next::DoLeftWork {});
+        let text = shape.to_json().err().map(|error| error.to_string());
+        assert_eq!(
+            text.as_deref(),
+            Some("the blocked record's field `left` lacks the blocked job"),
+            "{shape:?}"
+        );
+    }
+}
