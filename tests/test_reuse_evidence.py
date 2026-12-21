@@ -83,7 +83,9 @@ class Asked:
             {"total_count": len(runs), "workflow_runs": list(runs)}
         ]
 
-    def jobs(self, *jobs: dict[str, object], run: int = EARLIER, attempt: int = 1) -> None:
+    def jobs(
+        self, *jobs: dict[str, object], run: int = EARLIER, attempt: int = 1
+    ) -> None:
         endpoint = f"actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
         self.responses[endpoint] = [{"total_count": len(jobs), "jobs": list(jobs)}]
 
@@ -92,7 +94,11 @@ class Asked:
 
 
 def _host(
-    monkeypatch: pytest.MonkeyPatch, root: Path, base: str, head: str, responses: dict[str, object]
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    base: str,
+    head: str,
+    responses: dict[str, object],
 ) -> Asked:
     asked = Asked(root, base, head, responses, [])
 
@@ -124,7 +130,9 @@ def _host(
 def _release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
     root = _fixture(tmp_path).root
     head = _native(root, "rev-parse", "HEAD")
-    _native(root, "commit", "-q", "--allow-empty", "-m", "Merge the PR into the release")
+    _native(
+        root, "commit", "-q", "--allow-empty", "-m", "Merge the PR into the release"
+    )
     event = tmp_path / "event.json"
     pull = {
         "head": {"ref": "main", "sha": head, "repo": SAME},
@@ -186,7 +194,9 @@ def test_a_passing_rerun_counts(
     asked.jobs(_job(run_attempt=2), attempt=2)
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[0] == "reused=true"
-    assert lines[1].startswith(f"Reason: job {JOB} in run {EARLIER} attempt 2 did its work")
+    assert lines[1].startswith(
+        f"Reason: job {JOB} in run {EARLIER} attempt 2 did its work"
+    )
 
 
 def test_a_base_push_needs_a_head_that_contains_the_base(
@@ -275,8 +285,16 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
         "Reason: no covering commit: the covering PR tested a different tree.",
         0,
     ),
-    "failed-after-a-pass": (_failed_after_a_pass, f"Reason: run {EARLIER} attempt 2 ended failure.", 1),
-    "newer-failed-run": (_newer_failed_run, f"Reason: run {EARLIER + 1} attempt 1 ended failure.", 1),
+    "failed-after-a-pass": (
+        _failed_after_a_pass,
+        f"Reason: run {EARLIER} attempt 2 ended failure.",
+        1,
+    ),
+    "newer-failed-run": (
+        _newer_failed_run,
+        f"Reason: run {EARLIER + 1} attempt 1 ended failure.",
+        1,
+    ),
     "newer-cancelled-run": (
         lambda asked: asked.runs(
             _run(asked.head), _run(asked.head, id=EARLIER + 1, conclusion="cancelled")
@@ -312,13 +330,21 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
         f"Reason: {EARLIER_RUN} ended neutral.",
         1,
     ),
-    "skipped-job": (_changed_job(conclusion="skipped"), f"Reason: {ATTEMPT} 1 ended skipped.", 2),
+    "skipped-job": (
+        _changed_job(conclusion="skipped"),
+        f"Reason: {ATTEMPT} 1 ended skipped.",
+        2,
+    ),
     "job-still-running": (
         _changed_job(status="in_progress", conclusion=None),
         f"Reason: {ATTEMPT} 1 is in_progress.",
         2,
     ),
-    "timed-out": (_changed_job(conclusion="timed_out"), f"Reason: {ATTEMPT} 1 ended timed_out.", 2),
+    "timed-out": (
+        _changed_job(conclusion="timed_out"),
+        f"Reason: {ATTEMPT} 1 ended timed_out.",
+        2,
+    ),
     "unknown-job-conclusion": (
         _changed_job(conclusion="stale"),
         f"Reason: {ATTEMPT} 1 ended stale.",
@@ -349,7 +375,11 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
         f"{COUNTS} was started by workflow_dispatch.",
         1,
     ),
-    "workflow-run": (_event("workflow_run"), f"{COUNTS} was started by workflow_run.", 1),
+    "workflow-run": (
+        _event("workflow_run"),
+        f"{COUNTS} was started by workflow_run.",
+        1,
+    ),
     "schedule": (_event("schedule"), f"{COUNTS} was started by schedule.", 1),
     "fork-head": (
         _changed_run(head_repository={"full_name": "someone/widget"}),
@@ -381,7 +411,11 @@ CASES: dict[str, tuple[Callable[[Asked], None], str, int]] = {
         "Reason: no earlier run on {head} counts: run 900 is this run.",
         1,
     ),
-    "no-run": (lambda asked: asked.runs(), "Reason: no earlier run on {head} counts: none found.", 1),
+    "no-run": (
+        lambda asked: asked.runs(),
+        "Reason: no earlier run on {head} counts: none found.",
+        1,
+    ),
     "no-job-of-the-name": (
         _changed_job(name="lint"),
         f"Reason: {EARLIER_RUN} has no jobs named {JOB}.",
@@ -460,11 +494,17 @@ WORKFLOW_CASES: dict[str, tuple[dict[str, object], str]] = {
         f"Reason: job {JOB} is expanded by a matrix.",
     ),
     "a-reusable-workflow": (
-        {JOB: {"runs-on": "ubuntu-latest"}, "shared": {"uses": "./.github/workflows/shared.yml"}},
+        {
+            JOB: {"runs-on": "ubuntu-latest"},
+            "shared": {"uses": "./.github/workflows/shared.yml"},
+        },
         f"Reason: {WORKFLOW} has a job that calls a reusable workflow.",
     ),
     "another-job-with-the-name": (
-        {JOB: {"runs-on": "ubuntu-latest"}, "lint": {"name": JOB, "runs-on": "ubuntu-latest"}},
+        {
+            JOB: {"runs-on": "ubuntu-latest"},
+            "lint": {"name": JOB, "runs-on": "ubuntu-latest"},
+        },
         f"Reason: job lint also has the display name {JOB}.",
     ),
     "no-job-of-the-key": (
@@ -495,7 +535,10 @@ def test_a_name_that_is_not_the_asking_job_is_refused_with_no_call(
 ) -> None:
     asked = _release(tmp_path, monkeypatch)
     code, lines = _reuse(monkeypatch, capsys, asked, job="lint")
-    assert lines == ["reused=false", f"Reason: --job lint names another job; GITHUB_JOB is {JOB}."]
+    assert lines == [
+        "reused=false",
+        f"Reason: --job lint names another job; GITHUB_JOB is {JOB}.",
+    ]
     assert code == 0
     monkeypatch.delenv("GITHUB_JOB")
     _code, lines = _reuse(monkeypatch, capsys, asked)
@@ -504,10 +547,15 @@ def test_a_name_that_is_not_the_asking_job_is_refused_with_no_call(
     monkeypatch.delenv("GITHUB_WORKFLOW_REF")
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[1] == "Reason: GITHUB_WORKFLOW_REF names no workflow file."
-    monkeypatch.setenv("GITHUB_WORKFLOW_REF", f"acme/widget/{WORKFLOW}@refs/pull/7/merge")
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF", f"acme/widget/{WORKFLOW}@refs/pull/7/merge"
+    )
     (asked.root / WORKFLOW).write_text("jobs: [")
     _code, lines = _reuse(monkeypatch, capsys, asked)
-    assert lines[1] == f"Reason: the workflow file cannot be read: {WORKFLOW} is not valid YAML."
+    assert (
+        lines[1]
+        == f"Reason: the workflow file cannot be read: {WORKFLOW} is not valid YAML."
+    )
     asked.workflow(JOBS)
     monkeypatch.setitem(sys.modules, "yaml", None)
     _code, lines = _reuse(monkeypatch, capsys, asked)
@@ -560,7 +608,9 @@ COVERED = [STEPS[0], STEPS[1] | {"conclusion": "skipped"}]
 
 
 def _covered_push_run(asked: Asked, revision: str, tree: str) -> None:
-    covered = _run(revision, id=EARLIER + 1, check_suite_id=SUITE, head_branch="develop")
+    covered = _run(
+        revision, id=EARLIER + 1, check_suite_id=SUITE, head_branch="develop"
+    )
     asked.responses[f"actions/runs/{EARLIER + 1}/attempts/1/jobs?per_page=100"] = [
         {"total_count": 1, "jobs": [_job(run_id=EARLIER + 1, steps=COVERED)]}
     ]
@@ -588,7 +638,9 @@ def test_the_walk_back_finds_the_run_that_did_the_work_one_step_back(
 ) -> None:
     asked = _release(tmp_path, monkeypatch)
     asked.runs()
-    _covered_push_run(asked, asked.head, _native(asked.root, "rev-parse", "HEAD^{tree}"))
+    _covered_push_run(
+        asked, asked.head, _native(asked.root, "rev-parse", "HEAD^{tree}")
+    )
     code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines == [
         "reused=true",
@@ -618,7 +670,9 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         12,
     ),
     "another-tree-two-steps-back": (
-        lambda asked: asked.responses.update({f"git/commits/{DEEP}": {"tree": {"sha": "f" * 40}}}),
+        lambda asked: asked.responses.update(
+            {f"git/commits/{DEEP}": {"tree": {"sha": "f" * 40}}}
+        ),
         "reused=false",
         "Reason: step 2 back has no covering commit: the covering PR tested a different tree.",
         10,
@@ -630,7 +684,9 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         12,
     ),
     "only-a-covered-request-run": (
-        lambda asked: asked.runs(_run(asked.head, id=EARLIER + 2, event="pull_request")),
+        lambda asked: asked.runs(
+            _run(asked.head, id=EARLIER + 2, event="pull_request")
+        ),
         "reused=false",
         "Reason: no earlier run on {head} counts: run 802 did not do the work.",
         5,
@@ -639,7 +695,10 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         lambda asked: asked.responses.update(
             {
                 f"actions/runs/{EARLIER + 2}/attempts/1/jobs?per_page=100": [
-                    {"total_count": 1, "jobs": [_job(run_id=EARLIER + 2, conclusion="failure")]}
+                    {
+                        "total_count": 1,
+                        "jobs": [_job(run_id=EARLIER + 2, conclusion="failure")],
+                    }
                 ]
             }
         ),

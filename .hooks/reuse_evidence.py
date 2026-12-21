@@ -30,7 +30,10 @@ def reuse_command(root: Path, job: str, base: str) -> int:
 def _answer(root: Path, job: str, base: str) -> tuple[bool, str]:
     own = os.environ.get("GITHUB_JOB", "")
     if job != own:
-        return False, f"--job {job} names another job; GITHUB_JOB is {own or 'not set'}."
+        return (
+            False,
+            f"--job {job} names another job; GITHUB_JOB is {own or 'not set'}.",
+        )
     try:
         if refusal := _workflow_refusal(root, job):
             return False, refusal
@@ -252,7 +255,11 @@ def _did_the_work(
     from shipping import ShippingError, _object, _text, _timestamp
 
     if record.get("run_attempt") != attempt:
-        return False, f"{where} is a record of attempt {record.get('run_attempt')}.", False
+        return (
+            False,
+            f"{where} is a record of attempt {record.get('run_attempt')}.",
+            False,
+        )
     if (status := _text(record, "status", "workflow job")) != "completed":
         return False, f"{where} is {status}.", False
     if (conclusion := _text(record, "conclusion", "workflow job")) != "success":
@@ -264,10 +271,18 @@ def _did_the_work(
         step = _object(item, "workflow job step")
         name = _text(step, "name", "workflow job step")
         if (ended := _text(step, "conclusion", "workflow job step")) == "skipped":
-            return False, f"{where} skipped the step {name}, so it did not do the work.", True
+            return (
+                False,
+                f"{where} skipped the step {name}, so it did not do the work.",
+                True,
+            )
         if ended != "success":
             return False, f"{where} has the step {name} that ended {ended}.", False
     completed = _text(record, "completed_at", "workflow job")
     if time.time() - _timestamp(completed, "workflow job") > MAX_AGE_DAYS * 86400:
-        return False, f"{where} ended at {completed}, more than {MAX_AGE_DAYS} days ago.", False
+        return (
+            False,
+            f"{where} ended at {completed}, more than {MAX_AGE_DAYS} days ago.",
+            False,
+        )
     return True, f"{where} did its work on {head}, which has this tree.", False
