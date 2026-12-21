@@ -367,6 +367,10 @@ impl TempFolder {
         let parent = git::temp_dir();
         fs::create_dir_all(&parent).map_err(io)?;
         let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+        Self::create_at(path)
+    }
+
+    fn create_at(path: PathBuf) -> Result<Self, CheckError> {
         fs::create_dir(&path).map_err(io)?;
         Ok(TempFolder(path))
     }
@@ -380,6 +384,19 @@ impl Drop for TempFolder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn a_temp_folder_cannot_take_over_an_existing_directory() -> Result<(), CheckError> {
+    let owner = TempFolder::create("already-held")?;
+    let marker = owner.path().join("owned");
+    fs::write(&marker, "live").map_err(io)?;
+    assert!(
+        TempFolder::create_at(owner.path().to_owned()).is_err(),
+        "a second holder took over a live folder"
+    );
+    assert_eq!(fs::read_to_string(marker).map_err(io)?, "live");
+    Ok(())
 }
 
 #[test]
