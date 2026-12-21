@@ -176,6 +176,17 @@ def fix_update_branch(target: Path) -> str:
     return commit(fixing, "fix the update")
 
 
+def push_a_fixed_update(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first update with a fix commit on it, pushed, with no checkout left."""
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    fix_update_branch(target)
+    git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", BRANCH)
+
+
 def test_background_update_keeps_an_update_branch_being_fixed(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -304,11 +315,7 @@ def test_update_after_a_merged_fix_prepares_and_publishes_the_next_release(
     merge: Callable[[Path], None],
 ) -> None:
     source, target, remote = feature
-    newer_release(source, monkeypatch, "first update")
-    assert update_runner.apply_update(target) == 0
-    fix_update_branch(target)
-    git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
-    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", BRANCH)
+    push_a_fixed_update(source, target, monkeypatch)
     land(target, merge)
     second = newer_release(source, monkeypatch, "second update")
     assert update_runner.apply_update(target) == 0
