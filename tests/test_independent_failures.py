@@ -7,8 +7,11 @@ from types import ModuleType
 from unittest.mock import patch
 
 import branch_cache
+import debt
 import gate_config
+import gate_memory
 import gate_schedule
+import gate_times
 import plans
 import process_group
 import project_files
@@ -19,6 +22,7 @@ from conftest import commit, git, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
 from plan_order import RegressionCandidate
+from test_debt import ruff_lint
 from test_failure_recap import BLOCK, TWO, _checked
 from test_plan_order import ROW, plan
 from test_regression_red import _python_group, _write_py_report
@@ -205,6 +209,62 @@ def _compare_stops(
     )
 
 
+def test_shared_lint_keeps_the_recorded_package_path(
+    runner: ModuleType, repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lint, py = ruff_lint()
+    py.update(language="python", depends_on=[])
+    shell = {"name": "lint", "role": "shell", "command": ["shellcheck"]}
+    config = {"packages": [py], "shared": [shell]}
+    write(repository, {"hard-eng.gates.json": json.dumps(config)})
+    monkeypatch.setattr(runner, "ROOT", repository)
+    monkeypatch.setattr(runner, "run_limited_gate", lambda *_: True)
+    with project_files.keeping("references"):
+        assert runner.run_gates([py], 30, None)
+        output = {gate_key(py, lint, None): "a.py:1 x\nb.py:1 y\n"}
+        assert debt.record(repository, [py], set(runner.FAILED_GATES), output) == 0
+    base = commit(repository, "record lint findings")
+    path = repository / debt.DEBT_FILE
+    record = json.loads(path.read_text())
+    del next(iter(record["gates"].values()))["a.py:N x"]
+    path.write_text(json.dumps(record))
+    assert debt.changed_gate_paths(repository, base) == {"."}
+    assert debt.shared_names(repository, base, {debt.DEBT_FILE}) == {debt.DEBT_FILE}
+
+
+def test_same_folder_tests_keep_the_project_peak(
+    runner: ModuleType,
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    bun, _ = _bun_group("api")
+    groups = [bun, _python_group("api")]
+    for group in groups:
+        group["depends_on"] = []
+    write(
+        repository,
+        {
+            "hard-eng.gates.json": json.dumps({"packages": groups, "shared": []}),
+            gate_times.PEAKS_FILE: '{"api/tests":8192}',
+        },
+    )
+    monkeypatch.setattr(runner, "ROOT", repository)
+    monkeypatch.setattr(runner, "run_limited_gate", lambda *_: False)
+    with project_files.keeping("references"):
+        assert not runner.run_gates(groups, 30, None)
+        peak = gate_times.gate_peaks(repository, None)
+        measured = {
+            gate_key(g, g["checks"][0], None): 7168 * gate_times.MIB for g in groups
+        }
+        monkeypatch.setattr(gate_memory.SAMPLER, "peaks", measured)
+        monkeypatch.setattr(gate_memory, "measurable", lambda _: True)
+        capsys.readouterr()
+        gate_memory.report_peaks(repository, None)
+        assert [peak(g, g["checks"][0]) for g in groups] == [8192 * gate_times.MIB] * 2
+        assert capsys.readouterr().out == ""
+
+
 def test_only_the_broken_test_gate_owes_a_proof(
     runner: ModuleType,
     repository: Path,
@@ -249,8 +309,8 @@ def test_only_the_broken_test_gate_owes_a_proof(
     monkeypatch.setattr(runner, "run_limited_gate", run)
     with project_files.keeping("references"):
         assert runner.run_gates(groups, 30, None) is None
-        assert gate_key(bun, failing, None) == "javascript:api/tests"
-        assert gate_key(py, py["checks"][-1], None) == "python:api/tests"
+        assert gate_key(bun, failing, None) == "api/tests"
+        assert gate_key(py, py["checks"][-1], None) == "api/tests"
         project_files.KEPT["references"][
             ("regression_targets", str(repository), fix)
         ] = [
@@ -268,7 +328,7 @@ def test_only_the_broken_test_gate_owes_a_proof(
         )
         assert capsys.readouterr().out.splitlines() == [
             (
-                "Hard Eng: regression proof owed: its tests gate javascript:api/tests failed in this check; "
+                "Hard Eng: regression proof owed: its tests gate api/tests failed in this check; "
                 f"a check in which it passes proves it: `{js}::test_x`."
             ),
             "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
