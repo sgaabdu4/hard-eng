@@ -25,7 +25,7 @@ from test_regression_red import (
     _stub_finish_check,
     _write_py_report,
 )
-from test_shards import project_groups
+from test_shards import LOG_HOOKS, project_groups
 
 shard_project = test_shards.shard_project
 TEST = "tests/test_calc.py"
@@ -137,8 +137,10 @@ def test_an_unsupported_language_owes_the_proof(owe: Owe, fix: str) -> None:
     )
 
 
-def _shard_fix(root: Path) -> tuple[list[Group], list[Group], str]:
-    groups = project_groups(2)
+def _shard_fix(
+    root: Path, groups: list[Group] | None = None
+) -> tuple[list[Group], list[Group], str]:
+    groups = groups or project_groups(2)
     config = json.dumps({"packages": groups, "shared": []})
     (root / "hard-eng.gates.json").write_text(config)
     with (root / ".git/config").open("a") as settings:
@@ -265,6 +267,116 @@ def test_of_two_gates_one_failed_each_test_keeps_its_own_gate_reason(
         ),
         "Hard Eng: regression proofs: 0 proved, 0 failed, 2 owed.",
     ]
+
+
+NESTED, CHILD = "tests/child/test_big.py", "tests/child/test_child.py"
+COVERED = json.dumps(
+    {"files": {"lib.py": {"summary": {"covered_lines": 1, "num_statements": 1}}}}
+)
+
+
+def _line(reason: str, name: str) -> str:
+    return f"Hard Eng: regression proof owed: {reason}: `{name}::test_it`."
+
+
+def _count(owed: int) -> str:
+    return f"Hard Eng: regression proofs: 0 proved, 0 failed, {owed} owed."
+
+
+def _failed(key: str) -> str:
+    return f"its tests gate {key} failed in this check; a check in which it passes proves it"
+
+
+def _unproved(key: str) -> str:
+    return f"the report of its tests gate {key} holds no passing result for it from this check"
+
+
+OWN_GATE_ROWS = {
+    "parent_passes_nested_fails_sharded": (
+        2,
+        NESTED,
+        (".", "tests/child"),
+        (NESTED, CHILD),
+        [
+            _line(_failed("tests/child/tests@shard"), NESTED),
+            "Hard Eng: regression proof owed: 1 test runs in shard 2; that job proves it.",
+            _count(2),
+        ],
+    ),
+    "parent_passes_nested_fails": (
+        None,
+        NESTED,
+        (".", "tests/child"),
+        (NESTED,),
+        [_line(_failed("tests/child/tests"), NESTED), _count(1)],
+    ),
+    "nested_passes_parent_fails_nested_test": (
+        None,
+        "tests/test_a.py",
+        (".",),
+        (CHILD,),
+        [_line(_unproved("tests/child/tests"), CHILD), _count(1)],
+    ),
+    "parent_fails_parent_test": (
+        None,
+        "tests/test_a.py",
+        (".",),
+        ("tests/test_b.py",),
+        [_line(_failed("./tests"), "tests/test_b.py"), _count(1)],
+    ),
+    "both_pass": (
+        None,
+        "",
+        (),
+        ("tests/test_b.py", CHILD),
+        [
+            _line(_unproved("./tests"), "tests/test_b.py"),
+            _line(
+                "the reports of its tests gates tests/child/tests, ./tests hold no "
+                "passing result for it from this check",
+                CHILD,
+            ),
+            _count(2),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("shards", "broken", "ran", "names", "lines"),
+    OWN_GATE_ROWS.values(),
+    ids=OWN_GATE_ROWS.keys(),
+)
+def test_an_owed_proof_takes_the_reason_of_the_most_specific_gate_that_ran_the_test(
+    runner: ModuleType,
+    shard_project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    shards: int | None,
+    broken: str,
+    ran: tuple[str, ...],
+    names: tuple[str, ...],
+    lines: list[str],
+) -> None:
+    (shard_project / NESTED).write_text(
+        f"def test_it() -> None:\n    pass\n# {'x' * 3000}\n"
+    )
+    log = str(shard_project / "log.txt")
+    (shard_project / "conftest.py").write_text(LOG_HOOKS.format(log=log, low=COVERED))
+    groups = project_groups(shards)
+    groups[1]["checks"] = [test_shards.shard_gate(shards)]
+    _, chosen, fix = _shard_fix(shard_project, groups)
+    if broken:
+        test = shard_project / broken
+        test.write_text(test.read_text().replace("pass", "assert False"))
+    shard = "1" if shards else None
+    chosen = chosen if shards else groups
+    for group in [group for group in chosen if group["path"] in ran]:
+        runner.run_gate(group, group["checks"][0], 300, threading.Lock(), groups)
+    cands = _shard_cands(fix, *names)
+    failed = runner.FAILED_GATES
+    out = _owed(shard_project, capsys, monkeypatch, chosen, cands, failed, shard)
+    assert (len(failed), out) == (int(bool(broken)), lines)
 
 
 def test_a_failed_install_owes_the_proof(
