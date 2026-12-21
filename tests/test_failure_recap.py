@@ -456,7 +456,7 @@ def test_a_malformed_row_keeps_the_good_row(
     base, proof = _history(repository, f"- [ ] Regression: {bad}")
     _write_py_report(repository, CALC, ["test_tax"])
     failed, out, _ = _checked(repository, base, [_python_group()], capsys)
-    extra = (
+    extra: list[str] = (
         []
         if TAX in bad
         else [
