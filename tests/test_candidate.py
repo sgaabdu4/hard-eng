@@ -73,10 +73,11 @@ def _candidate(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     *members: str,
+    base: str = "origin/develop",
 ) -> tuple[object, list[str], list[str]]:
     before = _state(root)
     monkeypatch.setattr(gate_runner, "ROOT", root)
-    argv = ["hard-eng.py", "candidate", "--base", "origin/develop", *members]
+    argv = ["hard-eng.py", "candidate", "--base", base, *members]
     monkeypatch.setattr(sys, "argv", argv)
     capsys.readouterr()
     try:
@@ -693,3 +694,75 @@ def test_a_clone_with_no_identity_still_joins(
     monkeypatch.delenv("EMAIL", raising=False)
     code, lines, errors = _candidate(root, monkeypatch, capsys, *APART)
     assert (code, lines[:3], errors) == (0, [f"{name}: joins." for name in APART], [])
+
+
+def _refused(base: str) -> str:
+    return f"Hard Eng: the base {ascii(base)} names no branch; nothing was joined."
+
+
+def test_an_empty_base_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    _branch(root, "stale", {"app.txt": _text({3: "stale line"})})
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha", base="")
+    assert (code, lines, errors) == (2, [], [_refused("")])
+    git(root, "push", "-q", "origin", "develop:main")
+    origin = tmp_path / "origin.git"
+    git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+    _base_moves(root, {"app.txt": _text({3: "moved base line"})})
+    for member in ("alpha", "stale"):
+        code, lines, errors = _candidate(
+            root, monkeypatch, capsys, member, base="origin/"
+        )
+        assert (code, lines, errors) == (2, [], [_refused("origin/")])
+
+
+def _unsafe(name: str) -> str:
+    return f"Hard Eng: {ascii(name)} holds a control or line-break character; nothing was joined."
+
+
+def test_a_name_with_a_control_or_line_break_character_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _branch(root, "alpha", {"app.txt": _text({3: "alpha line"})})
+    alpha = git(root, "rev-parse", "alpha")
+    probes = [
+        ("alpha\r", "develop"),
+        ("bad\rname", "alpha"),
+        ("alpha\x0bname", "alpha"),
+        ("alpha\u2028name", "alpha"),
+        (f"x\r{alpha}\r", "nonexistent"),
+    ]
+    probes += [(f"al{char}pha", "develop") for char in "\x00\t\n\x1f\x7f\x85\u2029"]
+    for members in probes:
+        code, lines, errors = _candidate(root, monkeypatch, capsys, *members)
+        assert (code, lines, errors) == (2, [], [_unsafe(members[0])]), members
+    code, lines, errors = _candidate(
+        root, monkeypatch, capsys, "alpha", base="develop\r"
+    )
+    assert (code, lines, errors) == (2, [], [_unsafe("develop\r")])
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "alpha \u00e9", "alpha")
+    assert (code, errors) == (
+        2,
+        ["Hard Eng: Git cannot resolve alpha \u00e9; nothing was joined."],
+    )
+
+
+def test_two_members_for_one_commit_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _branch(root, "move", {"moved.txt": TEXT}, moves=(("app.txt", "moved.txt"),))
+    _branch(root, "middle", {"app.txt": _text({12: "middle change"})})
+    move = git(root, "rev-parse", "move")
+    code, lines, errors = _candidate(
+        root, monkeypatch, capsys, "move", "move", "middle"
+    )
+    same = f"Hard Eng: move and move name the same commit {move}; nothing was joined."
+    assert (code, lines, errors) == (2, [], [same])
+    code, lines, errors = _candidate(root, monkeypatch, capsys, "middle", "move", move)
+    same = f"Hard Eng: move and {move} name the same commit {move}; nothing was joined."
+    assert (code, lines, errors) == (2, [], [same])
