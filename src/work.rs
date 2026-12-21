@@ -746,6 +746,13 @@ impl RunLedger {
         crate::owed::end_line(&lines)
     }
 
+    pub(crate) fn refused(&self, cause: &crate::key::Unnamed) -> (&'static str, String) {
+        (
+            "ran",
+            crate::owed::refused(&self.expected, &self.failed, &cause.0),
+        )
+    }
+
     pub(crate) fn ran(&mut self, job: &Job, record: Record) {
         self.keys.insert(job.name.into(), Some(job.inputs.clone()));
         self.records.insert(job.name.into(), Ok(record));

@@ -8,6 +8,8 @@
 
 ## Limits
 
+- If the input digest cannot be computed, jobs that need it stay owed until the reported cause is fixed, for example by moving the records folder outside the project.
+
 - A file, path or test name containing the word `pass` or `allow` can put that word in a finding or command while jobs are still owed.
 
 - If Bun writes invalid JUnit XML, the test record says failure even though the run needs to be repeated.

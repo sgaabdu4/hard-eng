@@ -273,10 +273,13 @@ fn verify_changed(
         };
         ledger.ran(job, record);
     }
-    if let Some(disk) = &reuse.disk {
-        crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable);
-    }
-    let (label, end) = ledger.finish(options, &tree);
+    let (label, end) = match &reuse.disk {
+        Ok(disk) => {
+            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable);
+            ledger.finish(options, &tree)
+        }
+        Err(cause) => ledger.refused(cause),
+    };
     let mut lines: Vec<String> = finished
         .iter()
         .filter(|job| !job.skipped)
@@ -362,7 +365,7 @@ impl Naming<'_> {
 }
 
 struct Reuse {
-    disk: Option<key::Disk>,
+    disk: Result<key::Disk, Unnamed>,
     store: Option<Store>,
     ci: bool,
     named: Option<Result<Named, Unnamed>>,
@@ -387,32 +390,32 @@ impl Reuse {
             Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
             _ => None,
         };
-        let mut shared = None;
-        let (tree, named) = std::thread::scope(|scope| {
+        let (tree, disk, named) = std::thread::scope(|scope| {
             let git = scope.spawn(|| hasher.hash());
-            let disk = if naming.plans.is_empty() {
-                shared =
-                    key::Disk::read(&naming.loaded.root, store.as_ref(), &naming.left_out).ok();
-                None
-            } else {
-                Some(naming.snapshot(store.as_ref()))
+            let tree = || {
+                git.join()
+                    .map_err(|_| CheckError("Git snapshot failed".into()))?
+                    .map_err(CheckError::from)
             };
-            let tree = git
-                .join()
-                .map_err(|_| CheckError("Git snapshot failed".into()))??;
-            let named = disk.map(|result| {
-                result.map(|snapshot| {
+            if naming.plans.is_empty() {
+                let disk = key::Disk::read(&naming.loaded.root, store.as_ref(), &naming.left_out);
+                return Ok::<_, CheckError>((tree()?, disk, None));
+            }
+            let snapshot = naming.snapshot(store.as_ref());
+            let tree = tree()?;
+            let (disk, named) = match snapshot {
+                Ok(snapshot) => {
                     let (named, disk) = snapshot.finish_with_disk(&tree);
-                    shared = Some(disk);
-                    named
-                })
-            });
-            Ok::<_, CheckError>((tree, named))
+                    (Ok(disk), Ok(named))
+                }
+                Err(error) => (Err(error.clone()), Err(error)),
+            };
+            Ok((tree, disk, Some(named)))
         })?;
         Ok((
             tree,
             Reuse {
-                disk: shared,
+                disk,
                 store,
                 ci,
                 named,

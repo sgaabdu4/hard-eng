@@ -277,7 +277,7 @@ fn run_checks(
     }
     for (mut job, hit, entry) in finished {
         if job.name == jobs::SWITCH_OFFS
-            && let Some(Ok(disk)) = context.disk.get()
+            && let Ok(disk) = context.disk()
         {
             job.inputs = switch_key(&context.tree, &context.base, &diff_identity, disk);
         }
@@ -307,7 +307,10 @@ fn run_checks(
             reason.get_or_insert(change);
         }
     }
-    let (label, end) = ledger.finish(options, &context.tree);
+    let (label, end) = match context.disk() {
+        Ok(_) => ledger.finish(options, &context.tree),
+        Err(cause) => ledger.refused(cause),
+    };
     if passed {
         lines = vec![format!(
             "hard-eng check: {label} ({ran} jobs, {} changed files, {} packages). Records: {}",
@@ -422,6 +425,12 @@ impl Context<'_> {
         .ok()
     }
 
+    fn disk(&self) -> &Result<key::Disk, key::Unnamed> {
+        self.disk.get_or_init(|| {
+            key::Disk::read(&self.root, self.store, std::slice::from_ref(&self.dir))
+        })
+    }
+
     fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
         let recipe = recipe(
             name,
@@ -430,9 +439,7 @@ impl Context<'_> {
             self.dir.starts_with(&self.root),
         )?;
         let hash = self.bun.content_hash().ok()?;
-        let disk = match self.disk.get_or_init(|| {
-            key::Disk::read(&self.root, self.store, std::slice::from_ref(&self.dir))
-        }) {
+        let disk = match self.disk() {
             Ok(disk) => disk,
             Err(error) => return Some(Err(error.clone())),
         };

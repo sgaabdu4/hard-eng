@@ -148,6 +148,10 @@ pub fn end_line(lines: &[Line]) -> String {
             }
         }
     }
+    counts(passed, &failed, &owed)
+}
+
+fn counts(passed: usize, failed: &[&str], owed: &[String]) -> String {
     let mut text = format!("{passed} passed here, {} failed", failed.len());
     if !failed.is_empty() {
         text.push_str(": ");
@@ -159,4 +163,51 @@ pub fn end_line(lines: &[Line]) -> String {
         text.push_str(&owed.join(", "));
     }
     text
+}
+
+pub(crate) fn refused(
+    expected: &[jobs::Expected],
+    failures: &std::collections::BTreeSet<&str>,
+    cause: &str,
+) -> String {
+    let mut failed = Vec::new();
+    let mut owed = Vec::new();
+    for item in expected {
+        if failures.contains(item.job.as_str()) {
+            failed.push(item.job.as_str());
+        } else {
+            owed.push(format!("{} (digest-refused)", item.job));
+        }
+    }
+    let line = counts(0, &failed, &owed);
+    let repair = match cause {
+        "the store or records folder is inside the project" => {
+            "Move the store and records folders outside the project."
+        }
+        "nothing is installed" => "Install the project packages.",
+        "project is outside the repository" => "Run from a project inside the repository.",
+        "index read failed" | "directory walk failed" | "a file could not be checked" => {
+            "Retry with the project files available and unchanged."
+        }
+        _ if cause.ends_with(" lies above the project root and Bun reads it") => {
+            "Move the project out from under that Bun input."
+        }
+        _ if cause.ends_with(" is a submodule or nested repository") => {
+            "Move the nested repository outside the project."
+        }
+        _ if cause.ends_with(" points at nothing")
+            || cause.ends_with(" points outside the project")
+            || cause == "link leaves repository" =>
+        {
+            "Fix the link so it resolves to a project file or folder outside .git."
+        }
+        _ if cause.contains("UTF-8") => "Use UTF-8 names for project files and links.",
+        _ if cause.ends_with(" is not a regular file") => "Move special files outside the project.",
+        _ if cause.ends_with(" changed while reading") => {
+            "Finish editing the file before retrying."
+        }
+        _ => "Fix the input error and make the project files readable before retrying.",
+    };
+    let cause = cause.replace(['\r', '\n'], " ");
+    format!("{line}. Digest refused ({cause}). {repair}")
 }
