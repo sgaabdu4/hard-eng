@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 import shipping
 from test_reuse_evidence import (
-    BRANCH,
     COVERED,
     EARLIER,
     JOB,
@@ -19,7 +18,6 @@ from test_reuse_evidence import (
     _covered_push_run,
     _host,
     _job,
-    _merged_request,
     _release,
     _reuse,
     _run,
@@ -88,9 +86,7 @@ def test_a_job_name_outside_the_closed_forms_is_refused_with_no_call(
 
 def _push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asked:
     push = _merged_push(tmp_path, monkeypatch)
-    asked = _host(monkeypatch, push.root, push.base, push.head, push.responses)
-    _merged_request(asked, push.pulls[0], 7, BRANCH, push.head)
-    return asked
+    return _host(monkeypatch, push.root, push.base, push.head, push.responses)
 
 
 def _env(name: str, value: str | None) -> Callable[[Asked, pytest.MonkeyPatch], None]:
@@ -336,6 +332,7 @@ def _a_covered_push_run(asked: Asked) -> None:
     )
 
 
+REQUEST_RUN = "is a request run, which tested a merge and does not count on a base push"
 TESTED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
     "a-push-run-on-the-head": (
         lambda asked: None,
@@ -349,10 +346,7 @@ TESTED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
     "only-a-request-run": (
         _only_a_request_run,
         "reused=false",
-        (
-            f"Reason: no earlier run on {{head}} counts: run {EARLIER} is a request run, "
-            "which tested a merge with a base that {head} is not shown to contain."
-        ),
+        f"Reason: no earlier run on {{head}} counts: run {EARLIER} {REQUEST_RUN}.",
         4,
     ),
     "another-tree": (
@@ -368,7 +362,7 @@ TESTED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
             f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {'c' * 40}, "
             "which has this tree, 1 step back."
         ),
-        13,
+        11,
     ),
 }
 
@@ -399,135 +393,95 @@ def _judge(
     assert len(asked.calls) == calls
 
 
-LISTED = f"pulls?state=all&head=acme:{BRANCH}&per_page=100"
-EVENTS = "issues/7/events?per_page=100"
+BRANCH = "feature/shipping"
+DID_ITS_WORK = (
+    f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {{head}}, "
+    "which has this tree."
+)
 
 
-def _listed(*numbers: int) -> Callable[[Asked], None]:
-    def change(asked: Asked) -> None:
-        asked.responses[LISTED] = [
-            {"number": number, "head": {"sha": asked.head, "ref": BRANCH}}
-            for number in numbers
-        ]
-
-    return change
-
-
-def _events(*names: str) -> Callable[[Asked], None]:
-    def change(asked: Asked) -> None:
-        asked.responses[EVENTS] = [{"event": name} for name in names]
-
-    return change
-
-
-def _pull_head(head: dict[str, object]) -> Callable[[Asked], None]:
-    def change(asked: Asked) -> None:
-        pulls = asked.responses[
-            f"commits/{_native(asked.root, 'rev-parse', 'HEAD')}/pulls"
-        ]
-        assert isinstance(pulls, list)
-        pulls[0]["head"] = {"sha": asked.head} | head
-
-    return change
+def _tied(asked: Asked, *others: tuple[int, str]) -> None:
+    """The host facts that tied a request run to merged request 7 under ruling G: its head branch, the list of requests from that branch, and no base change."""
+    pulls = asked.responses[f"commits/{_native(asked.root, 'rev-parse', 'HEAD')}/pulls"]
+    assert isinstance(pulls, list)
+    pulls[0]["number"] = 7
+    pulls[0]["head"] = {
+        "sha": asked.head,
+        "ref": BRANCH,
+        "repo": {"full_name": "acme/widget"},
+    }
+    asked.responses[f"pulls?state=all&head=acme:{BRANCH}&per_page=100"] = [
+        {"number": number, "head": {"sha": sha, "ref": BRANCH}}
+        for number, sha in [(7, asked.head), *others]
+    ]
+    asked.responses["issues/7/events?per_page=100"] = [
+        {"event": "merged"},
+        {"event": "closed"},
+    ]
 
 
-def _push_run_behind(asked: Asked) -> None:
-    _events("base_ref_changed")(asked)
-    asked.runs(_run(asked.head, id=EARLIER + 3, event="pull_request"), _run(asked.head))
+def _request(asked: Asked, **changes: object) -> dict[str, object]:
+    return _run(asked.head, event="pull_request", head_branch=BRANCH) | changes
 
 
-REQUEST = f"Reason: no earlier run on {{head}} counts: run {EARLIER} is a request run"
-OWNED: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
-    "the-merged-request": (
-        lambda asked: None,
-        "reused=true",
-        (
-            f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {{head}}, "
-            "which has this tree."
-        ),
-        7,
-    ),
-    "no-head-branch": (
-        _pull_head({"repo": {"full_name": "acme/widget"}}),
+def _only_a_passing_request_run(asked: Asked) -> None:
+    _tied(asked)
+    asked.runs(_request(asked))
+
+
+def _two_requests_from_one_branch(asked: Asked) -> None:
+    """Request 9 from the same branch passed on another base at this head, then its head moved on."""
+    _tied(asked, (9, "e" * 40))
+    asked.runs(_request(asked), _request(asked, id=EARLIER + 3))
+    asked.jobs(_job(run_id=EARLIER + 3), run=EARLIER + 3)
+
+
+def _newer_failed_request_run(asked: Asked) -> None:
+    _tied(asked)
+    asked.runs(_request(asked, id=EARLIER + 3, conclusion="failure"), _run(asked.head))
+
+
+def _mixed_case_repository(asked: Asked) -> None:
+    upper = {"full_name": "Acme/Widget"}
+    asked.runs(_run(asked.head, repository=upper, head_repository=upper))
+
+
+NEVER: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
+    "only-a-passing-request-run": (
+        _only_a_passing_request_run,
         "reused=false",
-        f"{REQUEST}, and the merged request has no head branch in acme/widget.",
+        f"Reason: no earlier run on {{head}} counts: run {EARLIER} {REQUEST_RUN}.",
         4,
     ),
-    "a-head-in-a-fork": (
-        _pull_head({"ref": BRANCH, "repo": {"full_name": "someone/widget"}}),
+    "two-requests-from-one-branch": (
+        _two_requests_from_one_branch,
         "reused=false",
-        f"{REQUEST}, and the merged request has no head branch in acme/widget.",
+        (
+            f"Reason: no earlier run on {{head}} counts: run {EARLIER} {REQUEST_RUN}; "
+            f"run {EARLIER + 3} {REQUEST_RUN}."
+        ),
         4,
     ),
-    "no-request-with-the-head": (
-        _listed(),
-        "reused=false",
-        f"{REQUEST}, and 0 requests from {BRANCH} have the head {{head}}.",
-        5,
-    ),
-    "two-requests-with-the-head": (
-        _listed(7, 9),
-        "reused=false",
-        f"{REQUEST}, and 2 requests from {BRANCH} have the head {{head}}.",
-        5,
-    ),
-    "another-request-with-the-head": (
-        _listed(9),
-        "reused=false",
-        f"{REQUEST}, and the request from {BRANCH} with the head {{head}} is #9, not #7.",
-        5,
-    ),
-    "a-full-request-page": (
-        _listed(*range(100)),
-        "reused=false",
-        f"{REQUEST}, and the list of requests from {BRANCH} fills a page.",
-        5,
-    ),
-    "another-head-branch": (
-        lambda asked: asked.runs(
-            _run(asked.head, event="pull_request", head_branch="feature/other")
-        ),
-        "reused=false",
-        f"{REQUEST} from feature/other, not {BRANCH}.",
-        6,
-    ),
-    "a-base-change": (
-        _events("merged", "base_ref_changed"),
-        "reused=false",
-        f"{REQUEST}, and request #7 changed its base.",
-        6,
-    ),
-    "an-automatic-base-change": (
-        _events("automatic_base_change_succeeded"),
-        "reused=false",
-        f"{REQUEST}, and request #7 changed its base.",
-        6,
-    ),
-    "a-full-event-page": (
-        _events(*["labeled"] * 100),
-        "reused=false",
-        f"{REQUEST}, and the events of request #7 fill a page.",
-        6,
-    ),
-    "a-push-run-still-counts": (
-        _push_run_behind,
+    "a-newer-failed-request-run-over-an-older-push-run": (
+        _newer_failed_request_run,
         "reused=true",
-        (
-            f"Reason: job {JOB} in run {EARLIER} attempt 1 did its work on {{head}}, "
-            "which has this tree."
-        ),
-        7,
+        DID_ITS_WORK,
+        5,
+    ),
+    "a-push-run-with-a-mixed-case-repository": (
+        _mixed_case_repository,
+        "reused=true",
+        DID_ITS_WORK,
+        5,
     ),
 }
 
 
-@pytest.mark.parametrize("case", OWNED)
-def test_a_request_run_counts_only_for_the_merged_request(
+@pytest.mark.parametrize("case", NEVER)
+def test_a_request_run_never_counts_on_a_base_push(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     case: str,
 ) -> None:
-    asked = _push(tmp_path, monkeypatch)
-    asked.runs(_run(asked.head, event="pull_request"))
-    _judge(monkeypatch, capsys, asked, OWNED[case])
+    _judge(monkeypatch, capsys, _push(tmp_path, monkeypatch), NEVER[case])
