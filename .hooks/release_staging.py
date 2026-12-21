@@ -240,13 +240,11 @@ def github_staging(
 
 def flat(rules: object) -> list[object]:
     """A rules list with the lists that a resolved `!reference` leaves inside it opened; Unread when it is not a list."""
+    from gitlab_ci import _flatten_rules
+
     if not isinstance(rules, list):
         raise Unread
-    return [
-        item
-        for rule in rules
-        for item in (flat(rule) if isinstance(rule, list) else [rule])
-    ]
+    return _flatten_rules(rules)
 
 
 def branch_rule(rule: object) -> bool:
