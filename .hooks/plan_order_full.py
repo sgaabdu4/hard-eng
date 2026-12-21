@@ -251,9 +251,7 @@ def row_order_problems(
     for row in rows:
         judged = branch
         if kind == "regression":
-            problems += unfixed_row(
-                branch, plan, row, added[(row[0], row[2])], done
-            )
+            problems += unfixed_row(branch, plan, row, added[(row[0], row[2])], done)
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
         late = problem is not None and added[(row[0], row[2])] is not None
         if late and (fresh := branch.unshipped()) is not branch:
