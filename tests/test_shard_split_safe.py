@@ -96,9 +96,12 @@ def plain_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 def judge_against(
     monkeypatch: pytest.MonkeyPatch, root: Path, base: str, changed: set[str]
 ) -> None:
+    def listing(_root: Path, _base: str) -> set[str]:
+        return changed
+
     plain_settings(monkeypatch)
     monkeypatch.setitem(KEPT, "references", {("freshness base",): (root, base)})
-    monkeypatch.setattr(gate_config, "changed_files", lambda _root, _base: changed)
+    monkeypatch.setattr(gate_config, "changed_files", listing)
 
 
 def test_a_changed_test_file_counts_twice_on_a_branch(
