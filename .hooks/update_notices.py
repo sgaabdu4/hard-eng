@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +25,6 @@ if TYPE_CHECKING:
     import debt
     from gate_config import Gate
 
-HOOK_CODE = re.compile(r"(/[^\s'\"$]+)/\.hooks/hard-eng\.py")
 KEEP_IT = (
     f"keep it on its own branch with `git branch <name> {UPDATE_BRANCH}`, "
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
@@ -75,9 +73,14 @@ def base_note(root: Path) -> str:
 
 def other_code_note(root: Path, hook: Path | None) -> str:
     """The text for a refused push when the pre-push hook links to, or names by its full path, the Hard Eng code of a checkout with another release than the pushed one; empty else."""
+    import re
+
     if hook is None:
         return ""
-    code = HOOK_CODE.search(f"{hook.resolve()}\n{hook.read_text(errors='replace')}")
+    code = re.search(
+        r"(/[^\s'\"$]+)/\.hooks/hard-eng\.py",
+        f"{hook.resolve()}\n{hook.read_text(errors='replace')}",
+    )
     held = installed_revision(Path(code[1])) if code else None
     pushed = revision_at(root, UPDATE_REF)
     if code is None or not isinstance(held, str) or not pushed or held == pushed:
@@ -86,8 +89,8 @@ def other_code_note(root: Path, hook: Path | None) -> str:
         f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. The "
         f"pre-push hook {hook} runs the Hard Eng code of {code[1]}, release {held[:12]}, "
         f"and not the pushed release {pushed[:12]}, so a failing check above is the "
-        "answer of that code and not of the pushed release. Write that hook as a file "
-        'that runs `python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" '
+        "answer of that code and not of the pushed release. Delete that hook. Write an "
+        'executable file in its place that runs `python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" '
         f"pre-push`, then run `{UPDATE_COMMAND}` again."
     )
 

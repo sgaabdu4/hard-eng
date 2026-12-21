@@ -560,12 +560,13 @@ def test_a_refusal_by_a_hook_with_older_code_does_not_blame_the_project(
         f"The push of {BRANCH} failed; the lines above give the reason. The pre-push "
         f"hook {hook} runs the Hard Eng code of {target}, release {old[:12]}, and not "
         f"the pushed release {new[:12]}, so a failing check above is the answer of that "
-        "code and not of the pushed release. Write that hook as a file that runs "
-        '`python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push`, '
+        "code and not of the pushed release. Delete that hook. Write an executable file "
+        'in its place that runs `python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push`, '
         f"then run `{update_runner.UPDATE_COMMAND}` again."
     ) in printed
+    [command] = re.findall(r"in its place that runs `([^`]+)`", printed)
     hook.unlink()
-    hook.write_text(SHELL_LAUNCHER)
+    hook.write_text(f"#!/bin/sh\n{command}\n")
     hook.chmod(0o755)
     assert update_pr.publish(target) == 0
     assert NEW_PUSH_CHECK in capsys.readouterr().out
