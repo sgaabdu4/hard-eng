@@ -1,21 +1,26 @@
 """Cross-check failure handling against validation and the faults planted in plans."""
 
 import json
+from itertools import combinations
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
+import branch_cache
 import gate_config
 import gate_schedule
+import plans
 import process_group
 import project_files
 import pytest
 import regression_red
 import run_recap
-from conftest import commit, init
+from conftest import commit, git, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
 from plan_order import RegressionCandidate
+from test_failure_recap import BLOCK, TWO, _checked
+from test_plan_order import ROW, plan
 from test_regression_red import _python_group, _write_py_report
 from test_regression_red_round10 import _bun_group
 from test_swift import app_config, flutter_app, monorepo_app, write
@@ -260,3 +265,115 @@ def test_only_the_broken_test_gate_owes_a_proof(
             "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
         ]
         assert [item.path for item in replay.call_args.args[2]] == [python]
+
+
+FAULTS = {
+    "risks": (
+        "## Risks + recovery",
+        "",
+        "plan needs one filled '## Risks + recovery' section",
+    ),
+    "title": ("# Fixture command behavior", "", "plan needs a title"),
+    "placeholder": (
+        "One test actor.",
+        "TBD",
+        "plan contains unfilled template placeholders",
+    ),
+    "bare": (
+        "Verify fixture command exits; no product release.",
+        "N/A",
+        "plan N/A needs an inline reason",
+    ),
+    "parent": (
+        "## Outcome",
+        "Parent:\n## Outcome",
+        "'Parent:' needs the parent plan's path",
+    ),
+    "logic": (
+        ROW,
+        ROW + "\n- [ ] Logic: missing test",
+        "Acceptance + steps line needs a `path::test name`",
+    ),
+    "blockers": (
+        "Blockers: None",
+        "Blockers: pending",
+        "ready/complete plan has unresolved Blockers",
+    ),
+    "result": (
+        "Result: Passed",
+        "Result: Failed",
+        "Baseline + execution: plan Result 'Failed'",
+    ),
+    "evidence": (
+        "Evidence: Controlled",
+        "Controlled",
+        "Baseline + execution: plan needs one 'Evidence:' field",
+    ),
+    "e2e": ("E2E: Passed", "E2E: Invalid", "Verification: plan E2E needs"),
+    "service": (
+        "Real service:",
+        "Service:",
+        "Verification: plan needs one 'Real service:' field",
+    ),
+    "source": ("Single source:", "Owner:", "plan needs one 'Single source:' field"),
+    "pin": (
+        ROW,
+        ROW + "\n- [ ] Pin: N/A — no file",
+        "a Pin row needs an acceptance row",
+    ),
+    "regression": (
+        "Same cause: N/A",
+        "Same cause: Fix",
+        "the Same cause line names a fix",
+    ),
+    "status": ("Status: Ready", "", "plan needs one 'Status:' field, found 0"),
+    "stage": (
+        "Status: Ready",
+        "Status: Unknown",
+        "plan Status must be Draft, Ready or Complete",
+    ),
+}
+HEADERS = {"stage", "status"}
+STRUCTURE = {"risks", "title", "placeholder", "parent", "bare"}
+
+
+def _pairs() -> list[tuple[str, str, bool]]:
+    return [
+        (first, second, same)
+        for first, second in combinations(FAULTS, 2)
+        for same in (True, False)
+        if not same or second not in HEADERS or first in STRUCTURE
+    ]
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["full", "cached"])
+@pytest.mark.parametrize(("first", "second", "same"), _pairs())
+def test_each_fault_has_one_entry(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    first: str,
+    second: str,
+    same: bool,
+    cached: bool,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    a, b = "features/a/PLAN.md", "features/b/PLAN.md"
+    content = {}
+    expected = []
+    for name, kind in ((a, first), (a if same else b, second)):
+        before, after, fault = FAULTS[kind]
+        content[name] = content.get(name, plan()).replace(before, after, 1)
+        expected.append(f"{name}: {fault}")
+    write(repository, content)
+    commit(repository, "two plan faults")
+    if cached:
+        key = branch_cache.state_key(repository, base, plans.plan_files(repository))
+        branch_cache.remember(key)
+        assert branch_cache.passed(key)
+    failed, lines, _ = _checked(repository, base, [], capsys)
+    assert failed
+    assert f"{BLOCK} (2):" in lines, lines
+    entries = lines[-3:-1]
+    for fault in expected:
+        assert sum(fault in entry for entry in entries) == 1, entries
+    assert TWO in lines[-1]
