@@ -171,7 +171,7 @@ TARGET = "  push:\n    branches: [develop]\n  pull_request:\n  pull_request_targ
         ),
         (
             PR,
-            "!inputs.only && github.event_name != 'pull_request' && vars.on == 'true'",
+            "vars.on == 'true' && !inputs.only && github.event_name != 'pull_request'",
         ),
         (TARGET, "github.base_ref != 'main'"),
     ],
@@ -227,7 +227,7 @@ def test_a_github_guard_on_a_needed_job_passes_a_job_with_no_condition(
         (PR, "github.base_ref == 'main'", False),
         (PR, "github.base_ref != 'develop'", False),
         (PR, "github.head_ref != 'main'", False),
-        (PR, "'main' != github.base_ref", False),
+        (PR, "${{ 'main' != github.base_ref }}", False),
         (PR, "${{ !(github.base_ref != 'main') }}", False),
         (PR, 'github.base_ref != "main"', False),
         (PR, "github.event.pull_request.base.ref == 'main'", False),
