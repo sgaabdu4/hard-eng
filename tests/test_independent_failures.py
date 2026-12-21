@@ -650,21 +650,24 @@ def _word_case(
     return []
 
 
-def _unchanged(*words: str) -> str:
-    named = ", ".join(f"`{word}`" for word in words)
-    return (
-        f"{PLAN}: the ticked Regression row of `{TEST}::test_tax` names {named}, "
-        "which no commit of this branch changes; name each fixed file by its path"
-    )
+NO_FILE = (
+    f"{PLAN}: the ticked Regression row of `{TEST}::test_tax` names no file that a "
+    "commit of this branch changes; name each fixed file by its path"
+)
 
 
-@pytest.mark.parametrize("words", ["name", "mixed"])
 def test_a_regression_word_that_no_commit_changes_is_a_plan_problem(
-    repository: Path, monkeypatch: pytest.MonkeyPatch, words: str
+    repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert _word_case(repository, monkeypatch, words, "before", "done", "full") == [
-        _unchanged("total")
+    assert _word_case(repository, monkeypatch, "name", "before", "done", "full") == [
+        NO_FILE
     ]
+
+
+def test_a_ticked_row_with_a_changed_file_keeps_its_verdict(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _word_case(repository, monkeypatch, "mixed", "before", "done", "full") == []
 
 
 WORD_FAMILIES = [
@@ -688,14 +691,13 @@ BASE_WORDS = {family: list[str]() for family in WORD_FAMILIES} | {
     for mode in ("full", "push")
 }
 NEW_WORDS = {
-    f"{words}-{test}-done-full": [_unchanged(*named)]
-    for words, named, tests in (
-        ("name", ["total"], ("before", "late", "pending")),
-        ("mixed", ["total"], ("before", "late")),
-        ("mixed", [FIX, "total"], ("pending",)),
-        ("unchanged", ["src/old.py"], ("before", "late", "pending")),
-        ("changed", [FIX], ("pending",)),
-        ("new", ["src/new.py"], ("pending",)),
+    f"{words}-{test}-done-full": [NO_FILE]
+    for words, tests in (
+        ("name", ("before", "late", "pending")),
+        ("unchanged", ("before", "late", "pending")),
+        ("mixed", ("pending",)),
+        ("changed", ("pending",)),
+        ("new", ("pending",)),
     )
     for test in tests
 }
