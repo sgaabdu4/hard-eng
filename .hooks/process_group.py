@@ -14,7 +14,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
-from project_files import KEPT, clean_tree, is_ci_env
+from project_files import KEPT, clean_tree, is_ci_env, runs_as_ci
 
 if TYPE_CHECKING:
     from gate_config import Gate, Group, Report
@@ -638,10 +638,14 @@ def ci_repro_note(
         }
     ) + sorted(set(failed_gates))
     rules = f"full ({', '.join(keys)})" if keys else "full"
-    words = given(f"--shard {shard}" if shard else "")
+    asked = [
+        *(["--shard", shard] if shard else []),
+        *(["--base", base] if base else []),
+    ]
+    words = given(" ".join(asked))
     pairs = zip(words, ["", *words], strict=False)
     kept = [word for word, last in pairs if "--base" not in (word.split("=")[0], last)]
-    local = replay([*kept, *base_arg.split()])
+    local = replay([*kept, *base_arg.split()] if len(kept) < len(words) else kept)
     tail = MERGE_TAIL if shard == "merge" else ""
     print(
         f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {local}{tail}",
@@ -661,7 +665,7 @@ def replay(words: list[str], ci_owned: bool = False) -> str:
     import shlex
 
     kept = {word.split("=")[0] for word in words} & REPLAY_KEEPS
-    full = ["--full"] if (ci_owned or is_ci_env()) and not kept else []
+    full = ["--full"] if (ci_owned or runs_as_ci()) and not kept else []
     return " ".join([CHECK_CMD, *map(shlex.quote, [*words, *full])])
 
 
@@ -976,9 +980,7 @@ def leaves_full_check_to_ci(
     gate: str | None = None,
 ) -> bool:
     """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
-    from project_files import is_ci_env
-
-    if quick or full or shard or gate or is_ci_env() or os.environ.get("CI"):
+    if quick or full or shard or gate or runs_as_ci():
         return False
     from ship_actions import base_leaves_checks_to_ci
     from shipping import ShippingError, load_policy
