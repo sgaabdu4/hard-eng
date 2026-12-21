@@ -478,12 +478,8 @@ def combined(
 
         carry_uncounted(record, base, covered)
     if fresh is None:
-        from look_dispute import explaining
-
         for key in ("plan", "plan_sha256", "disputes"):
             record.pop(key, None)
-        if disputes := explaining(base, covered):
-            record["disputes"] = disputes
     return record
 
 

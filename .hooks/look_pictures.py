@@ -403,8 +403,9 @@ def _newest_reads(
     current: list[Picture],
     run: list[Picture],
 ) -> dict[str, Read]:
-    """The record and entry that last judged each of these pictures of the run, (file name, digest) each (see `Pictures.owners`), by digest. The picture has none unless that entry holds these bytes, is marked read, is the only entry of these bytes in its record, which is of a head after the branch point, and is the newest entry on the branch with these bytes, so an entry that its run skipped leaves it with none."""
+    """The record and entry that last judged each of these pictures of the run, (file name, digest) each (see `Pictures.owners`), by digest. The picture has none unless that entry holds these bytes, is marked read, is the only entry of these bytes in its record, which is of a head after the branch point, rests on no dispute that stopped to hold, and is the newest entry on the branch with these bytes, so an entry that its run skipped leaves it with none."""
     from look_ends import heads_before
+    from look_passes import disputes_hold
     from look_records import branch_records
 
     records = [record for _, record in branch_records(root, head)] if current else []
@@ -426,6 +427,7 @@ def _newest_reads(
             and newest.get(digest) == id(item)
             and [str(entry.get("sha256")) for entry in entries].count(digest) == 1
             and str(record.get("head")) not in before
+            and disputes_hold(root, head, record, item)
         ):
             found[digest] = (record, item)
     return found
