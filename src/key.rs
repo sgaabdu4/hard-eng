@@ -8,6 +8,7 @@ use crate::jobs;
 use crate::jsonc;
 use crate::store::Store;
 use crate::tools::sha256_hex;
+use crate::tsc;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 pub(crate) use disk::Disk;
 use serde_json::Value;
@@ -478,50 +479,26 @@ fn chase(
             .iter()
             .map(|item| {
                 item.as_str().ok_or_else(|| {
-                    Repair::Extends
-                        .refuse(format!("{relative} has an extends entry that is not text"))
+                    Repair::Extends.refuse(format!(
+                        "{relative} has an extends entry that is not text: {item}"
+                    ))
                 })
             })
             .collect::<Result<_, _>>()?,
-        Some(_) => {
-            return Err(
-                Repair::Extends.refuse(format!("{relative} has an extends value that is not text"))
-            );
+        Some(other) => {
+            return Err(Repair::Extends.refuse(format!(
+                "{relative} has an extends value that is not text: {other}"
+            )));
         }
     };
     for item in items {
-        if !item.ends_with(".json") {
-            return Err(Repair::Unsupported.refuse(format!(
-                "{relative} extends {item} without an explicit .json file"
-            )));
-        }
-        let target = extended_file(relative, item).ok_or_else(|| {
-            Repair::Unsupported.refuse(format!(
-                "{relative} extends {item}, which is not a relative file inside the project"
-            ))
+        let target = tsc::base_file(root, relative, item).map_err(|why| {
+            Repair::ProjectFile.refuse(format!("{relative} extends {item}: {why}"))
         })?;
         found.insert(target.clone());
         chase(root, &target, seen, found)?;
     }
     Ok(())
-}
-
-fn extended_file(from: &str, item: &str) -> Option<String> {
-    if !(item.starts_with("./") || item.starts_with("../")) {
-        return None;
-    }
-    let mut parts: Vec<&str> = from.split('/').collect();
-    parts.pop();
-    for part in item.split('/') {
-        match part {
-            "." | "" => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    Some(parts.join("/"))
 }
 
 pub(crate) fn installed(root: &Path, top: &Path) -> bool {
