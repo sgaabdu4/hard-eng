@@ -13,6 +13,8 @@ from dependency_graph import (
     expand_dependents,
     impact_inputs,
     is_workflow,
+    names_migrated_caller,
+    own_reason,
     reachable,
     readers_above,
     shared_for,
@@ -458,18 +460,19 @@ def changed_packages(
 ) -> set[str] | str:
     """Selected package paths, or why every package must be checked."""
     selected = packages_for(root, base, names, by_path)
-    if isinstance(selected, set) or not prove_update:
+    if isinstance(selected, set) or not prove_update or SOURCE_FILE not in names:
         return selected
     from update import installed_update_paths, maybe_installed
 
     other = {name for name in names if not maybe_installed(name)}
-    narrowed = (
-        packages_for(root, base, other, by_path) if SOURCE_FILE in names else selected
-    )
-    if isinstance(narrowed, str):
+    narrowed = packages_for(root, base, other, by_path)
+    if isinstance(narrowed, str) and not names_migrated_caller(root, base, narrowed):
         return narrowed
-    if narrowed == set(by_path) or (names - other) - installed_update_paths(root, base):
-        return selected
+    cleared = installed_update_paths(root, base)
+    if names - other - cleared:
+        return narrowed if isinstance(narrowed, str) else selected
+    if isinstance(narrowed, str) or narrowed == set(by_path):
+        return own_reason(root, base, other - cleared, by_path) or narrowed
     print(
         "Hard Eng update in this change matches its verified release; checking the "
         "packages the other changes affect.",
