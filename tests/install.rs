@@ -134,6 +134,39 @@ fn refused_at(given: &Path, root: &Path, case: &str) -> Result<String, Box<dyn E
     Ok(said)
 }
 
+fn printed_command(said: &str) -> Result<&str, Box<dyn Error>> {
+    Ok(said
+        .split_once("then run `")
+        .and_then(|(_, rest)| rest.split_once("` again."))
+        .map(|(command, _)| command)
+        .ok_or_else(|| format!("no command to run again in {said:?}"))?)
+}
+
+fn follow(said: &str, root: &Path) -> Result<String, Box<dyn Error>> {
+    let command = printed_command(said)?;
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("root name")?;
+    let elsewhere = scratch::scratch(&format!("{name}-elsewhere"))?;
+    let bin = Path::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .parent()
+        .ok_or("binary folder")?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let search = std::env::join_paths(
+        std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
+    )?;
+    let out = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&elsewhere)
+        .env("PATH", search)
+        .output()?;
+    let stderr = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(0), "{command}: {stderr}");
+    assert!(tree(&elsewhere)?.is_empty(), "{command} wrote elsewhere");
+    Ok(String::from_utf8(out.stdout)?)
+}
+
 fn read(root: &Path, name: &str) -> Result<String, Box<dyn Error>> {
     Ok(fs::read_to_string(root.join(name))?)
 }
@@ -407,5 +440,65 @@ fn a_linked_claude_file_is_refused() -> Tested {
     support::write(&root, "AGENTS.md", "own line\n")?;
     symlink("AGENTS.md", root.join("CLAUDE.md"))?;
     refused(&root, "CLAUDE.md as a link")?;
+    Ok(())
+}
+
+#[test]
+fn following_the_utf8_advice_and_the_printed_command_installs() -> Tested {
+    let root = scratch::scratch("install-follow-utf8")?;
+    fs::write(root.join("AGENTS.md"), b"own \xff line\n")?;
+    let said = refused(&root, "text that is not UTF-8")?;
+    assert!(
+        printed_command(&said)?.contains("--root"),
+        "the retry drops --root: {said}"
+    );
+    support::write(&root, "AGENTS.md", "own line\n")?;
+    follow(&said, &root)?;
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\nown line\n", marked_block())
+    );
+    Ok(())
+}
+
+#[test]
+fn following_the_folder_advice_and_the_printed_command_installs() -> Tested {
+    let root = scratch::scratch("install-follow-folder")?;
+    support::write(&root, "AGENTS.md/kept.md", "own file\n")?;
+    let said = refused(&root, "AGENTS.md as a folder")?;
+    fs::rename(root.join("AGENTS.md"), root.join("rules"))?;
+    follow(&said, &root)?;
+    assert_eq!(read(&root, "AGENTS.md")?, marked_block());
+    assert_eq!(read(&root, "rules/kept.md")?, "own file\n");
+    Ok(())
+}
+
+#[test]
+fn following_the_link_advice_and_the_printed_command_installs() -> Tested {
+    for name in ["AGENTS.md", "AGENTS.override.md"] {
+        let root = scratch::scratch("install-follow-link")?;
+        support::write(&root, "shared.md", "own lines\n")?;
+        symlink("shared.md", root.join(name))?;
+        let said = refused(&root, &format!("{name} as a link"))?;
+        fs::remove_file(root.join(name))?;
+        fs::copy(root.join("shared.md"), root.join(name))?;
+        follow(&said, &root)?;
+        assert!(read(&root, name)?.ends_with("\nown lines\n"), "{name}");
+        assert_eq!(read(&root, "shared.md")?, "own lines\n");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refusal_without_a_root_prints_the_plain_command() -> Tested {
+    let root = scratch::scratch("install-plain-retry")?;
+    fs::write(root.join("AGENTS.md"), b"own \xff line\n")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .arg("install")
+        .current_dir(&root)
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(printed_command(&said)?, "hard-eng install");
     Ok(())
 }
