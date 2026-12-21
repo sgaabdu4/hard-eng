@@ -270,17 +270,18 @@ fn claude_pointer(root: &Path, name: &str, pointers: &[&str]) -> Result<(), Inst
     if passes {
         return Ok(());
     }
+    let spellings = pointers.join(" or ");
     let (what, keep) = match name {
         "CLAUDE.local.md" => (
-            format!("The first line of {name} must be exactly {pointer}"),
+            format!("The first line of {name} is not a pointer line to AGENTS.md ({spellings})"),
             "your private lines may follow that line".to_owned(),
         ),
         ".claude/CLAUDE.md" => (
-            format!("{name} must be exactly the line {pointer}"),
+            format!("{name} is not one pointer line to AGENTS.md ({spellings}, with at most one line end after it)"),
             "move any shared rules you keep into AGENTS.md first, and check each relative @ import path, because a path resolves from the folder of the file that holds it".to_owned(),
         ),
         _ => (
-            format!("{name} must be exactly the line {pointer}"),
+            format!("{name} is not one pointer line to AGENTS.md ({spellings}, with at most one line end after it)"),
             "move any shared rules you keep into AGENTS.md first".to_owned(),
         ),
     };

@@ -1688,9 +1688,15 @@ fn an_empty_root_is_refused_without_a_retry_of_the_same_command() -> Tested {
     Ok(())
 }
 
+type ClaudePlace = (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static [u8]],
+);
+
 #[test]
 fn each_claude_reason_holds_for_every_refused_file_and_names_every_accepted_spelling() -> Tested {
-    let places: [(&str, &[&str], &[&[u8]]); 3] = [
+    let places: [ClaudePlace; 3] = [
         (
             "CLAUDE.md",
             &["@AGENTS.md", "@./AGENTS.md"],
