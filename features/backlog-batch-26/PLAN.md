@@ -161,7 +161,7 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 - [ ] Logic: With `develop` as the default branch: `on: {push: {branches: [develop]}}` and `if: 'github.ref_name == github.event.repository.default_branch'` (issue, A repair 2) → `tests/test_production_conditions.py::test_production_deploy_forms`
 - [ ] Logic: list every caller of `release_hits`, the command that starts it, and whether that run can import `yaml` (brief 1) → N/A — source trace above and interpreter probe
 - [ ] Logic: A run with PyYAML judges the document that the loader returns. (brief 1) → `tests/test_production_conditions.py::test_production_deploy_forms`
-- [ ] Logic: No file loads two times in one run. (brief 1) → `tests/test_release_deploys.py::test_deploy_rules_share_one_load_per_file`
+- [ ] Logic: No file loads two times in one run. (brief 1) → `tests/test_production_conditions.py::test_deploy_rules_share_one_load_per_file`
 - [ ] Logic: A run without PyYAML keeps today's indent reader with no change of verdict. (brief 1) → `tests/test_production_conditions.py::test_production_reader_table` and compare each indent verdict to the original code
 - [ ] Logic: A file that the YAML library cannot load gets exactly what `develop` gives for it (the old reader on the raw text, and the staging load finding). (brief 1) → `tests/test_production_conditions.py::test_unreadable_file`
 - [ ] Logic: Parse the original file first. Put the branch name in after the parse, in the condition values only. (issue, What a fix needs) → `tests/test_production_conditions.py::test_production_deploy_forms`
@@ -203,7 +203,7 @@ Authority: Autonomous local plan, test and fix commits for #1644 only. The coord
 ## Baseline + execution
 
 Result: Passed
-Evidence: Starting release tests on d66d1d171 passed 360 cases. The first Draft check asked for a Regression row. Added it and reran `check --base origin/develop --plan-stage Draft`. Both secret scans and the plan passed.
+Evidence: The Ready plan check passed on the new branch from 9485dbc94. The new production tests then gave 45 failures and 59 passes before the repair.
 Execution: One builder, one independent source reader, then plan, failing cases, shared load and judge, focused tests and gates. Coordinator runs the remaining checks and review.
 
 ## Risks + recovery
@@ -227,7 +227,14 @@ N/A — no visual surface changes.
 ## Verification
 
 Result: Pending
-Evidence: Awaiting red and green runs, generated cases and hook comparison.
+Evidence: The four misses, the request and push alternatives and the quoted default now all give findings. With PyYAML the 116 review inputs added 19 findings. The 80 trigger combinations added 31. No earlier finding disappeared. Without PyYAML all 196 results matched the base. Final gates and hook comparison pending.
+
+The raw reader misses these 31 rows. The styles are one line, folded block, literal block, plain continuation and quoted.
+- Inline trigger, all five styles, each of develop, request and default (15).
+- Block and list triggers, each of the five styles, request (10).
+- Block, list and word triggers, plain continuation, each of develop and default (6).
+
+The environment and job conditions can name branches in opposite orders. Keep the order of the job condition, as the raw reader does.
 E2E: N/A — the production rule maps CI text to local findings.
 Real service: N/A — no outside call changes.
 AI calls: N/A — no model calls in this rule.
