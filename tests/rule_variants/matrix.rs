@@ -86,6 +86,69 @@ fn errors(lang: Lang, s: &str) -> [String; 4] {
 fn valid(lang: Lang, s: &str) -> bool {
     StrDoc::try_new(s, lang).is_ok_and(|d| !d.tree.root_node().has_error())
 }
+
+fn project_cases(
+    examples: &Value,
+    mut add: impl FnMut(&str, usize, &str, String),
+) -> Result<(), String> {
+    for group in ["bad", "good", "near"] {
+        for (index, case) in examples[group]
+            .as_array()
+            .ok_or("examples")?
+            .iter()
+            .enumerate()
+        {
+            let files: BTreeMap<String, String> =
+                serde_json::from_str(case["source"].as_str().ok_or("input")?)
+                    .map_err(|e| e.to_string())?;
+            let mut emit = |col, site: &str, files: &BTreeMap<String, String>| {
+                let text = serde_json::to_string(files).map_err(|e| e.to_string())?;
+                add("input.project", col, site, text);
+                Ok::<(), String>(())
+            };
+            emit(3, group, &files)?;
+            if group != "bad" || index != 0 {
+                continue;
+            }
+            let path = case["path"].as_str().ok_or("fact path")?;
+            let text = files.get(path).ok_or("example file")?;
+            let mut edited = files.clone();
+            edited.remove(path);
+            emit(4, "missing", &edited)?;
+            edited.insert("other.txt".into(), text.clone());
+            emit(5, "unrelated text", &edited)?;
+            edited.remove("other.txt");
+            edited.insert(format!("nested/{path}"), text.clone());
+            emit(0, "nested", &edited)?;
+            edited.insert(path.into(), text.clone());
+            emit(2, "sibling", &edited)?;
+            let mut edited = files.clone();
+            edited.insert(path.into(), String::new());
+            emit(4, "empty", &edited)?;
+            edited.insert(path.into(), format!("\n{text}\n"));
+            emit(3, "pretty", &edited)?;
+        }
+    }
+    Ok(())
+}
+
+fn coverage(
+    key: &str,
+    generated: &[std::collections::BTreeSet<String>],
+    cols: &[&str],
+) -> Result<(), String> {
+    for (index, (names, chosen)) in generated.iter().zip(cols).enumerate() {
+        if let Some(reason) = chosen.strip_prefix("not applicable, ") {
+            if reason.trim().is_empty() || !names.is_empty() {
+                return Err(format!("invalid exemption for {key} {index}"));
+            }
+        } else if chosen.split(',').any(|name| !names.contains(name)) || names.is_empty() {
+            return Err(format!("missing selected variant for {key} {index}"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
     let mut matrix = BTreeMap::new();
     for line in table.lines().skip(1) {
@@ -132,7 +195,8 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
             other => vec![other],
         };
         for grammar in grammars {
-            let key = format!("{id}.{grammar}");
+            let project = c.get("facts").is_some();
+            let key = format!("{id}.{}", if project { "project" } else { grammar });
             let lang = grammar.parse::<Lang>().map_err(|e| e.to_string())?;
             let cols = matrix
                 .remove(key.as_str())
@@ -148,7 +212,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                     col
                 };
                 let selector = match col {
-                    0 => path.rsplit('.').next().unwrap_or_default(),
+                    0 if !project => path.rsplit('.').next().unwrap_or_default(),
                     _ => site,
                 };
                 generated[column].insert(selector.to_string());
@@ -173,6 +237,11 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                     s,
                 ));
             };
+            if project {
+                project_cases(&e, add)?;
+                coverage(&key, &generated, &cols)?;
+                continue;
+            }
             for (row, l, p, k, site, s, _) in &sites {
                 if row != id || l != &language {
                     continue;
@@ -309,15 +378,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
                     return Err(format!("no {group} for {key}"));
                 }
             }
-            for (index, (names, chosen)) in generated.iter().zip(&cols).enumerate() {
-                if let Some(reason) = chosen.strip_prefix("not applicable, ") {
-                    if reason.trim().is_empty() || !names.is_empty() {
-                        return Err(format!("invalid exemption for {key} {index}"));
-                    }
-                } else if chosen.split(',').any(|name| !names.contains(name)) || names.is_empty() {
-                    return Err(format!("missing selected variant for {key} {index}"));
-                }
-            }
+            coverage(&key, &generated, &cols)?;
         }
     }
     if !matrix.is_empty() {

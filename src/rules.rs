@@ -5,6 +5,7 @@ use ast_grep_language::SupportLang as Language;
 use serde::Deserialize;
 
 mod constants;
+mod facts;
 mod flow;
 mod imports;
 mod schema;
@@ -26,6 +27,7 @@ enum OncePerLine {
 }
 
 struct Rule {
+    input: Option<facts::Input>,
     syntax: Syntax,
     tokens: Option<tokens::Tokens>,
     through: Option<String>,
@@ -105,6 +107,21 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn scan_project(
+        &self,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Scan, String> {
+        let mut run = facts::Run::new(files)?;
+        let mut scan = Scan::default();
+        for rule in &self.rules {
+            if let Some(input) = rule.input {
+                scan.findings
+                    .extend(project_matches(rule, input, &mut run)?);
+            }
+        }
+        Ok(scan)
+    }
+
     pub fn embedded() -> Result<Self, String> {
         Self::load(FILES)
     }
@@ -135,6 +152,7 @@ impl Engine {
     pub fn reads(&self, id: &str, file: &str, context: Context) -> bool {
         self.rules.iter().any(|r| {
             r.config.id == id
+                && r.input.is_none()
                 && Some(r.config.language) == language(file)
                 && r.scope.reads(file, context)
         })
@@ -147,10 +165,9 @@ impl Engine {
         let mut scan = Scan::default();
         for (file, source, context) in files {
             let Some(lang) = language(file) else { continue };
-            let rules = self
-                .rules
-                .iter()
-                .filter(|r| r.config.language == lang && r.scope.reads(file, context));
+            let rules = self.rules.iter().filter(|r| {
+                r.input.is_none() && r.config.language == lang && r.scope.reads(file, context)
+            });
             if rules.clone().next().is_none() {
                 continue;
             }
@@ -178,8 +195,32 @@ impl Engine {
     }
 }
 
+fn project_matches(
+    rule: &Rule,
+    input: facts::Input,
+    run: &mut facts::Run,
+) -> Result<Vec<Location>, String> {
+    let mut hits = Vec::new();
+    for record in run.records(input)? {
+        if !lines(&record.tree, rule, None)?.is_empty() {
+            hits.push(Location {
+                file: record.file.clone(),
+                line: Some(record.line),
+                rule: Some(rule.config.id.clone()),
+            });
+        }
+    }
+    Ok(hits)
+}
+
 fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> {
     let (mut yaml, examples, scope) = schema::documents(name, text)?;
+    let input = yaml
+        .as_object_mut()
+        .and_then(|obj| obj.remove("facts"))
+        .map(serde_json::from_value::<facts::Input>)
+        .transpose()
+        .map_err(|e| e.to_string())?;
     tokens::expand(&mut yaml)?;
     let through = yaml
         .as_object_mut()
@@ -321,6 +362,7 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
             None
         };
         let rule = Rule {
+            input,
             file_rule,
             syntax,
             tokens,
@@ -412,6 +454,22 @@ fn check_example(
     source: &str,
     expected: &[u32],
 ) -> Result<(), String> {
+    if let Some(input) = rule.input {
+        let files = serde_json::from_str(source).map_err(|e| format!("{kind} input files: {e}"))?;
+        let path = path.ok_or_else(|| format!("{kind} project example needs a path"))?;
+        let hits = project_matches(rule, input, &mut facts::Run::new(&files)?)?;
+        if hits.iter().any(|hit| hit.file != path)
+            || hits
+                .iter()
+                .filter_map(|hit| hit.line)
+                .ne(expected.iter().copied())
+        {
+            return Err(format!(
+                "{kind}: expected {path} {expected:?}, got {hits:?} for {source}"
+            ));
+        }
+        return Ok(());
+    }
     let tree = parse(rule.config.language, source).map_err(|e| format!("{kind}: {e}"))?;
     if !rule.when.is_empty() && path.is_none_or(str::is_empty) {
         return Err(format!("{kind} example requires a path for when"));

@@ -173,6 +173,22 @@ constructors. Dart checks prefixed palettes for `ui-typed-values` and
 whose package cannot be resolved locally still counts.
 No resolver reads another file.
 
+## Project settings
+
+`Engine::scan_project` accepts a map of project-relative paths to text.
+It uses only the supplied files. Use slash-separated paths without
+empty, current or parent components. A rule with `facts: shell-settings`
+matches JSON records from that map. File scans never apply this rule
+to ordinary JSON. Give each example a path and a JSON map as its source.
+
+`shellcheckrc-guard` checks files named `.shellcheckrc` or `shellcheckrc`
+at any depth. Each word supplies an `option` key up to the first equals
+sign. The rule reports each `disable` on its original path and line.
+Blank lines and lines starting with a comment after indentation supply
+no words. An inline comment leaves later words visible. Missing files
+supply no records. This follows the pinned `shellcheck_rc.rc_hits`
+and the filename selection in `whole_project.config_switch_offs`.
+
 ## Syntax variants
 
 `cargo test --test rule_variants` generates single-site edits of the
@@ -184,6 +200,10 @@ Each selector must generate a case. An empty dimension needs a reason.
 other cases come from the embedded examples, including located
 examples for each folder and suffix. The generator checks parsing.
 It does not check types. JSX examples in plain TypeScript test recovery.
+Project rows run each example as a file map. The sweep also moves the
+first bad input into a subfolder, adds a sibling, moves its text into
+an unrelated file, pads the input with blank lines and checks both an
+empty and a missing file.
 
 | Grammar | Edits |
 | --- | --- |

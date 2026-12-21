@@ -63,6 +63,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             "constants",
             "when",
             "imports",
+            "facts",
             "requiresImport",
             "requiresText",
             "fileRule",
@@ -96,6 +97,12 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
         _ => return Err("unsupported rule language".into()),
     };
     let expected = format!("{id}.{suffix}.yml");
+    if config.get("facts").is_some() {
+        keys(&config, &["id", "language", "rule", "constraints", "facts"])?;
+        if suffix != "json" || scope != Scope::Production || !config["facts"].is_string() {
+            return Err("project facts need a named input and JSON without a file scope".into());
+        }
+    }
     if name != expected {
         return Err(format!("expected filename {expected}"));
     }

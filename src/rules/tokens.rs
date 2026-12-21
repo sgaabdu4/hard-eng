@@ -26,6 +26,15 @@ pub(super) enum Tokens {
 type Patterns = BTreeMap<String, Regex>;
 type Result<T> = std::result::Result<T, String>;
 
+pub(super) fn normalize_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace(
+        [
+            '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
+        ],
+        "\n",
+    )
+}
+
 fn tables() -> Result<&'static serde_json::Value> {
     static DATA: LazyLock<Result<serde_json::Value>> = LazyLock::new(|| {
         serde_json::from_str(include_str!("hook_tables.json")).map_err(|e| e.to_string())
@@ -286,14 +295,7 @@ impl Tokens {
                         .collect::<String>();
                     code.replace_range(start..end, &blank);
                 }
-                let code = code.replace("\r\n", "\n").replace(
-                    [
-                        '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
-                        '\u{2029}',
-                    ],
-                    "\n",
-                );
-                return properties(p, &code);
+                return properties(p, &normalize_lines(&code));
             }
             Self::Config => {
                 let mut seen = BTreeSet::new();
