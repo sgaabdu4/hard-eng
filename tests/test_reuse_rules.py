@@ -604,11 +604,8 @@ def _review_case(case: str) -> tuple[str, list[str]]:
 def _compare(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
     from reuse_rules import reuse_hits
 
-    line = next(
-        (i for i, row in enumerate(text.splitlines(), 1) if "hard-eng.py" in row), 1
-    )
     filtered = workflow_reuse_hits({name: text})
-    assert filtered == reuse_hits(name, text, line)
+    assert filtered == reuse_hits(name, text)
     _check(root, text, *expected, name=name)
 
 
@@ -681,7 +678,11 @@ def test_file_mention(tmp_path: Path) -> None:
         ("fetch-depth: 0", "path: .hooks/hard-eng.py", SETUP),
         ("GH_TOKEN:", "ENTRY: .hooks/hard-eng.py\n          GH_TOKEN:", ASK),
         (f"run: {TEST}", f"name: inspect hard-eng.py\n        run: {TEST}", WORK),
-        (f"run: {TEST}", f"shell: python3 .hooks/hard-eng.py\n        run: {TEST}", WORK),
+        (
+            f"run: {TEST}",
+            f"shell: python3 .hooks/hard-eng.py\n        run: {TEST}",
+            WORK,
+        ),
     ],
 )
 def test_other_step_values(tmp_path: Path, old: str, new: str, where: str) -> None:

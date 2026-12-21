@@ -109,7 +109,7 @@ def _step_hits(where: str, step: Node, offset: int, step_id: str) -> list[str]:
     hits = _keys(where, step, STEP_KEYS)
     if _outside_secret(step):
         hits.append(f"{where}: {SECRET}")
-    if offset and HARD_ENG.search(str(step.get("run", ""))):
+    if any(HARD_ENG.search(text) and not _asks(text) for text in _strings(step)):
         hits.append(
             f"{where}: move the step that names hard-eng.py to a job without reuse."
         )
@@ -201,9 +201,17 @@ def _github_hits(name: str, workflow: Node) -> list[str]:
     return hits
 
 
-def reuse_hits(name: str, text: str, line: int) -> list[str]:
+def reuse_hits(name: str, text: str) -> list[str]:
     if name == ".gitlab-ci.yml":
+        source = "\n".join(
+            row for row in text.splitlines() if not row.lstrip().startswith("#")
+        )
+        if not _asks(source):
+            return []
+        line = text.count("\n", 0, text.index("hard-eng.py")) + 1
         return [f"{name}:{line}: remove reuse. It works only on GitHub Actions."]
+    if "jobs" not in text or "reuse" not in text or "hard-eng.py" not in text:
+        return []
     try:
         import yaml
     except ImportError:

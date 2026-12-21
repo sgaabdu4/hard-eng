@@ -7,7 +7,7 @@ import tomllib
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from command_words import TOOL_PART, assigns_variables
+from command_words import assigns_variables
 from comments import (
     COMMENT_HEADER,
     HASH,
@@ -640,74 +640,16 @@ def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list
     return kinds
 
 
-def _reuse_lines(text: str) -> list[tuple[int, str, bool]]:
-    block: int | None = None
-    lines = []
-    for number, line in enumerate(text.splitlines(), 1):
-        body = line.lstrip()
-        if not body:
-            continue
-        spaces = len(line) - len(body)
-        if block is not None and spaces > block:
-            lines.append((number, line, True))
-            continue
-        block = None
-        if body.startswith("#"):
-            continue
-        header = body.partition("#")[0].rstrip().rstrip("+-0123456789")
-        if header.endswith(("|", ">")):
-            block = spaces + (2 if body.startswith("- ") and ":" in header else 0)
-        lines.append((number, line, False))
-    return lines
-
-
-def _reuse_words(line: str) -> list[str]:
-    tokens = []
-    for match in TOOL_PART.finditer(
-        line.replace("+", " ").replace("@", " ").replace("/", " ")
-    ):
-        word = match[0]
-        if (
-            match.start()
-            and line[match.start() - 1] == "\\"
-            and word[0] in "rnt"
-            and word[1:] in ("reuse", "hard-eng.py")
-        ):
-            word = word[1:]
-        tokens.append(word)
-    return tokens
-
-
-def _reuse_line(text: str, gitlab: bool) -> int:
-    start = 0
-    for number, line, in_block in _reuse_lines(text):
-        if not gitlab and not in_block:
-            if line.lstrip().startswith("- "):
-                start = 0
-            if "&" not in line and (
-                line.startswith("name:") or line.lstrip().startswith("- name:")
-            ):
-                continue
-        for word in _reuse_words(line):
-            if word == "hard-eng.py":
-                start = number
-            elif start and word == "reuse":
-                return start
-    return 0
-
-
 def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
     hits: list[str] = []
     for name, text in pipelines.items():
         if "reuse" not in text or "hard-eng.py" not in text:
             continue
-        gitlab = name == ".gitlab-ci.yml"
-        if not gitlab and "jobs" not in text:
+        if name != ".gitlab-ci.yml" and "jobs" not in text:
             continue
-        if line := _reuse_line(text, gitlab):
-            from reuse_rules import reuse_hits
+        from reuse_rules import reuse_hits
 
-            hits.extend(reuse_hits(name, text, line))
+        hits.extend(reuse_hits(name, text))
     return hits
 
 
