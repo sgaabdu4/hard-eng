@@ -606,7 +606,12 @@ WORDS = {
 
 
 def _word_case(
-    root: Path, monkeypatch: pytest.MonkeyPatch, words: str, test: str, mode: str
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: str,
+    test: str,
+    mark: str,
+    mode: str,
 ) -> list[str]:
     write(
         root,
@@ -619,7 +624,8 @@ def _word_case(
         root,
         {
             PLAN: fix_plan(
-                f"- [ ] Regression: the total skips tax; {named} → `{TEST}::test_tax`"
+                f"- [{'x' if mark == 'done' else ' '}] Regression: the total skips "
+                f"tax; {named} → `{TEST}::test_tax`"
             )
         },
     )
@@ -644,28 +650,28 @@ def _word_case(
     return []
 
 
-def _no_path(*words: str) -> str:
+def _unchanged(*words: str) -> str:
     named = ", ".join(f"`{word}`" for word in words)
     return (
-        f"{PLAN}: the Regression row of `{TEST}::test_tax` names {named}, which is no "
-        "path of the project or of a branch commit; name each fixed file by its path"
+        f"{PLAN}: the ticked Regression row of `{TEST}::test_tax` names {named}, "
+        "which no commit of this branch changes; name each fixed file by its path"
     )
 
 
-@pytest.mark.parametrize("mode", ["full", "push"])
 @pytest.mark.parametrize("words", ["name", "mixed"])
 def test_a_regression_word_that_no_commit_changes_is_a_plan_problem(
-    repository: Path, monkeypatch: pytest.MonkeyPatch, words: str, mode: str
+    repository: Path, monkeypatch: pytest.MonkeyPatch, words: str
 ) -> None:
-    assert _word_case(repository, monkeypatch, words, "before", mode) == [
-        _no_path("total")
+    assert _word_case(repository, monkeypatch, words, "before", "done", "full") == [
+        _unchanged("total")
     ]
 
 
 WORD_FAMILIES = [
-    f"{words}-{test}-{mode}"
+    f"{words}-{test}-{mark}-{mode}"
     for words in WORDS
     for test in ("before", "late", "base", "pending")
+    for mark in ("open", "done")
     for mode in ("full", "push")
 ]
 
@@ -676,22 +682,22 @@ LATE = (
     "branch so that this commit comes first, then push it again"
 )
 BASE_WORDS = {family: list[str]() for family in WORD_FAMILIES} | {
-    "changed-late-full": [LATE],
-    "changed-late-push": [LATE],
-    "mixed-late-full": [LATE],
-    "mixed-late-push": [LATE],
-    "new-late-full": [LATE],
-    "new-late-push": [LATE],
+    f"{words}-late-{mark}-{mode}": [LATE]
+    for words in ("changed", "mixed", "new")
+    for mark in ("open", "done")
+    for mode in ("full", "push")
 }
 NEW_WORDS = {
-    f"{words}-{test}-{mode}": [_no_path(word)]
-    for words, word, tests in (
-        ("name", "total", ("before", "late", "pending")),
-        ("mixed", "total", ("before", "late", "pending")),
-        ("new", "src/new.py", ("pending",)),
+    f"{words}-{test}-done-full": [_unchanged(*named)]
+    for words, named, tests in (
+        ("name", ["total"], ("before", "late", "pending")),
+        ("mixed", ["total"], ("before", "late")),
+        ("mixed", [FIX, "total"], ("pending",)),
+        ("unchanged", ["src/old.py"], ("before", "late", "pending")),
+        ("changed", [FIX], ("pending",)),
+        ("new", ["src/new.py"], ("pending",)),
     )
     for test in tests
-    for mode in ("full", "push")
 }
 
 
