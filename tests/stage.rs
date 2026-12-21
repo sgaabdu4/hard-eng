@@ -324,6 +324,14 @@ fn a_record_that_names_the_wanted_identity_does_not_cover_other_host_inputs() {
 }
 
 #[test]
+fn a_record_whose_inputs_disagree_with_the_host_runs_again() {
+    assert_eq!(
+        planted_record(|record| record.inputs = "other-identity".into()),
+        vec![run("lint", Reason::OtherInputs)]
+    );
+}
+
+#[test]
 fn host_inputs_that_the_host_cannot_give_run_the_job() {
     assert_eq!(
         planted(|_, _, prior| prior.witness.inputs = None),
