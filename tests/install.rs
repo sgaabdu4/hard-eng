@@ -231,23 +231,34 @@ fn follow(said: &str, root: &Path) -> Result<String, Box<dyn Error>> {
 fn follow_within(
     said: &str,
     root: &Path,
-    _limit: std::time::Duration,
+    limit: std::time::Duration,
 ) -> Result<String, Box<dyn Error>> {
+    use std::os::unix::process::CommandExt;
     let command = printed_command(said)?;
     let name = root
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("root name")?;
-    let elsewhere = scratch::scratch(&format!("{name}-elsewhere"))?;
+    let mut held = Held {
+        child: None,
+        folder: scratch::scratch(&format!("{name}-elsewhere"))?,
+    };
     let search = binary_path()?;
-    let out = Command::new("sh")
-        .args(["-c", command])
-        .current_dir(&elsewhere)
-        .env("PATH", search)
-        .output()?;
+    held.child = Some(
+        Command::new("sh")
+            .args(["-c", command])
+            .current_dir(&held.folder)
+            .env("PATH", search)
+            .process_group(0)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let out = held.ended(limit, &format!("the printed command `{command}`"))?;
     let stderr = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(0), "{command}: {stderr}");
-    assert!(tree(&elsewhere)?.is_empty(), "{command} wrote elsewhere");
+    assert!(tree(&held.folder)?.is_empty(), "{command} wrote elsewhere");
     Ok(String::from_utf8(out.stdout)?)
 }
 
@@ -1593,6 +1604,23 @@ struct Held {
     folder: PathBuf,
 }
 
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.child {
+            if let Ok(id) = i32::try_from(child.id()) {
+                nix::sys::signal::killpg(
+                    nix::unistd::Pid::from_raw(id),
+                    nix::sys::signal::Signal::SIGKILL,
+                )
+                .ok();
+            }
+            child.kill().ok();
+            child.wait().ok();
+        }
+        fs::remove_dir_all(&self.folder).ok();
+    }
+}
+
 impl Held {
     fn ended(&mut self, limit: std::time::Duration, what: &str) -> Result<Output, Box<dyn Error>> {
         let child = self.child.as_mut().ok_or("no child")?;
@@ -1631,12 +1659,11 @@ struct Caught {
 }
 
 #[cfg(target_os = "linux")]
-fn large_override(name: &str) -> Result<(PathBuf, String), Box<dyn Error>> {
-    let root = scratch::scratch(name)?;
-    support::write(&root, "AGENTS.md", "own line\n")?;
+fn large_override(root: &Path) -> Result<String, Box<dyn Error>> {
+    support::write(root, "AGENTS.md", "own line\n")?;
     let large = "own override text\n".repeat(1 << 20);
-    support::write(&root, OVERRIDE, &large)?;
-    Ok((root, large))
+    support::write(root, OVERRIDE, &large)?;
+    Ok(large)
 }
 
 #[cfg(target_os = "linux")]
@@ -1739,17 +1766,18 @@ fn catch_window(
     use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
     use nix::sys::signal::{Signal, kill};
     for attempt in 1..=ATTEMPTS {
-        let (root, large) = large_override(&format!("{name}-{attempt}"))?;
+        let root = scratch::scratch(&format!("{name}-{attempt}"))?;
+        let mut held = Held {
+            child: None,
+            folder: root.clone(),
+        };
+        let large = large_override(&root)?;
         let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
         watch.add_watch(
             root.as_path(),
             AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE | AddWatchFlags::IN_MOVED_TO,
         )?;
-        let mut held = Held {
-            child: Some(start(&root)?),
-            folder: root.clone(),
-        };
-        let child = held.child.as_mut().ok_or("no child")?;
+        let child = held.child.insert(start(&root)?);
         let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id())?);
         let mut seen = Seen::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -1784,7 +1812,6 @@ fn catch_window(
                 .into());
             }
             if std::time::Instant::now() > deadline {
-                child.kill()?;
                 return Err(format!(
                     "install {} neither reached the window nor ended in 60 seconds",
                     child.id()
@@ -1799,7 +1826,6 @@ fn catch_window(
             return Ok(Caught { held, large, out });
         }
         installed_without_the_edit(&root, &large, &out)?;
-        fs::remove_dir_all(&root)?;
     }
     Err(format!(
         "all {ATTEMPTS} attempts missed the window: install never stopped where the edit is caught, so check that it still reads each rule file again right before that file's rename"
