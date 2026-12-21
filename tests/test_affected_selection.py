@@ -830,7 +830,7 @@ def gates_change(
 ) -> list[Group]:
     if before is not None:
         (repository / GATES).write_text(before)
-    commit(repository, "gates file")
+        commit(repository, "gates file")
     (repository / GATES).write_text(after)
     return [*packages, {"path": ".", "checks": [DEBT_SECRETS]}]
 
