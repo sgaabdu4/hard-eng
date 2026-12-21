@@ -6,16 +6,21 @@ from pathlib import Path
 
 import pytest
 from test_reuse_evidence import (
+    COVERED,
+    EARLIER,
     JOB,
     JOBS,
     NOT_COVERED,
+    STEPS,
     WORKFLOW,
     Asked,
+    _covered_push_run,
     _host,
+    _job,
     _release,
     _reuse,
 )
-from test_shipping import _merged_push
+from test_shipping import _merged_push, _native
 
 PLAIN = {"runs-on": "ubuntu-latest"}
 NAMES: dict[str, tuple[dict[str, object], str]] = {
@@ -185,3 +190,61 @@ def test_a_bad_base_on_a_push_is_refused_with_no_call(
         "Reason: no covering commit: push base has invalid commit SHA.",
     ]
     assert asked.calls == []
+
+
+OLD = "2026-01-02T03:04:05Z"
+FAILED = [STEPS[0] | {"conclusion": "skipped"}, STEPS[1] | {"conclusion": "failure"}]
+
+
+def _expired_middle(asked: Asked) -> None:
+    asked.runs()
+    _covered_push_run(
+        asked, asked.head, _native(asked.root, "rev-parse", "HEAD^{tree}")
+    )
+    asked.jobs(
+        _job(run_id=EARLIER + 1, steps=COVERED, completed_at=OLD), run=EARLIER + 1
+    )
+
+
+WHOLE: dict[str, tuple[Callable[[Asked], None], str, int]] = {
+    "a-skipped-and-a-failed-step": (
+        lambda asked: asked.jobs(_job(steps=FAILED)),
+        (
+            f"Reason: job {JOB} in run {EARLIER} attempt 1 has the step "
+            f"{STEPS[1]['name']} that ended failure."
+        ),
+        2,
+    ),
+    "a-skipped-step-and-an-old-record": (
+        lambda asked: asked.jobs(_job(steps=COVERED, completed_at=OLD)),
+        (
+            f"Reason: job {JOB} in run {EARLIER} attempt 1 ended at {OLD}, "
+            "more than 7 days ago."
+        ),
+        2,
+    ),
+    "an-expired-middle-record-with-evidence-behind": (
+        _expired_middle,
+        (
+            f"Reason: job {JOB} in run {EARLIER + 1} attempt 1 ended at {OLD}, "
+            "more than 7 days ago."
+        ),
+        2,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", WHOLE)
+def test_a_record_is_judged_whole_before_any_walk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    change, reason, calls = WHOLE[case]
+    asked = _release(tmp_path, monkeypatch)
+    change(asked)
+    code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines == ["reused=false", reason]
+    assert code == 0
+    assert len(asked.calls) == calls
