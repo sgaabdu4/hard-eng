@@ -6,7 +6,7 @@ use hard_eng::decision::Found;
 use hard_eng::host::Host;
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, JobSpec, Now, Prior, Stage, Verdict, Witness, identity, plan};
-use hard_eng::stage_host::{Ask, gather, job_spec};
+use hard_eng::stage_host::{Ask, Gap, gather, job_spec};
 use hard_eng::tools::sha256_hex;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -344,6 +344,7 @@ struct World {
     compare: Value,
     artifacts: Value,
     blob: Vec<u8>,
+    no_blob: bool,
 }
 
 fn world(
@@ -440,6 +441,7 @@ fn world(
         }),
         artifacts,
         blob: zip_of(&files)?,
+        no_blob: false,
     })
 }
 
@@ -450,7 +452,7 @@ fn stand_in(state: Arc<Mutex<World>>) -> Result<Fake, Box<dyn Error>> {
         };
         let path = seen.target.split('?').next().unwrap_or("");
         let Some(rest) = path.strip_prefix("/repos/owner/name") else {
-            return if path.starts_with("/blob/") {
+            return if path.starts_with("/blob/") && !world.no_blob {
                 Reply::bytes(world.blob.clone())
             } else {
                 Reply::missing()
@@ -757,9 +759,31 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
                         );
                     }
                     let expected = words(&plan(&now, &specs, &oracle));
-                    if shape != Shape::Whole && gathered.gaps.is_empty() {
+                    let want_gaps = match shape {
+                        Shape::Whole => Vec::new(),
+                        Shape::MissingRun | Shape::AnotherWorkflow => vec![gap_of(
+                            &commits.head,
+                            None,
+                            "no request run of the workflow names this commit",
+                        )],
+                        Shape::MissingJob => {
+                            vec![gap_of(&commits.head, Some(LINT), "the host job is missing")]
+                        }
+                        Shape::CutList => vec![gap_of(
+                            &commits.head,
+                            None,
+                            "the job list is missing or cut short",
+                        )],
+                        Shape::AnotherRepository => vec![gap_of(
+                            &commits.head,
+                            None,
+                            "the run head is in another repository",
+                        )],
+                    };
+                    if gathered.gaps != want_gaps {
                         wrong.push(format!(
-                            "{class:?} {earlier:?} {input:?} {shape:?}: no gap named"
+                            "{class:?} {earlier:?} {input:?} {shape:?}: gaps {:?}, want {want_gaps:?}",
+                            gathered.gaps
                         ));
                     }
                     if got != expected {
@@ -801,12 +825,26 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
 #[test]
 fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-count")?;
+    let head = commits.head.clone();
+    let cases = [
+        (vec![LINT], vec![head.clone()], 1, 0),
+        (vec![LINT, TYPES, TEST], vec![head.clone()], 1, 0),
+        (
+            vec![LINT, TYPES, TEST],
+            vec![head.clone(), head.clone()],
+            1,
+            0,
+        ),
+        (
+            vec![LINT, TYPES, TEST],
+            vec![head.clone(), commits.other_tree.clone()],
+            1,
+            1,
+        ),
+    ];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
     let mut counts = Vec::new();
-    for (names, candidates) in [
-        (vec![LINT], 1),
-        (vec![LINT, TYPES, TEST], 1),
-        (vec![LINT, TYPES, TEST], 2),
-    ] {
+    for (names, heads, read, refused) in cases {
         let jobs: Vec<(&str, Class)> = names.iter().map(|name| (*name, Class::Tree)).collect();
         let state = Arc::new(Mutex::new(world(
             &commits,
@@ -829,8 +867,16 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let heads = vec![commits.head.clone(); candidates];
-        gather(&ask(&commits, &heads, &specs), &host);
+        let gathered = gather(&ask(&commits, &heads, &specs), &host);
+        assert_eq!(
+            words(&plan(&now, &specs, &gathered.priors)),
+            names
+                .iter()
+                .map(|name| format!("{name}: covered by {RUN} attempt 1"))
+                .collect::<Vec<_>>(),
+            "{heads:?}"
+        );
+        assert_eq!(gathered.gaps.len(), refused, "{:?}", gathered.gaps);
         let host_jobs = if names.len() == 1 { 1 } else { 2 };
         let seen = fake.targets();
         for call in &seen {
@@ -841,21 +887,32 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
             };
             assert_eq!(call.authorization.as_deref(), token, "{call:?}");
         }
-        counts.push((seen.len(), candidates * (4 + 2 * host_jobs)));
+        counts.push((seen.len(), read * (4 + 2 * host_jobs) + refused));
     }
     for (seen, formula) in &counts {
         assert_eq!(seen, formula, "{counts:?}");
     }
-    assert_eq!(counts[0].0, 6);
-    assert_eq!(counts[1].0, 8);
+    assert_eq!(
+        counts.iter().map(|(seen, _)| *seen).collect::<Vec<_>>(),
+        vec![6, 8, 8, 9]
+    );
     Ok(())
+}
+
+fn gap_of(head: &str, job: Option<&str>, fact: &'static str) -> Gap {
+    Gap {
+        head: head.to_owned(),
+        job: job.map(str::to_owned),
+        fact,
+    }
 }
 
 type Edit = fn(&mut World, &Commits) -> Result<(), Box<dyn Error>>;
 
 enum Then {
-    Gap,
+    Gap(Option<&'static str>, &'static str),
     Prior(fn(&mut Prior)),
+    Both(Option<&'static str>, &'static str, fn(&mut Prior)),
 }
 
 struct FactRow {
@@ -892,7 +949,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["total_count"] = json!(2);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run list is missing or cut short"),
         },
         FactRow {
             fact: "the run names another commit",
@@ -900,7 +957,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["head_sha"] = json!(c.base);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run names another commit"),
         },
         FactRow {
             fact: "the run is a push run",
@@ -908,7 +965,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["event"] = json!("push");
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "no request run of the workflow names this commit"),
         },
         FactRow {
             fact: "the run is not complete",
@@ -916,7 +973,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["status"] = json!("in_progress");
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run is not complete"),
         },
         FactRow {
             fact: "the run names no request",
@@ -924,7 +981,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["pull_requests"] = Value::Null;
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run names no single request"),
         },
         FactRow {
             fact: "the run names two requests",
@@ -933,7 +990,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["pull_requests"] = json!([pull.clone(), pull]);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run names no single request"),
         },
         FactRow {
             fact: "the request head is another commit",
@@ -941,7 +998,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["pull_requests"][0]["head"]["sha"] = json!(c.base);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the request head is another commit"),
         },
         FactRow {
             fact: "the request targets another branch",
@@ -949,7 +1006,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["pull_requests"][0]["base"]["ref"] = json!("feature");
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the request targets another branch"),
         },
         FactRow {
             fact: "the request targets the release branch",
@@ -966,7 +1023,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.runs["workflow_runs"][0]["head_commit"] = Value::Null;
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run names no tree"),
         },
         FactRow {
             fact: "the run tree is not the tree of its commit",
@@ -975,7 +1032,7 @@ fn fact_rows() -> Vec<FactRow> {
                     json!(tree(c, &c.other_tree)?);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the run tree is not the tree of its commit"),
         },
         FactRow {
             fact: "the host job is named twice",
@@ -984,7 +1041,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.jobs = json!({"total_count": 3, "jobs": [check.clone(), check, w.jobs["jobs"][1].clone()]});
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(Some(LINT), "the host job is named twice"),
         },
         FactRow {
             fact: "the host job names another commit",
@@ -992,7 +1049,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.jobs["jobs"][0]["head_sha"] = json!(c.base);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(Some(LINT), "the host job names another commit"),
         },
         FactRow {
             fact: "the host job names no attempt",
@@ -1002,7 +1059,7 @@ fn fact_rows() -> Vec<FactRow> {
                 }
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(Some(LINT), "the host job names no attempt"),
         },
         FactRow {
             fact: "the host job ran an older attempt than the run",
@@ -1021,7 +1078,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.jobs["jobs"][0]["conclusion"] = Value::Null;
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(Some(LINT), "the host job has no known conclusion"),
         },
         FactRow {
             fact: "the host job has an unknown conclusion",
@@ -1029,7 +1086,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.jobs["jobs"][0]["conclusion"] = json!("stale");
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(Some(LINT), "the host job has no known conclusion"),
         },
         FactRow {
             fact: "the host job timed out",
@@ -1063,7 +1120,7 @@ fn fact_rows() -> Vec<FactRow> {
                 }
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(Some(LINT), "the host job lists no steps"),
         },
         FactRow {
             fact: "the host job has an empty step list",
@@ -1105,7 +1162,7 @@ fn fact_rows() -> Vec<FactRow> {
                 }
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the merge base is missing"),
         },
         FactRow {
             fact: "the artifact list is cut short",
@@ -1113,7 +1170,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.artifacts["total_count"] = json!(3);
                 Ok(())
             },
-            then: Then::Gap,
+            then: Then::Gap(None, "the artifact list is missing or cut short"),
         },
         FactRow {
             fact: "the record artifact is expired",
@@ -1260,6 +1317,36 @@ fn fact_rows() -> Vec<FactRow> {
             }),
         },
         FactRow {
+            fact: "the request base is not in the local store",
+            edit: |w, _| {
+                let missing = "2".repeat(40);
+                w.runs["workflow_runs"][0]["pull_requests"][0]["base"]["sha"] = json!(missing);
+                w.compare["merge_base_commit"]["sha"] = json!(missing);
+                Ok(())
+            },
+            then: Then::Both(
+                None,
+                "the changed files of the request cannot be read",
+                |p| p.witness.scope = None,
+            ),
+        },
+        FactRow {
+            fact: "the archive download fails",
+            edit: |w, _| {
+                w.no_blob = true;
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
+        },
+        FactRow {
+            fact: "the job file is not a record",
+            edit: |w, _| {
+                w.blob = zip_of(&[("records/js-lint.json".into(), b"{}".to_vec())])?;
+                Ok(())
+            },
+            then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
+        },
+        FactRow {
             fact: "the archive holds two records of the job",
             edit: |w, c| {
                 w.blob = record_blob(
@@ -1308,18 +1395,26 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
         let got = words(&plan(&now, &specs, &gathered.priors));
         let mut oracle = BTreeMap::new();
-        let gap_wanted = match row.then {
-            Then::Gap => true,
-            Then::Prior(change) => {
-                let mut prior = oracle_prior(&commits, LINT, Class::Tree, Earlier::Passed)?;
-                change(&mut prior);
-                oracle.insert(LINT.to_owned(), vec![prior]);
-                false
-            }
+        let (gap, change) = match row.then {
+            Then::Gap(job, fact) => (Some((job, fact)), None),
+            Then::Prior(change) => (None, Some(change)),
+            Then::Both(job, fact, change) => (Some((job, fact)), Some(change)),
         };
+        if let Some(change) = change {
+            let mut prior = oracle_prior(&commits, LINT, Class::Tree, Earlier::Passed)?;
+            change(&mut prior);
+            oracle.insert(LINT.to_owned(), vec![prior]);
+        }
+        let want_gaps: Vec<Gap> = gap
+            .into_iter()
+            .map(|(job, fact)| gap_of(&commits.head, job, fact))
+            .collect();
         let expected = words(&plan(&now, &specs, &oracle));
-        if gathered.gaps.is_empty() == gap_wanted {
-            wrong.push(format!("{}: gaps {:?}", row.fact, gathered.gaps));
+        if gathered.gaps != want_gaps {
+            wrong.push(format!(
+                "{}: gaps {:?}, want {want_gaps:?}",
+                row.fact, gathered.gaps
+            ));
         }
         if got != expected {
             wrong.push(format!("{}: got {got:?}, want {expected:?}", row.fact));
@@ -1328,7 +1423,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             covered.push(row.fact);
         }
     }
-    assert_eq!(rows.len(), 39);
+    assert_eq!(rows.len(), 42);
     assert_eq!(
         covered,
         vec![
@@ -1381,6 +1476,62 @@ fn a_job_the_adapter_cannot_judge_from_its_record_alone_runs() -> Result<(), Box
             .map(|gap| gap.job.as_deref())
             .collect::<Vec<_>>(),
         vec![Some("unknown-job")]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-local")?;
+    let state = Arc::new(Mutex::new(world(
+        &commits,
+        &[(LINT, Class::Tree)],
+        Earlier::Passed,
+        Shape::Whole,
+        None,
+    )?));
+    let fake = stand_in(Arc::clone(&state))?;
+    let host = host_at(fake.address());
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let candidates = vec![commits.head.clone()];
+    let absent_pin = Ask {
+        tool_lock: "absent.lock.json",
+        ..ask(&commits, &candidates, &specs)
+    };
+    let gathered = gather(&absent_pin, &host);
+    assert_eq!(
+        words(&plan(&now, &specs, &gathered.priors)),
+        vec![format!("{LINT}: run inputs-unknown")]
+    );
+    assert_eq!(
+        gathered.gaps,
+        vec![gap_of(
+            &commits.head,
+            Some(LINT),
+            "the definition or tool pin of the run tree cannot be read"
+        )]
+    );
+    let missing = "1".repeat(40);
+    if let Ok(mut current) = state.lock() {
+        current.runs["workflow_runs"][0]["head_sha"] = json!(missing);
+        current.runs["workflow_runs"][0]["pull_requests"][0]["head"]["sha"] = json!(missing);
+    }
+    let candidates = vec![missing.clone()];
+    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    assert_eq!(
+        words(&plan(&now, &specs, &gathered.priors)),
+        vec![format!("{LINT}: run no-prior")]
+    );
+    assert_eq!(
+        gathered.gaps,
+        vec![gap_of(&missing, None, "the run commit is not local")]
     );
     Ok(())
 }
