@@ -1,23 +1,31 @@
-use serde::de::Error;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::marker::PhantomData;
 use std::num::NonZeroU32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reply {
+    #[serde(deserialize_with = "objects")]
     pub findings: Vec<Finding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
+    #[serde(deserialize_with = "object")]
     pub place: Place,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "objects")]
     pub other_places: Vec<Place>,
     pub kind: Kind,
+    #[serde(deserialize_with = "claim")]
     pub claim: String,
+    #[serde(deserialize_with = "trigger")]
     pub trigger: String,
+    #[serde(deserialize_with = "remedy")]
     pub remedy: String,
 }
 
@@ -49,9 +57,69 @@ fn plain_path<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
     Ok(file)
 }
 
+fn claim<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    told("claim", from)
+}
+
+fn trigger<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    told("trigger", from)
+}
+
+fn remedy<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    told("remedy", from)
+}
+
+fn told<'de, D: Deserializer<'de>>(field: &str, from: D) -> Result<String, D::Error> {
+    let text = String::deserialize(from)?;
+    if text.trim().is_empty() {
+        return Err(Error::custom(format!("the {field} is blank")));
+    }
+    Ok(text)
+}
+
+/// A derived reader also takes a list of values for a struct, so `[[]]` would read as a reply with no finding.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
+struct ObjectVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+    type Value = Object<T>;
+
+    fn expecting(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        out.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+    }
+}
+
+fn object<'de, D, T>(from: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Object::deserialize(from).map(|Object(value)| value)
+}
+
+fn objects<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let list = Vec::<Object<T>>::deserialize(from)?;
+    Ok(list.into_iter().map(|Object(value)| value).collect())
+}
+
 impl Reply {
     pub fn from_json(text: &str) -> Result<Reply, serde_json::Error> {
-        serde_json::from_str(text)
+        serde_json::from_str(text).map(|Object(reply)| reply)
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
