@@ -663,3 +663,82 @@ fn a_rule_file_with_a_byte_order_mark_is_refused_and_the_advice_works() -> Teste
     }
     Ok(())
 }
+
+fn under_size_limit(root: &Path, signal_ignored: bool) -> Result<Output, Box<dyn Error>> {
+    let trap = if signal_ignored { "trap '' XFSZ; " } else { "" };
+    let script = format!("umask 022; {trap}ulimit -f 8; exec \"$0\" install --root \"$1\"");
+    Ok(Command::new("sh")
+        .args(["-c", &script, env!("CARGO_BIN_EXE_hard-eng")])
+        .arg(root)
+        .output()?)
+}
+
+fn two_private_rule_files(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    support::write(&root, "AGENTS.md", "own line\n")?;
+    support::write(
+        &root,
+        "AGENTS.override.md",
+        &"own override text\n".repeat(4096),
+    )?;
+    for file in ["AGENTS.md", "AGENTS.override.md"] {
+        fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(root)
+}
+
+#[test]
+fn a_failed_second_write_changes_no_file_and_names_the_fault() -> Tested {
+    let root = two_private_rule_files("install-write-fails")?;
+    let before = tree(&root)?;
+    let out = under_size_limit(&root, true)?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(
+        tree(&root)?,
+        before,
+        "a failed write changed a file: {said}"
+    );
+    assert!(said.contains("File too large"), "{said}");
+    assert!(said.contains("Next step: repair that fault"), "{said}");
+    assert!(printed_command(&said)?.contains("--root"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_write_stopped_midway_leaves_the_rule_files_and_no_readable_copy() -> Tested {
+    use std::os::unix::process::ExitStatusExt;
+    let root = two_private_rule_files("install-write-killed")?;
+    let mut before = tree(&root)?;
+    let out = under_size_limit(&root, false)?;
+    assert!(out.status.signal().is_some(), "{:?}", out.status);
+    let mut after = tree(&root)?;
+    for file in ["AGENTS.md", "AGENTS.override.md"] {
+        assert_eq!(
+            after.remove(Path::new(file)),
+            before.remove(Path::new(file)),
+            "{file}"
+        );
+    }
+    assert!(
+        !after.is_empty(),
+        "the stopped write left no temporary file"
+    );
+    for left in after.keys() {
+        let mode = fs::metadata(root.join(left))?.mode();
+        assert_eq!(mode & 0o077, 0, "{left:?} has mode {mode:o}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_agents_md_gets_the_default_mode_of_a_new_file() -> Tested {
+    let root = scratch::scratch("install-new-mode")?;
+    support::write(&root, "reference", "")?;
+    installed(&root)?;
+    assert_eq!(
+        fs::metadata(root.join("AGENTS.md"))?.mode(),
+        fs::metadata(root.join("reference"))?.mode()
+    );
+    Ok(())
+}
