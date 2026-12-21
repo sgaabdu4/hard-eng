@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import Mock
 
 import gate_config
 import pytest
@@ -11,6 +12,8 @@ import shipping
 import update
 from conftest import commit, git, plan_document
 from gate_config import Gate, Group, affected_groups, parse_config
+from test_caller_workflow_permissions import CI_CALLER_YAML, _seed_caller_update_repo
+from test_updates import select_release
 
 
 @pytest.mark.parametrize(
@@ -745,3 +748,62 @@ def test_the_debt_file_beside_an_ordinary_file_selects_what_that_file_selects(
     with_debt = affected_groups(repository, debt_groups("a"), "HEAD")
     assert with_debt == affected_groups(alone, debt_groups("a"), "HEAD")
     assert [group["path"] for group in with_debt] == expected
+
+
+RULE_FILE_REASON = (
+    ".agents/skills/he/references/workflow.md changes how every package is checked."
+)
+CALLER_REASON = ".github/workflows/ci.yml changes how every package is checked."
+OWN_REASON = (
+    "the project's own changes reach every package, apps/api/page.txt among them."
+)
+ROOT_REASON = "no package owns settings.txt."
+BOTH_APPS = ("README.md", "apps/web/page.txt", "apps/api/page.txt")
+
+
+@pytest.mark.parametrize(
+    ("caller", "proven", "changed", "reason"),
+    [
+        (False, True, BOTH_APPS, OWN_REASON),
+        (False, True, ("settings.txt",), ROOT_REASON),
+        (False, False, BOTH_APPS, RULE_FILE_REASON),
+        (False, False, ("settings.txt",), ROOT_REASON),
+        (True, True, BOTH_APPS, OWN_REASON),
+        (True, True, ("settings.txt",), ROOT_REASON),
+        (True, True, ("README.md",), CALLER_REASON),
+        (True, False, BOTH_APPS, CALLER_REASON),
+    ],
+)
+def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caller: bool,
+    proven: bool,
+    changed: tuple[str, ...],
+    reason: str,
+) -> None:
+    source, target, _ = release
+    if caller:
+        runs = "  lint:\n    steps:\n      - run: python3 .hooks/hard-eng.py check\n"
+        monkeypatch.setattr(
+            "test_caller_workflow_permissions.CI_CALLER_YAML", CI_CALLER_YAML + runs
+        )
+        base = _seed_caller_update_repo(release, monkeypatch)[1]
+    else:
+        base = git(target, "rev-parse", "HEAD")
+        select_release(source, monkeypatch)
+        update.update(target)
+    for name in changed:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text("project change\n")
+    commit(target, "project change on the updated branch")
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=proven))
+    groups: list[Group] = [
+        {"path": path, "checks": [], "depends_on": []}
+        for path in ("apps/web", "apps/api")
+    ]
+    groups.append({"path": ".", "checks": []})
+    capsys.readouterr()
+    assert affected_groups(target, groups, base, prove_update=True) == groups
+    assert capsys.readouterr().out == f"Checking every package: {reason}\n"
