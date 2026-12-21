@@ -16,6 +16,7 @@ pub struct Branch {
 pub struct Member {
     pub branch: Branch,
     pub tree: String,
+    pub own_base: String,
     pub paths: Vec<String>,
     pub passed_alone: bool,
 }
@@ -24,6 +25,12 @@ pub struct Member {
 pub struct Join {
     pub onto: String,
     pub member: Branch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Move {
+    pub from: String,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +47,7 @@ pub enum Checked {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
+    pub moves: BTreeMap<Move, Vec<String>>,
     pub joins: BTreeMap<Join, Joined>,
     pub checks: BTreeMap<String, Checked>,
 }
@@ -49,6 +57,7 @@ pub enum Subject {
     Batch,
     Base,
     Member { place: usize, branch: Branch },
+    Move(Move),
     Join(Join),
     Check { tree: String },
 }
@@ -63,6 +72,8 @@ pub enum Fault {
     EmptyTree,
     EmptyPath,
     NotPassedAlone,
+    NoBaseMove,
+    NoMovedPath,
     NoConflictPath,
     NoFailedJob,
 }
@@ -83,8 +94,8 @@ pub enum Cause {
 pub enum With {
     Base,
     Member(String),
-    Each(Vec<String>),
-    OneOf(Vec<String>),
+    Each { members: Vec<String>, base: bool },
+    OneOf { members: Vec<String>, base: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,7 +209,10 @@ fn join_all<'a>(
                     Aside {
                         member: member.branch.clone(),
                         cause: Cause::Paths(paths.clone()),
-                        with: with(changers, With::Each),
+                        with: with(changers, |members| With::Each {
+                            members,
+                            base: false,
+                        }),
                     },
                 );
             }
@@ -234,7 +248,10 @@ fn first_bad(
     let aside = Aside {
         member: bad.member.branch.clone(),
         cause: Cause::Jobs(jobs.to_vec()),
-        with: with(kept[..failing - 1].iter(), With::OneOf),
+        with: with(kept[..failing - 1].iter(), |members| With::OneOf {
+            members,
+            base: false,
+        }),
     };
     Ok((bad.index, aside))
 }

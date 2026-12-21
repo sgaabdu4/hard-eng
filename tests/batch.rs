@@ -1,5 +1,5 @@
 use hard_eng::batch::{
-    Answer, Aside, Base, Branch, Cause, Checked, Facts, Fault, Join, Joined, Member, Refusal,
+    Answer, Aside, Base, Branch, Cause, Checked, Facts, Fault, Join, Joined, Member, Move, Refusal,
     Subject, With, next,
 };
 use std::collections::BTreeMap;
@@ -22,6 +22,7 @@ fn member(name: &str, paths: &[&str]) -> Member {
     Member {
         branch: branch(name),
         tree: format!("alone-{name}"),
+        own_base: "old-base".into(),
         paths: paths.iter().map(|path| (*path).into()).collect(),
         passed_alone: true,
     }
@@ -46,8 +47,17 @@ fn failed(jobs: &[&str]) -> Checked {
     }
 }
 
+fn moves(paths: &[&str]) -> BTreeMap<Move, Vec<String>> {
+    let moved = Move {
+        from: "old-base".into(),
+        to: "base".into(),
+    };
+    BTreeMap::from([(moved, paths.iter().map(|path| (*path).into()).collect())])
+}
+
 fn facts(joins: &[(&str, &str, Joined)], checks: &[(&str, Checked)]) -> Facts {
     Facts {
+        moves: moves(&["moved.ts"]),
         joins: joins
             .iter()
             .map(|(tree, name, joined)| (onto(tree, name), joined.clone()))
@@ -340,7 +350,7 @@ fn play(
 fn play_table(members: &[Member], world: &Facts) -> Vec<Answer> {
     play(
         members,
-        Facts::default(),
+        facts(&[], &[]),
         |join| world.joins[join].clone(),
         |tree| world.checks[tree].clone(),
     )
@@ -506,7 +516,10 @@ fn a_join_conflict_names_each_kept_member_before_it_that_changes_a_conflict_path
         (
             "two kept members change it",
             [shared, shared, own],
-            With::Each(vec!["a".into(), "b".into()]),
+            With::Each {
+                members: vec!["a".into(), "b".into()],
+                base: false,
+            },
         ),
         (
             "only a later member changes it",
@@ -703,7 +716,7 @@ fn the_named_member_always_turns_a_passing_tree_into_a_failing_tree() {
         let fails = |index: usize| index == 4 || pattern & (1 << index) != 0;
         let answers = play(
             &members,
-            Facts::default(),
+            facts(&[], &[]),
             |join| {
                 let next = names
                     .iter()
@@ -858,9 +871,15 @@ impl World {
             let jobs = self.marks(place, &kept, Pair::Fails, "job");
             let (cause, named, many): (_, _, fn(Vec<String>) -> With) = if !paths.is_empty() {
                 let partners = self.partners(place, &kept, Pair::Conflict);
-                (Cause::Paths(paths), partners, With::Each)
+                (Cause::Paths(paths), partners, |members| With::Each {
+                    members,
+                    base: false,
+                })
             } else if !jobs.is_empty() {
-                (Cause::Jobs(jobs), kept.clone(), With::OneOf)
+                (Cause::Jobs(jobs), kept.clone(), |members| With::OneOf {
+                    members,
+                    base: false,
+                })
             } else {
                 kept.push(place);
                 continue;
