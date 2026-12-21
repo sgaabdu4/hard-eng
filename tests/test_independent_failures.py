@@ -226,13 +226,16 @@ def test_only_the_broken_test_gate_owes_a_proof(
         repository,
         {
             "hard-eng.gates.json": json.dumps({"packages": groups, "shared": []}),
-            python: "def test_x(): assert True\n",
+            "api/value.py": "x = 0\n",
+            python: "from value import x\n\ndef test_x(): assert x == 1\n",
             js: 'test("test_x", () => {});\n',
             "uv.lock": "",
             "api/bun.lock": "",
             "api/uv.lock": "",
         },
     )
+    commit(repository, "failing value test")
+    write(repository, {"api/value.py": "x = 1\n"})
     fix = commit(repository, "fix")
     monkeypatch.setattr(runner, "ROOT", repository)
     monkeypatch.setattr(process_group, "INSTALLS", {})
@@ -251,14 +254,18 @@ def test_only_the_broken_test_gate_owes_a_proof(
         project_files.KEPT["references"][
             ("regression_targets", str(repository), fix)
         ] = [
-            RegressionCandidate(path, "test_x", "test_x", frozenset({"value"}), fix)
+            RegressionCandidate(
+                path, "test_x", "test_x", frozenset({"api/value.py"}), fix
+            )
             for path in (python, js)
         ]
         capsys.readouterr()
-        with patch.object(regression_red, "_run_group", return_value=[]) as replay:
+        assert (
             regression_red.check_regressions(
                 repository, fix, groups, runner.FAILED_GATES, None
             )
+            == []
+        )
         assert capsys.readouterr().out.splitlines() == [
             (
                 "Hard Eng: regression proof owed: its tests gate javascript:api/tests failed in this check; "
@@ -266,7 +273,6 @@ def test_only_the_broken_test_gate_owes_a_proof(
             ),
             "Hard Eng: regression proofs: 1 proved, 0 failed, 1 owed.",
         ]
-        assert [item.path for item in replay.call_args.args[2]] == [python]
 
 
 FAULTS = {
