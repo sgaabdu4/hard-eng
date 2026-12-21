@@ -289,39 +289,49 @@ def finding_origins(
         return counts
     if not base:
         return None
-    branch = _changed_lines(root, base, revision)
-    repairs = _changed_lines(root, last, revision) if last else {}
-    joins = _base_changes(root, last, base) if last else {}
+    deleted: dict[str, str] = {}
+    repaired: dict[str, str] = {}
+    based: dict[str, str] = {}
+    branch = _changed_lines(root, base, revision, deleted)
+    repairs = _changed_lines(root, last, revision, repaired) if last else {}
+    joins = _base_changes(root, last, base, based) if last else {}
     if branch is None or repairs is None or joins is None:
         return None
     for place in places:
         name, _, line = place.rpartition(":")
-        number = int(line)
-        change = branch.get(name, NO_CHANGE)
-        if number in change[0]:
-            kind = (
-                "repair"
-                if number in repairs.get(name, NO_CHANGE)[0]
-                else "first_change"
-            )
+        if name in repaired and name not in based:
+            kind = "repair"
+        elif name in deleted:
+            kind = "first_change"
         else:
-            joined = joins.get(name, NO_CHANGE)[0]
-            kind = (
-                "join"
-                if joined and _reviewed_line(number, change) in joined
-                else "base"
-            )
+            kind = _line_origin(name, int(line), branch, (repairs, joins))
         counts[kind] += 1
     return counts
 
 
-def _base_changes(root: Path, last: str, base: str) -> dict[str, Change] | None:
+def _line_origin(
+    name: str,
+    number: int,
+    branch: dict[str, Change],
+    later: tuple[dict[str, Change], dict[str, Change]],
+) -> str:
+    repairs, joins = later
+    change = branch.get(name, NO_CHANGE)
+    if number in change[0]:
+        return "repair" if number in repairs.get(name, NO_CHANGE)[0] else "first_change"
+    joined = joins.get(name, NO_CHANGE)[0]
+    return "join" if joined and _reviewed_line(number, change) in joined else "base"
+
+
+def _base_changes(
+    root: Path, last: str, base: str, gone: dict[str, str]
+) -> dict[str, Change] | None:
     record = json.loads(store(root, last).with_suffix(".json").read_text())
     cover = record.get("covers")
     previous = review_tree(cover) or cover
     if not previous:
         return None
-    return _changed_lines(root, previous, base) if previous != base else {}
+    return _changed_lines(root, previous, base, gone) if previous != base else {}
 
 
 def _uncitable(names: Iterable[str]) -> bool:
@@ -344,8 +354,10 @@ def _reviewed_line(number: int, since: Change) -> int:
     return line
 
 
-def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] | None:
-    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff."""
+def _changed_lines(
+    root: Path, start: str, revision: str, gone: dict[str, str] | None = None
+) -> dict[str, Change] | None:
+    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff. `gone` gets each path that the diff deletes."""
     from challenge_carry import SUBMODULES
     from comments import changed_lines
 
@@ -361,7 +373,7 @@ def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] |
         return None
     beside: dict[str, list[int]] = {}
     names: set[str] = set()
-    added, removed = changed_lines(listed.stdout, beside, names)
+    added, removed = changed_lines(listed.stdout, beside, names, gone)
     names |= {*added, *removed, *beside}
     return {
         name: (
