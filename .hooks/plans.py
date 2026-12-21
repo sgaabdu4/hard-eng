@@ -584,19 +584,6 @@ def acceptance_tests(
     return acceptance_references(sections), requirements
 
 
-def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
-    from requirement_registry import registry_entries, requirement_tests
-
-    entries, _ = registry_entries(root)
-    tests = requirement_tests(root)
-    return sorted(
-        requirement
-        for requirement in requirements
-        if entries.get(requirement, ("retired",))[0] == "retired"
-        or requirement not in tests
-    )
-
-
 def _validate_target(root: Path, content: str) -> None:
     from ship_scope import plan_target_problem
 
@@ -634,7 +621,7 @@ def _validate_complete_shipping(
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
-    from plan_tests import claimed_tests, missing_tests
+    from plan_tests import claimed_tests, missing_tests, untested_requirements
 
     try:
         edited = str(path.relative_to(root)) in changed
