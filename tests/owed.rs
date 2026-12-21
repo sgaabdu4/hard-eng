@@ -1003,3 +1003,104 @@ fn a_record_write_fault_leaves_even_finished_jobs_owed() -> Fine {
     stopped(&repo, &out, &JOBS);
     Ok(())
 }
+
+#[test]
+fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    let mut repo = ws::ready("owed-refused")?;
+    repo.append(MONEY, EDIT)?;
+    let records = repo.records.clone();
+    let extra = repo.root.join("node_modules/extra");
+    let above = repo.root.with_file_name("tsconfig.json");
+    let bad_name = repo
+        .root
+        .join("node_modules")
+        .join(std::ffi::OsStr::from_bytes(b"\xff"));
+    let jobs = JOBS
+        .map(|name| format!("{name} (digest-refused)"))
+        .join(", ");
+    for (case, why, repair) in [
+        (
+            "records",
+            "the store or records folder is inside the project",
+            "Move the store and records folders outside the project.",
+        ),
+        (
+            "ancestor",
+            &format!(
+                "{} lies above the project root and Bun reads it",
+                hard_eng::git::shown(&above)
+            ),
+            "Move the project out from under that Bun input.",
+        ),
+        (
+            "nested",
+            "node_modules/extra is a submodule or nested repository",
+            "Move the nested repository outside the project.",
+        ),
+        (
+            "dangling",
+            "R2: the link node_modules/extra points at nothing",
+            "Fix the link so it resolves to a project file or folder outside .git.",
+        ),
+        (
+            "outside",
+            "R2: the link node_modules/extra points outside the project",
+            "Fix the link so it resolves to a project file or folder outside .git.",
+        ),
+        (
+            "name",
+            "a name in node_modules is not UTF-8",
+            "Use UTF-8 names for project files and links.",
+        ),
+        (
+            "fifo",
+            "node_modules/extra is not a regular file",
+            "Move special files outside the project.",
+        ),
+    ] {
+        match case {
+            "records" => repo.records = extra.clone(),
+            "ancestor" => fs::write(&above, "{}")?,
+            "nested" => fs::create_dir_all(extra.join(".git"))?,
+            "dangling" => symlink("absent", &extra)?,
+            "outside" => symlink("../.git", &extra)?,
+            "name" => fs::write(&bad_name, "")?,
+            _ => assert!(Command::new("mkfifo").arg(&extra).status()?.success()),
+        }
+        let wanted =
+            format!("0 passed here, 0 failed, 6 owed: {jobs}. Digest refused ({why}). {repair}");
+        for host in ["check", "verify", "check"] {
+            assert_eq!(last(&repo.run(host)?, 0, false), wanted, "{case} {host}");
+        }
+        match case {
+            "records" => {
+                repo.records.clone_from(&records);
+                fs::remove_dir_all(&extra)?;
+            }
+            "ancestor" => fs::remove_file(&above)?,
+            "nested" => fs::remove_dir_all(&extra)?,
+            "name" => fs::remove_file(&bad_name)?,
+            _ => fs::remove_file(&extra)?,
+        }
+    }
+    assert!(repo.run("check")?.status.success());
+    assert_eq!(last(&repo.run("verify")?, 0, true), ALL);
+    Ok(())
+}
+
+#[test]
+fn a_refused_digest_also_blocks_runs_without_tests_or_lintable_files() -> Fine {
+    for kind in ["no-tests", "notes"] {
+        let mut repo = ws::ready(&format!("owed-refused-{kind}"))?;
+        change(&mut repo, kind)?;
+        repo.records = repo.root.join("node_modules/records");
+        let check = last(&repo.run("check")?, 0, false);
+        assert!(check.contains("(digest-refused)"), "{check}");
+        assert!(!check.contains("run hard-eng"), "{check}");
+        assert_eq!(last(&repo.run("verify")?, 0, false), check);
+    }
+    Ok(())
+}
