@@ -397,7 +397,7 @@ STRETCHED = (
     ".s{position:relative;display:block}.s::after{content:'';position:absolute;inset:0}"
 )
 LAYER = ".card{position:absolute;top:846px;inset-inline:0;height:40px;background:#fff}.card div{height:100%}"
-COVERS = {
+COVERS: dict[str, tuple[int, str, str, list[str]]] = {
     "click-through-paint": (900, PAINT, "<a href=/x>Filters</a>", ["Menu"]),
     "hit-is-an-enclosing-link": (
         2000,
