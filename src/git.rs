@@ -865,7 +865,7 @@ fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::
         .read(true)
         .custom_flags(nix::libc::O_PATH)
         .open(&guard)?;
-    assert!(IndexCopy::lock(&index, file, true).is_err());
+    assert!(IndexCopy::lock(index, file, true).is_err());
     assert!(!guard.exists(), "left an unlocked guard after a lock error");
     Ok(())
 }
@@ -905,9 +905,9 @@ impl TreeHasher {
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
         let mut path = self.index.clone();
         let mut retries = 3;
-        let _copy = loop {
+        let copy = loop {
             match create(&path.with_added_extension("guard"))
-                .and_then(|file| IndexCopy::lock(&path, file, true))
+                .and_then(|file| IndexCopy::lock(path, file, true))
             {
                 Ok(copy) => break copy,
                 Err(e)
@@ -923,16 +923,17 @@ impl TreeHasher {
                 }
             }
         };
-        match fs::copy(&real, &path) {
-            Ok(_) => keep_index_time(&real, &path)
+        let path = &copy.path;
+        match fs::copy(&real, path) {
+            Ok(_) => keep_index_time(&real, path)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(path);
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(&top, &["add", "-A", "--", "."], Some(&path))?;
-        let out = git(&self.root, &["write-tree"], Some(&path))?;
+        git(&top, &["add", "-A", "--", "."], Some(path))?;
+        let out = git(&self.root, &["write-tree"], Some(path))?;
         Ok(utf8(&out)?.trim().to_owned())
     }
 }
@@ -944,13 +945,13 @@ fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
         .set_modified(fs::metadata(real)?.modified()?)
 }
 
-struct IndexCopy<'a> {
-    path: &'a Path,
+struct IndexCopy {
+    path: PathBuf,
     _guard: fs::File,
 }
 
-impl<'a> IndexCopy<'a> {
-    fn lock(path: &'a Path, file: fs::File, created: bool) -> std::io::Result<Self> {
+impl IndexCopy {
+    fn lock(path: PathBuf, file: fs::File, created: bool) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         // Git replaces the index inode, so the lock needs a stable sibling.
         let guard = path.with_added_extension("guard");
@@ -993,7 +994,7 @@ fn remove_abandoned_indexes() {
             && let Ok(file) = fs::OpenOptions::new().write(true).open(entry.path())
         {
             drop(IndexCopy::lock(
-                &entry.path().with_extension(""),
+                entry.path().with_extension(""),
                 file,
                 false,
             ));
@@ -1001,9 +1002,9 @@ fn remove_abandoned_indexes() {
     }
 }
 
-impl Drop for IndexCopy<'_> {
+impl Drop for IndexCopy {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.path);
+        let _ = fs::remove_file(&self.path);
         let _ = fs::remove_file(self.path.with_added_extension("lock"));
         let _ = fs::remove_file(self.path.with_added_extension("guard"));
     }
