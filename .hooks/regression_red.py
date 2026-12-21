@@ -696,6 +696,23 @@ def _run_one_target(
     timeout: float,
     copies: tuple[Sequence[str], Sequence[str]] = ((), ()),
 ) -> str | None:
+    if item.on_missing and item.group.get("language") == "python":
+        tree = tree.resolve()
+    try:
+        return _replay(root, tree, item, timeout, copies)
+    except NoResult as error:
+        assert item.on_missing is not None
+        item.on_missing(str(error))
+        return None
+
+
+def _replay(
+    root: Path,
+    tree: Path,
+    item: Target,
+    timeout: float,
+    copies: tuple[Sequence[str], Sequence[str]],
+) -> str | None:
     lang = item.group.get("language")
     exact = (
         _resolve_grouped_title(tree / item.path, item.name, JS_GROUPS)
@@ -727,10 +744,6 @@ def _run_one_target(
         ran = run_proof(
             cmd, work_cwd, env, timeout, report if item.on_missing else None, lang
         )
-    except NoResult as error:
-        assert item.on_missing is not None
-        item.on_missing(str(error))
-        return None
     except (subprocess.TimeoutExpired, OSError) as error:
         launch = lang == "dart" and isinstance(error, OSError)
         verb = "could not start" if launch else "did not run and fail"
@@ -759,6 +772,7 @@ def _run_one_target(
             lang=lang,
             exact=exact,
             selected=selected,
+            cwd=work_cwd,
         )
     return judge_outcome(
         lang,
