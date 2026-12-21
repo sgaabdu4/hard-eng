@@ -112,11 +112,11 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: One proof on the base, two forced runs for each language, in the table below. The test is almost all of the time, so the build goes on. With the store, a check with the result kept took 0.01 to 0.04 s for its group in each language, the key included; the key alone took 0.007 to 0.029 s. Swift: not measured, this machine has no Swift.
+Evidence: One proof on the base, two forced runs for each language, in the table below. The test is almost all of the time, so the build goes on. With the store, a check with the result kept took 0.01 to 0.04 s for its group in each language, the key included; the key alone took 0.007 to 0.029 s. Swift: not measured, this machine has no Swift. On the base code the test commit gave 106 failed and 16 passed, each regression row red on its own assertion; with the fixes 123 passed, also with `CI=true` before the last test joined (122). Process starts of one check: a first run and a changed input 6, a kept proof 3; under CI ownership 7 and 3.
 E2E: N/A — no user journey; the acceptance tests run the real check end with real Git, pytest and Bun.
 Real service: N/A — no outside service called.
 AI calls: N/A — no model call.
-Retro: Pending
+Retro: Two escaped gaps from develop, each now caught by a test that failed there: a proved proof ran again in each check, and an owed candidate ranked each gate two times. The regression tests are the prevention; no new rule text and no new check. The first key started 9 more processes in each first run, and three existing counts stopped it; the key now reads files and shares the two Git answers of the run.
 
 | Language | Run | Total s | Tree s | Setup s | Test s |
 | --- | --- | --- | --- | --- | --- |
