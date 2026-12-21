@@ -330,6 +330,12 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
             "enum E { a.p(); const E.p(); }\nvoid f() { RegExp(p); }",
             &[3],
         ),
+        ("set q(String p) {}\nvoid f() { RegExp(p); }", &[3]),
+        ("external set q(String p);\nvoid f() { RegExp(p); }", &[3]),
+        (
+            "class C { set q(String p) {} void g() { RegExp(p); } }",
+            &[2],
+        ),
     ] {
         check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
     }
