@@ -204,6 +204,23 @@ ISSUE_REFERENCE = re.compile(r"(?<![^\s\[(*_])#([0-9]+)(?![^\s.,;:!?\])*_])")
 ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?![a-zA-Z0-9-])")
 URL_START = re.compile(r"https?://")
 SENTENCE_END = ".,;:!?"
+TRAILING_MARKS = SENTENCE_END + "]>*_\"'"
+
+
+def bare_url_target(text: str) -> str:
+    target = text.rstrip(TRAILING_MARKS)
+    if not target.endswith(")"):
+        return target
+    depth = end = 0
+    for index, char in enumerate(target, 1):
+        if char == "(":
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+        elif char in TRAILING_MARKS or char == ")":
+            continue
+        end = index
+    return target[:end]
 
 
 def issue_number(match: re.Match[str], *, bare: bool) -> int | None:
@@ -255,13 +272,10 @@ def citations(text: str, place: str, problems: list[str]) -> list[int | None]:
             f"{place}: write each link on one line as `[label](target)`, with no title"
         )
     for word in text.split():
-        word = word.rstrip(SENTENCE_END)
-        for opening, closing in (("(", ")"), ("[", "]"), ("*", "*"), ("_", "_")):
-            if word.startswith(opening):
-                word = word.rstrip(closing).rstrip(SENTENCE_END)
         plain, *urls = URL_START.split(word)
         for url in urls:
-            cite_target(url, found)
+            cite_target(bare_url_target(url), found)
+        plain = plain.lstrip("<\"'").rstrip(TRAILING_MARKS + ")")
         plain = ISSUE_PATH.sub(mask_path, plain)
         found.extend(map(int, ISSUE_REFERENCE.findall(plain)))
     return found
