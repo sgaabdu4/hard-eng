@@ -192,9 +192,9 @@ def second_run_files(
         or narrowed_command(kind, command, again, directory, Path(os.devnull)) is None
     ):
         return frozenset()
-    offset = os.path.relpath(base.resolve(), directory.resolve())
+    start, folder = base.resolve(), directory.resolve()
     return frozenset(
-        name for name in sizes if os.path.normpath(os.path.join(offset, name)) in again
+        name for name in sizes if os.path.relpath(start / name, folder) in again
     )
 
 
