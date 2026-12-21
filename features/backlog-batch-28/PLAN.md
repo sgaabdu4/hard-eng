@@ -9,7 +9,7 @@ Journeys: N/A — a local check reads pipeline files. No screen or message flow.
 
 ## Sources + coverage
 
-Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full; round 1 review read in full; batch 28 repair 1 brief read in full; round 2 review and batch 28 repair 2 brief read in full
+Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full; round 1 review read in full; batch 28 repair 1 brief read in full; round 2 review and batch 28 repair 2 brief read in full; batch 28 text brief and the Reader's report on the guidance read in full
 Reviewer: The second reader found missing proof, limits and report rows, earlier work marked later, and launch and key choices without evidence. Added the rows, distinguished prior work and identified choices and sources.
 Deliverables: None
 
@@ -73,6 +73,18 @@ Deliverables: None
 - Brief, handoff: In scope — leave `Status: Ready`
 - Brief, report: In scope — The eleven rules with the finding line of each, word for word
 - Brief, proof report: In scope — The closed lists (the gate forms, the launch forms). The table sizes. The tie table (shape, record, what `_judged` answers). The text of the new reference. What a later slice must do before Hard Eng's own workflow can use `reuse`
+- Coordinator ruling, 21 Dec 2026, point 1: In scope — Every finding writes the key `if` in backticks and names the action
+- Coordinator ruling, 21 Dec 2026, point 2: In scope — The launch finding says where the command goes and what it holds
+- Coordinator ruling, 21 Dec 2026, point 3: In scope — The secrets finding names the one allowed secret, and the guidance says it in one line
+- Coordinator ruling, 21 Dec 2026, point 4: In scope — The finding for a job with no work step after reuse never says gated
+- Coordinator ruling, 21 Dec 2026, points 5 to 9: In scope — Each guidance sentence that the Reader quoted gives one action in plain words
+- Coordinator ruling, 21 Dec 2026, point 7: In scope — The guidance says that the reuse step has an `id` and that each later step holds only the one condition with that `id`
+- Coordinator ruling, 21 Dec 2026, point 10: In scope — The guidance states the rule for the job `name` that the finding enforces
+- Coordinator ruling, 21 Dec 2026, link line: In scope — The link line says when to open the page
+- Coordinator ruling, 21 Dec 2026, runner line: In scope — The runner line says what the job needs and claims about the image only what its software list shows
+- Coordinator ruling, 21 Dec 2026, example marks: In scope — Two short lines mark which parts of the example the rules need and which serve the command
+- Coordinator ruling, 21 Dec 2026, deliver.py help text: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026: "Do NOT change `.hooks/deliver.py` (another open branch changes it)."
+- Coordinator ruling, 21 Dec 2026, judge cases: In scope — One reading case gives an agent the guidance and grades only what a sentence of it tells the agent to do
 - Issue suggestions 1 and 3, staging work in part A: In scope — the release rule tests pass unchanged
 - Issue suggestion 2, release diff jobs, actual pipeline edits and four-stage proof, design D5 and D6: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "do not add a `reuse` step to any workflow file of this repository."
 - Coordinator follow-up: In scope — also run the rest shard one time
@@ -163,6 +175,17 @@ Decision: Round 3 is final. Judge the filter by the two results. Remove and docu
 - [x] Logic: leave `Status: Ready` (Brief, handoff) → N/A — check the plan and local branch. No push, PR or challenge.
 - [ ] Logic: The eleven rules with the finding line of each, word for word (Brief, report) → N/A — final message with branch, commits, failures, fixes, files, checks, limits, reader findings, timing scope and issue paragraph.
 - [ ] Logic: The closed lists (the gate forms, the launch forms). The table sizes. The tie table (shape, record, what `_judged` answers). The text of the new reference. What a later slice must do before Hard Eng's own workflow can use `reuse` (Brief, proof report) → N/A — final message.
+- [ ] Logic: Every finding writes the key `if` in backticks and names the action (Coordinator ruling, 21 Dec 2026, point 1) → `tests/test_reuse_rules.py::test_step` and `tests/test_reuse_rules.py::test_keys` assert the new words, red on the unchanged text.
+- [ ] Logic: The launch finding says where the command goes and what it holds (Coordinator ruling, 21 Dec 2026, point 2) → `tests/test_reuse_rules.py::test_launch` and `tests/test_reuse_rules.py::test_command_in_job_without_run` cover the wrong launcher, extra words after `--job` and a command outside `run`.
+- [ ] Logic: The secrets finding names the one allowed secret, and the guidance says it in one line (Coordinator ruling, 21 Dec 2026, point 3) → `tests/test_reuse_rules.py::test_secret` asserts the words. Allowed: the exact `secrets.GITHUB_TOKEN`, as in the check.
+- [ ] Logic: The finding for a job with no work step after reuse never says gated (Coordinator ruling, 21 Dec 2026, point 4) → `tests/test_reuse_rules.py::test_step` asserts the words.
+- [ ] Logic: Each guidance sentence that the Reader quoted gives one action in plain words (Coordinator ruling, 21 Dec 2026, points 5 to 9) → `tests/test_skill_links.py` and `tests/test_reuse_rules.py::test_example`; the reading case below grades the actions.
+- [ ] Logic: The guidance says that the reuse step has an `id` and that each later step holds only the one condition with that `id` (Coordinator ruling, 21 Dec 2026, point 7) → `tests/test_reuse_rules.py::test_gate_uses_the_given_id` for the code; the reading case for the words.
+- [ ] Logic: The guidance states the rule for the job `name` that the finding enforces (Coordinator ruling, 21 Dec 2026, point 10) → `tests/test_reuse_rules.py::test_name` for the code; the reading case for the words.
+- [ ] Logic: The link line says when to open the page (Coordinator ruling, 21 Dec 2026, link line) → `tests/test_reuse_rules.py::test_example` follows the link.
+- [ ] Logic: The runner line says what the job needs and claims about the image only what its software list shows (Coordinator ruling, 21 Dec 2026, runner line) → N/A — the source is the software list of the hosted image, named in the final message.
+- [ ] Logic: Two short lines mark which parts of the example the rules need and which serve the command (Coordinator ruling, 21 Dec 2026, example marks) → N/A — each claim read in `.hooks/reuse_rules.py` and `.hooks/reuse_evidence.py`.
+- [ ] Logic: One reading case gives an agent the guidance and grades only what a sentence of it tells the agent to do (Coordinator ruling, 21 Dec 2026, judge cases) → N/A — one judged run for each client of a case in `tests/agent_rule_cases.py`; the runs and their verdicts go in the final message.
 
 ## Baseline + execution
 
