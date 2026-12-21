@@ -202,17 +202,18 @@ fn join_all<'a>(
                 tree,
             }),
             Some(Joined::Conflict { paths }) => {
-                let changers = kept
-                    .iter()
-                    .filter(|one| paths.iter().any(|path| one.member.paths.contains(path)));
+                let changes = |list: &[String]| paths.iter().any(|path| list.contains(path));
+                let changers = kept.iter().filter(|one| changes(&one.member.paths));
+                let base_changes =
+                    base_move(base, member, facts).is_some_and(|moved| changes(moved));
                 aside.insert(
                     index,
                     Aside {
                         member: member.branch.clone(),
                         cause: Cause::Paths(paths.clone()),
-                        with: with(changers, |members| With::Each {
+                        with: with(changers, base_changes, |members, base| With::Each {
                             members,
-                            base: false,
+                            base,
                         }),
                     },
                 );
@@ -249,21 +250,33 @@ fn first_bad(
     let aside = Aside {
         member: bad.member.branch.clone(),
         cause: Cause::Jobs(jobs.to_vec()),
-        with: with(kept[..failing - 1].iter(), |members| With::OneOf {
-            members,
-            base: false,
-        }),
+        with: with(
+            kept[..failing - 1].iter(),
+            bad.member.own_base != base.tree,
+            |members, base| With::OneOf { members, base },
+        ),
     };
     Ok((bad.index, aside))
 }
 
-fn with<'a>(kept: impl Iterator<Item = &'a Kept<'a>>, many: fn(Vec<String>) -> With) -> With {
+fn with<'a>(
+    kept: impl Iterator<Item = &'a Kept<'a>>,
+    base: bool,
+    many: fn(Vec<String>, bool) -> With,
+) -> With {
     let names: Vec<String> = kept.map(|one| one.member.branch.name.clone()).collect();
-    match names.as_slice() {
-        [] => With::Base,
-        [one] => With::Member(one.clone()),
-        _ => many(names),
+    match (names.as_slice(), base) {
+        ([], _) => With::Base,
+        ([one], false) => With::Member(one.clone()),
+        _ => many(names, base),
     }
+}
+
+fn base_move<'a>(base: &Base, member: &Member, facts: &'a Facts) -> Option<&'a Vec<String>> {
+    facts.moves.get(&Move {
+        from: member.own_base.clone(),
+        to: base.tree.clone(),
+    })
 }
 
 static PASSED: Checked = Checked::Passed;
@@ -285,7 +298,21 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
         ],
     ));
     for (index, member) in members.iter().enumerate() {
-        found.extend(member_faults(index + 1, member, members, facts));
+        found.extend(member_faults(index + 1, member, base, members, facts));
+    }
+    for (moved, paths) in &facts.moves {
+        found.extend(refuse(
+            &Subject::Move(moved.clone()),
+            [
+                (
+                    moved.from.is_empty() || moved.to.is_empty(),
+                    Fault::EmptyTree,
+                ),
+                (paths.is_empty(), Fault::NoMovedPath),
+                (moved.from == moved.to, Fault::NoMove),
+                (has_empty(paths), Fault::EmptyPath),
+            ],
+        ));
     }
     for (join, joined) in &facts.joins {
         found.extend(join_faults(join, joined));
@@ -307,11 +334,19 @@ fn refuse(subject: &Subject, faults: impl IntoIterator<Item = (bool, Fault)>) ->
         .collect()
 }
 
-fn member_faults(place: usize, member: &Member, members: &[Member], facts: &Facts) -> Vec<Refusal> {
+fn member_faults(
+    place: usize,
+    member: &Member,
+    base: &Base,
+    members: &[Member],
+    facts: &Facts,
+) -> Vec<Refusal> {
     let Branch { name, head } = &member.branch;
     let names = members.iter().filter(|other| other.branch.name == *name);
     let heads = members.iter().filter(|other| other.branch.head == *head);
     let failed = matches!(facts.checks.get(&member.tree), Some(Checked::Failed { .. }));
+    let no_own_base = member.own_base.is_empty();
+    let stands_elsewhere = !no_own_base && !base.tree.is_empty() && member.own_base != base.tree;
     refuse(
         &Subject::Member {
             place,
@@ -320,11 +355,15 @@ fn member_faults(place: usize, member: &Member, members: &[Member], facts: &Fact
         [
             (name.is_empty(), Fault::EmptyName),
             (head.is_empty(), Fault::EmptyCommit),
-            (member.tree.is_empty(), Fault::EmptyTree),
+            (member.tree.is_empty() || no_own_base, Fault::EmptyTree),
             (has_empty(&member.paths), Fault::EmptyPath),
             (names.count() > 1, Fault::SameName),
             (heads.count() > 1, Fault::SameHead),
             (!member.passed_alone || failed, Fault::NotPassedAlone),
+            (
+                stands_elsewhere && base_move(base, member, facts).is_none(),
+                Fault::NoBaseMove,
+            ),
         ],
     )
 }
