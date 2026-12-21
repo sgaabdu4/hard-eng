@@ -1,4 +1,4 @@
-"""Only a push to the release branch starts a production deploy job, and no request into the release branch starts a staging deploy job, in a GitHub workflow or a GitLab pipeline; the production rule reads by indent, as the CI gate job has no YAML library, and the staging rule in `release_staging` reads the document that PyYAML loads."""
+"""Production keeps the raw CI verdict and adds findings from folded conditions and inline triggers or rules. Staging shares the YAML load."""
 
 from pathlib import Path
 
@@ -42,6 +42,8 @@ VALUE = ""
 BLOCK_MARKS = {"|", "|-", "|+", ">", ">-", ">+"}
 
 Node = dict[str, object]
+type Deploys = dict[str, list[str]]
+ARMS = "||"
 
 
 def outline(text: str) -> Node:
@@ -260,31 +262,88 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
     return [w for w in ways if w in reach or (ANY in reach and w.startswith("a push"))]
 
 
-def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
-    """The findings, and the first production job, of one workflow."""
+def push_alternative(arm: str) -> bool:
+    from release_staging import Unread, and_arms, unwrapped
+
+    try:
+        terms = and_arms(unwrapped(arm))
+    except Unread:
+        return False
+    for term in terms:
+        left, _, right = term.partition("==")
+        if left.strip() == "$CI_PIPELINE_SOURCE" and right.strip() in (
+            '"push"',
+            "'push'",
+        ):
+            return True
+    return False
+
+
+def condition_ways(
+    gate: Node | None, release: str, event: str = ""
+) -> list[str] | None:
+    arms = gate.get(ARMS) if gate else None
+    if not isinstance(arms, list):
+        return judged(inline(gate), release)
+    found: list[str] = []
+    unknown = False
+    for arm in arms:
+        if event and push_only([arm], {event}):
+            continue
+        ways = judged(arm, release)
+        if ways is None:
+            return None
+        if ways is UNREADABLE:
+            unknown = True
+            if not event and push_alternative(arm):
+                return None
+        else:
+            found.extend(ways)
+    return list(dict.fromkeys(found)) if found or not unknown else UNREADABLE
+
+
+def github_ways(
+    gates: list[Node | None],
+    picks: list[str] | None,
+    reached: list[str],
+    events: set[str],
+    release: str,
+) -> list[str]:
+    conditions = [inline(gate) for gate in gates]
+    split = any(gate and ARMS in gate for gate in gates)
+    found: list[str] = []
+    for event in ["push", *sorted(events)] if split else [""]:
+        reach = [
+            way
+            for way in reached
+            if not event or (event == "push") == (way != "a pull request")
+        ]
+        if push_only(conditions, {event} if event else events):
+            reach = [w for w in reach if w != "a pull request"]
+        ways = all_of([picks, *(condition_ways(g, release, event) for g in gates)])
+        found.extend(reach if ways is None else within(ways, reach))
+    return list(dict.fromkeys(found)) if split else found
+
+
+def github_deploys(doc: Node, release: str) -> Deploys:
+    """Each production job and the starts the workflow permits."""
     reached, events = pushed_branches(child(doc, "on"), release)
-    hits: list[str] = []
+    deploys: Deploys = {}
     jobs = child(doc, "jobs")
     deploying = [
         j for j in keys(jobs) if production(child(child(jobs, j), "environment"))
     ]
     for job_id in deploying:
         job = child(jobs, job_id)
-        own = inline(child(job, "if"))
+        own = child(job, "if")
         picks, skips = chosen(child(job, "environment"), release)
-        results = [judged(own, release), picks]
         gates = [own]
         needed = listed(child(job, "needs"))
-        if needed and not runs_after_a_skip(own):
-            gates += [inline(child(child(jobs, n), "if")) for n in needed]
-            results += [judged(gate, release) for gate in gates[1:]]
-        reach = [
-            w for w in reached if w != "a pull request" or not push_only(gates, events)
-        ]
-        ways = all_of(results)
-        ways = reach if ways is None else within(ways, reach)
-        hits += findings(name, job_id, [w for w in ways if w not in skips], release)
-    return hits, next(iter(deploying), "")
+        if needed and not runs_after_a_skip(inline(own)):
+            gates += [child(child(jobs, n), "if") for n in needed]
+        ways = github_ways(gates, picks, reached, events, release)
+        deploys[job_id] = [w for w in ways if w not in skips]
+    return deploys
 
 
 def runs_after_a_skip(condition: str) -> bool:
@@ -363,8 +422,7 @@ def rule_ways(rules: Node | None, release: str, open_ways: list[str]) -> list[st
     ways: list[str] = []
     closed: list[str] = []
     for rule in mappings(rules):
-        condition = inline(child(rule, "if"))
-        found = judged(condition, release) if condition else None
+        found = condition_ways(child(rule, "if"), release)
         never = unquoted(inline(child(rule, "when"))) == "never"
         partial = child(rule, "changes") or child(rule, "exists")
         if found is UNREADABLE or never and partial is not None:
@@ -434,22 +492,21 @@ def inherited(
     return merged, complete
 
 
-def gitlab_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
-    """The findings, and the first production job, of the pipeline."""
+def gitlab_deploys(doc: Node, release: str) -> Deploys:
+    """Each production job and the starts the pipeline permits."""
     reach = gitlab_reach(doc, release)
-    hits: list[str] = []
-    first = ""
+    deploys: Deploys = {}
     for job_id in keys(doc):
         if job_id in GITLAB_KEYS or job_id.startswith("."):
             continue
         job, complete = inherited(doc, child(doc, job_id))
         if not production(child(job, "environment")):
             continue
-        first = first or job_id
+        deploys[job_id] = []
         if not complete and not {"rules", "only", "except"} & job.keys():
             continue
-        hits += findings(name, job_id, gitlab_ways(job, release, reach), release)
-    return hits, first
+        deploys[job_id] = gitlab_ways(job, release, reach)
+    return deploys
 
 
 def shipping_base(gates: str) -> str:
@@ -508,9 +565,192 @@ def move_steps(where: str, release: str, cut: int) -> str:
     )
 
 
+def with_default(text: str, default: str) -> str:
+    if default == "develop":
+        return text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
+            "github.event.repository.default_branch", "'develop'"
+        )
+    return text
+
+
+def or_cuts(text: str) -> list[int] | None:
+    """Offsets of unquoted alternatives outside groups, or None for an unbalanced condition."""
+    stack: list[str] = []
+    cuts: list[int] = []
+    quote = ""
+    escaped = False
+    for at, char in enumerate(text):
+        if quote:
+            if char == quote and not escaped:
+                quote = ""
+            escaped = char == "\\" and quote == '"' and not escaped
+        elif char in "'\"":
+            quote = char
+        elif char in "([":
+            stack.append(")" if char == "(" else "]")
+        elif char in ")]":
+            if not stack or stack.pop() != char:
+                return None
+        elif not stack and text.startswith("||", at):
+            cuts.append(at)
+    return None if stack or quote else cuts
+
+
+def alternatives(text: str) -> list[str]:
+    text = text.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    while (
+        text.startswith("(") and text.endswith(")") and or_cuts(text[1:-1]) is not None
+    ):
+        text = text[1:-1].strip()
+    cuts = or_cuts(text)
+    if not cuts:
+        return []
+    arms = [
+        text[a:b].strip()
+        for a, b in zip([0, *(c + 2 for c in cuts)], [*cuts, len(text)], strict=True)
+    ]
+    if not all(arms):
+        return []
+    return [part for arm in arms for part in alternatives(arm) or [arm]]
+
+
+def restore_condition(node: Node | None, value: object, default: str) -> bool:
+    if node is None or not isinstance(value, str):
+        return False
+    text = with_default(value.replace("\n", " ").strip(), default)
+    raw = inline(node)
+    folded = raw in BLOCK_MARKS or text.startswith(raw.lstrip("'\"") + " ")
+    try:
+        arms = alternatives(text) if "||" in text else []
+    except RecursionError:
+        return False
+    if arms:
+        node[ARMS] = arms
+    if arms or folded or with_default(raw, default) != raw:
+        node[VALUE] = text
+        return True
+    return False
+
+
+def rule_entries(job: Node, rules: list[object]) -> tuple[list[Node], bool]:
+    node = child(job, "rules")
+    if not (
+        inline(job).startswith("{")
+        or inline(node).startswith("[")
+        or any(v.startswith("{") for v in listed(node))
+    ):
+        return mappings(node), False
+    rebuilt: list[Node] = [
+        {str(k): {VALUE: str(v)} for k, v in rule.items()}
+        for rule in rules
+        if isinstance(rule, dict)
+    ]
+    if len(rebuilt) != len(rules):
+        return [], False
+    job["rules"] = {NODES: rebuilt}
+    return rebuilt, True
+
+
+def restore_rules(doc: Node, data: dict[object, object], default: str) -> bool:
+    changed = False
+    for key, body in data.items():
+        job = child(doc, str(key))
+        if job is None or not isinstance(body, dict):
+            continue
+        rules = body.get("rules")
+        if not isinstance(rules, list):
+            continue
+        entries, rebuilt = rule_entries(job, rules)
+        changed |= rebuilt
+        if len(entries) == len(rules):
+            for entry, rule in zip(entries, rules, strict=True):
+                if isinstance(rule, dict):
+                    changed |= restore_condition(
+                        child(entry, "if"), rule.get("if"), default
+                    )
+    return changed
+
+
+def inline_triggers(raw: Node | None, triggers: object) -> Node | None:
+    push = child(raw, "push")
+    branches = inline(child(push, "branches"))
+    if inline(raw).startswith("[") and isinstance(triggers, list):
+        return {ITEMS: triggers}
+    if not isinstance(triggers, dict):
+        return None
+    if inline(raw).startswith("{"):
+        events: Node = {
+            str(k): {}
+            for k, v in triggers.items()
+            if not (isinstance(v, dict) and "types" in v)
+        }
+    elif inline(push).startswith("{") or (
+        branches.startswith("[") and not branches.endswith("]")
+    ):
+        events = dict(raw or {})
+    else:
+        return None
+    filters = triggers.get("push")
+    if isinstance(filters, dict):
+        events["push"] = {
+            str(k): {ITEMS: v} if isinstance(v, list) else {VALUE: str(v)}
+            for k, v in filters.items()
+        }
+    return events
+
+
+def restore_workflow(doc: Node, data: dict[object, object], default: str) -> bool:
+    triggers = inline_triggers(child(doc, "on"), data.get(True, data.get("on")))
+    if triggers is not None:
+        doc["on"] = triggers
+    changed = triggers is not None
+    jobs = data.get("jobs")
+    if isinstance(jobs, dict):
+        for key, job in jobs.items():
+            if isinstance(job, dict):
+                changed |= restore_condition(
+                    child(child(child(doc, "jobs"), str(key)), "if"),
+                    job.get("if"),
+                    default,
+                )
+    return changed
+
+
+def deploy_starts(
+    name: str,
+    source: str,
+    data: dict[object, object] | None,
+    default: str,
+    release: str,
+) -> Deploys:
+    read, restore = (
+        (gitlab_deploys, restore_rules)
+        if name == ".gitlab-ci.yml"
+        else (github_deploys, restore_workflow)
+    )
+    doc = outline(with_default(source, default))
+    raw = read(doc, release)
+    if data is not None and raw and restore(doc, data, default):
+        for job, ways in read(doc, release).items():
+            previous = raw[job]
+            for way in ways:
+                if way not in previous and not (
+                    ANY in previous and way.startswith("a push to ")
+                ):
+                    previous.append(way)
+    return raw
+
+
 def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`."""
+    from importlib.util import find_spec
+
     from forge import release_branch
+    from release_staging import ci_document, staging_hits
+
+    has_yaml = find_spec("yaml") is not None
 
     default = release_branch(root)
     release = "main" if default in ("", "develop") else default
@@ -520,19 +760,15 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     base = shipping_base(gates)
     done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
     for name, source in sorted(ci.items()):
-        read = gitlab_hits if name == ".gitlab-ci.yml" else github_hits
-        text = source
-        if default == "develop":
-            text = text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
-                "github.event.repository.default_branch", "'develop'"
-            )
-        found, job = read(name, outline(text), release)
-        hits += found
-        first = first or (f"{name}: job `{job}`" if job else "")
-        if base and base != release:
-            from release_staging import staging_hits
-
-            staged_hits += staging_hits(name, source, release, default, done)
+        loaded = ci_document(name, source) if has_yaml else None
+        jobs = deploy_starts(
+            name, source, loaded[0] if loaded else None, default, release
+        )
+        for job, ways in jobs.items():
+            hits += findings(name, job, ways, release)
+            first = first or f"{name}: job `{job}`"
+        if has_yaml and base and base != release:
+            staged_hits += staging_hits(name, source, loaded, release, default, done)
     if first and base == release:
         hits.append(move_steps(first, release, owed_cut(root, release)))
     return hits + staged_hits
