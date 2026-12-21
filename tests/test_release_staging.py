@@ -488,6 +488,49 @@ def test_an_unknown_shape_is_refused_as_one_the_reader_cannot_read(
 @pytest.mark.parametrize(
     ("name", "text"),
     [
+        (
+            WORKFLOW,
+            github(PR, "github.base_ref != 'main'")
+            + "  journeys:\n    needs: {deploy: 1}\n    runs-on: ubuntu-latest\n",
+        ),
+        (
+            WORKFLOW,
+            github(PR, "github.base_ref != 'main'")
+            + "  journeys:\n    needs: [deploy, 5]\n    runs-on: ubuntu-latest\n",
+        ),
+        (
+            PIPELINE,
+            gitlab(
+                f"  rules:\n{NEVER_ON_MAIN}{MR_RULE}journeys:\n  needs: [{{name: deploy}}]\n"
+                f"  rules:\n{MR_RULE}  script: ./journeys.sh\n"
+            ),
+        ),
+        (
+            PIPELINE,
+            gitlab(
+                f"  rules:\n{NEVER_ON_MAIN}{MR_RULE}journeys:\n  needs: deploy\n"
+                f"  rules:\n{MR_RULE}  script: ./journeys.sh\n"
+            ),
+        ),
+    ],
+    ids=["github-mapping", "github-number", "gitlab-mapping", "gitlab-one-name"],
+)
+def test_a_job_whose_needs_the_reader_cannot_read_is_refused_beside_a_staging_deploy(
+    released: Path, name: str, text: str
+) -> None:
+    way = "a pull request" if name == WORKFLOW else "a merge request"
+    found = hits(released, name, text)
+    assert [hit.split(DONE)[0] for hit in found] == [
+        (
+            f"{name}: job `journeys` may run after the staging deploy job `deploy`, "
+            f"as the reader cannot read its `needs`, on {way} into `main`"
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
         (WORKFLOW, "on: [push\njobs:\n  deploy:\n    environment: staging\n"),
         (PIPELINE, "deploy:\n  environment: staging\n  script: [./deploy.sh\n"),
     ],
