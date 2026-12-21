@@ -7,14 +7,20 @@ Use a runner with uv and the GitHub CLI. Keep setup unconditional. Match `--job`
 Remove commented reuse commands and move other steps that name `hard-eng.py` to a job without reuse.
 
 ```yaml
+name: Tests
 on: [push, pull_request]
+permissions: {}
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   tests:
+    name: tests
     runs-on: ubuntu-latest
     permissions:
-      actions: read
-      contents: read
-      pull-requests: read
+      actions: read # Read earlier job records.
+      contents: read # Check out the tree.
+      pull-requests: read # Find the merged pull request.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
