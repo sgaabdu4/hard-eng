@@ -95,12 +95,9 @@ def _full_order_candidates(
             try:
                 order_problem(root, point)
             except ValueError as error:
-                from plan_parent import PlanFaults
+                from plan_parent import fault_entries
 
-                faults = (
-                    error.entries if isinstance(error, PlanFaults) else [str(error)]
-                )
-                return regression_candidates(root, point), faults
+                return regression_candidates(root, point), fault_entries(error)
             cands = regression_candidates(root, point)
             held = kept(root, plain)
         if held is not None:

@@ -931,7 +931,9 @@ def order_problem(root: Path, point: str | None) -> None:
     if features:
         problems += unplanned_features(branch, sorted(mocks), features, patterns)
     if problems:
-        raise ValueError("; ".join(problems))
+        from plan_parent import PlanFaults
+
+        raise PlanFaults(problems, separator="; ")
 
 
 def unplanned_features(
