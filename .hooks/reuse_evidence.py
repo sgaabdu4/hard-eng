@@ -11,7 +11,6 @@ from gate_config import JsonValue
 EVENTS = ("pull_request", "push")
 MAX_AGE_DAYS = 7
 MAX_STEPS_BACK = 2
-BASE_CHANGES = ("base_ref_changed", "automatic_base_change_succeeded")
 BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 NOT_COVERED = (
     "no covering commit: this run is not a branch push or a release pull request "
@@ -24,12 +23,10 @@ Local = tuple[str, int, str]
 
 @dataclass
 class _Step:
-    """A covering commit of the walk: its head, its merged request on a base push, whether the head is shown to contain the base before it, and why that request may not own the head, once read."""
+    """A covering commit of the walk: its head, and whether it is a release request's head rather than a base push's merged request head."""
 
     head: str
-    pull: Record | None
-    contained: bool
-    owned: str | None = None
+    release: bool
 
 
 def reuse_command(root: Path, job: str, base: str) -> int:
@@ -131,12 +128,13 @@ def _covering(root: Path, base: str) -> _Step | None:
     case = None if policy is None else reuse_case(root, policy["base"])
     if case is None or case[2] is not None:
         return None
-    return _Step(*covering_revision(root, base, case[0], case[1], any_base=True))
+    head = covering_revision(root, base, case[0], case[1], any_base=True)
+    return _Step(head, bool(case[1]))
 
 
 def _evidence(root: Path, job: str, local: Local, step: _Step) -> tuple[bool, str]:
     """The newest allowed run on `head` decides; a record that skipped a step leads back at most two steps to the run that did the work."""
-    from shipping import _run_identity, _text, newest_run
+    from shipping import newest_run
 
     repository, current, _workflow = local
     left_out = {current: "is this run"}
@@ -144,9 +142,7 @@ def _evidence(root: Path, job: str, local: Local, step: _Step) -> tuple[bool, st
     while True:
         refused: list[str] = []
         kept = [
-            run
-            for run in runs
-            if not _left_out(root, refused, run, local, step, left_out)
+            run for run in runs if not _left_out(refused, run, local, step, left_out)
         ]
         if not kept:
             return False, (
@@ -160,9 +156,6 @@ def _evidence(root: Path, job: str, local: Local, step: _Step) -> tuple[bool, st
         if done or not skipped or back == MAX_STEPS_BACK:
             return done, reason
         back += 1
-        if _text(run, "event", "workflow run") == "pull_request":
-            left_out[_run_identity(run, "id")] = "did not do the work"
-            continue
         try:
             step = _pushed_step(root, repository, run, step.head)
         except ValueError as error:
@@ -182,14 +175,9 @@ def _runs(root: Path, repository: str, head: str) -> list[Record]:
 
 
 def _left_out(
-    root: Path,
-    refused: list[str],
-    run: Record,
-    local: Local,
-    step: _Step,
-    left_out: dict[int, str],
+    refused: list[str], run: Record, local: Local, step: _Step, left_out: dict[int, str]
 ) -> bool:
-    why = _refused_run(root, run, local, step, left_out)
+    why = _refused_run(run, local, step, left_out)
     if why:
         refused.append(why)
     return why is not None
@@ -206,22 +194,16 @@ def _pushed_step(root: Path, repository: str, run: Record, revision: str) -> _St
     reply = gh(root, "api", f"repos/{repository}/check-suites/{suite}")
     before = _object(_json(reply, "check suite"), "check suite").get("before")
     branch = _text(run, "head_branch", "workflow run")
-    return _Step(
-        *covering_revision(
-            root,
-            _sha(before, "check suite"),
-            f"refs/heads/{branch}",
-            "",
-            True,
-            revision,
-        )
+    head = covering_revision(
+        root, _sha(before, "check suite"), f"refs/heads/{branch}", "", True, revision
     )
+    return _Step(head, False)
 
 
 def _refused_run(
-    root: Path, run: Record, local: Local, step: _Step, left_out: dict[int, str]
+    run: Record, local: Local, step: _Step, left_out: dict[int, str]
 ) -> str | None:
-    """Why a run on the step's head is not evidence before its record is read."""
+    """Why a run on the step's head is not evidence before its record is read; a request run tested a merge, never the head's own tree."""
     from shipping import _object, _repo, _run_identity, _sha, _text
 
     repository, _current, workflow = local
@@ -237,92 +219,22 @@ def _refused_run(
     event = _text(run, "event", "workflow run")
     path = _text(run, "path", "workflow run")
     sha = _sha(run.get("head_sha"), "workflow run")
+    merged = (
+        f"with a base that {step.head} is not shown to contain"
+        if step.release
+        else "and does not count on a base push"
+    )
     for failed, why in (
         (sides[0] != repository, f"is in {sides[0]}"),
         (sides[1] != repository, f"has its head in {sides[1]}"),
         (sha != step.head, f"is on {sha}"),
         (event not in EVENTS, f"was started by {event}"),
         (path != workflow, f"is from {path}"),
+        (event == "pull_request", f"is a request run, which tested a merge {merged}"),
     ):
         if failed:
             return f"run {run_id} {why}"
-    if event == "pull_request" and (
-        why := _request_refusal(root, repository, run, step)
-    ):
-        return f"run {run_id} is a request run{why}"
     return None
-
-
-def _request_refusal(
-    root: Path, repository: str, run: Record, step: _Step
-) -> str | None:
-    """A request run tested a merge of the head with its base, so it counts only for the merged request whose base the head contains."""
-    from shipping import _text
-
-    if not step.contained or step.pull is None:
-        return f", which tested a merge with a base that {step.head} is not shown to contain"
-    head = step.pull.get("head")
-    side = head.get("repo") if isinstance(head, dict) else None
-    branch = head.get("ref") if isinstance(head, dict) else None
-    if (
-        not isinstance(side, dict)
-        or side.get("full_name") != repository
-        or not isinstance(branch, str)
-        or not branch
-    ):
-        return f", and the merged request has no head branch in {repository}"
-    if step.owned is None:
-        step.owned = _owned(root, repository, step.head, step.pull, branch)
-    if step.owned:
-        return f", and {step.owned}"
-    if (ran := _text(run, "head_branch", "workflow run")) != branch:
-        return f" from {ran}, not {branch}"
-    return None
-
-
-def _owned(root: Path, repository: str, head: str, pull: Record, branch: str) -> str:
-    """Why the merged request may not be the one request that tested `head`; empty when it is and its base never changed."""
-    from urllib.parse import quote
-
-    from shipping import ShippingError, _object, _sha
-
-    number = pull.get("number")
-    if type(number) is not int or number <= 0:
-        raise ShippingError("merged PR has no valid number")
-    owner = repository.split("/")[0]
-    listed = _listed(
-        root,
-        f"repos/{repository}/pulls?state=all&head={owner}:{quote(branch, safe='/')}&per_page=100",
-        "requests",
-    )
-    if len(listed) >= 100:
-        return f"the list of requests from {branch} fills a page"
-    numbers = [
-        item.get("number")
-        for item in listed
-        if _sha(_object(item.get("head"), "PR head").get("sha"), "PR head") == head
-    ]
-    if len(numbers) != 1:
-        return f"{len(numbers)} requests from {branch} have the head {head}"
-    if numbers[0] != number:
-        return f"the request from {branch} with the head {head} is #{numbers[0]}, not #{number}"
-    events = _listed(
-        root, f"repos/{repository}/issues/{number}/events?per_page=100", "events"
-    )
-    if any(item.get("event") in BASE_CHANGES for item in events):
-        return f"request #{number} changed its base"
-    if len(events) >= 100:
-        return f"the events of request #{number} fill a page"
-    return ""
-
-
-def _listed(root: Path, endpoint: str, description: str) -> list[Record]:
-    from shipping import ShippingError, _json, _object, gh
-
-    value = _json(gh(root, "api", endpoint), description)
-    if not isinstance(value, list):
-        raise ShippingError(f"{description} response is invalid")
-    return [_object(item, description) for item in value]
 
 
 def _judged(
