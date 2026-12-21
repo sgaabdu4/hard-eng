@@ -379,13 +379,14 @@ mod tests {
     use super::{Entry, Index, Stat, fs};
 
     fn check_aged_tree_edit(
+        prefix: &str,
         edit: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use crate::store::Lookup;
         use std::os::unix::fs::symlink;
 
-        let folder = crate::work::TempFolder::create("aged-tree")?;
-        let root = folder.path().join("node_modules");
+        let folder = crate::work::TempFolder::create(prefix)?;
+        let root = folder.path().canonicalize()?.join("node_modules");
         fs::create_dir(&root)?;
         for name in ["one", "two", "extra"] {
             let path = root.join(name);
@@ -421,17 +422,17 @@ mod tests {
 
     #[test]
     fn aged_tree_misses_after_file_removal() -> Result<(), Box<dyn std::error::Error>> {
-        check_aged_tree_edit(|root| fs::remove_file(root.join("extra")))
+        check_aged_tree_edit("aged-remove", |root| fs::remove_file(root.join("extra")))
     }
 
     #[test]
     fn aged_tree_misses_after_adding_an_empty_folder() -> Result<(), Box<dyn std::error::Error>> {
-        check_aged_tree_edit(|root| fs::create_dir(root.join("empty")))
+        check_aged_tree_edit("aged-add", |root| fs::create_dir(root.join("empty")))
     }
 
     #[test]
     fn aged_tree_misses_after_retargeting_a_link() -> Result<(), Box<dyn std::error::Error>> {
-        check_aged_tree_edit(|root| {
+        check_aged_tree_edit("aged-retarget", |root| {
             let link = root.join("current");
             fs::remove_file(&link)?;
             std::os::unix::fs::symlink("two", link)
