@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import time
+import venv
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -237,7 +238,26 @@ def _launch_case(
         path, name = "tests/tax.test.ts", "tax"
         write(repository, path, 'test("tax", () => {});\n')
     else:
+        if case in {"guard", "assignment"}:
+            binaries = repository.parent / "env/bin"
+            venv.EnvBuilder().create(binaries.parent)
+            for tool in ("mkdir", "git", "sh"):
+                resolved = shutil.which(tool)
+                assert resolved
+                (binaries / tool).symlink_to(resolved)
+            monkeypatch.setenv("PATH", str(binaries))
+        if case == "uv":
+            write(
+                repository,
+                "pyproject.toml",
+                '[project]\nname="tax"\nversion="1"\nrequires-python=">=3.11"\n',
+            )
+            monkeypatch.setenv("UV_OFFLINE", "1")
+            monkeypatch.delenv("VIRTUAL_ENV", raising=False)
         commands = {
+            "guard": ["sh", "-c", "mkdir -p coverage && pytest tests"],
+            "assignment": ["sh", "-c", 'PYTHONPATH="$PWD/src" python -m pytest'],
+            "uv": ["uv", "run", "python", "-m", "pytest"],
             "outer": ["absent-python", "-m", "pytest"],
             "module": [sys.executable, "-I", "-S", "-m", "pytest"],
             "other": [sys.executable, "-m", "missing_module", "pytest"],
@@ -260,44 +280,104 @@ def _launch_case(
     )
 
 
-@pytest.mark.parametrize("case", ["outer", "module", "shell"])
+@pytest.mark.parametrize(
+    "case",
+    ["outer", "module", "shell", "guard", "assignment", "uv", "setup", "other", "exit"],
+)
 @pytest.mark.parametrize("before", [False, True])
 def test_missing_runner(
     repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, case: str, before: bool
 ) -> None:
     cand = _launch_case(repository, monkeypatch, case, before)
-    reason = (
-        "its tests gate ./tests starts no test runner that Hard Eng can run on the "
-        "code before the fix"
+    out = ci(_bare(), [cand])
+    stage = "on the pre-fix tree" if before else "at the head"
+    status = {
+        "outer": "no exit code",
+        "module": "exit 1",
+        "shell": "exit 127",
+        "guard": "exit 127",
+        "assignment": "exit 1",
+        "uv": "exit 1",
+        "setup": "exit 127",
+        "other": "exit 1",
+        "exit": "exit 127",
+    }[case]
+    prefix = f"its tests gate ./tests gave no result {stage} ({status}): "
+    name = f"{cand.path}::{cand.node}"
+    detail = (
+        out[0]
+        .removeprefix(f"Hard Eng: regression proof owed: {prefix}")
+        .removesuffix(f": `{name}`.")
     )
-    assert ci(_bare(), [cand]) == _expect(reason, f"{cand.path}::{cand.node}")
+    assert out == _expect(prefix + detail, name)
+    if case in {"module", "assignment", "uv"}:
+        assert detail.endswith("No module named pytest")
+    elif case == "exit":
+        assert detail == "no output"
+    elif case == "outer":
+        assert detail == "[Errno 2] No such file or directory: 'absent-python'"
+    else:
+        assert {
+            "shell": "bun",
+            "guard": "pytest",
+            "setup": "missing-setup",
+            "other": "missing_module",
+        }[case] in detail
 
 
+def test_pre_fix_without_report(repository: Path, ci: Owe) -> None:
+    groups = [_python_group()]
+    _configure(repository, groups)
+    write(repository, "calc.py", "import os\nos._exit(9)\n")
+    write(repository, TEST, "from calc import tax\ndef test_tax(): assert tax == 2\n")
+    commit(repository, "test")
+    write(repository, "calc.py", "tax = 2\n")
+    cand = owed._cand(commit(repository, "fix"), files="calc.py")
+    assert ci(_bare(), [cand]) == _expect(
+        "its tests gate ./tests gave no result on the pre-fix tree (exit 9): no output",
+        owed.TAX,
+    )
+
+
+def test_syntax_error(repository: Path, ci: Owe, fix: str) -> None:
+    _configure(repository, [_python_group()])
+    write(repository, TEST, "def test_tax(:\n")
+    assert ci(_bare(), [owed._cand(fix)], fails=True) == [
+        f"FAIL `{owed.TAX}` fails at the head, so it cannot prove the fix; make it pass at the head first.",
+        owed.FAILED,
+    ]
+
+
+@pytest.mark.parametrize("before", [False, True])
 @pytest.mark.parametrize(
-    "case,before",
+    "body",
     [
-        ("unknown", False),
-        ("other", False),
-        ("setup", False),
-        ("exit", False),
-        ("other", True),
-        ("setup", True),
-        ("exit", True),
+        "<testcase name='other'><failure/></testcase>",
+        "<testcase name='other'/>",
+        "<testcase name='test_tax'><error/></testcase>",
     ],
 )
-def test_launch_failure(
-    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, case: str, before: bool
+def test_wrong_result(
+    repository: Path, ci: Owe, monkeypatch: pytest.MonkeyPatch, before: bool, body: str
 ) -> None:
-    cand = _launch_case(repository, monkeypatch, case, before)
+    cand = _launch_case(repository, monkeypatch, "module", before)
+    program = repository.parent / "runner"
+    program.write_text(
+        "#!/bin/sh\n"
+        'for word in "$@"; do case $word in --junitxml=*) '
+        f'echo "<testsuite>{body}</testsuite>" > "${{word#*=}}";; esac; done\n'
+        "exit 1\n"
+    )
+    program.chmod(0o755)
+    _configure(repository, [_python_group(cmd=[str(program), "-m", "pytest"])])
     out = ci(_bare(), [cand], fails=True)
-    name = f"`{cand.path}::{cand.node}`"
     if before:
         assert out[0].startswith(
-            f"FAIL {name} did not run and fail on the pre-fix tree"
+            f"FAIL `{owed.TAX}` did not run and fail on the pre-fix tree"
         )
     else:
-        assert out[0] == (
-            f"FAIL {name} fails at the head, so it cannot prove the fix; "
-            "make it pass at the head first."
+        assert (
+            out[0]
+            == f"FAIL `{owed.TAX}` fails at the head, so it cannot prove the fix; make it pass at the head first."
         )
     assert out[-1] == owed.FAILED
