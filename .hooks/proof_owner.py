@@ -222,9 +222,13 @@ def _ci_owners(
         (g, t) for g, t in candidates if len(PurePosixPath(g["path"]).parts) == depth
     ]
     if len(nearest) > 1 and since is not None:
-        found = [
-            (g, t) for g, t in nearest if report_names_file(root, g, t, path, since)
-        ]
+        found: list[Check] = []
+        for group, gate in nearest:
+            match = report_names_file(root, group, gate, path, since)
+            if match is None:
+                return nearest
+            if match:
+                found.append((group, gate))
         if len(found) == 1:
             return found
     return nearest
