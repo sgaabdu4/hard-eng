@@ -3,6 +3,7 @@
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -351,21 +352,33 @@ def test_a_single_gate_run_of_a_coverage_reader_is_refused_in_every_layout(
     assert not (web / "coverage/junit.xml").exists()
 
 
-@pytest.mark.parametrize("fallow", [True, False], ids=["fallow", "no-fallow"])
+@pytest.mark.parametrize(
+    ("fallow", "folder", "absent"),
+    [(True, "", False), (False, "", False), (True, "", True), (True, "web", False)],
+    ids=["fallow", "no-fallow", "absent-on-disk", "package-in-a-folder"],
+)
 def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_function_records(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fallow: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fallow: bool,
+    folder: str,
+    absent: bool,
 ) -> None:
     git(tmp_path, "init", "-q")
     git(tmp_path, "config", "user.name", "Fixture")
     git(tmp_path, "config", "user.email", "fixture@example.invalid")
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src/grade.ts").write_text("export const grade = 1;\n")
-    tracked = tmp_path / MAP
+    package = tmp_path / folder
+    (package / "src").mkdir(parents=True)
+    (package / "src/grade.ts").write_text("export const grade = 1;\n")
+    tracked = package / MAP
     tracked.parent.mkdir()
     tracked.write_text('{"project": "map"}')
     commit(tmp_path, "a project that tracks its coverage map")
-    os.utime(tracked, (1, 1))
-    lcov = tmp_path / "coverage/lcov.info"
+    if absent:
+        tracked.unlink()
+    else:
+        os.utime(tracked, (1, 1))
+    lcov = package / "coverage/lcov.info"
     lcov.write_text("TN:\nSF:src/grade.ts\nDA:1,1\nend_of_record\n")
     if fallow:
         span: dict[str, object] = {"path": "src/grade.ts", "name": "grade"}
@@ -373,18 +386,22 @@ def test_a_tracked_coverage_map_keeps_its_content_after_a_bun_lcov_run_without_f
         fake_fallow(tmp_path, monkeypatch, [span])
     else:
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    refused = ""
-    try:
-        line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"})
-    except ValueError as error:
-        refused = str(error)
-    assert tracked.is_file()
-    assert tracked.read_text() == '{"project": "map"}'
-    assert refused == (
-        "coverage/coverage-final.json is tracked by Git, but Hard Eng writes this map "
-        "from each Bun test run. Remove it from Git and ignore it: "
-        "`git rm --cached coverage/coverage-final.json`."
+    sources = {package / "src/grade.ts"}
+    with pytest.raises(ValueError) as refused:
+        line_coverage(lcov, "lcov-tests", package, sources)
+    assert tracked.exists() is not absent
+    assert absent or tracked.read_text() == '{"project": "map"}'
+    name = f"{folder}/{MAP}".lstrip("/")
+    assert str(refused.value) == (
+        f"{name} is tracked by Git, but Hard Eng writes this map from each Bun "
+        "test run. Remove it from Git and ignore it: "
+        f"`git rm --cached -- {name}`."
     )
+    printed = shlex.split(str(refused.value).split("`")[1])
+    subprocess.run(printed, cwd=tmp_path, check=True, capture_output=True)
+    assert line_coverage(lcov, "lcov-tests", package, sources) == (1, 1)
+    assert tracked.is_file() is fallow
+    assert not fallow or "src/grade.ts" in tracked.read_text()
 
 
 TYPES_RUN = "open('types-runs.txt', 'a').write('run\\n'); raise SystemExit(1)"
