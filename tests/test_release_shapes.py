@@ -5,14 +5,19 @@ from pathlib import Path
 import pytest
 from release_fixture import (
     DONE,
+    GITLAB_MOVE_FIX,
+    GITLAB_RULES_FIX,
+    MR_PIPELINE,
     MR_RULE,
     NEVER_ON_MAIN,
     PIPELINE,
     PR,
     UNREAD,
     WORKFLOW,
+    fixed,
     github,
     gitlab,
+    printed,
     released_root,
     staging_jobs,
 )
@@ -154,3 +159,76 @@ def test_only_the_github_boolean_false_condition_is_a_job_that_never_runs(
     found = staging_hits_of(released, WORKFLOW, github(PR, condition))
     assert len(found) == lines
     assert all((UNREAD in hit) == unread for hit in found)
+
+
+COMMON = ".common:\n  rules:\n" + MR_RULE
+ORIGINS = {
+    "reference-value": gitlab(
+        "  rules: !reference [.common, rules]\n", MR_PIPELINE + COMMON
+    ),
+    "reference-item": gitlab(
+        "  rules:\n    - !reference [.common, rules]\n", MR_PIPELINE + COMMON
+    ),
+    "alias": gitlab(
+        "  rules: *shared\n", MR_PIPELINE + ".lists:\n  mr: &shared\n" + MR_RULE
+    ),
+    "extends": gitlab("  extends: .common\n", MR_PIPELINE + COMMON),
+    "included-template": gitlab(
+        "  extends: .remote\n", MR_PIPELINE + "include:\n  - local: templates.yml\n"
+    ),
+    "plain-list": gitlab(f"  rules:\n{MR_RULE}"),
+}
+
+
+@pytest.mark.parametrize("origin", ORIGINS)
+def test_exact_gitlab_lines_print_only_for_rules_written_at_the_job(
+    released: Path, origin: str
+) -> None:
+    found = staging_hits_of(released, PIPELINE, ORIGINS[origin])
+    assert len(found) == 1
+    fix = found[0].split(DONE)[1]
+    want = GITLAB_RULES_FIX if origin == "plain-list" else GITLAB_MOVE_FIX
+    assert fix.startswith(want)
+
+
+OTHER_GITHUB = (
+    "  review:\n    runs-on: ubuntu-latest\n    environment: preview\n"
+    "    steps:\n      - run: ./review.sh\n"
+    "  guarded:\n    if: github.base_ref != 'main'\n    runs-on: ubuntu-latest\n"
+    "    environment: staging\n    steps:\n      - run: ./guarded.sh\n"
+)
+OTHER_GITLAB = (
+    f"review:\n  environment: preview\n  script: ./review.sh\n  rules:\n{MR_RULE}"
+    "guarded:\n  environment: staging\n  script: ./guarded.sh\n"
+    f"  rules:\n{NEVER_ON_MAIN}{MR_RULE}"
+)
+EXACT = {
+    "github-no-condition": (WORKFLOW, github(extra=OTHER_GITHUB)),
+    "github-plain-condition": (
+        WORKFLOW,
+        github(PR, "github.actor != 'bot'", extra=OTHER_GITHUB),
+    ),
+    "github-whole-expression": (
+        WORKFLOW,
+        github(PR, "${{ github.actor != 'bot' }}", extra=OTHER_GITHUB),
+    ),
+    "gitlab-own-rules": (PIPELINE, gitlab(f"  rules:\n{MR_RULE}") + OTHER_GITLAB),
+    "gitlab-no-rules": (PIPELINE, gitlab("") + OTHER_GITLAB),
+}
+
+
+def by_job(found: list[str]) -> dict[str, str]:
+    return {hit.split("`")[1]: hit for hit in found}
+
+
+@pytest.mark.parametrize("case", EXACT)
+def test_the_printed_lines_of_one_job_change_only_that_job(
+    released: Path, case: str
+) -> None:
+    name, text = EXACT[case]
+    before = by_job(staging_hits_of(released, name, text))
+    assert sorted(before) == ["deploy", "review"]
+    assert printed(before["deploy"])
+    assert not before["deploy"].split(DONE)[1].startswith(("Make ", "Give it `rules:`"))
+    after = by_job(staging_hits_of(released, name, fixed(text, before["deploy"])))
+    assert after == {"review": before["review"]}
