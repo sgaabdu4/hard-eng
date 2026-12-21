@@ -23,7 +23,7 @@ from gate_config import DEBT_FILE, Gate, Group
 from plan_order import RegressionCandidate
 from test_debt_layouts import APPLE, update_project
 from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
-from test_plan_order import PLAN, ROW, plan, write
+from test_plan_order import PLAN, ROW, fix_plan, plan, write
 from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
 from test_regression_red_round10 import _bun_group
 
@@ -560,6 +560,38 @@ def test_each_invalid_plan_prints_its_fault_once(
         f"{BLOCK} ({len(faults)}):",
         *(f"  plan fault: {fault}" for fault in faults),
         f"Hard Eng: verification failed; {summary}; {BLOCKED}",
+    ]
+
+
+def test_an_old_fix_plan_keeps_the_new_proof(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = "features/old/PLAN.md"
+    content = fix_plan("").replace("## ux_reference", "")
+    write(repository, old, content)
+    write(
+        repository,
+        "tests/test_app.py",
+        "def test_works(): pass\ndef test_kept(): pass\n",
+    )
+    with monkeypatch.context() as dated:
+        for field in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+            dated.setenv(field, "2001-01-01T00:00:00Z")
+        commit(repository, "old fix plan")
+    write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
+    commit(repository, "install regression rule")
+    base, _ = _history(repository, correct=True)
+    write(repository, old, content.replace("test_works", "test_kept"))
+    commit(repository, "repair old test reference")
+    _write_py_report(repository, CALC, ["test_tax"])
+    failed, out, _ = _checked(repository, base, [_python_group()], capsys)
+    assert "Hard Eng: regression proofs: 1 proved, 0 failed, 0 owed." in out
+    assert failed
+    assert out[-3:-1] == [
+        f"{BLOCK} (1):",
+        f"  plan fault: {old}: plan needs one filled '## ux_reference' section",
     ]
 
 
