@@ -1,6 +1,53 @@
 use hard_eng::rules::Engine;
 
 #[test]
+fn shell_settings_report_only_project_options_at_their_own_lines() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let id = "shellcheckrc-guard";
+    let context = hard_eng::rules::Context::default();
+    assert!(engine.reads("pbt-guards", "src/data.json", context));
+    assert!(!engine.reads(id, "src/data.json", context));
+    let source = r#"{"option":"disable"}"#;
+    let (hits, _) = engine.scan([("src/data.json", source)])?.into_parts();
+    assert!(!hits.iter().any(|hit| hit.rule.as_deref() == Some(id)));
+    let files = std::collections::BTreeMap::from([
+        ("src/data.json".into(), source.into()),
+        (".shellcheckrc".into(), "shell=bash\n# disable=x".into()),
+        (
+            "lib/shellcheckrc".into(),
+            "# note\ndisable=x disable=y".into(),
+        ),
+        ("sub/.shellcheckrc".into(), "disable=z".into()),
+    ]);
+    let (hits, partial) = engine.scan_project(&files)?.into_parts();
+    assert!(partial.is_empty());
+    let locations = hits
+        .iter()
+        .filter(|hit| hit.rule.as_deref() == Some(id))
+        .map(|hit| (hit.file.as_str(), hit.line))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        locations,
+        [
+            ("lib/shellcheckrc", Some(2)),
+            ("lib/shellcheckrc", Some(2)),
+            ("sub/.shellcheckrc", Some(1)),
+        ]
+    );
+    for name in [
+        "../shellcheckrc",
+        "a/../shellcheckrc",
+        "/shellcheckrc",
+        r"..\shellcheckrc",
+        "C:/shellcheckrc",
+    ] {
+        let outside = std::collections::BTreeMap::from([(name.into(), "disable=x".into())]);
+        assert!(engine.scan_project(&outside).is_err(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn documented_reads_preserve_the_only_write() -> Result<(), String> {
     let engine = Engine::embedded()?;
     let mut failures = Vec::new();

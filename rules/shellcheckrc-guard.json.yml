@@ -1,0 +1,56 @@
+id: shellcheckrc-guard
+language: json
+facts: shell-settings
+rule:
+  kind: pair
+  regex: '^"option":"disable"$'
+---
+bad:
+  - source: |-
+      {".shellcheckrc":"disable=a"}
+    path: .shellcheckrc
+    lines: [1]
+  - source: |-
+      {".shellcheckrc":"disable"}
+    path: .shellcheckrc
+    lines: [1]
+  - source: |-
+      {"sub/shellcheckrc":"shell=bash disable=a disable=b"}
+    path: sub/shellcheckrc
+    lines: [1, 1]
+  - source: |-
+      {".shellcheckrc":"shell=bash\n# note\ndisable="}
+    path: .shellcheckrc
+    lines: [3]
+  - source: |-
+      {".shellcheckrc":"# ok\nshell=bash # disable=x"}
+    path: .shellcheckrc
+    lines: [2]
+  - source: |-
+      {"shellcheckrc":"# note\rdisable=a\r\nshell=bash\u2028disable=b"}
+    path: shellcheckrc
+    lines: [2, 4]
+  - source: |-
+      {"shellcheckrc":"shell=bash\u001fdisable=x"}
+    path: shellcheckrc
+    lines: [1]
+good:
+  - source: |-
+      {".shellcheckrc":"shell=bash"}
+    path: .shellcheckrc
+  - source: |-
+      {".shellcheckrc":"  # disable=a"}
+    path: .shellcheckrc
+near:
+  - source: |-
+      {"shellcheckrc.bak":"disable=x"}
+    path: shellcheckrc.bak
+  - source: |-
+      {".shellcheckrc":"disabled=x"}
+    path: .shellcheckrc
+  - source: |-
+      {".shellcheckrc":"Disable=x"}
+    path: .shellcheckrc
+  - source: |-
+      {".shellcheckrc":"--disable=a"}
+    path: .shellcheckrc
