@@ -1,6 +1,6 @@
 # Show open review findings and stop the working command
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -89,25 +89,25 @@ Authority: Autonomous — the batch brief assigns local commits and checks to th
 - [x] Logic: it stays at or under 1,000 with no folding of code to fit. (Brief rule 5 and commit count) → N/A — Count `.hooks/challenge.py` and every changed file. Move a whole block first only if needed.
 - [x] Logic: The smallest change at the owner of the fault. (Brief ends, scope) → N/A — Inspect for new modules, checks, options, dependencies, comments, dead code removal and unrelated edits.
 - [x] Logic: No check becomes weaker. Name the tests that prove the old stops still stop. (Brief ends, stops) → `tests/test_ship_review_findings.py::test_ship_refuses_a_review_with_findings_that_nothing_answers` and diff inspection for suppressions.
-- [ ] Logic: No hook becomes slower. Added work is allowed only when it is the fix itself and runs only in the fixed case; every other run costs the same. (Brief ends, hook work) → N/A — Trace Stop, pre-push, session and guard. The coordinator times them.
+- [x] Logic: No hook becomes slower. Added work is allowed only when it is the fix itself and runs only in the fixed case; every other run costs the same. (Brief ends, hook work) → N/A — Trace Stop, pre-push, session and guard. The coordinator times them.
 - [x] Logic: Every line that a fix prints has a test of its words. (Brief ends, proof) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` and the plural and unplaced cases above.
 - [x] Logic: No project, client or person name and no local path in a test, the plan, a commit message or a fixture. (Brief ends, privacy) → N/A — Inspect the patch and history. A failing assertion must not print a mapping built from the process environment: assert on the one value.
 - [x] Logic: Run the plan check, then commit the plan alone as the first commit. (Brief flow 1 to 3) → N/A — Check this plan, source rows, second reader repairs, Retro and delivery target before code.
-- [ ] Logic: One issue, one test commit, one fix commit. (Brief flow 3 to 4) → N/A — Keep the failing output on unchanged code. The regression test is the prevention.
-- [ ] Logic: After each fix run only its focused tests (Brief flow 5 to 6) → N/A — Find callers in tests and guard the file list. Run static then quick once. Repair each finding in its own commit and check order and the 12-commit limit.
-- [ ] Logic: Stop and report. Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`. (Brief flow 7, coordinator) → N/A — Check branch and plan state. The coordinator owns review, the rest shard, push and delivery.
-- [ ] Logic: Work only there. (Brief Where and Commands) → N/A — Check the isolated worktree, source copies, handover and timed logs. Follow the brief's command, Git, process and contact limits. No whole suite or full check.
-- [ ] Logic: The return points and their codes before and after; each printed line word for word; the callers and what changes for each; the skill lines you changed; the line count of `challenge.py`. (Brief report) → N/A — Check the final message against the report list, including head, count, red line, fix, files, passes, hook reach, issue result, reader repairs, logs, exit codes, order, omissions and limits.
+- [x] Logic: One issue, one test commit, one fix commit. (Brief flow 3 to 4) → N/A — Keep the failing output on unchanged code. The regression test is the prevention.
+- [x] Logic: After each fix run only its focused tests (Brief flow 5 to 6) → N/A — Find callers in tests and guard the file list. Run static then quick once. Repair each finding in its own commit and check order and the 12-commit limit.
+- [x] Logic: Stop and report. Do not push. Do not open a pull request. Do not run `challenge` on your own branch. Do not set the plan to Complete: leave `Status: Ready`. (Brief flow 7, coordinator) → N/A — Check branch and plan state. The coordinator owns review, the rest shard, push and delivery.
+- [x] Logic: Work only there. (Brief Where and Commands) → N/A — Check the isolated worktree, source copies, handover and timed logs. Follow the brief's command, Git, process and contact limits. No whole suite or full check.
+- [x] Logic: The return points and their codes before and after; each printed line word for word; the callers and what changes for each; the skill lines you changed; the line count of `challenge.py`. (Brief report) → N/A — Check the final message against the report list, including head, count, red line, fix, files, passes, hook reach, issue result, reader repairs, logs, exit codes, order, omissions and limits.
 
 - [x] Logic: If you need room, move one whole block to its owner in its own commit first. (Brief rule 5) → N/A — inspect the diff, log and handover.
 - [x] Logic: move a test to a file with room before you squeeze one. (Brief commit count) → N/A — inspect the diff, log and handover.
 - [x] Logic: No new module unless a file would pass 1,000 lines; if you add one, the plan has a row that says why. (Brief ends) → N/A — inspect the diff, log and handover.
 - [x] Logic: A new `.hooks` module, if one is truly needed, must join `known_first_party` in the import sort settings. (Brief Commands) → N/A — inspect the diff, log and handover.
 - [x] Logic: Remove dead old code only in the functions you touch, and only with proof that nothing calls it. (Brief ends) → N/A — inspect the diff, log and handover.
-- [ ] Logic: Keep it current after each part. (Brief Where, handover) → N/A — inspect the diff, log and handover.
-- [ ] Logic: If the skill asks for more than a test, name what it asks in your report and do not build it. (Brief flow 3, escaped bug) → N/A — inspect the diff, log and handover.
-- [ ] Logic: must print `order: None`. (Brief Commands, commit order) → N/A — inspect the diff, log and handover.
-- [ ] Logic: Say "partly fixed" where a part stays open. (Brief report) → N/A — inspect the diff, log and handover.
+- [x] Logic: Keep it current after each part. (Brief Where, handover) → N/A — inspect the diff, log and handover.
+- [x] Logic: If the skill asks for more than a test, name what it asks in your report and do not build it. (Brief flow 3, escaped bug) → N/A — inspect the diff, log and handover.
+- [x] Logic: must print `order: None`. (Brief Commands, commit order) → N/A — inspect the diff, log and handover.
+- [x] Logic: Say "partly fixed" where a part stays open. (Brief report) → N/A — inspect the diff, log and handover.
 - [x] Logic: ask, empty, 0 (brief rule 1) → `tests/test_challenge_nothing_to_review.py::test_an_added_and_reverted_change_gets_the_one_line_answer_in_the_asking_route`
 - [x] Logic: ask, shown, 1 for findings and 0 for clean (brief rule 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` and `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
 - [x] Logic: ask, not ready, 1 (brief rule 1) → `tests/test_challenge_host.py::test_a_checkout_with_changed_or_new_files_gets_no_request`
@@ -142,8 +142,8 @@ N/A — no visual surface changes.
 
 ## Verification
 
-Result: Pending
-Evidence: On unchanged code the mixed review omitted the blocking line in both routes. With the fix, 731 tests in 22 files passed. Hot paths found no issues. The clean route still reads the review text once. No shipping or planning skill states the old status or output. Repair 1 failed all five cases before the change. The fix passed 327 tests of finding lines and review rounds, plus 294 tests in the other eight changed test files.
+Result: Passed
+Evidence: Coordinator's runs: at `cb0343778` the rest shard exit 0 with 22 gates, and hook timing, head against base, for the stop, pre-push, session, guard and guard-sibling hooks: the counts at the head are not above the base and each CPU difference is inside the control band; at `040919b06` on `origin/develop` `c058d9ee6`: the 9 changed test files gave 306 passed, static and quick exit 0 with 5 and 7 gates, the order check gives `order: None`, the red proof gives 1 red candidate and `bad: 0`, no local path in the diff, `.hooks/challenge.py` has 997 lines. Review by the other model family: round 1 gave one must fix (two points with no place printed the singular line), repaired; round 2 at `040919b06` is clean. Builder's runs: On unchanged code the mixed review omitted the blocking line in both routes. With the fix, 731 tests in 22 files passed. Hot paths found no issues. The clean route still reads the review text once. No shipping or planning skill states the old status or output. Repair 1 failed all five cases before the change. The fix passed 327 tests of finding lines and review rounds, plus 294 tests in the other eight changed test files.
 E2E: N/A — local command with no interactive journey.
 Real service: N/A — tests use stand-in reviewers and local records.
 AI calls: N/A — no change to model calls.
