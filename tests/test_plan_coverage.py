@@ -73,28 +73,33 @@ ISSUE_FORMS = (
     "https://example.org/pull/{}",
     "[bug](https://example.org/issues/{})",
 )
-DOCUMENT_FORMS = ("[spec](docs/spec.md)", "https://example.org/brief")
+DOCUMENT_FORMS = (
+    "[spec](docs/spec.md)",
+    "https://example.org/brief",
+    "[notes](docs/issues/12.md)",
+    "docs/issues/12.md",
+    "https://example.org/pull/12.5",
+)
 WRAPPERS = ("{}", "_{}_", "*{}*", "**{}**", "`{}`", "({})", "{},", "{}.", "**{}.**")
 
 
-def dressings(form: str) -> Iterator[str]:
+def dressings(form: str) -> Iterator[tuple[str, bool]]:
     for wrapper in WRAPPERS:
-        yield wrapper.format(form)
+        yield wrapper.format(form), False
     label, _, path = form.partition("](")
     target = path.removesuffix(")") or form
     if form.startswith("#"):
         target = f"/issues/{form[1:]}"
     name = label[1:] if path else form
-    yield f'[{name}]({target} "Report")'
-    yield f"[{name}](<{target}>)"
-    yield f"[{name} [draft]]({target})"
+    yield f'[{name}]({target} "Report")', False
+    yield f"[{name}](<{target}>)", False
+    yield f"[{name} [draft]]({target})", False
     for suffix in ("?fields=id,total", "?filter[team]=alpha", "#1-design"):
-        yield (
-            f"[{name}]({target}{suffix})"
-            if path or form.startswith("#")
-            else form + suffix
-        )
-    yield f"[{name}](docs/API_(v2)/{target})"
+        if path or form.startswith("#"):
+            yield f"[{name}]({target}{suffix})", False
+        else:
+            yield form + suffix, form.startswith("/")
+    yield f"[{name}](docs/API_(v2)/{target})", False
 
 
 def unreadable_cases() -> Iterator[tuple[str, bool]]:
@@ -106,7 +111,7 @@ def entry_cases() -> Iterator[tuple[str, bool]]:
     yield from unreadable_cases()
     yield "client call, part two", False
     for form in (*ISSUE_FORMS, *DOCUMENT_FORMS):
-        for first in dressings(form.format(12)):
+        for first, _ in dressings(form.format(12)):
             yield first, False
             yield f"{first} {first}", True
             for separator, second in product(
@@ -124,17 +129,17 @@ def entry_cases() -> Iterator[tuple[str, bool]]:
 def issue_cases() -> Iterator[tuple[str, bool]]:
     yield "plain acceptance", False
     for form in ISSUE_FORMS:
-        for first in dressings(form.format(12)):
-            yield first, False
+        for first, bare_suffix in dressings(form.format(12)):
+            yield first, bare_suffix
             for other in ISSUE_FORMS:
                 if form != other:
-                    yield f"{first} and {other.format(12)}", False
+                    yield f"{first} and {other.format(12)}", bare_suffix
                 yield f"{first} and {other.format(13)}", True
 
 
 def request_cases() -> Iterator[tuple[str, bool]]:
     yield from unreadable_cases()
-    documents = [item for form in DOCUMENT_FORMS for item in dressings(form)]
+    documents = [item for form in DOCUMENT_FORMS for item, _ in dressings(form)]
     for document in documents:
         yield document, True
     for index, (text, different) in enumerate(issue_cases()):
@@ -307,7 +312,7 @@ def test_sources_in_one_entry(
         ("[both](/issues/12,/pull/13)", "", ISSUES),
         ("https://example.org/issues/12,/pull/13", "", ISSUES),
         ("https://example.org/issues/12,https://example.org/brief", "", DOCUMENT),
-        ("#12 and https://example.org/path#/issues/12", "", ""),
+        ("#12 and https://example.org/path#/issues/12", "", DOCUMENT),
         ("#12/issues/12", "", ""),
     ],
 )
@@ -344,6 +349,8 @@ def test_unreadable_link_names_the_entry_or_coverage_row() -> None:
     row = NO_SOURCES + "- Rule, first: #12\n- Rule, second: `](`"
     assert f"Sources: entry 2: {LINK_REPAIR}" in form_errors({SECTION: entry})
     assert f"coverage row 2: {LINK_REPAIR}" in form_errors({SECTION: row})
+    wrapped = NO_SOURCES + "- Rule: " + WRAPPED_LABEL
+    assert f"coverage row 1: {LINK_REPAIR}" in form_errors({SECTION: wrapped})
 
 
 def test_plain_title() -> None:
@@ -351,6 +358,42 @@ def test_plain_title() -> None:
     assert source_errors(link, False) == []
     assert source_errors(link, True) == [DOCUMENT]
     assert source_errors(f"{link} and [brief](brief.md)", False) == [ENTRY]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("[notes](docs/issues/12.md)", DOCUMENT),
+        ("docs/issues/12.md", DOCUMENT),
+        ("https://example.org/issues/12.md", DOCUMENT),
+        ("[notes](/issues/12.)", DOCUMENT),
+        ("[notes](/issues/12.md?x=1)", DOCUMENT),
+        ("[notes](/issues/12.5)", DOCUMENT),
+        ("[notes](docs/file?next=/issues/12)", DOCUMENT),
+        ("https://example.org/docs#ref/issues/12", DOCUMENT),
+        ("[notes](/pull/13/files)", ""),
+        ("[issue](/issues/12#issuecomment-1)", ""),
+        ("[issue](/issues/12?x=1)", ""),
+        ("https://example.org/pull/13/files", ""),
+        ("/pull/13/files", DOCUMENT),
+        ("/issues/12#issuecomment-1", DOCUMENT),
+        ("/issues/12?x=1", DOCUMENT),
+        ("/issues/12.", ""),
+        ("#13 and /issues/12.", ISSUES),
+        ("/issues/12.5", DOCUMENT),
+        ("issues/12.5", ""),
+    ],
+)
+def test_issue_path_ends(tmp_path: Path, bare: str, text: str, reason: str) -> None:
+    assert source_errors(text, False) == ([ENTRY] if reason == ISSUES else [])
+    plan = ready(with_part(bare, NO_SOURCES)).replace(
+        "no product test.", f"no product test. {text}"
+    )
+    if reason:
+        with pytest.raises(ValueError, match=re.escape(reason)):
+            stage(tmp_path, plan)
+    else:
+        assert stage(tmp_path, plan) == "Ready"
 
 
 def test_a_document_definition_needs_a_source_on_its_own_line() -> None:
