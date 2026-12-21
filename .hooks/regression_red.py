@@ -12,9 +12,9 @@ from pathlib import Path, PurePosixPath
 import run_recap
 from change_size import judged_point
 from dart_test_report import dart_event_lines
-from dependency_graph import failed_locks, service_grants
+from dependency_graph import failed_locks, gate_failed, service_grants
 from gate_config import TEST_FOLDERS, Gate, Group
-from gate_times import gate_budget, gate_key
+from gate_times import gate_budget
 from plan_order import RegressionCandidate
 from process_group import install_key, run_in_group
 from project_files import KEPT
@@ -210,7 +210,7 @@ def _gate_block(
         return "language"
     if installs is not None and installs.get(install_key(group)) is False:
         return "install"
-    if gate_key(group, gate, None) in failed:
+    if gate_failed(group, gate, failed):
         return "gate"
     return None if supported_runner(root / group["path"], group, gate) else "runner"
 

@@ -818,7 +818,7 @@ def record_pass(
                     "base": start[1],
                     "time": start[2],
                     "gates": [
-                        [group["path"], gate["name"]]
+                        [install_key(group), gate["name"]]
                         for group in groups
                         for gate in group["checks"]
                     ],

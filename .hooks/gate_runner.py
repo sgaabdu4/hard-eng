@@ -231,7 +231,7 @@ def run_gate(
         return failed
     key = gate_times.gate_key(group, gate, related_base)
     limit = gate_times.gate_limit(ROOT, key, timeout)
-    name = f"{group['path']}/{gate['name']}"
+    name = gate_config.gate_name(group, gate)
     OUTPUTS.pop(name, None)
     gate_times.STOPPED_AT_LIMIT.discard(key)
     files = CHANGED_DART.get(name)
@@ -590,7 +590,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     lock = threading.Lock()
     FAILED_GATES.clear()
     config = gate_config.parse_config((ROOT / "hard-eng.gates.json").read_text())
-    all_groups = gate_config.config_groups(config)
+    all_groups = gate_config.config_groups(config, executing=True)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))

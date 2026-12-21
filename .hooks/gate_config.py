@@ -924,8 +924,36 @@ def load_groups(
         del LISTED[root]
 
 
-def config_groups(config: GateConfig) -> list[Group]:
-    return [*config["packages"], {"path": ".", "checks": config["shared"]}]
+def config_groups(config: GateConfig, *, executing: bool = False) -> list[Group]:
+    groups: list[Group] = [
+        *config["packages"],
+        {"path": ".", "checks": config["shared"]},
+    ]
+    if executing:
+        remember_names(groups)
+    return groups
+
+
+def remember_names(groups: list[Group]) -> None:
+    if (cache := KEPT.get("references")) is not None:
+        seen = set()
+        ambiguous = set()
+        for group in groups:
+            for gate in group["checks"]:
+                key = (group["path"], gate["name"])
+                if key in seen:
+                    ambiguous.add(key)
+                seen.add(key)
+        cache[("ambiguous gates",)] = ambiguous
+
+
+def gate_name(group: Group, gate: Gate) -> str:
+    ambiguous = KEPT.get("references", {}).get(("ambiguous gates",))
+    if isinstance(ambiguous, set) and (group["path"], gate["name"]) in ambiguous:
+        from process_group import _qualified_gate
+
+        return _qualified_gate(group, gate)
+    return f"{group['path']}/{gate['name']}"
 
 
 def checked_groups(
@@ -948,6 +976,7 @@ def checked_groups(
     if not count:
         raise ValueError("No checks configured; verification cannot pass")
     validate_required_checks(root, config, listed, starting, names)
+    remember_names(groups)
     from gitleaks_scan import new_commits_command
 
     for gate in config["shared"]:

@@ -812,9 +812,11 @@ def staged_formatter_files(
 def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
     if not text:
         return {}
+    from process_group import gate_selector
+
     groups = config_groups(parse_config(text, require_impact_review=False))
     return {
-        f"{group['path']}/{gate['name']}": (group["path"], gate)
+        gate_selector(group, gate, groups): (group["path"], gate)
         for group in groups
         for gate in group["checks"]
     }

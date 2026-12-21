@@ -971,6 +971,12 @@ def run_checks(
                         if future.result():
                             failed = True if failed is not None else None
                             broken.add(index)
+                            if report_root is not None:
+                                from project_files import keep
+
+                                keep("references", ("failed gates",), list).append(
+                                    ordered[index]
+                                )
                             if ordered[index][1].get("role") == "lockfiles":
                                 failed = None
                                 waiting = independent_tests(

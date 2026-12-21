@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group
+from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group, gate_name
 from project_files import GIT_LISTING, git_file, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
@@ -117,7 +117,7 @@ UNREADABLE = "unreadable report"
 
 def remember(group: Group, gate: Gate, text: str) -> str:
     """Keep a gate's output for the debt comparison and pass it on."""
-    key = f"{group['path']}/{gate['name']}"
+    key = gate_name(group, gate)
     OUTPUTS[key] = f"{OUTPUTS.get(key, '')}\n{text}"
     return text
 
@@ -560,7 +560,7 @@ def show_held(error: Exception) -> None:
 
 def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bool:
     """A gate with debt fails only on findings beyond it, or when listed ones are fixed."""
-    RAN[key := f"{group['path']}/{gate['name']}"] = failed
+    RAN[key := gate_name(group, gate)] = failed
     debt = load(root).get(key)
     if debt is None or gate.get("role") in NEVER or unjudged(root, group, gate, output):
         return failed
@@ -646,7 +646,7 @@ def recorded_gates(
     left_out: Counter[str] = Counter()
     for group in groups:
         for gate in group["checks"]:
-            key = f"{group['path']}/{gate['name']}"
+            key = gate_name(group, gate)
             if key not in failed:
                 continue
             found = fingerprints(root, group, gate, outputs.get(key, ""))
@@ -752,11 +752,7 @@ def derived(
 
 
 def gate_keys(groups: list[Group]) -> set[str]:
-    return {
-        f"{group['path']}/{gate['name']}"
-        for group in groups
-        for gate in group["checks"]
-    }
+    return {gate_name(group, gate) for group in groups for gate in group["checks"]}
 
 
 def recorded_schedules(
