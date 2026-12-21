@@ -1687,3 +1687,57 @@ fn an_empty_root_is_refused_without_a_retry_of_the_same_command() -> Tested {
     assert!(tree(&here)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn each_claude_reason_holds_for_every_refused_file_and_names_every_accepted_spelling() -> Tested {
+    let places: [(&str, &[&str], &[&[u8]]); 3] = [
+        (
+            "CLAUDE.md",
+            &["@AGENTS.md", "@./AGENTS.md"],
+            &[b"", b"@AGENTS.md\n\n", b" @AGENTS.md\n", b"# rules\n"],
+        ),
+        (
+            ".claude/CLAUDE.md",
+            &["@../AGENTS.md"],
+            &[b"", b"@AGENTS.md\n", b"@../AGENTS.md\n- more\n"],
+        ),
+        (
+            "CLAUDE.local.md",
+            &["@AGENTS.md", "@./AGENTS.md"],
+            &[b"", b"# private\n@AGENTS.md\n", b"@AGENTS.md trailing\n"],
+        ),
+    ];
+    for (name, accepted, refused_cases) in places {
+        for spelling in accepted {
+            for end in ["", "\n", "\r\n"] {
+                let root = scratch::scratch("install-claude-reason-pass")?;
+                support::write(&root, name, &format!("{spelling}{end}"))?;
+                let out = install(&root)?;
+                assert_eq!(
+                    out.status.code(),
+                    Some(0),
+                    "{name} with {spelling:?}{end:?}"
+                );
+            }
+        }
+        for bytes in refused_cases {
+            let root = scratch::scratch("install-claude-reason-refused")?;
+            support::write(&root, name, "")?;
+            fs::write(root.join(name), bytes)?;
+            let case = format!("{name} with {:?}", bytes.escape_ascii().to_string());
+            let said = refused(&root, &case)?;
+            let reason = said
+                .split_once(" Next step: ")
+                .map_or("", |(reason, _)| reason);
+            assert!(!reason.contains("exactly"), "{case}: {reason}");
+            assert!(reason.contains(" not "), "{case}: {reason}");
+            for spelling in accepted {
+                assert!(
+                    reason.contains(spelling),
+                    "{case}: {reason} lacks {spelling}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
