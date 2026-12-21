@@ -925,6 +925,29 @@ fn a_creation_error_names_the_guard_and_previous_losses() -> Result<(), Box<dyn 
 
 #[cfg(target_os = "linux")]
 #[test]
+fn acquisition_stops_at_the_first_lock_error() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let folder = crate::work::TempFolder::create("acquire-lock")?;
+    let index = folder.path().join("index");
+    let mut attempts = 0;
+    let result = IndexCopy::acquire(index.clone(), |guard| {
+        attempts += 1;
+        assert_eq!(attempts, 1, "retried a permanent lock error");
+        fs::File::create_new(guard)?;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_PATH)
+            .open(guard)
+    });
+    let error = result.err().ok_or("accepted a failed lock")?;
+    assert!(error.0.contains("cannot lock"), "{error}");
+    assert_eq!(attempts, 1);
+    assert!(!index.with_added_extension("guard").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::OpenOptionsExt;
     let folder = crate::work::TempFolder::create("guard-lock")?;
