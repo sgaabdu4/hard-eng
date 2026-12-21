@@ -160,7 +160,7 @@ Authority: Coordinator's batch 18 brief under the 20 Dec backlog request. Local 
 - [ ] Brief, limits (builder brief). No new check, no new option, no new dependency. → N/A — manual proof, inspect diff.
 - [ ] Brief, hook work (builder brief). No hook becomes slower. → N/A — manual proof, compare forced quick runs and coordinator measurements.
 - [ ] Brief, helper (builder brief). One pattern, compiled once, in one helper. → N/A — manual proof, inspect the shared implementation and its substring test.
-- [ ] Brief, call sites (builder brief). `.hooks/comments.py` gets only the import and one line. → N/A — manual proof, inspect the diff.
+- [ ] Brief, call sites (builder brief). `.hooks/comments.py` gets only the import and one line. → N/A — inspect the diff. Repair 1 ruling 2 requires an exception here. Only the diff reader still has the whole tracked and untracked texts before the added lines reach the caller.
 - [ ] Brief, dependency (builder brief). Build it after #1618. → N/A — manual proof, check order and the three-line limit in the PR checker.
 - [ ] Brief, Stop (builder brief). An edit inside one line of `.hooks/agent_hooks.py`; add no line there. → N/A — manual proof, compare line counts.
 - [ ] Brief, old checks (builder brief). No check becomes weaker. → N/A — manual proof, run existing refusal tests, with no exemptions.
