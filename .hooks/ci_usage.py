@@ -295,7 +295,11 @@ def _base_at_run(
 
 
 def _single_request(
-    root: Path, repository: str, pull: dict[str, JsonValue], opened: float
+    root: Path,
+    repository: str,
+    pull: dict[str, JsonValue],
+    opened: float,
+    revision: str,
 ) -> bool:
     from urllib.parse import quote
 
@@ -305,12 +309,35 @@ def _single_request(
     label = quote(_text(source, "label", "head"), safe="")
     endpoint = f"repos/{repository}/pulls?state=all&head={label}&per_page=100"
     candidates = _api_items(root, endpoint, "pulls", "head requests")
-    return [
+    numbers = [
         _run_identity(item, "number")
         for item in candidates
         if item.get("closed_at") is None
         or _timestamp(item.get("closed_at"), "request") >= opened
-    ] == [_run_identity(pull, "number")]
+    ]
+    number = _run_identity(pull, "number")
+    if numbers != [number]:
+        return False
+    endpoint = f"repos/{repository}/issues/{number}/events?per_page=100"
+    events = _api_items(root, endpoint, "events", "request events")
+    return not any(
+        event.get("event") == "base_ref_changed" for event in events
+    ) and any(
+        event.get("event") == "merged" and event.get("commit_id") == revision
+        for event in events
+    )
+
+
+def _same_source(run: dict[str, JsonValue], source: dict[str, JsonValue]) -> bool:
+    from shipping import _object, _repo, _text
+
+    return (
+        run.get("event") == "pull_request"
+        and run.get("head_sha") == source["sha"]
+        and run.get("head_branch") == _text(source, "ref", "head")
+        and _object(run.get("head_repository"), "run head").get("full_name")
+        == _repo(_object(source.get("repo"), "PR head").get("full_name"), "PR head")
+    )
 
 
 def _equal_base_suites(
@@ -352,7 +379,7 @@ def _equal_base_suites(
     head = _text(source, "sha", "head")
     opened = _timestamp(pull.get("created_at"), "PR")
     merged = _timestamp(pull.get("merged_at"), "PR")
-    if not _single_request(root, repository, pull, opened):
+    if not _single_request(root, repository, pull, opened, revision):
         return set()
     runs = _api_items(
         root,
@@ -363,11 +390,7 @@ def _equal_base_suites(
     suites = set()
     trees = {base: tree}
     for run in runs:
-        if (
-            run.get("event") != "pull_request"
-            or run.get("head_sha") != head
-            or run.get("head_branch") != _text(source, "ref", "head")
-        ):
+        if not _same_source(run, source):
             continue
         created = _timestamp(run.get("created_at"), "workflow run")
         if not opened <= created < merged:

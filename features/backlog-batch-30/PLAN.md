@@ -17,6 +17,7 @@ Deliverables: None
 - #1639, reproduction: In scope — a comparison whose status is `diverged`, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit
 - #1639, brief 1: In scope — accept only when the tree of that base equals the tree of the previous base
 - #1639, brief 1: In scope — When the fact is missing or cannot be read, do not accept
+- #1639, brief 1, request identity: In scope — a host fact shows that the tree they ran on equals the merged tree
 - Correction, keep the release push arm (#1662). At the base, `.hooks/ci_usage.py:665` calls line 373, which calls `covering_revision`. Line 352 alone calls `_pull_request_head`. `.hooks/reuse_evidence.py:288` and `:348` call `covering_revision` without a base. `tests/test_ci_usage.py:546` and `tests/test_reuse_evidence.py:271` need the arm: In scope — find every caller of `_pull_request_head` and every test that needs the second arm
 - #1640, suggestion 1: In scope — the secret scan of the history and the commit message check
 - #1640, problem: In scope — a secret that one commit adds and a later commit removes
@@ -120,6 +121,7 @@ Authority: Autonomous local implementation and commits under the builder brief. 
 - [ ] #1639, reproduction, a comparison whose status is `diverged`, with the base tree equal to the merge-base tree, and a pull request whose newest check run is older than the newest base commit → `tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass` a stubbed merge, check and revert refuses the old pass.
 - [ ] #1639, brief 1, accept only when the tree of that base equals the tree of the previous base → `tests/test_ci_usage.py::test_a_push_reuses_a_pr_head_that_starts_from_the_files_of_a_merged_base` the release merge keeps its pass only with host proof, including a different commit with the same tree.
 - [ ] #1639, brief 1, When the fact is missing or cannot be read, do not accept → `tests/test_ci_usage.py::test_diverged_push_needs_the_checked_base` missing or ambiguous evidence runs the work.
+- [ ] #1639, brief 1, a host fact shows that the tree they ran on equals the merged tree → `tests/test_reuse_evidence.py::test_a_diverged_base_requires_the_same_request` refuse a changed target and a different source repository.
 - [ ] Correction, 21 Dec 2026, find every caller of `_pull_request_head` and every test that needs the second arm → `tests/test_reuse_evidence.py::test_a_base_push_is_covered_by_its_merged_request_head` keep the arm for the release push and distinguish the job command. See Owners for callers and both tests.
 - [ ] #1640, suggestion 1, the secret scan of the history and the commit message check → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` a clean tip still checks the whole range, with no tests.
 - [ ] #1640, problem, a secret that one commit adds and a later commit removes → `tests/test_ci_reuse_delivery.py::test_proven_release_checks_history` the scan sees both commits and can fail the job.
@@ -187,10 +189,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: #1639 failed first on the reverted base. The focused CI usage, delivery reuse and job evidence tests now pass 220 cases. The ordinary request makes no host calls and a contained push makes four. #1640 failed first on a green tip after a failed push and on skipped history. All 24 release cases passed. All three changed test files passed 244 cases with CI set. A current task request still asks nothing.
+Evidence: #1639 failed first on the reverted base. The focused CI usage, delivery reuse and job evidence tests now pass 220 cases. The ordinary request makes no host calls and a contained push makes four. #1640 failed first on a green tip after a failed push and on skipped history. All 24 release cases passed. All three changed test files passed 244 cases with CI set. A current task request still asks nothing. After the request identity repair the two affected files passed 202 cases with CI set.
 E2E: N/A — no interactive journey, exercise CI decisions with local Git and stubbed host replies.
 Real service: Required — GitHub Actions: compare the changed host reads with real branch and workflow records before completion.
 AI calls: N/A — no model calls in CI proof.
-Retro: #1639 escaped the test gate. Kept tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass and its equal-tree neighbor. The reader corrections are covered by the plan review. #1640 escaped the same gate. Kept tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes and tests/test_ci_reuse_delivery.py::test_proven_release_checks_history. The fallback test now runs a gate. The existing lint, type and plan checks caught local edits.
+Retro: #1639 escaped the test gate. Kept tests/test_ci_usage.py::test_reverted_base_invalidates_the_pass and its equal-tree neighbor. The reader corrections are covered by the plan review. #1640 escaped the same gate. Kept tests/test_ci_reuse_delivery.py::test_release_requires_covered_pushes and tests/test_ci_reuse_delivery.py::test_proven_release_checks_history. The fallback test now runs a gate. The existing lint, type and plan checks caught local edits. The review found that changing a request target or using a run from another repository could break the host proof. Both failed first in the diverged push test. Kept them in tests/test_reuse_evidence.py::test_a_diverged_base_requires_the_same_request to stay within the file limit.
 Delivery target: Merge
 Delivery: Pending — required remote proof.

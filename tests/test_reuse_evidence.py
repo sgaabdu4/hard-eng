@@ -278,6 +278,27 @@ def test_a_base_push_is_covered_by_its_merged_request_head(
     assert lines[1] == "Reason: no covering commit: push merges no single PR."
 
 
+@pytest.mark.parametrize("fault", ["retarget", "fork"])
+def test_a_diverged_base_requires_the_same_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    _checked_base(push, push.base)
+    if fault == "retarget":
+        push.responses["issues/7/events?per_page=100"] = [
+            {"event": "base_ref_changed"},
+            {"event": "merged", "commit_id": _native(push.root, "rev-parse", "HEAD")},
+        ]
+    else:
+        push.pulls[0]["head"] = {
+            "sha": push.head,
+            "ref": "topic",
+            "label": "org:topic",
+            "repo": {"full_name": "org/other"},
+        }
+    assert reused_pull_request(push.root, push.base) is None
+
+
 def _another_tree(asked: Asked) -> None:
     (asked.root / "source.txt").write_text("changed after the pass\n")
     _native(asked.root, "commit", "-qam", "Change the merged tree")
