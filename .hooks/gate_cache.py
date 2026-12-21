@@ -16,7 +16,7 @@ from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 
-from gate_config import Gate, Group, cached_role
+from gate_config import Gate, Group, cached_role, gate_name
 from gate_times import PART_RUNS, gate_key, gate_store
 
 FORMAT = 1
@@ -149,7 +149,7 @@ def plan(
     """The cache decision for a gate of a cached role; None when its inputs cannot be named."""
     from debt import load
 
-    if load(root).get(f"{group['path']}/{gate['name']}") is not None:
+    if load(root).get(gate_name(group, gate)) is not None:
         return None
     try:
         if gate.get("role") == "security":

@@ -97,22 +97,27 @@ def service_grants(
     return grants
 
 
+def gate_failed(group: Group, gate: Gate, failed: set[str]) -> bool:
+    from gate_times import gate_key
+    from project_files import KEPT
+
+    recorded = KEPT.get("references", {}).get(("failed gates",))
+    if isinstance(recorded, list):
+        return any(group is owner and gate is broken for owner, broken in recorded)
+    return gate_key(group, gate, None) in failed
+
+
 def failed_locks(
     groups: list[Group], failed: set[str], installs: Mapping[str, bool] | None
 ) -> set[int]:
-    from gate_times import gate_key
     from process_group import install_key
-    from project_files import KEPT
 
-    recorded = KEPT.get("references", {}).get(("failed locks",))
-    if isinstance(recorded, set):
-        return recorded
     return {
         id(gate)
         for group in groups
         if not installs or not installs.get(install_key(group))
         for gate in group["checks"]
-        if gate.get("role") == "lockfiles" and gate_key(group, gate, None) in failed
+        if gate.get("role") == "lockfiles" and gate_failed(group, gate, failed)
     }
 
 
@@ -125,10 +130,7 @@ def independent_tests(
 ) -> list[int]:
     import os
 
-    from project_files import keep
-
     if root is not None and not os.environ.get("HARD_ENG_PUSH_REF"):
-        keep("references", ("failed locks",), set).add(id(lock))
         kept = [
             i
             for i in waiting
