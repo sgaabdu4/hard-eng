@@ -106,7 +106,8 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             })
             .cloned()
             .collect();
-        let had = git::files_at(&loaded.root, &loaded.base, package)?
+        let had = loaded
+            .base_files
             .iter()
             .any(|file| is_counted_test(file) && owns(&loaded.base_packages, package, file));
         if now.is_empty() && had {
@@ -134,9 +135,26 @@ pub fn run_as(
     if loaded.changes.is_empty() {
         return Ok(Summary {
             passed: true,
-            lines: vec!["hard-eng verify: pass, no file changed".into()],
+            lines: vec![
+                "hard-eng verify: pass, no file changed".into(),
+                crate::owed::end_line(&[]),
+            ],
         });
     }
+    let mut ledger = work::RunLedger::default();
+    verify_changed(options, writer, ci, &loaded, &mut ledger).or_else(|error| {
+        ledger.plan_if_missing(&loaded);
+        ledger.stopped(options, error)
+    })
+}
+
+fn verify_changed(
+    options: &Options,
+    writer: Writer,
+    ci: Option<std::ffi::OsString>,
+    loaded: &work::Loaded,
+    ledger: &mut work::RunLedger,
+) -> Result<Summary, CheckError> {
     if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
         return Err(CheckError(format!(
             "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
@@ -147,12 +165,12 @@ pub fn run_as(
     let records = work::absolute(&options.records)?;
     fs::create_dir_all(&records).map_err(io)?;
 
-    let scope = scope(&loaded)?;
+    let scope = scope(loaded)?;
     let tests = scope.tests.clone();
-    let (plans, owners) = plan_starts(&loaded, &tests);
+    let (plans, owners) = plan_starts(loaded, &tests);
     let naming = Naming {
         options,
-        loaded: &loaded,
+        loaded,
         plans: &plans,
         owners: &owners,
         left_out: left_out(options, &records),
@@ -161,13 +179,15 @@ pub fn run_as(
     let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
+    let dir = fs::canonicalize(dir).map_err(io)?;
     let (ran, tested) = if plans.is_empty() {
-        (None, test_job(&loaded, &dir, &scope, None, reuse.key())?)
+        (None, test_job(loaded, &dir, &scope, None, reuse.key())?)
     } else {
         let (ran, tested) = reuse.obtain(&naming, &dir, &scope)?;
         (Some(ran), tested)
     };
 
+    ledger.note_failure(&tested);
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -180,35 +200,40 @@ pub fn run_as(
     };
     let coverage_key = || match (&source, &reuse.named, &tested.outcome) {
         (Source::Report(parts), Some(Ok(test)), Outcome::Pass) => {
-            key::coverage(&loaded, test, parts).ok()
+            key::coverage(loaded, test, parts).map(Some)
         }
-        _ => None,
+        _ => Ok(None),
     };
-    let before = coverage_key();
-    let (covered, coverage_hit, required) = reuse.coverage(
-        &loaded,
-        &options.tools.bun,
-        &dir,
-        &source,
-        before.as_deref(),
-    )?;
+    let (before, coverage_refusal) = match coverage_key() {
+        Ok(key) => (key, None),
+        Err(cause) => (None, Some(cause)),
+    };
+    let (covered, coverage_hit, required) =
+        reuse.coverage(loaded, &options.tools.bun, &dir, &source, before.as_deref())?;
+    let lintable = work::lintable(&loaded.root, &loaded.changes);
+    let expected = jobs::selected(!lintable.is_empty(), !tested.skipped, !covered.skipped);
+    ledger.plan(&loaded.base, expected);
+    ledger.note_failure(&covered);
     if !coverage_hit && hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
             lines: vec![
                 "a file changed during the run, so no record was written".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
+                ledger.stopped_line(options),
             ],
         });
     }
     if !coverage_hit
-        && (reuse.moved(&naming, &tree) || (before.is_some() && coverage_key() != before))
+        && (reuse.moved(&naming, &tree)
+            || (before.is_some() && !coverage_key().is_ok_and(|after| after == before)))
     {
         return Ok(Summary {
             passed: false,
             lines: vec![
-                "a file that verify reads changed during the run, so nothing was stored, no record was written and no pass is given".to_owned(),
+                "a file that verify reads changed during the run, so nothing was stored, no record was written and no result is given".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
+                ledger.stopped_line(options),
             ],
         });
     }
@@ -217,7 +242,7 @@ pub fn run_as(
         && !covered.skipped
         && matches!(covered.outcome, Outcome::Pass);
     let note = reuse.finish(
-        &loaded,
+        loaded,
         ran.as_ref(),
         &tested.outcome,
         save_coverage.then_some(&covered),
@@ -241,16 +266,29 @@ pub fn run_as(
     work::store_reason(&dir, reason)?;
     let finished = [tested, covered];
     for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
-        if hit {
+        let record = if hit {
             let evidence = Evidence::StoreHit {
                 path: crate::git::shown(&job.evidence),
                 key: job.inputs.clone(),
             };
-            write_record_with(&stamp, job, evidence)?;
+            write_record_with(&stamp, job, evidence)?
         } else {
-            write_record(&stamp, job)?;
-        }
+            write_record(&stamp, job)?
+        };
+        ledger.ran(job, record);
     }
+    let refusal = match &reuse.disk {
+        Ok(disk) => {
+            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable)
+                .err()
+                .or(coverage_refusal)
+        }
+        Err(cause) => Some(cause.clone()),
+    };
+    let (label, end) = match &refusal {
+        Some(cause) => ledger.refused(cause),
+        None => ledger.finish(options, &tree),
+    };
     let mut lines: Vec<String> = finished
         .iter()
         .filter(|job| !job.skipped)
@@ -260,20 +298,29 @@ pub fn run_as(
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
         return Ok(Summary {
             passed: true,
-            lines: vec![format!(
-                "hard-eng verify: pass ({} jobs, {} test files, {} packages{store}). Records: {}",
-                finished.len(),
-                tests.len(),
-                loaded.pick.packages().len(),
-                crate::git::shown(&dir)
-            )],
+            lines: vec![
+                format!(
+                    "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
+                    finished.len(),
+                    tests.len(),
+                    loaded.pick.packages().len(),
+                    crate::git::shown(&dir)
+                ),
+                end,
+            ],
         });
     }
     lines.extend(note);
+    let retry = if refusal.is_none() {
+        ", then run hard-eng verify again"
+    } else {
+        ""
+    };
     lines.push(format!(
-        "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
+        "Next step: fix the findings above{retry}. Evidence is in {}.",
         crate::git::shown(&dir)
     ));
+    lines.push(end);
     Ok(Summary {
         passed: false,
         lines,
@@ -307,7 +354,7 @@ impl Naming<'_> {
             .tools
             .bun
             .content_hash()
-            .map_err(|error| Unnamed(error.0))?;
+            .map_err(|error| key::Repair::Tool.refuse(error.0))?;
         key::snapshot(
             &key::Inputs {
                 root: &self.loaded.root,
@@ -332,6 +379,7 @@ impl Naming<'_> {
 }
 
 struct Reuse {
+    disk: Result<key::Disk, Unnamed>,
     store: Option<Store>,
     ci: bool,
     named: Option<Result<Named, Unnamed>>,
@@ -356,18 +404,32 @@ impl Reuse {
             Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
             _ => None,
         };
-        let (tree, named) = std::thread::scope(|scope| {
+        let (tree, disk, named) = std::thread::scope(|scope| {
             let git = scope.spawn(|| hasher.hash());
-            let disk = (!naming.plans.is_empty()).then(|| naming.snapshot(store.as_ref()));
-            let tree = git
-                .join()
-                .map_err(|_| CheckError("Git snapshot failed".into()))??;
-            let named = disk.map(|result| result.map(|snapshot| snapshot.finish(&tree)));
-            Ok::<_, CheckError>((tree, named))
+            let tree = || {
+                git.join()
+                    .map_err(|_| CheckError("Git snapshot failed".into()))?
+                    .map_err(CheckError::from)
+            };
+            if naming.plans.is_empty() {
+                let disk = key::Disk::read(&naming.loaded.root, store.as_ref(), &naming.left_out);
+                return Ok::<_, CheckError>((tree()?, disk, None));
+            }
+            let snapshot = naming.snapshot(store.as_ref());
+            let tree = tree()?;
+            let (disk, named) = match snapshot {
+                Ok(snapshot) => {
+                    let (named, disk) = snapshot.finish_with_disk(&tree);
+                    (Ok(disk), Ok(named))
+                }
+                Err(error) => (Err(error.clone()), Err(error)),
+            };
+            Ok((tree, disk, Some(named)))
         })?;
         Ok((
             tree,
             Reuse {
+                disk,
                 store,
                 ci,
                 named,
@@ -480,7 +542,7 @@ impl Reuse {
         };
         let named = match named {
             Ok(named) => named,
-            Err(Unnamed(why)) => return Some(format!("result store: not used ({why})")),
+            Err(cause) => return Some(format!("result store: not used ({})", cause.0)),
         };
         let finish = |message: String| {
             if let Some(job) = coverage
@@ -501,7 +563,7 @@ impl Reuse {
         );
         let refused = |why: &str| Some(format!("result store: {miss}, not stored ({why})"));
         let (Some(ran), Outcome::Pass) = (ran, outcome) else {
-            return refused("the test job did not pass");
+            return refused("the test job failed");
         };
         match save(store, &named.key, ran, loaded, required) {
             Ok(Saved::Stored) => finish(format!("result store: {miss}, stored, key {}", named.key)),
@@ -669,6 +731,18 @@ fn start_bun(
         },
         log,
     ))
+}
+
+pub(crate) fn test_settings(loaded: &work::Loaded, scope: &Scope) -> Result<(), Unnamed> {
+    if scope.tests.is_empty() {
+        return Ok(());
+    }
+    let (plans, owners) = plan_starts(loaded, &scope.tests);
+    key::test_settings(
+        loaded,
+        &owners,
+        plans.iter().map(|plan| plan.folder.as_str()),
+    )
 }
 
 fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, BTreeSet<String>) {

@@ -134,6 +134,7 @@ pub struct Loaded {
     pub head_packages: BTreeSet<String>,
     pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
+    pub(crate) base_files: Vec<String>,
     pub bunfigs: Vec<String>,
 }
 
@@ -149,7 +150,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     refuse_nested_settings(&head_packages, &bunfigs)?;
     refuse_unsupported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
-    let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
+    let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
     refuse_orphans(&root, &head_packages, &base_packages)?;
     refuse_other_bunfigs(&listed, &head_packages)?;
@@ -162,6 +163,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         head_packages,
         listed,
         base_packages,
+        base_files,
         bunfigs,
     })
 }
@@ -498,12 +500,13 @@ fn pick_packages(
     base: &str,
     paths: &[String],
     forced: Vec<Cause>,
-) -> Result<(Pick, BTreeSet<String>), CheckError> {
+) -> Result<(Pick, BTreeSet<String>, Vec<String>), CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
-    git::write_base_manifests(root, base, folder.path())?;
+    let files = git::write_base_manifests(root, base, folder.path())?;
     Ok((
         graph::pick_with(folder.path(), root, &[], paths, forced),
         graph::packages(folder.path()),
+        files,
     ))
 }
 
@@ -595,7 +598,7 @@ pub struct Stamp<'a> {
     pub changes: &'a [Change],
 }
 
-pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
+pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<Record, CheckError> {
     let evidence = Evidence::ToolReport {
         path: crate::git::shown(&job.evidence),
     };
@@ -606,7 +609,7 @@ pub fn write_record_with(
     stamp: &Stamp<'_>,
     job: &Job,
     evidence: Evidence,
-) -> Result<(), CheckError> {
+) -> Result<Record, CheckError> {
     let result = match (&job.outcome, job.skipped) {
         (_, true) => Verdict::Skipped,
         (Outcome::Pass, false) => Verdict::Success,
@@ -635,7 +638,8 @@ pub fn write_record_with(
     let text = record
         .to_json()
         .map_err(|error| CheckError(format!("a record cannot be written: {error}")))?;
-    fs::write(stamp.dir.join(format!("{}.json", job.name)), text).map_err(io)
+    fs::write(stamp.dir.join(format!("{}.json", job.name)), text).map_err(io)?;
+    Ok(record)
 }
 
 pub fn describe(job: &Job) -> Vec<String> {
@@ -669,5 +673,173 @@ pub fn describe(job: &Job) -> Vec<String> {
             }
             lines
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RunLedger {
+    base: String,
+    expected: Vec<crate::jobs::Expected>,
+    failed: std::collections::BTreeSet<&'static str>,
+    records: std::collections::BTreeMap<String, Result<Record, String>>,
+    keys: std::collections::BTreeMap<String, Option<String>>,
+}
+
+impl RunLedger {
+    pub(crate) fn plan(&mut self, base: &str, expected: Vec<crate::jobs::Expected>) {
+        self.base = base.into();
+        self.expected = expected;
+    }
+
+    pub(crate) fn plan_if_missing(&mut self, loaded: &Loaded) {
+        if self.expected.is_empty()
+            && let Ok(expected) = crate::jobs::expected(loaded)
+        {
+            self.plan(&loaded.base, expected);
+        }
+    }
+
+    pub(crate) fn note_failure(&mut self, job: &Job) {
+        if !job.skipped {
+            self.note_outcome(job.name, &job.outcome);
+        }
+    }
+
+    pub(crate) fn note_outcome(&mut self, name: &'static str, outcome: &Outcome) {
+        if *outcome != Outcome::Pass {
+            self.failed.insert(name);
+        }
+    }
+
+    pub(crate) fn stopped(
+        &self,
+        options: &crate::check::Options,
+        error: CheckError,
+    ) -> Result<Summary, CheckError> {
+        if self.expected.is_empty() {
+            return Err(error);
+        }
+        Ok(Summary {
+            passed: false,
+            lines: vec![format!("hard-eng: {error}"), self.stopped_line(options)],
+        })
+    }
+
+    pub(crate) fn stopped_line(&self, options: &crate::check::Options) -> String {
+        use crate::owed::{Line, State, Why, command};
+        let (root, records) = Self::folders(options);
+        let lines: Vec<_> = self
+            .expected
+            .iter()
+            .map(|item| {
+                let job = item.job.clone();
+                let state = if self.failed.contains(job.as_str()) {
+                    State::Failed
+                } else if let Some(command) = command(&job, &self.base, root, records) {
+                    State::Owed {
+                        why: Why::RunStopped,
+                        command,
+                    }
+                } else {
+                    State::Owed {
+                        why: Why::NoHost,
+                        command: "no command exists yet".into(),
+                    }
+                };
+                Line { job, state }
+            })
+            .collect();
+        crate::owed::end_line(&lines)
+    }
+
+    pub(crate) fn refused(&self, cause: &crate::key::Unnamed) -> (&'static str, String) {
+        (
+            "ran",
+            crate::owed::refused(&self.expected, &self.failed, cause),
+        )
+    }
+
+    pub(crate) fn ran(&mut self, job: &Job, record: Record) {
+        self.keys.insert(job.name.into(), Some(job.inputs.clone()));
+        self.records.insert(job.name.into(), Ok(record));
+    }
+
+    pub(crate) fn prior(&mut self, dir: &Path, name: &str, key: String) {
+        self.keys.insert(name.into(), Some(key));
+        let path = dir.join(format!("{name}.json"));
+        let record = match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => Err(e.to_string()),
+            Ok(m) if !m.is_file() => Err("not a regular record".into()),
+            Ok(_) => fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| Record::from_json(&text).map_err(|e| e.to_string())),
+        };
+        self.records.insert(name.into(), record);
+    }
+
+    fn folders(options: &crate::check::Options) -> (Option<&Path>, Option<&Path>) {
+        let root = (options.root != Path::new(".")).then_some(options.root.as_path());
+        let defaults = options
+            .tools
+            .store
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|d| d.join("records"));
+        let records =
+            (defaults.as_ref() != Some(&options.records)).then_some(options.records.as_path());
+        (root, records)
+    }
+
+    pub(crate) fn finish(
+        &self,
+        options: &crate::check::Options,
+        tree: &str,
+    ) -> (&'static str, String) {
+        let (root, records) = Self::folders(options);
+        let lines = crate::owed::ledger(
+            &self.expected,
+            &self.records,
+            &self.keys,
+            tree,
+            &self.base,
+            root,
+            records,
+        );
+        let label = if lines
+            .iter()
+            .all(|line| line.state == crate::owed::State::Passed)
+        {
+            "pass"
+        } else {
+            "ran"
+        };
+        (label, crate::owed::end_line(&lines))
+    }
+}
+
+#[cfg(test)]
+mod prior_tests {
+    use super::*;
+
+    #[test]
+    fn a_non_regular_record_is_rejected_before_reading() -> Result<(), CheckError> {
+        let folder = TempFolder::create("record-kind")?;
+        fs::create_dir(folder.path().join("job.json")).map_err(io)?;
+        let mut ledger = RunLedger::default();
+        ledger.prior(folder.path(), "job", "current".into());
+        assert_eq!(ledger.records["job"], Err("not a regular record".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_errors_other_than_absence_are_unreadable() -> Result<(), CheckError> {
+        let folder = TempFolder::create("record-read")?;
+        let file = folder.path().join("file");
+        fs::write(&file, "").map_err(io)?;
+        let mut ledger = RunLedger::default();
+        ledger.prior(&file, "job", "current".into());
+        assert!(matches!(ledger.records.get("job"), Some(Err(_))));
+        Ok(())
     }
 }

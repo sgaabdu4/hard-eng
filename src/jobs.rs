@@ -35,6 +35,14 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
     let has_tests = verify::scope(loaded)?.runs();
     let has_changed_source = covered::has_changed_source(loaded)?;
+    Ok(selected(has_lintable, has_tests, has_changed_source))
+}
+
+pub(crate) fn selected(
+    has_lintable: bool,
+    has_tests: bool,
+    has_changed_source: bool,
+) -> Vec<Expected> {
     let wanted = [
         (FORMAT, has_lintable),
         (LINT, has_lintable),
@@ -43,14 +51,14 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
         (TEST, has_tests),
         (COVERED, has_changed_source),
     ];
-    Ok(wanted
+    wanted
         .into_iter()
         .filter(|(_, needed)| *needed)
         .map(|(job, _)| Expected {
             workflow: WORKFLOW.to_owned(),
             job: job.to_owned(),
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, CheckError> {

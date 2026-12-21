@@ -14,6 +14,7 @@ pub enum State {
 pub enum Why {
     NoHost,
     NoKey,
+    RunStopped,
     OtherInputs,
     NoRecord,
     OtherTree,
@@ -28,6 +29,7 @@ impl Why {
         match self {
             Self::NoHost => "no-host",
             Self::NoKey => "no-key",
+            Self::RunStopped => "run-stopped",
             Self::OtherInputs => "other-inputs",
             Self::NoRecord => "no-record",
             Self::OtherTree => "other-tree",
@@ -146,6 +148,10 @@ pub fn end_line(lines: &[Line]) -> String {
             }
         }
     }
+    counts(passed, &failed, &owed)
+}
+
+fn counts(passed: usize, failed: &[&str], owed: &[String]) -> String {
     let mut text = format!("{passed} passed here, {} failed", failed.len());
     if !failed.is_empty() {
         text.push_str(": ");
@@ -157,4 +163,91 @@ pub fn end_line(lines: &[Line]) -> String {
         text.push_str(&owed.join(", "));
     }
     text
+}
+
+pub(crate) fn refused(
+    expected: &[jobs::Expected],
+    failures: &std::collections::BTreeSet<&str>,
+    cause: &crate::key::Unnamed,
+) -> String {
+    let mut failed = Vec::new();
+    let mut owed = Vec::new();
+    for item in expected {
+        if failures.contains(item.job.as_str()) {
+            failed.push(item.job.as_str());
+        } else {
+            owed.push(format!("{} (digest-refused)", item.job));
+        }
+    }
+    let line = counts(0, &failed, &owed);
+    use crate::key::Repair;
+    let repair = match cause.1 {
+        Repair::Records => "Move the store and records folders outside the project.",
+        Repair::Install => "Install the project packages.",
+        Repair::Repository => "Run from a project inside the repository.",
+        Repair::Retry => "Retry with the project files available and unchanged.",
+        Repair::Ancestor => "Move the project out from under that Bun input.",
+        Repair::Nested => "Move the nested repository outside the project.",
+        Repair::Link => "Fix the link so it resolves to a project file or folder outside .git.",
+        Repair::Name => "Use UTF-8 names for project files and links.",
+        Repair::Special => "Move special files outside the project.",
+        Repair::Changed => "Finish editing the file before retrying.",
+        Repair::Read => "Fix the input error and make the project files readable before retrying.",
+        Repair::ProjectFile => "Use a regular project file with no links in its path.",
+        Repair::Unsupported => {
+            "The key does not read this setting yet. The jobs stay owed until it does."
+        }
+        Repair::Json => "Fix the JSON in the settings file.",
+        Repair::Extends => "Set extends to a path or a list of paths.",
+        Repair::Chain => "Reduce the settings chain to at most 64 files.",
+        Repair::Graph => "Fix the workspace package names and dependencies.",
+        Repair::Text => "Save the settings file as UTF-8 text.",
+        Repair::Bunfig => "Fix the TOML in the Bun settings file.",
+        Repair::Preload => "Use a plain ./ path to a project file for the preload.",
+        Repair::Source => "Keep the source file in a package named by the test key.",
+        Repair::Tool => "Make the pinned Bun executable readable.",
+    };
+    let cause = cause.0.replace(['\r', '\n'], " ");
+    format!("{line}. Digest refused ({cause}). {repair}")
+}
+
+#[test]
+fn a_refusal_keeps_failures_and_prints_one_line_for_each_repair() {
+    let expected = [jobs::FORMAT, jobs::TEST].map(|job| jobs::Expected {
+        workflow: jobs::WORKFLOW.into(),
+        job: job.into(),
+    });
+    let failed = std::collections::BTreeSet::from([jobs::FORMAT]);
+    use crate::key::Repair;
+    for (kind, repair) in [
+        (
+            Repair::Read,
+            "Fix the input error and make the project files readable before retrying.",
+        ),
+        (Repair::Install, "Install the project packages."),
+        (
+            Repair::Repository,
+            "Run from a project inside the repository.",
+        ),
+        (
+            Repair::Retry,
+            "Retry with the project files available and unchanged.",
+        ),
+        (Repair::Changed, "Finish editing the file before retrying."),
+        (Repair::Text, "Save the settings file as UTF-8 text."),
+        (Repair::Bunfig, "Fix the TOML in the Bun settings file."),
+        (Repair::Tool, "Make the pinned Bun executable readable."),
+        (
+            Repair::Source,
+            "Keep the source file in a package named by the test key.",
+        ),
+    ] {
+        let cause = kind.refuse("a\nb\rc");
+        assert_eq!(
+            refused(&expected, &failed, &cause),
+            format!(
+                "0 passed here, 1 failed: js-format, 1 owed: js-test (digest-refused). Digest refused (a b c). {repair}"
+            )
+        );
+    }
 }

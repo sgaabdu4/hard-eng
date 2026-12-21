@@ -1074,7 +1074,7 @@ fn an_edit_during_the_run_stores_nothing_and_gives_no_pass() -> Fine {
     for _ in 0..2 {
         let said = failed(&repo)?;
         assert!(said.contains("changed during the run"), "{said}");
-        assert!(said.contains("no pass is given"), "{said}");
+        assert!(said.contains("no result is given"), "{said}");
         assert!(entries(&repo).is_empty(), "{:?}", entries(&repo));
         assert!(repo.records(&["js-test"])?.is_empty());
     }

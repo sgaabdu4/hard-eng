@@ -1,5 +1,6 @@
 use super::{
-    MODE_BITS, Store, Unnamed, above_root, git, installed, join, sha256_hex, text_of, unnamed, work,
+    MODE_BITS, Repair, Store, Unnamed, above_root, git, installed, join, sha256_hex, text_of,
+    unnamed, work,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -36,10 +37,9 @@ impl Stat {
     ) -> Result<Self, Unnamed> {
         let m = metadata.map_err(|e| unnamed(format!("{}: {e}", git::shown(path))))?;
         if !m.is_file() {
-            return Err(unnamed(format!(
-                "{} is not a regular file",
-                git::shown(path)
-            )));
+            return Err(
+                Repair::Special.refuse(format!("{} is not a regular file", git::shown(path)))
+            );
         }
         Ok(Self {
             size: m.len(),
@@ -180,7 +180,7 @@ impl Entry {
             let bytes = fs::read(&file)
                 .map_err(|e| unnamed(format!("{} cannot be read: {e}", self.path)))?;
             if Stat::read(&file)? != stat {
-                return Err(unnamed(format!("{} changed while reading", self.path)));
+                return Err(Repair::Changed.refuse(format!("{} changed while reading", self.path)));
             }
             self.value = sha256_hex(&bytes);
         }
@@ -234,15 +234,15 @@ impl Disk {
         if exclude.iter().any(|p| p.starts_with(&root))
             || store.is_some_and(|s| s.stats(&root).starts_with(&root))
         {
-            return Err(unnamed("the store or records folder is inside the project"));
+            return Err(Repair::Records.refuse("the store or records folder is inside the project"));
         }
         above_root(&root)?;
         if !installed(project, &root) {
-            return Err(unnamed("nothing is installed"));
+            return Err(Repair::Install.refuse("nothing is installed"));
         }
         let prefix = project
             .strip_prefix(&root)
-            .map_err(|_| unnamed("project is outside the repository"))?;
+            .map_err(|_| Repair::Repository.refuse("project is outside the repository"))?;
         Self::scan(&root, prefix, store, |_| Ok(()))
     }
 
@@ -284,7 +284,9 @@ impl Disk {
             }
             current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
             match index {
-                Some(task) => task.join().map_err(|_| unnamed("index read failed")),
+                Some(task) => task
+                    .join()
+                    .map_err(|_| Repair::Retry.refuse("index read failed")),
                 None => Ok(None),
             }
         })?;
@@ -348,7 +350,7 @@ fn in_parallel(
         }
         for task in workers {
             task.join()
-                .map_err(|_| unnamed("a file could not be checked"))??;
+                .map_err(|_| Repair::Retry.refuse("a file could not be checked"))??;
         }
         Ok(())
     })
@@ -374,14 +376,12 @@ fn walk(
         let name = entry
             .file_name()
             .into_string()
-            .map_err(|_| unnamed(format!("a name in {dir} is not UTF-8")))?;
+            .map_err(|_| Repair::Name.refuse(format!("a name in {dir} is not UTF-8")))?;
         if name == ".git" {
             if dir.is_empty() {
                 continue;
             }
-            return Err(unnamed(format!(
-                "{dir} is a submodule or nested repository"
-            )));
+            return Err(Repair::Nested.refuse(format!("{dir} is a submodule or nested repository")));
         }
         let path = join(dir, &name);
         let kind = entry.file_type().map_err(error)?;
@@ -398,12 +398,11 @@ fn walk(
             } else {
                 "R3"
             };
-            let target = entry
-                .path()
-                .canonicalize()
-                .map_err(|_| unnamed(format!("{rule}: the link {path} points at nothing")))?;
+            let target = entry.path().canonicalize().map_err(|_| {
+                Repair::Link.refuse(format!("{rule}: the link {path} points at nothing"))
+            })?;
             if !target.starts_with(root) || target.starts_with(root.join(".git")) {
-                return Err(unnamed(format!(
+                return Err(Repair::Link.refuse(format!(
                     "{rule}: the link {path} points outside the project"
                 )));
             }
@@ -412,12 +411,12 @@ fn walk(
                 text_of(&fs::read_link(entry.path()).map_err(error)?)?,
                 target
                     .strip_prefix(root)
-                    .map_err(|_| unnamed("link leaves repository"))?
+                    .map_err(|_| Repair::Link.refuse("link leaves repository"))?
             )
         } else if kind.is_file() {
             String::new()
         } else {
-            return Err(unnamed(format!("{path} is not a regular file")));
+            return Err(Repair::Special.refuse(format!("{path} is not a regular file")));
         };
         let stat = if workers > 0 && kind.is_file() && remaining > 0 {
             remaining -= 1;
@@ -447,7 +446,7 @@ fn walk(
         for task in tasks {
             entries.extend(
                 task.join()
-                    .map_err(|_| unnamed("directory walk failed"))??,
+                    .map_err(|_| Repair::Retry.refuse("directory walk failed"))??,
             );
         }
         Ok(())

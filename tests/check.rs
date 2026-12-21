@@ -147,8 +147,8 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
         text(&out.stderr)
     );
     let line = text(&out.stdout);
-    assert_eq!(line.lines().count(), 1, "{line}");
-    assert!(line.starts_with("hard-eng check: pass"), "{line}");
+    assert_eq!(line.lines().count(), 2, "{line}");
+    assert!(line.starts_with("hard-eng check: ran"), "{line}");
     assert!(line.contains("3 packages"), "{line}");
     assert_eq!(fs::read(repo.root.join(".git/index"))?, index_before);
 
@@ -212,7 +212,7 @@ fn a_format_fault_is_refused_by_the_format_job() -> Result<(), Box<dyn Error>> {
     assert!(
         errors
             .lines()
-            .last()
+            .nth_back(1)
             .is_some_and(|last| last.starts_with("Next step:")),
         "{errors}"
     );

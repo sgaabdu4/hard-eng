@@ -1,5 +1,5 @@
 use crate::git::{self, TreeHasher};
-use crate::key::{Disk, Unnamed};
+use crate::key::{Disk, Repair, Unnamed};
 use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
@@ -151,7 +151,8 @@ impl Packages {
     }
 
     fn options(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<(), Unnamed> {
-        let error = || Unnamed(format!("unsupported settings in {}", git::shown(path)));
+        let error =
+            || Repair::Unsupported.refuse(format!("unsupported settings in {}", git::shown(path)));
         if !chain.insert(path.to_owned()) {
             return Err(error());
         }
@@ -175,7 +176,8 @@ impl Packages {
                     .resolve(path, uri)
                     .filter(|p| p.is_file() && p.canonicalize().as_ref().ok() == Some(p))
                     .ok_or_else(|| {
-                        Unnamed(format!("unresolved include {uri} in {}", git::shown(path)))
+                        Repair::ProjectFile
+                            .refuse(format!("unresolved include {uri} in {}", git::shown(path)))
                     })?;
                 self.options(&target, chain)?;
             }
@@ -312,6 +314,7 @@ pub(crate) fn run(
     options: &crate::check::Options,
     writer: &Writer,
     store: Option<&Store>,
+    ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     git::refuse_hidden(&root)?;
@@ -320,9 +323,19 @@ pub(crate) fn run(
     if changes.is_empty() {
         return Ok(Summary {
             passed: true,
-            lines: vec!["hard-eng check: pass, no file changed".into()],
+            lines: vec![
+                "hard-eng check: pass, no file changed".into(),
+                crate::owed::end_line(&[]),
+            ],
         });
     }
+    ledger.plan(
+        &base,
+        vec![jobs::Expected {
+            workflow: jobs::WORKFLOW.into(),
+            job: jobs::ANALYZE.into(),
+        }],
+    );
     let sdk = dart_sdk(&root, store)?;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
@@ -359,6 +372,7 @@ pub(crate) fn run(
         })?;
         fs::write(&evidence, &output.stdout).map_err(io)?;
         let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
+        ledger.note_outcome(jobs::ANALYZE, &outcome);
         let mut refusal = None;
         let mut seen = BTreeSet::new();
         let after = |file: &Path, repository: &Path, packages: &Packages| {
@@ -367,9 +381,13 @@ pub(crate) fn run(
             }
         };
         if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
-            return Err(CheckError(
-                "an analyzer input changed during the run".into(),
-            ));
+            return Ok(Summary {
+                passed: false,
+                lines: vec![
+                    "hard-eng: an analyzer input changed during the run".into(),
+                    ledger.stopped_line(options),
+                ],
+            });
         }
         if let Some(reason) = refusal {
             key = Err(reason);
@@ -403,7 +421,7 @@ pub(crate) fn run(
         base: &base,
         changes: &changes,
     };
-    if hit {
+    let record = if hit {
         work::write_record_with(
             &stamp,
             &job,
@@ -411,15 +429,17 @@ pub(crate) fn run(
                 path: git::shown(&job.evidence),
                 key: job.inputs.clone(),
             },
-        )?;
+        )?
     } else {
-        work::write_record(&stamp, &job)?;
-    }
+        work::write_record(&stamp, &job)?
+    };
+    ledger.ran(&job, record);
     let mut lines = work::describe(&job);
     lines.push(format!(
         "hard-eng check: {} (dart-analyze, result store: {reason}). Records: {}",
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));
+    lines.push(ledger.finish(options, &tree).1);
     Ok(Summary { passed, lines })
 }
