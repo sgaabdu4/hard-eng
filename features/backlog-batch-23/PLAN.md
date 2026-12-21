@@ -9,7 +9,7 @@ Journeys: N/A — command output and exit status only.
 
 ## Sources + coverage
 
-Sources: Issue #1642 (`issue-1642.md`), read in full; batch 23 builder brief of 21 Dec 2026 (`builder-brief.md`), read in full.
+Sources: Issue #1642 (`issue-1642.md`), read in full; batch 23 builder brief of 21 Dec 2026 (`builder-brief.md`), read in full; review round 1 and the coordinator's repair 1 ruling of 21 Dec 2026, read in full.
 Reviewer: A second reader of both sources and this plan found no wrong statuses or unsupported rules. Added the issue exit reference, separate return rows, the conditional file and removal rules, handover, Learn, order and partial-fix reporting.
 Deliverables: None
 
@@ -20,7 +20,11 @@ Deliverables: None
 - Brief rule 1, reviewing session: In scope — The reviewing session (the `--task` path) keeps its codes: say what they are and prove it with a test.
 - Brief rule 2 and #1642 suggestion 1: In scope — When the review holds lines that block, print one head line with their count, then each blocking line word for word, before the "Not blocking" part.
 - Brief tests, plural: In scope — Two blocking lines: the plural head line.
-- Brief rule 2, no place: In scope — A `must fix` with no place (the `unplaced_must_fix` case): print the head line with the reviewer file path in place of the lines; do not guess a line.
+- Repair 1, replacing brief rule 2 for points without a place: In scope — two placeless `must fix` lines and `VERDICT: findings` print the plural head line and both lines
+- Repair 1, order: In scope — one placed and one placeless print "2 must fix points are open" and both lines, placed first
+- Repair 1, single point: In scope — one placeless prints the singular line and that line
+- Repair 1, excluded point: In scope — a placeless line marked `Not counted` is not printed and not counted
+- Repair 1, one reader: In scope — `unplaced_must_fix` and the new list use the same function, with no second copy of the rule.
 - Brief tests and #1642 suggestion 3: In scope — A record with only lines that do not block: today's output word for word, code 0.
 - Brief tests, carry: In scope — A carried record (`carried`) with outcome `clean` after a plan-only commit: code 0, as today.
 - Brief rule 3: In scope — `finding_lines` already decides which lines block. Use it; write no second parser.
@@ -54,7 +58,7 @@ Deliverables: None
 
 Owners: `.hooks/challenge.py` saves and prints results. `.hooks/challenge_host.py` shows records in both working routes and accepts reviewer answers.
 Same cause: #1533 separated follow-ups but left blocking output and status unchanged. Searched both modules and their callers. Fix fresh, replayed and retained findings together.
-Single source: Searched `.hooks/` and the shipping and planning skills. Keep `finding_lines` and `unplaced_must_fix` as the readers. Use the recorded outcome for the working result.
+Single source: Searched `.hooks/` and the shipping and planning skills. Keep `finding_lines` for placed lines and `_placeless_point` for each unplaced line. Use the recorded outcome for the working result.
 
 ## Decisions + authorization
 
@@ -71,7 +75,11 @@ Authority: Autonomous — the batch brief assigns local commits and checks to th
 - [x] Logic: The reviewing session (the `--task` path) keeps its codes: say what they are and prove it with a test. (Brief rule 1, reviewing session) → `tests/test_challenge_host.py::test_a_host_session_takes_the_task_and_its_answer_is_the_record` and `tests/test_challenge_host.py::test_code_gates_before_review` prove successful task and hand-in for findings and clean. `tests/test_challenge_host.py::test_an_answer_without_an_exact_verdict_is_handed_in_again` covers refusal.
 - [x] Logic: When the review holds lines that block, print one head line with their count, then each blocking line word for word, before the "Not blocking" part. (Brief rule 2 and #1642 suggestion 1) → `tests/test_challenge_worth_fixing.py::test_finished_review_shows_blockers_before_follow_ups` checks `Blocking: 1 must fix point is open. Fix or decline each one:`.
 - [x] Logic: Two blocking lines: the plural head line. (Brief tests, plural) → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings` checks `Blocking: 2 must fix points are open. Fix or decline each one:` and both lines.
-- [x] Logic: A `must fix` with no place (the `unplaced_must_fix` case): print the head line with the reviewer file path in place of the lines; do not guess a line. (Brief rule 2, no place) → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings` checks the path and nonzero code.
+- [ ] Logic: two placeless `must fix` lines and `VERDICT: findings` print the plural head line and both lines (repair 1, case 1) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the exact text and count.
+- [ ] Logic: one placed and one placeless print "2 must fix points are open" and both lines, placed first (repair 1, case 2) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the order.
+- [ ] Logic: one placeless prints the singular line and that line (repair 1, case 3) → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings` checks the line, the path only in the reviewer header and the nonzero code.
+- [ ] Logic: a placeless line marked `Not counted` is not printed and not counted (repair 1, case 4) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the remaining point.
+- [ ] Logic: `unplaced_must_fix` and the new list use the same function, with no second copy of the rule. (repair 1, one reader) → `tests/test_challenge_worth_fixing.py::test_blocking_lines_without_a_place` checks the saved review and output.
 - [x] Logic: A record with only lines that do not block: today's output word for word, code 0. (Brief tests and #1642 suggestion 3) → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them` compares the text.
 - [x] Logic: A carried record (`carried`) with outcome `clean` after a plan-only commit: code 0, as today. (Brief tests, carry) → `tests/test_challenge_carry.py::test_plan_or_doc_only_commits_after_a_clean_review_carry_without_a_model_call` checks both routes.
 - [x] Logic: `finding_lines` already decides which lines block. Use it; write no second parser. (Brief rule 3) → `tests/test_challenge_worth_fixing.py::test_a_finding_line_with_no_weight_blocks` and diff inspection.
