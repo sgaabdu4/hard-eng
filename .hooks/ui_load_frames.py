@@ -309,7 +309,8 @@ def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
         ]
         shown = min(len(group), sum(control["words"] == words for control in fixed))
         late = shown - len(covered) - len(same)
-        found += [{"rule": "late-control", "at": group[0]["at"][:30]}] * late
+        finding: Finding = {"rule": "late-control", "at": group[0]["at"][:30]}
+        found += [finding] * late
     return found
 
 
