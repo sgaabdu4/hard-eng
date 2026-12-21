@@ -574,10 +574,16 @@ def newest_run(
     return max(runs, key=lambda run: _run_identity(run, field))
 
 
-def _check_revision(run: dict[str, JsonValue], revision: str) -> None:
+def _check_revision(
+    run: dict[str, JsonValue], revision: str, allowed_suites: set[int] | None = None
+) -> None:
     value = run.get("head_sha")
     if not isinstance(value, str) or value.lower() != revision:
         raise ShippingError("required check is stale")
+    if allowed_suites is not None:
+        suite = _object(run.get("check_suite"), "check suite")
+        if _run_identity(suite, "id") not in allowed_suites:
+            raise ShippingError("PR checks ran on a different base tree")
 
 
 def _pending(
@@ -629,6 +635,7 @@ def _checks(
     completed_only: bool = False,
     push_only: bool = False,
     branch: str | None = None,
+    allowed_suites: set[int] | None = None,
 ) -> None:
     endpoint = (
         f"repos/{repository}/commits/{revision}/check-runs?per_page=100&filter=all"
@@ -657,9 +664,7 @@ def _checks(
     failed: FailedCheck | None = None
     running: PendingCheck | None = None
     for name, candidates in by_name.items():
-        run: dict[str, JsonValue] = (
-            newest_run(_from_push(candidates, suites)) if candidates else {}
-        )
+        run = newest_run(_from_push(candidates, suites)) if candidates else {}
         stopped = push_only and run.get("conclusion") == "cancelled"
         if not candidates or stopped:
             from delivered_wait import held
@@ -672,7 +677,7 @@ def _checks(
             and run["output"].get("truncated") is True
         ):
             raise ShippingError(f"required check truncated: {name}")
-        _check_revision(run, revision)
+        _check_revision(run, revision, allowed_suites)
         if run.get("status") != "completed":
             running = running or _pending(
                 root, repository, run, policy["ci_seconds"], explain
