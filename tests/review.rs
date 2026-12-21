@@ -2,6 +2,8 @@ use hard_eng::review::{
     Changed, Decision, Decline, Entry, Fault, FileState, Finding, Kind, Loop, Origins, Place,
     Point, Reply, Step, decide,
 };
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -76,11 +78,23 @@ fn reply_text(findings: &str) -> String {
     format!(r#"{{"findings":[{findings}]}}"#)
 }
 
-fn refusal(text: &str) -> String {
-    match Reply::from_json(text) {
-        Ok(reply) => format!("read as {reply:?}"),
+fn said<T: std::fmt::Debug>(read: Result<T, serde_json::Error>) -> String {
+    match read {
+        Ok(value) => format!("read as {value:?}"),
         Err(error) => error.to_string(),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct Stored<T> {
+    #[serde(rename = "value")]
+    _value: T,
+}
+
+fn stored<T: DeserializeOwned + std::fmt::Debug>(value: &str) -> String {
+    said(serde_json::from_str::<Stored<T>>(&format!(
+        r#"{{"value":{value}}}"#
+    )))
 }
 
 #[test]
@@ -115,9 +129,8 @@ fn a_reply_may_leave_out_the_point_the_line_and_the_other_places() -> Result<(),
     Ok(())
 }
 
-#[test]
-fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
-    let planted = [
+fn form_faults() -> Vec<(String, String)> {
+    [
         (
             r#""kind":"must_fix""#,
             r#""kind":"maybe""#,
@@ -128,6 +141,11 @@ fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
             r#""claim":"c","score":1"#,
             "unknown field `score`",
         ),
+        (
+            r#""claim":"c""#,
+            r#""claim":"c","claim":"d""#,
+            "duplicate field `claim`",
+        ),
         (r#""line":7"#, r#""row":7"#, "unknown field `row`"),
         (r#""trigger":"t","#, "", "missing field `trigger`"),
         (r#""kind":"must_fix","#, "", "missing field `kind`"),
@@ -136,29 +154,22 @@ fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
         (r#""line":7"#, r#""line":-1"#, "integer `-1`"),
         (r#""point":null"#, r#""point":0"#, "nonzero"),
         (r#""point":null"#, r#""point":"1""#, "invalid type: string"),
-        ("src/a.rs", "", "the file name is empty"),
-        ("src/b.rs", "", "the file name is empty"),
-        ("src/a.rs", "./src/a.rs", "not a plain path"),
-        ("src/a.rs", "src/../a.rs", "not a plain path"),
-        ("src/a.rs", "src//a.rs", "not a plain path"),
-        ("src/a.rs", "/src/a.rs", "not a plain path"),
-        ("src/b.rs", "src/", "not a plain path"),
-    ];
-    for (from, to, fault) in planted {
+    ]
+    .iter()
+    .map(|(from, to, fault)| {
         let text = FINDING.replacen(from, to, 1);
         assert_ne!(text, FINDING, "{from}");
-        let said = refusal(&reply_text(&text));
-        assert!(said.contains(fault), "{to}: {said}");
-    }
+        (reply_text(&text), fault.to_string())
+    })
+    .collect()
 }
 
-#[test]
-fn a_text_that_is_not_one_whole_reply_is_never_an_empty_list() {
-    for (text, fault) in [
+fn whole_text_faults() -> Vec<(String, String)> {
+    [
         ("", "EOF"),
         ("{}", "missing field `findings`"),
         ("null", "invalid type: null"),
-        ("[]", "invalid type: sequence, expected a JSON object"),
+        ("[]", LIST),
         (r#"{"findings":null}"#, "invalid type: null"),
         (r#"{"findings":[]} and more"#, "trailing characters"),
         (
@@ -169,45 +180,189 @@ fn a_text_that_is_not_one_whole_reply_is_never_an_empty_list() {
             r#"{"findings":[],"findings":[]}"#,
             "duplicate field `findings`",
         ),
-    ] {
-        let said = refusal(text);
-        assert!(said.contains(fault), "{text}: {said}");
-    }
+    ]
+    .iter()
+    .map(|(text, fault)| (text.to_string(), fault.to_string()))
+    .collect()
 }
 
-#[test]
-fn a_list_in_place_of_an_object_is_refused_at_each_level() {
-    let place = r#"{"file":"src/a.rs","line":7}"#;
-    let other = r#"{"file":"src/b.rs","line":null}"#;
-    let finding = format!(r#"[null,{place},[{other}],"must_fix","c","t","r"]"#);
-    for text in [
+const LIST: &str = "invalid type: sequence, expected a JSON object";
+const PLACE: &str = r#"{"file":"src/a.rs","line":7}"#;
+const PLACE_LIST: &str = r#"["src/a.rs",7]"#;
+const OTHER: &str = r#"{"file":"src/b.rs","line":null}"#;
+
+fn finding_list() -> String {
+    format!(r#"[null,{PLACE},[{OTHER}],"must_fix","c","t","r"]"#)
+}
+
+fn list_faults() -> Vec<(String, String)> {
+    [
         "[[]]".to_string(),
         format!("[[{FINDING}]]"),
-        reply_text(&finding),
-        reply_text(&FINDING.replace(place, r#"["src/a.rs",7]"#)),
-        reply_text(&FINDING.replace(other, r#"["src/b.rs",null]"#)),
-    ] {
-        let said = refusal(&text);
-        assert!(
-            said.contains("invalid type: sequence, expected a JSON object"),
-            "{text}: {said}"
-        );
+        reply_text(&finding_list()),
+        reply_text(&FINDING.replace(PLACE, PLACE_LIST)),
+        reply_text(&FINDING.replace(OTHER, r#"["src/b.rs",null]"#)),
+    ]
+    .into_iter()
+    .map(|text| (text, LIST.to_string()))
+    .collect()
+}
+
+const TEXTS: [(&str, &str, bool); 16] = [
+    ("nothing", "", false),
+    ("spaces", "  ", false),
+    ("a line feed and a tab", "\n\t", false),
+    ("a null", "\0", false),
+    ("a bell", "\u{7}", false),
+    ("an escape", "\u{1b}", false),
+    ("a delete", "\u{7f}", false),
+    ("a space of no width", "\u{200b}", false),
+    ("a byte order mark", "\u{feff}", false),
+    ("only punctuation", "-- ...", false),
+    ("a word with a null in it", "wo\0rd", false),
+    ("a word with a carriage return", "word\r\n", false),
+    ("a word with a late control character", "wo\u{85}rd", false),
+    ("one digit", "7", true),
+    ("one non-Latin letter", "\u{436}", true),
+    (
+        "a line feed, a tab, a non-Latin letter and a digit",
+        "one:\n\t\u{65e5} 7",
+        true,
+    ),
+];
+
+const PATHS: [(&str, &str, bool); 24] = [
+    ("nothing", "", false),
+    ("spaces", "   ", false),
+    ("a tab", "\t", false),
+    ("a line feed", "\n", false),
+    ("a null", "\0", false),
+    ("an escape as a part", "src/\u{1b}/a.rs", false),
+    ("a tab in a name", "src/a\tb.rs", false),
+    ("a late control character", "src/a\u{85}b.rs", false),
+    ("a backslash", "src\\a.rs", false),
+    ("a backslash after two dots", "..\\a.rs", false),
+    ("a space before", " src/a.rs", false),
+    ("a space after", "src/a.rs ", false),
+    ("a dot part first", "./src/a.rs", false),
+    ("a dot part", "src/./a.rs", false),
+    ("a two dot part", "src/../a.rs", false),
+    ("only two dots", "..", false),
+    ("an empty part", "src//a.rs", false),
+    ("an empty first part", "/src/a.rs", false),
+    ("an empty last part", "src/", false),
+    ("a plain path", "src/a.rs", true),
+    ("a name with a dot first", ".github/a.yml", true),
+    ("a name with three dots", "src/...a", true),
+    ("a space in a name", "src/a b.rs", true),
+    ("a non-Latin letter and a digit", "\u{65e5}/7.rs", true),
+];
+
+fn text_fault(field: &str) -> String {
+    format!("the {field} needs a letter or a digit, and no control character")
+}
+
+fn path_fault(path: &str) -> String {
+    format!("the file name {path:?} is not a plain path")
+}
+
+/// Each row: the name, the reply, and the fault that the rule names, or none for a good value.
+fn value_rows() -> Vec<(String, String, Option<String>)> {
+    let mut rows = vec![];
+    for (name, value, good) in TEXTS {
+        for (field, old) in [("claim", "c"), ("trigger", "t"), ("remedy", "r")] {
+            let from = format!(r#""{field}":"{old}""#);
+            let to = format!(r#""{field}":{}"#, serde_json::json!(value));
+            rows.push((
+                format!("{field}: {name}"),
+                reply_text(&FINDING.replace(&from, &to)),
+                (!good).then(|| text_fault(field)),
+            ));
+        }
+    }
+    for (name, value, good) in PATHS {
+        for old in ["src/a.rs", "src/b.rs"] {
+            let from = format!(r#""file":"{old}""#);
+            let to = format!(r#""file":{}"#, serde_json::json!(value));
+            rows.push((
+                format!("{old}: {name}"),
+                reply_text(&FINDING.replace(&from, &to)),
+                (!good).then(|| path_fault(value)),
+            ));
+        }
+    }
+    rows
+}
+
+#[test]
+fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
+    for (text, fault) in [form_faults(), whole_text_faults(), list_faults()].concat() {
+        let said = said(Reply::from_json(&text));
+        assert!(said.contains(&fault), "{text}: {said}");
     }
 }
 
 #[test]
-fn a_blank_claim_trigger_or_remedy_is_refused_by_name() {
-    for (field, value) in [("claim", "c"), ("trigger", "t"), ("remedy", "r")] {
-        let from = format!(r#""{field}":"{value}""#);
-        for blank in ["", "  ", r"\n\t"] {
-            let text = FINDING.replace(&from, &format!(r#""{field}":"{blank}""#));
-            assert_ne!(text, FINDING, "{field}");
-            let said = refusal(&reply_text(&text));
-            assert!(
-                said.contains(&format!("the {field} is blank")),
-                "{field} {blank:?}: {said}"
-            );
+fn each_text_and_each_path_of_a_reply_follows_its_rule() {
+    let rows = value_rows();
+    assert_eq!(rows.len(), 16 * 3 + 24 * 2);
+    let mut wrong = vec![];
+    for (name, text, fault) in rows {
+        let said = said(Reply::from_json(&text));
+        let wanted = fault.unwrap_or_else(|| "read as Reply".into());
+        if !said.contains(&wanted) {
+            wrong.push(format!("{name}: {said}"));
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_reply_reads_the_same_through_each_door() {
+    let faults = [form_faults(), whole_text_faults(), list_faults()].concat();
+    let texts = faults.into_iter().map(|(text, _)| text);
+    let mut rows = 0;
+    for text in texts.chain(value_rows().into_iter().map(|(_, text, _)| text)) {
+        let first = said(Reply::from_json(&text));
+        assert_eq!(said(serde_json::from_str::<Reply>(&text)), first, "{text}");
+        assert_eq!(
+            said(serde_json::from_slice::<Reply>(text.as_bytes())),
+            first,
+            "{text}"
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 11 + 8 + 5 + 96);
+}
+
+#[test]
+fn a_list_in_place_of_an_object_is_refused_at_each_door() {
+    let list = finding_list();
+    let mut wrong = vec![];
+    for (row, said) in [
+        ("a reply", said(serde_json::from_str::<Reply>("[[]]"))),
+        ("a finding", said(serde_json::from_str::<Finding>(&list))),
+        ("a place", said(serde_json::from_str::<Place>(PLACE_LIST))),
+        ("a stored reply", stored::<Reply>("[[]]")),
+        ("a stored finding", stored::<Finding>(&list)),
+        ("a stored place", stored::<Place>(PLACE_LIST)),
+        (
+            "a stored list of findings",
+            stored::<Vec<Finding>>(&format!("[{list}]")),
+        ),
+    ] {
+        if !said.contains(LIST) {
+            wrong.push(format!("{row}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let good = [
+        stored::<Reply>(&reply_text(FINDING)),
+        stored::<Finding>(FINDING),
+        stored::<Place>(PLACE),
+    ];
+    for said in good {
+        assert!(said.starts_with("read as Stored"), "{said}");
     }
 }
 
@@ -369,7 +524,7 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
             let two = [read(&[]), round];
             for (rounds, repair, expected) in [
                 (&one[..], &[][..], Ok(first)),
-                (&one[..], &[12, 20][..], refused),
+                (&one[..], &[12, 20][..], refused.clone()),
                 (&two[..], &[12, 20][..], Ok(later)),
             ] {
                 rows += 1;
@@ -781,7 +936,7 @@ fn a_finding_that_names_a_point_that_is_not_open_is_refused() {
             Fault::PointNamedTwice(number(1)),
         ),
     ] {
-        assert_eq!(judge(&history), Err(fault), "{row}");
+        assert_eq!(judge(&history), Err(fault.clone()), "{row}");
         let later = [history, vec![read(&[])]].concat();
         assert_eq!(judge(&later), Err(fault), "{row}, then a clean round");
     }
@@ -800,7 +955,7 @@ fn a_decline_needs_a_point_that_exists_and_a_reason() {
             unknown(1),
         ),
         ("never given", vec![one(), decline(2, "why")], unknown(2)),
-        ("no reason", vec![one(), decline(1, "")], blank),
+        ("no reason", vec![one(), decline(1, "")], blank.clone()),
         ("blank reason", vec![one(), decline(1, " \n\t")], blank),
         (
             "the first fault of the history is the answer",
