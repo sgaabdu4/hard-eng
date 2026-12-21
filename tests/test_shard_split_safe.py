@@ -350,9 +350,15 @@ def test_the_split_counts_twice_the_files_that_the_second_run_runs(
     counted: list[frozenset[str]] = []
     real_weights = shards.shard_weights
 
-    def spy(*arguments: object) -> dict[str, int]:
-        counted.append(arguments[4] if len(arguments) > 4 else frozenset())
-        return real_weights(*arguments)
+    def spy(
+        root: Path,
+        group: gate_config.Group,
+        base: Path,
+        sizes: dict[str, int],
+        repeated: frozenset[str] = frozenset(),
+    ) -> dict[str, int]:
+        counted.append(repeated)
+        return real_weights(root, group, base, sizes, repeated)
 
     ran: list[list[str]] = []
 
