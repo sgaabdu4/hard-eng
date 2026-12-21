@@ -5,24 +5,26 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 import run_recap
 from change_size import judged_point
+from dependency_graph import failed_locks
 from gate_config import Gate, Group, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
 from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
-from process_group import INSTALLS, STOPPED, install_key
+from process_group import INSTALLS, STOPPED
 from project_files import KEPT, is_ci_env
 from regression_commands import PY_JUNIT_FILE, build_run
 from regression_js_dart import BUN_JUNIT_FILE
 from regression_red import (
-    SUPPORTED_LANGUAGES,
     NoResult,
     Target,
     _all_test_groups,
+    _gate_block,
     _parent_commit,
     _test_language,
     regression_candidates,
@@ -236,6 +238,7 @@ def _ci_target(
     timeout: float,
     tally: run_recap.Tally,
     since: float | None,
+    block: Callable[[Group, Gate], str | None],
 ) -> Target | str | None:
     owners = _ci_owners(root, gates, cand.path, since)
     name = f"`{cand.path}::{cand.node}`"
@@ -249,11 +252,9 @@ def _ci_target(
         )
         return None
     group, gate = owners[0]
-    if group.get("language") not in SUPPORTED_LANGUAGES:
-        tally.owe(run_recap.blocked("language", group, gate), cand)
+    if reason := block(group, gate):
+        tally.owe(reason, cand)
         return None
-    if INSTALLS.get(install_key(group)) is False:
-        return f"{name}: {run_recap.blocked('install', group, gate)}."
     key = gate_key(group, gate, None)
     try:
         return _head_target(root, owners[0], cand, timeout, tally)
@@ -271,14 +272,25 @@ def _ci_proofs(
     candidates: list[RegressionCandidate],
     tally: run_recap.Tally,
     since: float | None,
+    groups: list[Group],
+    failed_gates: Sequence[str],
+    installs: Mapping[str, bool],
 ) -> list[str]:
     config = root / "hard-eng.gates.json"
     gates = _all_test_groups(config_groups(parse_config(config.read_text())))
+    failed = set(failed_gates)
+    block = partial(
+        _gate_block,
+        root,
+        failed=failed,
+        installs=installs,
+        locks=failed_locks(root, groups, failed),
+    )
     timeout = gate_budget(root)
     targets: list[Target] = []
     problems: list[str] = []
     for cand in dict.fromkeys(candidates):
-        result = _ci_target(root, gates, cand, timeout, tally, since)
+        result = _ci_target(root, gates, cand, timeout, tally, since, block)
         if isinstance(result, str):
             print(f"FAIL {result}", flush=True)
             problems.append(result)
@@ -308,7 +320,7 @@ def check_regressions(
         print(f"FAIL {fault}", flush=True)
     tally = run_recap.Tally()
     if cands and CI_LEAVES.is_set():
-        problems = _ci_proofs(root, cands, tally, since)
+        problems = _ci_proofs(root, cands, tally, since, groups, failed_gates, INSTALLS)
     else:
         problems = regression_red_problems(
             root,

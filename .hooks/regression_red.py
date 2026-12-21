@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 import run_recap
 from change_size import judged_point
 from dart_test_report import dart_event_lines
-from dependency_graph import failed_locks, gate_failed, service_grants
+from dependency_graph import failed_locks, gate_failed, setup_block
 from gate_config import TEST_FOLDERS, Gate, Group
 from gate_times import gate_budget
 from plan_order import RegressionCandidate
@@ -205,14 +205,17 @@ def _gate_block(
     gate: Gate,
     failed: set[str],
     installs: Mapping[str, bool] | None,
+    locks: set[str],
 ) -> str | None:
+    if reason := setup_block(group, gate, installs, locks):
+        return reason
     if group.get("language") not in SUPPORTED_LANGUAGES:
-        return "language"
-    if installs is not None and installs.get(install_key(group)) is False:
-        return "install"
+        return run_recap.blocked("language", group, gate)
     if gate_failed(group, gate, failed):
-        return "gate"
-    return None if supported_runner(root / group["path"], group, gate) else "runner"
+        return run_recap.blocked("gate", group, gate)
+    if not supported_runner(root / group["path"], group, gate):
+        return run_recap.blocked("runner", group, gate)
+    return None
 
 
 def _pick_owner(
@@ -257,8 +260,8 @@ def _targets(
     tally = tally or run_recap.Tally()
     executed = _all_test_groups(groups)
     failed = set(failed_gates)
-    locks = failed_locks(groups, failed, installs) if failed else set()
-    blocks = [_gate_block(root, g, gt, failed, installs) for g, gt in executed]
+    locks = failed_locks(root, groups, failed)
+    blocks = [_gate_block(root, g, gt, failed, installs, locks) for g, gt in executed]
     eligible = [pair for pair, why in zip(executed, blocks, strict=True) if not why]
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
@@ -267,10 +270,7 @@ def _targets(
         if (
             locks
             and (ranked := _ranked_owners(path, executed, root))
-            and any(
-                id(gate) in locks
-                for gate in service_grants(root, ranked[0][0]).get("lockfiles", ())
-            )
+            and install_key(ranked[0][0]) in locks
         ):
             tally.owe(run_recap.LOCKFILE, cand)
             continue
@@ -319,7 +319,7 @@ def _no_owner(
     elif not (why := blocks[executed.index(ranked[0])]):
         tally.missing(root, owners, cand, shard)
     elif not tally.other_job(root, ranked[0], cand, shard):
-        tally.owe(run_recap.blocked(why, *ranked[0]), cand)
+        tally.owe(why, cand)
 
 
 def _is_test_input(rel: str) -> bool:
