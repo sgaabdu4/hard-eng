@@ -928,7 +928,7 @@ TOUCHES = {
     ),
     "gradient-rounded-buttons": (PAIR, ".g{background:linear-gradient(#eee,#ddd)}", 1),
     "media-and-a-rule-under-filled-blocks": (
-        f"<div class=fill>Plan</div><img class=k src='{PICTURE}'><div class=fill>Note</div><hr class=k>",
+        f'<div class=fill>Plan</div><img class=k src="{PICTURE}"><div class=fill>Note</div><hr class=k>',
         "",
         3,
     ),
