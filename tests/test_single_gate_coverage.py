@@ -488,47 +488,53 @@ def no_reuse(*_arguments: object) -> bool:
     return False
 
 
-LOCAL: list[tuple[str, str | None, str | None]] = [
-    ("", "", None),
-    ("--full", "--full", "--full"),
-    ("--static", "--static", "--static"),
-    ("--shard rest", "--shard rest", "--shard rest"),
-    ("--shard 1", None, None),
-    ("--shard merge", None, None),
-    ("--base {base}", "--base {base}", None),
-    ("--only-language javascript", "--only-language javascript", None),
-    ("--skip-language dart", "--skip-language dart", None),
-    ("--without-dependents", "--without-dependents", None),
-    ("--related-tests", "--related-tests", None),
-    ("--plan-stage Draft", "--plan-stage Draft", None),
-    ("--quick", None, None),
-    (f"--gate {READER}", "", "--full"),
-    ("--commit-secrets --base {base}", None, None),
+OPTIONS: list[tuple[str, str]] = [
+    ("", "reader"),
+    ("--full", "reader"),
+    ("--static", "reader"),
+    ("--shard rest", "reader"),
+    ("--shard 1", "none"),
+    ("--shard merge", "none"),
+    ("--only-language javascript", "reader"),
+    ("--skip-language dart", "reader"),
+    ("--without-dependents", "reader"),
+    ("--related-tests", "reader"),
+    ("--plan-stage Draft", "reader"),
+    ("--quick", "none"),
+    (f"--gate {READER}", "refusal"),
+    ("--commit-secrets", "none"),
 ]
-HOSTED: list[tuple[str, str | None]] = [
-    ("--base {base}", "--base {base} --full"),
-    ("--full --base {base}", "--full --base {base}"),
-    ("--static --base {base}", "--static --base {base}"),
-    ("--shard rest --base {base}", "--shard rest --base {base}"),
-    ("--shard 1 --base {base}", None),
-    ("--shard merge --base {base}", None),
-    (
-        "--only-language javascript --base {base}",
-        "--only-language javascript --base {base} --full",
-    ),
-    ("--skip-language dart --base {base}", "--skip-language dart --base {base} --full"),
-    ("--without-dependents --base {base}", "--without-dependents --base {base} --full"),
-    ("--related-tests --base {base}", "--related-tests --base {base} --full"),
-    ("--plan-stage Draft --base {base}", "--plan-stage Draft --base {base} --full"),
-    ("--quick --base {base}", None),
-    (f"--gate {READER} --base {{base}}", "--full"),
-    ("--commit-secrets --base {base}", None),
-]
+STOPS = {"--quick", "--static", "--full", "--shard", "--gate"}
+ENVIRONMENTS: dict[str, dict[str, str]] = {
+    "none": {},
+    "ci-only": {"CI": "true"},
+    "github": {"GITHUB_ACTIONS": "true", "CI": "true"},
+    "gitlab": {"GITLAB_CI": "true", "CI": "true"},
+}
 ROWS = [
-    (kind, False, asked, keeps if kind == "keeps" else owned)
-    for asked, keeps, owned in LOCAL
+    (asked, runs, environment, based, kind)
+    for asked, runs in OPTIONS
+    for environment in ENVIRONMENTS
+    for based in (True, False)
     for kind in ("keeps", "ci")
-] + [(kind, True, asked, line) for asked, line in HOSTED for kind in ("keeps", "ci")]
+]
+
+
+def expected_line(row: tuple[str, str, str, bool, str], base: str) -> str | None:
+    """The one command that the row prints: the run's own words, and `--full` where a developer machine would leave the run to CI, which is after any run in CI and in a refusal where the project leaves it there; a refusal names the whole check; none where the reader does not run."""
+    asked, runs, environment, based, kind = row
+    words = [*asked.split(), *(["--base", base] if based else [])]
+    if runs == "refusal":
+        words: list[str] = []
+    elif runs == "none" or (
+        environment == "none" and kind == "ci" and not STOPS & set(words)
+    ):
+        return None
+    left = environment != "none" or (runs == "refusal" and kind == "ci")
+    full = ["--full"] if left and not STOPS & set(words) else []
+    return " ".join([process_group.CHECK_CMD, *words, *full])
+
+
 HISTORY_REPORT: dict[str, object] = {
     "version": "2.1.0",
     "runs": [
@@ -545,8 +551,15 @@ HISTORY_RUN = (
 )
 
 
+GITLAB_CI = (
+    "hard-eng:\n  rules:\n"
+    "    - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+    '  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+)
+
+
 def ci_policy(root: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The shipping policy that leaves the full check to CI, with the history scan and the CI workflow that it needs."""
+    """The shipping policy that leaves the full check to CI, with the history scan and the GitHub and GitLab CI files that it needs."""
     from conftest import default_policy
     from test_gate_runner_ci_owned import FILES
     from test_push_check import HISTORY_SCAN
@@ -555,7 +568,7 @@ def ci_policy(root: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -
     config["shipping"] = default_policy() | {"pre_push_checks": "ci"}
     config["shared"] = [HISTORY_SCAN]
     (root / "hard-eng.gates.json").write_text(json.dumps(config))
-    for name, text in FILES.items():
+    for name, text in {**FILES, ".gitlab-ci.yml": GITLAB_CI}.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     stub = runner.prepare_command
@@ -605,18 +618,25 @@ def pushed_project(
     return web, base
 
 
-def on_hosted_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A hosted runner sets both variables; the reuse read is the one network read."""
+def in_environment(monkeypatch: pytest.MonkeyPatch, environment: str) -> None:
+    """The CI variables of this environment and no others; the reuse read is the one network read."""
     import ci_usage
 
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.setenv("CI", "true")
+    on_developer_machine(monkeypatch)
+    for name, value in ENVIRONMENTS[environment].items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(ci_usage, "reused_check", no_reuse)
 
 
 def on_developer_machine(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("GITHUB_ACTIONS", "CI"):
+    for name in ("GITHUB_ACTIONS", "GITLAB_CI", "CI"):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def developer_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with no CI variable, whatever the shell that runs pytest holds."""
+    on_developer_machine(monkeypatch)
 
 
 def commands(text: str) -> list[str]:
@@ -629,26 +649,26 @@ def commands(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("kind", "hosted", "asked", "line"),
+    "row",
     ROWS,
-    ids=[f"{'hosted' if h else 'local'}-{k}-{a or 'whole'}" for k, h, a, _ in ROWS],
+    ids=[
+        f"{a or 'whole'}-{e}-{'base' if b else 'no-base'}-{k}" for a, _, e, b, k in ROWS
+    ],
 )
 def test_the_one_printed_command_of_a_failed_reader_runs_it_again_in_the_same_mode(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    kind: str,
-    hosted: bool,
-    asked: str,
-    line: str | None,
+    row: tuple[str, str, str, bool, str],
 ) -> None:
-    """Each row runs `check` with one option of the parser, on a developer machine or hosted, in a project that keeps its checks or one whose real policy leaves the full check to CI. A failed reader or a refusal prints exactly one command; a person who runs it word for word on a developer machine runs the reader again, in the same mode."""
+    """Each row runs `check` with one option of the parser, with no CI variable, with `CI` only, or hosted, with a base or none, in a project that keeps its checks or one whose real policy leaves the full check to CI. A failed reader or a refusal prints exactly one command, with `--base` only when the run had one; a person who runs it word for word in a clean developer shell runs the reader again, in the same mode."""
+    asked, _, environment, based, kind = row
     static = "--static" in asked
     web, base = pushed_project(tmp_path, monkeypatch, runner, kind, static)
-    if hosted:
-        on_hosted_runner(monkeypatch)
-    words = [".hooks/hard-eng.py", "check", *asked.format(base=base).split()]
+    in_environment(monkeypatch, environment)
+    words = [".hooks/hard-eng.py", "check", *asked.split()]
+    words += ["--base", base] if based else []
     refusal = ""
     try:
         entry_point(runner, monkeypatch, words)
@@ -656,11 +676,11 @@ def test_the_one_printed_command_of_a_failed_reader_runs_it_again_in_the_same_mo
         refusal = str(error)
     seen = capsys.readouterr()
     printed = commands(f"{seen.out}\n{seen.err}\n{refusal}")
-    if line is None:
+    expected = expected_line(row, base)
+    if expected is None:
         assert printed == []
         assert fallow_runs(tmp_path).count(SCAN_RUN) == 0
         return
-    expected = f"{process_group.CHECK_CMD} {line.format(base=base)}".strip()
     assert printed == [expected]
     on_developer_machine(monkeypatch)
     junit = web / "coverage/junit.xml"
@@ -673,13 +693,13 @@ def test_the_one_printed_command_of_a_failed_reader_runs_it_again_in_the_same_mo
 
 
 @pytest.mark.parametrize("kind", ["keeps", "ci"])
-@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
+@pytest.mark.parametrize("environment", list(ENVIRONMENTS))
 def test_the_refusal_command_runs_the_reader_when_only_another_folder_changed(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
-    hosted: bool,
+    environment: str,
 ) -> None:
     """The refusal names the whole check without the run's `--base`: with that base, a change outside the reader's package selects no reader."""
     web, base = pushed_project(tmp_path, monkeypatch, runner, kind, False, lib=True)
@@ -688,8 +708,7 @@ def test_the_refusal_command_runs_the_reader_when_only_another_folder_changed(
         "  return score > 5 ? 'A' : 'F';\n}\n"
     )
     (tmp_path / "lib/notes.txt").write_text("a change in another package\n")
-    if hosted:
-        on_hosted_runner(monkeypatch)
+    in_environment(monkeypatch, environment)
     asked = ["check", "--gate", READER, "--base", base]
     with pytest.raises(ValueError) as refused:
         entry_point(runner, monkeypatch, [".hooks/hard-eng.py", *asked])
@@ -702,12 +721,15 @@ def test_the_refusal_command_runs_the_reader_when_only_another_folder_changed(
     assert fallow_runs(tmp_path).count(SCAN_RUN) == 1
 
 
+@pytest.mark.parametrize("environment", ["github", "gitlab"])
 @pytest.mark.parametrize(
     ("asked", "line"),
     [
         ("--quick --base {base}", "--quick --base {base}"),
         ("--gate web/types --base {base}", "--gate web/types --base {base}"),
         ("--base main", "--base {base} --full"),
+        ("--quick", "--quick"),
+        ("", "--full"),
     ],
 )
 def test_the_ci_repro_line_of_a_failed_gate_runs_it_again_on_a_developer_machine(
@@ -717,12 +739,13 @@ def test_the_ci_repro_line_of_a_failed_gate_runs_it_again_on_a_developer_machine
     capsys: pytest.CaptureFixture[str],
     asked: str,
     line: str,
+    environment: str,
 ) -> None:
-    """A hosted run adds no `--full` to an option that stops the whole check, and gives the commit that a named base resolves to; the line, run word for word on a developer machine, runs the failed gate again."""
+    """A hosted run adds no `--full` to an option that stops the whole check, gives the commit that a named base resolves to, and gives no `--base` when the run had none; the line, run word for word on a developer machine, runs the failed gate again."""
     web, base = pushed_project(tmp_path, monkeypatch, runner, "keeps", False)
     (web / "calls.txt").write_text("1")
     failing_types(runner, monkeypatch)
-    on_hosted_runner(monkeypatch)
+    in_environment(monkeypatch, environment)
     words = [".hooks/hard-eng.py", "check", *asked.format(base=base).split()]
     assert entry_point(runner, monkeypatch, words) == 1
     repro = [
@@ -743,7 +766,7 @@ def test_the_ci_repro_line_of_a_failed_gate_runs_it_again_on_a_developer_machine
 def test_every_option_of_the_check_parser_has_a_row_in_the_table(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The options come from the parser that `check` uses, so a new one fails here until the table gives it a local and a hosted row."""
+    """The options come from the parser that `check` uses, so a new one fails here until the table gives it a row; the table runs each row in every environment, with a base and without one."""
     import argparse
 
     import ci_jobs
@@ -765,9 +788,8 @@ def test_every_option_of_the_check_parser_has_a_row_in_the_table(
         if not isinstance(action, argparse._HelpAction)
         for option in action.option_strings
     }
-    for table in ([row[0] for row in LOCAL], [row[0] for row in HOSTED]):
-        named = {word for asked in table for word in asked.split()}
-        assert options - named == set()
+    named = {word for asked, _ in OPTIONS for word in asked.split()} | {"--base"}
+    assert options - named == set()
 
 
 @pytest.mark.parametrize("shard", ["merge", "rest", "1"])
