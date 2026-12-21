@@ -848,6 +848,44 @@ fn two_records_and_the_readers_ambiguous_form_give_one_verdict() {
 }
 
 #[test]
+fn only_earlier_records_of_the_job_count_as_duplicates() {
+    let spec = job("lint", Class::Tree);
+    let cover = trusted(&spec, Stage::TaskRequest, "100", TASK_BASE);
+    let mut filler = with_found(base_push_prior(&spec), Found::NoArtifact);
+    filler.witness.run_id = "150".into();
+    let current_run = trusted(&spec, Stage::ReleaseRequest, "300", RELEASE_BASE);
+    let same_stage = trusted(&spec, Stage::ReleaseRequest, "290", RELEASE_BASE);
+    let later_stage = trusted(&spec, Stage::ReleasePush, "400", RELEASE_BASE);
+    let no_artifact = with_found(base_push_prior(&spec), Found::NoArtifact);
+    let mut other_job = base_push_prior(&spec);
+    other_job.witness.job = "types".into();
+    let cases = [
+        ("current run", current_run),
+        ("same stage", same_stage),
+        ("later stage", later_stage),
+        ("no artifact", no_artifact),
+        ("other job", other_job),
+    ];
+    for (case, duplicate) in cases {
+        let ambiguous = with_found(duplicate.clone(), Found::Ambiguous);
+        let forms = [
+            [duplicate.clone(), duplicate, cover.clone()],
+            [ambiguous, cover.clone(), filler.clone()],
+        ];
+        for entries in forms {
+            for list in every_order(entries) {
+                let priors = BTreeMap::from([(spec.name.clone(), list)]);
+                assert_eq!(
+                    plan(&release_request(), std::slice::from_ref(&spec), &priors),
+                    vec![covered("lint", "100", 1)],
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn records_of_two_attempts_or_two_jobs_of_one_run_are_not_twins() {
     let spec = job("lint", Class::Tree);
     let mut newest = base_push_prior(&spec);
