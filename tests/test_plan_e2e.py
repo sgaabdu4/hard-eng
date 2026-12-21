@@ -416,6 +416,7 @@ def test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run(
     assert str(later.value).splitlines() == [
         str(alone.value),
         f"features/c/PLAN.md: {MISSING}",
+        str(alone.value).replace("features/b/PLAN.md", "features/d/PLAN.md"),
     ]
 
 

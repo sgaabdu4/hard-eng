@@ -23,7 +23,7 @@ from gate_config import DEBT_FILE, Gate, Group
 from plan_order import RegressionCandidate
 from test_debt_layouts import APPLE, update_project
 from test_plan_e2e import E2E_ROW, MISSING, _plans_in_one_change
-from test_plan_order import PLAN, plan, write
+from test_plan_order import PLAN, ROW, plan, write
 from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
 from test_regression_red_round10 import _bun_group
 
@@ -481,32 +481,85 @@ def test_a_malformed_row_keeps_the_good_row(
     ]
 
 
+@pytest.mark.parametrize(
+    ("second", "correct"),
+    [(False, False), (True, True), (True, False)],
+    ids=["one-pin", "two-pins", "two-pins-and-proof"],
+)
 def test_a_cached_push_keeps_the_good_row_when_full_history_fails(
     repository: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    second: bool,
+    correct: bool,
 ) -> None:
-    base, proof = _history(repository, "- [ ] Pin: N/A — no file")
+    bad = "- [ ] Pin: N/A — no file"
+    base, proof = _history(repository, bad, correct=correct)
+    names = [PLAN]
+    if second:
+        names.append("features/z/PLAN.md")
+        write(repository, names[-1], plan().replace(ROW, bad))
     _write_py_report(repository, CALC, ["test_tax"])
     commit(repository, "head result")
     with monkeypatch.context() as push:
         push.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
         change_size.judged_stage(repository, base, "Ready", quick=False)
     failed, out, _ = _checked(repository, base, [_python_group()], capsys)
-    pin = (
-        f"{PLAN}: a Pin row needs an acceptance row that starts `- [ ] Pin:` and "
+    pins = [
+        f"{name}: a Pin row needs an acceptance row that starts `- [ ] Pin:` and "
         "names, each in backticks, the test as `<test path>::<test>` and each file "
         "that the refactor changes"
+        for name in names
+    ]
+    count = len(pins) + int(not correct)
+    result = (
+        ["Hard Eng: regression proofs: 1 proved, 0 failed, 0 owed."]
+        if correct
+        else [f"FAIL {proof}", FAILED]
     )
     assert failed
     assert out == [
-        f"FAIL {pin}",
-        f"FAIL {proof}",
-        FAILED,
-        f"{BLOCK} (2):",
-        f"  regression proof failed: {pin}",
-        f"  regression proof failed: {proof}",
-        f"Hard Eng: verification failed; {TWO}; {BLOCKED}",
+        *(f"FAIL {pin}" for pin in pins),
+        *result,
+        f"{BLOCK} ({count}):",
+        *(
+            f"  regression proof failed: {problem}"
+            for problem in (pins if correct else [*pins, proof])
+        ),
+        f"Hard Eng: verification failed; {count} failures that are not gates are listed above; {BLOCKED}",
+    ]
+
+
+@pytest.mark.parametrize("missing", ["status", "risks-and-logic"])
+def test_each_invalid_plan_prints_its_fault_once(
+    repository: Path, capsys: pytest.CaptureFixture[str], missing: str
+) -> None:
+    other = "features/a/PLAN.md"
+    extra = "" if missing == "status" else "- [ ] Logic: missing test"
+    base, _ = _history(repository, extra, correct=True)
+    if missing == "status":
+        write(repository, other, plan().replace("Status: Ready", ""))
+        faults = [f"{other}: plan needs one 'Status:' field, found 0"]
+        summary = "1 failure that is not a gate is listed above"
+    else:
+        write(repository, other, plan().replace("## Risks + recovery", ""))
+        faults = [
+            f"{other}: plan needs one filled '## Risks + recovery' section",
+            (
+                f"{PLAN}: Acceptance + steps line needs a `path::test name` "
+                "reference, a requirement ID or N/A — reason: Logic: missing test"
+            ),
+        ]
+        summary = TWO
+    commit(repository, "another invalid plan")
+    _write_py_report(repository, CALC, ["test_tax"])
+    failed, out, _ = _checked(repository, base, [_python_group()], capsys)
+    assert failed
+    assert out == [
+        "Hard Eng: regression proofs: 1 proved, 0 failed, 0 owed.",
+        f"{BLOCK} ({len(faults)}):",
+        *(f"  plan fault: {fault}" for fault in faults),
+        f"Hard Eng: verification failed; {summary}; {BLOCKED}",
     ]
 
 
