@@ -333,6 +333,8 @@ def test_ci_reports_each_blocked_candidate_once(
         "Tests/Tax.swift", "testTax", "testTax", frozenset({"Package.resolved"}), fix
     )
     groups = [_python_group(), *_one("swift", ["swift", "test"])]
+    for group in groups:
+        group["depends_on"] = []
     _configure(repository, groups)
     gate_schedule.CI_LEAVES.set()
     try:
