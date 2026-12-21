@@ -841,6 +841,15 @@ fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::
     assert_eq!(attempts.len(), 2, "used a replaced guard");
     assert_ne!(attempts[0], attempts[1]);
     assert_eq!(fs::read_to_string(&attempts[0])?, "replacement");
+    let mut lost = BTreeSet::new();
+    let result = TreeHasher::new(&hasher.root).hash_with(|guard| {
+        let file = fs::File::create_new(guard)?;
+        fs::remove_file(guard)?;
+        lost.insert(guard.to_owned());
+        Ok(file)
+    });
+    assert!(result.is_err());
+    assert_eq!(lost.len(), 4);
     Ok(())
 }
 
@@ -885,6 +894,8 @@ impl TreeHasher {
         &self,
         mut create: impl FnMut(&Path) -> std::io::Result<fs::File>,
     ) -> Result<String, GitError> {
+        use std::io::ErrorKind::{AlreadyExists, NotFound, WouldBlock};
+
         static CLEANUP: std::sync::Once = std::sync::Once::new();
         CLEANUP.call_once(remove_abandoned_indexes);
         let top = repository(&self.root)?;
@@ -892,19 +903,36 @@ impl TreeHasher {
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
         let real = self.root.join(utf8(&named)?.trim());
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
-        let _copy = create(&self.index.with_added_extension("guard"))
-            .and_then(|file| IndexCopy::lock(&self.index, file))
-            .map_err(|e| GitError(format!("the temporary index cannot be locked: {e}")))?;
-        match fs::copy(&real, &self.index) {
-            Ok(_) => keep_index_time(&real, &self.index)
+        let mut path = self.index.clone();
+        let mut retries = 3;
+        let _copy = loop {
+            match create(&path.with_added_extension("guard"))
+                .and_then(|file| IndexCopy::lock(&path, file))
+            {
+                Ok(copy) => break copy,
+                Err(e)
+                    if retries > 0 && matches!(e.kind(), NotFound | WouldBlock | AlreadyExists) =>
+                {
+                    retries -= 1;
+                    path = index_path();
+                }
+                Err(e) => {
+                    return Err(GitError(format!(
+                        "the temporary index cannot be locked: {e}"
+                    )));
+                }
+            }
+        };
+        match fs::copy(&real, &path) {
+            Ok(_) => keep_index_time(&real, &path)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(&self.index);
+                let _ = fs::remove_file(&path);
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(&top, &["add", "-A", "--", "."], Some(&self.index))?;
-        let out = git(&self.root, &["write-tree"], Some(&self.index))?;
+        git(&top, &["add", "-A", "--", "."], Some(&path))?;
+        let out = git(&self.root, &["write-tree"], Some(&path))?;
         Ok(utf8(&out)?.trim().to_owned())
     }
 }
@@ -930,7 +958,10 @@ impl<'a> IndexCopy<'a> {
         let held = file.metadata()?;
         let named = fs::symlink_metadata(guard)?;
         if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) {
-            return Err(std::io::Error::other("temporary index guard changed"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "temporary index guard changed",
+            ));
         }
         Ok(Self { path, _guard: file })
     }
