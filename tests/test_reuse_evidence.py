@@ -499,6 +499,10 @@ def test_a_name_that_is_not_the_asking_job_is_refused_with_no_call(
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[1] == "Reason: GITHUB_WORKFLOW_REF names no workflow file."
     monkeypatch.setenv("GITHUB_WORKFLOW_REF", f"acme/widget/{WORKFLOW}@refs/pull/7/merge")
+    (asked.root / WORKFLOW).write_text("jobs: [")
+    _code, lines = _reuse(monkeypatch, capsys, asked)
+    assert lines[1] == f"Reason: the workflow file cannot be read: {WORKFLOW} is not valid YAML."
+    asked.workflow(JOBS)
     monkeypatch.setitem(sys.modules, "yaml", None)
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[1] == (
@@ -615,6 +619,12 @@ WALKS: dict[str, tuple[Callable[[Asked], None], str, str, int]] = {
         f"Reason: {ATTEMPT} 1 ended at 2026-01-02T03:04:05Z, more than 7 days ago.",
         12,
     ),
+    "only-a-covered-request-run": (
+        lambda asked: asked.runs(_run(asked.head, id=EARLIER + 2, event="pull_request")),
+        "reused=false",
+        "Reason: no earlier run on {head} counts: run 802 did not do the work.",
+        5,
+    ),
     "a-failed-job-ends-the-walk": (
         lambda asked: asked.responses.update(
             {
@@ -648,6 +658,6 @@ def test_the_walk_back_finds_the_run_that_did_the_work(
     _covered_push_run(asked, push.head, _native(push.root, "rev-parse", "HEAD^{tree}"))
     change(asked)
     code, lines = _reuse(monkeypatch, capsys, asked)
-    assert lines == [reused, reason]
+    assert lines == [reused, reason.replace("{head}", push.head)]
     assert code == 0
     assert len(asked.calls) == calls
