@@ -698,6 +698,9 @@ fn a_project_attribute_that_turns_the_diff_off_does_not_hide_an_uncalled_functio
 #[test]
 fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
 -> Result<(), Box<dyn Error>> {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("covered-empty-record")?;
     append_uncalled_function(&repo)?;
     let bun = text(&hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?.stdout);
@@ -1148,6 +1151,9 @@ fn a_changed_file_that_the_only_start_without_a_coverage_file_would_load_is_not_
 #[test]
 fn a_coverage_file_that_exists_and_is_cut_off_or_empty_stays_invalid_and_a_missing_one_lists_nothing()
 -> Result<(), Box<dyn Error>> {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let repo = ready("covered-cut-report")?;
     append_uncalled_function(&repo)?;
     let bun = text(&hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?.stdout);
