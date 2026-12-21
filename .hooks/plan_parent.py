@@ -6,12 +6,18 @@ from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import override
 
+from project_files import keep
+
 GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
 
 
+def plan_text(path: Path) -> str:
+    return keep("listings", ("plan_text", str(path)), path.read_text)
+
+
 def header(path: Path) -> str:
-    return path.read_text().split("\n## ", 1)[0]
+    return plan_text(path).split("\n## ", 1)[0]
 
 
 def parent_name(path: Path) -> str | None:
@@ -310,20 +316,34 @@ def status_problem(name: str, parent: str, step: str) -> None:
         )
 
 
+def plans_below(root: Path) -> dict[Path, list[Path]]:
+    """The plans in the folders under each folder, in plan order."""
+    from plans import plan_files
+
+    below: dict[Path, list[Path]] = {}
+    for path in plan_files(root):
+        for folder in path.parent.parents:
+            below.setdefault(folder, []).append(path)
+    return below
+
+
+def step_parent(root: Path, step: Path) -> Path | None:
+    def find() -> Path | None:
+        name = parent_name(step)
+        return find_plan(root, name) if name else None
+
+    return keep("listings", ("step_parent", str(root), str(step)), find)
+
+
 def steps(
     root: Path, parent: Path, invalid: frozenset[Path] = frozenset()
 ) -> list[Path]:
     """The plans below the parent's folder whose Parent line names it."""
-    from plans import plan_files
-
+    below = keep("listings", ("plans_below", str(root)), lambda: plans_below(root))
     return [
         step
-        for step in plan_files(root)
-        if step not in invalid
-        and step.is_relative_to(parent.parent)
-        and step.parent != parent.parent
-        and (named := parent_name(step))
-        and find_plan(root, named) == parent
+        for step in below.get(parent.parent, [])
+        if step not in invalid and step_parent(root, step) == parent
     ]
 
 
@@ -392,10 +412,10 @@ def changed_parents(root: Path, changed: set[str]) -> set[str]:
 def close_problem(root: Path, path: Path) -> None:
     from plans import header_status
 
-    if header_status(path.read_text()) != "Complete":
+    if header_status(plan_text(path)) != "Complete":
         return
     for step in steps(root, path):
-        status = header_status(step.read_text())
+        status = header_status(plan_text(step))
         if status != "Complete":
             raise ValueError(
                 f"step {step.relative_to(root)} is {status}; "
