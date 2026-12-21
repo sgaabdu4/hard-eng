@@ -789,6 +789,27 @@ pub struct TreeHasher {
     index: PathBuf,
 }
 
+#[test]
+fn simultaneous_hashers_have_distinct_indexes() -> Result<(), GitError> {
+    let start = std::sync::Barrier::new(2);
+    let pair = || {
+        (0..200)
+            .map(|_| {
+                start.wait();
+                TreeHasher::new(Path::new(".")).index
+            })
+            .collect::<Vec<_>>()
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let other = scope.spawn(pair);
+        (pair(), other.join())
+    });
+    let right = right.map_err(|_| GitError("hasher thread failed".into()))?;
+    let distinct = left.into_iter().zip(right).filter(|(a, b)| a != b).count();
+    assert_eq!(distinct, 200, "simultaneous hashers shared an index name");
+    Ok(())
+}
+
 impl TreeHasher {
     pub fn new(root: &Path) -> TreeHasher {
         let nanos = std::time::SystemTime::now()
