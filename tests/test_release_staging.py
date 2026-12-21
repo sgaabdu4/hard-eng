@@ -27,6 +27,7 @@ from release_fixture import (
     journeys,
     on_default,
     printed,
+    refused_on_request,
     released_root,
 )
 
@@ -478,9 +479,8 @@ def test_a_gitlab_near_miss_is_refused(
 def test_an_unknown_shape_is_refused_as_one_the_reader_cannot_read(
     released: Path, name: str, text: str
 ) -> None:
-    way = "a pull request" if name == WORKFLOW else "a merge request"
-    found = hits(released, name, text)
-    assert [hit.split(DONE)[0] for hit in found] == [
+    found, way = refused_on_request(released, name, text)
+    assert found == [
         f"{name}: job `deploy` deploys to staging on {way} into `main`{UNREAD}"
     ]
 
@@ -518,9 +518,8 @@ def test_an_unknown_shape_is_refused_as_one_the_reader_cannot_read(
 def test_a_job_whose_needs_the_reader_cannot_read_is_refused_beside_a_staging_deploy(
     released: Path, name: str, text: str
 ) -> None:
-    way = "a pull request" if name == WORKFLOW else "a merge request"
-    found = hits(released, name, text)
-    assert [hit.split(DONE)[0] for hit in found] == [
+    found, way = refused_on_request(released, name, text)
+    assert found == [
         (
             f"{name}: job `journeys` may run after the staging deploy job `deploy`, "
             f"as the reader cannot read its `needs`, on {way} into `main`"
