@@ -4,6 +4,7 @@ import itertools
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import gate_runner
@@ -320,7 +321,7 @@ def test_a_run_with_no_conflict_makes_one_merge_tree_call_for_each_member(
 ) -> None:
     root = _apart(tmp_path)
     calls: Counter[str] = Counter()
-    run = subprocess.run
+    run: Callable[..., object] = subprocess.run
 
     def counted(command: object, *args: object, **kwargs: object) -> object:
         if isinstance(command, list) and command[:1] == ["git"]:
