@@ -9,7 +9,7 @@ Journeys: N/A — local text checks only.
 
 ## Sources + coverage
 
-Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full; review round 1, read in full; repair brief 1, read in full; review round 2, read in full; repair brief 2, read in full.
+Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full; review round 1, read in full; repair brief 1, read in full; review round 2, read in full; repair brief 2, read in full; review round 3, read in full; repair brief 3, read in full.
 Reviewer: The second reader found three scope conflicts, missing cases, safeguards, workflow and report details, and unsupported claims about rows, prior cleanup and authority. Narrowed scope, added proof rows and checked the existing no-row rule, Git history and AGENTS.md line 11.
 Deliverables: None
 
@@ -87,6 +87,17 @@ Deliverables: None
 - Repair 2, sweep: In scope — The ten tracked plans of the earlier sweep pass.
 - Repair 2, owner: In scope — write no second link reader.
 - Repair 2, requirements: In scope — If no sentence is false, change nothing there.
+- Repair 3, unreadable links: In scope — After the readable links of a text are masked, the text must hold no link mark.
+- Repair 3, location: In scope — the check refuses the entry or the row by name
+- Repair 3, repair: In scope — write each link on one line as `[label](target)`, with no title.
+- Repair 3, plain title: In scope — a title with plain quotes on one line
+- Repair 3, reader: In scope — the link parity run (328 files, 773 links, zero differences) must stay equal.
+- Repair 3, table: In scope — Add the unreadable forms to the generated table as one more axis, with the oracle value "refused".
+- Repair 3, issue paths: In scope — It cites an issue only when its path, after `destination_path` cut the query and the fragment, ends with `/issues/N` or `/pull/N`, or goes on with `/` and more path
+- Repair 3, bare paths: In scope — A full stop followed by a letter or a digit is not an end.
+- Repair 3, owner: In scope — One function owns this answer.
+- Repair 3, exported files: In scope — Add the file-suffix form to the generated table.
+- Repair 3, sweep: In scope — The sweep of all tracked feature plans must still pass: 11 of 11.
 - Repair 1 ruling 2, cost: In scope — On a text with neither root, the cost is at most two substring tests for the whole text and nothing per line.
 - Repair 1 ruling 2, first use: In scope — It is compiled on first use, so a miss compiles nothing and loads nothing.
 - Repair 1 ruling 3, imports: In scope — `body_problems` on plain PR text loads the same modules as on `origin/develop`.
@@ -213,6 +224,17 @@ Authority: Coordinator's batch 18 brief under the 20 Dec backlog request. Local 
 - [ ] Repair 2, sweep. The ten tracked plans of the earlier sweep pass. → N/A — inspect the shared reader, requirements and tracked plan sweep.
 - [ ] Repair 2, owner. write no second link reader. → N/A — inspect the shared reader, requirements and tracked plan sweep.
 - [ ] Repair 2, requirements. If no sentence is false, change nothing there. → N/A — inspect the shared reader, requirements and tracked plan sweep.
+- [ ] Repair 3, unreadable links. After the readable links of a text are masked, the text must hold no link mark. → `tests/test_plan_coverage.py::test_unreadable_links`, verify both plan checks.
+- [ ] Repair 3, location. the check refuses the entry or the row by name → `tests/test_plan_coverage.py::test_unreadable_links`, verify both plan checks.
+- [ ] Repair 3, repair. write each link on one line as `[label](target)`, with no title. → `tests/test_plan_coverage.py::test_unreadable_links`, verify both plan checks.
+- [ ] Repair 3, plain title. a title with plain quotes on one line → `tests/test_plan_coverage.py::test_plain_title`, verify both plan checks.
+- [ ] Repair 3, reader. the link parity run (328 files, 773 links, zero differences) must stay equal. → N/A — compare the shared reader and sweep every tracked feature plan.
+- [ ] Repair 3, table. Add the unreadable forms to the generated table as one more axis, with the oracle value "refused". → `tests/test_plan_coverage.py::test_source_pairs`, verify both plan checks.
+- [ ] Repair 3, issue paths. It cites an issue only when its path, after `destination_path` cut the query and the fragment, ends with `/issues/N` or `/pull/N`, or goes on with `/` and more path → `tests/test_plan_coverage.py::test_issue_path_ends`, verify both plan checks.
+- [ ] Repair 3, bare paths. A full stop followed by a letter or a digit is not an end. → `tests/test_plan_coverage.py::test_issue_path_ends`, verify both plan checks.
+- [ ] Repair 3, owner. One function owns this answer. → `tests/test_plan_coverage.py::test_issue_path_ends`, verify both plan checks.
+- [ ] Repair 3, exported files. Add the file-suffix form to the generated table. → `tests/test_plan_coverage.py::test_source_pairs`, verify both plan checks.
+- [ ] Repair 3, sweep. The sweep of all tracked feature plans must still pass: 11 of 11. → N/A — compare the shared reader and sweep every tracked feature plan.
 - [ ] Repair 1 ruling 2, cost. On a text with neither root, the cost is at most two substring tests for the whole text and nothing per line. → `tests/test_key_literals.py::test_home_path_miss_does_no_line_work`, count text checks and line visits on misses.
 - [ ] Repair 1 ruling 2, first use. It is compiled on first use, so a miss compiles nothing and loads nothing. → `tests/test_key_literals.py::test_home_path_miss_does_no_line_work`, count text checks and line visits on misses.
 - [ ] Repair 1 ruling 3, imports. `body_problems` on plain PR text loads the same modules as on `origin/develop`. → `tests/test_pr_text_local.py::test_plain_pr_text_loads_no_plan_modules`, compare fresh processes on the base and head.
