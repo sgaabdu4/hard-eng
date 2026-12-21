@@ -355,7 +355,7 @@ def test_ci_reports_each_blocked_candidate_once(
             _bare(), [_cand(root), swift, _cand(fix, "test_rate"), swift], fails=True
         )
         monkeypatch.setitem(process_group.INSTALLS, "python:.", False)
-        install = owe(_bare(), [_cand(fix)])
+        install = owe(_bare(), [_cand(fix)], fails=True)
     finally:
         gate_schedule.CI_LEAVES.clear()
     assert out == [
@@ -370,11 +370,13 @@ def test_ci_reports_each_blocked_candidate_once(
         )[0],
         "Hard Eng: regression proofs: 0 proved, 2 failed, 1 owed.",
     ]
-    assert install == _expect(
-        "the install or code generation of . failed in this check; "
-        "a check after it passes proves it",
-        TAX,
-    )
+    assert install == [
+        (
+            f"FAIL `{TAX}`: the install or code generation of . failed in this check; "
+            "a check after it passes proves it."
+        ),
+        FAILED,
+    ]
 
 
 def test_a_check_that_left_tests_to_ci_owes_each_proof_to_the_ci_run(
