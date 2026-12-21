@@ -1,5 +1,6 @@
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,4 +57,92 @@ impl Reply {
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Round {
+    Read(Reply),
+    Carried,
+}
+
+/// Line numbers are those of the head that the newest read round saw; a file with no changed line still has its entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changed {
+    pub branch: BTreeSet<NonZeroU32>,
+    pub repair: BTreeSet<NonZeroU32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decline {
+    pub place: Place,
+    pub claim: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loop {
+    pub rounds: Vec<Round>,
+    pub change: BTreeMap<String, Changed>,
+    pub declines: Vec<Decline>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub step: Step,
+    pub origins: Origins,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    Clean,
+    Repair,
+    ChangeApproach { files: BTreeSet<String> },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Origins {
+    pub repair: usize,
+    pub first_change: usize,
+    pub base: usize,
+    pub no_place: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    NoRound,
+    RepairInFirstRound,
+}
+
+pub fn decide(input: &Loop) -> Result<Decision, Fault> {
+    let mut read = input.rounds.iter().rev().filter_map(|round| match round {
+        Round::Read(reply) => Some(reply),
+        Round::Carried => None,
+    });
+    let newest = read.next().ok_or(Fault::NoRound)?;
+    let step = if open(newest, &input.declines).next().is_none() {
+        Step::Clean
+    } else {
+        Step::Repair
+    };
+    Ok(Decision {
+        step,
+        origins: Origins::default(),
+    })
+}
+
+fn must_fix(reply: &Reply) -> impl Iterator<Item = &Finding> {
+    reply
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == Kind::MustFix)
+}
+
+fn open<'a>(reply: &'a Reply, declines: &'a [Decline]) -> impl Iterator<Item = &'a Finding> {
+    must_fix(reply).filter(|finding| {
+        !declines.iter().any(|decline| {
+            decline.place == finding.place
+                && decline.claim == finding.claim
+                && !decline.reason.trim().is_empty()
+        })
+    })
 }
