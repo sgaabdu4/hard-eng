@@ -68,8 +68,11 @@ def _local(root: Path, job: str) -> Local | str:
     path = _workflow_path()
     if not path:
         return "GITHUB_WORKFLOW_REF names no workflow file."
+    read: list[str] = []
     try:
-        if refusal := _workflow_refusal(root, path, job):
+        if refusal := _workflow_refusal(root, path, job, read) or _ran_refusal(
+            root, read
+        ):
             return refusal
     except (ValueError, OSError, ImportError) as error:
         return f"the workflow file cannot be read: {error}."
@@ -83,12 +86,13 @@ def _local(root: Path, job: str) -> Local | str:
     return repository, int(current), path
 
 
-def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
+def _workflow_refusal(root: Path, path: str, job: str, read: list[str]) -> str | None:
     """Why the checkout's workflow file lets another job's record carry the name `job`; None when only this job can."""
     import yaml
 
     from shipping import ShippingError
 
+    read.append(path)
     try:
         jobs = _read_jobs(root / path)
     except yaml.YAMLError as error:
@@ -109,13 +113,45 @@ def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
         if (
             isinstance(other, dict)
             and "uses" in other
-            and (refusal := _called_refusal(root, other["uses"], job, 1))
+            and (refusal := _called_refusal(root, other["uses"], job, 1, read))
         ):
             return f"job {key} calls {refusal}"
     return None
 
 
-def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | None:
+def _ran_refusal(root: Path, read: list[str]) -> str | None:
+    """Why the files that the rule read may not be those the run used: each must be byte-equal in the checkout and in the commit of `GITHUB_WORKFLOW_SHA`."""
+    import hashlib
+
+    from shipping import ShippingError, git
+
+    sha = os.environ.get("GITHUB_WORKFLOW_SHA", "")
+    if len(sha) not in (40, 64) or not all(char in "0123456789abcdef" for char in sha):
+        return "GITHUB_WORKFLOW_SHA is not a commit id, so the workflow files cannot be compared with the run's."
+    try:
+        listing = git(root, "--literal-pathspecs", "ls-tree", "-z", sha, "--", *read)
+    except ShippingError:
+        return f"the run's workflow commit {sha} is not in this clone; fetch it, or check out the commit that the run uses."
+    blobs = {}
+    for entry in listing.split("\0"):
+        meta, _, name = entry.partition("\t")
+        blobs[name] = meta.rpartition(" ")[2]
+    digest = hashlib.sha1 if len(sha) == 40 else hashlib.sha256
+    for path in read:
+        if path not in blobs:
+            return f"{path} is not in the run's workflow commit {sha}; check out that commit, or fetch it."
+        data = (root / path).read_bytes()
+        if (
+            digest(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+            != blobs[path]
+        ):
+            return f"{path} differs from the run's workflow commit {sha}; check out that commit with no local changes, or fetch it."
+    return None
+
+
+def _called_refusal(
+    root: Path, uses: object, job: str, depth: int, read: list[str]
+) -> str | None:
     """Why a called workflow can run an inner job whose key is `job`, as such a job asks with the caller's file; None when no called file can."""
     import yaml
 
@@ -125,6 +161,7 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
         return f"{uses}, which is not a local file of this checkout."
     if not (root / uses).is_file():
         return f"{uses}, which is missing."
+    read.append(uses.removeprefix("./"))
     try:
         jobs = _read_jobs(root / uses)
     except yaml.YAMLError:
@@ -137,7 +174,7 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
         if (
             isinstance(inner, dict)
             and "uses" in inner
-            and (refusal := _called_refusal(root, inner["uses"], job, depth + 1))
+            and (refusal := _called_refusal(root, inner["uses"], job, depth + 1, read))
         ):
             return refusal
     return None
