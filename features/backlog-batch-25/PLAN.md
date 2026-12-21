@@ -9,10 +9,13 @@ Journeys: N/A — only check output changes, with no screen or message journey.
 
 ## Sources + coverage
 
-Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, first review and repair 1 brief, all read in full.
+Sources: issue #1634 with its comment, batch 25 builder brief of 21 Dec 2026, both reviews and repair briefs, all read in full.
 Reviewer: The independent reader found an unsupported rule for existing stops, missing proof of a missing commit, and gaps in the final count, hook paths, stop list, S1 handoff, red evidence, edit limits, safety and report rows. Added those rows and kept existing owed reasons as preservation tests. The Later rows keep the standing authority required by HE-SOURCE-COVERAGE alongside the coordinator ruling.
 Deliverables: None
 
+- Repair 2, ruling 1: In scope — A failed lock gate stops exactly the tests and generated gates of the groups whose install it is, and their proofs are owed. Every other group runs and its proof is judged.
+- Repair 2, ruling 2: In scope — two languages in one folder, both installs pass, only the Bun tests fail: the Python proof is judged and proved; the Bun proof follows its own result.
+- Repair 2, ruling 3: In scope — The recap count equals the number of planted faults, and each fault text appears one time.
 - Repair 1, ruling 1: In scope — A failed lock gate stops only what uses that install.
 - Repair 1, ruling 2: In scope — One fault, one entry, through every path.
 - Repair 1, ruling 3: In scope — An old plan never stops candidate collection.
@@ -77,6 +80,9 @@ Authority: Autonomous work under the coordinator's batch 25 brief, local commits
 
 ## Acceptance + steps
 
+- [ ] Logic: A failed lock gate stops exactly the tests and generated gates of the groups whose install it is, and their proofs are owed. Every other group runs and its proof is judged. (Repair 2, ruling 1) → `tests/test_independent_failures.py::test_validated_install_grants`
+- [ ] Logic: two languages in one folder, both installs pass, only the Bun tests fail: the Python proof is judged and proved; the Bun proof follows its own result. (Repair 2, ruling 2) → `tests/test_independent_failures.py::test_only_the_broken_test_gate_owes_a_proof`
+- [ ] Logic: The recap count equals the number of planted faults, and each fault text appears one time. (Repair 2, ruling 3) → `tests/test_independent_failures.py::test_each_fault_has_one_entry`
 - [ ] Logic: A failed lock gate stops only what uses that install. (Repair 1, ruling 1) → `tests/test_failure_recap.py::test_only_the_failed_install_owes_its_proof`
 - [ ] Logic: One fault, one entry, through every path. (Repair 1, ruling 2) → `tests/test_failure_recap.py::test_a_cached_push_keeps_the_good_row_when_full_history_fails`, `tests/test_failure_recap.py::test_each_invalid_plan_prints_its_fault_once`
 - [ ] Logic: An old plan never stops candidate collection. (Repair 1, ruling 3) → `tests/test_failure_recap.py::test_an_old_fix_plan_keeps_the_new_proof`
@@ -129,6 +135,7 @@ Result: Passed
 Evidence: On develop `76821cd44`, focused pytest on 15 caller files passed 440 tests. No full suite per brief.
 Execution: One builder and one independent source reader. Check this plan, commit it alone, run the red tests, then fix the stops together. The coordinator handles integration and challenge.
 Repair 1: Append a red test commit and a fix commit per ruling, within 26 commits total. Exercise independent nested installs, workspace members and same-name gates, cached and uncached fault counts, an old fix beside a new proof and standalone adopt. Repeat the clean comparison and hook measurements against develop.
+Repair 2: Keep validation as the one source for install grants. Track each failed gate with its group. Keep faults separate from validation to the recap and read progress only for plans that passed. Generate layout and fault tables in a separate test file because the recap tests lack room. Run all three red cases before editing the hooks. Keep within 30 commits total.
 
 ## Risks + recovery
 
@@ -146,6 +153,8 @@ E2E: N/A — no user journey.
 Real service: N/A — local history and test reports only.
 AI calls: N/A — the check calls no model.
 Retro: Escaped bugs in the tests gate. The four Regression rows failed on the base and now pass. They cover plan structure, both missing row fields, cached history and a shared lock. Reader corrections → coverage rows and `tests/test_regression_owed.py::test_a_missing_fix_owes_the_proof`. The first clean comparison guessed five process starts before measuring eleven → capture the actual base count before repair. Lint and format findings → focused checks before the fix commit.
+
+Repair 2 retro: Two reviews found gaps in the second install lookup and in repeated header checks. Compare scheduler and replay with the validator for each install, and count each planted pair of faults in cached and uncached checks.
 
 Delivery target: Merge
 Delivery: Pending — coordinator review, hosted checks and merge.
