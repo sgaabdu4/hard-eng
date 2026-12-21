@@ -1,6 +1,7 @@
 """Whether a project job already did its work on this tree, from the host's own Actions records (#1617)."""
 
 import os
+import re
 import time
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from gate_config import JsonValue
 EVENTS = ("pull_request", "push")
 MAX_AGE_DAYS = 7
 MAX_STEPS_BACK = 2
+BREAKS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 NOT_COVERED = (
     "no covering commit: this run is not a branch push or a release pull request "
     "of a project with a shipping policy."
@@ -21,7 +23,7 @@ Local = tuple[str, int, str]
 def reuse_command(root: Path, job: str, base: str) -> int:
     reused, reason = _answer(root, job, base)
     value = "true" if reused else "false"
-    print(f"reused={value}\nReason: {reason}", flush=True)
+    print(f"reused={value}\nReason: {BREAKS.sub(' ', reason)}", flush=True)
     if output := os.environ.get("GITHUB_OUTPUT"):
         with Path(output).open("a", encoding="utf-8") as file:
             file.write(f"reused={value}\n")
