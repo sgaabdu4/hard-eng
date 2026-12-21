@@ -6,34 +6,24 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
-    #[serde(deserialize_with = "objects")]
     pub findings: Vec<Finding>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub point: Option<NonZeroU32>,
-    #[serde(deserialize_with = "object")]
     pub place: Place,
-    #[serde(default, deserialize_with = "objects")]
     pub other_places: Vec<Place>,
     pub kind: Kind,
-    #[serde(deserialize_with = "claim")]
     pub claim: String,
-    #[serde(deserialize_with = "trigger")]
     pub trigger: String,
-    #[serde(deserialize_with = "remedy")]
     pub remedy: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Place {
-    #[serde(deserialize_with = "plain_path")]
     pub file: String,
     pub line: Option<NonZeroU32>,
 }
@@ -45,86 +35,147 @@ pub enum Kind {
     WorthFixing,
 }
 
-fn plain_path<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    let file = String::deserialize(from)?;
-    if file.is_empty() {
-        return Err(Error::custom("the file name is empty"));
+impl Reply {
+    pub fn new(findings: Vec<Finding>) -> Reply {
+        Reply { findings }
     }
-    if file.split('/').any(|part| matches!(part, "" | "." | "..")) {
-        return Err(Error::custom(format!(
-            "the file name {file:?} is not a plain path from the repository root"
-        )));
+
+    pub fn from_json(text: &str) -> Result<Reply, serde_json::Error> {
+        serde_json::from_str(text)
     }
-    Ok(file)
-}
 
-fn claim<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    told("claim", from)
-}
-
-fn trigger<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    told("trigger", from)
-}
-
-fn remedy<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    told("remedy", from)
-}
-
-fn told<'de, D: Deserializer<'de>>(field: &str, from: D) -> Result<String, D::Error> {
-    let text = String::deserialize(from)?;
-    if text.trim().is_empty() {
-        return Err(Error::custom(format!("the {field} is blank")));
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
     }
-    Ok(text)
+}
+
+impl Finding {
+    pub fn new(
+        point: Option<NonZeroU32>,
+        place: Place,
+        other_places: Vec<Place>,
+        kind: Kind,
+        claim: String,
+        trigger: String,
+        remedy: String,
+    ) -> Result<Finding, Fault> {
+        Ok(Finding {
+            point,
+            place,
+            other_places,
+            kind,
+            claim: told("claim", claim)?,
+            trigger: told("trigger", trigger)?,
+            remedy: told("remedy", remedy)?,
+        })
+    }
+}
+
+impl Place {
+    pub fn new(file: String, line: Option<NonZeroU32>) -> Result<Place, Fault> {
+        plain_path(&file)?;
+        Ok(Place { file, line })
+    }
+}
+
+fn plain_path(file: &str) -> Result<(), Fault> {
+    let plain = file.trim() == file
+        && !file.contains(|c: char| c.is_control() || c == '\\')
+        && !file.split('/').any(|part| matches!(part, "" | "." | ".."));
+    if plain {
+        Ok(())
+    } else {
+        Err(Fault::BadPath(file.into()))
+    }
+}
+
+fn told(field: &'static str, text: String) -> Result<String, Fault> {
+    let hidden = |c: char| c.is_control() && c != '\n' && c != '\t';
+    if text.contains(char::is_alphanumeric) && !text.contains(hidden) {
+        Ok(text)
+    } else {
+        Err(Fault::BadText(field))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReply {
+    findings: Vec<Finding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFinding {
+    point: Option<NonZeroU32>,
+    place: Place,
+    #[serde(default)]
+    other_places: Vec<Place>,
+    kind: Kind,
+    claim: String,
+    trigger: String,
+    remedy: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlace {
+    file: String,
+    line: Option<NonZeroU32>,
+}
+
+impl<'de> Deserialize<'de> for Reply {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Reply, D::Error> {
+        checked(from, |raw: RawReply| Ok(Reply::new(raw.findings)))
+    }
+}
+
+impl<'de> Deserialize<'de> for Finding {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Finding, D::Error> {
+        checked(from, |raw: RawFinding| {
+            Finding::new(
+                raw.point,
+                raw.place,
+                raw.other_places,
+                raw.kind,
+                raw.claim,
+                raw.trigger,
+                raw.remedy,
+            )
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Place {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Place, D::Error> {
+        checked(from, |raw: RawPlace| Place::new(raw.file, raw.line))
+    }
 }
 
 /// A derived reader also takes a list of values for a struct, so `[[]]` would read as a reply with no finding.
-struct Object<T>(T);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        from.deserialize_map(ObjectVisitor(PhantomData))
-    }
+fn checked<'de, D, Raw, T>(
+    from: D,
+    build: impl FnOnce(Raw) -> Result<T, Fault>,
+) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    Raw: Deserialize<'de>,
+{
+    let raw = from.deserialize_map(ObjectVisitor(PhantomData))?;
+    build(raw).map_err(Error::custom)
 }
 
 struct ObjectVisitor<T>(PhantomData<T>);
 
 impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
-    type Value = Object<T>;
+    type Value = T;
 
     fn expecting(&self, out: &mut fmt::Formatter) -> fmt::Result {
         out.write_str("a JSON object")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
-        T::deserialize(MapAccessDeserializer::new(map)).map(Object)
-    }
-}
-
-fn object<'de, D, T>(from: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Object::deserialize(from).map(|Object(value)| value)
-}
-
-fn objects<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    let list = Vec::<Object<T>>::deserialize(from)?;
-    Ok(list.into_iter().map(|Object(value)| value).collect())
-}
-
-impl Reply {
-    pub fn from_json(text: &str) -> Result<Reply, serde_json::Error> {
-        serde_json::from_str(text).map(|Object(reply)| reply)
-    }
-
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map))
     }
 }
 
@@ -190,8 +241,10 @@ pub struct Origins {
     pub no_place: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
+    BadText(&'static str),
+    BadPath(String),
     NoRound,
     CarriedAfterOpen,
     RepairInFirstRound,
@@ -201,6 +254,22 @@ pub enum Fault {
     PointNamedTwice(NonZeroU32),
     DeclineOfUnknownPoint(NonZeroU32),
     DeclineWithoutReason(NonZeroU32),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Fault::BadText(field) => write!(
+                out,
+                "the {field} needs a letter or a digit, and no control character but a line feed or a tab"
+            ),
+            Fault::BadPath(path) => write!(
+                out,
+                "the file name {path:?} is not a plain path from the repository root"
+            ),
+            other => write!(out, "{other:?}"),
+        }
+    }
 }
 
 type Round<'a> = Vec<(NonZeroU32, &'a Finding)>;
