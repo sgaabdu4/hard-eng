@@ -16,6 +16,7 @@ STAMP = {
     "GIT_COMMITTER_NAME": "Hard Eng candidate",
     "GIT_COMMITTER_EMAIL": "candidate@example.invalid",
 }
+BREAKS = frozenset("\x7f\x85\u2028\u2029")
 
 
 class GitFailed(Exception):
@@ -49,16 +50,42 @@ def _checked(root: Path, args: Sequence[str], text: str | None = None) -> str:
 
 
 def _resolved(root: Path, names: Sequence[str]) -> list[str]:
-    asked = [name for name in names if "\n" not in name]
     rows = _checked(
         root,
         ["cat-file", "--batch-check=%(objectname)"],
-        "".join(f"{name}^{{commit}}\n" for name in asked),
-    ).splitlines()
-    found = dict(zip(asked, rows, strict=False))
-    return [
-        row if OBJECT_ID.fullmatch(row := found.get(name, "")) else "" for name in names
+        "".join(f"{name}^{{commit}}\n" for name in names),
+    ).split("\n")
+    return [row if OBJECT_ID.fullmatch(row) else "" for row in rows[: len(names)]]
+
+
+def _refusals(
+    root: Path, base: str, members: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    """The lines that refuse the input, and the commit of each member once its names are safe."""
+    lines = (
+        []
+        if base.removeprefix("origin/")
+        else [f"Hard Eng: the base {ascii(base)} names no branch; nothing was joined."]
+    )
+    lines += [
+        f"Hard Eng: {ascii(name)} holds a control or line-break character; nothing was joined."
+        for name in (base, *members)
+        if any(char < " " or char in BREAKS for char in name)
     ]
+    if lines:
+        return lines, []
+    shas = _resolved(root, members)
+    seen: dict[str, str] = {}
+    for name, sha in zip(members, shas, strict=True):
+        if not sha:
+            lines.append(f"Hard Eng: Git cannot resolve {name}; nothing was joined.")
+        elif sha in seen:
+            lines.append(
+                f"Hard Eng: {seen[sha]} and {name} name the same commit {sha}; nothing was joined."
+            )
+        else:
+            seen[sha] = name
+    return lines, shas
 
 
 def _join(
@@ -119,13 +146,10 @@ def _member_line(
 
 
 def _candidate(root: Path, base: str, members: Sequence[str]) -> tuple[list[str], int]:
-    shas = _resolved(root, members)
-    if unknown := [name for name, sha in zip(members, shas, strict=True) if not sha]:
-        for name in unknown:
-            print(
-                f"Hard Eng: Git cannot resolve {name}; nothing was joined.",
-                file=sys.stderr,
-            )
+    refused, shas = _refusals(root, base, members)
+    for line in refused:
+        print(line, file=sys.stderr)
+    if refused:
         return [], 2
     branch = base.removeprefix("origin/")
     try:
