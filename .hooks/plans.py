@@ -767,10 +767,7 @@ class ScopeError(ValueError):
 
 
 def validate_plans(
-    root: Path,
-    base: str | None = None,
-    stage: str | None = None,
-    valid: dict[Path, str] | None = None,
+    root: Path, base: str | None = None, stage: str | None = None
 ) -> str:
     from change_size import (
         dependency_bump_needs_no_plan,
@@ -819,7 +816,6 @@ def validate_plans(
             applicable,
             lambda path: plan_stage(root, path, changed, base or "HEAD"),
             OTHER_PLAN * asks_size,
-            valid,
         )
         reached = any(
             STAGES.index(status) >= STAGES.index(stage) for status in statuses.values()
