@@ -500,10 +500,10 @@ fn wanted(count: usize, list: &[Seen]) -> Answer {
     };
     let next_or_blocked = || {
         let mut causes = Vec::new();
-        for provider in 0..count {
+        for (provider, name) in PROVIDERS.iter().enumerate().take(count) {
             match last_kind(provider) {
-                None => return Answer::TryNext(PROVIDERS[provider].into()),
-                Some(kind) => causes.push(model(PROVIDERS[provider], kind)),
+                None => return Answer::TryNext((*name).into()),
+                Some(kind) => causes.push(model(name, kind)),
             }
         }
         Answer::Blocked(causes)
