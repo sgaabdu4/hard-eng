@@ -30,6 +30,22 @@ fn usage_line() -> Result<String, Box<dyn Error>> {
     Ok(String::from_utf8(out.stderr)?)
 }
 
+fn required(form: &str) -> String {
+    let mut depth = 0_u32;
+    let kept: String = form
+        .chars()
+        .filter(|c| {
+            match c {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                _ => return depth == 0,
+            }
+            false
+        })
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn usage_forms(usage: &str) -> BTreeSet<String> {
     let forms = usage
         .trim()
@@ -37,10 +53,15 @@ fn usage_forms(usage: &str) -> BTreeSet<String> {
         .unwrap_or_default();
     forms
         .split(" | ")
-        .filter_map(|form| form.split(' ').next())
-        .flat_map(|first| first.split('|'))
-        .filter(|word| !word.starts_with('-'))
-        .map(str::to_owned)
+        .map(required)
+        .filter(|form| !form.starts_with('-'))
+        .flat_map(|form| {
+            let (words, rest) = form.split_once(' ').unwrap_or((form.as_str(), ""));
+            words
+                .split('|')
+                .map(|word| format!("{word} {rest}").trim().to_owned())
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -48,8 +69,8 @@ fn block_forms(block: &str) -> BTreeSet<String> {
     block
         .split("`hard-eng ")
         .skip(1)
-        .filter_map(|rest| rest.split([' ', '`']).next())
-        .map(str::to_owned)
+        .filter_map(|rest| rest.split_once('`'))
+        .map(|(form, _)| required(form))
         .collect()
 }
 
