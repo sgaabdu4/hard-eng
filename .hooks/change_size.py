@@ -857,10 +857,13 @@ def judged_stage(
         if point is not None:
             changed_files(root, point)
             key = state_key(root, point, plan_files(root))
-        jobs: list[Callable[[], object]] = [lambda: _validated(root, base, stage)]
+        valid: dict[Path, str] = {}
+        jobs: list[Callable[[], object]] = [
+            lambda: _validated(root, base, stage, valid)
+        ]
         if not (passed(key) or passed(scoped(root, key))):
             jobs += history_jobs(root, point)
-        reached = judge_plans(jobs, root, point)
+        reached = judge_plans(jobs, root, point, valid)
         if len(jobs) > 1:
             remember(kept(root, key))
         return reached
@@ -889,11 +892,16 @@ def deferred_stage(
         return stage, [*fault_entries(error), *records]
 
 
-def _validated(root: Path, base: str | None, stage: str | None) -> str:
+def _validated(
+    root: Path,
+    base: str | None,
+    stage: str | None,
+    valid: dict[Path, str] | None = None,
+) -> str:
     from plans import validate_plans
 
     try:
-        return validate_plans(root, base, stage)
+        return validate_plans(root, base, stage, valid)
     except ValueError:
         point = base or judged_point(root)
         changed = changed_files(root, point or "HEAD") or set()
@@ -902,7 +910,9 @@ def _validated(root: Path, base: str | None, stage: str | None) -> str:
         if not found:
             raise
         KEPT["references"][("reformatted", str(root))] = found
-        return validate_plans(root, base, stage)
+        if valid is not None:
+            valid.clear()
+        return validate_plans(root, base, stage, valid)
 
 
 def plan_tests(root: Path, base: str | None, late: bool = False) -> set[str]:
