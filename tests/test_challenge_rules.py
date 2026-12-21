@@ -19,6 +19,7 @@ from test_challenge import (
     record_of,
     repair,
 )
+from test_challenge_closing_scope import save_checked_review
 from test_challenge_host import ASKER, CODEX, asked, session
 from test_ship_review_findings import declined_plan, review_with
 
@@ -182,6 +183,114 @@ def test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open(
     assert "A review that ended clean settled every point before it" in prompt
 
 
+@pytest.mark.parametrize("files", [("a.py",), ("a.py", "more.py")])
+def test_consecutive_findings_name_each_repeated_file(
+    branch: Path, capsys: pytest.CaptureFixture[str], files: tuple[str, ...]
+) -> None:
+    point = git(branch, "rev-parse", "main")
+    for number in range(1, 4):
+        for name in (*files, "other.py"):
+            (branch / name).write_text(f"value = {number + 1}\n")
+        head = commit(branch, f"change {number}")
+        prefix = "./" if number == 1 else ""
+        text = "\n".join(
+            [
+                *(f"{prefix}{name}:1 must fix the value" for name in reversed(files)),
+                "other.py:1 worth fixing the name",
+                "VERDICT: findings",
+            ]
+        )
+        save_checked_review(branch, (head, point), text)
+        shown = capsys.readouterr().out
+        if number == 1:
+            assert "Stop case repairs" not in shown
+            continue
+        assert (
+            f"This change has had {number} review rounds with findings. "
+            f"Stop case repairs in {', '.join(files)}. Name the one cause. "
+            'Write one closed rule for the whole input family, with "every other case exactly as the base". '
+            "List the counterexamples. Prove the rule with one generated table "
+            "using expected values from a run on the base branch, or remove the added part."
+        ) in shown
+        assert "does the intended outcome need the part" not in shown
+    for name in (*files, "other.py"):
+        (branch / name).unlink()
+    head = commit(branch, "remove the added part")
+    save_checked_review(branch, (head, point), "VERDICT: clean")
+    assert record_of(branch)["outcome"] == "clean"
+
+
+@pytest.mark.parametrize("middle", ["other", "clean", "carry"])
+def test_separate_findings_keep_general_advice(
+    branch: Path, capsys: pytest.CaptureFixture[str], middle: str
+) -> None:
+    point = git(branch, "rev-parse", "main")
+    names = ("a", "b", "c") if middle == "other" else ("a", "b", "a")
+    for number, name in enumerate(names):
+        (branch / f"{name}.py").write_text(f"value = {number}\n")
+        head = commit(branch, f"change {number}")
+        clean = number == 1 and middle != "other"
+        result = (
+            "VERDICT: clean"
+            if clean
+            else f"{name}.py:1 must fix the value\nVERDICT: findings"
+        )
+        save_checked_review(branch, (head, point), result)
+        if clean and middle == "carry":
+            (branch / "PLAN.md").write_text("# Plan\n")
+            carried = commit(branch, "plan only")
+            assert challenge_host.shown(branch, carried) == 0
+            assert record_of(branch)["carried_from"] == head
+        shown = capsys.readouterr().out
+        assert "Stop case repairs" not in shown
+    total = 3 if middle == "other" else 2
+    assert f"This change has had {total} review rounds with findings." in shown
+    assert "does the intended outcome need the part" in shown
+
+
+def test_repair_scope(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first_review(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "extra.py:1 must fix the value\nVERDICT: findings",
+    )
+    assert (
+        "In a repair round, fix or decline only the listed `must fix` points and remove dead code. "
+        "No new behaviour, no fix of a base fault, no rebase onto an unmerged branch."
+    ) in capsys.readouterr().out
+    (branch / "extra.py").write_text("value = 3\n")
+    commit(branch, "correct the value")
+    fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
+    assert challenge.challenge(branch, None, None) == 0
+    assert record_of(branch)["outcome"] == "clean"
+
+
+def test_move_to_another_file_states_the_limit(
+    branch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    point = git(branch, "rev-parse", "main")
+    (branch / "old.py").write_text("value = 2\n")
+    first = commit(branch, "add a check")
+    save_checked_review(
+        branch, (first, point), "old.py:1 must fix the check\nVERDICT: findings"
+    )
+    git(branch, "mv", "old.py", "new.py")
+    head = commit(branch, "move the check")
+    capsys.readouterr()
+    save_checked_review(
+        branch, (head, point), "new.py:1 must fix the check\nVERDICT: findings"
+    )
+    shown = capsys.readouterr().out
+    assert "a fault that moved to another file is not seen" in shown
+    assert "Stop case repairs" not in shown
+
+
 def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery(
     branch: Path,
     tmp_path: Path,
@@ -239,7 +348,8 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
     next_round(branch, tmp_path, 5, on_fix)
     third = capsys.readouterr().out
     assert "This change has had 3 review rounds with findings" in third
-    assert "does the intended outcome need the part" in third
+    assert "Stop case repairs in src/a.py." in third
+    assert "does the intended outcome need the part" not in third
     assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD")) == 1
     assert (
         "This change has had 3 review rounds with findings" in capsys.readouterr().out

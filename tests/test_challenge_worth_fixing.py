@@ -59,7 +59,8 @@ def test_finished_review_shows_blockers_before_follow_ups(
         f"Independent review by codex at {head}: findings\n"
         f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
         "Blocking: 1 must fix point is open. Fix or decline each one:\n"
-        f"{blocker}\n{challenge.NOT_BLOCKING}\n{follow_up}\n{challenge.FIX_RULES}\n"
+        f"{blocker}\n{challenge.NOT_BLOCKING}\n{follow_up}\n"
+        f"Placed must fix: 0 first change, 1 base.\n{challenge.FIX_RULES}\n"
     )
     assert code == 1
 
@@ -105,7 +106,8 @@ def test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings(
     assert capsys.readouterr().out.endswith(
         "Blocking: 2 must fix points are open. Fix or decline each one:\n"
         f"{BOTH.splitlines()[0]}\n{BOTH.splitlines()[1]}\n"
-        f"{challenge.NOT_BLOCKING}\n{BOTH.splitlines()[2]}\n{challenge.FIX_RULES}\n"
+        f"{challenge.NOT_BLOCKING}\n{BOTH.splitlines()[2]}\n"
+        f"Placed must fix: 0 first change, 2 base.\n{challenge.FIX_RULES}\n"
     )
     with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\. "):
         challenge.shipping_note(branch, head, verdict=(False, "a big change"))
@@ -172,7 +174,9 @@ def test_blocking_lines_without_a_place(
     )
     header = f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
     assert capsys.readouterr().out.partition(header)[2] == (
-        f"{heading}\n{expected}\n{challenge.FIX_RULES}\n"
+        f"{heading}\n{expected}\n"
+        f"Placed must fix: 0 first change, {int(PLACED in expected)} base.\n"
+        f"{challenge.FIX_RULES}\n"
     )
     assert challenge.unplaced_must_fix(text) is unplaced
 
@@ -193,7 +197,7 @@ def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
         f"Reviewer output: {challenge.store(branch, head).with_suffix('.txt')}\n"
         "Blocking: 1 must fix point is open. Fix or decline each one:\n"
         "`must fix` The cache is never cleared.\n"
-        f"{FOLLOW_UP}\n{challenge.FIX_RULES}\n"
+        f"{FOLLOW_UP}\nPlaced must fix: 0 first change, 0 base.\n{challenge.FIX_RULES}\n"
     )
     outcome, open_places, _ = counted(branch)
     assert outcome == "findings"

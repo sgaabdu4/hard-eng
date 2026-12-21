@@ -9,6 +9,7 @@ from pathlib import Path
 import challenge
 import challenge_bundle
 import challenge_carry
+import challenge_host
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
@@ -317,6 +318,133 @@ def clean_review_of_shared(
     edit(branch, "shared.py", 5, "shared_5 = 'branch'\n")
     run(branch, tmp_path, "the change", output)
     return git(branch, "rev-parse", "HEAD")
+
+
+def test_placed_findings_by_origin(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = (
+        "shared.py:2 must fix the first edit\n"
+        "shared.py:5 must fix the second edit\n"
+        "shared.py:9 must fix a base line\n"
+        "shared.py:4 worth fixing the name\nVERDICT: findings"
+    )
+    clean_review_of_shared(branch, tmp_path, monkeypatch, first)
+    shown = capsys.readouterr().out
+    assert "Placed must fix: 2 first change, 1 base.\n" in shown
+    assert "made by a repair" not in shown
+    assert record_of(branch)["origins"] == {"first_change": 2, "base": 1}
+    edit(branch, "shared.py", 5, "shared_5 = 'repair'\n")
+    commit(branch, "change one line")
+    edit(branch, "shared.py", 7, "shared_7 = 'repair'\n")
+    later = (
+        "./shared.py:7 must fix the new line\n"
+        "shared.py:3 must fix an unchanged line\n"
+        "must fix the missing file\n" + first
+    )
+    run(branch, tmp_path, "repair another line", later)
+    counts = (
+        "Placed must fix: 2 made by a repair, 0 made by a join, 1 first change, 2 base."
+    )
+    assert capsys.readouterr().out.splitlines().count(counts) == 1
+    assert record_of(branch)["origins"] == {
+        "repair": 2,
+        "join": 0,
+        "first_change": 1,
+        "base": 2,
+    }
+    assert f"{challenge.NOT_COUNTED}shared.py:3" in counted(branch)[2]
+    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD")) == 1
+    assert capsys.readouterr().out.splitlines().count(counts) == 1
+
+
+def test_closing_points_after_the_base_moves(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    output = (
+        "gone.py:1 must fix the old value\n"
+        "./app.py:1 must fix the read on the unchanged line\nVERDICT: findings"
+    )
+    (branch / "gone.py").write_text("old = 1\n")
+    (branch / "app.py").write_text("value = 1\nadded = 2\n")
+    run(branch, tmp_path, "change two files", output)
+    on_main(branch, "gone.py", "old = 1\n")
+    git(branch, "rebase", "-q", "main")
+    capsys.readouterr()
+    prompt = review_now(branch, tmp_path, output)
+    outcome, points, text = counted(branch)
+    assert points == ["app.py:1"]
+    assert outcome == "findings"
+    assert f"{challenge.NOT_COUNTED}gone.py:1" in text
+    assert "gone.py" not in prompt
+    assert "./app.py:1 must fix the read" in prompt
+    assert "--- app.py (lines" in prompt
+    assert (
+        "Delta round: 1 lines of the last review are checked again"
+        in capsys.readouterr().out
+    )
+
+
+def test_join_origins_after_rebase(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clean_review_of_shared(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "shared.py:2 must fix the first edit\nVERDICT: findings",
+    )
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    shared = branch / "shared.py"
+    shared.write_text("extra = 1\n" + shared.read_text())
+    capsys.readouterr()
+    output = (
+        "shared.py:1 must fix the inserted line\n"
+        "shared.py:10 must fix the new base line used by shared.py:1\n"
+        "shared.py:9 must fix the old base line used by shared.py:1\n"
+        "shared.py:3 must fix the branch line used by shared.py:1\nVERDICT: findings"
+    )
+    run(branch, tmp_path, "insert a line", output)
+    assert (
+        "Placed must fix: 1 made by a repair, 1 made by a join, 1 first change, 1 base."
+        in capsys.readouterr().out
+    )
+    assert record_of(branch)["origins"] == {
+        "repair": 1,
+        "join": 1,
+        "first_change": 1,
+        "base": 1,
+    }
+    assert len(counted(branch)[1]) == 4
+    assert record_of(branch)["covers"] == git(branch, "rev-parse", "main")
+
+
+def test_unreadable_diff_does_not_invent_origins(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    head = reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    commit(branch, "repair")
+    lose_tree(branch, head)
+    capsys.readouterr()
+    review_now(branch, tmp_path, FIRST)
+    assert (
+        "Placed must fix: Git could not determine origins." in capsys.readouterr().out
+    )
+    assert counted(branch)[1] == ["src/a.py:3"]
 
 
 def rebased_onto(branch: Path, number: int, text: str) -> None:
