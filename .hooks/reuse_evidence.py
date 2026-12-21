@@ -105,9 +105,12 @@ def _workflow_refusal(root: Path, path: str, job: str) -> str | None:
     if isinstance(strategy, dict) and "matrix" in strategy:
         return f"job {job} is expanded by a matrix."
     for key, other in jobs.items():
-        if isinstance(other, dict) and "uses" in other:
-            if refusal := _called_refusal(root, other["uses"], job, 1):
-                return f"job {key} calls {refusal}"
+        if (
+            isinstance(other, dict)
+            and "uses" in other
+            and (refusal := _called_refusal(root, other["uses"], job, 1))
+        ):
+            return f"job {key} calls {refusal}"
     return None
 
 
@@ -130,9 +133,12 @@ def _called_refusal(root: Path, uses: object, job: str, depth: int) -> str | Non
     if job in jobs:
         return f"{uses}, which has a job {job}."
     for inner in jobs.values():
-        if isinstance(inner, dict) and "uses" in inner:
-            if refusal := _called_refusal(root, inner["uses"], job, depth + 1):
-                return refusal
+        if (
+            isinstance(inner, dict)
+            and "uses" in inner
+            and (refusal := _called_refusal(root, inner["uses"], job, depth + 1))
+        ):
+            return refusal
     return None
 
 
