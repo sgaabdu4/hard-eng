@@ -213,7 +213,7 @@ Limits seen on both the base and the reviewed branch. Only the four structure ch
 - A skipped dependency with a hyphenated name can still hide a deploy guarded by `always() && needs.build-job.result == 'skipped'`.
 - A skipped dependency can still hide `success() || needs.build.result == 'skipped'`.
 - Neither reader models the target ref of a merged closed request, in inline or block form.
-- The block reader can report a closed-action guard for an opened-only trigger. Inline mappings inherit that limit.
+- The block reader can report a closed-action guard for an opened-only trigger. Inline requests with activity filters retain the raw verdict because the judge cannot interpret those filters.
 - GitHub branch comparisons can still miss a case difference such as Release and release.
 - The fallback in `github.ref_name == (vars.DEPLOY_BRANCH || 'develop')` can still be missed.
 - An anchored GitLab `only: ['/^(main|develop)$/']` can still miss develop.
