@@ -764,6 +764,13 @@ fn a_failed_second_write_changes_no_file_and_names_the_fault() -> Tested {
     assert!(said.contains("File too large"), "{said}");
     assert!(said.contains("Next step: repair that fault"), "{said}");
     assert!(printed_command(&said)?.contains("--root"), "{said}");
+    let override_text = read(&root, "AGENTS.override.md")?;
+    follow(&said, &root)?;
+    assert_eq!(
+        read(&root, "AGENTS.md")?,
+        format!("{}\nown line\n", marked_block())
+    );
+    assert!(read(&root, "AGENTS.override.md")?.ends_with(&format!("\n{override_text}")));
     Ok(())
 }
 
