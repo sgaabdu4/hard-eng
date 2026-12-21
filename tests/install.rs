@@ -657,7 +657,7 @@ fn a_block_that_install_did_not_write_or_that_changed_is_refused() -> Tested {
             let root = scratch::scratch("install-not-owned")?;
             support::write(&root, name, text)?;
             let said = refused(&root, case)?;
-            assert!(said.contains("not written by install"), "{case}: {said}");
+            assert!(said.contains("does not match the digest"), "{case}: {said}");
         }
     }
     Ok(())

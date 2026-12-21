@@ -365,7 +365,7 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
     if marker != end_marker(&body) {
         return refuse(
             format!(
-                "{name} has a marked block at line 1, but the text between its markers was not written by install or was changed after it."
+                "{name} has a marked block at line 1, but the text between its markers does not match the digest in its end marker, so it can be your own work or it changed after the marker was written."
             ),
             MARKER_REPAIR,
         );
