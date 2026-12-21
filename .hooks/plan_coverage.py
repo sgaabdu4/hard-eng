@@ -200,83 +200,57 @@ def coordinator_errors(
     return []
 
 
-ISSUE_REFERENCE = re.compile(r"(?<![^\s\[(*_`])#([0-9]+)(?![^\s.,;:!?\])*_`])")
-SOURCE_START = re.compile(
-    r"\[[^\[\]\n]*\]\(|https?://|/(?:issues|pull)/[0-9]+(?![^/#\s.,;:!?\])*_`])"
-    f"|{ISSUE_REFERENCE.pattern}"
-)
-ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?:/|$)")
+ISSUE_REFERENCE = re.compile(r"(?<![^\s\[(*_])#([0-9]+)(?![^\s.,;:!?\])*_])")
+ISSUE_PATH = re.compile(r"/(?:issues|pull)/([0-9]+)(?![a-zA-Z0-9-])")
+URL_START = re.compile(r"https?://")
 
 
-def target_end(text: str, start: int, bare: bool) -> int:
-    depth = 0
-    for index in range(start, len(text)):
-        char = text[index]
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            if not depth:
-                return index
-            depth -= 1
-        elif bare and (
-            char.isspace()
-            or char in '<>]"`'
-            or text.startswith((",http://", ",https://"), index)
-        ):
-            return index
-        elif char == "\n":
-            break
-    return len(text)
+def cite_target(target: str, found: list[int | None]) -> None:
+    found.extend([int(number) for number in ISSUE_PATH.findall(target)] or [None])
 
 
-def link_target(text: str, match: re.Match[str]) -> tuple[str, int]:
-    if match[0].startswith("["):
-        end = target_end(text, match.end(), False)
-        if end == len(text):
-            return "", match.end()
-        return text[match.end() : end], end + 1
-    start = match.start()
-    end = target_end(text, match.end(), True)
-    target = text[start:end].rstrip(".,;:!?")
-    for mark in ("**", "__", "*", "_"):
-        if text.endswith(mark, 0, start):
-            target = target.removesuffix(mark)
-            break
-    return target, end
+def mask_links(line: str, found: list[int | None]) -> str:
+    from rule_files import link_spans
 
-
-def link_sources(opening: str, target: str) -> set[tuple[str, str]]:
-    numbers = ISSUE_REFERENCE.findall(opening) if opening.startswith("[") else []
-    path = target.partition("#")[0].partition("?")[0]
-    if path.startswith(("http://", "https://")):
-        path = "/" + path.partition("://")[2].partition("/")[2]
-    if issue := ISSUE_PATH.search(path):
-        numbers.append(issue[1])
-    return {("issue", number) for number in numbers} or {("link", target)}
-
-
-def several_sources(text: str) -> bool:
-    if "#" not in text and "/" not in text and "](" not in text:
-        return False
-    sources: set[tuple[str, str]] = set()
+    rest = []
     pos = 0
-    while match := SOURCE_START.search(text, pos):
-        if number := match[1]:
-            sources.add(("issue", number))
-            pos = match.end()
-        else:
-            target, pos = link_target(text, match)
-            if target:
-                sources.update(link_sources(match[0], target))
-        if len(sources) > 1:
-            return True
-    return False
+    for start, end, target in link_spans(line):
+        if start >= pos:
+            rest.append(line[pos:start])
+            cite_target(target, found)
+            pos = end
+    return " ".join([*rest, line[pos:]])
+
+
+def citations(text: str) -> list[int | None]:
+    """One number per issue citation and None per document citation."""
+    if "#" not in text and "/" not in text and "[" not in text:
+        return []
+    found: list[int | None] = []
+
+    def mask_path(match: re.Match[str]) -> str:
+        found.append(int(match[1]))
+        return "/"
+
+    text = text.replace("`", "")
+    if "[" in text:
+        text = "\n".join(mask_links(line, found) for line in text.splitlines())
+    for word in text.split():
+        plain, *urls = URL_START.split(word)
+        for url in urls:
+            cite_target(url, found)
+        plain = ISSUE_PATH.sub(mask_path, plain)
+        found.extend(map(int, ISSUE_REFERENCE.findall(plain)))
+    return found
 
 
 def request_only_errors(acceptance: str, rows: list[str]) -> list[str]:
     problems = []
-    if several_sources("\n".join([acceptance, *rows])):
+    cited = set(citations("\n".join([acceptance, *rows])))
+    if len(cited - {None}) > 1:
         problems.append("the request is not the only source")
+    if None in cited:
+        problems.append("a linked document is a source; name it on the `Sources:` line")
     if rows:
         problems.append(
             "`Sources: N/A` holds no rows; delete the rows, or name each "
@@ -321,8 +295,10 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
     entries = [entry.strip() for entry in split_outside(sources[0]) if entry.strip()]
     unread = [entry for entry in entries if not read_state(entry)]
     problems: list[str] = []
-    if any(several_sources(entry) for entry in entries):
-        problems.append("separate the sources with `;`")
+    if any(len(citations(entry)) > 1 for entry in entries):
+        problems.append(
+            "an entry names one source one time; give each source its own entry"
+        )
     if unread:
         problems.append(
             f"source '{unread[0][:60]}' is not read in full; read the parts that you have not read, and change "
