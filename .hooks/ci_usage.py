@@ -275,8 +275,8 @@ def _pull_request_head(
     branch: str,
     revision: str = "HEAD",
     any_base: bool = False,
-) -> tuple[str, str, dict[str, JsonValue], bool]:
-    """The head, tree and record of the one PR merged into the push of `revision`, whatever the merge method, and whether the head contains `base`; `any_base` takes a head that does not."""
+) -> tuple[str, str]:
+    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; `any_base` takes a head that does not contain `base`."""
     from shipping import ShippingError, _compare, _json, _object, _sha, _text, gh, git
 
     revision = git(root, "rev-parse", revision).strip()
@@ -284,29 +284,25 @@ def _pull_request_head(
     value = _json(gh(root, "api", endpoint), "commit PRs")
     if not isinstance(value, list):
         raise ShippingError("commit PRs response is invalid")
-    heads: dict[str, dict[str, JsonValue]] = {}
+    heads = set()
     for item in value:
         pull = _object(item, "PR")
         if (
             pull.get("merged_at")
             and _object(pull.get("base"), "PR base").get("ref") == branch
         ):
-            heads[_sha(_object(pull.get("head"), "PR head").get("sha"), "PR head")] = (
-                pull
-            )
+            heads.add(_sha(_object(pull.get("head"), "PR head").get("sha"), "PR head"))
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
-    head, pull = heads.popitem()
+    head = heads.pop()
     comparison = _compare(root, repository, base, head)
-    contained = comparison.get("status") in {"ahead", "identical"}
-    if not (contained or any_base):
+    if not any_base and comparison.get("status") not in {"ahead", "identical"}:
         tree = _compared_tree(comparison, "base_commit")
         if tree is None or tree != _compared_tree(comparison, "merge_base_commit"):
             raise ShippingError("PR head does not contain the previous base")
     endpoint = f"repos/{repository}/git/commits/{head}"
     commit = _object(_json(gh(root, "api", endpoint), "PR commit"), "PR commit")
-    tree = _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
-    return head, tree, pull, contained
+    return head, _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
 
 
 def _event() -> dict[str, JsonValue]:
@@ -345,15 +341,14 @@ def covering_revision(
     release: str,
     any_base: bool = False,
     revision: str = "HEAD",
-) -> tuple[str, dict[str, JsonValue] | None, bool]:
-    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's, with the merged PR and whether the head is shown to contain the previous base; a ShippingError says why none is."""
+) -> str:
+    """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a ShippingError says why none is."""
     from shipping import ShippingError, _repo, _sha, git
 
     if git(root, "status", "--porcelain"):
         raise ShippingError("the checkout has uncommitted changes")
-    pull, contained = None, False
     if not release:
-        head, tree, pull, contained = _pull_request_head(
+        head, tree = _pull_request_head(
             root,
             _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow"),
             _sha(base, "push base"),
@@ -366,7 +361,7 @@ def covering_revision(
         tree = git(root, "rev-parse", f"{head}^{{tree}}").strip()
     if tree != git(root, "rev-parse", "HEAD^{tree}").strip():
         raise ShippingError("the covering PR tested a different tree")
-    return head, pull, contained
+    return head
 
 
 def _covering_head(
@@ -375,7 +370,7 @@ def _covering_head(
     """The commit whose passed checks cover this tree; a ShippingError says why none does."""
     from shipping import _checks, _repo
 
-    head = covering_revision(root, base, ref, release)[0]
+    head = covering_revision(root, base, ref, release)
     repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
     _checks(root, repository, head, policy, False, completed_only=bool(release))
     return head
