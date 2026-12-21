@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,4 +267,72 @@ pub fn next(cause: &Cause, left: &[Left]) -> Next {
             },
         },
     }
+}
+
+pub struct Now<'a> {
+    pub tree: &'a str,
+    pub base: &'a str,
+    pub settings: &'a str,
+    pub base_settings: &'a str,
+    pub inputs: &'a BTreeMap<String, String>,
+    pub approved: &'a [String],
+    pub provider: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handoff {
+    Resume(Vec<String>),
+    Refused(Refusal),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    Unreadable(String),
+    Settings,
+    Provider,
+}
+
+impl Refusal {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Refusal::Unreadable(_) => "unreadable-record",
+            Refusal::Settings => "settings-not-approved",
+            Refusal::Provider => "provider-not-approved",
+        }
+    }
+}
+
+pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
+    let record = match Blocked::from_json(record) {
+        Ok(record) => record,
+        Err(error) => return Handoff::Refused(Refusal::Unreadable(error.to_string())),
+    };
+    let Now {
+        tree: _,
+        base: _,
+        settings,
+        base_settings,
+        inputs,
+        approved,
+        provider,
+    } = now;
+    let is_base = is_digest(settings) && settings == base_settings;
+    if *settings != record.settings && !is_base {
+        return Handoff::Refused(Refusal::Settings);
+    }
+    let may_run = match (provider, &record.cause) {
+        (Some(provider), _) => approved.iter().any(|name| name == provider),
+        (None, Cause::RunnerStopped { .. }) => true,
+        (None, Cause::Model { .. }) => false,
+    };
+    if !may_run {
+        return Handoff::Refused(Refusal::Provider);
+    }
+    let again = record
+        .done
+        .into_iter()
+        .filter(|done| inputs.get(&done.job) != Some(&done.inputs))
+        .map(|done| done.job);
+    let left = record.left.into_iter().map(|left| left.job);
+    Handoff::Resume(again.chain(left).collect())
 }
