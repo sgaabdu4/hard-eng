@@ -1,0 +1,229 @@
+# Batch 18. Plan sources, home folders and Stop errors
+
+Status: Ready
+
+## Outcome + scope
+
+Require separate plan sources, keep home paths out of added plan lines and PR bodies, and correct Stop punctuation.
+Journeys: N/A — local text checks only.
+
+## Sources + coverage
+
+Sources: #1580, read in full; #1618, read in full; #1399, read in full; #1376, read in full; coordinator's batch 18 brief of 21 Dec 2026 including the preparer's report, read in full.
+Reviewer: The second reader found three scope conflicts, missing cases, safeguards, workflow and report details, and unsupported claims about rows, prior cleanup and authority. Narrowed scope, added proof rows and checked the existing no-row rule, Git history and AGENTS.md line 11.
+Deliverables: None
+
+- #1580, grouped references: In scope — Count the sources of one entry by what it names
+- #1580, message: In scope — separate the sources with `;`
+- #1580, issue forms: In scope — `#<n>`, `…/issues/<n>` and `…/pull/<n>`
+- #1580, duplicates: In scope — The same number written twice counts once.
+- #1580, links: In scope — Every other link (a markdown `](target)` or a bare `http(s)://` address) counts as one source.
+- #1580, valid names: In scope — one source with one link passes; a source name that holds a comma passes.
+- #1580, request alone: In scope — `Sources: N/A — …` when the `Acceptance + steps` section or a coverage row names two or more distinct sources.
+- #1580, text: In scope — the request is not the only source
+- #1580, near misses: In scope — `N/A` with zero or one cited source
+- #1580, prior plans: In scope — run the new rule over every tracked plan under `features/`
+- #1618, timing of refusal: In scope — an added line in a plan file (`plans.is_plan_path`) is refused when it holds a home-folder path.
+- #1618, forms: In scope — `/home/<name>`
+- #1618, other root: In scope — `/Users/<name>`
+- #1618, boundary: In scope — The leading `/` must be at the start of the line or after a character that is not a letter, a digit, `_`, `.`, `~` or `-`.
+- #1618, name: In scope — `<name>` starts with `[A-Za-z0-9_]` and goes on with `[A-Za-z0-9._-]`.
+- #1618, allowed forms: In scope — `~/…`, `$HOME/…`, `/home/<name>/…` with a placeholder in angle brackets, folder names such as `lib/features/home/…`, and every non-plan file.
+- #1618, privacy: In scope — The refusal names the file and line and never prints the path.
+- #1618, repair: In scope — write the path relative to the project, or as `~/…`
+- #1618, test data: In scope — build the path at run time
+- #1618, verify prior cleanup only: In scope — the 5 lines from the 3 old plans
+- #1618, disclosure: In scope — The history keeps them; say so in the pull request.
+- #1399, home subset: In scope — home-folder path
+- #1399, shared rule: In scope — the same two forms, the same allowed forms and the same helper
+- #1399, line numbers: In scope — Each body line is checked, and the refusal names `PR body:<line>` without the path.
+- #1399, earlier checks: In scope — Everything else in `body_problems` stays as it is.
+- #1376, item 2: In scope — Make the check start fail with an error whose text ends in a full stop.
+- #1376, four endings: In scope — the error text with its trailing spaces and full stops removed, then exactly one full stop, then ` Report it`
+- #1376, verify inapplicability only: In scope — item 3 does not apply to `develop`
+- #1376, measurement: In scope — Run the default hook work for Stop and pre-push before review.
+- Brief, size: In scope — The smallest change at the owner of the fault.
+- Brief, limits: In scope — No new check, no new option, no new dependency.
+- Brief, hook work: In scope — No hook becomes slower.
+- Brief, helper: In scope — One pattern, compiled once, in one helper.
+- Brief, call sites: In scope — `.hooks/comments.py` gets only the import and one line.
+- Brief, dependency: In scope — Build it after #1618.
+- Brief, Stop: In scope — An edit inside one line of `.hooks/agent_hooks.py`; add no line there.
+- Brief, old checks: In scope — No check becomes weaker.
+- Brief, forms: In scope — give each form one test row, with one near-miss row per part of the pattern.
+- Brief, words: In scope — Every line that a fix prints has a test of its words.
+- Brief, privacy: In scope — Use plain made-up names.
+- Brief, testing: In scope — One issue, one test commit, one fix commit.
+- Brief, proof: In scope — After each fix run only its focused tests
+- Brief, order: In scope — static, then quick
+- Brief, performance: In scope — two forced runs each side with no cache
+- Brief, plan: In scope — commit the plan alone as the first commit
+- Brief, reader: In scope — Start no other subagent.
+- Brief, prevention: In scope — the regression test is the prevention
+- Brief, handover: In scope — Keep it current after each part.
+- Brief, delivery: In scope — Do not push. Do not open a pull request.
+- Brief, report: In scope — For each pick: fully or partly fixed, and one paragraph that a coordinator can post on the issue.
+- #1580, zero: In scope — an entry with zero or one source
+- #1580, mixed: In scope — `#12` plus `…/issues/12` in one entry
+- #1580, reproduction: In scope — The comma form with `Reviewer: N/A — the issues are small.` is refused
+- #1580, sweep: In scope — never to list as an exception
+- #1618, mapping: In scope — The helper takes the added-lines mapping
+- #1618, module: In scope — Widen its docstring to cover text that must not be published.
+- #1618, speed: In scope — a line with no `/home/` and no `/Users/` costs one substring test.
+- #1618, new file: In scope — An untracked `features/x/PLAN.md`
+- #1618, container: In scope — in a Dockerfile
+- #1399, size: In scope — changes at most 3 lines of `.hooks/pr_text.py`
+- #1399, scope: In scope — changes no file of #1618
+- Brief, work: In scope — Added work is allowed only when it is the fix itself and runs only in the fixed case
+- Brief, proof: In scope — Name the tests that prove the old stops still stop.
+- Brief, length: In scope — No new module unless a file would pass 1,000 lines
+- Brief, history: In scope — at most 20 commits on the branch
+- Brief, comments: In scope — No code comment unless one terse line of "why" is needed.
+- Brief, deletion: In scope — Remove dead old code only in the functions you touch, and only with proof that nothing calls it.
+- Brief, publication: In scope — No project, client or person name and no local path in a test, the plan, a commit message or a fixture.
+- Brief, check: In scope — Run the plan check, then commit the plan alone as the first commit.
+- Brief, record: In scope — write what it found on the `Reviewer:` line
+- Brief, failures: In scope — a test commit that is red on the unchanged code (run it, keep the failing output in your log)
+- Brief, assertions: In scope — assert on the one value
+- Brief, list: In scope — never run `pytest` with no file argument
+- Brief, findings: In scope — Repair every finding in its own commit
+- Brief, sequence: In scope — `order: None`
+- Brief, summary: In scope — The branch head and the commit count.
+- Brief, issue details: In scope — the red test name with one line of its failing output, the fix commit, the files changed, the focused tests run with pass counts, and whether the fix touches a hook path.
+- Brief, review: In scope — What the second reader found and what you changed for it.
+- Brief, checks: In scope — The static and quick results with exit codes and log paths, and the commit order line.
+- Brief, gaps: In scope — Anything you dropped, with the reason. What you did not check.
+- Brief, learn: In scope — If the skill asks for more than a test, name what it asks in your report and do not build it.
+- Brief, sweep result: In scope — The result of the run over every tracked plan.
+- Sources named only in words (no issue number or link) in one entry: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "Sources named only in words (no issue number or link) in one entry"
+- Home-folder paths in tracked files other than plans: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "commit messages and files that are not plans stay open as `Later` rows."
+- Home-folder paths in commit messages (item 2): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "commit messages and files that are not plans stay open as `Later` rows."
+- Windows home paths: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "C:\Users\<name>\ form"
+- Temp folder paths: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "Temp folder paths"
+- Agent task or thread IDs (item 2): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "Agent task or thread IDs (item 2)"
+- Unreachable commit IDs (item 3): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "Unreachable commit IDs (item 3)"
+- Item 1, offline uv restart: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md). Coordinator ruling, 20 Dec 2026, brief and preparer's report: "item 1 stays open, item 3 does not apply to `develop`."
+
+## Repository context
+
+Owners: `.hooks/plan_coverage.py` splits entries and checks rows. `.hooks/comments.py` gets added lines. `.hooks/pr_text.py` checks the body. `.hooks/agent_hooks.py` builds the Stop error.
+Same cause: Searched hooks, tests and history. The reader check counts semicolon entries only. Git search found five lines in three plans before the old plan cleanup and none now. The key scan misses home paths. Only Stop adds that full stop. The snapshot has no Stop signal to drop.
+Single source: Searched .hooks for each refusal. Keep source counting in plan_coverage, both path checks in secret_text and punctuation in agent_hooks. The nightly report redacts a broader set of paths, a different rule.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Coordinator's batch 18 brief under the 20 Dec backlog request. Local commits only. Coordinator owns review and delivery.
+
+## Acceptance + steps
+
+- [ ] Regression: #1580, grouped references (issue and brief, preparer's report). Count the sources of one entry by what it names → `tests/test_plan_coverage.py::test_sources_in_one_entry`, reject grouped links or numbers, including commas and “and”. Fixed files `.hooks/plan_coverage.py`.
+- [ ] #1580, message (issue and brief, preparer's report). separate the sources with `;` → `tests/test_plan_coverage.py::test_sources_in_one_entry`, separate entries still need a reader.
+- [ ] #1580, issue forms (issue and brief, preparer's report). `#<n>`, `…/issues/<n>` and `…/pull/<n>` → `tests/test_plan_coverage.py::test_sources_in_one_entry`, count distinct numbers.
+- [ ] #1580, duplicates (issue and brief, preparer's report). The same number written twice counts once. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, accept a repeated issue.
+- [ ] #1580, links (issue and brief, preparer's report). Every other link (a markdown `](target)` or a bare `http(s)://` address) counts as one source. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, reject two links.
+- [ ] #1580, valid names (issue and brief, preparer's report). one source with one link passes; a source name that holds a comma passes. → `tests/test_plan_coverage.py::test_sources_in_one_entry`, accept both.
+- [ ] #1580, request alone (issue and brief, preparer's report). `Sources: N/A — …` when the `Acceptance + steps` section or a coverage row names two or more distinct sources. → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, refuse the claim and retain the existing no-row rule (HE-SOURCE-COVERAGE).
+- [ ] Regression: #1580, text (issue and brief, preparer's report). the request is not the only source → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, name the reason. Fixed files `.hooks/plan_coverage.py`.
+- [ ] #1580, near misses (issue and brief, preparer's report). `N/A` with zero or one cited source → `tests/test_plan_coverage.py::test_sources_in_a_request_only_plan`, accept either in a valid request-only plan.
+- [ ] #1580, prior plans (issue and brief, preparer's report). run the new rule over every tracked plan under `features/` → N/A — manual proof, compare all plans before editing the checker and repair any finding in its own commit.
+- [ ] #1618, timing of refusal (issue and brief, preparer's report). an added line in a plan file (`plans.is_plan_path`) is refused when it holds a home-folder path. → `tests/test_key_literals.py::test_home_folder_in_a_plan`, reject tracked edits and new plans.
+- [ ] #1618, forms (issue and brief, preparer's report). `/home/<name>` → `tests/test_key_literals.py::test_home_folder_in_a_plan`, reject at line start or a boundary.
+- [ ] #1618, other root (issue and brief, preparer's report). `/Users/<name>` → `tests/test_key_literals.py::test_home_folder_in_a_plan`, reject bare names and file URLs.
+- [ ] #1618, boundary (issue and brief, preparer's report). The leading `/` must be at the start of the line or after a character that is not a letter, a digit, `_`, `.`, `~` or `-`. → `tests/test_key_literals.py::test_home_folder_in_a_plan`, accept embedded folders.
+- [ ] #1618, name (issue and brief, preparer's report). `<name>` starts with `[A-Za-z0-9_]` and goes on with `[A-Za-z0-9._-]`. → `tests/test_key_literals.py::test_home_folder_in_a_plan`, check valid and invalid starts.
+- [ ] #1618, allowed forms (issue and brief, preparer's report). `~/…`, `$HOME/…`, `/home/<name>/…` with a placeholder in angle brackets, folder names such as `lib/features/home/…`, and every non-plan file. → `tests/test_key_literals.py::test_home_folder_in_a_plan`, allow each.
+- [ ] Regression: #1618, privacy (issue and brief, preparer's report). The refusal names the file and line and never prints the path. → `tests/test_key_literals.py::test_home_folder_in_a_plan`, give only the location and repair. Fixed files `.hooks/comments.py` and `.hooks/secret_text.py`.
+- [ ] #1618, repair (issue and brief, preparer's report). write the path relative to the project, or as `~/…` → `tests/test_key_literals.py::test_home_folder_in_a_plan`, both repairs pass.
+- [ ] #1618, test data (issue and brief, preparer's report). build the path at run time → `tests/test_key_literals.py::test_home_folder_in_a_plan`, use synthetic inputs.
+- [ ] #1618, verify prior cleanup only (issue and brief, preparer's report). the 5 lines from the 3 old plans → N/A — manual proof, compare tracked plans before the old plan cleanup and today.
+- [ ] #1618, disclosure (issue and brief, preparer's report). The history keeps them; say so in the pull request. → N/A — manual proof, coordinator carries the history warning into the pull request.
+- [ ] #1399, home subset (issue and brief, preparer's report). home-folder path → `tests/test_key_literals.py::test_home_folder_in_a_plan`, apply the home subset only, as in #1618.
+- [ ] Regression: #1399, shared rule (issue and brief, preparer's report). the same two forms, the same allowed forms and the same helper → `tests/test_pr_text_local.py::test_home_folder_in_a_pr_body`, check both roots and valid alternatives. Fixed files `.hooks/pr_text.py`.
+- [ ] #1399, line numbers (issue and brief, preparer's report). Each body line is checked, and the refusal names `PR body:<line>` without the path. → `tests/test_pr_text_local.py::test_home_folder_in_a_pr_body`, report the correct line with repair text.
+- [ ] #1399, earlier checks (issue and brief, preparer's report). Everything else in `body_problems` stays as it is. → `tests/test_pr_text_local.py::test_home_folder_in_a_pr_body`, preserve other findings.
+- [ ] Regression: #1376, item 2 (issue and brief, preparer's report). Make the check start fail with an error whose text ends in a full stop. → `tests/test_stop_checks.py::test_stop_error_has_one_full_stop`, block with one full stop. Fixed files `.hooks/agent_hooks.py`.
+- [ ] #1376, four endings (issue and brief, preparer's report). the error text with its trailing spaces and full stops removed, then exactly one full stop, then ` Report it` → `tests/test_stop_checks.py::test_stop_error_has_one_full_stop`, check no stop, one, two and a trailing space.
+- [ ] #1376, verify inapplicability only (issue and brief, preparer's report). item 3 does not apply to `develop` → N/A — manual proof, search hooks, tests and their history for the named signal and inspect the snapshot.
+- [ ] #1376, measurement (issue and brief, preparer's report). Run the default hook work for Stop and pre-push before review. → N/A — manual proof, coordinator checks hook work before review.
+- [ ] Brief, size (builder brief). The smallest change at the owner of the fault. → N/A — manual proof, review the diff and file lengths, keep shared files untouched.
+- [ ] Brief, limits (builder brief). No new check, no new option, no new dependency. → N/A — manual proof, inspect diff.
+- [ ] Brief, hook work (builder brief). No hook becomes slower. → N/A — manual proof, compare forced quick runs and coordinator measurements.
+- [ ] Brief, helper (builder brief). One pattern, compiled once, in one helper. → N/A — manual proof, inspect the shared implementation and its substring test.
+- [ ] Brief, call sites (builder brief). `.hooks/comments.py` gets only the import and one line. → N/A — manual proof, inspect the diff.
+- [ ] Brief, dependency (builder brief). Build it after #1618. → N/A — manual proof, check order and the three-line limit in the PR checker.
+- [ ] Brief, Stop (builder brief). An edit inside one line of `.hooks/agent_hooks.py`; add no line there. → N/A — manual proof, compare line counts.
+- [ ] Brief, old checks (builder brief). No check becomes weaker. → N/A — manual proof, run existing refusal tests, with no exemptions.
+- [ ] Brief, forms (builder brief). give each form one test row, with one near-miss row per part of the pattern. → N/A — manual proof, inspect cases for both roots and their boundaries.
+- [ ] Brief, words (builder brief). Every line that a fix prints has a test of its words. → N/A — manual proof, inspect exact refusals and test corrections.
+- [ ] Brief, privacy (builder brief). Use plain made-up names. → N/A — manual proof, inspect public text and test inputs.
+- [ ] Brief, testing (builder brief). One issue, one test commit, one fix commit. → N/A — manual proof, check history and failing output before each fix.
+- [ ] Brief, proof (builder brief). After each fix run only its focused tests → N/A — manual proof, find callers and keep logs.
+- [ ] Brief, order (builder brief). static, then quick → N/A — manual proof, check exits and commit order, leave the rest shard to the coordinator.
+- [ ] Brief, performance (builder brief). two forced runs each side with no cache → N/A — manual proof, report four times.
+- [ ] Brief, plan (builder brief). commit the plan alone as the first commit → N/A — manual proof, check Ready and history.
+- [ ] Brief, reader (builder brief). Start no other subagent. → N/A — manual proof, one independent source reader before code, repair its findings.
+- [ ] Brief, prevention (builder brief). the regression test is the prevention → N/A — manual proof, name each on Retro, no new rule text.
+- [ ] Brief, handover (builder brief). Keep it current after each part. → N/A — manual proof, update the private note.
+- [ ] Brief, delivery (builder brief). Do not push. Do not open a pull request. → N/A — manual proof, leave Ready for coordinator review without challenge.
+- [ ] Brief, report (builder brief). For each pick: fully or partly fixed, and one paragraph that a coordinator can post on the issue. → N/A — manual proof, give the requested evidence and exact deferred rows in the final message.
+
+- [ ] #1580, zero (brief and preparer's report). an entry with zero or one source → `tests/test_plan_coverage.py::test_sources_in_one_entry`, verify this case.
+- [ ] #1580, mixed (brief and preparer's report). `#12` plus `…/issues/12` in one entry → `tests/test_plan_coverage.py::test_sources_in_one_entry`, verify this case.
+- [ ] #1580, reproduction (brief and preparer's report). The comma form with `Reviewer: N/A — the issues are small.` is refused → `tests/test_plan_coverage.py::test_sources_in_one_entry`, verify this case.
+- [ ] #1580, sweep (brief and preparer's report). never to list as an exception → N/A — inspect the diff, history and run logs for the handover.
+- [ ] #1618, mapping (brief and preparer's report). The helper takes the added-lines mapping → N/A — inspect the diff, history and run logs for the handover.
+- [ ] #1618, module (brief and preparer's report). Widen its docstring to cover text that must not be published. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] #1618, speed (brief and preparer's report). a line with no `/home/` and no `/Users/` costs one substring test. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] #1618, new file (brief and preparer's report). An untracked `features/x/PLAN.md` → `tests/test_key_literals.py::test_home_folder_in_a_plan`, verify this case.
+- [ ] #1618, container (brief and preparer's report). in a Dockerfile → `tests/test_key_literals.py::test_home_folder_in_a_plan`, verify this case.
+- [ ] #1399, size (brief and preparer's report). changes at most 3 lines of `.hooks/pr_text.py` → N/A — inspect the diff, history and run logs for the handover.
+- [ ] #1399, scope (brief and preparer's report). changes no file of #1618 → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, work (brief and preparer's report). Added work is allowed only when it is the fix itself and runs only in the fixed case → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, proof (brief and preparer's report). Name the tests that prove the old stops still stop. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, length (brief and preparer's report). No new module unless a file would pass 1,000 lines → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, history (brief and preparer's report). at most 20 commits on the branch → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, comments (brief and preparer's report). No code comment unless one terse line of "why" is needed. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, deletion (brief and preparer's report). Remove dead old code only in the functions you touch, and only with proof that nothing calls it. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, publication (brief and preparer's report). No project, client or person name and no local path in a test, the plan, a commit message or a fixture. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, check (brief and preparer's report). Run the plan check, then commit the plan alone as the first commit. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, record (brief and preparer's report). write what it found on the `Reviewer:` line → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, failures (brief and preparer's report). a test commit that is red on the unchanged code (run it, keep the failing output in your log) → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, assertions (brief and preparer's report). assert on the one value → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, list (brief and preparer's report). never run `pytest` with no file argument → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, findings (brief and preparer's report). Repair every finding in its own commit → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, sequence (brief and preparer's report). `order: None` → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, summary (brief and preparer's report). The branch head and the commit count. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, issue details (brief and preparer's report). the red test name with one line of its failing output, the fix commit, the files changed, the focused tests run with pass counts, and whether the fix touches a hook path. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, review (brief and preparer's report). What the second reader found and what you changed for it. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, checks (brief and preparer's report). The static and quick results with exit codes and log paths, and the commit order line. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, gaps (brief and preparer's report). Anything you dropped, with the reason. What you did not check. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, learn (brief and preparer's report). If the skill asks for more than a test, name what it asks in your report and do not build it. → N/A — inspect the diff, history and run logs for the handover.
+- [ ] Brief, sweep result (brief and preparer's report). The result of the run over every tracked plan. → N/A — inspect the diff, history and run logs for the handover.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: check --base origin/develop --quick --plan-stage Draft passed the plan and the secret scan. No package read the plan-only change.
+Execution: One builder. Check all tracked plans first. Take #1580, #1618, #1399 and #1376 in order. The coordinator runs challenge and the remaining checks.
+
+## Risks + recovery
+
+An overbroad match could reject a valid plan. Test near misses and correct the shared matcher before delivery.
+
+## ux_reference
+
+N/A — no screen change.
+
+## Verification
+
+Result: Pending
+Evidence: Focused tests, static, quick and order pending.
+E2E: N/A — local validation with no app journey.
+Real service: N/A — no service calls.
+AI calls: N/A — no model calls in the checks.
+Retro: Test gate for each escaped bug. #1580 → `tests/test_plan_coverage.py::test_sources_in_one_entry`. #1618 → `tests/test_key_literals.py::test_home_folder_in_a_plan`. #1399 → `tests/test_pr_text_local.py::test_home_folder_in_a_pr_body`. #1376 → `tests/test_stop_checks.py::test_stop_error_has_one_full_stop`.
+
+Delivery target: Merge
+Delivery: Pending — coordinator review and CI.
