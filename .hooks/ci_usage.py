@@ -295,8 +295,11 @@ def _pull_request_head(
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
     head = heads.pop()
-    comparison = _compare(root, repository, base, head)
-    if not any_base and comparison.get("status") not in {"ahead", "identical"}:
+    comparison = None if any_base else _compare(root, repository, base, head)
+    if comparison is not None and comparison.get("status") not in {
+        "ahead",
+        "identical",
+    }:
         tree = _compared_tree(comparison, "base_commit")
         if tree is None or tree != _compared_tree(comparison, "merge_base_commit"):
             raise ShippingError("PR head does not contain the previous base")
