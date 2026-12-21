@@ -29,7 +29,6 @@ CHECKS = (
     ". If the job also runs checks that the release request needs, "
     "move the deploy steps to a job of their own first"
 )
-GITHUB_FIX = "Set the job's condition to `if: github.base_ref != 'main'`" + CHECKS
 GITHUB_WORDS = (
     "Make `github.base_ref != 'main'` one top-level `&&` part of the job's whole condition, "
     "in a form that YAML loads" + CHECKS
@@ -37,10 +36,6 @@ GITHUB_WORDS = (
 GITLAB_RULES_FIX = (
     "Put these lines first under its `rules:`: "
     '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` and `  when: never`'
-)
-GITLAB_NEW_RULES_FIX = (
-    "Give it these `rules:` lines: "
-    '`- if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"`, `  when: never` and `- when: on_success`'
 )
 GITLAB_MOVE_FIX = (
     'Give it `rules:` whose first item is `if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"` '
