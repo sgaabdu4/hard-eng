@@ -1,6 +1,6 @@
 # Refresh the test shard times
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -45,14 +45,14 @@ Authority: Autonomous — the brief authorizes local checks, one plan commit and
 
 ## Acceptance + steps
 
-- [ ] Logic: The splitter reads the weights and balances the totals it assigns (brief, item 7) → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` and `tests/test_shard_workflow.py::test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_shards`. Each test that reads the weights runs with its own `--basetemp`.
-- [ ] Logic: Add no test only to fill a row, and stop and report the exact message when the plan check demands a failing test (brief, item 7) → N/A — a data refresh has no honest failing test, so the two tests above and the measure rows below are the proof.
-- [ ] Logic: Stop and report when the run artifacts are gone or a shard is missing (brief, item 1) → N/A — all 12 shard folders are in the downloaded run folder (`download2.log` exit 0; `before2.log` replays all 12), so no stop was needed.
-- [ ] Logic: All 597 files get measured weights from run 50888378763 (#1494 and brief, items 2 and 3). The heaviest shard carries at most 1.1 times the mean (brief, item 8) → N/A — replay the external reports with `discover_test_files`, `measured_seconds`, `shard_weights` and `split`. Compare all 12 loads, missing weights and outliers in `before2.log` and `after2.log`.
-- [ ] Logic: The slowest job projects to at most 480 s (brief, item 8). When the split cannot reach the numbers, report them and the file that prevents it, and change no code → N/A — compare each hosted job time in `jobs2.json` with its load divided by four, take the largest remainder after the logged reruns and add it to the new peak divided by four (`after2.log`).
-- [ ] Logic: The report names the job seconds that the split does not see and changes no code (brief, item 4) → N/A — take the job seconds in `jobs2.json` minus the original worker seconds divided by four, and the `ZONE-RERUN` seconds in `ci-times2.json` (`before2.log`).
-- [ ] Logic: The data commit changes only the timing file, every other commit changes only the plan, and each commit message has `Refs #1494` (brief, items 5 and 6) → N/A — inspect each commit and run the commit-order check.
-- [ ] Logic: The static, quick and rest checks exit 0, the commit-order check prints `order: None` and the PR text prints PASS (brief, items 9 and 10) → N/A — run each command with its log in the batch folder and read the exit code.
+- [x] Logic: The splitter reads the weights and balances the totals it assigns (brief, item 7) → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` and `tests/test_shard_workflow.py::test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_shards`. Each test that reads the weights runs with its own `--basetemp`.
+- [x] Logic: Add no test only to fill a row, and stop and report the exact message when the plan check demands a failing test (brief, item 7) → N/A — a data refresh has no honest failing test, so the two tests above and the measure rows below are the proof.
+- [x] Logic: Stop and report when the run artifacts are gone or a shard is missing (brief, item 1) → N/A — all 12 shard folders are in the downloaded run folder (`download2.log` exit 0; `before2.log` replays all 12), so no stop was needed.
+- [x] Logic: All 597 files get measured weights from run 50888378763 (#1494 and brief, items 2 and 3). The heaviest shard carries at most 1.1 times the mean (brief, item 8) → N/A — replay the external reports with `discover_test_files`, `measured_seconds`, `shard_weights` and `split`. Compare all 12 loads, missing weights and outliers in `before2.log` and `after2.log`.
+- [x] Logic: The slowest job projects to at most 480 s (brief, item 8). When the split cannot reach the numbers, report them and the file that prevents it, and change no code → N/A — compare each hosted job time in `jobs2.json` with its load divided by four, take the largest remainder after the logged reruns and add it to the new peak divided by four (`after2.log`).
+- [x] Logic: The report names the job seconds that the split does not see and changes no code (brief, item 4) → N/A — take the job seconds in `jobs2.json` minus the original worker seconds divided by four, and the `ZONE-RERUN` seconds in `ci-times2.json` (`before2.log`).
+- [x] Logic: The data commit changes only the timing file, every other commit changes only the plan, and each commit message has `Refs #1494` (brief, items 5 and 6) → N/A — inspect each commit and run the commit-order check.
+- [x] Logic: The static, quick and rest checks exit 0, the commit-order check prints `order: None` and the PR text prints PASS (brief, items 9 and 10) → N/A — run each command with its log in the batch folder and read the exit code.
 
 ## Baseline + execution
 
@@ -70,12 +70,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The replay with the generated file gives 1,247.238 to 1,247.252 worker seconds per shard, at most 1.000005 times the mean, and no file without a weight (`after2.log`). Shard 6 has the largest load. Its load divided by four plus the largest overhead of 117.824 s gives 429.637 s (`after2.log`). The split does not see 972.264 job seconds on this run, of which 29.079 s are reruns of changed test files (`before2.log`). The local checks run after the data commit.
+Result: Passed
+Evidence: The coordinator's runs on the data commit: `shard-times` on the 12 reports of run 50888378763 writes the committed file again with no difference; the two test files that read the weights, 84 passed; static 5, quick 7 and the rest shard 22 gates passed; the commit order check printed `order: None`. Review by another model family: one round with two findings on plan words, then a closed check by the same reviewer; the record is clean. The reviewer's own measure gave the same shard loads and 597 collected files with no missing weight. The replay with the generated file gives 1,247.238 to 1,247.252 worker seconds per shard, at most 1.000005 times the mean, and no file without a weight (`after2.log`). Shard 6 has the largest load. Its load divided by four plus the largest overhead of 117.824 s gives 429.637 s (`after2.log`). The split does not see 972.264 job seconds on this run, of which 29.079 s are reruns of changed test files (`before2.log`). The local checks run after the data commit.
 E2E: N/A — no user journey changes.
 Real service: N/A — the split reads local files.
 AI calls: N/A — no model calls.
-Retro: Pending — at task end.
+Retro: None — no escaped bug in code: the change is a data refresh. The same fault came three times in four days, so the refresh alone is not the prevention; the cause stays open in #1494 and the next batch changes the split for new and changed test files. The plan held two false statements that the review found, on the commits of the branch and on one code line → state each commit and each code line from the repository, not from memory.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
