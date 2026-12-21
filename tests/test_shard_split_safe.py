@@ -397,6 +397,96 @@ def test_a_repository_reached_through_a_link_gets_the_answers_of_its_real_path(
     }
 
 
+def monorepo(real: Path, path: str) -> gate_config.Group:
+    folder = real / path
+    folder.mkdir(parents=True, exist_ok=True)
+    build(folder, SIZES)
+    prefix = "" if path == "." else f"{path}/"
+    if prefix:
+        (folder / "pyproject.toml").unlink()
+        (real / "pyproject.toml").write_text(
+            f'[tool.pytest.ini_options]\ntestpaths = ["{prefix}tests"]\n'
+        )
+    (real / shards.SHARD_TIMES_FILE).write_text(
+        json.dumps({prefix + file_name(name): ms for name, ms in TIMES.items()})
+    )
+    (real / "uv.lock").write_text("")
+    (real / ".hooks").mkdir()
+    (real / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
+    (folder / file_name("beta")).write_text("import dart_coverage\n")
+    group = pytest_group(path, [shard_gate(3)])
+    group["checks"][0]["command"] = ["uv", "run", "pytest"]
+    return group
+
+
+def observe(
+    monkeypatch: pytest.MonkeyPatch, root: Path, group: gate_config.Group
+) -> tuple[set[str], list[str], set[str]]:
+    import gitleaks_scan
+    from zone_rerun import rerun_behind_utc
+
+    prefix = "" if group["path"] == "." else f"{group['path']}/"
+    ran: list[list[str]] = []
+
+    def stand_in(
+        _role: str, command: list[str], *_: object, **__: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    def collect(
+        _root: Path, folder: gate_config.Group, *_: object
+    ) -> tuple[Path, dict[str, int]]:
+        found = (root / folder["path"]).rglob("test_*.py")
+        return root, {
+            path.relative_to(root).as_posix(): path.stat().st_size for path in found
+        }
+
+    with monkeypatch.context() as local:
+        local.setattr(gitleaks_scan, "run_gate_command", stand_in)
+        local.setattr(shards, "collected", collect)
+        judge_against(local, root, "main", {prefix + file_name("beta")})
+        counted = watch_repeated(local)
+        for part in ("1", "2", "3"):
+            chosen = shards.shard_groups([group], part)[0]
+            gate = chosen["checks"][0]
+            command, _ = shards.part_command(root, chosen, gate, COMMAND, None, 300)
+            rerun_behind_utc(root, chosen, gate, command, (300, "main"))
+        twice = {Path(name).name for names in counted for name in names}
+        counted.clear()
+        dart = dart_parts(root, group)
+    files = {Path(word).name for command in ran for word in command}
+    return twice, dart, files & {Path(file_name(name)).name for name in SIZES}
+
+
+@pytest.mark.parametrize(
+    "path", [".", "packages/api"], ids=["own settings", "ancestor"]
+)
+def test_every_form_of_the_repository_path_gets_the_answer_of_its_real_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    real = tmp_path / "outer" / "repo"
+    real.mkdir(parents=True)
+    group = monorepo(real, path)
+    (real / "elsewhere").mkdir()
+    (tmp_path / "middle").symlink_to(tmp_path / "outer")
+    (tmp_path / "at_root").symlink_to(real)
+    forms = {
+        "real": real,
+        "link at the root": tmp_path / "at_root",
+        "link in the middle": tmp_path / "middle" / "repo",
+    }
+    if path == ".":
+        forms |= {"with ..": real / "elsewhere" / "..", "relative .": Path(".")}
+    answers = {}
+    for name, root in forms.items():
+        with monkeypatch.context() as local:
+            local.chdir(real)
+            answers[name] = observe(local, root, group)
+    expected = ({"test_beta.py"}, ["2"], {"test_beta.py"})
+    assert answers == dict.fromkeys(forms, expected)
+
+
 class Starts:
     counting = False
     count = 0
