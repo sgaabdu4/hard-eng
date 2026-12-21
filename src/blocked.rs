@@ -103,7 +103,13 @@ impl Blocked {
 
     fn check(&self) -> Result<(), serde_json::Error> {
         self.fields()?;
-        self.jobs()
+        self.jobs()?;
+        if self.next != next(&self.cause, &self.left) {
+            return Err(refuse(
+                "the blocked record's field `next` does not follow from its cause and its left work",
+            ));
+        }
+        Ok(())
     }
 
     fn fields(&self) -> Result<(), serde_json::Error> {
@@ -246,4 +252,19 @@ fn next_provider(approved: &[String], attempts: &[Attempt]) -> Answer {
         }
     }
     Answer::Blocked(causes)
+}
+
+pub fn next(cause: &Cause, left: &[Left]) -> Next {
+    if left.iter().any(|left| !left.needs_blocked) {
+        return Next::DoLeftWork {};
+    }
+    match cause {
+        Cause::RunnerStopped { .. } => Next::StartRunner { by: Owner::Person },
+        Cause::Model { kind, .. } => match kind {
+            Kind::SignIn => Next::SignIn { by: Owner::Person },
+            Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence => Next::WaitOrChoose {
+                by: Owner::AgentApp,
+            },
+        },
+    }
 }
