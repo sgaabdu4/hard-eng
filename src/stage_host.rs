@@ -76,6 +76,7 @@ const NO_HOST_JOB: &str = "no host job runs this job";
 
 struct Request {
     repo: String,
+    repo_id: u64,
     stage: Stage,
     tree: String,
     base: String,
@@ -134,7 +135,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
         };
         for (host_job, archive) in &mut archives {
             if archive.is_ok() {
-                *archive = download(ask, host, &run, &artifacts, host_job);
+                *archive = download(ask, host, &run, &request, &artifacts, host_job);
             }
         }
         scope = git::changed_between(ask.root, &request.base, head, "").ok();
@@ -279,6 +280,7 @@ fn run_and_request(ask: &Ask, host: &Host, head: &str) -> Result<(Run, Request),
     )?;
     let request = Request {
         repo,
+        repo_id,
         stage,
         tree,
         base: pull.base.sha.clone(),
@@ -333,6 +335,10 @@ fn compare_holds(
     holds(
         compared.merge_base_commit.sha == request.base,
         "compare.merge_base_commit.sha",
+    )?;
+    holds(
+        compared.status.as_deref() == Some("ahead"),
+        "compare.status",
     )
 }
 
@@ -354,6 +360,7 @@ fn download(
     ask: &Ask,
     host: &Host,
     run: &Run,
+    request: &Request,
     artifacts: &[Artifact],
     host_job: &str,
 ) -> Result<Vec<u8>, &'static str> {
@@ -373,6 +380,14 @@ fn download(
     holds(
         owner.head_sha == run.head_sha,
         "artifacts.artifacts[].workflow_run.head_sha",
+    )?;
+    holds(
+        owner.repository_id == Some(request.repo_id),
+        "artifacts.artifacts[].workflow_run.repository_id",
+    )?;
+    holds(
+        owner.head_repository_id == Some(request.repo_id),
+        "artifacts.artifacts[].workflow_run.head_repository_id",
     )?;
     host.download(ask.repo, artifact.id).map_err(|_| DOWNLOAD)
 }
