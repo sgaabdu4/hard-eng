@@ -156,6 +156,52 @@ fn with_found(mut prior: Prior, found: Found) -> Prior {
     prior
 }
 
+fn verdict_words(verdicts: &[Verdict]) -> Vec<String> {
+    verdicts
+        .iter()
+        .map(|verdict| match verdict {
+            Verdict::Run { job, why } => format!("{job}: run {}", why.word()),
+            Verdict::Covered {
+                job,
+                run_id,
+                attempt,
+            } => format!("{job}: covered by {run_id} attempt {attempt}"),
+            Verdict::Refused { job, reason } => format!("{job}: refused {}", reason.word()),
+        })
+        .collect()
+}
+
+fn rehash(now: &Now, spec: &JobSpec, prior: &mut Prior) {
+    let wanted = identity(spec, &now.tree, &now.base);
+    prior.witness.inputs = Some(wanted.clone());
+    if let Found::Record(record) = &mut prior.found {
+        record.inputs = wanted;
+    }
+}
+
+fn change_record(prior: &mut Prior, change: impl FnOnce(&mut Record)) {
+    if let Found::Record(record) = &mut prior.found {
+        change(record);
+    }
+}
+
+fn beside_a_trusted_run(
+    change: impl FnOnce(&mut Now, &mut JobSpec, &mut Prior),
+) -> Vec<Vec<String>> {
+    let mut now = release_request();
+    let mut spec = job("lint", Class::Tree);
+    let mut prior = base_push_prior(&spec);
+    change(&mut now, &mut spec, &mut prior);
+    let cover = trusted(&spec, Stage::TaskRequest, "100", &now.base.clone());
+    [vec![prior.clone(), cover.clone()], vec![cover, prior]]
+        .into_iter()
+        .map(|list| {
+            let priors = BTreeMap::from([(spec.name.clone(), list)]);
+            verdict_words(&plan(&now, std::slice::from_ref(&spec), &priors))
+        })
+        .collect()
+}
+
 fn planted(change: impl FnOnce(&mut Now, &mut JobSpec, &mut Prior)) -> Vec<Verdict> {
     let mut now = release_request();
     let mut spec = job("lint", Class::Tree);
@@ -578,6 +624,161 @@ fn an_empty_required_fact_runs_the_job() {
             "{fact}"
         );
     }
+}
+
+#[test]
+fn an_empty_field_of_any_type_runs_the_job_beside_a_trusted_run() {
+    let rows: [(&str, PlantedChange); 31] = [
+        ("now repository", |now, _, _| now.repo = String::new()),
+        ("now workflow", |now, _, _| now.workflow = String::new()),
+        ("now run id", |now, _, _| now.run_id = String::new()),
+        ("now tree", |now, _, _| now.tree = String::new()),
+        ("job name", |_, spec, _| spec.name = String::new()),
+        ("job definition, Tree (review 1)", |now, spec, prior| {
+            spec.definition = String::new();
+            rehash(now, spec, prior);
+        }),
+        ("job definition, Diff (review 1)", |now, spec, prior| {
+            spec.class = Class::Diff;
+            spec.definition = String::new();
+            rehash(now, spec, prior);
+        }),
+        ("job tools, Tree (review 1)", |now, spec, prior| {
+            spec.tools = String::new();
+            rehash(now, spec, prior);
+        }),
+        ("job tools, Diff (review 1)", |now, spec, prior| {
+            spec.class = Class::Diff;
+            spec.tools = String::new();
+            rehash(now, spec, prior);
+        }),
+        ("job scope entry", |_, spec, _| {
+            spec.scope.push(String::new())
+        }),
+        ("base of a Diff job", |now, spec, prior| {
+            spec.class = Class::Diff;
+            now.base = String::new();
+            rehash(now, spec, prior);
+        }),
+        ("host repository (review 2)", |_, _, prior| {
+            prior.witness.repo = String::new()
+        }),
+        ("host workflow (review 2)", |_, _, prior| {
+            prior.witness.workflow = String::new()
+        }),
+        ("host run id (review 2)", |_, _, prior| {
+            prior.witness.run_id = String::new()
+        }),
+        ("host job", |_, _, prior| prior.witness.job = String::new()),
+        ("host tree (review 2)", |_, _, prior| {
+            prior.witness.tree = String::new()
+        }),
+        ("host inputs", |_, _, prior| {
+            prior.witness.inputs = Some(String::new())
+        }),
+        ("host scope entry (review 2)", |_, _, prior| {
+            if let Some(scope) = &mut prior.witness.scope {
+                scope.push(String::new());
+            }
+        }),
+        (
+            "run-written scope unit-a, unit-b and empty (review 1)",
+            |_, _, prior| prior.scope = vec!["unit-a".into(), "unit-b".into(), String::new()],
+        ),
+        ("record job", |_, _, prior| {
+            change_record(prior, |record| {
+                record.kind = Kind::CheckJob { job: String::new() }
+            })
+        }),
+        ("record review target", |_, _, prior| {
+            change_record(prior, |record| {
+                record.kind = Kind::Review {
+                    target: String::new(),
+                }
+            })
+        }),
+        ("record approval act", |_, _, prior| {
+            change_record(prior, |record| {
+                record.kind = Kind::Approval { act: String::new() }
+            })
+        }),
+        ("record writer workflow", |_, _, prior| {
+            change_record(prior, |record| {
+                record.writer = Writer::CiRun {
+                    workflow: String::new(),
+                    run_id: "200".into(),
+                    attempt: 1,
+                }
+            })
+        }),
+        ("record writer run id", |_, _, prior| {
+            change_record(prior, |record| {
+                record.writer = Writer::CiRun {
+                    workflow: WORKFLOW.into(),
+                    run_id: String::new(),
+                    attempt: 1,
+                }
+            })
+        }),
+        ("record writer login", |_, _, prior| {
+            change_record(prior, |record| {
+                record.writer = Writer::Person {
+                    login: String::new(),
+                }
+            })
+        }),
+        ("record tree", |_, _, prior| {
+            change_record(prior, |record| record.subject.tree = String::new())
+        }),
+        ("record inputs", |_, _, prior| {
+            change_record(prior, |record| record.inputs = String::new())
+        }),
+        ("both repositories", |now, _, prior| {
+            now.repo = String::new();
+            prior.witness.repo = String::new();
+        }),
+        ("current run id", |now, _, _| now.run_id = String::new()),
+        ("one empty scope unit everywhere", |_, spec, prior| {
+            spec.scope = vec![String::new()];
+            prior.witness.scope = Some(vec![String::new()]);
+            prior.scope = vec![String::new()];
+        }),
+        ("Diff base empty on both sides", as_diff_over_an_empty_base),
+    ];
+    let wrong: Vec<String> = rows
+        .into_iter()
+        .filter_map(|(field, change)| {
+            let name = if field == "job name" { "" } else { "lint" };
+            let expected = vec![format!("{name}: run empty-fact")];
+            let got = beside_a_trusted_run(change);
+            (got != [expected.clone(), expected]).then(|| format!("{field}: {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_malformed_input_runs_every_tree_and_diff_job_and_keeps_refusals() {
+    let lint = job("lint", Class::Tree);
+    let jobs = vec![
+        lint.clone(),
+        job("release-source", Class::Diff),
+        job("live-setup", Class::Staging),
+    ];
+    let mut bad = base_push_prior(&lint);
+    bad.witness.repo = String::new();
+    let priors = priors_of(vec![
+        bad,
+        trusted(&lint, Stage::TaskRequest, "100", TASK_BASE),
+    ]);
+    assert_eq!(
+        verdict_words(&plan(&release_request(), &jobs, &priors)),
+        vec![
+            "lint: run empty-fact",
+            "release-source: run empty-fact",
+            "live-setup: refused staging-on-release",
+        ]
+    );
 }
 
 #[test]
