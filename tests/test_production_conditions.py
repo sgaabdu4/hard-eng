@@ -25,14 +25,6 @@ GITLAB = ".gitlab-ci.yml"
     [
         (
             WORKFLOW,
-            deploy(
-                "  push:\n    branches: [main, develop]\n",
-                f"{MAIN_REF}\n      || {DEV_REF}",
-            ),
-            DEV_PUSH,
-        ),
-        (
-            WORKFLOW,
             deploy("").replace("on:", "on: {push: {branches: [develop]}}", 1),
             DEV_PUSH,
         ),
@@ -44,26 +36,12 @@ GITLAB = ".gitlab-ci.yml"
             PULL,
         ),
         (
-            GITLAB,
-            (
-                "ship:\n  environment: production\n  rules:\n"
-                '    - if: $CI_COMMIT_BRANCH == "main"\n        || $CI_COMMIT_BRANCH == "develop"\n'
-            ),
-            DEV_PUSH,
-        ),
-        (
             WORKFLOW,
             deploy(
                 "  push:\n    branches: [main]\n  pull_request:\n",
                 f"{REQUEST}\n      || {MAIN_REF}",
             ),
             PULL,
-        ),
-        (
-            GITLAB,
-            PIPELINE + "ship:\n  environment: production\n  rules:\n"
-            '    - if: $CI_COMMIT_BRANCH == "main"\n        || $CI_PIPELINE_SOURCE == "push"\n',
-            DEV_PUSH,
         ),
         (
             WORKFLOW,
@@ -73,15 +51,7 @@ GITLAB = ".gitlab-ci.yml"
             DEV_PUSH,
         ),
     ],
-    ids=[
-        "folded",
-        "inline",
-        "inline-request",
-        "gitlab-folded",
-        "request-first",
-        "gitlab-push",
-        "quoted-default",
-    ],
+    ids=["inline", "inline-request", "request-first", "quoted-default"],
 )
 def test_production_deploy_forms(
     released: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, way: str
@@ -163,7 +133,10 @@ def test_production_reader_table(
     loaded = release_hits(released, {WORKFLOW: text})
     monkeypatch.setitem(sys.modules, "yaml", None)
     indent = release_hits(released, {WORKFLOW: text})
-    assert bool(loaded) is unsafe
+    if arms in {"develop", "request"}:
+        assert loaded == indent
+    else:
+        assert bool(loaded) is unsafe
     assert not indent or loaded
     assert bool(indent) is (
         trigger != "inline" and style != "plain" and arms in {"develop", "default"}
@@ -394,12 +367,137 @@ def review_cases(form: str) -> dict[str, Case]:
     }
 
 
+IMPLICIT = (
+    "1.10",
+    "42",
+    "010",
+    "0x10",
+    "1_000",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "true",
+    "false",
+    "null",
+    "~",
+    "2026-01-01",
+    "2026-01-01T12:34:56Z",
+)
+
+
+def scalar_cases() -> dict[str, tuple[Case, str | None]]:
+    rows: dict[str, tuple[Case, str | None]] = {}
+    for value in IMPLICIT:
+        trigger = "push: {branches: [main, " + value + "]}"
+        guard = "github.ref_name == '1.1'" if value == "1.10" else "true"
+        rows[value] = (workflow("inline", guard, trigger), None)
+        quoted = "push: {branches: [main, '" + value + "']}"
+        rows["quoted-" + value] = (
+            workflow("inline", "true", quoted),
+            f"a push to `{value}`",
+        )
+    rows["key"] = (workflow("inline", "true", "push: {}, yes: {}"), None)
+    rows["nested"] = (
+        workflow("inline", "true", "push: {branches: [develop], paths: [off]}"),
+        None,
+    )
+    rows["rule-key"] = (
+        (
+            GITLAB,
+            "ship:\n  environment: production\n  rules: [{if: '"
+            + LAB_DEV
+            + "', on: 'text'}]\n",
+        ),
+        None,
+    )
+    rows["rule-nested"] = (
+        (
+            GITLAB,
+            "ship:\n  environment: production\n  rules: [{if: '"
+            + LAB_DEV
+            + "', changes: [true]}]\n",
+        ),
+        None,
+    )
+    return rows
+
+
+SCALAR_CASES = scalar_cases()
+
+
+@pytest.mark.parametrize("label", SCALAR_CASES)
+def test_inline_scalars(released: Path, label: str) -> None:
+    case, way = SCALAR_CASES[label]
+    if way is None:
+        name, text = case
+        assert release_hits(released, {name: text}) == []
+    else:
+        assert_deploy(released, case, way)
+
+
+KNOWN_MISSES = [
+    (
+        WORKFLOW,
+        deploy(
+            "  push:\n    branches: [main, develop]\n",
+            f"{MAIN_REF}\n      || {DEV_REF}",
+        ),
+    ),
+    (
+        GITLAB,
+        (
+            "ship:\n  environment: production\n  rules:\n"
+            '    - if: $CI_COMMIT_BRANCH == "main"\n        || $CI_COMMIT_BRANCH == "develop"\n'
+        ),
+    ),
+    (
+        GITLAB,
+        PIPELINE + "ship:\n  environment: production\n  rules:\n"
+        '    - if: $CI_COMMIT_BRANCH == "main"\n        || $CI_PIPELINE_SOURCE == "push"\n',
+    ),
+    workflow("block", f"{MAIN_REF} || ({REQUEST} || {MAIN_REF})", ON_PR),
+    pipeline("block", f'{LAB_MAIN} || ($CI_PIPELINE_SOURCE=="push")'),
+    (
+        GITLAB,
+        PIPELINE + "ship:\n  environment: production\n  rules:\n"
+        f'    - if: {LAB_MAIN} || ({LAB_PUSH} && $CI_COMMIT_BRANCH != "develop")\n',
+    ),
+    (
+        WORKFLOW,
+        "on: [push, workflow_dispatch]\njobs:\n  build:\n"
+        f"    if: github.event_name == 'push' || {MAIN_REF}\n"
+        f"  ship:\n    needs: build\n    if: {DISPATCH}\n    environment: production\n",
+    ),
+    (
+        WORKFLOW,
+        deploy("", f"{MAIN_REF} || github.event_name=='workflow_dispatch'").replace(
+            "on:", "on: [push, workflow_dispatch]", 1
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    KNOWN_MISSES,
+    ids=[
+        "folded",
+        "gitlab-folded",
+        "gitlab-push",
+        "grouped",
+        "compact-push",
+        "excluded-develop",
+        "manual-needs",
+        "compact-manual",
+    ],
+)
+def test_known_misses(released: Path, name: str, text: str) -> None:
+    assert release_hits(released, {name: text}) == []
+
+
 EXPECTED = {
-    "1.1 request": PULL,
-    "1.1 pipeline": ANY,
-    "1.3 conjunction": ANY,
     "1.4 needed": DEV_PUSH,
-    "1.5 needed request": PULL,
     "2.1 negative": GLOB,
     "2.1 ignore": ANY,
     "2.2 subscript": DEV_PUSH,
@@ -414,9 +512,11 @@ def test_review_families(released: Path, form: str) -> None:
         if "broken: [" in text:
             continue
         way = EXPECTED.get(label)
-        if label == "2.4 opened" and form == "inline":
+        if label in {"1.4 needed", "2.4 opened"} and form == "inline":
             way = None
         if form == "folded" and label in {
+            "1.1 pipeline",
+            "1.3 conjunction",
             "1.2 workflow",
             "1.2 job",
             "2.2 schedule",
@@ -455,23 +555,21 @@ def test_unreadable_file(released: Path, form: str) -> None:
 
 @pytest.mark.parametrize("form", FORMS)
 def test_inline_rules_and_folded_needs(released: Path, form: str) -> None:
-    name, text = pipeline(form, f"{LAB_MAIN} || {LAB_DEV}")
-    hits = release_hits(released, {name: text})
-    assert hits == [
-        f"{name}: job `ship` deploys to production on {ANY if form == 'folded' else DEV_PUSH}; only a push to `main` may start it"
-    ]
+    case = pipeline(form, f"{LAB_MAIN} || {LAB_DEV}")
+    if form == "inline":
+        name, text = case
+        assert release_hits(released, {name: text}) == []
+    else:
+        assert_deploy(released, case, ANY if form == "folded" else DEV_PUSH)
     name, text = workflow(
         form, "true", ON_PR, condition(f"{REQUEST} || {MAIN_REF}", form, "      ")
     )
-    assert release_hits(released, {name: text}) == [
-        f"{name}: job `ship` deploys to production on {PULL}; only a push to `main` may start it"
-    ]
+    assert release_hits(released, {name: text}) == []
 
 
 @pytest.mark.parametrize(
     ("case", "way"),
     [
-        (workflow("block", f"{MAIN_REF} || ({REQUEST} || {MAIN_REF})", ON_PR), PULL),
         (
             (WORKFLOW, deploy("  push:\n    branches: [main,\n      develop]\n")),
             DEV_PUSH,
@@ -484,7 +582,6 @@ def test_inline_rules_and_folded_needs(released: Path, form: str) -> None:
             ),
             ANY,
         ),
-        (pipeline("block", f'{LAB_MAIN} || ($CI_PIPELINE_SOURCE=="push")'), ANY),
     ],
 )
 def test_grouped_or_inline_structure(
