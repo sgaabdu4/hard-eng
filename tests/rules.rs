@@ -34,15 +34,34 @@ fn shell_settings_report_only_project_options_at_their_own_lines() -> Result<(),
             ("sub/.shellcheckrc", Some(1)),
         ]
     );
+    for (name, text, expected) in [
+        ("x.shellcheckrc", "disable=x", &[][..]),
+        (".shellcheckrc", "\u{a0}# disable=SC1", &[]),
+        (".shellcheckrc", "shell=bash\u{b}disable=x", &[Some(2)]),
+        (".shellcheckrc", "shell=bash\u{2029}disable=x", &[Some(2)]),
+    ] {
+        let files = std::collections::BTreeMap::from([(name.into(), text.into())]);
+        let (hits, partial) = engine.scan_project(&files)?.into_parts();
+        assert!(partial.is_empty());
+        let lines = hits
+            .iter()
+            .filter(|hit| hit.rule.as_deref() == Some(id))
+            .map(|hit| hit.line)
+            .collect::<Vec<_>>();
+        assert_eq!(lines, expected, "{name} {text:?}");
+    }
     for name in [
         "../shellcheckrc",
         "a/../shellcheckrc",
         "/shellcheckrc",
         r"..\shellcheckrc",
         "C:/shellcheckrc",
+        "a\0b/.shellcheckrc",
+        "./.shellcheckrc",
+        "a/./.shellcheckrc",
     ] {
         let outside = std::collections::BTreeMap::from([(name.into(), "disable=x".into())]);
-        assert!(engine.scan_project(&outside).is_err(), "{name}");
+        assert!(engine.scan_project(&outside).is_err(), "{name:?}");
     }
     Ok(())
 }
