@@ -180,7 +180,11 @@ pub(crate) fn refused(
         }
     }
     let line = counts(0, &failed, &owed);
-    use crate::key::Repair;
+    use crate::key::{Part, Repair};
+    let part = match cause.2 {
+        Part::Digest => "Digest",
+        Part::Settings => "Settings",
+    };
     let repair = match cause.1 {
         Repair::Records => "Move the store and records folders outside the project.",
         Repair::Install => "Install the project packages.",
@@ -208,5 +212,5 @@ pub(crate) fn refused(
         Repair::Tool => "Make the pinned Bun executable readable.",
     };
     let cause = cause.0.replace(['\r', '\n'], " ");
-    format!("{line}. Digest refused ({cause}). {repair}")
+    format!("{line}. {part} refused ({cause}). {repair}")
 }
