@@ -1,0 +1,133 @@
+# Each look picture keeps the evidence of its own newest read
+
+Status: Ready
+
+## Outcome + scope
+
+`look` holds a picture back only on its own newest read, also when the reads are in several records, and never on a dispute that no longer holds. Its summary line accounts for every picture. Non-goals: a change to `look_dispute.py`, `look_facts.py`, `look_ends.py` or the rule text of `look.md`, a new check, option or dependency.
+Journeys: N/A — only the evidence choice of one command changes.
+
+## Sources + coverage
+
+Sources: Issue #1541, read in full; issue #1519, read in full; issue #1531, read in full; issue #1582 and its comment, read in full; issue #1437, read in full; builder brief of batch 45, read in full.
+Reviewer: A second reader read only the sources and the first version of this plan. It found 8 missing items, 5 rows with inexact words and 10 rules with no exact source. Repaired: a stale dispute that a repeated item rests on is now always kept, as the brief says, so rule 2 has one row less and its test changed; rows for the changed Decision line, the read at the third head, the run with all three groups, the proof of #1519 point 2, the owner of the new code, the `CI=true` run, hook cost and the old stops; the #1531 row names each changed test result; rule 3 names the source of each row; the limit on older records names both forms.
+Deliverables: None
+
+- #1582 point 1, digest parameter and tie search: In scope — Remove the digest parameter and the tie search from `best_match`
+- #1582 point 1, proof; brief part 1, end: In scope — the generated chain comparison against `develop` shows no changed read
+- #1582 point 2: In scope — Remove the six repeated route cases from the test and from the fixture
+- #1582 point 3: In scope — Remove the four repeated assertions and keep the table
+- #1519 point 1, first form; brief part 3: In scope — when a cited line moved or changed, the picture is read in full
+- #1519 point 1, form with three heads; brief part 3: In scope — an entry that code cleared from an earlier dispute keeps that dispute and its cites
+- Brief part 3, dispute that holds: In scope — A dispute whose cites hold covers the picture as on the base
+- #1541; brief part 4: In scope — two pictures with clean reads in two records, passed together with no change, start no read
+- #1541, "Each picture keeps the clean evidence of its own earlier record"; brief part 4: In scope — Each entry keeps the passes, disputes and Decision lines of its own record
+- Brief part 4, newest read: In scope — For each picture only its newest read decides, as on the base: a newer Fail is never covered by an older clean read
+- #1541, "the fix needs a small move of code to its owner first"; brief limits, "Put the new choice of evidence in `look_passes.py` or move code there first": In scope — Put the new choice of evidence in `look_passes.py`
+- Brief, ends for every fix, file size: In scope — No file passes 1,000 lines
+- #1437; brief part 5: In scope — sent, covered by an earlier clean read, and not sent because of measured findings add up to the number of pictures
+- #1437, "Keep one line and let it account for every picture"; brief, "An existing test expectation never changes to fit new code": In scope — Keep one line; its old words stay equal when code refused no picture
+- #1437, "No new check and no new process"; brief, "No hook becomes slower": In scope — No new check and no new process
+- Brief, "No check becomes weaker": In scope — Name the tests that prove the old stops still stop
+- Brief limits, chains: In scope — Each difference must belong to a named part of this brief
+- Brief limits, order: In scope — Do part 3 before part 4
+- Brief limits, old records: In scope — The readers of a stored record must accept a record that an older release wrote
+- Brief, flow 6 and commands: In scope — static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None`
+- Brief, flow 6, "Also run each changed test file one time with `CI=true`": In scope — each changed test file passes one time with `CI=true`
+- Brief, not in this batch, "open the test, run it and record the proof" (#1519 point 2): In scope — open the test, run it and record the proof
+- #1531 and brief part 2, all three ends ("a stored entry whose own file name was captured again keeps its stored route, also when another file holds its old bytes", "The four-run case of the issue gives the same result with and without the other file", "A renamed copy still takes the route of its bytes"), stopped because the rule changes six existing test results (Repository context, Stopped part): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "An existing test expectation never changes to fit new code. If one must change, stop and report it with the old and the new value."
+- #1519 point 2, "Put the measured facts that code uses to decide claims into the picture key": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "point 2 of #1519 (measured values in the picture key). `tests/test_look_old_measured.py::test_a_clean_read_is_not_reused_when_only_hidden_facts_change` covers it: open the test, run it and record the proof"
+- #1582 points 4 and 5 and the three shorter sentences: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "points 4 and 5 of #1582 and the shorter sentences: rule text of `look.md`, which needs reading cases that another open branch holds."
+
+## Repository context
+
+Owners: `.hooks/look_passes.py` (285 lines) takes all new code: which dispute an entry rests on, whether it holds, and the join of several records. `.hooks/look_records.py` (996 lines) `covering_record` keeps the choice per picture and gives up the dispute part of `combined`. `.hooks/look.py` (996 lines) gives up `announce_carry` to `look_passes.py`, which makes room for the summary line. `.hooks/look_pictures.py` (618 lines) owns `best_match` and the entry of a design-delta read. `look_dispute.cites_hold` and `look_dispute.explaining` are called, not copied.
+Stopped part: With the rule of #1531 as written, six existing results change. `tests/test_look_pictures.py::test_a_recaptured_name_whose_old_bytes_another_route_holds_falls_back` gives `(False, False)`, its expected value is `(True, True)`. Five results of `tests/test_look_rename.py` change too: two of `test_a_default_name_reused_across_routes_keeps_the_develop_recheck`, one of `test_a_rename_after_route_and_byte_reuse_keeps_the_develop_recheck` and two of `test_an_unrelated_name_keeps_its_recheck_when_the_linked_copy_is_moved`. A narrower rule (keep the stored route only while the name's own capture has that route) still changes four of them. The commit ed6a47dee set the first value on purpose.
+Same cause: One cause for parts 3 and 4: the evidence of a picture is read from a whole record, not from its own entry. `git log` shows the earlier fixes ed6a47dee (one owner of the picture identity: helped) and a1a9e86b3 (#1495, one matching entry: helped for design-delta reads). Searched `.hooks` for `disputes`, `carried_from` and `held_back`: the other places are the carry beside a fresh read (`combined`), the design-delta read (`_newest_reads`) and ship ready (`carried_record`, which already asks `carries`); the first two are fixed here.
+Single source: Whether a dispute holds → `look_dispute.cites_hold`; searched `.hooks` for a second byte test of a cite, none found. The passes of an entry → `look_passes.entry_passes`. The three counts of the summary line → one print in `look.py`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the brief authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
+
+Rule 1, does an entry that covers on the base still cover (part 3)? "Holds" is `look_dispute.cites_hold`, which reads only the verdicts `decision` and `disproved`.
+
+| Disputes that clear an item on this entry | Result |
+| --- | --- |
+| None | As on the base |
+| Each holds at this head | As on the base |
+| One or more do not hold | This picture is read in full: not held back, no design-delta read. The other pictures of the record as on the base |
+
+Rule 2, which disputes does an entry of a new record keep (part 3)?
+
+| Entry | Disputes kept |
+| --- | --- |
+| Carried from an earlier record | Each dispute of that record that clears an item on this picture |
+| Read by this run; code did not count an item, as new in a closing or design-delta read, that an earlier dispute of the same picture, rule and element cleared | The newest such dispute with its cites, also when it does not hold any more: rule 1 then reads the picture again until a read does not repeat the item |
+| All else | As on the base |
+
+Rule 3, which records hold pictures back (part 4)? For each picture the newest record with its key decides, as on the base; a record that did not read the picture covers nothing and hides the older ones. It covers the picture when the entry was read, no Fail names it, it has a counted pass and rule 1 lets it cover.
+
+| Pictures covered together | Result |
+| --- | --- |
+| By one record of an earlier head | As on the base |
+| By a record of this head for another set of pictures | Held back too: in #1541 the third run has "no further change", so the second clean read is of this head |
+| By several records, not the whole set | Each is held back; the other pictures are read |
+| By several records, the whole set, one or more of them clean | No read. Reviewer, session and rule lines come from the clean record that covers the most pictures, the newest on a tie |
+| By several records, the whole set, none of them clean | As on the base: the one record that covers the most pictures holds back, the other pictures are read. No clean record can give the verdict (`test_a_findings_record_never_covers_the_whole_set`) |
+
+Record form: a dispute that a record carries gains `images` (the digests of its pictures), `carried_from` (the head of its record) and `decisions` (the Decision lines that it relied on). An older release ignores these fields. A dispute without them is read by frame name, as now.
+
+## Acceptance + steps
+
+- [ ] Logic: Remove the digest parameter and the tie search from `best_match` (#1582, point 1) → `tests/test_look_pictures.py::test_owners_give_each_picture_its_fixed_entry_in_every_order` and `tests/test_look_ties.py::test_a_picture_with_its_name_or_bytes_twice_gets_the_read_that_develop_gives`
+- [ ] Logic: Remove the six repeated route cases from the test and from the fixture (#1582, point 2). The `beside` cases with the same inputs and rows stay → `tests/test_look_ties.py::test_a_picture_with_its_name_or_bytes_twice_gets_the_read_that_develop_gives`
+- [ ] Logic: Remove the four repeated assertions and keep the table (#1582, point 3). The rows `one-tablet`, `record-twice`, `two-routes` and `one-name-twice-in-run` still prove them → `tests/test_look_pictures.py::test_owners_give_each_picture_its_fixed_entry_in_every_order`
+- [ ] Logic: After part 1 the generated chain comparison against `develop` shows no changed read (brief, part 1) → N/A — a comparison of two trees has no place in the suite; the batch folder keeps the script and both outputs.
+- [ ] Logic: Do part 3 before part 4 (brief, limits) → N/A — the commit order on the branch shows it.
+- [ ] Logic: when a cited line moved or changed, the picture is read in full (brief, part 3). Forms: moved source line, changed source line, moved Decision line, changed Decision line, two pictures, a record with no `passes`, a design change → `tests/test_look_evidence.py::test_a_dispute_covers_its_picture_only_while_its_cited_lines_hold`, `tests/test_look_evidence.py::test_a_moved_or_changed_decision_line_covers_nothing`, `tests/test_look_evidence.py::test_a_stale_dispute_uncovers_only_the_picture_that_it_names`, `tests/test_look_evidence.py::test_a_stale_dispute_of_a_record_from_before_the_passes_field_covers_nothing` and `tests/test_look_evidence.py::test_a_stale_dispute_gives_a_full_read_after_a_design_change`
+- [ ] Logic: an entry that code cleared from an earlier dispute keeps that dispute and its cites (brief, part 3). In the form with three heads the picture is then read in full at the third head. Forms: verdict `decision` and `disproved`, a dispute that is stale at the repeat, and a picture carried beside a fresh read → `tests/test_look_evidence.py::test_an_item_that_code_clears_after_a_dispute_keeps_the_dispute_and_its_cites`, `tests/test_look_evidence.py::test_a_picture_carried_beside_a_fresh_read_keeps_its_dispute`, `tests/test_look_evidence.py::test_a_repeated_item_after_a_stale_dispute_covers_no_later_head` and `tests/test_look_evidence.py::test_a_clean_read_with_no_repeated_item_rests_on_no_dispute`
+- [ ] Logic: A dispute whose cites hold covers the picture as on the base (brief, part 3) → `tests/test_look_evidence.py::test_a_dispute_covers_its_picture_only_while_its_cited_lines_hold` and `tests/test_look_ends.py::test_a_rerun_that_holds_back_a_disputed_image_keeps_the_dispute`
+- [ ] Logic: two pictures with clean reads in two records, passed together with no change, start no read (brief, part 4) → `tests/test_look_evidence.py::test_pictures_with_clean_reads_in_separate_records_start_no_read_together` and `tests/test_look_evidence.py::test_a_new_picture_beside_two_records_is_the_only_one_read`
+- [ ] Logic: Each entry keeps the passes, disputes and Decision lines of its own record (brief, part 4) → `tests/test_look_evidence.py::test_joined_records_keep_the_evidence_of_each_entry`
+- [ ] Logic: For each picture only its newest read decides, as on the base: a newer Fail is never covered by an older clean read (brief, part 4) → `tests/test_look_evidence.py::test_a_newer_fail_is_not_covered_by_an_older_clean_read_in_another_record`, `tests/test_look_evidence.py::test_findings_records_alone_never_cover_the_whole_set` and `tests/test_look_findings_cover.py::test_an_older_record_never_covers_an_image_that_a_newer_record_failed`
+- [ ] Logic: sent, covered by an earlier clean read, and not sent because of measured findings add up to the number of pictures (brief, part 5), in a run that has all three groups (#1437) and with two files of equal bytes → `tests/test_look_not_done.py::test_the_summary_line_accounts_for_every_picture`
+- [ ] Logic: Keep one line; its old words stay equal when code refused no picture (#1437) → `tests/test_look_not_done.py::test_a_look_run_prints_how_many_pictures_it_held_back_and_sent`
+- [ ] Logic: Chains of one to three pictures and two to four runs, with each result, same or changed bytes and one or two capture files, compare base and head. Each difference must belong to a named part of this brief (brief, limits) → N/A — a comparison of two trees has no place in the suite; the batch folder keeps the script and both outputs.
+- [ ] Logic: The readers of a stored record must accept a record that an older release wrote (brief, limits) → `tests/test_look_evidence.py::test_a_dispute_carried_by_an_older_release_is_read_by_its_frame` and `tests/test_look_full_read.py::test_an_old_format_record_counts_as_one_read`
+- [ ] Logic: No file passes 1,000 lines (brief, file size) → N/A — the static check has the limit.
+- [ ] Logic: Put the new choice of evidence in `look_passes.py` (brief, limits) → N/A — the diff shows the place.
+- [ ] Logic: No new check and no new process (#1437); added work runs only for a record that holds a dispute, an item that code cleared as new, or several records (brief, hook cost) → N/A — no hook entry calls `look`; the coordinator runs the hook work measure.
+- [ ] Logic: Name the tests that prove the old stops still stop (brief, no weaker check) → `tests/test_look_findings_cover.py::test_a_findings_record_never_covers_the_whole_set`, `tests/test_look_findings_cover.py::test_an_older_record_never_covers_an_image_that_a_newer_record_did_not_read` and `tests/test_look_full_read.py::test_a_pass_at_the_branch_point_does_not_hold_an_image_back`
+- [ ] Logic: open the test, run it and record the proof (#1519, point 2; brief) → `tests/test_look_old_measured.py::test_a_clean_read_is_not_reused_when_only_hidden_facts_change`
+- [ ] Logic: static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None` (brief, flow) → N/A — run each command and read its exit code.
+- [ ] Logic: each changed test file passes one time with `CI=true` (brief, flow) → N/A — one pytest run of these files with its log in the batch folder.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --base origin/develop --quick --plan-stage Draft` exited 0 on clean `aa1445486`; the check found no changed package and ran the secret scan only. On the same tree the tests of the picture identity gave 193 passed. The draft tests of parts 3 and 4 gave 24 failed and 3 passed. The base output of the generated chains was saved before the first code commit.
+Execution: One builder, in this order: part 1, part 3, part 4, part 5, each with its red test first. The coordinator runs the hook work measure, `challenge` and delivery.
+
+## Risks + recovery
+
+A picture that is held back in error hides a fault from the reviewer. The chain comparison names each picture that the head reads less than the base, with the record that covers it. A stale dispute costs one more read of its picture. Revert the fix commit of a part to restore the base choice; records written before the revert stay readable.
+Stated limits: a record that an older release wrote holds no dispute for a picture carried beside a fresh read, nor for an item that code cleared as new, so such an entry covers as on the base. While the reviewer repeats an item whose dispute is stale, each new head reads that picture again. After a stale dispute the full read is a closing read, so a repeated `[judgement]` item is not counted there (`Ends.reason` in `look_ends.py`, which another batch owns).
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending the build.
+E2E: N/A — no user journey changes.
+Real service: N/A — the change reads and writes local look records only and calls no outside service.
+AI calls: N/A — no model call is added; the change removes needless design reads.
+Retro: Escaped bugs of `look` on the base branch: each has a regression test at the unit that failed (`tests/test_look_evidence.py`, `tests/test_look_not_done.py`), red before its fix. No new rule text and no new check.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
