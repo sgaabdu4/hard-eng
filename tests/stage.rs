@@ -495,6 +495,7 @@ fn each_reason_has_its_own_word() {
         Reason::ScopeUnknown,
         Reason::EmptyScope,
         Reason::EmptyFact,
+        Reason::JobKeyMismatch,
         Reason::StoreHit,
         Reason::LiveJob,
         Reason::StagingOnRelease,
