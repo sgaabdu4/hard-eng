@@ -805,6 +805,24 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     let run = || repo.run_with_env("check", &[("PATH", &path)]);
     executable(&dart, r#"echo '{"version":1,"diagnostics":[]}'"#)?;
     assert_eq!(last(&run()?, 0, true), "1 passed here, 0 failed, 0 owed");
+    let records = repo.records(&[jobs::ANALYZE])?;
+    let record = repo
+        .records
+        .join(&records[jobs::ANALYZE].subject.tree)
+        .join("dart-analyze.json");
+    fs::remove_file(&record)?;
+    fs::create_dir(&record)?;
+    let out = run()?;
+    assert!(ws::text(&out.stderr).contains("a file operation failed"));
+    stopped(&repo, &out, &[jobs::ANALYZE]);
+    executable(&dart, "echo invalid")?;
+    let out = run()?;
+    assert!(ws::text(&out.stderr).contains("a file operation failed"));
+    assert_eq!(
+        last(&out, 1, false),
+        "0 passed here, 1 failed: dart-analyze, 0 owed"
+    );
+    fs::remove_dir(record)?;
     executable(&dart, "echo >> main.dart")?;
     let moved = last(&run()?, 1, false);
     assert!(
@@ -1102,5 +1120,100 @@ fn a_refused_digest_also_blocks_runs_without_tests_or_lintable_files() -> Fine {
         assert!(!check.contains("run hard-eng"), "{check}");
         assert_eq!(last(&repo.run("verify")?, 0, false), check);
     }
+    Ok(())
+}
+
+#[test]
+fn moving_ignored_records_outside_restores_the_commands_in_both_orders() -> Fine {
+    for host in ["check", "verify"] {
+        let repo = ws::ready(&format!("owed-inside-{host}"))?;
+        repo.append(MONEY, EDIT)?;
+        fs::write(repo.root.join(".git/info/exclude"), "/rec/\n")?;
+        let run = |name: &str, dir: &str| {
+            ws::hard_eng(&repo.root, &[name, "--base", &repo.base, "--records", dir])
+        };
+        let line = last(&run(host, "rec")?, 0, false);
+        assert!(
+            line.contains("Move the store and records folders outside the project."),
+            "{line}"
+        );
+        assert!(!line.contains("run hard-eng"), "{line}");
+        for other in ["check", "verify"] {
+            assert_eq!(last(&run(other, "rec")?, 0, false), line);
+        }
+        fs::rename(repo.root.join("rec"), &repo.records)?;
+        assert!(run("check", "../records")?.status.success());
+        assert_eq!(last(&run("verify", "../records")?, 0, true), ALL);
+    }
+    Ok(())
+}
+
+#[test]
+fn check_recovers_the_plan_if_its_first_tree_hash_fails() -> Fine {
+    let repo = ws::ready("owed-first-hash")?;
+    repo.append(MONEY, EDIT)?;
+    let path = git_probe(&repo, "exit 1")?;
+    fs::write(repo.root.with_file_name("bin").join("git.add"), "")?;
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    assert!(ws::text(&out.stderr).contains("git add failed"));
+    assert!(!repo.records.exists());
+    stopped(&repo, &out, &JOBS);
+    Ok(())
+}
+
+#[test]
+fn a_stop_keeps_a_failure_even_when_the_next_hash_fails() -> Fine {
+    for (host, failed, count) in [
+        ("check", jobs::FORMAT, 5),
+        ("verify", jobs::TEST, 4),
+        ("verify", jobs::COVERED, 5),
+    ] {
+        let repo = ws::ready(&format!("owed-stop-{failed}"))?;
+        match failed {
+            jobs::FORMAT => repo.append(MONEY, "\nexport const unformatted=1;\n")?,
+            jobs::TEST => break_test(&repo)?,
+            _ => repo.append(
+                MONEY,
+                "\nexport function uncalled(): number {\n  return 1;\n}\n",
+            )?,
+        }
+        let path = git_probe(&repo, "exit 1")?;
+        let out = repo.run_with_env(host, &[("PATH", &path)])?;
+        assert!(ws::text(&out.stderr).contains("git add failed"));
+        let line = last(&out, 1, false);
+        assert!(
+            line.starts_with(&format!(
+                "0 passed here, 1 failed: {failed}, {count} owed: "
+            )),
+            "{line}"
+        );
+        assert_eq!(line.matches("(run-stopped) run hard-eng ").count(), count);
+    }
+    Ok(())
+}
+
+#[test]
+fn verify_cannot_claim_success_if_the_final_hash_fails() -> Fine {
+    let repo = ws::ready("owed-final-hash")?;
+    repo.append(MONEY, EDIT)?;
+    let path = git_probe(&repo, &format!("echo >> {MONEY}; exit 1"))?;
+    let out = repo.run_with_env("verify", &[("PATH", &path)])?;
+    assert!(ws::text(&out.stderr).contains("git add failed"));
+    stopped(&repo, &out, &JOBS);
+    Ok(())
+}
+
+#[test]
+fn both_hosts_recognize_a_relative_records_folder_outside_the_project() -> Fine {
+    let repo = ws::ready("owed-relative")?;
+    repo.append(MONEY, EDIT)?;
+    let run = |host: &str| {
+        ws::hard_eng(
+            &repo.root,
+            &[host, "--base", &repo.base, "--records", "../records"],
+        )
+    };
+    assert!(last(&run("check")?, 0, false).contains("js-test (no-key)"));
+    assert_eq!(last(&run("verify")?, 0, true), ALL);
     Ok(())
 }

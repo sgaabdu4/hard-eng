@@ -211,3 +211,80 @@ pub(crate) fn refused(
     let cause = cause.replace(['\r', '\n'], " ");
     format!("{line}. Digest refused ({cause}). {repair}")
 }
+
+#[test]
+fn each_disk_refusal_names_the_cause_and_repair_on_one_line() {
+    let expected = [jobs::FORMAT, jobs::TEST].map(|job| jobs::Expected {
+        workflow: jobs::WORKFLOW.into(),
+        job: job.into(),
+    });
+    let failed = std::collections::BTreeSet::from([jobs::FORMAT]);
+    let readable = "Fix the input error and make the project files readable before retrying.";
+    let stable = "Retry with the project files available and unchanged.";
+    let link = "Fix the link so it resolves to a project file or folder outside .git.";
+    let names = "Use UTF-8 names for project files and links.";
+    let ancestor = "Move the project out from under that Bun input.";
+    for (cause, repair) in [
+        ("git rev-parse failed: no repository", readable),
+        (
+            "the store or records folder is inside the project",
+            "Move the store and records folders outside the project.",
+        ),
+        (
+            "package.json lies above the project root and Bun reads it",
+            ancestor,
+        ),
+        (
+            "tsconfig.json lies above the project root and Bun reads it",
+            ancestor,
+        ),
+        (
+            "jsconfig.json lies above the project root and Bun reads it",
+            ancestor,
+        ),
+        (
+            "node_modules lies above the project root and Bun reads it",
+            ancestor,
+        ),
+        ("nothing is installed", "Install the project packages."),
+        (
+            "project is outside the repository",
+            "Run from a project inside the repository.",
+        ),
+        ("the path project is not valid UTF-8", names),
+        ("index read failed", stable),
+        ("directory walk failed", stable),
+        ("a file could not be checked", stable),
+        ("folder cannot be read: Permission denied", readable),
+        ("a name in folder is not UTF-8", names),
+        (
+            "vendor is a submodule or nested repository",
+            "Move the nested repository outside the project.",
+        ),
+        ("R2: the link alias points at nothing", link),
+        ("R3: the link alias points at nothing", link),
+        ("R2: the link alias points outside the project", link),
+        ("R3: the link alias points outside the project", link),
+        ("the path target is not valid UTF-8", names),
+        ("link leaves repository", link),
+        (
+            "pipe is not a regular file",
+            "Move special files outside the project.",
+        ),
+        ("file: No such file or directory", readable),
+        ("file cannot be read: Permission denied", readable),
+        (
+            "file changed while reading",
+            "Finish editing the file before retrying.",
+        ),
+    ] {
+        let line = refused(&expected, &failed, cause);
+        assert_eq!(
+            line,
+            format!(
+                "0 passed here, 1 failed: js-format, 1 owed: js-test (digest-refused). Digest refused ({cause}). {repair}"
+            )
+        );
+    }
+    assert_eq!(refused(&expected, &failed, "a\nb\rc").lines().count(), 1);
+}
