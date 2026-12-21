@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from gate_config import Gate, Group, gate_name
+from gate_config import Gate, Group
 
 DART_ANALYSIS = (
     ["dart", "analyze", "--fatal-infos"],
@@ -48,7 +48,7 @@ def changed_dart(
         if path not in listed:
             listed[path] = with_libraries(root, path, files)
         if (known := listed[path]) is not None:
-            found[gate_name(group, gate)] = [
+            found[f"{path}/{gate['name']}"] = [
                 str(file.relative_to(path)) for file in known
             ]
     return found
