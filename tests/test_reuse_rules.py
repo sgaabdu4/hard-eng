@@ -618,11 +618,20 @@ def test_script_tokens(tmp_path: Path, separator: str) -> None:
     [
         (TEST, TEST, "SSS", ""),
         (TEST, TEST, "SSK", ""),
-        ("- uses:", "- if: false\n        uses:", "KSS", BEFORE),
+        (
+            "      - id: prior",
+            "      - if: github.event_name == 'pull_request'\n"
+            "        run: echo setup\n"
+            "      - id: prior",
+            "SKSS",
+            f"{ASK}: remove if before the reuse step.",
+        ),
         (GATE, GATE + " && false", "SSK", ONLY),
         (
             LAST,
-            "      - run: if test -z $COVERED; then ./scripts/test.sh; fi\n",
+            "      - env:\n"
+            "          COVERED: ${{ steps.prior.outputs.reused }}\n"
+            '        run: if [ "$COVERED" != true ]; then ./scripts/test.sh; fi\n',
             "SSS",
             ONLY,
         ),
@@ -633,7 +642,15 @@ def test_script_tokens(tmp_path: Path, separator: str) -> None:
             "SSS",
             f"{WORK}: remove continue-on-error or run this job without reuse.",
         ),
-        (TEST, "python3 .hooks/hard-eng.py check", "SSS", f"{WORK}: {OTHER}"),
+        (
+            f"run: {TEST}",
+            "env:\n"
+            "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}\n"
+            "          GH_TOKEN: ${{ github.token }}\n"
+            f'        run: {UV} .hooks/hard-eng.py check --base "$BASE_SHA"',
+            "SSS",
+            f"{WORK}: {OTHER}",
+        ),
     ],
     ids=[
         "real",
