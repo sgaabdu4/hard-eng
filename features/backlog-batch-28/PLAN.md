@@ -106,7 +106,7 @@ Decision: The host also documents job snapshot and cache-mode and step backgroun
 - [ ] Logic: A file with the `workflow_call` trigger holds no reuse step (Brief 10) → `tests/test_reuse_rules.py::test_called` refuse the trigger in each event form.
 - [ ] Logic: A `.gitlab-ci.yml` with a reuse step by the same exact trigger gets one finding (Brief 11) → `tests/test_reuse_rules.py::test_gitlab` one GitHub-only repair even for several calls, including a job with environment and rules.
 - [ ] Logic: The first is evidence. The second is not, and leads back (Security ruling 1, brief tie) → `tests/test_reuse_rules.py::test_records` feed the successful and skipped example records to the real `_judged` with a fake jobs reply.
-- [ ] Regression: show the wrong answer that `_judged` would give for it (Brief tie, rules 3 to 6 and 8) in `.hooks/whole_project.py` and `.hooks/reuse_rules.py` → `tests/test_reuse_rules.py::test_records` plant each shape in the check and judge its misleading record. Rules 3 and 4 can skip setup or work on a real run, so the reader walks back. Rules 4, 5 and 8 can leave every step successful on a covered run, so it counts. Rule 6 can allow a failed step to continue, so a successful job with a failed step is refused even after work ran.
+- [ ] Regression: show the wrong answer that `_judged` would give for it (Brief tie, rules 3 to 6 and 8) in `.hooks/whole_project.py` and `.hooks/reuse_rules.py` → `tests/test_reuse_rules.py::test_records` plant each shape in the check and judge its misleading record. Rules 3 and 4 can skip setup or work on a real run, so the reader walks back. Rules 4, 5 and 8 can leave every step successful on a covered run, so it counts. Rule 6 can mask failed work as evidence. A continued step's outcome can be failure but its conclusion success ([Contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#steps-context)). Model that conclusion, without assuming a live REST response.
 - [ ] Logic: a heavy job whose result depends only on the tree (Brief guidance, design D7) → `tests/test_reuse_rules.py::test_example` the GitHub example from `.agents/skills/he/references/ci-reuse.md` passes the check.
 - [ ] Logic: deploys, staging journeys, live checks, Hard Eng's own gate jobs, matrix jobs, called workflows (Brief guidance, exclusions) → `tests/test_reuse_rules.py::test_example` read the example and inspect the exclusions and two-line reason.
 - [ ] Logic: One link to it from the release-flow line (Brief guidance, route) → `tests/test_reuse_rules.py::test_example` follow the link in `.agents/skills/he/references/integrations.md` to the example.
@@ -152,7 +152,7 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: Focused tests, static, quick and hook comparison due.
+Evidence: Missing link reproduced before the guidance. Example, skill links and integration readers passed (160 tests). Biome checked 454 files. Reader flagged ambiguity about existing gates. Clarified they need no reuse step. Rule tests and final checks due.
 E2E: N/A — local validation of workflow files, no application journey.
 Real service: N/A — the check makes no service calls. The record test supplies the job reply at the API boundary.
 AI calls: N/A — no model calls in the check.

@@ -1,0 +1,31 @@
+# Reuse a passed job on GitHub Actions
+
+Only a heavy job whose result depends solely on the tree may ask. If the work fits an existing Hard Eng gate or local-stack job, put it there without adding a `reuse` step.
+Never add `reuse` to deploys, staging journeys, live checks, Hard Eng’s own gate jobs, matrix jobs or called workflows.
+
+Use a runner with uv and the GitHub CLI. Keep setup unconditional. Match `--job` to the job key and put this exact `if` on every later step.
+
+```yaml
+on: [push, pull_request]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --with pyyaml python .hooks/hard-eng.py reuse --job tests
+      - if: steps.prior.outputs.reused != 'true'
+        run: ./scripts/test.sh
+```
+
+GitHub records a skipped step when the earlier run covers this tree. Hard Eng follows that record back to the run that did the work.
+A skip inside a script can look like fresh success. A second condition can hide a real pass.
