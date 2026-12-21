@@ -939,8 +939,8 @@ const paintsAt = (n, x, y) => {
   const s = getComputedStyle(n), box = scaledBox(n);
   if (!pointIn(box, x, y) || !visiblePaint(n)) return false;
   if (n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99) return true;
-  return cssParts(s.backgroundImage, ",").some((image, index) => image.startsWith("url(")
-    && pointIn(backgroundImageRect(box, s, intersectPaint(backgroundRect(box, s, index), box), index), x, y));
+  const clips = cssParts(s.backgroundImage, ",").map((image, index) => image.startsWith("url(") && intersectPaint(backgroundRect(box, s, index), box));
+  return clips.map((clip, index) => clip && backgroundImageRect(box, s, clip, index)).some((area, index) => area && (area !== clips[index] || backgroundLayer(s.backgroundRepeat, index) === "repeat") && pointIn(area, x, y));
 };
 const coveredAt = (el, hit, paintsHit, x, y) => {
   const by = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
