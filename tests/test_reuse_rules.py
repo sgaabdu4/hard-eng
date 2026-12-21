@@ -37,6 +37,7 @@ def test_example(tmp_path: Path) -> None:
     assert "](ci-reuse.md)" in line
     block = _example()
     assert "hard-eng.py reuse --job " in block
+    assert yaml.safe_load(block)["jobs"]["tests"]["permissions"]["checks"] == "read"
     assert workflow_kinds(tmp_path, {WORKFLOW: block}, set()) == []
 
 
@@ -789,7 +790,9 @@ def test_records(
     finding: str,
 ) -> None:
     text = _change(old, new)
-    steps = yaml.safe_load(text)["jobs"]["tests"]["steps"]
+    job = yaml.safe_load(text)["jobs"]["tests"]
+    assert job["permissions"]["checks"] == "read"
+    steps = job["steps"]
     results = [
         {
             "name": step.get("id") or step.get("uses") or step["run"],
