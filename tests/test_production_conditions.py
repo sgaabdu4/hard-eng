@@ -465,9 +465,11 @@ KNOWN_MISSES = [
     ),
     (
         WORKFLOW,
-        "on: [push, workflow_dispatch]\njobs:\n  build:\n"
-        f"    if: github.event_name == 'push' || {MAIN_REF}\n"
-        f"  ship:\n    needs: build\n    if: {DISPATCH}\n    environment: production\n",
+        (
+            "on: [push, workflow_dispatch]\njobs:\n  build:\n"
+            f"    if: github.event_name == 'push' || {MAIN_REF}\n"
+            f"  ship:\n    needs: build\n    if: {DISPATCH}\n    environment: production\n"
+        ),
     ),
     (
         WORKFLOW,

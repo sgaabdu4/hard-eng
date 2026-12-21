@@ -43,7 +43,6 @@ BLOCK_MARKS = {"|", "|-", "|+", ">", ">-", ">+"}
 
 Node = dict[str, object]
 type Deploys = dict[str, list[str]]
-ARMS = "||"
 
 
 def outline(text: str) -> Node:
@@ -269,70 +268,6 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
     return [w for w in ways if w in reach or (ANY in reach and w.startswith("a push"))]
 
 
-def push_alternative(arm: str) -> bool:
-    from release_staging import Unread, and_arms, unwrapped
-
-    try:
-        terms = and_arms(unwrapped(arm))
-    except Unread:
-        return False
-    for term in terms:
-        left, _, right = term.partition("==")
-        if left.strip() == "$CI_PIPELINE_SOURCE" and right.strip() in (
-            '"push"',
-            "'push'",
-        ):
-            return True
-    return False
-
-
-def condition_ways(
-    gate: Node | None, release: str, event: str = ""
-) -> list[str] | None:
-    arms = gate.get(ARMS) if gate else None
-    if not isinstance(arms, list):
-        return judged(inline(gate), release)
-    found: list[str] = []
-    unknown = False
-    for arm in arms:
-        if event and push_only([arm], {event}):
-            continue
-        ways = judged(arm, release)
-        if ways is None:
-            return None
-        if ways is UNREADABLE:
-            unknown = True
-            if not event and push_alternative(arm):
-                return None
-        else:
-            found.extend(ways)
-    return list(dict.fromkeys(found)) if found or not unknown else UNREADABLE
-
-
-def github_ways(
-    gates: list[Node | None],
-    picks: list[str] | None,
-    reached: list[str],
-    events: set[str],
-    release: str,
-) -> list[str]:
-    conditions = [inline(gate) for gate in gates]
-    split = any(gate and ARMS in gate for gate in gates)
-    found: list[str] = []
-    for event in ["push", *sorted(events)] if split else [""]:
-        reach = [
-            way
-            for way in reached
-            if not event or (event == "push") == (way != "a pull request")
-        ]
-        if push_only(conditions, {event} if event else events):
-            reach = [w for w in reach if w != "a pull request"]
-        own, *needed = (condition_ways(g, release, event) for g in gates)
-        ways = all_of([own, picks, *needed])
-        found.extend(reach if ways is None else within(ways, reach))
-    return list(dict.fromkeys(found)) if split else found
-
-
 def github_deploys(doc: Node, release: str) -> Deploys:
     """Each production job and the starts the workflow permits."""
     reached, events = pushed_branches(child(doc, "on"), release)
@@ -343,13 +278,19 @@ def github_deploys(doc: Node, release: str) -> Deploys:
     ]
     for job_id in deploying:
         job = child(jobs, job_id)
-        own = child(job, "if")
+        own = inline(child(job, "if"))
         picks, skips = chosen(child(job, "environment"), release)
+        results = [judged(own, release), picks]
         gates = [own]
         needed = listed(child(job, "needs"))
-        if needed and not runs_after_a_skip(inline(own)):
-            gates += [child(child(jobs, n), "if") for n in needed]
-        ways = github_ways(gates, picks, reached, events, release)
+        if needed and not runs_after_a_skip(own):
+            gates += [inline(child(child(jobs, n), "if")) for n in needed]
+            results += [judged(gate, release) for gate in gates[1:]]
+        reach = [
+            w for w in reached if w != "a pull request" or not push_only(gates, events)
+        ]
+        ways = all_of(results)
+        ways = reach if ways is None else within(ways, reach)
         deploys[job_id] = [w for w in ways if w not in skips]
     return deploys
 
@@ -430,7 +371,8 @@ def rule_ways(rules: Node | None, release: str, open_ways: list[str]) -> list[st
     ways: list[str] = []
     closed: list[str] = []
     for rule in mappings(rules):
-        found = condition_ways(child(rule, "if"), release)
+        condition = inline(child(rule, "if"))
+        found = judged(condition, release) if condition else None
         never = unquoted(inline(child(rule, "when"))) == "never"
         partial = child(rule, "changes") or child(rule, "exists")
         if found is UNREADABLE or never and partial is not None:
@@ -581,47 +523,24 @@ def with_default(text: str, default: str) -> str:
     return text
 
 
-def or_cuts(text: str) -> list[int] | None:
-    """Offsets of unquoted alternatives outside groups, or None for an unbalanced condition."""
-    stack: list[str] = []
-    cuts: list[int] = []
-    quote = ""
-    escaped = False
-    for at, char in enumerate(text):
-        if quote:
-            if char == quote and not escaped:
-                quote = ""
-            escaped = char == "\\" and quote == '"' and not escaped
-        elif char in "'\"":
-            quote = char
-        elif char in "([":
-            stack.append(")" if char == "(" else "]")
-        elif char in ")]":
-            if not stack or stack.pop() != char:
-                return None
-        elif not stack and text.startswith("||", at):
-            cuts.append(at)
-    return None if stack or quote else cuts
-
-
-def alternatives(text: str) -> list[str]:
-    text = text.strip()
-    if text.startswith("${{") and text.endswith("}}"):
-        text = text[3:-2].strip()
-    while (
-        text.startswith("(") and text.endswith(")") and or_cuts(text[1:-1]) is not None
-    ):
-        text = text[1:-1].strip()
-    cuts = or_cuts(text)
-    if not cuts:
-        return []
-    arms = [
-        text[a:b].strip()
-        for a, b in zip([0, *(c + 2 for c in cuts)], [*cuts, len(text)], strict=True)
-    ]
-    if not all(arms):
-        return []
-    return [part for arm in arms for part in alternatives(arm) or [arm]]
+def plain_strings(value: object) -> bool:
+    """Only restore scalars whose spelling survives the YAML load."""
+    pending = [value]
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, dict):
+            if any(type(key) is not str for key in item):
+                return False
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif type(item) is not str:
+            return False
+    return True
 
 
 def restore_condition(node: Node | None, value: object, default: str) -> bool:
@@ -630,39 +549,49 @@ def restore_condition(node: Node | None, value: object, default: str) -> bool:
     text = with_default(value.replace("\n", " ").strip(), default)
     raw = inline(node)
     folded = raw in BLOCK_MARKS or text.startswith(raw.lstrip("'\"") + " ")
-    try:
-        arms = alternatives(text) if "||" in text else []
-    except RecursionError:
-        return False
-    if arms:
-        node[ARMS] = arms
-    if arms or folded or with_default(raw, default) != raw:
+    if folded or with_default(raw, default) != raw:
         node[VALUE] = text
         return True
     return False
 
 
-def rule_entries(job: Node, rules: list[object]) -> tuple[list[Node], bool]:
-    node = child(job, "rules")
-    if not (
+def inline_rules(job: Node, rules: Node | None) -> bool:
+    return (
         inline(job).startswith("{")
-        or inline(node).startswith("[")
-        or any(v.startswith("{") for v in listed(node))
-    ):
-        return mappings(node), False
+        or inline(rules).startswith("[")
+        or any(v.startswith("{") for v in listed(rules))
+    )
+
+
+def rule_entries(job: Node, rules: list[object]) -> list[Node]:
     rebuilt: list[Node] = [
         {str(k): {VALUE: str(v)} for k, v in rule.items()}
         for rule in rules
         if isinstance(rule, dict)
     ]
     if len(rebuilt) != len(rules):
-        return [], False
+        return []
     job["rules"] = {NODES: rebuilt}
-    return rebuilt, True
+    return rebuilt
 
 
-def restore_rules(doc: Node, data: dict[object, object], default: str) -> bool:
+def restore_rule_conditions(
+    entries: list[Node], rules: list[object], default: str
+) -> bool:
+    if len(entries) != len(rules):
+        return False
     changed = False
+    for entry, rule in zip(entries, rules, strict=True):
+        if isinstance(rule, dict):
+            changed |= restore_condition(child(entry, "if"), rule.get("if"), default)
+    return changed
+
+
+def restore_rules(
+    doc: Node, data: dict[object, object], default: str
+) -> set[str] | None:
+    changed = False
+    blocked: set[int] = set()
     for key, body in data.items():
         job = child(doc, str(key))
         if job is None or not isinstance(body, dict):
@@ -670,15 +599,26 @@ def restore_rules(doc: Node, data: dict[object, object], default: str) -> bool:
         rules = body.get("rules")
         if not isinstance(rules, list):
             continue
-        entries, rebuilt = rule_entries(job, rules)
-        changed |= rebuilt
-        if len(entries) == len(rules):
-            for entry, rule in zip(entries, rules, strict=True):
-                if isinstance(rule, dict):
-                    changed |= restore_condition(
-                        child(entry, "if"), rule.get("if"), default
-                    )
-    return changed
+        node = child(job, "rules")
+        flow = inline_rules(job, node)
+        if any(isinstance(r, dict) and "||" in str(r.get("if")) for r in rules) or (
+            flow and not plain_strings(body if inline(job).startswith("{") else rules)
+        ):
+            if key == "workflow":
+                return None
+            if node is not None:
+                blocked.add(id(node))
+            continue
+        entries = rule_entries(job, rules) if flow else mappings(node)
+        changed |= flow and bool(entries)
+        changed |= restore_rule_conditions(entries, rules, default)
+    if not changed:
+        return None
+    return {
+        key
+        for key in keys(doc)
+        if blocked and id(child(inherited(doc, child(doc, key))[0], "rules")) in blocked
+    }
 
 
 def inline_triggers(raw: Node | None, triggers: object) -> Node | None:
@@ -709,21 +649,41 @@ def inline_triggers(raw: Node | None, triggers: object) -> Node | None:
     return events
 
 
-def restore_workflow(doc: Node, data: dict[object, object], default: str) -> bool:
-    triggers = inline_triggers(child(doc, "on"), data.get(True, data.get("on")))
+def restore_workflow(
+    doc: Node, data: dict[object, object], default: str
+) -> set[str] | None:
+    raw = child(doc, "on")
+    loaded = data.get(True, data.get("on"))
+    triggers = inline_triggers(raw, loaded)
     if triggers is not None:
+        structure = loaded
+        if not inline(raw) and isinstance(loaded, dict):
+            structure = loaded.get("push")
+        if not plain_strings(structure):
+            return None
         doc["on"] = triggers
     changed = triggers is not None
     jobs = data.get("jobs")
+    raw_jobs = child(doc, "jobs")
+    blocked: set[str] = set()
     if isinstance(jobs, dict):
         for key, job in jobs.items():
-            if isinstance(job, dict):
-                changed |= restore_condition(
-                    child(child(child(doc, "jobs"), str(key)), "if"),
-                    job.get("if"),
-                    default,
-                )
-    return changed
+            if not isinstance(job, dict):
+                continue
+            gate = job.get("if")
+            if isinstance(gate, str) and "||" in gate:
+                blocked.add(str(key))
+                continue
+            changed |= restore_condition(
+                child(child(raw_jobs, str(key)), "if"), gate, default
+            )
+    if not changed:
+        return None
+    return blocked | {
+        key
+        for key in keys(raw_jobs)
+        if blocked.intersection(listed(child(child(raw_jobs, key), "needs")))
+    }
 
 
 def deploy_starts(
@@ -740,8 +700,11 @@ def deploy_starts(
     )
     doc = outline(with_default(source, default))
     raw = read(doc, release)
-    if data is not None and raw and restore(doc, data, default):
+    blocked = restore(doc, data, default) if data is not None and raw else None
+    if blocked is not None:
         for job, ways in read(doc, release).items():
+            if job in blocked:
+                continue
             previous = raw[job]
             for way in ways:
                 if way not in previous and not (
