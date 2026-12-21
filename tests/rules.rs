@@ -325,6 +325,38 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
     ] {
         check("lib/a.dart", format!("const p = 'a';\n{body}"), expected)?;
     }
+    for owner in [
+        "if (y case String p when GUARD) { print(BODY); } else { print(SIBLING); }",
+        "print([if (y case String p when GUARD) BODY, SIBLING]);",
+        "print([{if (y case String p when GUARD) BODY}, SIBLING]);",
+        "print({if (y case String p when GUARD) BODY: 0, 1: SIBLING});",
+        "print({if (y case String p when GUARD) 0: BODY, 1: SIBLING});",
+        "print([for (final (_, p) in [(1, 'b')]) if (GUARD) BODY, SIBLING]);",
+        "print([for (var z in [y]) if (z case String p when GUARD) BODY, SIBLING]);",
+        "print(switch (y) { String p when GUARD => BODY, _ => SIBLING });",
+    ] {
+        let body = owner
+            .replace("GUARD", "\nRegExp(p).hasMatch('a')")
+            .replace("BODY", "\nRegExp(p)")
+            .replace("SIBLING", "\nRegExp(p)");
+        check(
+            "lib/a.dart",
+            format!(
+                "const p = 'a';\nvoid g(Object x, Object y) {{\nif (x case String q when RegExp(p).hasMatch(q)) {{\n{body}\nRegExp(p);\n}} }}"
+            ),
+            &[3, 7, 8],
+        )?;
+    }
+    for body in [
+        "void g(Object x, Object y) {\nif (x case String q when RegExp(p).hasMatch(q)) { final l = [if (y case String p) 1]; print(l); } }",
+        "void g(Object x, Object y) {\nif (x is String) { [if (y case String p) 1]; RegExp(p); } }",
+        "void g(Object x, Object y) {\nif (x case String q when RegExp(p).hasMatch(q)) print([if (y case String p) 1]); }",
+        "void g(Object x) {\nif (x case String q when RegExp(p).hasMatch(q)) { print([for (final (a, p) in [(1, 2)]) a + p]); } }",
+        "void g(Object x, Object y) {\nif (x is String) { print([if (y case String p) p]); RegExp(p); } }",
+        "void g(Object x) {\nif (x is String) { print([for (final (_, p) in [(1, 'b')]) p]); RegExp(p); } }",
+    ] {
+        check("lib/a.dart", format!("const p = 'a';\n{body}"), &[3])?;
+    }
     for collection in [
         "[if (c) p]",
         "[if (p.isEmpty) 1]",
