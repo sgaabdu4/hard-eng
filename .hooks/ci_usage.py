@@ -379,6 +379,29 @@ def _equal_base_suites(
     return set()
 
 
+def own_then_newest(
+    by_name: dict[str, list[dict[str, JsonValue]]], allowed_suites: set[int]
+) -> list[tuple[str, list[dict[str, JsonValue]]]]:
+    """Each required check's runs in the request's own suites; when all of those passed, also its runs in any suite, so a newer failure still stops the proof."""
+    from shipping import ShippingError, newest_run
+
+    own = {
+        name: [
+            run
+            for run in runs
+            if isinstance(suite := run.get("check_suite"), dict)
+            and suite.get("id") in allowed_suites
+        ]
+        for name, runs in by_name.items()
+    }
+    if not all(own.values()):
+        raise ShippingError("PR checks do not prove the previous base tree")
+    passed = all(
+        newest_run(runs).get("conclusion") == "success" for runs in own.values()
+    )
+    return [*own.items(), *(by_name.items() if passed else ())]
+
+
 def _pull_request_head(
     root: Path,
     repository: str,
