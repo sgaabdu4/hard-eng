@@ -15,6 +15,7 @@ from urllib.parse import quote
 from closing_words import Closing, closing_problems, pull_closing, unsent_closing
 from gate_config import JsonObject, JsonValue
 from project_files import GIT_LISTING
+from secret_text import home_paths
 from source_scan import split_outside
 
 if TYPE_CHECKING:
@@ -247,6 +248,8 @@ def body_problems(body: str, closing: Closing | None = None) -> list[str]:
         )
     problems.extend(_size_problems(body))
     problems.extend(closing_problems(body, *closing) if closing else [])
+    lines = list(enumerate(body.splitlines(), 1))
+    problems.extend(home_paths({"PR body": lines}, plans_only=False))
     return problems
 
 
