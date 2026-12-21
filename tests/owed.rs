@@ -74,7 +74,13 @@ fn ledger(expected: &[Expected], records: &Records, tree: &str, base: &str) -> V
 }
 
 fn readiness(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
+    let words = text
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words = format!(" {words} ");
     [
         "ready",
         "ship",
@@ -83,9 +89,11 @@ fn readiness(text: &str) -> bool {
         "complete",
         "green",
         "all passed",
+        "pass",
+        "allow",
     ]
     .iter()
-    .any(|word| lower.contains(word))
+    .any(|word| words.contains(&format!(" {word} ")))
 }
 
 fn incomplete(lines: &[Line]) -> String {
