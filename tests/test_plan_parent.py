@@ -480,6 +480,68 @@ def progress_branch(root: Path, completed_plan: str, parent_rows: str) -> None:
     write(root, CHILD, with_parent(completed_plan.replace(FIXTURE_ROW, PROVEN)))
 
 
+@pytest.mark.parametrize("tick", ["none", "added", "removed", "moved"])
+@pytest.mark.parametrize("ready", [False, True], ids=["no-ready", "ready"])
+@pytest.mark.parametrize("complete", [False, True], ids=["unchanged", "complete"])
+@pytest.mark.parametrize("fault", [False, True], ids=["clean", "fault"])
+def test_changed_parent_progress(
+    repository: Path,
+    completed_plan: str,
+    tick: str,
+    ready: bool,
+    complete: bool,
+    fault: bool,
+) -> None:
+    from change_size import deferred_stage
+
+    second = LATER.replace("[ ]", "[x]")
+    later = "- [ ] Future work → N/A — manual check."
+    before = LATER if tick in {"none", "added"} else second
+    progress_branch(repository, completed_plan, f"{PROVEN}\n{before}\n{later}")
+    write(
+        repository,
+        "tests/test_app.py",
+        "def test_works(): pass\ndef test_exports(): pass\n",
+    )
+    step = with_parent(completed_plan.replace(FIXTURE_ROW, f"{PROVEN}\n{second}"))
+    write(repository, CHILD, step)
+    base = commit(repository, "existing step proves two rows")
+    parent = (repository / PARENT).read_text()
+    if tick == "added":
+        write(repository, PARENT, parent.replace(LATER, second))
+    elif tick in {"removed", "moved"}:
+        parent = parent.replace(second, LATER)
+        if tick == "moved":
+            parent = parent.replace(later, later.replace("[ ]", "[x]"))
+        write(repository, PARENT, parent)
+    if ready:
+        write(
+            repository,
+            "features/effort/step-2/PLAN.md",
+            with_parent(ready_plan(completed_plan)),
+        )
+    if complete:
+        write(repository, CHILD, step.replace("One test actor.", "Two test actors."))
+    if fault:
+        write(
+            repository,
+            "features/other/PLAN.md",
+            ready_plan(completed_plan).replace("## Risks + recovery", ""),
+        )
+    stage, faults = deferred_stage(repository, base, "Ready", False, True)
+    expected = []
+    if fault:
+        expected.append(
+            "features/other/PLAN.md: plan needs one filled '## Risks + recovery' section"
+        )
+    if tick in {"removed", "moved"} or (tick == "none" and (complete or ready)):
+        expected.append(
+            f"Parent {PARENT} line 17: rows proven by Complete steps; "
+            "tick them in the change that completes the step"
+        )
+    assert (stage, faults) == ("Ready", expected)
+
+
 def test_a_complete_step_with_its_parent_row_unticked_fails(
     repository: Path, completed_plan: str
 ) -> None:

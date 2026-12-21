@@ -10,14 +10,20 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import bun_reach
+import gate_config
 import gate_schedule
+import plans
+import process_group
+import project_files
 import pytest
 import regression_commands
 import regression_red
 import regression_reports
 import test_regression_owed as owed
 from conftest import commit
+from gate_config import Gate, Group
 from plan_order import RegressionCandidate
+from reports import quick_groups
 from test_plan_order import write
 from test_regression_owed import (
     PROVED,
@@ -29,11 +35,134 @@ from test_regression_owed import (
     _expect,
     _one,
 )
-from test_regression_red import _python_group, _setup_calc_fix
+from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
 
 import proof_owner
 
 SINCE = 1_700_000_000.0
+
+
+def _proof_packages(repository: Path, failure: str, relation: str) -> list[Group]:
+    broken: Gate = {
+        "name": failure,
+        "role": "lockfiles",
+        "command": ["uv", "sync"]
+        if failure == "install"
+        else ["uv", "lock", "--check"],
+    }
+    first = _python_group("a")
+    first["checks"].insert(0, broken)
+    groups = [first]
+    owner = first
+    if relation == "workspace":
+        owner = _python_group("a/member")
+        write(
+            repository, "a/pyproject.toml", '[tool.uv.workspace]\nmembers=["member"]\n'
+        )
+        write(repository, "a/uv.lock", "")
+        groups.append(owner)
+    elif relation == "independent":
+        owner = _python_group("b")
+        owner["checks"].insert(
+            0, {"name": "install", "role": "lockfiles", "command": ["uv", "sync"]}
+        )
+        groups.append(owner)
+    for group in groups:
+        group["depends_on"] = []
+    _configure(repository, groups)
+    return groups
+
+
+@pytest.mark.parametrize("state", ["passed", "failed", "missing"])
+@pytest.mark.parametrize("relation", ["own", "workspace", "independent"])
+@pytest.mark.parametrize("failure", ["install", "lockfile"])
+@pytest.mark.parametrize("mode", ["ci", "local"])
+def test_proof_prerequisites(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    state: str,
+    relation: str,
+    failure: str,
+    mode: str,
+) -> None:
+    groups = _proof_packages(repository, failure, relation)
+    first, owner = groups[0], groups[-1]
+    pkg = owner["path"]
+    if relation != "workspace":
+        write(repository, f"{pkg}/uv.lock", "")
+    path = f"{pkg}/{TEST}"
+    write(repository, path, "def test_tax(): assert True\n")
+    commit(repository, "test")
+    write(repository, f"{pkg}/calc.py", "tax = 1\n")
+    fix = commit(repository, "fix")
+    _write_py_report(repository, path, ["test_tax"], pkg=pkg)
+    installs = {"python:a": False} if relation == "independent" else {}
+    if state != "missing":
+        provider = first if relation == "workspace" else owner
+        installs[process_group.install_key(provider)] = state == "passed"
+    monkeypatch.setattr(proof_owner, "INSTALLS", installs)
+    asked: list[tuple[str, str, str]] = []
+
+    def intercept(
+        cmd: list[str], cwd: Path, *_args: object
+    ) -> subprocess.CompletedProcess[str]:
+        head = cwd == repository / pkg
+        asked.append(
+            ("head" if head else "before", cwd.name, next(a for a in cmd if "::" in a))
+        )
+        report = next(a.split("=", 1)[1] for a in cmd if a.startswith("--junitxml="))
+        result = "" if head else "<failure/>"
+        Path(report).write_text(
+            '<testsuite><testcase classname="tests.test_calc" name="test_tax">'
+            f"{result}</testcase></testsuite>"
+        )
+        return subprocess.CompletedProcess(cmd, int(not head), "")
+
+    monkeypatch.setattr(proof_owner, "run_proof", intercept)
+    monkeypatch.setattr(regression_red, "run_proof", intercept)
+    failed = [f"a/{failure}"]
+    with project_files.keeping("references"):
+        gate_config.validate_package_services(
+            repository,
+            owner,
+            {(repository / "a", "python"): first},
+            {},
+            {"vulnerabilities", "freshness", "security"},
+        )
+        key = ("regression_targets", str(repository), fix)
+        project_files.KEPT["references"][key] = [
+            RegressionCandidate(
+                path, "test_tax", "test_tax", frozenset({f"{pkg}/calc.py"}), fix
+            )
+        ]
+        selected = quick_groups(repository, groups, quick=False, ci_owned=mode == "ci")
+        try:
+            problems = proof_owner.check_regressions(
+                repository, fix, selected, failed, None
+            )
+            plans.report_stage(
+                True, "Ready", failed, others=([], [], problems, [], False)
+            )
+        finally:
+            gate_schedule.CI_LEAVES.clear()
+    out = capsys.readouterr().out.splitlines()
+    assert out.count(f"  gate failed: a/{failure}") == 1
+    if relation == "independent" and state == "passed":
+        phases = ["head", "before"] if mode == "ci" else ["before"]
+        assert asked == [(phase, "b", f"{TEST}::test_tax") for phase in phases]
+        assert PROVED in out
+    else:
+        assert asked == []
+        reason = (
+            "the install or code generation of b failed in this check; a check after it passes proves it"
+            if relation == "independent"
+            else "a lockfile gate failed in this check; a check in which it passes proves it"
+        )
+        assert _expect(reason, f"{path}::test_tax") == [
+            line for line in out if line.startswith("Hard Eng: regression proof")
+        ]
+    assert not problems
 
 
 @pytest.mark.parametrize(
