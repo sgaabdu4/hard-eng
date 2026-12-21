@@ -742,3 +742,95 @@ fn a_new_agents_md_gets_the_default_mode_of_a_new_file() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn each_pointer_spelling_passes_and_each_other_spelling_is_refused() -> Tested {
+    for (name, text, passes) in [
+        ("CLAUDE.md", "@./AGENTS.md\n", true),
+        ("CLAUDE.local.md", "@./AGENTS.md\n", true),
+        (".claude/CLAUDE.md", "@../AGENTS.md\n", true),
+        (".claude/CLAUDE.md", "@./AGENTS.md\n", false),
+        ("CLAUDE.md", "@../AGENTS.md\n", false),
+        ("CLAUDE.md", "@AGENTS.md extra\n", false),
+    ] {
+        let root = scratch::scratch("install-pointer-spelling")?;
+        support::write(&root, name, text)?;
+        if passes {
+            installed(&root)?;
+            assert_eq!(read(&root, name)?, text);
+        } else {
+            refused(&root, &format!("{name} with {text:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_private_claude_local_file_passes_with_its_own_lines_beside_the_pointer() -> Tested {
+    for text in [
+        "@AGENTS.md\n# My sandbox\n- use the local test server\n",
+        "# My sandbox\n@AGENTS.md\n- use the local test server\n",
+    ] {
+        let root = scratch::scratch("install-local-private")?;
+        support::write(&root, "CLAUDE.local.md", text)?;
+        installed(&root)?;
+        assert_eq!(read(&root, "CLAUDE.local.md")?, text);
+    }
+    for text in [
+        "# My sandbox\n```\n@AGENTS.md\n```\n",
+        "# My sandbox\n<!--\n@AGENTS.md\n-->\n",
+        "# My sandbox\n",
+    ] {
+        let root = scratch::scratch("install-local-no-pointer")?;
+        support::write(&root, "CLAUDE.local.md", text)?;
+        refused(&root, &format!("CLAUDE.local.md with {text:?}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn following_the_claude_local_advice_keeps_the_private_lines_private() -> Tested {
+    let root = scratch::scratch("install-local-advice")?;
+    let private = "# My sandbox\n- use the local test server\n";
+    support::write(&root, "CLAUDE.local.md", private)?;
+    let said = refused(&root, "CLAUDE.local.md without a pointer")?;
+    assert!(!said.contains("into AGENTS.md"), "{said}");
+    support::write(&root, "CLAUDE.local.md", &format!("@AGENTS.md\n{private}"))?;
+    follow(&said, &root)?;
+    assert!(!read(&root, "AGENTS.md")?.contains("local test server"));
+    Ok(())
+}
+
+#[test]
+fn following_the_claude_advice_moves_the_shared_rules_into_agents_md() -> Tested {
+    let root = scratch::scratch("install-claude-advice")?;
+    support::write(&root, "CLAUDE.md", "# Shared rules\n- keep tests green\n")?;
+    let said = refused(&root, "CLAUDE.md with rules")?;
+    support::write(&root, "AGENTS.md", "# Shared rules\n- keep tests green\n")?;
+    support::write(&root, "CLAUDE.md", "@AGENTS.md\n")?;
+    follow(&said, &root)?;
+    assert!(read(&root, "AGENTS.md")?.ends_with("\n# Shared rules\n- keep tests green\n"));
+    let nested = scratch::scratch("install-claude-nested-advice")?;
+    support::write(&nested, ".claude/CLAUDE.md", "See @docs/rules.md\n")?;
+    let said = refused(&nested, ".claude/CLAUDE.md with an import")?;
+    assert!(said.contains("relative"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn following_the_claude_link_advice_installs() -> Tested {
+    for replace in [true, false] {
+        let root = scratch::scratch("install-claude-link-advice")?;
+        support::write(&root, "AGENTS.md", "own line\n")?;
+        symlink("AGENTS.md", root.join("CLAUDE.md"))?;
+        let said = refused(&root, "CLAUDE.md as a link")?;
+        assert!(said.contains("remove the link"), "{said}");
+        fs::remove_file(root.join("CLAUDE.md"))?;
+        if replace {
+            support::write(&root, "CLAUDE.md", "@AGENTS.md\n")?;
+        }
+        follow(&said, &root)?;
+        assert!(read(&root, "AGENTS.md")?.ends_with("\nown line\n"));
+    }
+    Ok(())
+}
