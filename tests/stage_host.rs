@@ -1987,6 +1987,72 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
             .all(|target| !target.contains("user") && !target.contains("..")),
         "{seen:?}"
     );
+    let path_shaped = vec!["../../../../user#".to_owned()];
+    let gathered = gather(&ask(&commits, &path_shaped, &specs), &host);
+    assert_eq!(
+        gathered.gaps,
+        vec![gap_of(
+            "../../../../user#",
+            None,
+            "the candidate is not a commit id"
+        )]
+    );
+    assert_eq!(fake.targets().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_failed_host_job_beside_a_passed_one_gets_no_download_and_no_witness()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-mixed")?;
+    let mut changed = world(
+        &commits,
+        &[(LINT, Class::Tree), (TEST, Class::Tree)],
+        Earlier::Passed,
+        Shape::Whole,
+        None,
+    )?;
+    change_at(
+        &mut changed,
+        "jobs.jobs[].conclusion",
+        Some(json!("failure")),
+    )?;
+    let state = Arc::new(Mutex::new(changed));
+    let fake = stand_in(Arc::clone(&state))?;
+    let host = host_at(fake.address());
+    let candidates = vec![commits.head.clone()];
+    let specs = [LINT, TEST]
+        .into_iter()
+        .map(|name| {
+            wanted(
+                &commits,
+                &commits.head,
+                name,
+                Class::Tree,
+                vec!["src/a.txt".into()],
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    assert_eq!(
+        (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+        (
+            vec![
+                format!("{LINT}: run no-prior"),
+                format!("{TEST}: covered by {RUN} attempt 1")
+            ],
+            vec![gap_of(&commits.head, Some(LINT), "jobs.jobs[].conclusion")]
+        )
+    );
+    let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    assert!(
+        seen.iter()
+            .all(|target| !target.contains(&format!("/artifacts/{CHECK_ARCHIVE}/"))),
+        "{seen:?}"
+    );
+    assert_eq!(strays(&state), Vec::<String>::new());
     Ok(())
 }
 
