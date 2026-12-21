@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -221,6 +222,30 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
     return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
 
 
+def _differs(branch: Branch, files: frozenset[str]) -> bool:
+    """Whether a file differs between the start of the branch and its head: a merge commit lists no files in the history read."""
+    if not files:
+        return False
+    done = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            branch.point,
+            "HEAD",
+            "--",
+            *(f":(literal){name}" for name in sorted(files)),
+        ],
+        cwd=branch.root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode == 0 and not files.isdisjoint(done.stdout.split("\0"))
+
+
 def unfixed_row(
     branch: Branch,
     plan: str,
@@ -232,7 +257,7 @@ def unfixed_row(
     if added is None:
         return []
     fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
-    if fixed or branch.before_update(added):
+    if fixed or branch.before_update(added) or _differs(branch, files):
         return []
     if (fresh := branch.unshipped()) is not branch and (
         (again := first_test_commit(fresh, path, leaf, node)) is None
