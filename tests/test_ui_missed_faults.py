@@ -471,7 +471,7 @@ def test_a_picture_covers_text_like_a_fill(
     page = bar_page(856, height=2000, style=CARD + PAINTS[paint])
     page = page.replace("<p>Recent activity</p>", layer)
     record = measure_page_text(tmp_path, site, browser, page)
-    covers = [] if paint == "unpainted" else ["DIV"]
+    covers: list[str] = [] if paint == "unpainted" else ["DIV"]
     assert [item["by"] for item in found(record, "covered-text")] == covers
 
 
