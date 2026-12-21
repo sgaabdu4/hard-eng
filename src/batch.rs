@@ -74,6 +74,7 @@ pub enum Fault {
     NotPassedAlone,
     NoBaseMove,
     NoMovedPath,
+    NoMove,
     NoConflictPath,
     NoFailedJob,
 }
