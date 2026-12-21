@@ -897,6 +897,60 @@ fn a_preexisting_guard_forces_a_new_name() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
+fn persistent_guard_losses_stop_and_release_only_our_guards()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = crate::work::TempFolder::create("guard-limit")?;
+    for case in ["released", "busy", "replaced"] {
+        let index = folder.path().join(case);
+        let first = index.with_added_extension("guard");
+        let mut holder = None;
+        let mut attempts = 0;
+        let result = IndexCopy::acquire(index, |guard| {
+            attempts += 1;
+            assert!(attempts <= 10_000, "guard losses never stopped");
+            if attempts == 1 {
+                let file = fs::File::create_new(guard)?;
+                let other = fs::File::open(guard)?;
+                other.lock()?;
+                holder = Some(other);
+                return Ok(file);
+            }
+            if attempts == 2 {
+                if case == "replaced" {
+                    fs::remove_file(&first)?;
+                    fs::write(&first, "replacement")?;
+                }
+                if case != "busy" {
+                    holder = None;
+                }
+            }
+            if attempts == 10_000 && case == "busy" {
+                let file = fs::File::create_new(guard)?;
+                fs::remove_file(guard)?;
+                return Ok(file);
+            }
+            Err(std::io::ErrorKind::AlreadyExists.into())
+        });
+        let error = result.err().ok_or("used an unavailable guard")?;
+        let cause = if case == "busy" {
+            "removed"
+        } else {
+            "already in use"
+        };
+        assert_eq!(attempts, 10_000);
+        assert!(
+            error.0.contains("10000") && error.0.contains(cause),
+            "{error}"
+        );
+        assert_eq!(first.exists(), case != "released", "{case}");
+        if case == "replaced" {
+            assert_eq!(fs::read_to_string(first)?, "replacement");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_creation_error_names_the_guard_and_previous_losses() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_folder, hasher) = guard_test_repo()?;
