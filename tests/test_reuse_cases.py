@@ -18,9 +18,9 @@ from test_reuse_evidence import (
     _covered_push_run,
     _host,
     _job,
-    _run,
     _release,
     _reuse,
+    _run,
 )
 from test_shipping import _merged_push, _native
 
