@@ -398,25 +398,25 @@ STRETCHED = (
 )
 LAYER = ".card{position:absolute;top:846px;inset-inline:0;height:40px;background:#fff}.card div{height:100%}"
 COVERS = {
-    "click-through-paint": (900, PAINT, "<a href=/x>Filters</a>", 1),
+    "click-through-paint": (900, PAINT, "<a href=/x>Filters</a>", ["Menu"]),
     "hit-is-an-enclosing-link": (
         2000,
         STRETCHED,
         "<a href=/x class=s><span>Filters</span></a>",
-        0,
+        [],
     ),
-    "hit-is-the-text": (2000, "", "<a href=/x>Filters</a>", 0),
+    "hit-is-the-text": (2000, "", "<a href=/x>Filters</a>", []),
     "unpainted-hit-in-a-painted-layer": (
         2000,
         LAYER,
         "<a href=/x>Filters</a><div class=card><div></div></div>",
-        1,
+        ["DIV"],
     ),
 }
 
 
 @pytest.mark.parametrize(
-    ("height", "css", "control", "count"), COVERS.values(), ids=COVERS
+    ("height", "css", "control", "covers"), COVERS.values(), ids=COVERS
 )
 def test_one_rule_decides_whether_control_text_under_a_bar_is_covered(
     tmp_path: Path,
@@ -425,14 +425,14 @@ def test_one_rule_decides_whether_control_text_under_a_bar_is_covered(
     height: int,
     css: str,
     control: str,
-    count: int,
+    covers: list[str],
 ) -> None:
     page = bar_page(856, height=height, style=css).replace(
         "<p>Recent activity</p>", control
     )
     page = page.replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
-    assert len(found(record, "covered-text")) == count
+    assert [item["by"] for item in found(record, "covered-text")] == covers
 
 
 @pytest.mark.parametrize(
