@@ -867,10 +867,14 @@ fn only_earlier_records_of_the_job_count_as_duplicates() {
         ("other job", other_job),
     ];
     for (case, duplicate) in cases {
-        let ambiguous = with_found(duplicate.clone(), Found::Ambiguous);
+        let read_form = if matches!(duplicate.found, Found::NoArtifact) {
+            duplicate.clone()
+        } else {
+            with_found(duplicate.clone(), Found::Ambiguous)
+        };
         let forms = [
             [duplicate.clone(), duplicate, cover.clone()],
-            [ambiguous, cover.clone(), filler.clone()],
+            [read_form, cover.clone(), filler.clone()],
         ];
         for entries in forms {
             for list in every_order(entries) {
