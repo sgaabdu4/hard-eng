@@ -253,12 +253,17 @@ pub fn shown(path: &Path) -> String {
 }
 
 pub fn shell_word(path: &Path) -> String {
-    let text = shown(path);
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return format!("$'{}'", bytes.escape_ascii());
+    };
     let plain = text
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
     if plain && !text.is_empty() {
-        text
+        text.to_owned()
+    } else if text.chars().any(char::is_control) {
+        format!("$'{}'", bytes.escape_ascii())
     } else {
         format!("'{}'", text.replace('\'', "'\\''"))
     }

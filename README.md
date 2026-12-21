@@ -227,7 +227,7 @@ What this stops, and what it does not. With one login for the person and the age
 - The rule files and the CLAUDE files may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one. It reads `.claude/CLAUDE.md` through a linked `.claude` folder, only to check it.
 - The CLAUDE files pass by their exact bytes. `CLAUDE.md` passes when its whole content is `@AGENTS.md` or `@./AGENTS.md`, with at most one LF or CRLF after it. `.claude/CLAUDE.md` passes in the same way with `@../AGENTS.md`. `CLAUDE.local.md` passes when its first line is exactly `@AGENTS.md` or `@./AGENTS.md`; any bytes may follow that line, and they stay private.
 - Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; a rule file (`AGENTS.md` or `AGENTS.override.md`) that is not UTF-8 or that starts with a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block whose text does not match the digest in its end marker; a CLAUDE file that does not pass; a rule file that changed while install ran. Each refusal ends with `Next step:` and the command as it was given.
-- A printed command quotes a path with POSIX single quotes, so it works in `sh` and `bash`. A path with a control character or with bytes that are not UTF-8 is not printed exactly.
+- A printed command quotes a path with POSIX single quotes, so it works in `sh` and `bash`. A path with a control character or with bytes that are not UTF-8 is printed in the `$'...'` form of `bash`, which `sh` does not read.
 
 ## Workflows
 
