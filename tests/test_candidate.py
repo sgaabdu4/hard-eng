@@ -13,6 +13,7 @@ from conftest import commit, git, init
 LIMIT = "Not checked: this joins text only; no check or test ran on the joined tree."
 TEXT = "".join(f"line {number} of the text here\n" for number in range(1, 21))
 HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
+APART = ("red", "green", "blue")
 
 
 def _text(changes: dict[int, str]) -> str:
@@ -292,14 +293,19 @@ def test_the_base_is_the_remote_tip_not_the_stale_tracking_ref(
     assert code == 0
 
 
+def _apart(tmp_path: Path) -> Path:
+    root = _project(tmp_path)
+    for name in APART:
+        _branch(root, name, {f"{name}.txt": f"{name}\n"})
+    return root
+
+
 def test_members_that_share_no_file_join_in_every_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    for name in ("red", "green", "blue"):
-        _branch(root, name, {f"{name}.txt": f"{name}\n"})
+    root = _apart(tmp_path)
     trees = set()
-    for order in itertools.permutations(("red", "green", "blue")):
+    for order in itertools.permutations(APART):
         code, lines, _ = _candidate(root, monkeypatch, capsys, *order)
         assert lines[:3] == [f"{name}: joins." for name in order]
         assert lines[3].endswith(f", members {', '.join(order)}.")
@@ -312,9 +318,7 @@ def test_members_that_share_no_file_join_in_every_order(
 def test_a_run_with_no_conflict_makes_one_merge_tree_call_for_each_member(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _project(tmp_path)
-    for name in ("red", "green", "blue"):
-        _branch(root, name, {f"{name}.txt": f"{name}\n"})
+    root = _apart(tmp_path)
     calls: Counter[str] = Counter()
     run = subprocess.run
 
@@ -326,7 +330,7 @@ def test_a_run_with_no_conflict_makes_one_merge_tree_call_for_each_member(
         return run(command, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", counted)
-    code, _, _ = _candidate(root, monkeypatch, capsys, "red", "green", "blue")
+    code, _, _ = _candidate(root, monkeypatch, capsys, *APART)
     monkeypatch.setattr(subprocess, "run", run)
     assert (calls["merge-tree"], calls["commit-tree"], calls["batch"], calls["diff"]) == (3, 2, 1, 0)
     assert code == 0
