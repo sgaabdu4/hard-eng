@@ -1,13 +1,27 @@
 """The update base and the debt mark come from the default branch's committed shipping policy, never from the working tree of the checkout that runs the update."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+import update
+import update_notices
 import update_runner
 from conftest import add_origin, commit, default_policy, git, init
 from debt_change import marked_branch
-from test_update_pr import BRANCH, newer_release
+from test_update_pr import (
+    BRANCH,
+    FakeGh,
+    fix_update_branch,
+    land,
+    newer_release,
+    publish,
+    squash_merge,
+    use_fake_gh,
+)
 
 
 def gates_naming(base: str) -> str:
@@ -122,3 +136,315 @@ def test_an_update_built_in_a_self_based_feature_checkout_is_built_on_the_base_t
     assert git(target, "rev-parse", f"{BRANCH}^") == base
     record = json.loads(git(target, "show", f"{BRANCH}:hard-eng.debt.json"))
     assert record["pending"] == "main"
+
+
+def ships_to_develop(target: Path) -> None:
+    """The project's default branch is main, and its work ships to develop."""
+    gates = target / "hard-eng.gates.json"
+    shipped = json.loads(gates.read_text())
+    shipped["shipping"] = {**default_policy(), "base": "develop"}
+    gates.write_text(json.dumps(shipped))
+    commit(target, "Ship to develop")
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main", "HEAD:develop")
+    git(target, "fetch", "-q", "origin")
+    set_origin_head(target)
+
+
+def fixed_update_on_main_alone(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """An update with a fix commit is squashed into main and not into develop, and a newer release is out; the newer revision."""
+    source, target, _ = feature
+    ships_to_develop(target)
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    fix_update_branch(target)
+    git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", BRANCH)
+    land(target, squash_merge)
+    return newer_release(source, monkeypatch, "second update")
+
+
+def update_result(target: Path) -> str:
+    return (target / update_runner.RESULT_FILE).read_text()
+
+
+def test_an_update_squashed_into_the_default_branch_alone_lets_the_next_update_build(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, target, remote = feature
+    second = fixed_update_on_main_alone(feature, monkeypatch)
+    assert update_runner.apply_update(target) == 0
+    assert "unfinished work" not in update_result(target)
+    assert second in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
+    assert git(target, "rev-parse", f"{BRANCH}^") == git(remote, "rev-parse", "develop")
+
+
+def test_update_pr_publishes_the_next_update_after_a_squash_into_the_default_branch(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, target, remote = feature
+    gh: FakeGh = use_fake_gh(monkeypatch)
+    second = fixed_update_on_main_alone(feature, monkeypatch)
+    assert publish(target, monkeypatch) == 0
+    assert second in git(remote, "show", f"{BRANCH}:{update.SOURCE_FILE}")
+    create = next(call for call in gh.calls if call[:2] == ("pr", "create"))
+    assert create[create.index("--base") + 1] == "develop"
+
+
+def test_a_repair_that_the_default_branch_alone_holds_is_still_published_into_the_base(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, target, remote = feature
+    gh: FakeGh = use_fake_gh(monkeypatch)
+    (target / "appwrite.config.json").write_text("{}\n")
+    ships_to_develop(target)
+    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
+    assert "hard-eng.py update-pr" in update_runner.locked_update(target, repair=True)
+    land(target, squash_merge)
+    assert publish(target, monkeypatch) == 0
+    create = next(call for call in gh.calls if call[:2] == ("pr", "create"))
+    assert create[create.index("--base") + 1] == "develop"
+    assert git(remote, "rev-parse", BRANCH) == git(target, "rev-parse", BRANCH)
+
+
+def update_that_landed_on(tmp_path: Path, landed: str, default_ships_to: str) -> Path:
+    """A clone whose update branch changes one file, squashed into the branches that `landed` names; this clone fetched nothing since."""
+    root = tmp_path / "project"
+    init(root)
+    (root / "hard-eng.gates.json").write_text(gates_naming(default_ships_to))
+    commit(root, "The shipping policy")
+    remote = add_origin(root)
+    git(root, "push", "-q", "origin", "main:develop")
+    git(root, "fetch", "-q", "origin")
+    set_origin_head(root)
+    git(root, "switch", "-qc", BRANCH)
+    (root / "tool.txt").write_text("the new release\n")
+    commit(root, "Update the tool")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(remote), str(other))
+    git(other, "config", "user.name", "Fixture")
+    git(other, "config", "user.email", "fixture@example.invalid")
+    for branch in landed.split():
+        git(other, "switch", "-q", branch)
+        (other / "tool.txt").write_text("the new release\n")
+        (other / f"{branch}.txt").write_text("other work\n")
+        commit(other, "Squash of the update beside other work")
+        git(other, "push", "-q", "origin", branch)
+    return root
+
+
+LANDED = [
+    ("develop", "develop", True, 0),
+    ("main develop", "develop", True, 0),
+    ("main", "develop", True, 1),
+    ("", "develop", False, 1),
+    ("", "main", False, 0),
+    ("develop", "main", False, 0),
+]
+
+
+@pytest.mark.parametrize(("on", "base", "answer", "_fetches"), LANDED)
+def test_landed_reads_the_shipping_base_and_the_default_branch(
+    tmp_path: Path, on: str, base: str, answer: bool, _fetches: int
+) -> None:
+    root = update_that_landed_on(tmp_path, on, base)
+    tip = update_runner.fetch_base(root, base)
+    for compared in (tip, f"origin/{base}"):
+        assert update_runner.landed(root, compared, update_runner.UPDATE_REF) is answer
+
+
+def test_an_unreadable_default_branch_never_counts_as_landed(tmp_path: Path) -> None:
+    root = update_that_landed_on(tmp_path, "main", "develop")
+    git(root, "fetch", "-q", "origin")
+    git(tmp_path / "origin.git", "update-ref", "-d", "refs/heads/main")
+    tip = update_runner.fetch_base(root, "develop")
+    assert not update_runner.landed(root, tip, update_runner.UPDATE_REF)
+
+
+@pytest.mark.parametrize(("on", "base", "_answer", "fetches"), LANDED)
+def test_landed_fetches_the_default_branch_only_when_the_base_differs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on: str,
+    base: str,
+    _answer: bool,
+    fetches: int,
+) -> None:
+    root = update_that_landed_on(tmp_path, on, base)
+    tip = update_runner.fetch_base(root, base)
+    spy = Mock(side_effect=subprocess.run)
+    monkeypatch.setattr(subprocess, "run", spy)
+    update_runner.landed(root, tip, update_runner.UPDATE_REF)
+    commands = [call.args[0] for call in spy.call_args_list]
+    assert sum("fetch" in command for command in commands) == fetches
+
+
+def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_works(
+    feature: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, target, _ = feature
+    use_fake_gh(monkeypatch)
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    fix_update_branch(target)
+    git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
+
+    def squash_and_move_on(landing: Path) -> None:
+        squash_merge(landing)
+        (landing / "fix.txt").write_text("a later change of the merged file\n")
+        commit(landing, "Change the fix")
+
+    land(target, squash_and_move_on)
+    second = newer_release(source, monkeypatch, "second update")
+    capsys.readouterr()
+    assert publish(target, monkeypatch) == 0
+    assert "Nothing to publish" in capsys.readouterr().out
+    assert update_runner.apply_update(target) == 0
+    assert update_result(target).partition(": ")[2].strip() == (
+        "Hard Eng update branch hard-eng/update holds commits that the base branch "
+        "lacks, beside an update that the base branch already holds; keep it on its own "
+        "branch with `git branch <name> hard-eng/update`, then run `python3 "
+        ".hooks/hard-eng.py update`, before a newer update is prepared."
+    )
+    git(target, "branch", "kept", BRANCH)
+    assert update_runner.apply_update(target) == 0
+    assert second in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
+
+
+@pytest.mark.parametrize(
+    ("on_base", "on_branch", "subjects", "left_over"),
+    [
+        ("a", "a", ["Fix the update"], True),
+        ("a", "a", ["Fix the update", update_runner.REPAIR_SUBJECT], False),
+        ("a", "b", ["Fix the update"], False),
+        (None, None, ["Fix the update"], False),
+    ],
+)
+def test_the_refusal_of_an_update_branch_follows_the_release_on_the_base(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on_base: str | None,
+    on_branch: str | None,
+    subjects: list[str],
+    left_over: bool,
+) -> None:
+    held = {"tip": on_base, update_runner.UPDATE_REF: on_branch}
+
+    def revision(_root: Path, ref: str) -> str | None:
+        return held[ref]
+
+    monkeypatch.setattr(update_notices, "revision_at", revision)
+    note = update_notices.unfinished_note(tmp_path, "tip", subjects)
+    assert ("`python3 .hooks/hard-eng.py update-pr`" not in note) is left_over
+    assert ("holds unfinished work" not in note) is left_over
+
+
+def two_shipping_bases(tmp_path: Path, default: str | None, current: str) -> Path:
+    """A clone on a work branch whose committed gates file names `current` as its shipping base, or no policy when empty, while origin's main names `default`."""
+
+    def write(name: str | None) -> None:
+        bare = json.dumps({"packages": [], "shared": []})
+        gates.write_text(gates_naming(name) if name else bare)
+        note.write_text(f"{name}\n")
+
+    root = tmp_path / "project"
+    init(root)
+    gates, note = root / "hard-eng.gates.json", root / "note.txt"
+    (root / update.SOURCE_FILE).parent.mkdir(parents=True)
+    (root / update.SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    write(default)
+    commit(root, "The default branch")
+    add_origin(root)
+    git(root, "fetch", "-q", "origin")
+    set_origin_head(root)
+    git(root, "switch", "-qc", "work")
+    write(current)
+    (root / "work.txt").write_text("work\n")
+    commit(root, "The work branch")
+    return root
+
+
+BOTH = (
+    "The shipping base differs: `shipping.base` is `develop` on origin/main and "
+    "`{0}` on this branch. The update is built on `develop`. To build it on `{0}`, "
+    "bring that value to main by a release, then run `git fetch origin` and `python3 "
+    ".hooks/hard-eng.py update`. To keep `develop`, set `shipping.base` to `develop` "
+    "in hard-eng.gates.json on this branch."
+)
+ONLY_HERE = (
+    "This branch names the shipping base `develop`, and origin/main names none. The "
+    "update is built on `main`. To build it on `develop`, main must take the setting "
+    "first, by a release; then run `git fetch origin` and `python3 .hooks/hard-eng.py "
+    "update`."
+)
+
+
+@pytest.mark.parametrize("command", ["update", "setup rerun"])
+@pytest.mark.parametrize(
+    ("default", "current", "printed"),
+    [
+        ("develop", "work", BOTH.format("work")),
+        ("develop", "main", BOTH.format("main")),
+        (None, "develop", ONLY_HERE),
+        ("develop", "develop", ""),
+        ("develop", "", ""),
+        (None, "main", ""),
+        (None, "", ""),
+    ],
+)
+def test_update_prints_the_two_shipping_bases_and_the_step_that_makes_them_equal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    default: str | None,
+    current: str,
+    printed: str,
+    command: str,
+) -> None:
+    root = two_shipping_bases(tmp_path, default, current)
+    base = update_runner.update_base(root)
+    if command == "update":
+        update_runner.record_result(root, "The outcome.")
+        done = [sys.executable, "-c", "pass"]
+        monkeypatch.setattr(update_runner, "update_command", Mock(return_value=done))
+        monkeypatch.setattr(update_runner.signal, "signal", Mock())
+        assert update_runner.run_update(root) == 0
+        shown = capsys.readouterr().out.strip()
+    else:
+        outcome = Mock(return_value="The outcome.")
+        monkeypatch.setattr(update_runner, "prepare_update", outcome)
+        shown = update_runner.locked_update(root, repair=True)
+    first, _, rest = shown.partition("\n")
+    assert first.endswith("The outcome.")
+    assert rest == printed
+    assert update_result(root).strip().endswith("The outcome.")
+    assert update_runner.update_base(root) == base == (default or "main")
+
+
+@pytest.mark.parametrize("default", ["develop", None])
+def test_the_printed_step_builds_the_update_on_the_base_that_the_branch_names(
+    tmp_path: Path, default: str | None
+) -> None:
+    root = two_shipping_bases(tmp_path, default, "work" if default else "develop")
+    assert update_notices.base_note(root)
+    git(root, "push", "-q", "--no-verify", "origin", "work:main")
+    git(root, "fetch", "-q", "origin")
+    assert update_notices.base_note(root) == ""
+    assert update_runner.update_base(root) == ("work" if default else "develop")
+
+
+@pytest.mark.parametrize("repair", [False, True], ids=["update", "setup rerun"])
+def test_the_no_newer_release_line_names_the_branch_that_it_compared(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, repair: bool
+) -> None:
+    _, target, _ = feature
+    ships_to_develop(target)
+    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
+    outcome = update_runner.locked_update(target, repair=repair)
+    assert (
+        "No newer CI-verified Hard Eng revision is available. It compared the release "
+        "on origin/develop."
+    ) in outcome
