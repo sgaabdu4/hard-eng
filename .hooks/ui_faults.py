@@ -72,7 +72,14 @@ for (const row of els) {
 const GROUPS = CONTROLS + ",[role=group],[role=radiogroup],[role=toolbar],[role=tablist],[role=menu],[role=menubar],[role=listbox]";
 const drawsSide = (el, side) => {
   const s = info.get(el).s, w = parseFloat(s[`border${side}Width`]) || 0;
-  return s.boxShadow !== "none" || /gradient/.test(s.backgroundImage) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && opaque(s.backgroundColor)) || (w >= 1 && s[`border${side}Style`] !== "none" && opaque(s[`border${side}Color`]));
+  return s.boxShadow !== "none" || /gradient|url\(/.test(s.backgroundImage) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && opaque(s.backgroundColor)) || (w >= 1 && s[`border${side}Style`] !== "none" && opaque(s[`border${side}Color`]));
+};
+const TEXT_EDGED = "button,a[href],[role=button],[role=link]";
+const generated = (el) => ["::before", "::after"].some((p) => !/^(none|normal)$/.test(getComputedStyle(el, p).content));
+const textLines = (el, side) => {
+  if (!el.matches(TEXT_EDGED) || drawsSide(el, side) || el.children.length || generated(el)) return null;
+  const lines = lineBoxes(ownText(el));
+  return lines.length ? lines : null;
 };
 const hard = (el, side) => el.matches(CONTROLS + ",img,svg,video,canvas,hr") || (box.has(el) && drawsSide(el, side));
 const inkEdge = (el, bottom) => {
@@ -80,9 +87,11 @@ const inkEdge = (el, bottom) => {
   const side = bottom ? "Bottom" : "Top";
   for (const n of [el, ...el.querySelectorAll("*")]) {
     if (!info.has(n) || preview(n) || (n.closest("svg") !== null && n.tagName !== "svg")) continue;
-    const firm = hard(n, side);
+    const holder = n === el ? null : n.parentElement.closest(CONTROLS);
+    if (el.contains(holder) && info.has(holder)) continue;
+    const lines = n.matches(CONTROLS) ? textLines(n, side) : null, firm = !!lines || hard(n, side);
     if (!firm && !hasText(n)) continue;
-    const v = bottom ? info.get(n).b.bottom : info.get(n).b.top;
+    const v = lines ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
     if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
   }
   return edge;

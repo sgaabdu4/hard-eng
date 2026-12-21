@@ -1,10 +1,13 @@
-"""Faults of the measure that real pages hit: low contrast, text in a filled box and a pale tonal button."""
+"""Faults of the measure that real pages hit: low contrast, text in a filled box, a pale tonal button, control text under a bottom bar that a scroll clears and rounded controls that draw no edge."""
 
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from measure_pages import found, measure_page_text
+from test_ui_faults_browser import PAIR, PICTURE, TOUCH_CSS, hits
 from ui_capture import WIDTHS, capture
+from view_pages import bar_page
 
 BUTTON = "min-height:44px;min-width:44px;font-size:16px;border:0"
 OVERLAY = "<div style='position:absolute;inset:0;pointer-events:none'></div>"
@@ -306,3 +309,201 @@ def test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_no
     assert count_at_each_width(tmp_path, site, browser, body, "competing-buttons") == [
         count
     ] * len(WIDTHS)
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        "<a href=/x>Filters</a>",
+        "<div role=tab tabindex=0>Filters</div>",
+        "<button><span>Filters</span></button>",
+    ],
+    ids=["link", "tab", "nested-button-label"],
+)
+def test_scrolling_can_clear_control_text_under_a_bottom_bar(
+    tmp_path: Path, site: str, browser: ModuleType, control: str
+) -> None:
+    counts = []
+    for height in (2000, 900):
+        page = bar_page(856, height=height).replace("<p>Recent activity</p>", control)
+        record = measure_page_text(tmp_path, site, browser, page, name=f"h{height}")
+        counts.append(len(found(record, "covered-text")))
+    assert counts == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("css", "count"),
+    [("", 0), (".g{background:#eee}", 1)],
+    ids=["transparent", "filled"],
+)
+def test_stacked_rounded_controls_touch_only_when_they_draw_an_edge(
+    tmp_path: Path, site: str, browser: ModuleType, css: str, count: int
+) -> None:
+    found = hits(tmp_path, site, browser, "touching-blocks", PAIR, TOUCH_CSS + css)
+    assert len(found) == count
+
+
+PLAIN = ".k{appearance:none;background-color:transparent;border:0}"
+TIGHT = PLAIN + ".k{padding:0;min-height:0}"
+EDGES = {
+    "file": ("<input type=file class=k>", ""),
+    "file-plain": ("<input type=file class=k>", PLAIN),
+    "image": (f'<input type=image class=k alt=Go src="{PICTURE}">', ""),
+    "image-plain": (f'<input type=image class=k alt=Go src="{PICTURE}">', PLAIN),
+    "bottom-border": ("<input class='k bb' value=Go>", ""),
+    "bottom-border-plain": ("<input class='k bb' value=Go>", PLAIN),
+    "text-plain": ("<input class=k value=Go>", PLAIN),
+    "date-plain": ("<input type=date class=k>", PLAIN),
+    "color-plain": ("<input type=color class=k>", PLAIN),
+    "range-plain": ("<input type=range class=k>", PLAIN),
+    "select-plain": ("<select class=k><option>Go</option></select>", PLAIN),
+    "textarea-plain": ("<textarea class=k>Go</textarea>", PLAIN),
+    "submit-plain": ("<input type=submit class=k value=Go>", PLAIN),
+    "icon-url-plain": (
+        "<button class='k ico'>Go</button>",
+        PLAIN + ".k{padding-top:16px}",
+    ),
+    "role-button-plain": ("<div role=button tabindex=0 class=k>Go</div>", PLAIN),
+    "role-link-plain": ("<div role=link tabindex=0 class=k>Go</div>", PLAIN),
+    "before-icon-plain": ("<button class='k ic' aria-label=Go></button>", TIGHT),
+    "input-role-button-plain": ("<input role=button class=k value=Go>", TIGHT),
+    "block-label-plain": ("<button class=k><span class=lb>Go</span></button>", TIGHT),
+    "hidden-label-beside-icon-plain": (
+        "<button class='k ic hl'><span class=sr>Go</span></button>",
+        TIGHT,
+    ),
+    "picture-in-a-boxless-link": (
+        f'<section><a href=/x style=display:contents><img class=k src="{PICTURE}"></a></section>',
+        "",
+    ),
+}
+
+
+@pytest.mark.parametrize(("control", "css"), EDGES.values(), ids=EDGES)
+def test_a_field_or_a_drawn_button_under_a_filled_block_still_touches(
+    tmp_path: Path, site: str, browser: ModuleType, control: str, css: str
+) -> None:
+    shapes = (
+        f'.ico{{width:24px;height:24px;background:url("{PICTURE}")}}.bb{{border:0;border-bottom:1px solid #333;background:none}}'
+        ".ic::before{content:'';display:block;width:24px;height:24px;background:#333}"
+        ".lb{display:block;padding-top:2px}.hl{position:relative}"
+        ".sr{position:absolute;top:8px;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}"
+    )
+    body = f"<div class=fill>Plan</div>{control}"
+    found = hits(
+        tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + shapes + css
+    )
+    assert len(found) == 1
+
+
+PAINT = ".bar{background:none}.paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:none}"
+STRETCHED = (
+    ".s{position:relative;display:block}.s::after{content:'';position:absolute;inset:0}"
+)
+LAYER = ".card{position:absolute;top:846px;inset-inline:0;height:40px;background:#fff}.card div{height:100%}"
+COVERS: dict[str, tuple[int, str, str, list[str]]] = {
+    "click-through-paint": (900, PAINT, "<a href=/x>Filters</a>", ["Menu"]),
+    "hit-is-an-enclosing-link": (
+        2000,
+        STRETCHED,
+        "<a href=/x class=s><span>Filters</span></a>",
+        [],
+    ),
+    "hit-is-the-text": (2000, "", "<a href=/x>Filters</a>", []),
+    "unpainted-hit-in-a-painted-layer": (
+        2000,
+        LAYER,
+        "<a href=/x>Filters</a><div class=card><div></div></div>",
+        ["DIV"],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("height", "css", "control", "covers"), COVERS.values(), ids=COVERS
+)
+def test_one_rule_decides_whether_control_text_under_a_bar_is_covered(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    height: int,
+    css: str,
+    control: str,
+    covers: list[str],
+) -> None:
+    page = bar_page(856, height=height, style=css).replace(
+        "<p>Recent activity</p>", control
+    )
+    page = page.replace("<span>Menu", "<div class=paint></div><span>Menu")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["by"] for item in found(record, "covered-text")] == covers
+
+
+@pytest.mark.parametrize(
+    ("css", "count"),
+    [(f'.k{{background:url("{PICTURE}")}}', 1), ("", 0)],
+    ids=["picture", "unpainted"],
+)
+def test_a_picture_background_is_a_drawn_edge_of_a_button_with_inset_text(
+    tmp_path: Path, site: str, browser: ModuleType, css: str, count: int
+) -> None:
+    body = "<div class=fill>Plan</div><button class=k>Go</button>"
+    style = TOUCH_CSS + PLAIN + ".k{padding-top:16px}" + css
+    assert len(hits(tmp_path, site, browser, "touching-blocks", body, style)) == count
+
+
+CARD = LAYER.replace(";background:#fff", "")
+PAINTS = {
+    "fill": ".card{background:#fff}",
+    "picture": f'.card{{background:url("{PICTURE}") center/cover}}',
+    "picture-over-transparent": f'.card{{background:transparent url("{PICTURE}") center/cover}}',
+    "unpainted": "",
+    "invisible-picture": f'.card{{background:url("{PICTURE}") center/cover;opacity:0}}',
+    "small-picture-at-the-right": f'.card{{background:url("{PICTURE}") right center / 24px no-repeat}}',
+    "cover-picture-no-repeat": f'.card{{background:url("{PICTURE}") center/cover no-repeat}}',
+    "contain-picture-no-repeat": f'.card{{background:url("{PICTURE}") center/contain no-repeat}}',
+}
+UNCOVERED = (
+    "unpainted",
+    "invisible-picture",
+    "small-picture-at-the-right",
+    "contain-picture-no-repeat",
+)
+TARGETS = {
+    "link": "<a href=/x>Filters</a>",
+    "button": "<button>Filters</button>",
+    "text": "<p>Filters</p>",
+}
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("paint", PAINTS)
+def test_a_picture_covers_text_like_a_fill(
+    tmp_path: Path, site: str, browser: ModuleType, paint: str, target: str
+) -> None:
+    layer = TARGETS[target] + "<div class=card><div></div></div>"
+    page = bar_page(856, height=2000, style=CARD + PAINTS[paint])
+    page = page.replace("<p>Recent activity</p>", layer)
+    record = measure_page_text(tmp_path, site, browser, page)
+    covers: list[str] = [] if paint in UNCOVERED else ["DIV"]
+    assert [item["by"] for item in found(record, "covered-text")] == covers
+
+
+MOVES = [
+    (side, shift) for side in ("top", "bottom", "left", "right") for shift in (-1, 0, 1)
+]
+
+
+@pytest.mark.parametrize("wrap", [False, True], ids=["bare", "wrapped"])
+@pytest.mark.parametrize(("side", "shift"), MOVES, ids=[f"{s}{n:+d}" for s, n in MOVES])
+def test_a_moved_label_keeps_the_edge_of_its_button(
+    tmp_path: Path, site: str, browser: ModuleType, side: str, shift: int, wrap: bool
+) -> None:
+    button = "<button class=k><span class=lb>Go</span></button>"
+    middle = f"<div>{button}</div>" if wrap else button
+    body = f"<div class=fill>Plan</div>{middle}<div class=fill>Note</div>"
+    label = f".lb{{display:block;padding-top:2px;position:relative;{side}:{shift}px}}"
+    found = hits(
+        tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + TIGHT + label
+    )
+    assert len(found) == 2

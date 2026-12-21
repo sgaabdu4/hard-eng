@@ -9,8 +9,15 @@ from pathlib import Path
 
 import pytest
 from conftest import commit, git
-from test_look import good_answer, install_agent, look_project, make_images
-from test_look_full_read import write_policy
+from test_look import (
+    good_answer,
+    install_agent,
+    judged_rule_names,
+    look_project,
+    make_images,
+)
+from test_look_carry import findings_answer
+from test_look_full_read import branch_with_policy, retake, write_policy
 
 
 def project_with_records(
@@ -97,3 +104,49 @@ def test_records_of_the_base_that_hold_decision_lines_start_git_no_more_often(
         monkeypatch,
     )
     assert sum(many.values()) == sum(few.values())
+
+
+DETACHED = (
+    "look: HEAD is detached, so an earlier read counts only through a commit that HEAD holds "
+    "or a commit with the same tree; check out the branch before you rewrite its history, "
+    "or the rewrite drops those reads."
+)
+
+
+@pytest.mark.parametrize("detached", [False, True], ids=["branch", "detached"])
+def test_a_look_on_a_detached_head_warns_once_that_a_rewrite_drops_earlier_reads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    detached: bool,
+) -> None:
+    import look
+    import look_branch
+
+    project = look_project(tmp_path, monkeypatch)
+    base = branch_with_policy(project)
+    if detached:
+        git(project, "checkout", "-q", "--detach")
+    images = make_images(project, 1)
+    answer = findings_answer(1, judged_rule_names()[0], "The title is cut.")
+    outputs: list[int] = []
+    reused = read_at = ""
+    for step in ("look", "fold", "again"):
+        if step == "fold":
+            (project / "notes.txt").write_text("a fix\n")
+            commit(project, "a fix")
+            git(project, "reset", "-q", "--soft", base)
+            git(project, "commit", "-q", "-m", "one folded commit")
+        if step != "again":
+            retake(project, images)
+            install_agent(tmp_path, "claude", 1, answer)
+        assert look.look_command(project, ["--host", "claude", str(images[0])]) == 1
+        reused = capsys.readouterr().out
+        outputs.append(reused.count(DETACHED))
+        if step == "look":
+            read_at = git(project, "rev-parse", "HEAD").strip()
+    head = git(project, "rev-parse", "HEAD").strip()
+    assert ("already has a findings verdict" in reused) is detached
+    assert outputs == ([1, 1, 1] if detached else [0, 0, 0])
+    kept = look_branch.branch_commits(project, [read_at], head, base)
+    assert kept == (set() if detached else {read_at})

@@ -1,9 +1,11 @@
-"""Secret key names and secret value forms: the light checks that env config and capture records share."""
+"""Secret keys, values and home paths that must stay out of published text."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
+from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|[._/-]+")
@@ -376,3 +378,37 @@ def one_piece_keys(
         if any(one_piece_at(line, at) for at in quote_places(line))
     ]
     return ["\n".join([KEY_HEADER, *found])] if found else []
+
+
+HOME_PATH_RE: re.Pattern[str] | None = None
+
+
+def home_paths(name: str, lines: Iterable[tuple[int, str]]) -> list[str]:
+    global HOME_PATH_RE
+    if HOME_PATH_RE is None:
+        from source_scan import HOME_ROOTS
+
+        roots = "|".join(map(re.escape, HOME_ROOTS))
+        HOME_PATH_RE = re.compile(
+            rf"(?<![\w.~-])(?:{roots})[A-Za-z0-9_][A-Za-z0-9._-]*"
+        )
+    return [
+        f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
+        for number, line in lines
+        if HOME_PATH_RE.search(line)
+    ]
+
+
+def plan_home_paths(
+    added: dict[str, list[tuple[int, str]]], candidates: set[str]
+) -> list[str]:
+    if not candidates:
+        return []
+    from plans import is_plan_path
+
+    return [
+        problem
+        for name in sorted(candidates)
+        if is_plan_path(Path(name))
+        for problem in home_paths(name, added[name])
+    ]

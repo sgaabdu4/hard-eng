@@ -51,9 +51,9 @@ CARD_LIBRARY = (
 )
 
 
-def chain_step(step: int) -> str:
+def chain_step(step: int, last: int = SCRIPT_CHAIN) -> str:
     """A script that loads the next step after it, and adds the total at the last step."""
-    if step < SCRIPT_CHAIN:
+    if step < last:
         return (
             "document.head.append(Object.assign(document.createElement('script'),"
             f" {{ src: new URL('/step{step + 1}.js', document.currentScript.src).href }}));"
@@ -66,6 +66,8 @@ def chain_step(step: int) -> str:
 
 class Provider(BaseHTTPRequestHandler):
     released = threading.Event()
+    chain = SCRIPT_CHAIN
+    pause = 0.3
 
     def do_GET(self) -> None:
         if self.path == "/hold":
@@ -73,14 +75,14 @@ class Provider(BaseHTTPRequestHandler):
         if self.path == "/slow":
             self.released.wait(1.5)
         step = self.path.removeprefix("/step").removesuffix(".js")
-        if step.isdigit():
-            self.released.wait(0.3)
+        if step.isdigit() or self.path == "/gone.js":
+            self.released.wait(self.pause)
         body = {
             "/form.html": FAULTS.replace("HOLD", "fetch('/hold')"),
             "/slow": "Order total ready",
-        }.get(self.path, chain_step(int(step)) if step.isdigit() else "")
+        }.get(self.path, chain_step(int(step), self.chain) if step.isdigit() else "")
         try:
-            self.send_response(200 if body else 204)
+            self.send_response(200 if body else 404 if self.path == "/gone.js" else 204)
             kind = "text/javascript" if step.isdigit() else "text/html"
             self.send_header("Content-Type", kind)
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -525,16 +527,73 @@ def test_capture_waits_for_content_the_page_fetches_after_load(
     assert capture(tmp_path, site, browser, page, "#total") == 0
 
 
+@pytest.mark.parametrize(
+    ("steps", "pause", "late"),
+    [(5, 0.3, ""), (3, 0.65, ""), (3, 0.65, "now"), (3, 0.65, "later")],
+    ids=["fast", "slow", "src-after-insert", "src-in-a-later-step"],
+)
 def test_capture_waits_for_scripts_the_page_loads_after_load(
-    tmp_path: Path, site: str, browser: ModuleType, provider: str
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    provider: str,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: int,
+    pause: float,
+    late: str,
 ) -> None:
+    monkeypatch.setattr(Provider, "chain", steps)
+    monkeypatch.setattr(Provider, "pause", pause)
     chain = (
         "addEventListener('load', () => document.head.append(Object.assign("
         f"document.createElement('script'), {{ src: '{provider}/step1.js' }})));"
     )
+    if late:
+        put = f"s.src = '{provider}/step1.js'"
+        put = put if late == "now" else f"setTimeout(() => {{ {put}; }}, 50)"
+        chain = (
+            "addEventListener('load', () => { const s = document.createElement('script');"
+            f" document.head.append(s); {put}; }});"
+        )
     (tmp_path / "pages/blank.html").write_text("<!doctype html><title>B</title>")
     page = host_page("/blank.html", chain).replace("<iframe", "<iframe hidden")
     assert capture(tmp_path, site, browser, page, "#total") == 0
+
+
+@pytest.mark.parametrize("path", ["gone.js", "hold"], ids=["failed", "outstanding"])
+def test_a_script_holds_capture_until_it_fails_or_the_limit_ends(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    provider: str,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    monkeypatch.setattr(Provider, "chain", 3)
+    monkeypatch.setattr(Provider, "pause", 0.65)
+    late = (
+        "addEventListener('load', () => document.head.append(Object.assign("
+        f"document.createElement('script'), {{ src: '{provider}/{path}', onerror: () =>"
+        " document.querySelector('main').append(Object.assign(document.createElement('p'),"
+        " { id: 'failed', textContent: 'Coupon not loaded' })) }),"
+        f" Object.assign(document.createElement('script'), {{ src: '{provider}/step1.js' }}),"
+        " Object.assign(document.createElement('script'), { textContent: 'window.inline = 1' }),"
+        f" Object.assign(document.createElement('script'), {{ type: 'application/json', src: '{provider}/hold' }}),"
+        f" Object.assign(document.createElement('script'), {{ noModule: true, src: '{provider}/hold' }}),"
+        f" Object.assign(document.createElement('div'), {{ innerHTML: '<script src={provider}/hold><\\/script>' }})));"
+    )
+    (tmp_path / "pages/blank.html").write_text(
+        "<!doctype html><title>B</title><script>addEventListener('load', () => document.head.append("
+        f"Object.assign(document.createElement('script'), {{ src: '{provider}/hold' }})));</script>"
+    )
+    page = host_page("/blank.html", late).replace("<iframe", "<iframe hidden")
+    rings = ("#failed", "#total") if path == "gone.js" else ("main",)
+    assert capture(tmp_path, site, browser, page, *rings) == 0
+    records = sorted((tmp_path / ".hard-eng/browser").glob("capture-*.json"))
+    limits = [
+        json.loads(record.read_text()).get("settle_limit", False) for record in records
+    ]
+    assert limits == [path == "hold"] * 3
 
 
 def test_capture_waits_while_the_layout_still_shifts_after_load(

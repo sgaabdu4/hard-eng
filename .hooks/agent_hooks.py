@@ -891,7 +891,7 @@ def checked_session(
     except failures as error:
         return {
             "decision": "block",
-            "reason": f"Verification could not run: {error}. Report it; repair only within the authorized task. No new authority.",
+            "reason": f"Verification could not run: {str(error).rstrip('. ')}. Report it; repair only within the authorized task. No new authority.",
         }
 
 

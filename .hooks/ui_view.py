@@ -280,7 +280,6 @@ const scrollCanClearBar = (el, box, anchor, edgesFor, travel) => {
   return anchor === pageScroller && scrollCanClear(el, pageScroller, box, edgesFor, travel);
 };
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
 const generatedImage = (s) => s.content.startsWith("url(");
 const visibleFill = (n, s) => n.matches("img,video,canvas") || generatedImage(s) || s.backgroundImage !== "none" || s.backdropFilter !== "none" || opaque(s.backgroundColor);
 const visiblePaint = (n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -936,6 +935,19 @@ const textCoverAt = (hit, el, mark, x, y) => {
   });
   return { hit: bottom?.hit ?? under, paintsHit: bottom?.paintsHit, bottom: !!bottom };
 };
+const paintsAt = (n, x, y) => {
+  const s = getComputedStyle(n), box = scaledBox(n);
+  if (!pointIn(box, x, y) || !visiblePaint(n)) return false;
+  if (n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99) return true;
+  const clips = cssParts(s.backgroundImage, ",").map((image, index) => image.startsWith("url(") && intersectPaint(backgroundRect(box, s, index), box));
+  return clips.map((clip, index) => clip && backgroundImageRect(box, s, clip, index)).some((area, index) => area && (area !== clips[index] || backgroundLayer(s.backgroundRepeat, index) === "repeat" || backgroundLayer(s.backgroundSize, index) === "cover") && pointIn(area, x, y));
+};
+const coveredAt = (el, hit, paintsHit, x, y) => {
+  const by = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
+  let layer = !!paintsHit;
+  for (let n = by ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) layer = paintsAt(n, x, y);
+  return { by, layer };
+};
 const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
 const viewCounts = new Map(), textKinds = new Set(texts);
 const viewItems = [];
@@ -951,21 +963,18 @@ for (const el of document.body.querySelectorAll("*")) {
   const barText = textKinds.has(el) && !el.closest(VIEW_CONTROLS);
   let cover = null, bottomCover = false;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
-    let hit = document.elementFromPoint(x, y);
-    let layer = false;
-    if (barText && hit && !el.contains(hit) && !hit.contains(el)) {
+    const hit = document.elementFromPoint(x, y);
+    let seen = null;
+    if (textKinds.has(el) && hit && !el.contains(hit) && !hit.contains(el)) {
       const result = textCoverAt(hit, el, b, x, y);
-      hit = result.hit;
-      layer = !!result.paintsHit;
-      bottomCover = result.bottom;
+      seen = coveredAt(el, result.hit, result.paintsHit, x, y);
+      if (barText) bottomCover = result.bottom;
     }
-    cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
-    for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {
-      const r = n.getBoundingClientRect(), s = getComputedStyle(n);
-      layer = pointIn(r, x, y) && coveringPaint(n, s);
-    }
-    if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
-      found.push({ rule: "covered-text", at: key, by: cover });
+    const first = seen && barText ? seen : coveredAt(el, hit, false, x, y);
+    seen ??= first;
+    cover = first.by;
+    if (seen.layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
+      found.push({ rule: "covered-text", at: key, by: seen.by });
     }
   }
   const item = [key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover];

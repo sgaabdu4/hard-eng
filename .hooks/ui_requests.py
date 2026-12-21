@@ -125,15 +125,50 @@ proto.send = function (body) {
   if (emptyAll) emptyXhr(this);
   later(state.entry, () => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } });
 };
-const tracked = (target, ends) => {
-  storage.pending += 1;
+const tracked = (target, ends, count = storage) => {
+  count.pending += 1;
   const done = () => {
-    storage.pending -= 1;
-    storage.last = performance.now();
+    count.pending -= 1;
+    count.last = performance.now();
   };
   for (const name of ends) target.addEventListener(name, done);
   return target;
 };
+const scripts = { pending: 0, last: 0 };
+Object.defineProperty(window, "__heScripts", { value: scripts });
+const made = new WeakSet(), counted = new WeakSet();
+let anyMade = false;
+const RUNS = /^((text|application)[/](x-)?(java|ecma)script|text[/](javascript1[.][0-5]|jscript|livescript)|module|)$/;
+const realCreate = Document.prototype.createElement;
+Document.prototype.createElement = function (...args) {
+  const el = realCreate.apply(this, args);
+  if (el.localName === "script") { made.add(el); anyMade = true; }
+  return el;
+};
+const loads = (s) => made.has(s) && !counted.has(s) && s.isConnected && s.hasAttribute("src") && !s.noModule && RUNS.test((s.getAttribute("type") || "").trim().toLowerCase());
+const empty = new WeakSet();
+const count = (s) => {
+  counted.add(s);
+  empty.delete(s);
+  tracked(s, ["load", "error"], scripts);
+};
+new MutationObserver((records) => {
+  if (!anyMade) return;
+  for (const record of records) {
+    if (empty.has(record.target)) {
+      if (record.type === "childList") empty.delete(record.target);
+      else if (loads(record.target)) count(record.target);
+      continue;
+    }
+    for (const node of record.addedNodes) {
+      if (!(node instanceof Element)) continue;
+      for (const s of node.localName === "script" ? [node] : node.getElementsByTagName("script")) {
+        if (loads(s)) count(s);
+        else if (made.has(s) && s.isConnected && !s.hasAttribute("src") && !s.text) empty.add(s);
+      }
+    }
+  }
+}).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
 if (window.IDBFactory && window.IDBDatabase) {
   const realDbOpen = IDBFactory.prototype.open;
   IDBFactory.prototype.open = function (...args) { return tracked(realDbOpen.apply(this, args), ["success", "error"]); };
@@ -160,12 +195,13 @@ try {
 } catch { observer = null; }
 const log = window.__heRequests || [];
 const storage = (STORAGE_JSON && window.__heStorage) || { pending: 0, last: 0 };
+const scripts = window.__heScripts || { pending: 0, last: 0 };
 const loaded = performance.getEntriesByType("navigation").map((n) => n.loadEventEnd);
 const files = () => performance.getEntriesByType("resource").map((r) => r.responseEnd);
-const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), storage.last, ...shifts.map((s) => s.startTime));
+const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), storage.last, scripts.last, ...shifts.map((s) => s.startTime));
 const inView = (i) => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
 const loading = () => document.fonts.status === "loading" || [...document.images].some((i) => !i.complete && (i.loading !== "lazy" || inView(i)));
-const busy = () => log.some((e) => !e.end && !e.held) || storage.pending > 0 || loading() || performance.now() - last() < LIMITS.action_quiet_ms || document.querySelector(MARK_JSON) !== null;
+const busy = () => log.some((e) => !e.end && !e.held) || storage.pending > 0 || scripts.pending > 0 || loading() || performance.now() - last() < LIMITS.action_quiet_ms || document.querySelector(MARK_JSON) !== null;
 const stopBy = performance.now() + LIMITS.settle_ms;
 while (busy() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 const limited = busy();
@@ -177,7 +213,7 @@ return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, PLACE_JS, lim
 
 
 def settle_script(storage: bool = False) -> str:
-    """The wait after the load event: until the page's own fetches, images and fonts are done, its early shell is gone (`ui_shell.EARLY_SHELL`) and no load event, file load, request or layout shift came for the quiet window; with `storage`, its IndexedDB opens and transactions count as requests too, at most the settle time; a frame's own requests are not in the page's timeline. It returns the page's HTTP status (0 when unknown), whether the page shows nothing, where it landed and whether the settle time ran out."""
+    """The wait after the load event: until the page's own fetches, the script files that its own code adds, images and fonts are done, its early shell is gone (`ui_shell.EARLY_SHELL`) and no load event, file load, request or layout shift came for the quiet window; with `storage`, its IndexedDB opens and transactions count as requests too, at most the settle time; a frame's own requests are not in the page's timeline. It returns the page's HTTP status (0 when unknown), whether the page shows nothing, where it landed and whether the settle time ran out."""
     return (
         SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
         .replace("BLANK_JS", BLANK_JS)

@@ -1,6 +1,8 @@
 """A plan lists its sources and gives each item they name a status before it is ready."""
 
 import re
+from collections.abc import Iterator
+from itertools import product
 from pathlib import Path
 
 import change_size
@@ -49,6 +51,269 @@ def with_part(plan: str, part: str) -> str:
     return plan.replace(ANCHOR, part + ANCHOR)
 
 
+ENTRY = "an entry names one source one time; give each source its own entry"
+ISSUES = "the request is not the only source"
+DOCUMENT = "a linked document is a source; name it on the `Sources:` line"
+LINK_REPAIR = "write each link on one line as `[label](target)`, with no title"
+ESCAPED_TITLE = r'[Spec](docs/spec.md "Use \"Save as\"")'
+WRAPPED_LABEL = "See [Design\n  brief](docs/brief.md)."
+UNREADABLE = (
+    ESCAPED_TITLE,
+    WRAPPED_LABEL,
+    "See [Issue\n  tracker](https://example.org/issues/12).",
+    "`](`",
+    f"[brief](brief.md) and {ESCAPED_TITLE}",
+    f"{ESCAPED_TITLE} and [brief](brief.md)",
+)
+ISSUE_FORMS = (
+    "#{}",
+    "/issues/{}",
+    "/pull/{}",
+    "https://example.org/issues/{}",
+    "https://example.org/pull/{}",
+    "[bug](https://example.org/issues/{})",
+)
+DOCUMENT_FORMS = (
+    "[spec](docs/spec.md)",
+    "https://example.org/brief",
+    "[notes](docs/issues/12.md)",
+    "docs/issues/12.md",
+    "https://example.org/pull/12.5",
+)
+WRAPPERS = ("{}", "_{}_", "*{}*", "**{}**", "`{}`", "({})", "{},", "{}.", "**{}.**")
+PROSE_WRAPS = (
+    "(see {})",
+    "(see {}).",
+    "({})",
+    "<{}>",
+    "[{}]",
+    "*{}*",
+    "_{}_",
+    '"{}"',
+    "'{}'",
+    *("{}" + mark for mark in ".,;:!?"),
+)
+
+
+def dressings(form: str) -> Iterator[tuple[str, bool]]:
+    for wrapper in WRAPPERS:
+        yield wrapper.format(form), False
+    label, _, path = form.partition("](")
+    target = path.removesuffix(")") or form
+    if form.startswith("#"):
+        target = f"/issues/{form[1:]}"
+    name = label[1:] if path else form
+    yield f'[{name}]({target} "Report")', False
+    yield f"[{name}](<{target}>)", False
+    yield f"[{name} [draft]]({target})", False
+    for suffix in ("?fields=id,total", "?filter[team]=alpha", "#1-design"):
+        if path or form.startswith("#"):
+            yield f"[{name}]({target}{suffix})", False
+        else:
+            yield form + suffix, form.startswith("/")
+    yield f"[{name}](docs/API_(v2)/{target})", False
+
+
+def unreadable_cases() -> Iterator[tuple[str, bool]]:
+    for text, wrapper in product(UNREADABLE, WRAPPERS):
+        yield wrapper.format(text), True
+
+
+def entry_cases() -> Iterator[tuple[str, bool]]:
+    yield from unreadable_cases()
+    yield "client call, part two", False
+    for form in (*ISSUE_FORMS, *DOCUMENT_FORMS):
+        for first, _ in dressings(form.format(12)):
+            yield first, False
+            yield f"{first} {first}", True
+            for separator, second in product(
+                (" ", " and ", ", "), (*ISSUE_FORMS, *DOCUMENT_FORMS)
+            ):
+                yield first + separator + second.format(12), True
+            for second in (
+                "https://example.org/issues/12",
+                "[spec](notes)",
+                "https://example.org/brief",
+            ):
+                yield first + "," + second, True
+
+
+def issue_cases() -> Iterator[tuple[str, bool]]:
+    yield "plain acceptance", False
+    for form in ISSUE_FORMS:
+        for first, bare_suffix in dressings(form.format(12)):
+            yield first, bare_suffix
+            for other in ISSUE_FORMS:
+                if form != other:
+                    yield f"{first} and {other.format(12)}", bare_suffix
+                yield f"{first} and {other.format(13)}", True
+
+
+def request_cases() -> Iterator[tuple[str, bool]]:
+    yield from unreadable_cases()
+    documents = [item for form in DOCUMENT_FORMS for item, _ in dressings(form)]
+    for document in documents:
+        yield document, True
+    for index, (text, different) in enumerate(issue_cases()):
+        yield text, different
+        yield f"{text} and {documents[index % len(documents)]}", True
+
+
+def source_errors(text: str, request: bool) -> list[str]:
+    from plan_coverage import SECTION, form_errors
+
+    entry = ONE_SOURCE.replace(
+        "client call of 3 March, read in full.", f"read in full, {text}"
+    )
+    return form_errors(
+        {
+            SECTION: NO_SOURCES if request else entry,
+            "Acceptance + steps": text
+            if request
+            else "Observe the configured command exit",
+        }
+    )
+
+
+@pytest.mark.parametrize("request_only", [False, True])
+@pytest.mark.parametrize("wrapper", PROSE_WRAPS)
+@pytest.mark.parametrize(
+    "citation",
+    (
+        "https://example.org/issues/12",
+        "https://example.org/brief",
+        "/issues/12",
+        "/pull/12",
+        "#12",
+    ),
+)
+def test_marks_around_a_citation(
+    citation: str, wrapper: str, request_only: bool
+) -> None:
+    wrapped = wrapper.format(citation)
+    for prefix in ("", "#13 and "):
+        assert source_errors(prefix + wrapped, request_only) == source_errors(
+            prefix + citation, request_only
+        )
+
+
+def test_marks_never_hide_an_unreadable_link() -> None:
+    for wrapper, request_only in product(PROSE_WRAPS, (False, True)):
+        errors = source_errors(wrapper.format("]("), request_only)
+        assert any(LINK_REPAIR in error for error in errors)
+
+
+def test_bare_url_keeps_balanced_parentheses(monkeypatch: pytest.MonkeyPatch) -> None:
+    import plan_coverage
+
+    targets: list[str] = []
+    original = plan_coverage.cite_target
+
+    def record(target: str, found: list[int | None]) -> None:
+        targets.append(target)
+        original(target, found)
+
+    monkeypatch.setattr(plan_coverage, "cite_target", record)
+    path = "example.org/docs_(v2_(draft))"
+    for wrapper in PROSE_WRAPS:
+        assert source_errors(wrapper.format(f"https://{path}"), True) == [DOCUMENT]
+    assert targets == [path] * len(PROSE_WRAPS)
+
+
+@pytest.mark.parametrize("request_only", [False, True])
+def test_source_pairs(request_only: bool) -> None:
+    cases = request_cases() if request_only else entry_cases()
+    wrong = [
+        (text, refuse)
+        for text, refuse in cases
+        if bool(source_errors(text, request_only)) != refuse
+    ]
+    assert len(wrong) == 0, wrong[:3]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (
+            "[install](docs/API_(v2)/install.md) and [design](docs/API_(v2)/design.md)",
+            DOCUMENT,
+        ),
+        (
+            "https://example.org/report?fields=id,total and https://example.org/report?fields=id,status",
+            DOCUMENT,
+        ),
+        (
+            "[install](https://example.org/docs#1-install) and [design](https://example.org/guide#1-design)",
+            DOCUMENT,
+        ),
+        ("https://example.org/brief is https://example.org/brief.", DOCUMENT),
+        ("_#12_ and _#13_", ISSUES),
+        (
+            "https://example.org/report?filter[team]=alpha and https://example.org/report?filter[team]=beta",
+            DOCUMENT,
+        ),
+        ("#12 and **https://example.org/issues/12.**", ""),
+        ("[Spec [draft]](docs/spec.md) and [Brief [draft]](docs/brief.md)", DOCUMENT),
+        ('#12 and [bug](https://example.org/issues/12 "Bug report")', ""),
+        ("#12 and [bug](<https://example.org/issues/12>)", ""),
+        ("/issues/12,/pull/13", ISSUES),
+    ],
+)
+def test_review_citations(text: str, reason: str) -> None:
+    assert (source_errors(text, False), source_errors(text, True)) == (
+        [ENTRY],
+        [reason] if reason else [],
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "multiple"),
+    [
+        ("[one](docs#1-install) and [two](guide#1-design)", True),
+        ("#12 and [see](docs#12)", True),
+        ("#12 and https://example.org/?next=/issues/12", True),
+        ("#12 and https://example.org/issues/12#1", True),
+        ("#12 and https://example.org/pull/12/files", True),
+        ("#12 and /issues/13", True),
+        ("#12 and /pull/13/files", True),
+        ("#12 and /issues/13-notes", False),
+        ("#12 and https://issues/12", True),
+        ("[#1](…), [#2](…), [#3](…) and the brief", True),
+        ("#12 and [#12](notes)", True),
+        ("[see #12](notes) and [see #13](notes)", True),
+        ("[one](notes) and [two](notes)", True),
+        ("[#12](https://example.org/pull/13)", False),
+        ("[![icon](img.svg) #13](https://example.org/pull/12)", False),
+        ("[item#12](a) and [item#12](b)", True),
+        ("#12 and item#13", False),
+        ("#12 and #13beta", False),
+        ("#12 and #13-install", False),
+        ("#12/issues/12", False),
+        ("/issues/12#13", False),
+        ("https://example.org/docs#13", False),
+        ('[bug](https://example.org/issues/12 "See #13")', False),
+        ("[doc]: report.md", False),
+        ("#12 and [#13]", True),
+        ("#12 and (#13)", True),
+        ("#12 and #13!", True),
+        ("#12 and #13?", True),
+        ("#12 and #13:", True),
+        ("#12 and `#13`", True),
+        ("[one](a(b(c)d)e) and [two](a(b(c)d)f)", True),
+        ("https://example.org/a_(b) and (https://example.org/a_(b))", True),
+        ("https://example.org/a_ and https://example.org/a", True),
+        ("https://example.org/a,https://example.org/b", True),
+        ("#12 and [number](12)", True),
+        ("#12 and [brief](https://example.org/issues/12-notes)", True),
+        ("#12 and https://example.org/path#/issues/12", True),
+        ("[both](/issues/12,/pull/13)", True),
+        ("https://example.org/issues/12,/pull/13", True),
+    ],
+)
+def test_source_boundaries(text: str, multiple: bool) -> None:
+    assert bool(source_errors(text, False)) is multiple
+
+
 @pytest.mark.parametrize(
     "part",
     [PART, NO_SOURCES, EXCLUDED, ONE_SOURCE, NAMED],
@@ -59,6 +324,138 @@ def test_a_ready_plan_passes_with_each_named_item_given_a_status(
 ) -> None:
     """HE-SOURCE-COVERAGE: a filled part, or a reasoned N/A for a task with no source, is ready."""
     assert stage(tmp_path, ready(with_part(bare, part))) == "Ready"
+
+
+@pytest.mark.parametrize(
+    ("entry", "grouped"),
+    [
+        ("[#1](u1), [#2](u2), [#3](u3) and the brief", True),
+        ("#1 and #2", True),
+        ("[one](notes), [two](agenda)", True),
+        ("http://example.org/a and https://example.org/b", True),
+        ("#12, https://example.org/pull/13", True),
+        ("[one](notes) and #2", True),
+        ("client call of 3 March, part two", False),
+        ("[one](notes)", False),
+        ("[#12](u1)", False),
+        ("#12 and https://example.org/issues/12", True),
+        ("[#12](https://example.org/pull/12)", False),
+    ],
+)
+def test_sources_in_one_entry(
+    tmp_path: Path, bare: str, entry: str, grouped: bool
+) -> None:
+    plan = ready(with_part(bare, ONE_SOURCE.replace("client call of 3 March", entry)))
+    if grouped:
+        with pytest.raises(ValueError, match=ENTRY):
+            stage(tmp_path, plan)
+        plan = ready(with_part(bare, PART))
+    assert stage(tmp_path, plan) == "Ready"
+
+
+@pytest.mark.parametrize(
+    ("cited", "row", "reason"),
+    [
+        ("#1 and #2", "", ISSUES),
+        ("[one](a) and https://example.org/b", "", DOCUMENT),
+        ("", "- #1 and #2", ISSUES),
+        ("#1", "- [notes](agenda)", DOCUMENT),
+        ("#1", "", ""),
+        ("#1 and /issues/1 and /pull/1", "", ""),
+        ("#012 and #12", "", ""),
+        ("[one](https://example.org/a)", "", DOCUMENT),
+        ("[see #12](notes)", "", DOCUMENT),
+        ("[#12](https://example.org/pull/13)", "", ""),
+        ("[both](/issues/12,/pull/13)", "", ISSUES),
+        ("https://example.org/issues/12,/pull/13", "", ISSUES),
+        ("https://example.org/issues/12,https://example.org/brief", "", DOCUMENT),
+        ("#12 and https://example.org/path#/issues/12", "", DOCUMENT),
+        ("#12/issues/12", "", ""),
+    ],
+)
+def test_sources_in_a_request_only_plan(
+    tmp_path: Path, bare: str, cited: str, row: str, reason: str
+) -> None:
+    plan = ready(bare).replace("command exit →", f"command exit {cited} →")
+    if reason:
+        with pytest.raises(ValueError, match=reason):
+            stage(tmp_path, with_part(plan, NO_SOURCES + row + "\n"))
+    assert stage(tmp_path, with_part(plan, PART if reason else NO_SOURCES)) == "Ready"
+
+
+@pytest.mark.parametrize("text", UNREADABLE)
+def test_unreadable_links(tmp_path: Path, bare: str, text: str) -> None:
+    entry = ONE_SOURCE.replace(
+        "client call of 3 March, read in full.", f"read in full, {text}"
+    )
+    plan = ready(with_part(bare, NO_SOURCES)).replace(
+        "no product test.", f"no product test. {text}"
+    )
+    for content, where in (
+        (ready(with_part(bare, entry)), "Sources: entry 1"),
+        (plan, f"Acceptance + steps line {len(text.splitlines())}"),
+    ):
+        with pytest.raises(ValueError, match=re.escape(f"{where}: {LINK_REPAIR}")):
+            stage(tmp_path, content)
+
+
+def test_unreadable_link_names_the_entry_or_coverage_row() -> None:
+    from plan_coverage import SECTION, form_errors
+
+    entry = PART.replace("price sheet", ESCAPED_TITLE)
+    row = NO_SOURCES + "- Rule, first: #12\n- Rule, second: `](`"
+    assert f"Sources: entry 2: {LINK_REPAIR}" in form_errors({SECTION: entry})
+    assert f"coverage row 2: {LINK_REPAIR}" in form_errors({SECTION: row})
+    wrapped = NO_SOURCES + "- Rule: " + WRAPPED_LABEL
+    assert f"coverage row 1: {LINK_REPAIR}" in form_errors({SECTION: wrapped})
+
+
+def test_plain_title() -> None:
+    link = '[Spec](docs/spec.md "Use Save as")'
+    assert source_errors(link, False) == []
+    assert source_errors(link, True) == [DOCUMENT]
+    assert source_errors(f"{link} and [brief](brief.md)", False) == [ENTRY]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("[notes](docs/issues/12.md)", DOCUMENT),
+        ("docs/issues/12.md", DOCUMENT),
+        ("https://example.org/issues/12.md", DOCUMENT),
+        ("[notes](/issues/12.)", DOCUMENT),
+        ("[notes](/issues/12.md?x=1)", DOCUMENT),
+        ("[notes](/issues/12.5)", DOCUMENT),
+        ("[notes](docs/file?next=/issues/12)", DOCUMENT),
+        ("https://example.org/docs#ref/issues/12", DOCUMENT),
+        ("[notes](/pull/13/files)", ""),
+        ("[issue](/issues/12#issuecomment-1)", ""),
+        ("[issue](/issues/12?x=1)", ""),
+        ("https://example.org/pull/13/files", ""),
+        ("/pull/13/files", DOCUMENT),
+        ("/issues/12#issuecomment-1", DOCUMENT),
+        ("/issues/12?x=1", DOCUMENT),
+        ("/issues/12.", ""),
+        ("#13 and /issues/12.", ISSUES),
+        ("/issues/12.5", DOCUMENT),
+        ("issues/12.5", ""),
+    ],
+)
+def test_issue_path_ends(tmp_path: Path, bare: str, text: str, reason: str) -> None:
+    assert source_errors(text, False) == ([ENTRY] if reason == ISSUES else [])
+    plan = ready(with_part(bare, NO_SOURCES)).replace(
+        "no product test.", f"no product test. {text}"
+    )
+    if reason:
+        with pytest.raises(ValueError, match=re.escape(reason)):
+            stage(tmp_path, plan)
+    else:
+        assert stage(tmp_path, plan) == "Ready"
+
+
+def test_a_document_definition_needs_a_source_on_its_own_line() -> None:
+    assert source_errors("[doc]: report.md", True) == [DOCUMENT]
+    assert source_errors("See [doc]: report.md here", True) == []
 
 
 @pytest.mark.parametrize(

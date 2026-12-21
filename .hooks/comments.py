@@ -22,6 +22,8 @@ from source_scan import (
     JAVASCRIPT,
     SLASH,
     comment_spans,
+    has_home_root,
+    home_diff_headers,
     literal_free_lines,
     shell_code,
     string_end,
@@ -561,12 +563,15 @@ def diff_lines(
     joins: dict[str, list[int]] | None = None,
     files: set[str] | None = None,
     gone: dict[str, str] | None = None,
+    home_files: set[str] | None = None,
 ) -> ChangedLines:
     """Added and removed (line number, text) pairs per file; untracked files count as added."""
     diff = subprocess.check_output(
         [*DIFF, "-M", base, "--"], cwd=root, text=True, errors="replace"
     )
     added, removed = changed_lines(diff, joins, files, gone)
+    if home_files is not None:
+        home_files.update(map(header_path, home_diff_headers(diff)))
     untracked = subprocess.check_output(
         [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
         cwd=root,
@@ -576,10 +581,15 @@ def diff_lines(
         if files is not None:
             files.add(other)
         if (root / other).is_symlink():
-            added[other] = [(1, os.readlink(root / other))]
+            text = os.readlink(root / other)
+            added[other] = [(1, text)]
         elif (root / other).is_file():
             text = (root / other).read_text(errors="replace")
             added[other] = list(enumerate(text.splitlines(), 1))
+        else:
+            continue
+        if home_files is not None and has_home_root(text):
+            home_files.add(other)
     return added, removed
 
 
@@ -905,10 +915,11 @@ def validate_suppressions(
     joins: dict[str, list[int]] = {}
     files: set[str] = set()
     gone: dict[str, str] = {}
+    home_files: set[str] = set()
     try:
         point, empty = diff_base(root, base or default_branch_point(root) or "HEAD")
         diff_point = point
-        added, removed = diff_lines(root, point, joins, files, gone)
+        added, removed = diff_lines(root, point, joins, files, gone, home_files)
     except subprocess.CalledProcessError as error:
         raise ValueError(
             "Cannot verify suppression scope; fetch or supply a valid Git --base"
@@ -941,9 +952,10 @@ def validate_suppressions(
     refusals = [switch_off_refusal(found)] if found else []
     refusals += design_edit_refusals(root, changed, empty)
     if any(added.values()):
-        from secret_text import one_piece_keys
+        from secret_text import one_piece_keys, plan_home_paths
 
         refusals += one_piece_keys(added, UNOWNED)
+        refusals += plan_home_paths(added, home_files)
     if full:
         from whole_project import whole_blocks
 

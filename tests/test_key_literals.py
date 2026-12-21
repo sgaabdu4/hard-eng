@@ -1,7 +1,9 @@
 """A changed line that holds a provider secret value in one piece is refused before the push."""
 
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, SupportsIndex, cast, override
 
 import pytest
 from comments import validate_rules, validate_suppressions
@@ -13,6 +15,126 @@ LINES = {
     "tests/test_a.py": 'secret = found({"apiSecret": "' + KEY + '"})\n',
     "config/app.yaml": "stripe: '" + KEY + "'\n",
 }
+
+
+@pytest.mark.parametrize("count", [1, 1000])
+def test_home_path_miss_does_no_line_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    import secret_text
+
+    root = switch_root(tmp_path, "PLAN.md", "Title\n")
+    (root / "PLAN.md").write_text("Title\n" + "Update the import.\n" * count)
+    output = cast(Callable[..., str], subprocess.check_output)
+    checks: list[str] = []
+    scans: list[str] = []
+
+    class Text(str):
+        @override
+        def find(
+            self,
+            value: str,
+            start: SupportsIndex | None = None,
+            end: SupportsIndex | None = None,
+            /,
+        ) -> int:
+            if value in ("/home/", "/Users/"):
+                checks.append(value)
+            return super().find(value, start, end)
+
+    def read(command: list[str], **kwargs: object) -> str:
+        result = output(command, **kwargs)
+        return Text(result) if "diff" in command else result
+
+    def scan(*args: object, **kwargs: object) -> list[str]:
+        scans.append("line scan")
+        return []
+
+    monkeypatch.setattr(subprocess, "check_output", read)
+    monkeypatch.setattr(secret_text, "home_paths", scan)
+    validate_suppressions(root, "HEAD")
+    assert scans == []
+    assert sorted(checks) == ["/Users/", "/home/"]
+
+
+def test_only_added_roots_in_plans_reach_the_pattern(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import secret_text
+    from conftest import commit
+
+    path = "/home/" + "sample"
+    root = switch_root(tmp_path, "PLAN.md", path + "\n")
+    other = root / "features/two words/PLAN.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("Title\n")
+    commit(root, "Add another plan")
+    (root / "PLAN.md").write_text("Updated\n")
+    (root / "README.md").write_text(path + "\n")
+    other.write_text(f"Title\n++ heading\n{path}\n")
+    calls: list[str] = []
+
+    def scan(name: str, lines: list[tuple[int, str]]) -> list[str]:
+        calls.append(name)
+        assert lines == [(2, "++ heading"), (3, path)]
+        return []
+
+    monkeypatch.setattr(secret_text, "home_paths", scan)
+    validate_suppressions(root, "HEAD")
+    assert calls == ["features/two words/PLAN.md"]
+
+
+@pytest.mark.parametrize(
+    ("folder", "account", "prefix"),
+    [
+        ("home", "sample/brief.md", ""),
+        ("Users", "sample", "Brief: "),
+        ("Users", "sample/notes", "file://"),
+        ("home", "7sample", "("),
+        ("Users", "_a.b-c", "`"),
+    ],
+)
+def test_home_folder_in_a_plan(
+    tmp_path: Path, folder: str, account: str, prefix: str
+) -> None:
+    name = "features/x/PLAN.md" if not prefix else "plan.md"
+    root = switch_root(tmp_path, name, "Title\n" if prefix else "")
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"Title\n{prefix}/{folder}/{account}\n")
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, "HEAD")
+    assert str(error.value) == (
+        f"{name}:2 holds a home-folder path; write the path relative to the project, or as `~/…`"
+    )
+    path.write_text("Title\n~/brief.md\nnotes/brief.md\n")
+    validate_suppressions(root, "HEAD")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "~/x",
+        "$HOME/x",
+        "/home/<name>/x",
+        "lib/features/home/a.dart",
+        "notes/Users/x",
+        *[f"{prefix}/home/x" for prefix in "1_.~-"],
+        *[f"/Users/{name}" for name in ("", ".a", "-a")],
+    ],
+)
+def test_a_plan_can_name_a_folder_without_a_home_path(
+    tmp_path: Path, line: str
+) -> None:
+    root = switch_root(tmp_path, "PLAN.md", "Title\n")
+    (root / "PLAN.md").write_text(f"Title\n{line}\n")
+    validate_suppressions(root, "HEAD")
+
+
+def test_a_container_can_use_an_absolute_home_folder(tmp_path: Path) -> None:
+    root = switch_root(tmp_path, "Dockerfile", "")
+    (root / "Dockerfile").write_text("WORKDIR /home/" + "node/app\n")
+    validate_suppressions(root, "HEAD")
 
 
 @pytest.mark.parametrize("name", sorted(LINES))
