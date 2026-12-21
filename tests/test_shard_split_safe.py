@@ -303,3 +303,34 @@ def test_shard_times_names_nothing_when_every_file_has_a_time(
         f"Wrote 3 weights to {shards.SHARD_TIMES_FILE}: 0 from the runs, 3 kept, "
         "0 removed.\n"
     )
+
+
+def test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ci_setup
+
+    build(tmp_path, SIZES, TIMES)
+    (tmp_path / "uv.lock").write_text("")
+    (tmp_path / ".hooks").mkdir()
+    (tmp_path / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
+    (tmp_path / file_name("beta")).write_text("import dart_coverage\n")
+    group = pytest_group(".", [shard_gate(3)])
+    group["checks"][0]["command"] = ["uv", "run", "pytest"]
+
+    def with_dart(*base: str) -> list[str]:
+        return [
+            part
+            for part in ("1", "2", "3")
+            if "dart@latest"
+            in ci_setup.impact_tools(
+                tmp_path, shards.shard_groups([group], part), [group], *base
+            )
+        ]
+
+    judge_against(monkeypatch, tmp_path, "", set())
+    assert with_dart() == ["3"]
+    judge_against(monkeypatch, tmp_path, "main", {file_name("beta")})
+    assert with_dart() == ["2"]
+    monkeypatch.setitem(KEPT, "references", {})
+    assert with_dart("main") == ["2"]
