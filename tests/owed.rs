@@ -1041,7 +1041,7 @@ fn a_record_write_fault_leaves_even_finished_jobs_owed() -> Fine {
     Ok(())
 }
 
-fn refused_input(repo: &mut ws::Repo, case: &str) -> Fine {
+fn settings_input(repo: &mut ws::Repo, case: &str) -> Fine {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
     if matches!(case, "sibling-dangling" | "sibling-outside") {
@@ -1093,22 +1093,41 @@ fn refused_input(repo: &mut ws::Repo, case: &str) -> Fine {
             symlink(".env.shared", folder.join(".env"))?;
             ws::git(folder, &["add", "--", ".env", ".env.shared"])?;
         }
-        "package" | "extension" => {
-            let target = if case == "package" {
-                let dir = root.join("node_modules/@fixture/cfg");
-                fs::create_dir_all(&dir)?;
-                fs::write(dir.join("package.json"), r#"{"name":"@fixture/cfg"}"#)?;
-                fs::copy(root.join("tsconfig.base.json"), dir.join("tsconfig.json"))?;
-                "@fixture/cfg/tsconfig.json"
-            } else {
-                "../../tsconfig.base"
-            };
-            repo.edit("packages/shared/tsconfig.json", |s| {
-                s.replace("../../tsconfig.base.json", target)
-            })?;
+        "package" => {
+            install_settings(root, "node_modules/@fixture/cfg")?;
+            extend(repo, "@fixture/cfg/tsconfig.json")?;
         }
+        "linked-package" => {
+            install_settings(root, "node_modules/store/cfg")?;
+            fs::create_dir_all(root.join("node_modules/@fixture"))?;
+            symlink("../store/cfg", root.join("node_modules/@fixture/linked"))?;
+            fs::write(config, r#"{"extends":"@fixture/linked/tsconfig.json"}"#)?;
+        }
+        "absolute" => fs::write(config, r#"{"extends":"/tsconfig.json"}"#)?,
+        "leaves" => fs::write(config, r#"{"extends":"../../../tsconfig.json"}"#)?,
+        "extension" => extend(repo, "../../tsconfig.base")?,
+        "newline" => fs::write(config, r#"{"extends":"./a\nb.json"}"#)?,
+        "linked-jsconfig" | "linked-tsconfig" => {
+            fs::write(shared.join("settings.json"), r#"{"include":["src"]}"#)?;
+            let file = if case == "linked-jsconfig" {
+                config
+            } else {
+                shared.join("tsconfig.json")
+            };
+            if file.exists() {
+                fs::remove_file(&file)?;
+            }
+            symlink("settings.json", file)?;
+        }
+        "env-folder" | "no-tests-folder" => {
+            fs::create_dir(root.join("settings"))?;
+            symlink("settings", root.join(".env"))?;
+            ws::git(root, &["add", "--", ".env"])?;
+        }
+        "source" => fs::remove_file(root.join("packages/consumer/src/summary.test.ts"))?,
         "link" => symlink("tsconfig.json", config)?,
         "missing" => fs::write(config, r#"{"extends":"./absent.json"}"#)?,
+        "second" => fs::write(config, r#"{"extends":["./tsconfig.json","./absent.json"]}"#)?,
         "json" => fs::write(config, "{")?,
         "entry" => fs::write(config, r#"{"extends":[1]}"#)?,
         "value" => fs::write(config, r#"{"extends":1}"#)?,
@@ -1136,59 +1155,140 @@ fn refused_input(repo: &mut ws::Repo, case: &str) -> Fine {
     ws::git(root, &["add", "--", "packages", "bunfig.toml"])?;
     ws::git(root, &["commit", "--allow-empty", "-qm", "settings"])?;
     repo.base = ws::git(root, &["rev-parse", "HEAD"])?;
-    change(repo, if case == "no-tests" { case } else { "source" })
+    if case == "source" {
+        fs::write(
+            root.join("packages/consumer/src/types.ts"),
+            "export type Tag = number;\n",
+        )?;
+    }
+    let no_tests = matches!(case, "no-tests" | "no-tests-folder");
+    change(repo, if no_tests { "no-tests" } else { "source" })
+}
+
+fn install_settings(root: &Path, folder: &str) -> Fine {
+    let dir = root.join(folder);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("package.json"), r#"{"name":"@fixture/cfg"}"#)?;
+    fs::copy(root.join("tsconfig.base.json"), dir.join("tsconfig.json"))?;
+    Ok(())
+}
+
+fn extend(repo: &ws::Repo, target: &str) -> Fine {
+    repo.edit("packages/shared/tsconfig.json", |s| {
+        s.replace("../../tsconfig.base.json", target)
+    })
+}
+
+const FILE: &str = "Use a regular project file with no links in its path.";
+const EXTENDS: &str = "Set extends to a path or a list of paths.";
+
+#[test]
+fn a_refused_setting_names_the_repair_until_the_cause_is_removed() -> Fine {
+    refusals(
+        "Settings",
+        &[
+            (
+                "preload",
+                "Use a plain ./ path to a project file for the preload.",
+            ),
+            ("graph", "Fix the workspace package names and dependencies."),
+            ("text", "Save the settings file as UTF-8 text."),
+            ("toml", "Fix the TOML in the Bun settings file."),
+            ("env-folder", FILE),
+            ("no-tests-folder", FILE),
+            (
+                "source",
+                "Keep the source file in a package named by the test key.",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_refused_extends_names_the_repair_until_the_cause_is_removed() -> Fine {
+    refusals(
+        "Settings",
+        &[
+            ("link", FILE),
+            ("linked-package", FILE),
+            ("missing", FILE),
+            ("second", FILE),
+            ("absolute", FILE),
+            ("leaves", FILE),
+            ("newline", FILE),
+            ("json", "Fix the JSON in the settings file."),
+            ("entry", EXTENDS),
+            ("value", EXTENDS),
+            ("chain", "Reduce the settings chain to at most 64 files."),
+        ],
+    )
 }
 
 #[test]
 fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
-    use hard_eng::key::{self, Inputs, Start};
-    use std::os::unix::ffi::OsStrExt;
     let link = "Fix the link so it resolves to a project file or folder outside .git.";
-    let file = "Use a regular project file with no links in its path.";
-    let unsupported = "The key does not read this setting yet. The jobs stay owed until it does.";
-    let extends = "Set extends to a path or a list of paths.";
+    refusals(
+        "Digest",
+        &[
+            ("sibling-dangling", link),
+            ("sibling-outside", link),
+            (
+                "records",
+                "Move the store and records folders outside the project.",
+            ),
+            ("nested", "Move the nested repository outside the project."),
+            ("dangling", link),
+            ("outside", link),
+        ],
+    )
+}
+
+#[test]
+fn a_refused_file_or_ancestor_names_the_repair_until_the_cause_is_removed() -> Fine {
     let read = "Fix the input error and make the project files readable before retrying.";
     let above = "Move the project out from under that Bun input.";
-    for (case, repair) in [
-        (
-            "preload",
-            "Use a plain ./ path to a project file for the preload.",
-        ),
-        ("graph", "Fix the workspace package names and dependencies."),
-        ("text", "Save the settings file as UTF-8 text."),
-        ("toml", "Fix the TOML in the Bun settings file."),
-        ("sibling-dangling", link),
-        ("sibling-outside", link),
-        ("no-tests", file),
-        ("env", file),
-        ("extension", unsupported),
-        ("package", unsupported),
-        ("package-env", file),
-        ("link", file),
-        ("missing", file),
-        ("json", "Fix the JSON in the settings file."),
-        ("entry", extends),
-        ("value", extends),
-        ("chain", "Reduce the settings chain to at most 64 files."),
-        (
-            "records",
-            "Move the store and records folders outside the project.",
-        ),
-        ("package.json", above),
-        ("tsconfig.json", above),
-        ("jsconfig.json", above),
-        ("node_modules", above),
-        ("nested", "Move the nested repository outside the project."),
-        ("dangling", link),
-        ("outside", link),
-        ("name", "Use UTF-8 names for project files and links."),
-        ("fifo", "Move special files outside the project."),
-        ("unreadable", read),
-        ("folder", read),
-    ] {
+    refusals(
+        "Digest",
+        &[
+            ("package.json", above),
+            ("tsconfig.json", above),
+            ("jsconfig.json", above),
+            ("node_modules", above),
+            ("name", "Use UTF-8 names for project files and links."),
+            ("fifo", "Move special files outside the project."),
+            ("unreadable", read),
+            ("folder", read),
+        ],
+    )
+}
+
+fn snapshot(repo: &ws::Repo) -> Result<hard_eng::key::Snapshot, hard_eng::key::Unnamed> {
+    use hard_eng::key::{Inputs, Start};
+    let empty = BTreeSet::new();
+    let inputs = Inputs {
+        root: &repo.root,
+        base: &repo.base,
+        bun: "",
+        flags: &[],
+        packages: &BTreeSet::from(["packages/shared".into()]),
+        starts: ["", "packages/shared"]
+            .map(|folder| Start {
+                folder,
+                paths: &[],
+                expected: &empty,
+            })
+            .into(),
+        left_out: std::slice::from_ref(&repo.records),
+    };
+    hard_eng::key::snapshot(&inputs, None)
+}
+
+fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
+    use std::os::unix::ffi::OsStrExt;
+    for &(case, repair) in cases {
         let mut repo = ws::ready(&format!("owed-refused-{case}"))?;
         let records = repo.records.clone();
-        refused_input(&mut repo, case)?;
+        settings_input(&mut repo, case)?;
         let bunfig = repo.root.join("bunfig.toml");
         let probe = if matches!(case, "text" | "toml") {
             let path = git_probe(&repo, ":")?;
@@ -1200,41 +1300,25 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
         } else {
             None
         };
-        let empty = BTreeSet::new();
-        let inputs = Inputs {
-            root: &repo.root,
-            base: &repo.base,
-            bun: "",
-            flags: &[],
-            packages: &BTreeSet::from(["packages/shared".into()]),
-            starts: ["", "packages/shared"]
-                .map(|folder| Start {
-                    folder,
-                    paths: &[],
-                    expected: &empty,
-                })
-                .into(),
-            left_out: std::slice::from_ref(&repo.records),
+        let why = match snapshot(&repo) {
+            Ok(_) if case == "source" => {
+                "packages/consumer/src/types.ts is outside the named source files".into()
+            }
+            Ok(_) => return Err(format!("no refusal for {case}").into()),
+            Err(cause) => cause.0.replace('\n', " "),
         };
-        let why = key::snapshot(&inputs, None)
-            .err()
-            .ok_or_else(|| format!("no refusal for {case}"))?
-            .0;
-        let names: Vec<_> = JOBS
-            .into_iter()
-            .filter(|name| case != "no-tests" || *name != jobs::TEST)
-            .collect();
-        let jobs: Vec<_> = names
+        let jobs: Vec<_> = JOBS
             .iter()
+            .filter(|name| case != "no-tests-folder" || **name != jobs::TEST)
             .map(|name| format!("{name} (digest-refused)"))
             .collect();
         let wanted = format!(
-            "0 passed here, 0 failed, {} owed: {}. Digest refused ({why}). {repair}",
-            names.len(),
+            "0 passed here, 0 failed, {} owed: {}. {part} refused ({why}). {repair}",
+            jobs.len(),
             jobs.join(", ")
         );
         let failed = format!(
-            "0 passed here, 2 failed: js-test, changed-lines-covered, 4 owed: {}. Digest refused ({why}). {repair}",
+            "0 passed here, 2 failed: js-test, changed-lines-covered, 4 owed: {}. {part} refused ({why}). {repair}",
             jobs[..4].join(", ")
         );
         for order in [["check", "verify"], ["verify", "check"]] {
@@ -1282,7 +1366,11 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
             "folder" => fs::remove_dir(extra)?,
             "text" | "toml" => fs::write(bunfig, probe.ok_or("missing settings")?.1)?,
             _ => {
-                let commit = if case == "no-tests" { "HEAD^" } else { "HEAD" };
+                let commit = if case == "no-tests-folder" {
+                    "HEAD^"
+                } else {
+                    "HEAD"
+                };
                 ws::git(&repo.root, &["revert", "--no-edit", commit])?;
                 repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
             }
@@ -1290,9 +1378,311 @@ fn a_refused_digest_names_the_repair_until_the_cause_is_removed() -> Fine {
         assert!(repo.run("check")?.status.success());
         assert_eq!(
             last(&repo.run("verify")?, 0, true),
-            format!("{} passed here, 0 failed, 0 owed", names.len()),
+            format!("{} passed here, 0 failed, 0 owed", jobs.len()),
             "{case}"
         );
+    }
+    Ok(())
+}
+
+fn started(repo: &ws::Repo, names: &[&str]) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(repo
+        .records(names)?
+        .into_iter()
+        .filter(|(_, record)| !matches!(record.evidence, Evidence::StoreHit { .. }))
+        .map(|(name, _)| name)
+        .collect())
+}
+
+fn settles(cases: &[&str]) -> Fine {
+    for &case in cases {
+        for order in [["check", "verify"], ["verify", "check"]] {
+            let mut repo = ws::ready(&format!("owed-settles-{case}-{}", order[0]))?;
+            settings_input(&mut repo, case)?;
+            let mut tools = vec![jobs::FORMAT, jobs::LINT, jobs::TYPES, jobs::TEST];
+            if case == "no-tests" {
+                tools.pop();
+            }
+            let total = tools.len() + 2;
+            let mut line = String::new();
+            for host in order.repeat(3) {
+                let out = repo.run(host)?;
+                let text = ws::text(&out.stdout);
+                assert_eq!(out.status.code(), Some(0), "{case} {host}: {text}");
+                assert!(!text.contains("refused"), "{case} {host}: {text}");
+                if host == "verify" {
+                    line = text.lines().last().unwrap_or_default().to_owned();
+                }
+            }
+            assert_eq!(
+                line,
+                format!("{total} passed here, 0 failed, 0 owed"),
+                "{case} {}",
+                order[0]
+            );
+            assert_eq!(started(&repo, &tools)?, Vec::<String>::new(), "{case}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn linked_env_files_settle_in_both_orders() -> Fine {
+    settles(&["no-tests", "env", "package-env"])
+}
+
+#[test]
+fn extended_and_linked_settings_settle_in_both_orders() -> Fine {
+    settles(&["extension", "package", "linked-jsconfig"])
+}
+
+#[test]
+fn a_linked_tsconfig_fails_only_the_type_job() -> Fine {
+    let mut repo = ws::ready("owed-linked-tsconfig")?;
+    settings_input(&mut repo, "linked-tsconfig")?;
+    repo.run("check")?;
+    assert_eq!(
+        last(&repo.run("verify")?, 0, false),
+        "5 passed here, 1 failed: js-types, 0 owed"
+    );
+    Ok(())
+}
+
+enum Key {
+    Reads(&'static str),
+    Refuses(&'static str),
+}
+
+struct Form {
+    name: &'static str,
+    value: fn(&str, &Path) -> serde_json::Value,
+    types: Outcome,
+    key: Key,
+}
+
+const PACKAGE_SETTINGS: &str = "node_modules/@fixture/cfg/tsconfig.json";
+
+fn extends_forms() -> [Form; 11] {
+    use serde_json::{Value, json};
+    let form = |name, value: fn(&str, &Path) -> Value, types, key| Form {
+        name,
+        value,
+        types,
+        key,
+    };
+    [
+        form(
+            "relative-json",
+            |up, _| json!(format!("{up}tsconfig.base.json")),
+            Outcome::Success,
+            Key::Reads("tsconfig.base.json"),
+        ),
+        form(
+            "relative",
+            |up, _| json!(format!("{up}tsconfig.base")),
+            Outcome::Success,
+            Key::Reads("tsconfig.base.json"),
+        ),
+        form(
+            "package-json",
+            |_, _| json!("@fixture/cfg/tsconfig.json"),
+            Outcome::Success,
+            Key::Reads(PACKAGE_SETTINGS),
+        ),
+        form(
+            "package-path",
+            |_, _| json!("@fixture/cfg/tsconfig"),
+            Outcome::Success,
+            Key::Reads(PACKAGE_SETTINGS),
+        ),
+        form(
+            "package-name",
+            |_, _| json!("@fixture/cfg"),
+            Outcome::Failure,
+            Key::Refuses("cannot resolve settings base @fixture/cfg"),
+        ),
+        form(
+            "list",
+            |up, _| json!([format!("{up}tsconfig.base.json"), "@fixture/cfg/tsconfig"]),
+            Outcome::Failure,
+            Key::Reads(PACKAGE_SETTINGS),
+        ),
+        form(
+            "number",
+            |_, _| json!(1),
+            Outcome::Failure,
+            Key::Refuses("has an extends value that is not text: 1"),
+        ),
+        form(
+            "mixed-list",
+            |up, _| json!([format!("{up}tsconfig.base.json"), 1]),
+            Outcome::Failure,
+            Key::Refuses("has an extends value that is not text: ["),
+        ),
+        form(
+            "absolute",
+            |_, root| json!(hard_eng::git::shown(&root.join("tsconfig.base.json"))),
+            Outcome::Failure,
+            Key::Refuses("is not supported"),
+        ),
+        form(
+            "leaves",
+            |up, _| json!(format!("{up}../outside.json")),
+            Outcome::Failure,
+            Key::Refuses("base leaves the project"),
+        ),
+        form(
+            "missing",
+            |_, _| json!("./absent.json"),
+            Outcome::Failure,
+            Key::Refuses("cannot resolve settings base ./absent.json"),
+        ),
+    ]
+}
+
+fn check_extends_forms(place: &str) -> Fine {
+    for form in extends_forms() {
+        let name = form.name;
+        assert!(
+            form.types != Outcome::Success || matches!(form.key, Key::Reads(_)),
+            "{name}: the type job passes and the key refuses"
+        );
+        let mut repo = ws::ready(&format!("owed-extends-{place}-{name}"))?;
+        install_settings(&repo.root, "node_modules/@fixture/cfg")?;
+        fs::copy(
+            repo.root.join("tsconfig.base.json"),
+            repo.root.with_file_name("outside.json"),
+        )?;
+        let (file, up) = if place == "root" {
+            extend(&repo, "../../tsconfig.json")?;
+            ("tsconfig.json", "./")
+        } else {
+            ("packages/shared/tsconfig.json", "../../")
+        };
+        let value = (form.value)(up, &repo.root);
+        fs::write(
+            repo.root.join(file),
+            serde_json::json!({ "extends": value, "include": ["src"] }).to_string(),
+        )?;
+        ws::git(&repo.root, &["add", "--", "tsconfig*.json", "packages"])?;
+        ws::git(&repo.root, &["commit", "-qm", "settings"])?;
+        repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+        change(&mut repo, "source")?;
+
+        let out = repo.run("check")?;
+        let code = i32::from(form.types != Outcome::Success);
+        let line = last(&out, code, false);
+        let types = &repo.records(&[jobs::TYPES])?[jobs::TYPES];
+        assert_eq!(types.result, form.types, "{place} {name}: {line}");
+        match form.key {
+            Key::Reads(end) => {
+                assert!(!line.contains("refused"), "{place} {name}: {line}");
+                let key = || snapshot(&repo).map(|s| s.finish(TREE).key).map_err(|e| e.0);
+                let before = key()?;
+                assert_eq!(before, key()?);
+                repo.append(end, "\n")?;
+                assert_ne!(before, key()?, "{place} {name}: {end} is not in the key");
+            }
+            Key::Refuses(why) => {
+                let cause = snapshot(&repo)
+                    .err()
+                    .ok_or_else(|| format!("{place} {name}: accepted"))?
+                    .0;
+                let shown = value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned);
+                assert!(cause.starts_with(file), "{place} {name}: {cause}");
+                assert!(cause.contains(&shown), "{place} {name}: {cause}");
+                assert!(cause.contains(why), "{place} {name}: {cause}");
+                assert!(
+                    line.contains(&format!("Settings refused ({cause}).")),
+                    "{place} {name}: {line}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn each_extends_form_in_a_package_has_one_key_and_type_result() -> Fine {
+    check_extends_forms("package")
+}
+
+#[test]
+fn each_extends_form_at_the_root_has_one_key_and_type_result() -> Fine {
+    check_extends_forms("root")
+}
+
+#[test]
+fn the_pinned_bun_reads_every_linked_setting_that_ends_in_a_file() -> Fine {
+    use std::os::unix::fs::symlink;
+    let bun = ws::hard_eng(Path::new(ws::FIXTURE), &["tools", "path", "bun"])?;
+    let bun = ws::text(&bun.stdout);
+    let mapped = r##"{"compilerOptions":{"paths":{"#probe":["./linked.ts"]}}}"##;
+    let import = r##"(await import("#" + "probe").catch(() => ({}))).value"##;
+    for (name, body, read) in [
+        (
+            "package.json",
+            r##"{"imports":{"#probe":"./linked.ts"}}"##,
+            import,
+        ),
+        ("tsconfig.json", mapped, import),
+        ("jsconfig.json", mapped, import),
+        (
+            "bunfig.toml",
+            "[test]\npreload = [\"./set.ts\"]\n",
+            "(globalThis as any).probe",
+        ),
+        (".env", "PROBE=linked\n", "process.env.PROBE"),
+    ] {
+        for (kind, reads) in [
+            ("file", true),
+            ("folder", true),
+            ("outside", true),
+            ("nothing", false),
+            ("directory", false),
+        ] {
+            let root = scratch::scratch(&format!("bun-{name}-{kind}"))?;
+            let (store, start) = (root.join("store"), root.join("start"));
+            let real = if kind == "folder" { &store } else { &start };
+            fs::create_dir(&store)?;
+            if kind == "folder" {
+                symlink("store", &start)?;
+            } else {
+                fs::create_dir(&start)?;
+                symlink(
+                    match kind {
+                        "file" => format!("../store/{name}"),
+                        "outside" => "../../outside-setting".into(),
+                        "nothing" => "../absent".into(),
+                        _ => "../store".into(),
+                    },
+                    start.join(name),
+                )?;
+            }
+            fs::write(store.join(name), body)?;
+            if kind == "outside" {
+                fs::write(root.with_file_name("outside-setting"), body)?;
+            }
+            fs::write(real.join("linked.ts"), "export const value = \"linked\";\n")?;
+            fs::write(
+                real.join("set.ts"),
+                "(globalThis as any).probe = \"linked\";\n",
+            )?;
+            fs::write(
+                real.join("a.test.ts"),
+                format!(
+                    "import {{ test }} from \"bun:test\";\ntest(\"x\", async () => {{ console.log(\"SAW\", {read}); }});\n"
+                ),
+            )?;
+            let out = hard_eng::work::tool_command(Path::new(bun.trim()), &start)
+                .args(["test", "--no-install"])
+                .output()?;
+            let said = ws::text(&out.stdout) + &ws::text(&out.stderr);
+            assert!(said.contains("SAW "), "{name} {kind}: {said}");
+            assert_eq!(said.contains("SAW linked"), reads, "{name} {kind}: {said}");
+        }
     }
     Ok(())
 }

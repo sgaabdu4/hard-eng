@@ -1,4 +1,6 @@
 mod disk;
+#[cfg(test)]
+mod tests;
 use crate::bunfig;
 use crate::git;
 use crate::graph;
