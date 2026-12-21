@@ -119,27 +119,41 @@ pub fn next(base: &Base, members: &[Member], facts: &Facts) -> Answer {
     if !refused.is_empty() {
         return Answer::Refused(refused);
     }
-    let Round { kept, aside } = match join_all(base, members, facts) {
-        Ok(round) => round,
-        Err(missing) => return Answer::Join(missing),
-    };
-    let aside = aside.into_values().collect();
-    let Some(whole) = kept.last() else {
-        return Answer::Nothing { aside };
-    };
-    match result(whole.tree, members, facts) {
-        Some(Checked::Passed) => Answer::Review {
-            tree: whole.tree.into(),
-            kept: kept.iter().map(|one| one.member.branch.clone()).collect(),
-            aside,
-        },
-        None | Some(Checked::Failed { .. }) => Answer::Check {
-            tree: whole.tree.into(),
-        },
+    let mut failed = BTreeMap::new();
+    loop {
+        let Round { kept, aside } = match join_all(base, members, facts, &failed) {
+            Ok(round) => round,
+            Err(missing) => return Answer::Join(missing),
+        };
+        let Some(whole) = kept.last() else {
+            return Answer::Nothing {
+                aside: aside.into_values().collect(),
+            };
+        };
+        let jobs = match result(whole.tree, members, facts) {
+            None => {
+                return Answer::Check {
+                    tree: whole.tree.into(),
+                };
+            }
+            Some(Checked::Passed) => {
+                return Answer::Review {
+                    tree: whole.tree.into(),
+                    kept: kept.iter().map(|one| one.member.branch.clone()).collect(),
+                    aside: aside.into_values().collect(),
+                };
+            }
+            Some(Checked::Failed { jobs }) => jobs,
+        };
+        match first_bad(base, members, facts, &kept, jobs) {
+            Ok((index, found)) => failed.insert(index, found),
+            Err(answer) => return answer,
+        };
     }
 }
 
 struct Kept<'a> {
+    index: usize,
     member: &'a Member,
     tree: &'a str,
 }
@@ -153,10 +167,14 @@ fn join_all<'a>(
     base: &'a Base,
     members: &'a [Member],
     facts: &'a Facts,
+    failed: &BTreeMap<usize, Aside>,
 ) -> Result<Round<'a>, Join> {
     let mut kept: Vec<Kept> = Vec::new();
-    let mut aside = BTreeMap::new();
+    let mut aside = failed.clone();
     for (index, member) in members.iter().enumerate() {
+        if failed.contains_key(&index) {
+            continue;
+        }
         let join = Join {
             onto: kept
                 .last()
@@ -166,7 +184,11 @@ fn join_all<'a>(
         };
         match facts.joins.get(&join) {
             None => return Err(join),
-            Some(Joined::Tree(tree)) => kept.push(Kept { member, tree }),
+            Some(Joined::Tree(tree)) => kept.push(Kept {
+                index,
+                member,
+                tree,
+            }),
             Some(Joined::Conflict { paths }) => {
                 let changers = kept
                     .iter()
@@ -183,6 +205,38 @@ fn join_all<'a>(
         }
     }
     Ok(Round { kept, aside })
+}
+
+fn first_bad(
+    base: &Base,
+    members: &[Member],
+    facts: &Facts,
+    kept: &[Kept],
+    whole: &[String],
+) -> Result<(usize, Aside), Answer> {
+    let look = |tree: &str| {
+        result(tree, members, facts).ok_or_else(|| Answer::Check { tree: tree.into() })
+    };
+    let (mut passing, mut failing, mut jobs) = (0, kept.len(), whole);
+    while failing - passing > 1 {
+        let middle = passing + (failing - passing) / 2;
+        match look(kept[middle - 1].tree)? {
+            Checked::Passed => passing = middle,
+            Checked::Failed { jobs: found } => (failing, jobs) = (middle, found),
+        }
+    }
+    if passing == 0
+        && let Checked::Failed { jobs } = look(&base.tree)?
+    {
+        return Err(Answer::BaseFails { jobs: jobs.clone() });
+    }
+    let bad = &kept[failing - 1];
+    let aside = Aside {
+        member: bad.member.branch.clone(),
+        cause: Cause::Jobs(jobs.to_vec()),
+        with: with(kept[..failing - 1].iter(), With::OneOf),
+    };
+    Ok((bad.index, aside))
 }
 
 fn with<'a>(kept: impl Iterator<Item = &'a Kept<'a>>, many: fn(Vec<String>) -> With) -> With {
