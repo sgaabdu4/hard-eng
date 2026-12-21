@@ -844,6 +844,23 @@ fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_guard_that_cannot_be_locked_is_removed() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let folder = crate::work::TempFolder::create("guard-lock")?;
+    let index = folder.path().join("index");
+    let guard = index.with_added_extension("guard");
+    fs::File::create_new(&guard)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_PATH)
+        .open(&guard)?;
+    assert!(IndexCopy::lock(&index, file).is_err());
+    assert!(!guard.exists(), "left an unlocked guard after a lock error");
+    Ok(())
+}
+
 impl TreeHasher {
     pub fn new(root: &Path) -> TreeHasher {
         let nanos = std::time::SystemTime::now()
