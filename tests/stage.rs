@@ -290,7 +290,7 @@ fn a_run_with_no_record_artifact_runs_again() {
 
 #[test]
 fn a_live_job_with_a_trusted_record_still_runs_at_its_own_stage() {
-    let staging = job("preview", Class::Staging);
+    let staging = job("live-check", Class::Staging);
     let production = job("ship", Class::Production);
     let cases = [
         (Stage::BasePush, staging.clone()),
@@ -657,15 +657,15 @@ fn a_base_that_the_source_lacks_runs_every_tree_and_diff_job() {
 #[test]
 fn a_staging_job_on_a_release_is_refused() {
     let jobs = vec![
-        job("preview-deploy", Class::Staging),
-        job("preview-journeys", Class::Staging),
+        job("live-setup", Class::Staging),
+        job("live-journeys", Class::Staging),
     ];
     for stage in [Stage::ReleaseRequest, Stage::ReleasePush] {
         assert_eq!(
             plan(&now(stage, "300", RELEASE_BASE), &jobs, &BTreeMap::new()),
             vec![
-                refused("preview-deploy", Reason::StagingOnRelease),
-                refused("preview-journeys", Reason::StagingOnRelease),
+                refused("live-setup", Reason::StagingOnRelease),
+                refused("live-journeys", Reason::StagingOnRelease),
             ],
             "{stage:?}"
         );
