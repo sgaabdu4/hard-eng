@@ -53,10 +53,11 @@ def _commit(root: Path, tree: str, head: str, member: str) -> str:
 
 
 def _touching(root: Path, tip: str, member: str, paths: Sequence[str]) -> bool:
+    span = tip + "..." + member
+    literal = [":(literal)" + path for path in paths]
     return bool(
         subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "-z", f"{tip}...{member}"]
-            + ["--", *(f":(literal){path}" for path in paths)],
+            ["git", "diff", "--name-only", "--no-renames", "-z", span, "--", *literal],
             cwd=root,
             capture_output=True,
             text=True,
