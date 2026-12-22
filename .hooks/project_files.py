@@ -201,6 +201,7 @@ MAKING: dict[str, dict[tuple[str, ...], threading.Lock]] = {}
 MAKING_LOCK = threading.Lock()
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+LEFT_OUT: set[str] = set()
 SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 SANDBOX_UV_TOOLS = "HARD_ENG_SANDBOX_UV_TOOLS"
 SANDBOX_UV_FOLDER = "sandbox-uv-cache"
@@ -771,6 +772,11 @@ def replace_file(
     from tool_setup import replace_file as atomic_replace
 
     atomic_replace(target, content, mode, follow_symlink=follow_symlink)
+
+
+def left_out() -> list[str]:
+    """What each Git listing adds at its end, so that the second look of a Stop sees no path of `LEFT_OUT`; nothing while no path is hidden."""
+    return [f":(exclude,top,literal){name}" for name in sorted(LEFT_OUT)]
 
 
 def git_stdout(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
