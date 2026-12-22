@@ -1368,6 +1368,121 @@ fn a_member_that_is_known_to_pass_on_this_base_alone_clears_the_base() {
     }
 }
 
+#[test]
+fn a_passed_check_of_a_members_own_tree_is_no_fault() {
+    let (base, members, mut made) = ready_pair();
+    made.checks.insert(id("alone-b"), Checked::Passed);
+    assert_eq!(
+        next(&base, &members, &made),
+        review("+a+b", &["a", "b"], vec![])
+    );
+}
+
+#[test]
+fn a_move_to_another_base_does_not_make_this_base_a_cause() {
+    let kept = [(member("a", &["shared.ts"]), true)];
+    let last = member("b", &["shared.ts"]);
+    let ends = Last::Conflicts(&["shared.ts"]);
+    let mut made = after(&kept, &last, &["moved.ts"], &ends);
+    made.moves
+        .insert(moved("old-base", "a-base"), vec!["shared.ts".into()]);
+    assert_eq!(named(&kept, &last, &made), Some(With::Member("a".into())));
+}
+
+#[test]
+fn every_conflict_path_and_every_changed_path_counts() {
+    let kept = [(member("a", &["x.ts", "shared.ts"]), true)];
+    let last = member("b", &["shared.ts", "second.ts"]);
+    let ends = Last::Conflicts(&["shared.ts", "second.ts"]);
+    let made = after(&kept, &last, &["moved.ts", "second.ts"], &ends);
+    assert_eq!(named(&kept, &last, &made), Some(each(&["a"], true)));
+}
+
+#[test]
+fn one_bad_text_before_a_good_one_is_refused() {
+    let (base, mut members, made) = ready_pair();
+    members[1].paths = vec![String::new(), "b.ts".into()];
+    assert_eq!(
+        next(&base, &members, &made),
+        Answer::Refused(vec![at(2, "b", Fault::BadPath)])
+    );
+    let (base, members, mut made) = ready_pair();
+    made.checks.insert(id("+b"), failed(&["", "types"]));
+    assert_eq!(
+        next(&base, &members, &made),
+        Answer::Refused(vec![Refusal {
+            subject: Subject::Check { tree: id("+b") },
+            fault: Fault::BadName,
+        }])
+    );
+}
+
+fn three_with(change: fn(&mut Branch)) -> Vec<Fault> {
+    let mut members = ["a", "b", "c"].map(|name| member(name, &["x.ts"]));
+    for member in &mut members {
+        change(&mut member.branch);
+    }
+    match next(&base(), &members, &facts(&[], &[])) {
+        Answer::Refused(found) => found.iter().map(|one| one.fault).collect(),
+        Answer::Join(_)
+        | Answer::Check { .. }
+        | Answer::BaseFails { .. }
+        | Answer::Nothing { .. }
+        | Answer::Review { .. } => Vec::new(),
+    }
+}
+
+#[test]
+fn three_members_with_one_name_are_each_refused() {
+    assert_eq!(
+        three_with(|branch| branch.name = "a".into()),
+        [Fault::SameName; 3]
+    );
+}
+
+#[test]
+fn three_members_with_one_head_are_each_refused() {
+    assert_eq!(
+        three_with(|branch| branch.head = id("head-a")),
+        [Fault::SameHead; 3]
+    );
+}
+
+#[test]
+fn a_base_tree_that_a_member_passed_on_needs_no_check() {
+    let mut same_as_base = member("b", &["b.ts"]);
+    same_as_base.tree = id("base");
+    let made = facts(
+        &[
+            ("base", "a", tree("+a")),
+            ("+a", "b", tree("+a")),
+            ("base", "b", tree("base")),
+        ],
+        &[("+a", failed(&["types"]))],
+    );
+    assert_eq!(
+        next(&base(), &[member("a", &["a.ts"]), same_as_base], &made),
+        review(
+            "base",
+            &["b"],
+            vec![aside_by_jobs("a", &["types"], With::Base)]
+        )
+    );
+}
+
+#[test]
+fn a_whole_of_two_members_that_equals_a_tree_that_passed_alone_needs_no_check() {
+    let members = [member("a", &["a.ts"]), member("b", &["a.ts", "b.ts"])];
+    let made = facts(
+        &[("base", "a", tree("+a")), ("+a", "b", tree("alone-b"))],
+        &[],
+    );
+    assert_eq!(
+        next(&base(), &members, &made),
+        review("alone-b", &["a", "b"], vec![])
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pair {
     Clear,
