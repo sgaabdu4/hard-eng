@@ -45,6 +45,8 @@ Deliverables: None
 - Coordinator ruling, 22 Dec 2026, rule O, carry: In scope — A record carries as clean only when each of its disputes holds by that one function, with the decisions stored on the dispute
 - Coordinator ruling, 22 Dec 2026, proof: In scope — one generated test of runs of 1 to 3 pictures, with every equal-byte pattern, compares each entry with a table written from rules E and O
 - Coordinator ruling, 22 Dec 2026, file size: In scope — each file must be under 950 lines on a trial join with `origin/develop`
+- Third coordinator ruling, 22 Dec 2026, invariant R: In scope — a rerun at a head that reads no new picture changes no later verdict
+- Third coordinator ruling, 22 Dec 2026, value 6: In scope — one more picture read in that state
 - Second coordinator ruling, 22 Dec 2026, point 1a: In scope — The held entry is matched by its own file name and its own key
 - Second coordinator ruling, 22 Dec 2026, point 1b: In scope — The same holds when the earlier record was written by develop code
 - Second coordinator ruling, 22 Dec 2026, point 2: In scope — the entry counts as read by its own head; a pass of this head that the first run gave stays; a dispute at this head may name the picture
@@ -151,6 +153,8 @@ Record form: a dispute that a record carries gains `places` (the places of its p
 - [ ] Logic: add one test that a real run never writes the edited form (coordinator, 22 Dec 2026, point 3) → `tests/test_look_findings_cover.py::test_a_run_with_findings_gives_a_pass_to_each_picture_that_no_fail_names` and `tests/test_look_findings_cover.py::test_a_run_never_writes_an_item_that_names_two_pictures`
 - [ ] Logic: remove the second later head for the 3 pictures (coordinator, 22 Dec 2026, point 4) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head`
 - [ ] Logic: move two or more lines out of `tests/test_ui_native_set.py`, so a join has room (990 or fewer) (coordinator, 22 Dec 2026, point 6) → N/A — count the lines of the joined tree.
+- [ ] Logic: a rerun at a head that reads no new picture changes no later verdict (coordinator, 22 Dec 2026, invariant R) → `tests/test_look_entries.py::test_a_rerun_after_a_disproved_dispute_changes_no_later_verdict`, `tests/test_look_entries.py::test_a_later_fail_asks_the_same_recheck_with_and_without_a_rerun` and `tests/test_look_entries.py::test_a_picture_held_at_its_own_head_is_known_by_its_own_file_name`
+- [ ] Logic: one more picture read in that state (coordinator, 22 Dec 2026, value 6) → `tests/test_look_not_done.py::test_a_rerun_after_a_not_done_run_reads_a_picture_carried_from_an_older_head`
 - [ ] Logic: open the test, run it and record the proof (#1519, point 2; brief) → `tests/test_look_old_measured.py::test_a_clean_read_is_not_reused_when_only_hidden_facts_change`
 - [ ] Logic: static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None` (brief, flow) → N/A — run each command and read its exit code.
 - [ ] Logic: each changed test file passes one time with `CI=true` (brief, flow) → N/A — one pytest run of these files with its log in the batch folder.
@@ -164,6 +168,8 @@ Execution: One builder, in this order: part 1, part 3, part 4, part 5, each with
 ## Risks + recovery
 
 A picture that is held back in error hides a fault from the reviewer. The chain comparison names each picture that the head reads less than the base, with the record that covers it. A stale dispute costs one more read of its picture. Revert the fix commit of a part to restore the base choice; records written before the revert stay readable.
+Cost: a run that is not done can carry a picture from an older head. The rerun at that head reads this picture one more time; develop held it only when its old frame name was equal to a frame that the run kept.
+Changed develop expectation: `tests/test_look_old_measured.py::test_equal_bytes_with_distinct_keys_preserve_the_verdict_and_reread_changes`, case `changed-key`: sent 2 of 2 is now sent 1 of 2, held back 1. Cause: rule E.
 Stated limits: two pictures with one file name, equal bytes and equal keys cannot be told apart, so both are read when one of them does not qualify. A picture whose bytes occur twice gets no design-delta read, as on the base (`tests/test_look_ties.py`). A record that an older release wrote holds no dispute for a picture carried beside a fresh read, nor for an item that code cleared as new, so such an entry covers as on the base. While the reviewer repeats an item whose dispute is stale, each new head reads that picture again. After a stale dispute the full read is a closing read, so a repeated `[judgement]` item is not counted there (`Ends.reason` in `look_ends.py`, which another batch owns).
 
 ## ux_reference
