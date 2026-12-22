@@ -17,8 +17,8 @@ ACTION_PIN = re.compile(
     r'(?m)^(?:[ \t]*(?:- )?uses: |[A-Z_]+ = ")([\w.-]+/[\w.-]+)(?:/[\w./-]+)?'
     r'@[0-9a-f]{40} # v(\d+\.\d+\.\d+)"?$'
 )
-ARTIFACT_PIN = re.compile(
-    r"(actions/(?:up|down)load-artifact)@[0-9a-f]{40} # v\d+\.\d+\.\d+"
+ARTIFACT_LINE = re.compile(
+    r"(?: {8}| {6}- )uses: (actions/(upload|download)-artifact@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+)"
 )
 
 
@@ -28,5 +28,8 @@ def action_pins(root: Path) -> list[tuple[str, str]]:
     return sorted({pin for text in texts for pin in ACTION_PIN.findall(text)})
 
 
-def without_artifact_pins(text: str) -> str:
-    return ARTIFACT_PIN.sub(r"\1", text)
+def other_artifact_pins(written: str, found: str) -> dict[str, str]:
+    """The last upload and download pin on a line of `found` that differs from the written line at its place."""
+    lines = zip(written.split("\n"), found.split("\n"), strict=False)
+    pins = (ARTIFACT_LINE.fullmatch(line) for own, line in lines if line != own)
+    return {pin[2]: pin[1] for pin in pins if pin}

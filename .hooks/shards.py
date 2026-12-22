@@ -805,8 +805,10 @@ def step_end(text: str, start: int) -> int:
     return found.start() if found else len(text)
 
 
-def split_job(content: str, numbers: str) -> str | None:
-    """The one-job workflow as checks, one tests job per shard and the gate job; None when it is not the generated one-job form."""
+def split_job(
+    content: str, numbers: str, upload: str = UPLOAD, download: str = DOWNLOAD
+) -> str | None:
+    """The one-job workflow as checks, one tests job per shard and the gate job, with these artifact pins in the two steps written here; None when it is not the generated one-job form."""
     names = JOB_NAME.findall(content.partition("\njobs:\n")[2])
     start, checkout = content.find(HEADER), CHECKOUT.search(content)
     if (
@@ -838,9 +840,9 @@ def split_job(content: str, numbers: str) -> str | None:
         + "\n  tests:\n    name: hard-eng-tests ${{ matrix.shard }}\n"
         + f"    strategy:\n      fail-fast: false\n      matrix:\n        shard: [{numbers}]\n"
         + tests
-        + UPLOAD_STEP
+        + UPLOAD_STEP.replace(UPLOAD, upload)
         + "\n"
-        + GATE_JOB % checkout[0]
+        + GATE_JOB.replace(DOWNLOAD, download) % checkout[0]
     )
 
 
@@ -889,14 +891,16 @@ def one_job(content: str) -> str:
     head, found, rest = normalized.partition(CHECKS_HEADER)
     if shards is None or not found:
         return content
-    from action_pins import without_artifact_pins
-
     body = rest.partition("\n  tests:\n")[0].replace(" --shard rest", "")
     restored = head + HEADER + body
     numbers = normalized[shards.end(1) : shards.end() - 1]
     split = split_job(restored, numbers)
-    same = split and without_artifact_pins(split) == without_artifact_pins(normalized)
-    return restored if same else content
+    if split and split != normalized:
+        from action_pins import other_artifact_pins
+
+        pins = other_artifact_pins(split, normalized)
+        split = split_job(restored, numbers, **pins)
+    return restored if split == normalized else content
 
 
 def shard_count(config: GateConfig) -> int:
