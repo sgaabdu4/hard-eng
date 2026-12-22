@@ -34,7 +34,6 @@ from plans import (
     validate_plan,
 )
 from project_files import (
-    DEPENDENCY_LOCKS,
     DEPENDENCY_MANIFEST_FILES,
     GIT_LISTING,
     KEPT,
@@ -150,10 +149,10 @@ def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] 
         if name not in names:
             continue
         if reason := _file_reason(name, added, removed):
-            files = filter(_bump_candidate, names)
-            locks = {PurePosixPath(file).name in DEPENDENCY_LOCKS for file in files}
-            if locks == {True, False} and reason.endswith("versions change"):
-                reason += "; with a plan, a change of only version updates and lock files keeps the update's exemption from debt fixes"
+            if reason.endswith("versions change"):
+                from dependency_versions import planned_update_note
+
+                reason += planned_update_note(names)
             return reason
         total += int(added) + int(removed)
         if int(removed) and _is_test(PurePosixPath(name)):
