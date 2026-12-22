@@ -2,7 +2,6 @@
 
 import re
 from collections.abc import Container, Iterable, Mapping
-from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 TOOLS = r'(?:bun x --package="\$MISE_PACKAGE" mise|"\$\{mise_command\[@\]\}")'
@@ -388,15 +387,12 @@ def _guards(step: object, job: object) -> bool:
 
 
 def read_run(step: Mapping[object, object]) -> tuple[str, str]:
-    """The `run` text of a step with its `\\` lines joined, and the same text with no comments and quotes."""
-    return _read_text(str(step.get("run")))
-
-
-@lru_cache(maxsize=256)
-def _read_text(run: str) -> tuple[str, str]:
+    """The `run` text of a step with its `\\` lines joined, and the same text with no comments and quotes; that text is empty when the step does not name Hard Eng."""
     from ci_jobs import without_comment
 
-    raw = run.replace("\\\n", " ")
+    raw = str(step.get("run")).replace("\\\n", " ")
+    if "hard-eng" not in raw:
+        return raw, ""
     return raw, "\n".join(without_comment(line) for line in raw.splitlines())
 
 
@@ -426,12 +422,15 @@ def _all_languages(job: dict[object, object]) -> dict[object, object]:
     return {**job, "steps": steps}
 
 
-def _rest_sets(jobs: dict[object, object]) -> list[list[object]]:
+def _rest_sets(
+    jobs: dict[object, object], scopes: dict[object, set[str]]
+) -> list[list[object]]:
     """Each set of jobs that runs every rest gate in each run: one job, or the jobs that split the check by language."""
     from ci_jobs import job_covers
 
     def covers(name: object, job: object) -> bool:
-        return any(job_covers(name, job, jobs, scope) for scope in ("rest", ""))
+        whole = scopes[name] & {"rest", ""}
+        return any(job_covers(name, job, jobs, scope) for scope in whole)
 
     alone: list[list[object]] = []
     split: list[object] = []
@@ -439,14 +438,15 @@ def _rest_sets(jobs: dict[object, object]) -> list[list[object]]:
     for name, job in jobs.items():
         if not isinstance(job, dict):
             continue
+        if covers(name, job):
+            alone.append([name])
+            continue
         languages = {
             flag
             for step in _steps(job)
             for flag in LANGUAGE_FLAG.findall(read_run(step)[1])
         }
-        if covers(name, job):
-            alone.append([name])
-        elif languages and covers(name, _all_languages(job)):
+        if languages and covers(name, _all_languages(job)):
             split.append(name)
             flags |= languages
     skipped = {language for kind, language in flags if kind == "skip"}
@@ -573,7 +573,7 @@ def github_joins(jobs: dict[object, object]) -> dict[object, list[Choice]]:
     joins = [name for name, found in scopes.items() if "merge" in found]
     if not joins:
         return {}
-    if sets := _rest_sets(jobs):
+    if sets := _rest_sets(jobs, scopes):
         return {
             name: [_join_choice(name, rest, [], jobs, scopes) for rest in sets]
             for name in joins
