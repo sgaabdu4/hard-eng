@@ -1307,6 +1307,23 @@ fn an_object_parent_gives_the_result_of_the_same_parent_in_the_key() -> Fine {
 }
 
 #[test]
+fn a_double_star_parent_as_an_object_reaches_every_package() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for (entry, reach) in [
+            (json!({"**/left": "1.0.0"}), Free),
+            (json!({"**": {"left": "1.0.0"}}), Every),
+            (json!({"**": {".": "1.0.0"}}), Every),
+            (json!({"**": "1.0.0"}), Every),
+        ] {
+            let name = format!("{field} {entry}");
+            rows.push((name, json!({field: entry}), uses("1.0.0"), reach));
+        }
+    }
+    judge_apart("double-star", &rows)
+}
+
+#[test]
 fn an_object_parent_in_resolutions_links_what_its_key_form_links() -> Fine {
     let (base, head) = sides("routes-resolutions-object")?;
     let all = BTreeSet::from([APP, SHARED, PLAIN, LONE]);
