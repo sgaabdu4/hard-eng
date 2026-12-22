@@ -470,6 +470,21 @@ impl<'a> Walk<'a> {
         Some(text.clone())
     }
 
+    fn formed(
+        &mut self,
+        field: Field,
+        json: &Json,
+        takes: fn(&str) -> bool,
+        reason: Reason,
+    ) -> Option<String> {
+        let text = self.filled_text(field, json)?;
+        if !takes(&text) {
+            self.fault(field, reason);
+            return None;
+        }
+        Some(text)
+    }
+
     fn text(&mut self, field: Field, json: &Json) -> Option<String> {
         let text = self.filled_text(field, json)?;
         let faults = forms::told_faults(&text);
@@ -580,7 +595,7 @@ impl<'a> Walk<'a> {
             |walk, field, value| match field.name {
                 "proof.kind" => {}
                 "proof.file" => file = walk.test_file(field, value, kind),
-                "proof.test" => name = walk.text(field, value),
+                "proof.test" => name = walk.test_name(field, value),
                 "proof.rule" => rule = walk.rule(field, value),
                 "proof.fixes" => fixes = walk.items(field, value, Self::fix),
                 _ => same_cause = walk.same_cause(field, value),
@@ -618,11 +633,7 @@ impl<'a> Walk<'a> {
     }
 
     fn rule(&mut self, field: Field, json: &Json) -> Option<String> {
-        let rule = self.filled_text(field, json)?;
-        if !forms::is_name(&rule) {
-            self.fault(field, Reason::NotRuleId);
-            return None;
-        }
+        let rule = self.formed(field, json, forms::is_name, Reason::NotRuleId)?;
         if !self.facts.rules.contains(&rule) {
             self.fault(field, Reason::UnknownRule(rule.clone()));
         }
@@ -630,12 +641,11 @@ impl<'a> Walk<'a> {
     }
 
     fn path(&mut self, field: Field, json: &Json) -> Option<String> {
-        let path = self.filled_text(field, json)?;
-        if !forms::is_path(&path) {
-            self.fault(field, Reason::NotPlainPath);
-            return None;
-        }
-        Some(path)
+        self.formed(field, json, forms::is_path, Reason::NotPlainPath)
+    }
+
+    fn test_name(&mut self, field: Field, json: &Json) -> Option<String> {
+        self.formed(field, json, forms::is_test_name, Reason::NotTestName)
     }
 
     fn test_file(&mut self, field: Field, json: &Json, kind: Kind) -> Option<String> {
