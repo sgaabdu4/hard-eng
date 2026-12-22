@@ -734,6 +734,44 @@ def test_a_refusal_by_a_hook_with_older_code_does_not_blame_the_project(
 
 
 @pytest.mark.parametrize(
+    "spelling", ["linked parent", "absolute", "trailing slash", "relative", "worktree"]
+)
+def test_the_hook_of_another_release_is_named_in_each_spelling_of_its_folder(
+    built: tuple[Path, Path, Path],
+    gh: FakeGh,
+    capsys: pytest.CaptureFixture[str],
+    spelling: str,
+) -> None:
+    """Git names the folder of a hook in one form in the checkout and in another form in the temporary tree of the push."""
+    _, target, _ = built
+    code = target.parent / "older code"
+    hook = linked_hook(target, code)
+    stub_pre_push(code, OLD_REFUSAL, "1")
+    called_by_a_link(code)
+    root = target
+    if spelling == "linked parent":
+        (target.parent / "alias").symlink_to(target.parent)
+        root = target.parent / "alias/target"
+    elif spelling in {"absolute", "trailing slash"}:
+        end = "/" if spelling == "trailing slash" else ""
+        git(target, "config", "core.hooksPath", f"{hook.parent}{end}")
+    elif spelling == "relative":
+        git(target, "config", "core.hooksPath", "own-hooks")
+        (target / "own-hooks").mkdir()
+        hook = hook.rename(target / "own-hooks/pre-push")
+    else:
+        root = target.parent / "work"
+        git(target, "worktree", "add", "-q", "--detach", str(root), "HEAD")
+    capsys.readouterr()
+    assert update_pr.publish(root) == 1
+    printed = capsys.readouterr().out
+    assert OLD_REFUSAL in printed
+    [delete] = re.findall(r"`(rm [^`]+)`", printed)
+    subprocess.run(shlex.split(delete), cwd=root, check=True)
+    assert not hook.is_symlink()
+
+
+@pytest.mark.parametrize(
     ("hook", "release", "named"),
     [
         ("link", "old", True),
