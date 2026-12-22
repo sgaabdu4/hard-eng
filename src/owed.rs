@@ -205,7 +205,7 @@ pub(crate) fn refused(
         Repair::Text => "Save the settings file as UTF-8 text.",
         Repair::Bunfig => "Fix the TOML in the Bun settings file.",
         Repair::Preload => "Use a plain ./ path to a project file for the preload.",
-        Repair::Source => "Keep the source file in a package named by the test key.",
+        Repair::Source => "Add a test file to the package of the changed source file.",
         Repair::Tool => "Make the pinned Bun executable readable.",
     };
     let cause = cause.0.replace(['\r', '\n'], " ");

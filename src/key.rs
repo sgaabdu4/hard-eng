@@ -245,8 +245,10 @@ fn coverage_sources(
         if change.deleted || !crate::covered::counted(&packages, path) {
             continue;
         }
-        if !git::is_project_file(&loaded.root, path) || graph::owner(owners.iter(), path).is_none()
-        {
+        if !git::is_project_file(&loaded.root, path) {
+            return Err(not_regular(path));
+        }
+        if graph::owner(owners.iter(), path).is_none() {
             return Err(Repair::Source.refuse(format!("{path} is outside the named source files")));
         }
         let (digest, mode) = digest_of(&loaded.root.join(path))?;
@@ -441,12 +443,16 @@ fn read_setting(root: &Path, relative: &str) -> Option<Vec<u8>> {
         .flatten()
 }
 
+fn not_regular(path: &str) -> Unnamed {
+    Repair::ProjectFile.refuse(format!(
+        "{path} is a link, or lies behind a link, or is not a regular file"
+    ))
+}
+
 fn write_settings(root: &Path, wanted: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
     for relative in wanted {
         if !ends_in_a_file(root, relative) {
-            return Err(Repair::ProjectFile.refuse(format!(
-                "{relative} is a link, or lies behind a link, or is not a regular file"
-            )));
+            return Err(not_regular(relative));
         }
         let (digest, mode) = digest_of(&root.join(relative))?;
         text.line(&["setting", relative, &format!("{mode:o}"), &digest]);
