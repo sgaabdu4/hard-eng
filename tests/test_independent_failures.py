@@ -21,7 +21,7 @@ import project_files
 import pytest
 import regression_red
 import run_recap
-from conftest import commit, git, init
+from conftest import commit, default_policy, git, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
 from plan_order import RegressionCandidate, order_problem
@@ -758,14 +758,25 @@ def test_a_ticked_row_in_each_form_of_the_row_reader_is_judged(
     assert _faults(repository, base) == [NO_FILE]
 
 
+GATES = json.dumps({"shipping": {**default_policy(), "base": "develop"}})
+
+
+def _ci_request(root: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> None:
+    git(root, "remote", "add", "origin", "https://github.com/o/n.git")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", target)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/n")
+
+
 @pytest.mark.parametrize("shipped", [True, False], ids=["shipped", "unshipped"])
 def test_a_row_that_the_shipping_base_holds_gets_no_problem(
     repository: Path, monkeypatch: pytest.MonkeyPatch, shipped: bool
 ) -> None:
-    import ship_record
-
     row = f"- [x] Regression: the total skips tax; `total` → `{TEST}::test_tax`"
-    base = git(repository, "rev-parse", "HEAD")
+    write(repository, {"hard-eng.gates.json": GATES})
+    base = commit(repository, "policy")
+    git(repository, "update-ref", "refs/remotes/origin/main", base)
     if shipped:
         _rows_and_test(repository, monkeypatch, row)
         tip = git(repository, "rev-parse", "HEAD")
@@ -775,8 +786,9 @@ def test_a_row_that_the_shipping_base_holds_gets_no_problem(
         _rows_and_test(repository, monkeypatch, row)
     write(repository, {"src/other.py": "y = 1\n"})
     commit(repository, "after the shipping base")
-    monkeypatch.setattr(ship_record, "shipped_scope", Mock(return_value=("main", tip)))
-    assert _faults(repository, base) == ([] if shipped else [NO_FILE])
+    git(repository, "update-ref", "refs/remotes/origin/develop", tip)
+    _ci_request(repository, monkeypatch, "main")
+    assert _faults(repository, base) == []
 
 
 def _merged(
