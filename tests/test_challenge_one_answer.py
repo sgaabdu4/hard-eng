@@ -17,9 +17,10 @@ PLAIN = (False, "", "")
 LOCAL = (True, "", "")
 QUOTA = "codex exited 1: usage limit"
 SENTENCE = (
-    "This same-model result counts for this commit and for later commits that change "
-    "only plan or docs files; a code change, or a rebase onto a changed base, needs a "
-    "new review.\n"
+    "This same-model result counts for this commit, and for a later commit when the only "
+    "files that differ between the two are plan files or plain Markdown docs (no rule, "
+    "design or requirements file). Any other difference, and a rebase onto a changed "
+    "base, needs a new review.\n"
 )
 REVIEWED = {"this": True, "plan": True, "code": False, "none": False}
 EARLIER = ((), ("plain",), ("push", "ship"), ("plain", "push", "ship", "plain"))
@@ -189,6 +190,71 @@ def test_a_rebase_onto_a_changed_base_ends_a_same_model_result_for_each_reader(
     for reader in ("plain", "push", "ship"):
         restored(branch, start)
         assert (reader, answers(branch, reader)) == (reader, not once)
+
+
+def each_reader(branch: Path, start: dict[Path, bytes]) -> set[bool]:
+    found = set()
+    for reader in ("plain", "push", "ship"):
+        restored(branch, start)
+        found.add(answers(branch, reader))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("once", "after"),
+    [(True, (False, False, True)), (False, (False, True, True))],
+)
+def test_a_code_change_that_is_reverted_counts_again_with_a_later_plan_edit(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    completed_plan: str,
+    once: bool,
+    after: tuple[bool, bool, bool],
+) -> None:
+    session(monkeypatch, ASKER)
+    write_parts(branch, {"features/x/PLAN.md": completed_plan})
+    big(branch)
+    code = (branch / "extra.py").read_text()
+    saved(branch, once=once)
+    start = records(branch)
+    edits = (
+        {"extra.py": "value = 9\n"},
+        {"extra.py": code},
+        {"features/x/PLAN.md": f"{completed_plan}\nMore evidence.\n"},
+    )
+    for number, (files, expected) in enumerate(zip(edits, after, strict=True)):
+        write_parts(branch, files)
+        commit(branch, "later")
+        assert (number, each_reader(branch, start)) == (number, {expected})
+
+
+@pytest.mark.parametrize("once", [True, False])
+@pytest.mark.parametrize(
+    ("name", "counts"),
+    [
+        ("README.md", True),
+        ("AGENTS.md", False),
+        ("DESIGN.md", False),
+        ("docs/requirements.md", False),
+        ("docs/guide.txt", False),
+    ],
+)
+def test_a_later_commit_counts_only_with_plain_markdown_docs(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    completed_plan: str,
+    name: str,
+    counts: bool,
+    once: bool,
+) -> None:
+    session(monkeypatch, ASKER)
+    write_parts(branch, {"features/x/PLAN.md": completed_plan})
+    big(branch)
+    saved(branch, once=once)
+    start = records(branch)
+    write_parts(branch, {name: "# Text\n"})
+    commit(branch, "later")
+    assert each_reader(branch, start) == {counts}
 
 
 def test_a_plain_command_outside_an_agent_session_reviews_only_without_a_record(
