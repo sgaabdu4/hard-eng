@@ -75,7 +75,7 @@ pub struct Known<'a> {
 }
 
 /// Each text is a field of the schema, never a part of the input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
     NotObject,
     UnknownField,
@@ -97,8 +97,6 @@ impl fmt::Display for Problem {
         }
     }
 }
-
-impl std::error::Error for Problem {}
 
 #[derive(PartialEq)]
 enum Node {
@@ -171,106 +169,352 @@ impl<'de> Deserialize<'de> for Node {
     }
 }
 
-fn fields<'a, const N: usize>(
-    node: &'a Node,
-    no_object: Problem,
-    names: [&'static str; N],
-) -> Result<[&'a Node; N], Problem> {
-    let Node::Object { fields, repeated } = node else {
-        return Err(no_object);
-    };
-    let keys = names.map(|name| name.rsplit_once('.').map_or(name, |(_, key)| key));
-    require(
-        fields.keys().all(|given| keys.contains(&given.as_str())),
-        Problem::UnknownField,
-    )?;
-    let mut found = [node; N];
-    for ((slot, name), key) in found.iter_mut().zip(names).zip(keys) {
-        *slot = fields.get(key).ok_or(Problem::Missing(name))?;
-        require(!repeated.contains(key), Problem::Repeated(name))?;
-    }
-    Ok(found)
-}
+/// Each problem of the record that no repair of another value removes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Problems(pub BTreeSet<Problem>);
 
-fn text(node: &Node, name: &'static str) -> Result<String, Problem> {
-    match node {
-        Node::Text(text) => Ok(text.clone()),
-        Node::Object { .. } | Node::List(_) | Node::Flag(_) | Node::Other => {
-            Err(Problem::Value(name))
+impl Problems {
+    fn holds(&mut self, holds: bool, problem: Problem) -> bool {
+        if !holds {
+            self.0.insert(problem);
+        }
+        holds
+    }
+
+    fn good<'a>(
+        &mut self,
+        given: Option<&'a str>,
+        is_good: impl Fn(&str) -> bool,
+        name: &'static str,
+    ) -> Option<&'a str> {
+        given.filter(|text| self.holds(is_good(text), Problem::Value(name)))
+    }
+
+    fn object(&mut self, node: &Node, no_object: Problem, names: &[&str]) -> bool {
+        let Node::Object { fields, .. } = node else {
+            return self.holds(false, no_object);
+        };
+        let is_known = |given: &String| names.iter().any(|name| key(name) == given);
+        self.holds(fields.keys().all(is_known), Problem::UnknownField);
+        true
+    }
+
+    fn field<'a>(&mut self, node: &'a Node, name: &'static str) -> Option<&'a Node> {
+        let Node::Object { fields, repeated } = node else {
+            return None;
+        };
+        let found = fields.get(key(name));
+        self.holds(found.is_some(), Problem::Missing(name));
+        let is_single = !repeated.contains(key(name));
+        found.filter(|_| self.holds(is_single, Problem::Repeated(name)))
+    }
+
+    fn text<'a>(&mut self, node: &'a Node, name: &'static str) -> Option<&'a str> {
+        match self.field(node, name)? {
+            Node::Text(text) => Some(text),
+            Node::Object { .. } | Node::List(_) | Node::Flag(_) | Node::Other => {
+                self.holds(false, Problem::Value(name));
+                None
+            }
         }
     }
-}
 
-fn list<T>(
-    node: &Node,
-    name: &'static str,
-    read: fn(&Node) -> Result<T, Problem>,
-) -> Result<Vec<T>, Problem> {
-    match node {
-        Node::List(items) => items.iter().map(read).collect(),
-        Node::Object { .. } | Node::Text(_) | Node::Flag(_) | Node::Other => {
-            Err(Problem::Value(name))
+    fn list<'a, T>(
+        &mut self,
+        node: &'a Node,
+        name: &'static str,
+        read: fn(&mut Problems, &'a Node) -> T,
+    ) -> Option<Vec<T>> {
+        match self.field(node, name)? {
+            Node::List(items) => Some(items.iter().map(|item| read(self, item)).collect()),
+            Node::Object { .. } | Node::Text(_) | Node::Flag(_) | Node::Other => {
+                self.holds(false, Problem::Value(name));
+                None
+            }
         }
+    }
+
+    fn cause<'a>(&mut self, node: &'a Node) -> DraftCause<'a> {
+        let word = self.text(node, "causes.type");
+        let is_runner = word == Some("runner_stopped");
+        let names: &[&str] = if is_runner {
+            &["type", "job"]
+        } else {
+            &["type", "job", "provider", "kind"]
+        };
+        self.object(node, Problem::Value("causes"), names);
+        let job = self.text(node, "causes.job");
+        let source = match word {
+            Some("runner_stopped") => Source::Runner,
+            Some("model") => Source::Model {
+                provider: self.text(node, "causes.provider"),
+                kind: self.kind(node),
+            },
+            Some(_) => {
+                self.holds(false, Problem::Value("causes.type"));
+                Source::Unknown
+            }
+            None => Source::Unknown,
+        };
+        DraftCause { job, source }
+    }
+
+    fn kind(&mut self, node: &Node) -> Option<Kind> {
+        let word = self.text(node, "causes.kind")?;
+        let word: StrDeserializer<'_, WordError> = word.into_deserializer();
+        let found = Kind::deserialize(word).ok();
+        self.holds(found.is_some(), Problem::Value("causes.kind"));
+        found
+    }
+
+    fn done<'a>(&mut self, node: &'a Node) -> DraftDone<'a> {
+        self.object(node, Problem::Value("done"), &["job", "inputs"]);
+        DraftDone {
+            job: self.text(node, "done.job"),
+            inputs: self.text(node, "done.inputs"),
+        }
+    }
+
+    fn left<'a>(&mut self, node: &'a Node) -> DraftLeft<'a> {
+        self.object(node, Problem::Value("left"), &["job", "needs_blocked"]);
+        let job = self.text(node, "left.job");
+        let needs_blocked = match self.field(node, "left.needs_blocked") {
+            Some(Node::Flag(flag)) => Some(*flag),
+            Some(_) => {
+                self.holds(false, Problem::Value("left.needs_blocked"));
+                None
+            }
+            None => None,
+        };
+        DraftLeft { job, needs_blocked }
+    }
+
+    fn next(&mut self, node: &Node, own: Option<&[Next]>) {
+        let Some(given) = self.field(node, "next") else {
+            return;
+        };
+        let holds = own.map_or_else(
+            || is_a_next(given),
+            |own| node_of(own).as_ref() == Some(given),
+        );
+        self.holds(holds, Problem::Value("next"));
     }
 }
 
-fn read_cause(node: &Node) -> Result<Cause, Problem> {
-    let no_object = Problem::Value("causes");
-    let Node::Object { fields: given, .. } = node else {
-        return Err(no_object);
+impl fmt::Display for Problems {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines: Vec<String> = self.0.iter().map(Problem::to_string).collect();
+        out.write_str(&lines.join("; "))
+    }
+}
+
+impl std::error::Error for Problems {}
+
+fn key(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(_, key)| key)
+}
+
+fn node_of(actions: &[Next]) -> Option<Node> {
+    let text = serde_json::to_string(actions).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn is_a_next(given: &Node) -> bool {
+    let [start_runner, sign_in, _, do_left_work, wait_or_choose] = ACTIONS;
+    let words = node_of(&[start_runner, sign_in, do_left_work, wait_or_choose]);
+    let (Node::List(items), Some(Node::List(words))) = (given, words) else {
+        return false;
     };
-    let word = given.get("type").ok_or(Problem::Missing("causes.type"))?;
-    match text(word, "causes.type")?.as_str() {
-        "runner_stopped" => {
-            let [_, job] = fields(node, no_object, ["causes.type", "causes.job"])?;
-            Ok(Cause::RunnerStopped {
-                job: text(job, "causes.job")?,
+    let places: Option<Vec<usize>> = items
+        .iter()
+        .map(|item| words.iter().position(|word| word == item))
+        .collect();
+    places.is_some_and(|places| !places.is_empty() && places.is_sorted_by(|one, two| one < two))
+}
+
+/// The facts before their check. A part with no value has its problem named already.
+struct Draft<'a> {
+    causes: Option<Vec<DraftCause<'a>>>,
+    tree: Option<&'a str>,
+    base: Option<&'a str>,
+    settings: Option<&'a str>,
+    done: Option<Vec<DraftDone<'a>>>,
+    left: Option<Vec<DraftLeft<'a>>>,
+}
+
+struct DraftCause<'a> {
+    job: Option<&'a str>,
+    source: Source<'a>,
+}
+
+enum Source<'a> {
+    Runner,
+    Model {
+        provider: Option<&'a str>,
+        kind: Option<Kind>,
+    },
+    Unknown,
+}
+
+struct DraftDone<'a> {
+    job: Option<&'a str>,
+    inputs: Option<&'a str>,
+}
+
+struct DraftLeft<'a> {
+    job: Option<&'a str>,
+    needs_blocked: Option<bool>,
+}
+
+impl<'a> Draft<'a> {
+    fn of(facts: &'a Facts) -> Draft<'a> {
+        let causes = facts.causes.iter().map(|cause| match cause {
+            Cause::RunnerStopped { job } => DraftCause {
+                job: Some(job),
+                source: Source::Runner,
+            },
+            Cause::Model {
+                job,
+                provider,
+                kind,
+            } => DraftCause {
+                job: Some(job),
+                source: Source::Model {
+                    provider: Some(provider),
+                    kind: Some(*kind),
+                },
+            },
+        });
+        let done = facts.done.iter().map(|done| DraftDone {
+            job: Some(&done.job),
+            inputs: Some(&done.inputs),
+        });
+        let left = facts.left.iter().map(|left| DraftLeft {
+            job: Some(&left.job),
+            needs_blocked: Some(left.needs_blocked),
+        });
+        Draft {
+            causes: Some(causes.collect()),
+            tree: Some(&facts.tree),
+            base: Some(&facts.base),
+            settings: Some(&facts.settings),
+            done: Some(done.collect()),
+            left: Some(left.collect()),
+        }
+    }
+
+    fn facts(&self) -> Option<Facts> {
+        let causes = self.causes.as_ref()?.iter().map(|cause| {
+            let job = cause.job?.into();
+            match cause.source {
+                Source::Runner => Some(Cause::RunnerStopped { job }),
+                Source::Model { provider, kind } => Some(Cause::Model {
+                    job,
+                    provider: provider?.into(),
+                    kind: kind?,
+                }),
+                Source::Unknown => None,
+            }
+        });
+        let done = self.done.as_ref()?.iter().map(|done| {
+            Some(Done {
+                job: done.job?.into(),
+                inputs: done.inputs?.into(),
             })
-        }
-        "model" => {
-            let names = [
-                "causes.type",
-                "causes.job",
-                "causes.provider",
-                "causes.kind",
-            ];
-            let [_, job, provider, kind] = fields(node, no_object, names)?;
-            Ok(Cause::Model {
-                job: text(job, "causes.job")?,
-                provider: text(provider, "causes.provider")?,
-                kind: read_kind(kind)?,
+        });
+        let left = self.left.as_ref()?.iter().map(|left| {
+            Some(Left {
+                job: left.job?.into(),
+                needs_blocked: left.needs_blocked?,
             })
+        });
+        Some(Facts {
+            causes: causes.collect::<Option<_>>()?,
+            tree: self.tree?.into(),
+            base: self.base?.into(),
+            settings: self.settings?.into(),
+            done: done.collect::<Option<_>>()?,
+            left: left.collect::<Option<_>>()?,
+        })
+    }
+
+    fn next(&self) -> Option<Vec<Next>> {
+        let steps = self
+            .causes
+            .as_ref()?
+            .iter()
+            .map(|cause| match cause.source {
+                Source::Runner => Some(step(None)),
+                Source::Model { kind, .. } => Some(step(Some(kind?))),
+                Source::Unknown => None,
+            });
+        let steps: Vec<Next> = steps.collect::<Option<_>>()?;
+        let needs = self.left.as_ref()?.iter().map(|left| left.needs_blocked);
+        let needs: Vec<bool> = needs.collect::<Option<_>>()?;
+        Some(actions(steps, can_run(needs.contains(&false))))
+    }
+
+    /// The lists bind a record that is built. A record that is read may be older than the lists.
+    fn check(&self, lists: Option<&Known<'_>>, found: &mut Problems) {
+        let is_job =
+            |name: &str| is_name(name) && lists.is_none_or(|known| holds(known.jobs, name));
+        let is_provider =
+            |name: &str| is_name(name) && lists.is_none_or(|known| holds(known.approved, name));
+        let mut stopped = BTreeSet::new();
+        let mut order = Vec::new();
+        let mut is_runner_first = true;
+        for (place, cause) in self.causes.iter().flatten().enumerate() {
+            stopped.extend(found.good(cause.job, is_job, "causes.job"));
+            match cause.source {
+                Source::Runner => is_runner_first &= place == 0,
+                Source::Model { provider, .. } => {
+                    order.extend(found.good(provider, is_provider, "causes.provider"));
+                }
+                Source::Unknown => {}
+            }
         }
-        _ => Err(Problem::Value("causes.type")),
+        let is_empty = self.causes.as_ref().is_some_and(Vec::is_empty);
+        found.holds(
+            !is_empty && is_runner_first && order.is_sorted_by(|one, two| one < two),
+            Problem::Value("causes"),
+        );
+        let tree = found.good(self.tree, is_object, "tree");
+        let base = found.good(self.base, is_object, "base");
+        if let (Some(tree), Some(base)) = (tree, base) {
+            found.holds(tree.len() == base.len(), Problem::Value("base"));
+        }
+        found.good(self.settings, is_digest, "settings");
+        let mut seen = BTreeSet::new();
+        for done in self.done.iter().flatten() {
+            found.good(done.inputs, is_digest, "done.inputs");
+            if let Some(job) = found.good(done.job, is_job, "done.job") {
+                found.holds(seen.insert(job), Problem::Repeated("done.job"));
+            }
+        }
+        let Some(left) = &self.left else {
+            return;
+        };
+        let has_cause = self.causes.iter().flatten().next().is_some();
+        let mut can_hold = !has_cause;
+        let mut unnamed = 0;
+        for left in left {
+            let may_wait = left.needs_blocked != Some(false);
+            can_hold |= may_wait;
+            if let Some(job) = found.good(left.job, is_job, "left.job") {
+                found.holds(seen.insert(job), Problem::Repeated("left.job"));
+                if may_wait {
+                    stopped.remove(job);
+                }
+            } else if may_wait {
+                unnamed += 1;
+            }
+        }
+        found.holds(can_hold && stopped.len() <= unnamed, Problem::Value("left"));
     }
 }
 
-fn read_kind(node: &Node) -> Result<Kind, Problem> {
-    let name = "causes.kind";
-    let word = text(node, name)?;
-    let word: StrDeserializer<'_, WordError> = word.as_str().into_deserializer();
-    Kind::deserialize(word).map_err(|_| Problem::Value(name))
-}
-
-fn read_done(node: &Node) -> Result<Done, Problem> {
-    let names = ["done.job", "done.inputs"];
-    let [job, inputs] = fields(node, Problem::Value("done"), names)?;
-    Ok(Done {
-        job: text(job, "done.job")?,
-        inputs: text(inputs, "done.inputs")?,
-    })
-}
-
-fn read_left(node: &Node) -> Result<Left, Problem> {
-    let names = ["left.job", "left.needs_blocked"];
-    let [job, needs_blocked] = fields(node, Problem::Value("left"), names)?;
-    let Node::Flag(needs_blocked) = needs_blocked else {
-        return Err(Problem::Value("left.needs_blocked"));
-    };
-    Ok(Left {
-        job: text(job, "left.job")?,
-        needs_blocked: *needs_blocked,
-    })
+fn holds(names: &[String], name: &str) -> bool {
+    names.iter().any(|listed| listed == name)
 }
 
 fn is_hex(text: &str) -> bool {
@@ -280,10 +524,6 @@ fn is_hex(text: &str) -> bool {
 
 fn is_object(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && is_hex(text)
-}
-
-fn are_objects(tree: &str, base: &str) -> bool {
-    is_object(tree) && is_object(base) && tree.len() == base.len()
 }
 
 fn is_digest(text: &str) -> bool {
@@ -298,10 +538,6 @@ fn is_name(text: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         })
-}
-
-fn require(holds: bool, problem: Problem) -> Result<(), Problem> {
-    if holds { Ok(()) } else { Err(problem) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,7 +583,7 @@ impl Saved {
         };
         let free = !work.left_free.is_empty() || !work.again.iter().all(|job| self.waits(job));
         let more = [can_run(free), &[choose]].concat();
-        actions(self.active_causes(now), &more)
+        actions(self.steps(now), &more)
     }
 
     fn active_causes(&self, now: &Known<'_>) -> impl Iterator<Item = &Cause> {
@@ -356,6 +592,14 @@ impl Saved {
             Cause::RunnerStopped { .. } => has_waiting,
             Cause::Model { provider, .. } => has_waiting && now.approved.contains(provider),
         })
+    }
+
+    fn steps(&self, now: &Known<'_>) -> Vec<Next> {
+        let steps = self.active_causes(now).map(|cause| match cause {
+            Cause::RunnerStopped { .. } => step(None),
+            Cause::Model { kind, .. } => step(Some(*kind)),
+        });
+        steps.collect()
     }
 
     fn waits(&self, name: &str) -> bool {
@@ -394,37 +638,43 @@ impl Saved {
             }
         }
         let free = !work.left_free.is_empty() || !work.again.is_empty();
-        work.next = actions(self.active_causes(now), can_run(free));
+        work.next = actions(self.steps(now), can_run(free));
         work
     }
 }
 
 impl Blocked {
-    pub fn new(facts: Facts, known: &Known<'_>) -> Result<Blocked, Problem> {
-        check(&facts, Some(known))?;
-        let next = own_actions(&facts);
-        Ok(Blocked { facts, next })
+    pub fn new(facts: Facts, known: &Known<'_>) -> Result<Blocked, Problems> {
+        let mut found = Problems(BTreeSet::new());
+        let draft = Draft::of(&facts);
+        draft.check(Some(known), &mut found);
+        match draft.next() {
+            Some(next) if found.0.is_empty() => Ok(Blocked { facts, next }),
+            _ => Err(found),
+        }
     }
 
-    pub fn from_json(text_given: &str) -> Result<Saved, Problem> {
-        let node: Node = serde_json::from_str(text_given).map_err(|_| Problem::NotObject)?;
+    pub fn from_json(text: &str) -> Result<Saved, Problems> {
+        let mut found = Problems(BTreeSet::new());
+        let node = serde_json::from_str(text).unwrap_or(Node::Other);
         let names = ["causes", "tree", "base", "settings", "done", "left", "next"];
-        let [causes, tree, base, settings, done, left, next] =
-            fields(&node, Problem::NotObject, names)?;
-        let facts = Facts {
-            causes: list(causes, "causes", read_cause)?,
-            tree: text(tree, "tree")?,
-            base: text(base, "base")?,
-            settings: text(settings, "settings")?,
-            done: list(done, "done", read_done)?,
-            left: list(left, "left", read_left)?,
+        if !found.object(&node, Problem::NotObject, &names) {
+            return Err(found);
+        }
+        let draft = Draft {
+            causes: found.list(&node, "causes", Problems::cause),
+            tree: found.text(&node, "tree"),
+            base: found.text(&node, "base"),
+            settings: found.text(&node, "settings"),
+            done: found.list(&node, "done", Problems::done),
+            left: found.list(&node, "left", Problems::left),
         };
-        check(&facts, None)?;
-        let derived = serde_json::to_string(&own_actions(&facts))
-            .and_then(|text| serde_json::from_str::<Node>(&text))
-            .map_err(|_| Problem::Value("next"))?;
-        require(*next == derived, Problem::Value("next"))?;
-        Ok(Saved { facts })
+        draft.check(None, &mut found);
+        found.next(&node, draft.next().as_deref());
+        match draft.facts() {
+            Some(facts) if found.0.is_empty() => Ok(Saved { facts }),
+            _ => Err(found),
+        }
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -456,60 +706,6 @@ impl Blocked {
     }
 }
 
-/// The lists bind a record that is built. A record that is read may be older than the lists.
-fn check(facts: &Facts, lists: Option<&Known<'_>>) -> Result<(), Problem> {
-    let Facts {
-        causes,
-        tree,
-        base,
-        settings,
-        done,
-        left,
-    } = facts;
-    let is_job =
-        |name: &String| is_name(name) && lists.is_none_or(|known| known.jobs.contains(name));
-    let is_provider =
-        |name: &String| is_name(name) && lists.is_none_or(|known| known.approved.contains(name));
-    let mut order = Vec::new();
-    for cause in causes {
-        let (job, provider) = match cause {
-            Cause::RunnerStopped { job } => (job, None),
-            Cause::Model { job, provider, .. } => (job, Some(provider)),
-        };
-        require(is_job(job), Problem::Value("causes.job"))?;
-        require(
-            provider.is_none_or(is_provider),
-            Problem::Value("causes.provider"),
-        )?;
-        order.push(provider);
-    }
-    require(
-        !order.is_empty() && order.is_sorted_by(|one, two| one < two),
-        Problem::Value("causes"),
-    )?;
-    require(is_object(tree), Problem::Value("tree"))?;
-    require(are_objects(tree, base), Problem::Value("base"))?;
-    require(is_digest(settings), Problem::Value("settings"))?;
-    let mut seen = BTreeSet::new();
-    for Done { job, inputs } in done {
-        require(is_job(job), Problem::Value("done.job"))?;
-        require(is_digest(inputs), Problem::Value("done.inputs"))?;
-        require(seen.insert(job), Problem::Repeated("done.job"))?;
-    }
-    let mut waiting = BTreeSet::new();
-    for Left { job, needs_blocked } in left {
-        require(is_job(job), Problem::Value("left.job"))?;
-        require(seen.insert(job), Problem::Repeated("left.job"))?;
-        if *needs_blocked {
-            waiting.insert(job);
-        }
-    }
-    let is_left = |cause: &Cause| match cause {
-        Cause::RunnerStopped { job } | Cause::Model { job, .. } => waiting.contains(job),
-    };
-    require(causes.iter().all(is_left), Problem::Value("left"))
-}
-
 /// A person's steps stand first.
 const ACTIONS: [Next; 5] = [
     Next::StartRunner { by: Owner::Person },
@@ -521,27 +717,21 @@ const ACTIONS: [Next; 5] = [
     },
 ];
 
-fn actions<'a>(causes: impl Iterator<Item = &'a Cause>, more: &[Next]) -> Vec<Next> {
+fn step(model_stop: Option<Kind>) -> Next {
     let [start_runner, sign_in, _, _, wait_or_choose] = ACTIONS;
-    let mut found: Vec<Next> = causes
-        .map(|cause| match cause {
-            Cause::RunnerStopped { .. } => start_runner,
-            Cause::Model { kind, .. } => match kind {
-                Kind::SignIn => sign_in,
-                Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence => wait_or_choose,
-            },
-        })
-        .collect();
+    match model_stop {
+        None => start_runner,
+        Some(Kind::SignIn) => sign_in,
+        Some(Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence) => wait_or_choose,
+    }
+}
+
+fn actions(mut found: Vec<Next>, more: &[Next]) -> Vec<Next> {
     found.extend(more);
     ACTIONS
         .into_iter()
         .filter(|action| found.contains(action))
         .collect()
-}
-
-fn own_actions(facts: &Facts) -> Vec<Next> {
-    let free = facts.left.iter().any(|left| !left.needs_blocked);
-    actions(facts.causes.iter(), can_run(free))
 }
 
 fn can_run(holds: bool) -> &'static [Next] {
@@ -718,7 +908,7 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         known,
         provider,
     } = now;
-    if !are_objects(tree, base) {
+    if !is_object(tree) || !is_object(base) || tree.len() != base.len() {
         return Handoff::Refused(Refusal::Object);
     }
     if !is_digest(settings) || settings != base_settings {
