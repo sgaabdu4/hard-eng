@@ -1513,6 +1513,7 @@ impl TreeJoiner {
         let output = git_command(&self.root)?
             .env("GIT_DIR", self.folder.path())
             .env("GIT_OBJECT_DIRECTORY", &self.objects)
+            .env("GIT_ATTR_NOSYSTEM", "1")
             .args(["-c", "core.attributesFile=/dev/null"])
             .arg(format!("--attr-source={onto}"))
             .args(args)
