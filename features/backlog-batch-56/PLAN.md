@@ -36,7 +36,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `hard-eng.gates.json` (the shard count, one value); `.github/workflows/hard-eng.yml` (generated from it); `hard-eng.shard-times.json` (stored weights); `.hooks/shards.py` (split, weights, join; no change)
-Same cause: #1494 stored the mean of three runs and set the rule for a file with no time. It helped the predicted loads. It could not help the speed of the runner.
+Same cause: N/A — no code fault is repaired; the change sets a count, stored times and tests. Earlier work on the same limit: #1494 stored the mean of three runs, which helped the predicted loads.
 Single source: the count has one owner, `hard-eng.gates.json`. The generator derives the job list and the join counts from the same value. Two tests held copies of the number (`tests/test_ci_speed.py`, `tests/test_shard_workflow.py`); this change makes them read the owner. Paths searched: `tests`, `.hooks`, `.agents`, `docs`, `.github` and the files at the root.
 
 ## Decisions + authorization
