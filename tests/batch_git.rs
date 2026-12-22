@@ -1684,6 +1684,7 @@ fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> 
     let moved = changed(&old, &[("k", "base\n")]);
     let base_r = edits(&old, &["r"], "base");
     let base_p = edits(&old, &["p"], "base");
+    let base_s = edits(&old, &["s"], "base");
     let mut wrong = vec![];
     for (place, (row, base, members, paths, names, with_base)) in [
         (
@@ -1739,6 +1740,18 @@ fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> 
                 (false, away(&moved)),
                 (false, edits(&moved, &["p"], "b")),
                 (true, edits(&old, &["p"], "last")),
+            ],
+            vec!["p"],
+            vec!["m1", "m2"],
+            true,
+        ),
+        (
+            "one member, and its pair has only the conflict of the base",
+            &base_s,
+            vec![
+                (false, without.clone()),
+                (false, edits(&base_s, &["p"], "b")),
+                (true, edits(&old, &["p", "s"], "last")),
             ],
             vec!["p"],
             vec!["m1", "m2"],
