@@ -131,7 +131,7 @@ pub enum Reason {
     NotInEitherTree(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verdict {
     Ready,
     Waiting,
@@ -200,15 +200,19 @@ impl Reading {
     }
 
     pub fn verdict(&self) -> Verdict {
-        let faulty = |row: &Judged| matches!(row.result, RowResult::Faulty { .. });
-        let ready = |row: &Judged| matches!(row.result, RowResult::Ready(_));
-        if !self.faults.is_empty() || self.rows.iter().any(faulty) {
-            Verdict::Blocked
-        } else if self.rows.iter().all(ready) {
-            Verdict::Ready
-        } else {
-            Verdict::Waiting
+        if !self.faults.is_empty() {
+            return Verdict::Blocked;
         }
+        let of_row = |row: &Judged| match row.result {
+            RowResult::Ready(_) => Verdict::Ready,
+            RowResult::Waiting(_) => Verdict::Waiting,
+            RowResult::Faulty { .. } => Verdict::Blocked,
+        };
+        self.rows
+            .iter()
+            .map(of_row)
+            .max()
+            .unwrap_or(Verdict::Blocked)
     }
 
     fn ended_by(place: Place, reason: Reason) -> Reading {
@@ -432,7 +436,10 @@ impl<'a> Walk<'a> {
                 &ROW_FIELDS,
                 entries.iter(),
                 |walk, name, field, value| match name {
-                    "id" => id = walk.id(field, value),
+                    "id" => {
+                        let found = walk.id(field, value);
+                        id = id.take().or(found);
+                    }
                     "text" => text = walk.text(field, value),
                     _ => proof = walk.proof(field, value),
                 },
@@ -520,10 +527,14 @@ impl<'a> Walk<'a> {
     }
 
     fn same_cause(&mut self, field: &str, json: &Json) -> Option<SameCause> {
-        if matches!(json, Json::Text(_)) {
-            return self.text(field, json).map(SameCause::Search);
+        match json {
+            Json::Text(_) => self.text(field, json).map(SameCause::Search),
+            Json::List(_) => Some(SameCause::Places(self.items(field, json, Self::text))),
+            _ => {
+                self.fault(field, Reason::NotTextOrList);
+                None
+            }
         }
-        Some(SameCause::Places(self.items(field, json, Self::text)))
     }
 
     fn rule(&mut self, field: &str, json: &Json) -> Option<String> {
@@ -549,7 +560,7 @@ impl<'a> Walk<'a> {
             self.fault(field, Reason::NotInBase(path.clone()));
         }
         if !self.facts.head.contains(&path) {
-            self.absent(field, &path);
+            self.absent(field, &path, NotIn::Head);
         }
         Some(path)
     }
@@ -557,19 +568,22 @@ impl<'a> Walk<'a> {
     fn fix(&mut self, field: &str, json: &Json) -> Option<String> {
         let path = self.path(field, json)?;
         if !self.facts.base.contains(&path) && !self.facts.head.contains(&path) {
-            self.absent(field, &path);
+            self.absent(field, &path, NotIn::EitherTree);
         }
         Some(path)
     }
 
-    fn absent(&mut self, field: &str, path: &str) {
-        match self.moment {
-            Moment::Plan => self.missing.push(Missing {
+    fn absent(&mut self, field: &str, path: &str, not_in: NotIn) {
+        match (self.moment, not_in) {
+            (Moment::Plan, _) => self.missing.push(Missing {
                 field: field.into(),
                 path: path.into(),
-                not_in: NotIn::Head,
+                not_in,
             }),
-            Moment::Verify => self.fault(field, Reason::NotInHead(path.into())),
+            (Moment::Verify, NotIn::Head) => self.fault(field, Reason::NotInHead(path.into())),
+            (Moment::Verify, NotIn::EitherTree) => {
+                self.fault(field, Reason::NotInEitherTree(path.into()));
+            }
         }
     }
 }
@@ -616,6 +630,7 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let no_id = BTreeSet::new();
     let mut walk = Walk::new(moment, facts, &no_id);
     let mut rows: Vec<&Json> = Vec::new();
+    let (mut outcome, mut scope, mut undo) = (None, None, None);
     walk.fields(
         "",
         &FILE_FIELDS,
@@ -624,15 +639,21 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
             "schema_version" => {}
             "criteria" => rows.extend(walk.list(field, value)),
             _ => {
-                walk.text(field, value);
+                let kept = match name {
+                    "outcome" => &mut outcome,
+                    "scope" => &mut scope,
+                    _ => &mut undo,
+                };
+                let found = walk.text(field, value);
+                *kept = kept.take().or(found);
             }
         },
     );
     let shared = shared_ids(&rows);
     Reading {
-        outcome: None,
-        scope: None,
-        undo: None,
+        outcome,
+        scope,
+        undo,
         faults: walk.faults,
         rows: rows
             .iter()
