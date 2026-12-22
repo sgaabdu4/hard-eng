@@ -460,14 +460,14 @@ impl Host {
                 .headers()
                 .get_all("link")
                 .iter()
-                .map(|value| value.to_str().ok().and_then(link_next))
+                .map(|value| link_next(value.as_bytes()))
                 .collect(),
         };
         let more = links.iter().any(|link| *link != Some(false));
         let next = match side {
             Side::Signed => "-",
-            Side::Api if links.contains(&Some(true)) => "next yes",
-            Side::Api if more => "next unread",
+            Side::Api if links.contains(&None) => "next unread",
+            Side::Api if more => "next yes",
             Side::Api => "next no",
         };
         let kept =
@@ -623,84 +623,97 @@ impl Host {
     }
 }
 
-type Reader<'a> = std::iter::Peekable<std::str::Chars<'a>>;
-
-fn link_next(value: &str) -> Option<bool> {
-    let mut text = value.chars().peekable();
+fn link_next(value: &[u8]) -> Option<bool> {
+    let mut at = 0;
+    let mut next = false;
     loop {
-        skip(&mut text, |c| c.is_ascii_whitespace() || c == ',');
-        match text.next() {
-            None => return Some(false),
-            Some('<') => {}
-            Some(_) => return None,
+        next |= link(value, &mut at)?;
+        if at == value.len() {
+            return Some(next);
         }
-        if !text.by_ref().any(|c| c == '>') {
+        ows(value, &mut at);
+        expect(value, &mut at, b',')?;
+        ows(value, &mut at);
+    }
+}
+
+fn link(value: &[u8], at: &mut usize) -> Option<bool> {
+    expect(value, at, b'<')?;
+    if span(value, at, target_char).is_empty() {
+        return None;
+    }
+    expect(value, at, b'>')?;
+    let mut rel = None;
+    let mut anchor = false;
+    loop {
+        let mut ahead = *at;
+        ows(value, &mut ahead);
+        if value.get(ahead) != Some(&b';') {
+            break;
+        }
+        *at = ahead + 1;
+        ows(value, at);
+        let name = span(value, at, token_char);
+        if name.is_empty() {
             return None;
         }
-        let rel = link_rel(&mut text)?;
-        if rel
-            .split_ascii_whitespace()
-            .any(|kind| kind.eq_ignore_ascii_case("next"))
-        {
-            return Some(true);
-        }
-    }
-}
-
-fn link_rel(text: &mut Reader) -> Option<String> {
-    let mut rel = None;
-    let mut anchored = false;
-    loop {
-        skip(text, |c| c.is_ascii_whitespace());
-        match text.next() {
-            Some(';') => {}
-            Some(',') | None => return Some(rel.filter(|_| !anchored).unwrap_or_default()),
-            Some(_) => return None,
-        }
-        skip(text, |c| c.is_ascii_whitespace());
-        let name = take(text, token_char);
-        skip(text, |c| c.is_ascii_whitespace());
-        let value = if text.next_if_eq(&'=').is_some() {
-            skip(text, |c| c.is_ascii_whitespace());
-            parameter(text)?
+        let given = if expect(value, at, b'=').is_some() {
+            parameter(value, at)?
         } else {
-            String::new()
+            &[]
         };
-        anchored |= name.eq_ignore_ascii_case("anchor");
-        if rel.is_none() && name.eq_ignore_ascii_case("rel") {
-            rel = Some(value);
+        anchor |= name.eq_ignore_ascii_case(b"anchor");
+        if name.eq_ignore_ascii_case(b"rel") {
+            if rel.is_some() {
+                return None;
+            }
+            rel = Some(
+                given
+                    .split(|c| *c == b' ')
+                    .any(|kind| kind.eq_ignore_ascii_case(b"next")),
+            );
         }
     }
+    let next = rel.unwrap_or(false);
+    (!(next && anchor)).then_some(next)
 }
 
-fn parameter(text: &mut Reader) -> Option<String> {
-    if text.next_if_eq(&'"').is_none() {
-        return Some(take(text, token_char));
+fn parameter<'a>(value: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+    if expect(value, at, b'"').is_none() {
+        let token = span(value, at, token_char);
+        return (!token.is_empty()).then_some(token);
     }
-    let mut value = String::new();
-    loop {
-        match text.next()? {
-            '"' => return Some(value),
-            '\\' => value.push(text.next()?),
-            other => value.push(other),
-        }
+    let quoted = span(value, at, quoted_char);
+    expect(value, at, b'"')?;
+    Some(quoted)
+}
+
+fn expect(value: &[u8], at: &mut usize, wanted: u8) -> Option<()> {
+    (value.get(*at) == Some(&wanted)).then(|| *at += 1)
+}
+
+fn ows(value: &[u8], at: &mut usize) {
+    span(value, at, |c| c == b' ' || c == b'\t');
+}
+
+fn span<'a>(value: &'a [u8], at: &mut usize, wanted: fn(u8) -> bool) -> &'a [u8] {
+    let start = *at;
+    while value.get(*at).is_some_and(|c| wanted(*c)) {
+        *at += 1;
     }
+    value.get(start..*at).unwrap_or_default()
 }
 
-fn token_char(c: char) -> bool {
-    !(c.is_ascii_whitespace() || matches!(c, '=' | ';' | ',' | '"'))
+fn target_char(c: u8) -> bool {
+    (0x21..=0x7E).contains(&c) && !matches!(c, b'<' | b'>' | b'"')
 }
 
-fn skip(text: &mut Reader, wanted: fn(char) -> bool) {
-    while text.next_if(|c| wanted(*c)).is_some() {}
+fn token_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c)
 }
 
-fn take(text: &mut Reader, wanted: fn(char) -> bool) -> String {
-    let mut found = String::new();
-    while let Some(c) = text.next_if(|c| wanted(*c)) {
-        found.push(c);
-    }
-    found
+fn quoted_char(c: u8) -> bool {
+    (0x20..=0x7E).contains(&c) && !matches!(c, b'"' | b'\\')
 }
 
 fn safe_redirect(location: &str, loopback: bool) -> bool {
