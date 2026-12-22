@@ -621,7 +621,7 @@ def judge_update(
             current, fresh, start, None if kind == "env" else hop
         ):
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; {RECORD_AGAIN}"
+                f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule (`schedules` in hard-eng.debt.json) and starts one for the findings it adds; {RECORD_AGAIN}"
             )
         if kind == "env":
             problems += env_update_problems(root, base, current, before, not only)

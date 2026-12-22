@@ -258,7 +258,7 @@ def fix_steps(root: Path) -> str:
     )
     return (
         f"Fix its checks on branch {UPDATE_BRANCH} only with clean non-schema `environments/*.json` fixes for "
-        f"HE-ENV-CONFIG and their plan, which leave the {DEBT_FILE} schedules uncounted: commit them {where}, "
+        f"HE-ENV-CONFIG and their plan, which stay uncounted in {DEBT_FILE}: commit them {where}, "
         f"then run `{UPDATE_COMMAND}` from that worktree to push them. Fix other checks on {base} first, "
         f"{base_fix(root, tip)}. {again}"
     )
