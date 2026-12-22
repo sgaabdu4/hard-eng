@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -600,10 +601,9 @@ def test_an_extracted_part_passes_with_the_normal_section(
     ux = REAL_UX.replace(old, "".join(TAG_LINES))
     committed = {TAG: part("PriceTag"), "design/tag.png": TAG_IMAGE}
 
-    def setup(*arguments: object, **options: object) -> object:
-        return ship_setup(*arguments, **options, committed=committed)
-
-    monkeypatch.setattr("test_ui_quality.ship_setup", setup)
+    monkeypatch.setattr(
+        "test_ui_quality.ship_setup", partial(ship_setup, committed=committed)
+    )
     monkeypatch.setattr("test_ui_quality.BEFORE_BYTES", b"after-390")
     fixture, _, after = full_ship(tmp_path, monkeypatch, ux=ux)
     assert after == b"after-390"
