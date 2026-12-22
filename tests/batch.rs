@@ -2529,7 +2529,7 @@ fn a_recorded_conflict_that_does_not_agree_with_a_proof_leaves_no_proof() {
             one_of(&["a", "b"], false),
         ),
         (
-            "a conflict in the folder is not a conflict in the path",
+            "the member that lists the path stood in a tree with a conflict in the folder",
             vec![
                 here("a", &["dir/x.ts"]),
                 here("b", &[".gitattributes"]),
@@ -2543,6 +2543,42 @@ fn a_recorded_conflict_that_does_not_agree_with_a_proof_leaves_no_proof() {
             ],
             &["moved.ts"],
             one_of(&["a", "b"], false),
+        ),
+        (
+            "the folder was in conflict before the only member that lists the path",
+            vec![
+                here("a", &["other.ts"]),
+                here("b", &[".gitattributes"]),
+                here("e", &["dir/x.ts"]),
+                here("c", &["dir/x.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "e", tree("+a+b+e")),
+                ("+a+b", "c", conflict(&["dir"])),
+                ("+a+b+e", "c", conflict(&["dir/x.ts"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "e"], false),
+        ),
+        (
+            "a path in the folder was in conflict before the only member that lists it",
+            vec![
+                here("a", &["other.ts"]),
+                here("b", &[".gitattributes"]),
+                here("e", &["dir/x.ts"]),
+                here("c", &["dir/x.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "e", tree("+a+b+e")),
+                ("+a+b", "c", conflict(&["dir/x.ts"])),
+                ("+a+b+e", "c", conflict(&["dir"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "e"], false),
         ),
     ]);
 }
@@ -2565,6 +2601,24 @@ fn a_recorded_conflict_that_agrees_with_the_names_keeps_them() {
                 ("+a+b", "d", tree("+a+b+d")),
                 ("+a", "c", shared.clone()),
                 ("+a+b+d", "c", shared.clone()),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "d"], false),
+        ),
+        (
+            "one of two members that list the path stood in a tree with a conflict in the folder",
+            vec![
+                here("a", &["dir/x.ts"]),
+                here("b", &["other.ts"]),
+                here("d", &["dir/x.ts"]),
+                here("c", &["dir/x.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "d", tree("+a+b+d")),
+                ("+a", "c", conflict(&["dir"])),
+                ("+a+b+d", "c", conflict(&["dir/x.ts"])),
             ],
             &["moved.ts"],
             one_of(&["a", "d"], false),
@@ -3550,6 +3604,11 @@ const WALKS: [Walk; 9] = [
 
 const RESULTS: [Option<bool>; 3] = [None, Some(false), Some(true)];
 
+const STARTED: [&str; 2] = ["one/x.ts", "two/x.ts"];
+
+/// The two paths in an earlier conflict: the same, their folders, or a path below each.
+const EARLIER: [[&str; 2]; 3] = [STARTED, ["one", "two"], ["one/x.ts/y", "two/x.ts/y"]];
+
 /// Each conflict path has one change that starts it and one change that lists it.
 fn planted(
     trees: &[&str],
@@ -3558,7 +3617,7 @@ fn planted(
     last_here: bool,
 ) -> (Vec<(Member, bool)>, Member, Facts) {
     let listed = |by: Option<usize>| -> Vec<&str> {
-        let paths = ["p1", "p2"].into_iter().zip(lists);
+        let paths = STARTED.into_iter().zip(lists);
         paths
             .filter(|(_, one)| **one == by)
             .map(|(path, _)| path)
@@ -3569,12 +3628,12 @@ fn planted(
         .map(|place| (here(letters[place], &listed(Some(place))), true))
         .collect();
     let last = if last_here {
-        here("last", &["p1", "p2"])
+        here("last", &STARTED)
     } else {
-        member("last", &["p1", "p2"])
+        member("last", &STARTED)
     };
     let mut made = facts(
-        &[(trees[trees.len() - 1], "last", conflict(&["p1", "p2"]))],
+        &[(trees[trees.len() - 1], "last", conflict(&STARTED))],
         &[(trees[trees.len() - 1], Checked::Passed)],
     );
     made.moves = moves(&[listed(None), vec!["moved.ts"]].concat());
@@ -3654,14 +3713,16 @@ fn a_walk_with_each_earlier_join_known_names_the_change_that_starts_each_path() 
         let mut listers = vec![None];
         listers.extend((0..members).map(Some));
         for start in every(starts, 2) {
-            for (lists, passes) in every(&listers, 2)
+            let results = every(&listers, 2)
                 .into_iter()
-                .flat_map(|lists| RESULTS.map(|passes| (lists.clone(), passes)))
+                .flat_map(|lists| RESULTS.map(|passes| (lists.clone(), passes)));
+            for ((lists, passes), in_conflict) in
+                results.flat_map(|one| EARLIER.map(|paths| (one.clone(), paths)))
             {
                 let earlier: Vec<_> = trees[..members]
                     .iter()
                     .map(|at| {
-                        let paths = ["p1", "p2"].into_iter().zip(&start);
+                        let paths = in_conflict.into_iter().zip(&start);
                         let paths = paths.filter(|(_, (_, change))| at.contains(change));
                         (*at, paths.map(|(path, _)| path).collect(), passes)
                     })
@@ -3686,13 +3747,15 @@ fn a_walk_with_each_earlier_join_known_names_the_change_that_starts_each_path() 
                             && (!proved || names.len() == starters.len() && !base)
                     });
                     if !holds {
-                        wrong.push(format!("{trees:?} {start:?} {lists:?} {passes:?}: {got:?}"));
+                        wrong.push(format!(
+                            "{trees:?} {start:?} {lists:?} {passes:?} {in_conflict:?}: {got:?}"
+                        ));
                     }
                 }
             }
         }
     }
-    assert_eq!(worlds, 3_158);
+    assert_eq!(worlds, 9_474);
     let first = &wrong[..wrong.len().min(5)];
     assert!(wrong.is_empty(), "{} worlds: {first:#?}", wrong.len());
 }
