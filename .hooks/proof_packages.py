@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 import tomllib
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator
 from functools import partial
 from pathlib import Path
 from typing import TypedDict, cast
@@ -63,6 +63,12 @@ type PackageReader = Callable[[Path, Group, Gate, str], list[object]]
 type SdkReader = Callable[[Path], list[str]]
 
 
+type BunInstall = tuple[set[Path], list[object]]
+
+
+type BunReader = Callable[[Path, Path], BunInstall]
+
+
 class Unnamed(ValueError):
     """An input that the key cannot name."""
 
@@ -85,8 +91,10 @@ class Covered:
     """The files of the checkout that a key names."""
 
     def __init__(self, root: Path) -> None:
-        self.top = root.resolve()
+        self.given, self.top = Path(os.path.abspath(root)), root.resolve()
         self.names = {name for _, name in listing_pairs(held_listing(root) or "")}
+        self.packages: set[Path] = set()
+        self.modules: set[Path] = set()
 
     def lists(self, file: Path) -> bool:
         return (
@@ -101,17 +109,34 @@ class Covered:
                 return folder
         raise Unnamed
 
+    def real(self, path: Path) -> Path:
+        """A folder, when no part of its path inside the checkout is a link."""
+        place = Path(os.path.normpath(path))
+        if place.is_relative_to(self.given):
+            place = self.top / place.relative_to(self.given)
+        _need(place.is_dir())
+        _need(not place.is_relative_to(self.top) or place.resolve() == place)
+        return place
+
+    def walk(self, folder: Path) -> Iterator[tuple[str, list[str], list[str]]]:
+        """Each folder with its files, but dot folders and `node_modules`, whose places it keeps."""
+        for here, folders, files in os.walk(folder):
+            if "node_modules" in (*folders, *files):
+                self.modules.add(Path(here))
+            folders[:] = [n for n in folders if n != "node_modules" and n[0] != "."]
+            yield here, folders, files
+
     def folder(
         self, base: Path, path: str, manifest: str, code: frozenset[str] = frozenset()
     ) -> Path:
         """The folder of a path package, when the path is relative and Git lists the manifest and each code file in it."""
         folder = (base / path).resolve()
         _need(not Path(path).is_absolute() and self.lists(folder / manifest))
-        for here, folders, files in os.walk(folder):
-            folders[:] = [n for n in folders if n != "node_modules" and n[0] != "."]
+        for here, folders, files in self.walk(folder):
             links = [n for n in folders if Path(here, n).is_symlink()]
             wanted = [*links, *(n for n in files if Path(n).suffix in code)]
             _need(all(self.lists(Path(here, name).resolve()) for name in wanted))
+            self.packages.update((Path(here), *(Path(here, name) for name in wanted)))
         return folder
 
 
@@ -161,93 +186,132 @@ def _python_packages(root: Path, group: Group, gate: Gate, path: str) -> list[ob
     launcher, named = tokens[: at + 1], shell_env.get("UV_PROJECT_ENVIRONMENT")
     _need(Path(launcher[0]).name != "poetry")
     env = {**test_env(), **shell_env}
+    chosen = Path(env.get("UV_PROJECT_ENVIRONMENT", ""))
     venv = _resolve_python_venv(root, home, cwd, launcher, env, named)
     if venv is None:
         raise Unnamed
+    covered = Covered(root)
+    if chosen.name:
+        # The lookup follows the links of a named environment.
+        _need(chosen.is_absolute() or venv.is_relative_to(covered.top))
+        covered.real(chosen if chosen.is_absolute() else venv)
     config = (venv / "pyvenv.cfg").read_text()
     python = _program(str(venv / "bin/python"))
     _need(not SYSTEM_PACKAGES.search(config))
-    inside = (*_uv_paths(Covered(root), home), venv.resolve())
-    sites = sorted(venv.glob("lib/python*/site-packages"))
+    inside = (*_uv_paths(covered, home), venv.resolve())
+    sites = [covered.real(s) for s in sorted(venv.glob("lib/python*/site-packages"))]
     for link in (link for site in sites for link in _python_links(site)):
         _need(any(map(link.is_relative_to, inside)))
+    entries = [entry for site in sites for entry in site.iterdir()]
+    linked = [entry.resolve() for entry in entries if entry.is_symlink()]
+    _need(all(reached.is_relative_to(venv.resolve()) for reached in linked))
     known = [environment_identity(site, digest(config, python)) for site in sites]
     _need(known and None not in known)
     return [*known]
 
 
-def _bun_lock(covered: Covered, base: Path) -> tuple[set[Path], set[Path]]:
-    """The folders that a `bun.lock` installs for, and its path packages; each other entry is a pinned registry entry."""
+def _bun_lock(covered: Covered, base: Path) -> set[Path]:
+    """The folders that a `bun.lock` installs for, each other than its own covered by the key; each other entry is a pinned registry entry."""
     _need(not (base / "bun.lockb").exists())
     lock = cast(
         dict[str, dict[str, list[str]]],
         jsonc_config("bun.lock", (base / "bun.lock").read_text()),
     )
     _need(lock.keys() <= BUN_LOCK_KEYS)
-    paths: set[Path] = set()
+    names = {name for name in lock["workspaces"] if name}
     for entry in lock["packages"].values():
         place = entry[0].rpartition("@")[2]
         if place.startswith("workspace:") and len(entry) == 1:
-            folder = place.removeprefix("workspace:")
-            paths.add(covered.folder(base, folder, "package.json", BUN_CODE))
+            names.add(place.removeprefix("workspace:"))
         else:
             _need(len(entry) == 4 and PINNED.fullmatch(place))
             _need(BUN_HASH.fullmatch(entry[3]))
-    return {(base / name).resolve() for name in lock["workspaces"]}, paths
+    for name in names:
+        covered.real(base / name)
+    return {
+        base,
+        *(covered.folder(base, name, "package.json", BUN_CODE) for name in names),
+    }
 
 
-def _installed(
-    modules: str, stores: Sequence[Path], paths: Collection[Path]
-) -> Iterator[object]:
-    """Each package in a `node_modules` folder with the time of its install; a link must reach a path package of the lock or an installed package."""
-    if not os.path.isdir(modules):
+def _installed(modules: str, store: Path, paths: Collection[Path]) -> Iterator[object]:
+    """Each package in a real `node_modules` folder with the time of its install; a link must reach a part of a path package that the key names, or an installed package."""
+    _need(not os.path.islink(modules))
+    if not os.path.exists(modules):
         return
     with os.scandir(modules) as entries:
         for entry in sorted(entries, key=lambda found: found.name):
+            if entry.is_symlink():
+                reached = Path(entry.path).resolve()
+                _need(entry.name[0] != ".")
+                _need(reached in paths or reached.is_relative_to(store))
+                yield entry.name, os.readlink(entry.path)
+                continue
+            _need(entry.is_dir())
             if entry.name == ".bun":
                 for kept in sorted(os.listdir(entry.path)):
                     shared = "" if kept == "node_modules" else "node_modules"
                     yield kept
-                    place = os.path.join(entry.path, kept, shared)
-                    yield from _installed(place, stores, ())
+                    place = os.path.join(entry.path, kept)
+                    _need(not os.path.islink(place))
+                    yield from _installed(os.path.join(place, shared), store, ())
             elif entry.name == ".bin":
-                yield from _installed(entry.path, stores, ())
-            elif entry.is_symlink():
-                reached = Path(entry.path).resolve()
-                _need(reached in paths or any(map(reached.is_relative_to, stores)))
-                yield entry.name, os.readlink(entry.path)
+                yield from _installed(entry.path, store, ())
             elif entry.name[0] == "@":
-                yield from _installed(entry.path, stores, paths)
-            elif entry.name[0] != "." and entry.is_dir():
+                yield from _installed(entry.path, store, paths)
+            elif entry.name[0] != ".":
                 yield entry.name, entry.stat().st_mtime_ns
                 nested = os.path.join(entry.path, "node_modules")
-                yield from _installed(nested, stores, ())
+                yield from _installed(nested, store, ())
 
 
-def _bun_packages(root: Path, group: Group, gate: Gate) -> list[object]:
-    home, covered = root / group["path"], Covered(root)
+def _bun_install(root: Path, base: Path) -> BunInstall:
+    """The workspaces of the lock in this folder, and what each `node_modules` holds for them; one at any other place must belong to a lock of its own."""
+    covered = Covered(root)
+    spaces = _bun_lock(covered, base)
+    for _ in covered.walk(base):
+        pass
+    store, found = base / "node_modules", list[object]()
+    for space in sorted(spaces):
+        found.append(os.path.relpath(space, base))
+        modules = str(space / "node_modules")
+        found.extend(_installed(modules, store, covered.packages))
+    for other in sorted(covered.modules - spaces):
+        if other not in spaces:
+            more, inner = _bun_install(root, other)
+            spaces |= more
+            found.append(inner)
+    return spaces, found
+
+
+def _held_install(root: Path, base: Path) -> BunInstall:
+    key = ("bun install", str(root), str(base))
+    return keep("references", key, partial(_bun_install, root, base))
+
+
+def _bun_packages(
+    root: Path, group: Group, gate: Gate, install: BunReader
+) -> list[object]:
+    home, top = root / group["path"], root.resolve()
     folder = bun_parts(gate["command"], home)[2]
-    homes = dict.fromkeys(
-        above
-        for start in (folder.resolve(), home.resolve())
-        for above in (start, *start.parents)
-        if above.is_relative_to(covered.top)
-    )
+
+    def above(*starts: Path) -> list[Path]:
+        folders = (f for start in starts for f in (start, *start.parents))
+        return [f for f in dict.fromkeys(folders) if f.is_relative_to(top)]
+
+    homes = above(folder.resolve(), home.resolve())
     bases = [h for h in homes if any((h / name).exists() for name in BUN_LOCKS)]
-    locks = [_bun_lock(covered, base) for base in bases]
-    owned = {owned for owners, _ in locks for owned in owners}
-    paths = {path for _, found in locks for path in found}
-    modules = [h / "node_modules" for h in homes if (h / "node_modules").is_dir()]
-    _need(folder.resolve() in owned and all(m.parent in owned for m in modules))
-    stores = [base / "node_modules" for base in bases]
+    installs = [install(root, base) for base in bases]
+    owned = {space for spaces, _ in installs for space in spaces}
+    held = {h for h in above(*homes, *owned) if os.path.lexists(h / "node_modules")}
+    _need(folder.resolve() in owned and held <= owned)
     bun = managed_command(["bun"], folder)[0]
     if CI_LEAVES.is_set():
         from bun_reach import pinned_bun
 
         bun = str(pinned_bun()[1] / "bun")
     patches = [file_entry(h / str(patch)) for h in homes for patch in _patches(h)]
-    found = [entry for m in modules for entry in _installed(str(m), stores, paths)]
-    return [_program(bun), patches, found]
+    return [_program(bun), patches, [found for _, found in installs]]
 
 
 def _patches(home: Path) -> list[object]:
@@ -276,6 +340,7 @@ def _dart_packages(
     home, command = root / group["path"], " ".join(gate["command"])
     covered = Covered(root)
     base = covered.above(home, ".dart_tool/package_config.json")
+    covered.real(base / ".dart_tool")
     lock = _pub_lock(base / "pubspec.lock")
     config = json.loads((base / ".dart_tool/package_config.json").read_text())
     records = {r["name"]: unquote(r["rootUri"]) for r in config["packages"]}
@@ -304,6 +369,7 @@ def _dart_record(
         _need(HEX_HASH.fullmatch(entry["description"]["sha256"]))
         *_, hosted, _, installed = uri.rstrip("/").split("/")
         _need((hosted, installed) == ("hosted", f"{name}-{entry['version']}"))
+        _need(not os.path.islink(uri.removeprefix("file://").rstrip("/")))
         return
     folder = covered.folder(base / ".dart_tool", uri, "pubspec.yaml")
     if entry is not None:
@@ -351,14 +417,19 @@ def _pub_lock(path: Path) -> dict[str, DartEntry]:
 
 
 def _packages(
-    root: Path, group: Group, gate: Gate, path: str, sdk: SdkReader = _flutter_sdk
+    root: Path,
+    group: Group,
+    gate: Gate,
+    path: str,
+    sdk: SdkReader = _flutter_sdk,
+    install: BunReader = _bun_install,
 ) -> list[object]:
     """What the test run takes from the installed tools and packages; `Unnamed` when a part of it is not of a known form."""
     language = group.get("language")
     if language == "python":
         return _python_packages(root, group, gate, path)
     if language == "javascript":
-        return _bun_packages(root, group, gate)
+        return _bun_packages(root, group, gate, install)
     _need(language == "dart")
     return _dart_packages(root, group, gate, sdk)
 
@@ -367,5 +438,5 @@ def _held_packages(root: Path, group: Group, gate: Gate, path: str) -> list[obje
     """The packages as this check first read them, for every key but the one that proves that a run changed nothing."""
     test = path if group.get("language") == "python" else ""
     key = ("packages", str(root), group["path"], json.dumps(gate), test)
-    read = partial(_packages, root, group, gate, path, _held_sdk)
+    read = partial(_packages, root, group, gate, path, _held_sdk, _held_install)
     return keep("references", key, read)
