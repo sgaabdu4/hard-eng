@@ -199,7 +199,7 @@ fn verify_changed(
         ),
     };
     let coverage_key = || match (&source, &reuse.named, &tested.outcome) {
-        (Source::Report(parts), Some(Ok(test)), Outcome::Pass) => {
+        (Source::Report(parts), Some(Ok(test)), Outcome::Pass) if test.fault().is_none() => {
             key::coverage(loaded, test, parts).map(Some)
         }
         _ => Ok(None),
@@ -442,7 +442,7 @@ impl Reuse {
 
     fn key(&self) -> Option<&str> {
         match &self.named {
-            Some(Ok(named)) => Some(&named.key),
+            Some(Ok(named)) if named.fault().is_none() => Some(&named.key),
             _ => None,
         }
     }
@@ -491,11 +491,12 @@ impl Reuse {
     ) -> Result<(Ran, Job), CheckError> {
         let loaded = naming.loaded;
         let plans = naming.plans;
-        if let (Some(store), Some(Ok(named))) = (&self.store, &self.named) {
-            match store.lookup(&named.key) {
+        if let (Some(store), Some(key)) = (&self.store, self.key()) {
+            let key = key.to_owned();
+            match store.lookup(&key) {
                 Lookup::Hit(outputs) if outputs.len() == plans.len() => {
                     self.hit = true;
-                    let ran = restore(plans, outputs, dir, &named.key)?;
+                    let ran = restore(plans, outputs, dir, &key)?;
                     let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
                     return Ok((ran, tested));
                 }
@@ -518,11 +519,12 @@ impl Reuse {
     }
 
     fn moved(&self, naming: &Naming<'_>, tree: &str) -> bool {
-        self.key().is_some_and(|before| {
-            !naming
-                .snapshot(self.store.as_ref())
-                .is_ok_and(|after| after.finish(tree).key == before)
-        })
+        let Some(Ok(before)) = &self.named else {
+            return false;
+        };
+        !naming
+            .snapshot(self.store.as_ref())
+            .is_ok_and(|after| after.finish(tree).key == before.key)
     }
 
     fn finish(
@@ -544,6 +546,9 @@ impl Reuse {
             Ok(named) => named,
             Err(cause) => return Some(format!("result store: not used ({})", cause.0)),
         };
+        if let Some(fault) = named.fault() {
+            return Some(format!("result store: not used ({fault})"));
+        }
         let finish = |message: String| {
             if let Some(job) = coverage
                 && let Err(error) = fs::read(&job.evidence)
@@ -596,14 +601,7 @@ fn named_sources(
     })?;
     for source in files {
         let outside = || format!("R4: source {:?} is outside the test key", source.file);
-        let file = loaded
-            .root
-            .join(&source.file)
-            .canonicalize()
-            .map_err(|_| outside())?;
-        if !file.starts_with(&top) || file.starts_with(top.join(".git")) || !file.is_file() {
-            return Err(outside());
-        }
+        key::input(&top, &loaded.root.join(&source.file)).ok_or_else(outside)?;
     }
     Ok(())
 }

@@ -1258,27 +1258,12 @@ fn a_refused_extends_names_the_repair_until_the_cause_is_removed() -> Fine {
     refusals(
         "Settings",
         &[
-            ("link", FILE),
-            ("missing", FILE),
             ("missing-tsconfig", FILE),
-            ("leaves", FILE),
-            ("newline", FILE),
-            ("return", FILE),
             ("folder-tsconfig", FILE),
-            ("json", "Fix the JSON in the settings file."),
-            ("root-list", "Fix the JSON in the settings file."),
-            ("bytes", "Save the settings file as UTF-8 text."),
-            ("git-folder", GIT_FOLDER),
             ("git-folder-tsconfig", GIT_FOLDER),
-            ("chain", "Reduce the settings chain to at most 64 files."),
-            ("circle", "Remove the extends value that makes the circle."),
-            ("entry", EXTENDS),
             ("entry-tsconfig", EXTENDS),
-            ("value", EXTENDS),
             ("value-tsconfig", EXTENDS),
-            ("null", EXTENDS),
             ("null-tsconfig", EXTENDS),
-            ("list", EXTENDS),
             ("list-tsconfig", EXTENDS),
         ],
     )
@@ -1289,18 +1274,42 @@ fn a_refused_package_setting_names_the_repair_until_the_cause_is_removed() -> Fi
     refusals(
         "Settings",
         &[
+            ("package-file-tsconfig", RELATIVE),
+            ("package-path-tsconfig", RELATIVE),
+            ("package-name-tsconfig", RELATIVE),
+        ],
+    )
+}
+
+#[test]
+fn a_fault_in_a_file_that_only_tests_read_runs_them_again_until_its_step_is_done() -> Fine {
+    each_case(
+        &[
+            ("link", FILE),
+            ("missing", FILE),
+            ("leaves", FILE),
+            ("newline", FILE),
+            ("return", FILE),
+            ("json", "Fix the JSON in the settings file."),
+            ("root-list", "Fix the JSON in the settings file."),
+            ("bytes", "Save the settings file as UTF-8 text."),
+            ("git-folder", GIT_FOLDER),
+            ("chain", "Reduce the settings chain to at most 64 files."),
+            ("circle", "Remove the extends value that makes the circle."),
+            ("entry", EXTENDS),
+            ("value", EXTENDS),
+            ("null", EXTENDS),
+            ("list", EXTENDS),
             ("absolute", RELATIVE),
             ("backslash", RELATIVE),
             ("linked-package", RELATIVE),
             ("package-file", RELATIVE),
-            ("package-file-tsconfig", RELATIVE),
             ("package-path", RELATIVE),
-            ("package-path-tsconfig", RELATIVE),
             ("package-name", RELATIVE),
-            ("package-name-tsconfig", RELATIVE),
             ("package-own", RELATIVE),
             ("package-import", RELATIVE),
         ],
+        runs_again,
     )
 }
 
@@ -1364,16 +1373,25 @@ fn snapshot(repo: &ws::Repo) -> Result<hard_eng::key::Snapshot, hard_eng::key::U
     hard_eng::key::snapshot(&inputs, None)
 }
 
+fn settings_fault(repo: &ws::Repo) -> Result<Option<String>, Box<dyn Error>> {
+    let found = snapshot(repo).map_err(|cause| cause.0)?;
+    Ok(found.fault().map(|cause| cause.0.clone()))
+}
+
 fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
+    each_case(cases, |case, repair| refusal(part, case, repair))
+}
+
+fn each_case(cases: &[(&str, &str)], check: impl Fn(&str, &str) -> Fine + Sync) -> Fine {
+    let check = &check;
     let mut wrong = Vec::new();
     for group in cases.chunks(4) {
         std::thread::scope(|scope| {
             let runs: Vec<_> = group
                 .iter()
                 .map(|&(case, repair)| {
-                    let run = scope.spawn(move || {
-                        refusal(part, case, repair).map_err(|error| error.to_string())
-                    });
+                    let run =
+                        scope.spawn(move || check(case, repair).map_err(|error| error.to_string()));
                     (case, run)
                 })
                 .collect();
@@ -1388,6 +1406,41 @@ fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
+}
+
+fn runs_again(case: &str, step: &str) -> Fine {
+    let mut repo = ws::ready(&format!("owed-again-{case}"))?;
+    settings_input(&mut repo, case)?;
+    let file = format!("packages/shared/{}", config_name(case));
+    let why = settings_fault(&repo)?.ok_or("no fault")?;
+    assert!(
+        why.contains(&file) || case == "chain" || case == "circle",
+        "{case}: {why}"
+    );
+    let verify = |repo: &ws::Repo, note: &str, runs: bool| -> Fine {
+        let out = repo.run("verify")?;
+        let said = ws::text(&out.stdout);
+        assert_eq!(last(&out, 0, true), ALL, "{case}");
+        assert!(said.contains(note), "{case}: {said}");
+        let ran = started(repo, &[jobs::TEST, jobs::COVERED])?;
+        assert_eq!(ran.len(), if runs { 2 } else { 0 }, "{case}: {ran:?}");
+        Ok(())
+    };
+    let fault = format!("result store: not used ({why}. {step})");
+    let debt = last(&repo.run("check")?, 0, false);
+    assert!(
+        debt.starts_with("4 passed here, 0 failed, 2 owed: js-test"),
+        "{case}: {debt}"
+    );
+    verify(&repo, &fault, true)?;
+    repo.run("check")?;
+    verify(&repo, &fault, true)?;
+    let records = repo.records.clone();
+    do_the_step(&mut repo, case, &records)?;
+    fs::remove_dir_all(&repo.records)?;
+    repo.run("check")?;
+    verify(&repo, "miss, stored, key ", true)?;
+    verify(&repo, "result store: hit, key ", false)
 }
 
 fn failing(case: &str, host: &str) -> &'static [&'static str] {
@@ -1423,8 +1476,8 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
             "packages/shared/src/tag.ts is a link, or lies behind a link, or is not a regular file"
                 .into()
         }
-        Ok(_) => return Err("no refusal".into()),
-        Err(cause) => cause.0.replace(['\r', '\n'], " "),
+        Ok(found) => found.fault().ok_or("no refusal")?.0.clone(),
+        Err(cause) => cause.0,
     };
     let expected: Vec<_> = JOBS
         .into_iter()
@@ -1786,10 +1839,8 @@ fn check_extends_forms(place: &str) -> Fine {
                 assert_ne!(before, key()?, "{place} {name}: {end} is not in the key");
             }
             Key::Refuses(why) => {
-                let cause = snapshot(&repo)
-                    .err()
-                    .ok_or_else(|| format!("{place} {name}: accepted"))?
-                    .0;
+                let cause =
+                    settings_fault(&repo)?.ok_or_else(|| format!("{place} {name}: accepted"))?;
                 let shown = value
                     .as_str()
                     .map_or_else(|| value.to_string(), str::to_owned);
@@ -2112,7 +2163,7 @@ fn the_extends_key_is_read_as_the_pinned_compiler_reads_it_or_is_refused() -> Fi
     place(&root, "two.json", Entry::Regular)?;
     for (body, may_pass) in [
         (r#"{"extends":"./one.json"}"#, true),
-        (r#"{"extends":"./one.json","extends":"./two.json"}"#, true),
+        (r#"{"extends":"./one.json","extends":"./two.json"}"#, false),
         (r#"{"ext\u0065nds":"./one.js\u006fn"}"#, true),
         (r#"{"EXTENDS":"./one.json","extends":"./two.json"}"#, true),
         (r#"{"Extends":"./one.json"}"#, true),
@@ -2398,7 +2449,7 @@ fn a_refused_base_is_told_on_one_line_with_a_step_that_fits_its_cause() -> Fine 
         ),
         (
             "./.git",
-            format!("the key does not read .git, because it is or lies in .git. {GIT_FOLDER}"),
+            format!("own.json extends .git, and the key does not read .git. {GIT_FOLDER}"),
         ),
     ] {
         fs::write(root.join("own.json"), format!(r#"{{"extends":"{base}"}}"#))?;

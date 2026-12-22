@@ -8,12 +8,17 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod settings;
+pub(crate) use settings::{Verdicts, type_job_reads};
+
 const FILE_BATCH: usize = 256;
 
 pub(crate) struct Disk {
     pub(super) digest: String,
     pub(super) files: usize,
     pub(super) changed: Option<String>,
+    prefix: String,
+    verdicts: Verdicts,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -243,7 +248,30 @@ impl Disk {
         if !installed(project, &root) {
             return Err(Repair::Install.refuse("nothing is installed"));
         }
-        Self::scan(&root, prefix, store, |_| Ok(()))
+        Self::tree(&root, prefix, store)
+    }
+
+    fn tree(root: &Path, prefix: &Path, store: Option<&Store>) -> Result<Self, Unnamed> {
+        let (mut disk, entries) = Self::scan(root, prefix, store, |_| Ok(()))?;
+        disk.prefix = text_of(prefix)?.to_owned();
+        disk.verdicts = settings::verdicts(root, &disk.prefix, &entries)?;
+        Ok(disk)
+    }
+
+    pub(super) fn knows(&self, file: &str) -> bool {
+        self.verdicts.contains_key(&join(&self.prefix, file))
+    }
+
+    pub(super) fn fault(&self) -> Option<&Unnamed> {
+        self.verdicts.values().flatten().next()
+    }
+
+    pub(super) fn type_fault(&self, file: &str) -> Option<&Unnamed> {
+        let path = join(&self.prefix, file);
+        self.verdicts
+            .get(&path)?
+            .as_ref()
+            .filter(|_| type_job_reads(&self.prefix, &path, &self.verdicts))
     }
 
     pub(crate) fn directory(
@@ -251,7 +279,7 @@ impl Disk {
         store: Option<&Store>,
         validate: impl FnMut(&Path) -> Result<(), Unnamed>,
     ) -> Result<String, Unnamed> {
-        Self::scan(root, Path::new(""), store, validate).map(|disk| disk.digest)
+        Self::scan(root, Path::new(""), store, validate).map(|(disk, _)| disk.digest)
     }
 
     fn scan(
@@ -259,7 +287,7 @@ impl Disk {
         prefix: &Path,
         store: Option<&Store>,
         mut validate: impl FnMut(&Path) -> Result<(), Unnamed>,
-    ) -> Result<Self, Unnamed> {
+    ) -> Result<(Self, Vec<Entry>), Unnamed> {
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
         let mut current = Index::start(text_of(prefix)?.to_owned());
@@ -291,10 +319,8 @@ impl Disk {
             }
         })?;
         let mut changed = None;
-        if let Some(last) = old.as_ref()
-            && last.matches(&current)
-        {
-            current.digest.clone_from(&last.digest);
+        if old.as_ref().is_some_and(|last| last.matches(&current)) {
+            current = old.unwrap_or_default();
         } else {
             let empty = Index::default();
             let prior = old.as_ref().unwrap_or(&empty);
@@ -318,11 +344,14 @@ impl Disk {
         }
         let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
         eprintln!("disk walk: {} us", started.elapsed().as_micros());
-        Ok(Self {
+        let disk = Self {
             digest: current.digest,
             files,
             changed,
-        })
+            prefix: String::new(),
+            verdicts: Verdicts::new(),
+        };
+        Ok((disk, current.entries))
     }
 }
 
@@ -403,17 +432,19 @@ fn walk(
             let target = entry.path().canonicalize().map_err(|_| {
                 Repair::Link.refuse(format!("{rule}: the link {path} points at nothing"))
             })?;
-            if !target.starts_with(root) || target.starts_with(root.join(".git")) {
-                return Err(Repair::Link.refuse(format!(
-                    "{rule}: the link {path} points outside the project"
-                )));
-            }
+            let inside = target
+                .strip_prefix(root)
+                .ok()
+                .filter(|target| crate::plain::is_inside(target))
+                .ok_or_else(|| {
+                    Repair::Link.refuse(format!(
+                        "{rule}: the link {path} points outside the project"
+                    ))
+                })?;
             format!(
                 "link {:?} {:?}",
                 text_of(&fs::read_link(entry.path()).map_err(error)?)?,
-                target
-                    .strip_prefix(root)
-                    .map_err(|_| Repair::Link.refuse("link leaves repository"))?
+                inside
             )
         } else if kind.is_file() {
             String::new()
@@ -717,7 +748,7 @@ mod tests {
         let store = super::Store::new(folder.path().join("store"));
         let digest = |prefix: &str, cache| {
             super::Disk::scan(&root, std::path::Path::new(prefix), cache, |_| Ok(()))
-                .map(|d| d.digest)
+                .map(|(disk, _)| disk.digest)
                 .map_err(|e| e.0)
         };
         let first = digest("one", Some(&store))?;

@@ -1740,7 +1740,7 @@ fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
     check_store(&repo, true)?;
     write(&repo.root, path, r#"{"extends":"/outside.json"}"#)?;
     check_store(&repo, false)?;
-    check_store(&repo, false)?;
+    check_store(&repo, true)?;
     Ok(())
 }
 
@@ -1921,17 +1921,16 @@ fn a_compiled_file_outside_the_project_keeps_types_unstored() -> Fine {
     repo.append(MONEY,"\nimport { outside } from \"../../../../outside\";\nexport const checked: number = outside;\n")?;
     for _ in 0..2 {
         let out = repo.run("check")?;
-        assert!(out.status.success(), "{}", say(&out));
+        let step = "outside.ts is outside the project or in .git, but the type job reads it. Move the file into the project. (js-types)";
+        assert!(
+            !out.status.success() && say(&out).contains(step),
+            "{}",
+            say(&out)
+        );
         let record = record_of(&repo, "js-types")?;
+        assert_eq!(record.result, Outcome::Failure);
         assert!(!repo.store().join(record.inputs).exists());
     }
-    fs::write(outside, "export const outside = 'bad';\n")?;
-    let out = repo.run("check")?;
-    assert!(
-        !out.status.success() && say(&out).contains("TS2322"),
-        "{}",
-        say(&out)
-    );
     Ok(())
 }
 
@@ -2532,7 +2531,7 @@ fn a_probe_setting_that_cannot_be_named_keeps_coverage_out_of_the_store() -> Fin
             record_of(&repo, COVER)?.evidence,
             Evidence::ToolReport { .. }
         ));
-        assert_eq!(entries(&repo).len(), 1);
+        assert_eq!(entries(&repo), Vec::<String>::new());
     }
     Ok(())
 }
