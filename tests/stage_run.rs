@@ -584,6 +584,7 @@ fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
         pulls: Some(json!([pull(7, &repo.head, true, BRANCH, &repo.before)])),
         compare: Some(json!({
             "status": "ahead",
+            "behind_by": 0,
             "base_commit": {"sha": repo.before},
             "merge_base_commit": {"sha": repo.before}
         })),
@@ -863,6 +864,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
     let mut world = whole.clone();
     world.compare = Some(json!({
         "status": "diverged",
+        "behind_by": 1,
         "base_commit": {"sha": before},
         "merge_base_commit": {"sha": repo.forced}
     }));

@@ -568,6 +568,7 @@ fn judged(
             base_branch: push.base_branch(),
             release_branch: "",
             pushed: push.after(),
+            before,
             candidates: &candidates,
             jobs: &specs,
         },

@@ -1,5 +1,5 @@
 # Made by running comparison() of tests/stage_host.rs in a scratch clone whose src/host.rs and src/stage_host.rs are those of c0e417638 (round 1); c covered, r run, f refused, for the sides alone, clean, doubled artifact, two records and doubled job (table rows: each side over the six inputs).
-# The request moved from runs.workflow_runs[].pull_requests to the commit pulls reply: its 34 keys are renamed to pulls[] with their round one codes, and the 3 lines of the list itself are removed: an empty list is a fact row, and an absent or null list is a reply that cannot be read.
+# The request moved from runs.workflow_runs[].pull_requests to the commit pulls reply: its 34 keys are renamed to pulls[] with their round one codes, and the 3 lines of the list itself are removed: an empty list is a fact row, and an absent or null list is a reply that cannot be read. The 4 lines of pulls[].base.sha are removed: the base of a push is the commit before it, so the reader does not read that field.
 field runs.total_count another value: rcccc
 field runs.total_count absent: rcccc
 field runs.total_count null: rcccc
@@ -70,10 +70,6 @@ field pulls[].base.ref another value: rcccc
 field pulls[].base.ref absent: rcccc
 field pulls[].base.ref null: rcccc
 field pulls[].base.ref empty: rcccc
-field pulls[].base.sha another value: rcrrc
-field pulls[].base.sha absent: rcccc
-field pulls[].base.sha null: rcccc
-field pulls[].base.sha empty: rcrrc
 field pulls[].base.repo another value: ccrrc
 field pulls[].base.repo absent: ccrrc
 field pulls[].base.repo null: ccrrc
