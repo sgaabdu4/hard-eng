@@ -81,6 +81,29 @@ def test_the_join_needs_the_report_of_each_shard(
     )
 
 
+def test_the_job_list_the_gates_file_and_the_join_agree(tmp_path: Path) -> None:
+    config: GateConfig = json.loads((SOURCE / "hard-eng.gates.json").read_text())
+    workflow = yaml.safe_load((SOURCE / ".github/workflows/hard-eng.yml").read_text())
+    listed = workflow["jobs"]["tests"]["strategy"]["matrix"]["shard"]
+    [group] = shards.shard_groups(config_groups(config), "merge")
+    [gate] = group["checks"]
+    assert listed == list(range(1, gate["shards"] + 1))
+    for number in listed:
+        folder = shards.shard_folder(tmp_path, str(number), group)
+        for name, text in (
+            ("shard-files.txt", f"tests/test_{number}.py\n"),
+            (gate["report"]["tests"], junit_text(f"case_{number}")),
+            (gate["report"]["coverage"], cov_json({number}, len(listed))),
+        ):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+    shards.merge_reports(tmp_path, group, gate, gate["command"])
+    joined = (tmp_path / gate["report"]["tests"]).read_text()
+    assert [int(number) for number in re.findall(r"case_(\d+)", joined)] == listed
+    covered = json.loads((tmp_path / gate["report"]["coverage"]).read_text())
+    assert covered["files"]["lib.py"]["executed_lines"] == listed
+
+
 @pytest.mark.parametrize("count", COUNTS)
 def test_the_stored_times_read_the_report_of_each_shard(
     tmp_path: Path, count: int
