@@ -118,6 +118,7 @@ fn answer(
     let mut chunk = [0u8; 1024];
     while !request.windows(4).any(|window| window == b"\r\n\r\n") {
         match stream.read(&mut chunk) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => break,
             Ok(count) => request.extend_from_slice(&chunk[..count]),
         }
