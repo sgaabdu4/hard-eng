@@ -324,6 +324,7 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
     if newer:
         second = newer_release(source, monkeypatch, "second update")
     else:
+        second = ""
         monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     kept = late = git(target, "rev-parse", BRANCH)
     if pushed == "ahead":
