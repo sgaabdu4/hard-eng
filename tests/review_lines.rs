@@ -384,6 +384,24 @@ fn every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order() -> Result
     Ok(())
 }
 
+#[test]
+fn a_cut_name_that_git_can_complete_is_no_name_of_a_commit() -> Result<(), Box<dyn Error>> {
+    let root = scratch("review-lines-cut-name")?;
+    let mut commits = Commits::new(&root, "sha256")?;
+    commits.add(&[], &[]);
+    let ids = commits.ids()?;
+    let whole = ids[0].as_str();
+    let cut = whole.get(..40).ok_or("short id")?;
+    assert_eq!(hard_eng::git::resolve(&root, cut)?, whole);
+    let not_local = |commit| Err(vec![Fault::NotLocal(commit)]);
+    assert_eq!(round_lines(&root, cut, &[whole]), not_local(Commit::Base));
+    assert_eq!(
+        round_lines(&root, whole, &[cut]),
+        not_local(Commit::Head(1))
+    );
+    Ok(())
+}
+
 /// The next fault in the list; a new fault does not compile here before it has its own row.
 fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
     let head = Commit::Head(2);
