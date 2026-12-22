@@ -198,6 +198,7 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     NoApprovedProvider,
+    ProviderName,
     NoAttempt,
     ModelStopWithNoModel,
 }
@@ -206,6 +207,7 @@ impl Fault {
     pub fn word(self) -> &'static str {
         match self {
             Fault::NoApprovedProvider => "no-approved-provider",
+            Fault::ProviderName => "bad-provider-name",
             Fault::NoAttempt => "no-attempt",
             Fault::ModelStopWithNoModel => "model-stop-with-no-model",
         }
@@ -215,6 +217,9 @@ impl Fault {
 pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
     let approved = match uses {
         Uses::Model { approved: [] } => return Err(Fault::NoApprovedProvider),
+        Uses::Model { approved } if !approved.iter().all(|name| is_name(name)) => {
+            return Err(Fault::ProviderName);
+        }
         Uses::Model { approved } => *approved,
         Uses::Runner if attempts.iter().any(is_model_stop) => {
             return Err(Fault::ModelStopWithNoModel);
@@ -316,8 +321,7 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         approved,
         provider,
     } = now;
-    let is_base = is_digest(settings) && settings == base_settings;
-    if *settings != record.settings && !is_base {
+    if !is_digest(settings) || settings != base_settings {
         return Handoff::Refused(Refusal::Settings);
     }
     let may_run = match (provider, &record.cause) {
@@ -325,7 +329,7 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         (None, Cause::RunnerStopped { .. }) => true,
         (None, Cause::Model { .. }) => false,
     };
-    if !may_run {
+    if !may_run || !approved.iter().all(|name| is_name(name)) {
         return Handoff::Refused(Refusal::Provider);
     }
     let again = record
