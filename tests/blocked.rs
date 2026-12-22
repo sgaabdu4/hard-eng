@@ -1912,7 +1912,7 @@ fn a_stopped_runner_holds_all_the_work_that_needs_the_blocked_part() -> Outcome 
 }
 
 #[test]
-fn a_model_cause_of_a_dropped_job_holds_the_other_waiting_work_and_asks_for_no_provider() -> Outcome
+fn a_model_cause_of_a_dropped_job_holds_the_other_waiting_work_and_asks_for_a_provider() -> Outcome
 {
     for kind in KINDS {
         let action = if kind == Kind::SignIn {
@@ -1923,13 +1923,31 @@ fn a_model_cause_of_a_dropped_job_holds_the_other_waiting_work_and_asks_for_no_p
         let waiting = vec![left("review", true), left("test", true)];
         let mut case = case(&facts(vec![model("provider-a", kind)], waiting))?;
         case.lists.jobs.retain(|job| job != "review");
-        case.provider = None;
         assert_eq!(
             resumed(&case),
             runs(&both_done(), &[], &["test"], &[], &[action]),
             "{kind:?}"
         );
+        let saved = Blocked::from_json(&case.record)?;
+        for (approved, provider, step) in [
+            (&["provider-b"][..], Some("provider-z"), WAIT_OR_CHOOSE),
+            (&["provider-b"], Some("provider-a"), WAIT_OR_CHOOSE),
+            (&["provider-b"], None, WAIT_OR_CHOOSE),
+            (&[], Some("provider-z"), APPROVE_PROVIDER),
+            (&[], None, APPROVE_PROVIDER),
+        ] {
+            case.lists.approved = approved.iter().map(|name| (*name).into()).collect();
+            case.provider = provider.map(Into::into);
+            assert_eq!(
+                resumed(&case),
+                refused([Refusal::Provider], &[step]),
+                "{kind:?} {approved:?} {provider:?}"
+            );
+            let shown = saved.next(&case.lists.known(), &case.inputs);
+            assert_eq!(shown, Ok(vec![step]), "{kind:?} {approved:?}");
+        }
         case.lists.approved = vec!["provider-b".into()];
+        case.provider = Some("provider-b".into());
         assert_eq!(
             resumed(&case),
             runs(&both_done(), &["test"], &[], &[], &[Next::DoLeftWork]),
@@ -2251,7 +2269,7 @@ impl Row<'_> {
     }
 
     fn asks(&self) -> bool {
-        self.is_listed("review") && self.stops.iter().any(|stop| stop.model.is_some())
+        !self.waiting().is_empty() && self.stops.iter().any(|stop| stop.model.is_some())
     }
 
     fn waits_for(&self, action: Next) -> bool {
@@ -2442,7 +2460,7 @@ fn every_answer_follows_the_present_lists() -> Outcome {
             }
         }
     }
-    assert_eq!((count, refused), (83_200, 28_800));
+    assert_eq!((count, refused), (83_200, 50_400));
     Ok(())
 }
 
@@ -2624,7 +2642,7 @@ fn a_changed_base_never_makes_a_good_record_unreadable_and_decides_the_work() ->
                         Handoff::Refused(refused) => refused.why,
                         Handoff::Resume(_) => BTreeSet::new(),
                     };
-                    let is_refused = !stays && listed("review");
+                    let is_refused = !stays && has_waiting;
                     let wanted = is_refused.then_some(Refusal::Provider);
                     assert_eq!(why, wanted.into_iter().collect(), "{name:?}");
                 }
@@ -2968,7 +2986,7 @@ fn a_refused_resume_still_shows_what_to_do_by_the_lists_now() -> Outcome {
             &["review"],
             &[START_RUNNER, WAIT_OR_CHOOSE],
         ),
-        (&["provider-c"], &["test"], &[START_RUNNER]),
+        (&["provider-c"], &["test"], &[START_RUNNER, WAIT_OR_CHOOSE]),
         (
             &["provider-c"],
             &["review"],
