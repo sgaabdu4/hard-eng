@@ -426,15 +426,17 @@ fn run_fault(
             .sha
             .as_deref()
             .ok_or("runs.workflow_runs[].referenced_workflows[].sha")?;
-        let pinned = commit_id(sha) && path.ends_with(&format!("@{sha}"));
-        let here = sha == run.head_sha
-            && path
+        let pinned = path.split_once('@').is_some_and(|(text, commit)| {
+            let here = text
                 .to_ascii_lowercase()
                 .starts_with(&format!("{}/", ask.repo.to_ascii_lowercase()));
-        holds(
-            pinned || here,
-            "runs.workflow_runs[].referenced_workflows[].sha",
-        )?;
+            !text.is_empty()
+                && commit.len() == 40
+                && commit_id(commit)
+                && commit == sha
+                && (!here || commit == run.head_sha)
+        });
+        holds(pinned, "runs.workflow_runs[].referenced_workflows[].sha")?;
     }
     holds(
         run.head_commit
