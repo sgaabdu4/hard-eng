@@ -14,9 +14,10 @@ from plan_parent import (
     each_stage,
     fault_entries,
     judged_plans,
+    names_seen,
     scope_problem,
 )
-from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
+from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep, left_out
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -85,21 +86,9 @@ def plan_files(root: Path) -> list[Path]:
 
 
 def _plan_files(root: Path) -> list[Path]:
-    names = subprocess.check_output(
-        [
-            *GIT_LISTING,
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            ":(icase)plan.md",
-            ":(icase,glob)features/**/plan.md",
-        ],
-        cwd=root,
-        text=True,
-    )
+    args = (*GIT_LISTING[1:], "ls-files", "--cached", "--others", "--exclude-standard")
+    places = (":(icase)plan.md", ":(icase,glob)features/**/plan.md")
+    names = _git_output(root, *args, "-z", "--", *places, *left_out())
     return [
         root / name
         for name in sorted(set(names.split("\0")) - {""})
@@ -664,6 +653,8 @@ def _is_test(path: PurePosixPath) -> bool:
 
 
 def _git_output(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    if args[0] == "diff" and args[-1] == "--":
+        args = (*args, *left_out())
     return subprocess.check_output(
         ["git", *args], cwd=root, env=env, text=True, stderr=subprocess.DEVNULL
     )
@@ -918,9 +909,8 @@ def validate_decisions(root: Path, base: str | None = None) -> None:
     if accepted := accepted_decisions(root):
         before: list[str] = []
         try:
-            before = _git_output(
-                root, "ls-tree", "-r", "--name-only", "-z", point
-            ).split("\0")
+            listed = _git_output(root, "ls-tree", "-r", "--name-only", "-z", point)
+            before = names_seen(listed.split("\0"))
         except (subprocess.CalledProcessError, OSError):
             pass
         now = regular_files(root, listed_with_blobs(root))[1]

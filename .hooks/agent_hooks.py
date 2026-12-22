@@ -19,6 +19,7 @@ from project_files import (
     NIGHTLY_UNCONFIGURED,
     PROBLEMS_HEADER,
     keeping,
+    left_out,
     problem_note,
 )
 
@@ -435,20 +436,20 @@ def live_siblings(state: Path) -> list[str]:
 
 
 def untracked(root: Path) -> list[str]:
-    return subprocess.check_output(
-        [*GIT_LISTING, "ls-files", "-z", "--others", "--exclude-standard"],
-        cwd=root,
-        text=True,
-    ).split("\0")
+    listing = [*GIT_LISTING, "ls-files", "-z", "--others", "--exclude-standard"]
+    return subprocess.check_output([*listing, *left_out()], cwd=root, text=True).split(
+        "\0"
+    )
 
 
 def dirty_files(
     root: Path, base: str, others: Callable[[], list[str]] | None = None
 ) -> dict[str, str]:
     """Content hash of each file differing from base; absent files hash to ''."""
-    names = subprocess.check_output(
-        ["git", "diff", "--name-only", "-z", base, "--"], cwd=root, text=True
-    ).split("\0")
+    listing = ["git", "diff", "--name-only", "-z", base, "--"]
+    names = subprocess.check_output([*listing, *left_out()], cwd=root, text=True).split(
+        "\0"
+    )
     names += others() if others else untracked(root)
     digests = dict.fromkeys(set(names) - {""}, "")
     for name in digests:
