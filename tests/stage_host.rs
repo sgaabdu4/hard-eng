@@ -21,6 +21,7 @@ const TOOL_LOCK: &str = "tools.lock.json";
 const BASE_BRANCH: &str = "develop";
 const RELEASE_BRANCH: &str = "main";
 const RUN: u64 = 200;
+const PUSHED: &str = "5555555555555555555555555555555555555555";
 const LINT: &str = "js-lint";
 const TYPES: &str = "js-types";
 const TEST: &str = "js-test";
@@ -383,6 +384,7 @@ fn zip_of(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Box<dyn Error>> {
 
 #[derive(Default)]
 struct World {
+    pulls: Value,
     runs: Value,
     jobs: Value,
     compare: Value,
@@ -417,12 +419,14 @@ fn world(
             "sha": commits.head
         }],
         "head_commit": {"id": commits.head, "tree_id": head_tree},
-        "pull_requests": [{
-            "number": 3,
-            "head": {"ref": "task", "sha": commits.head, "repo": {"id": 1, "url": "u", "name": "name"}},
-            "base": {"ref": BASE_BRANCH, "sha": commits.base, "repo": {"id": 1, "url": "u", "name": "name"}}
-        }]
+        "pull_requests": []
     });
+    let pulls = json!([{
+        "number": 3,
+        "merged_at": "2026-12-22T01:34:10Z",
+        "head": {"ref": "task", "sha": commits.head, "repo": {"id": 1, "url": "u", "name": "name"}},
+        "base": {"ref": BASE_BRANCH, "sha": commits.base, "repo": {"id": 1, "url": "u", "name": "name"}}
+    }]);
     if shape == Shape::AnotherRepository {
         run["head_repository"] = json!({"full_name": "someone/name"});
     }
@@ -497,6 +501,7 @@ fn world(
         ]
     });
     Ok(World {
+        pulls,
         runs,
         jobs: jobs_reply,
         compare: json!({
@@ -517,13 +522,13 @@ const SECOND_ARCHIVES: [u64; 2] = [19, 20];
 fn second_world(commits: &Commits, jobs: &[(&str, Class)]) -> Result<World, Box<dyn Error>> {
     let head = commits.same_tree.as_str();
     let mut second = world(commits, jobs, Earlier::Passed, Shape::Whole, None)?;
+    second.pulls[0]["head"]["sha"] = json!(head);
+    second.pulls[0]["head"]["ref"] = json!("task-two");
     let run = &mut second.runs["workflow_runs"][0];
     run["id"] = json!(SECOND_RUN);
     run["head_sha"] = json!(head);
     run["head_branch"] = json!("task-two");
     run["head_commit"]["id"] = json!(head);
-    run["pull_requests"][0]["head"]["sha"] = json!(head);
-    run["pull_requests"][0]["head"]["ref"] = json!("task-two");
     run["referenced_workflows"][0]["path"] =
         json!(format!("{REPO}/.github/workflows/reuse.yml@{head}"));
     run["referenced_workflows"][0]["sha"] = json!(head);
@@ -658,7 +663,23 @@ fn listed(world: &World, id: u64) -> bool {
         .is_some_and(|items| items.iter().any(|item| item["id"].as_u64() == Some(id)))
 }
 
+fn requests_of(world: &World) -> Value {
+    match (&world.pulls, &world.second) {
+        (Value::Array(first), Some((_, second))) => Value::Array(
+            first
+                .iter()
+                .chain(second.pulls.as_array().into_iter().flatten())
+                .cloned()
+                .collect(),
+        ),
+        _ => world.pulls.clone(),
+    }
+}
+
 fn answer_of(world: &World, target: &str, port: u16) -> Option<Reply> {
+    if target == format!("/repos/owner/name/commits/{PUSHED}/pulls?per_page=100") {
+        return Some(Reply::json(&requests_of(world)));
+    }
     if let Some((head, second)) = &world.second {
         if target.contains("/actions/runs?") {
             if target.contains(&format!("head_sha={head}&")) {
@@ -697,7 +718,7 @@ fn answer_of(world: &World, target: &str, port: u16) -> Option<Reply> {
         if rest == format!("/actions/runs/{id}/artifacts?per_page=100") {
             return Some(Reply::json(&world.artifacts));
         }
-        let base = run["pull_requests"][0]["base"]["sha"].as_str();
+        let base = world.pulls[0]["base"]["sha"].as_str();
         let head = run["head_sha"].as_str();
         if let (Some(base), Some(head)) = (base, head)
             && rest == format!("/compare/{base}...{head}?per_page=1")
@@ -759,6 +780,7 @@ fn ask<'a>(commits: &'a Commits, candidates: &'a [String], jobs: &'a [JobSpec]) 
         tool_lock: TOOL_LOCK,
         base_branch: BASE_BRANCH,
         release_branch: RELEASE_BRANCH,
+        pushed: PUSHED,
         candidates,
         jobs,
     }
@@ -893,7 +915,7 @@ fn a_record_written_for_a_closed_request_with_another_base_covers_only_a_tree_jo
             Shape::Whole,
             None,
         )?;
-        open.runs["workflow_runs"][0]["pull_requests"][0]["number"] = json!(11);
+        open.pulls[0]["number"] = json!(11);
         let mut closed = written_record(
             LINT,
             class,
@@ -955,6 +977,7 @@ const RUNS_UNREAD: &str = "runs: the reply is missing, unreadable or cut short";
 const JOBS_UNREAD: &str = "jobs: the reply is missing, unreadable or cut short";
 const COMPARE_UNREAD: &str = "compare: the reply is missing or unreadable";
 const ARTIFACTS_UNREAD: &str = "artifacts: the reply is missing, unreadable or cut short";
+const PULLS_UNREAD: &str = "pulls: the reply is missing, unreadable or cut short";
 const NO_RUN: &str = "runs.workflow_runs[]: no request run of the workflow";
 const DOWNLOAD: &str = "the archive cannot be downloaded";
 const RUN_CONCLUSION: &str = "runs.workflow_runs[].conclusion";
@@ -1202,14 +1225,14 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
             };
             assert_eq!(call.authorization.as_deref(), token, "{call:?}");
         }
-        counts.push((seen.len(), read * (4 + 2 * host_jobs) + refused));
+        counts.push((seen.len(), 1 + read * (4 + 2 * host_jobs) + refused));
     }
     for (seen, formula) in &counts {
         assert_eq!(seen, formula, "{counts:?}");
     }
     assert_eq!(
         counts.iter().map(|(seen, _)| *seen).collect::<Vec<_>>(),
-        vec![6, 8, 8, 9, 7]
+        vec![7, 9, 9, 10, 8]
     );
     Ok(())
 }
@@ -1259,19 +1282,26 @@ fn record_blob(commits: &Commits, names: &[(&str, &str)]) -> Result<Vec<u8>, Box
 fn fact_rows() -> Vec<FactRow> {
     vec![
         FactRow {
-            fact: "the run names two requests",
+            fact: "the pushed commit has two requests with the head",
             edit: |w, _| {
-                let pull = w.runs["workflow_runs"][0]["pull_requests"][0].clone();
-                w.runs["workflow_runs"][0]["pull_requests"] = json!([pull.clone(), pull]);
+                let pull = w.pulls[0].clone();
+                w.pulls = json!([pull.clone(), pull]);
                 Ok(())
             },
-            then: Then::Gap(None, "runs.workflow_runs[].pull_requests"),
+            then: Then::Gap(None, "pulls[].head.sha: named twice"),
+        },
+        FactRow {
+            fact: "the pushed commit has no request",
+            edit: |w, _| {
+                w.pulls = json!([]);
+                Ok(())
+            },
+            then: Then::Gap(None, "pulls[].head.sha"),
         },
         FactRow {
             fact: "the request targets the release branch",
             edit: |w, _| {
-                w.runs["workflow_runs"][0]["pull_requests"][0]["base"]["ref"] =
-                    json!(RELEASE_BRANCH);
+                w.pulls[0]["base"]["ref"] = json!(RELEASE_BRANCH);
                 Ok(())
             },
             then: Then::Prior(|p| p.witness.stage = Stage::ReleaseRequest),
@@ -1430,7 +1460,7 @@ fn fact_rows() -> Vec<FactRow> {
             fact: "the request base is not in the local store",
             edit: |w, _| {
                 let missing = "2".repeat(40);
-                w.runs["workflow_runs"][0]["pull_requests"][0]["base"]["sha"] = json!(missing);
+                w.pulls[0]["base"]["sha"] = json!(missing);
                 w.compare["base_commit"]["sha"] = json!(missing);
                 w.compare["merge_base_commit"]["sha"] = json!(missing);
                 Ok(())
@@ -1587,7 +1617,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             wrong.push(format!("{}: calls {stray:?}", row.fact));
         }
     }
-    assert_eq!(rows.len(), 17);
+    assert_eq!(rows.len(), 18);
     assert_eq!(
         covered,
         vec![
@@ -1686,7 +1716,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
     let missing = "1".repeat(40);
     if let Ok(mut current) = state.lock() {
         current.runs["workflow_runs"][0]["head_sha"] = json!(missing);
-        current.runs["workflow_runs"][0]["pull_requests"][0]["head"]["sha"] = json!(missing);
+        current.pulls[0]["head"]["sha"] = json!(missing);
         current.runs["workflow_runs"][0]["head_commit"]["id"] = json!(missing);
     }
     let candidates = vec![missing.clone()];
@@ -1705,10 +1735,52 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
 
 const SELF: &str = "";
 
-const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 2] = [
+const RUN_REQUESTS: &str = "the stage step prints how many requests the run lists; the reader takes the request from the requests of the pushed commit, so no part of this list reaches a witness";
+
+const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 15] = [
     (
-        "runs.workflow_runs[].pull_requests[].number",
+        "pulls[].number",
         "it names the request, but no query of this path asks for a request number; the request is matched by its head, base and repositories",
+    ),
+    (
+        "pulls[].merged_at",
+        "the stage step takes as candidate only a merged request; the reader does not read it again",
+    ),
+    ("runs.workflow_runs[].pull_requests", RUN_REQUESTS),
+    ("runs.workflow_runs[].pull_requests[].number", RUN_REQUESTS),
+    ("runs.workflow_runs[].pull_requests[].head", RUN_REQUESTS),
+    (
+        "runs.workflow_runs[].pull_requests[].head.ref",
+        RUN_REQUESTS,
+    ),
+    (
+        "runs.workflow_runs[].pull_requests[].head.sha",
+        RUN_REQUESTS,
+    ),
+    (
+        "runs.workflow_runs[].pull_requests[].head.repo",
+        RUN_REQUESTS,
+    ),
+    (
+        "runs.workflow_runs[].pull_requests[].head.repo.id",
+        RUN_REQUESTS,
+    ),
+    ("runs.workflow_runs[].pull_requests[].base", RUN_REQUESTS),
+    (
+        "runs.workflow_runs[].pull_requests[].base.ref",
+        RUN_REQUESTS,
+    ),
+    (
+        "runs.workflow_runs[].pull_requests[].base.sha",
+        RUN_REQUESTS,
+    ),
+    (
+        "runs.workflow_runs[].pull_requests[].base.repo",
+        RUN_REQUESTS,
+    ),
+    (
+        "runs.workflow_runs[].pull_requests[].base.repo.id",
+        RUN_REQUESTS,
     ),
     (
         "runs.workflow_runs[].referenced_workflows",
@@ -1794,53 +1866,20 @@ fn field_rows() -> Vec<FieldRow> {
             |v| json!(v.other_tree),
             SELF,
         ),
-        row("runs.workflow_runs[].pull_requests", |_| json!([]), SELF),
-        row(
-            "runs.workflow_runs[].pull_requests[].head",
-            |_| json!({}),
-            RUNS_UNREAD,
-        ),
-        row(
-            "runs.workflow_runs[].pull_requests[].head.sha",
-            |v| json!(v.base),
-            SELF,
-        ),
-        row(
-            "runs.workflow_runs[].pull_requests[].head.repo",
-            |_| json!({}),
-            "runs.workflow_runs[].pull_requests[].head.repo.id",
-        ),
-        row(
-            "runs.workflow_runs[].pull_requests[].head.repo.id",
-            |_| json!(2),
-            SELF,
-        ),
-        row(
-            "runs.workflow_runs[].pull_requests[].base",
-            |_| json!({}),
-            RUNS_UNREAD,
-        ),
-        row(
-            "runs.workflow_runs[].pull_requests[].base.ref",
-            |_| json!("feature"),
-            SELF,
-        ),
+        row("pulls[].head", |_| json!({}), PULLS_UNREAD),
+        row("pulls[].head.sha", |v| json!(v.base), SELF),
+        row("pulls[].head.repo", |_| json!({}), "pulls[].head.repo.id"),
+        row("pulls[].head.repo.id", |_| json!(2), SELF),
+        row("pulls[].base", |_| json!({}), PULLS_UNREAD),
+        row("pulls[].base.ref", |_| json!("feature"), SELF),
         FieldRow {
-            path: "runs.workflow_runs[].pull_requests[].base.sha",
+            path: "pulls[].base.sha",
             other: |v| json!(v.other_base),
             gap: "compare.base_commit.sha",
             empty: Some(SELF),
         },
-        row(
-            "runs.workflow_runs[].pull_requests[].base.repo",
-            |_| json!({}),
-            "runs.workflow_runs[].pull_requests[].base.repo.id",
-        ),
-        row(
-            "runs.workflow_runs[].pull_requests[].base.repo.id",
-            |_| json!(2),
-            SELF,
-        ),
+        row("pulls[].base.repo", |_| json!({}), "pulls[].base.repo.id"),
+        row("pulls[].base.repo.id", |_| json!(2), SELF),
         row(
             "runs.workflow_runs[].repository",
             |_| json!({}),
@@ -1859,14 +1898,10 @@ fn field_rows() -> Vec<FieldRow> {
         FieldRow {
             path: "runs.workflow_runs[].head_branch",
             other: |_| json!("other"),
-            gap: "runs.workflow_runs[].pull_requests[].head.ref",
+            gap: "pulls[].head.ref",
             empty: Some(SELF),
         },
-        row(
-            "runs.workflow_runs[].pull_requests[].head.ref",
-            |_| json!("other"),
-            SELF,
-        ),
+        row("pulls[].head.ref", |_| json!("other"), SELF),
         row(
             "runs.workflow_runs[].head_repository.id",
             |_| json!(2),
@@ -2028,6 +2063,7 @@ fn declared_fields() -> Vec<Declared> {
     ] {
         walk(&structs, kind, root, &mut out);
     }
+    walk(&structs, "CommitPull", "pulls[]", &mut out);
     out
 }
 
@@ -2060,6 +2096,7 @@ fn field_cases(
 
 fn unread_of(path: &str) -> &'static str {
     match path.split('.').next() {
+        Some("pulls[]") => PULLS_UNREAD,
         Some("runs") => RUNS_UNREAD,
         Some("jobs") => JOBS_UNREAD,
         Some("compare") => COMPARE_UNREAD,
@@ -2075,6 +2112,10 @@ fn job_of(gap: &str) -> Option<&'static str> {
 fn change_at(world: &mut World, path: &str, value: Option<Value>) -> Result<(), Box<dyn Error>> {
     let (root, rest) = path.split_once('.').ok_or("a path has a root")?;
     let mut node = match root {
+        "pulls[]" => world
+            .pulls
+            .get_mut(0)
+            .ok_or_else(|| format!("{path}: pulls is empty"))?,
         "runs" => &mut world.runs,
         "jobs" => &mut world.jobs,
         "compare" => &mut world.compare,
@@ -2187,7 +2228,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
-    assert_eq!((rows.len(), worlds), (60, 209));
+    assert_eq!((rows.len(), worlds), (59, 206));
     Ok(())
 }
 
@@ -2209,7 +2250,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 62);
+    assert_eq!(declared.len(), 74);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
@@ -2237,10 +2278,6 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
         ],
         "a new host call needs its reply type among the roots of the field table"
     );
-    assert!(
-        !include_str!("../src/stage_host.rs").contains("commit_pulls"),
-        "the reader may read the requests of a commit only after their reply type is a root of the field table"
-    );
 }
 
 #[test]
@@ -2255,7 +2292,7 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
     )?;
     change_at(
         &mut changed,
-        "runs.workflow_runs[].pull_requests[].base.sha",
+        "pulls[].base.sha",
         Some(json!("../../../../user#")),
     )?;
     let state = Arc::new(Mutex::new(changed));
@@ -2275,15 +2312,11 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
         (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
         (
             vec![format!("{LINT}: run head-lacks-base")],
-            vec![gap_of(
-                &commits.head,
-                None,
-                "runs.workflow_runs[].pull_requests[].base.sha"
-            )]
+            vec![gap_of(&commits.head, None, "pulls[].base.sha")]
         )
     );
     let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
-    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert_eq!(seen.len(), 6, "{seen:?}");
     assert!(
         seen.iter().all(|target| !target.contains("user")
             && !target.contains("..")
@@ -2300,7 +2333,7 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
             "the candidate is not a commit id"
         )]
     );
-    assert_eq!(fake.targets().len(), 5);
+    assert_eq!(fake.targets().len(), 6);
     Ok(())
 }
 
@@ -2349,7 +2382,7 @@ fn a_failed_host_job_beside_a_passed_one_gets_its_download_for_the_decision_and_
         )
     );
     let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
-    assert_eq!(seen.len(), 8, "{seen:?}");
+    assert_eq!(seen.len(), 9, "{seen:?}");
     assert!(
         seen.iter()
             .any(|target| target.contains(&format!("/artifacts/{CHECK_ARCHIVE}/"))),
@@ -2372,7 +2405,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
             },
             "jobs.jobs[].name",
             "no-prior",
-            2,
+            3,
         ),
         (
             "doubled",
@@ -2384,7 +2417,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
             },
             "jobs.jobs[].name: named twice",
             "record-ambiguous",
-            2,
+            3,
         ),
         (
             "not finished",
@@ -2394,7 +2427,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
             },
             "jobs.jobs[].status",
             "head-lacks-base",
-            5,
+            6,
         ),
         (
             "failed",
@@ -2404,7 +2437,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
             },
             "jobs.jobs[].conclusion",
             "not-success",
-            5,
+            6,
         ),
     ];
     let candidates = vec![commits.head.clone()];
@@ -2853,7 +2886,7 @@ fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
     Ok(rows.into_iter().map(|(_, compared)| compared).collect())
 }
 
-const WORSE: [(&str, usize); 43] = [
+const WORSE: [(&str, usize); 47] = [
     ("Alone artifacts.artifacts[].workflow_run.head_branch", 4),
     (
         "Alone artifacts.artifacts[].workflow_run.head_repository_id",
@@ -2872,11 +2905,11 @@ const WORSE: [(&str, usize); 43] = [
     ("Alone runs.workflow_runs[].head_branch", 3),
     ("Alone runs.workflow_runs[].head_commit.id", 4),
     ("Alone runs.workflow_runs[].head_repository.id", 4),
-    ("Alone runs.workflow_runs[].pull_requests[].base.repo", 2),
-    ("Alone runs.workflow_runs[].pull_requests[].base.repo.id", 4),
-    ("Alone runs.workflow_runs[].pull_requests[].head.ref", 3),
-    ("Alone runs.workflow_runs[].pull_requests[].head.repo", 2),
-    ("Alone runs.workflow_runs[].pull_requests[].head.repo.id", 4),
+    ("Alone pulls[].base.repo", 2),
+    ("Alone pulls[].base.repo.id", 4),
+    ("Alone pulls[].head.ref", 3),
+    ("Alone pulls[].head.repo", 2),
+    ("Alone pulls[].head.repo.id", 4),
     ("Alone runs.workflow_runs[].referenced_workflows[].path", 2),
     ("Alone runs.workflow_runs[].referenced_workflows[].sha", 6),
     ("Alone runs.workflow_runs[].repository", 2),
@@ -2891,30 +2924,12 @@ const WORSE: [(&str, usize); 43] = [
     ("DoubledJob runs.workflow_runs[].head_branch", 3),
     ("DoubledJob runs.workflow_runs[].head_commit.id", 4),
     ("DoubledJob runs.workflow_runs[].head_repository.id", 4),
-    (
-        "DoubledJob runs.workflow_runs[].pull_requests[].base.repo",
-        2,
-    ),
-    (
-        "DoubledJob runs.workflow_runs[].pull_requests[].base.repo.id",
-        4,
-    ),
-    (
-        "DoubledJob runs.workflow_runs[].pull_requests[].base.sha",
-        1,
-    ),
-    (
-        "DoubledJob runs.workflow_runs[].pull_requests[].head.ref",
-        3,
-    ),
-    (
-        "DoubledJob runs.workflow_runs[].pull_requests[].head.repo",
-        2,
-    ),
-    (
-        "DoubledJob runs.workflow_runs[].pull_requests[].head.repo.id",
-        4,
-    ),
+    ("DoubledJob pulls[].base.repo", 2),
+    ("DoubledJob pulls[].base.repo.id", 4),
+    ("DoubledJob pulls[].base.sha", 1),
+    ("DoubledJob pulls[].head.ref", 3),
+    ("DoubledJob pulls[].head.repo", 2),
+    ("DoubledJob pulls[].head.repo.id", 4),
     (
         "DoubledJob runs.workflow_runs[].referenced_workflows[].path",
         2,
@@ -2927,6 +2942,22 @@ const WORSE: [(&str, usize); 43] = [
     ("DoubledJob runs.workflow_runs[].repository.full_name", 5),
     ("DoubledJob runs.workflow_runs[].repository.id", 2),
     ("TwoRecords compare: the reply is missing or unreadable", 5),
+    (
+        "Clean pulls: the reply is missing, unreadable or cut short",
+        14,
+    ),
+    (
+        "DoubledArtifact pulls: the reply is missing, unreadable or cut short",
+        14,
+    ),
+    (
+        "DoubledJob pulls: the reply is missing, unreadable or cut short",
+        14,
+    ),
+    (
+        "TwoRecords pulls: the reply is missing, unreadable or cut short",
+        14,
+    ),
 ];
 
 #[test]
@@ -3030,7 +3061,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         unnamed.len()
     );
     assert!(strays_seen.is_empty(), "{strays_seen:#?}");
-    assert_eq!(size, 3205);
+    assert_eq!(size, 3190);
     assert_eq!(
         worse,
         WORSE
@@ -3044,7 +3075,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
 
 fn on_branch(world: &mut World, branch: &str) {
     world.runs["workflow_runs"][0]["head_branch"] = json!(branch);
-    world.runs["workflow_runs"][0]["pull_requests"][0]["head"]["ref"] = json!(branch);
+    world.pulls[0]["head"]["ref"] = json!(branch);
     for index in 0..2 {
         world.jobs["jobs"][index]["head_branch"] = json!(branch);
         world.artifacts["artifacts"][index]["workflow_run"]["head_branch"] = json!(branch);
@@ -3059,21 +3090,21 @@ fn the_branch_binds_the_run_its_request_its_jobs_and_its_artifact() -> Result<()
             "the run on one branch and its request on another",
             |w, _| {
                 on_branch(w, "feat-a");
-                w.runs["workflow_runs"][0]["pull_requests"][0]["head"]["ref"] = json!("feat-b");
+                w.pulls[0]["head"]["ref"] = json!("feat-b");
                 Ok(())
             },
             None,
-            "runs.workflow_runs[].pull_requests[].head.ref",
+            "pulls[].head.ref",
         ),
         (
             "a request with an empty branch",
             |w, _| {
                 on_branch(w, "feat-a");
-                w.runs["workflow_runs"][0]["pull_requests"][0]["head"]["ref"] = json!("");
+                w.pulls[0]["head"]["ref"] = json!("");
                 Ok(())
             },
             None,
-            "runs.workflow_runs[].pull_requests[].head.ref",
+            "pulls[].head.ref",
         ),
         (
             "the artifact of another branch",
@@ -3401,22 +3432,14 @@ fn a_candidate_or_request_base_that_is_not_a_lowercase_commit_id_reaches_no_call
             Shape::Whole,
             None,
         )?;
-        change_at(
-            &mut changed,
-            "runs.workflow_runs[].pull_requests[].base.sha",
-            Some(json!(form)),
-        )?;
+        change_at(&mut changed, "pulls[].base.sha", Some(json!(form)))?;
         let state = Arc::new(Mutex::new(changed));
         let fake = stand_in(Arc::clone(&state))?;
         let host = host_at(fake.address());
         let candidates = vec![commits.head.clone()];
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
         let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
-        let want = vec![gap_of(
-            &commits.head,
-            None,
-            "runs.workflow_runs[].pull_requests[].base.sha",
-        )];
+        let want = vec![gap_of(&commits.head, None, "pulls[].base.sha")];
         if gathered.gaps != want || seen.iter().any(|target| target.contains("/compare/")) {
             wrong.push(format!(
                 "request base {case}: gaps {:?}, calls {seen:?}",

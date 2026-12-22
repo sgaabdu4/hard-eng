@@ -717,7 +717,8 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             "jobs: 2".to_owned(),
             "job js-lint: run no-prior".to_owned(),
             "job js-test: run no-prior".to_owned(),
-            format!("gap {head} - runs.workflow_runs[].pull_requests"),
+            format!("gap {head} js-lint jobs.jobs[].name"),
+            format!("gap {head} js-test jobs.jobs[].name"),
         ]
     );
     let pushed = &repo.pushed;
@@ -1074,7 +1075,7 @@ fn many_runs_attempts_and_archives_make_two_downloads_and_nine_calls() -> Result
     want.extend([
         "jobs: 1".to_owned(),
         "job js-lint: run no-prior".to_owned(),
-        format!("gap {head} - runs.workflow_runs[].pull_requests"),
+        format!("gap {head} js-lint jobs.jobs[].name"),
     ]);
     assert_eq!(lines, want);
     assert_eq!(
