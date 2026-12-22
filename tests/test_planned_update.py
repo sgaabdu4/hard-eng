@@ -117,10 +117,10 @@ EXEMPT: dict[str, dict[str, str | None]] = {
         LOCK: GAINS,
         "PLAN.md": READY,
     },
-    "plan that the change carries on": {
+    "own plan at its final state": {
         "package.json": manifest("1.0.1"),
         LOCK: GAINS,
-        OPEN_PLAN: OTHER + "It also moves a version.\n",
+        PLAN: READY.replace("Ready", "Complete"),
     },
     "lock by lines alone, no plan": {LOCK: ENTRIES.replace("1.0.0", "1.0.1")},
 }
@@ -163,6 +163,15 @@ OWES: dict[str, dict[str, str | None]] = {
         OPEN_PLAN: OTHER.replace("\n\nIt adds", "\n\n\nIt adds"),
     },
     "removed plan of other work": {**BUMPED, LOCK: GAINS, OPEN_PLAN: None},
+    "open plan that the base holds": {
+        "package.json": manifest("1.0.1"),
+        LOCK: GAINS,
+        OPEN_PLAN: OTHER + "It also moves a version.\n",
+    },
+    "lock name under the skill folder": {
+        **BUMPED,
+        ".agents/skill-sources/uv.lock": GAINS,
+    },
 }
 
 
@@ -213,8 +222,34 @@ SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
         ),
         ({"package.json": SCRIPTS}, f"it changes package.json, which {VERSION_ONLY}"),
         ({"uv.lock": GAINS}, f"it changes uv.lock, which {VERSION_ONLY}"),
+        (
+            {".mcp.json": mcp("1.0.1"), "uv.lock": GAINS},
+            f"it changes uv.lock, which {VERSION_ONLY}",
+        ),
+        (
+            {"deno.json": "{}\n", "bun.lock": GAINS},
+            f"it changes bun.lock, which {VERSION_ONLY}",
+        ),
+        (
+            {"setup.cfg": "[metadata]\n", "uv.lock": GAINS},
+            f"it changes uv.lock, which {VERSION_ONLY}",
+        ),
+        (
+            {"package.json": manifest("1.0.1"), "bun.lock": GAINS, SOURCE: "V = 2\n"},
+            f"it changes bun.lock, which {VERSION_ONLY}",
+        ),
     ],
-    ids=["uv pair", "pnpm pair", "bun pair", "manifest alone", "lock alone"],
+    ids=[
+        "uv pair",
+        "pnpm pair",
+        "bun pair",
+        "manifest alone",
+        "lock alone",
+        "MCP file and lock",
+        "unread deno manifest and lock",
+        "unread setup manifest and lock",
+        "pair beside a source file",
+    ],
 )
 def test_the_refusal_names_the_planned_update(
     tmp_path: Path,
@@ -242,5 +277,6 @@ def test_a_change_with_another_path_starts_no_process(
     root, base = changed(tmp_path, {**BUMPED, LOCK: GAINS, SOURCE: "VALUE = 2\n"})
     read = Mock(side_effect=AssertionError)
     monkeypatch.setattr(dependency_versions, "versions_only", read)
+    monkeypatch.setattr(dependency_versions, "update_versions_only", read)
     assert not debt_change.dependency_bump(root, base)
     read.assert_not_called()
