@@ -1,3 +1,4 @@
+use crate::forms::{is_name, is_object_id, is_path};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -496,8 +497,8 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
     found.extend(refuse(
         Subject::Base,
         [
-            (!is_object(&base.commit), Fault::BadCommit),
-            (!is_object(&base.tree), Fault::BadTree),
+            (!is_object_id(&base.commit), Fault::BadCommit),
+            (!is_object_id(&base.tree), Fault::BadTree),
         ],
     ));
     for (place, member) in (1..).zip(members) {
@@ -533,9 +534,9 @@ fn member_faults(
     let Branch { name, head } = &member.branch;
     let names = members.iter().filter(|other| other.branch.name == *name);
     let heads = members.iter().filter(|other| other.branch.head == *head);
-    let (good_name, good_head) = (is_name(name), is_object(head));
-    let (good_tree, good_own_base) = (is_object(&member.tree), is_object(&member.own_base));
-    let built_elsewhere = good_own_base && is_object(&base.tree) && member.own_base != base.tree;
+    let (good_name, good_head) = (is_name(name), is_object_id(head));
+    let (good_tree, good_own_base) = (is_object_id(&member.tree), is_object_id(&member.own_base));
+    let built_elsewhere = good_own_base && is_object_id(&base.tree) && member.own_base != base.tree;
     let joined = good_name && good_head && good_own_base;
     refuse(
         Subject::Member { place },
@@ -576,9 +577,9 @@ fn fails_on_own_base(member: &Member, facts: &Facts) -> bool {
     match facts.joins.get(&join) {
         Some(Joined::Conflict { .. }) => true,
         Some(Joined::Tree(tree)) => {
-            is_object(&member.tree)
+            is_object_id(&member.tree)
                 && *tree != member.tree
-                && is_object(tree)
+                && is_object_id(tree)
                 && has_failed(tree, facts)
         }
         None => false,
@@ -586,7 +587,7 @@ fn fails_on_own_base(member: &Member, facts: &Facts) -> bool {
 }
 
 fn move_faults(place: usize, moved: &Move, paths: &[String]) -> Vec<Refusal> {
-    let (good_from, good_to) = (is_object(&moved.from), is_object(&moved.to));
+    let (good_from, good_to) = (is_object_id(&moved.from), is_object_id(&moved.to));
     refuse(
         Subject::Move { place },
         [
@@ -601,15 +602,15 @@ fn move_faults(place: usize, moved: &Move, paths: &[String]) -> Vec<Refusal> {
 
 fn join_faults(place: usize, join: &Join, joined: &Joined) -> Vec<Refusal> {
     let (bad_tree, no_path, bad_path) = match joined {
-        Joined::Tree(tree) => (!is_object(tree), false, false),
+        Joined::Tree(tree) => (!is_object_id(tree), false, false),
         Joined::Conflict { paths } => (false, paths.is_empty(), !all_paths(paths)),
     };
     refuse(
         Subject::Join { place },
         [
             (!is_name(&join.member.name), Fault::BadName),
-            (!is_object(&join.member.head), Fault::BadCommit),
-            (!is_object(&join.onto), Fault::BadOnto),
+            (!is_object_id(&join.member.head), Fault::BadCommit),
+            (!is_object_id(&join.onto), Fault::BadOnto),
             (bad_tree, Fault::BadTree),
             (no_path, Fault::NoConflictPath),
             (bad_path, Fault::BadPath),
@@ -625,26 +626,11 @@ fn check_faults(place: usize, tree: &str, checked: &Checked) -> Vec<Refusal> {
     refuse(
         Subject::Check { place },
         [
-            (!is_object(tree), Fault::BadTree),
+            (!is_object_id(tree), Fault::BadTree),
             (no_job, Fault::NoFailedJob),
             (bad_job, Fault::BadName),
         ],
     )
-}
-
-fn is_object(text: &str) -> bool {
-    matches!(text.len(), 40 | 64)
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn is_name(text: &str) -> bool {
-    text.len() <= 128
-        && text.starts_with(|letter: char| letter.is_ascii_alphanumeric())
-        && text
-            .chars()
-            .all(|letter| letter.is_ascii_alphanumeric() || "._-/+@#=".contains(letter))
 }
 
 fn are_members(names: &[String]) -> bool {
@@ -655,14 +641,5 @@ fn are_members(names: &[String]) -> bool {
 }
 
 fn all_paths(list: &[String]) -> bool {
-    list.iter().all(|path| path.split('/').all(is_segment))
-}
-
-fn is_segment(text: &str) -> bool {
-    !matches!(text, "" | "." | "..")
-        && !text.starts_with(' ')
-        && !text.ends_with(' ')
-        && text.chars().all(|letter| {
-            letter.is_ascii_alphanumeric() || " ._-+@~#%=,()[]{}!$&'".contains(letter)
-        })
+    list.iter().all(|path| is_path(path))
 }

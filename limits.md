@@ -79,7 +79,7 @@
 - The reverse property test of `%` in `tests/forms.rs` does not mix `%` with `.` or `/` in one text. Separate tests cover them.
 - `src/git.rs` and `src/tools.rs` check tool output and the tool lock with forms of their own, which are not the same as the owner in `src/forms.rs`.
 - No command calls the batch decision in `src/batch.rs` yet. The program that calls it must join, check and store the facts.
-- The batch decision has its own copies of the forms of an object ID, a name and a path part (`is_object`, `is_name`, `is_segment`). A later slice moves it to the owner in `src/forms.rs`. A job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
+- In the batch decision, a job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
 - The batch decision checks only the whole joined tree. A member that fails before a later join takes the failure back stays in the batch, because the whole tree passes.
 - A `OneOf` answer is possible and not proved, and it can miss the change that started the conflict. An example: two sources touch the path, and an unrelated change came between an earlier tree with no conflict and an earlier tree with the conflict. The answer then names only the two sources.
 - When the base moved and no passed check of the member alone on this base is known, a `OneOf` answer can name the base and miss an earlier member. With that passed check the answer can name this member, so it is not a part of the answer without the check.
