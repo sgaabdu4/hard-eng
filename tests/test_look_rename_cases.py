@@ -17,7 +17,14 @@ from test_look import (
     prompt_text,
     run_look,
 )
-from test_look_dispute import full_answer
+from test_look_dispute import (
+    DISPROVED,
+    FIRST,
+    dispute,
+    failing_answer,
+    full_answer,
+    two_images,
+)
 from test_look_findings_cover import answer, sent_files, sha
 from test_look_full_read import head_of, write_policy
 from test_look_rename import (
@@ -557,3 +564,36 @@ def test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_on
     assert {item["reason"] for item in dropped} == {
         "new in a design-delta read and quotes no added or changed design line"
     }
+
+
+@pytest.mark.parametrize("rerun", [False, True], ids=["no-rerun", "rerun"])
+def test_a_rerun_after_a_rename_at_the_same_head_changes_no_later_verdict(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, rerun: bool
+) -> None:
+    """Invariant R of the plan of batch 45: the picture keeps its bytes, so the read before the rename still counts as its first read."""
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    images = two_images(project, monkeypatch)
+    for image, route in zip(images, ("/one", "/two"), strict=True):
+        capture(image, project, route)
+    install_agent(tmp_path, "claude", 2, failing_answer({"Design system": FIRST}))
+    run_look(project, "codex", images)
+    install_agent(tmp_path, "claude", 1, DISPROVED)
+    assert dispute(project, images, FIRST, ["src/form.ts:2-2"]) == 0
+    old = images[1].name
+    images[1] = move(images[1], project, "moved.png", "/two")
+    if rerun:
+        install_agent(tmp_path, "claude", 1, good_answer(1))
+        run_look(project, "codex", images)
+    saved = record_path(project, head_of(project), [sha(image) for image in images])
+    held = listed(json.loads(saved.read_text()), "images")[1]
+    (project / "README.md").write_text("another note\n")
+    commit(project, "notes")
+    capture(images[0], project, "/one")
+    capture(images[1], project, "/two")
+    fail = "image-2.png: the footer card is cramped [judgement]"
+    install_agent(tmp_path, "claude", 2, answer(2, fail))
+    later = run_look(project, "codex", images, ["--all"])
+    uncounted = cast(list[dict[str, str]], later.get("not_counted", []))
+    moved = [entry["reason"] for entry in uncounted]
+    assert (later["outcome"], moved) == ("clean", ["new in a closing read"])
+    assert (held["file"], "carried_from" in held) == (old, False)
