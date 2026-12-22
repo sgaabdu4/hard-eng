@@ -1695,7 +1695,7 @@ fn sentence_and_next(fault: Fault) -> (String, Option<Fault>) {
             Some(Fault::NoRepository),
         ),
         Fault::NoRepository => (
-            "there is no git repository here that the program can open; give the folder of a repository, with the rights to read it, and run again".into(),
+            "there is no git repository here that the program can open; give the folder of a repository, with the rights to enter and read it, and run again".into(),
             Some(Fault::Refused),
         ),
         Fault::Refused => (
