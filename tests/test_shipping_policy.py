@@ -239,6 +239,10 @@ SHARDED_WORKFLOWS = {
     + _job("c", "rest")
     + _job("t", '"$SHARD"', "    if: github.actor != 'x'\n" + MATRIX)
     + _job("m", "merge", "    needs: t\n"),
+    "join-that-can-end-green-without-the-rest-job": SHARD_HEAD
+    + _job("c", "rest")
+    + _job("t", '"$SHARD"', MATRIX)
+    + _job("m", "merge", "    needs: t\n    if: ${{ !cancelled() }}\n"),
 }
 
 
@@ -473,7 +477,12 @@ def test_with_a_sharded_gate_the_rest_and_merge_jobs_are_the_whole_check(
         SHARD_HEAD
         + _job("c", "rest")
         + _job("t", '"$SHARD"', MATRIX)
-        + _job("m", "merge", "    needs: t\n    if: ${{ !cancelled() }}\n")
+        + _job(
+            "m", "merge", "    needs: [t, c]\n    if: ${{ !cancelled() }}\n"
+        ).replace(
+            "    steps:\n",
+            "    steps:\n      - {if: needs.c.result != 'success', run: exit 1}\n",
+        )
     )
     ci_jobs.load_checked_policy(root, SHARDED_CONFIG)
 

@@ -59,6 +59,7 @@ TEST = '      - run: test "${{ needs.checks.result }}" = success\n'
 GITHUB_GUARD = {
     "absent": "",
     "generated-block": "",
+    "block-with-no-exit": "",
     "one-line": LINE,
     "shell-test": TEST,
     "other-job": '      - run: test "${{ needs.parts.result }}" = success\n',
@@ -76,7 +77,10 @@ def github_text(cell: Cell) -> str:
         else ""
     )
     merge = f"{CHECK} --shard merge"
-    block = cell.guard == "generated-block"
+    block = {
+        "generated-block": BLOCK,
+        "block-with-no-exit": BLOCK.replace("  exit 1\n", ""),
+    }.get(cell.guard, "")
     return (
         "on:\n  pull_request:\njobs:\n"
         f"  checks:\n    runs-on: x\n{REST_HEAD.get(cell.rest, '')}    steps:\n{GITHUB_REST[cell.rest]}"
@@ -85,13 +89,14 @@ def github_text(cell: Cell) -> str:
         + middle
         + f"  join:\n    runs-on: x\n{GITHUB_WAIT[cell.wait]}{GITHUB_CONDITION[cell.condition]}    steps:\n"
         + GITHUB_GUARD[cell.guard]
-        + step(BLOCK + merge if block else merge, env=RESULTS if block else "")
+        + step(block + merge, env=RESULTS if block else "")
     )
 
 
 MERGE_REQUEST = '$CI_PIPELINE_SOURCE == "merge_request_event"'
 GITLAB_WAIT = {
     "direct": ("merge", "  needs: [parts, checks]\n"),
+    "mapping": ("merge", "  needs:\n    - parts\n    - job: checks\n"),
     "optional": (
         "merge",
         "  needs:\n    - parts\n    - job: checks\n      optional: true\n",
@@ -128,6 +133,7 @@ GITLAB_REST = {
     "covers": f"    - {REST}\n",
     "absent": "    - echo built\n",
     "may-fail": f"    - {REST}\n  allow_failure: true\n",
+    "rule-may-fail": f"    - {REST}\n{rule('on_success')}      allow_failure: true\n",
     "filtered": f"    - {REST}\n{rule('on_success')}      changes: [src/**]\n",
     "shell-condition": f"    - if [ -f flag ]; then {REST}; fi\n",
 }
@@ -155,8 +161,8 @@ def gitlab_text(cell: Cell) -> str:
     )
 
 
-PLAIN_GITHUB = Cell("direct", "none", "absent", "covers")
-PLAIN_GITLAB = Cell("direct", "none", "absent", "covers")
+SAFE_GITHUB = Cell("direct", "any-result", "generated-block", "covers")
+SAFE_GITLAB = Cell("direct", "none", "absent", "covers")
 GITHUB_CELLS = [
     *(
         Cell(*facts)
@@ -167,8 +173,8 @@ GITHUB_CELLS = [
             ("covers", "paired", "unpaired", "absent"),
         )
     ),
-    *(PLAIN_GITHUB._replace(condition=c) for c in ("always", "failure", "skips")),
-    *(PLAIN_GITHUB._replace(rest=r) for r in ("skippable", "may-fail")),
+    *(SAFE_GITHUB._replace(condition=c) for c in ("always", "failure", "skips")),
+    *(SAFE_GITHUB._replace(rest=r) for r in ("skippable", "may-fail")),
 ]
 GITLAB_CELLS = [
     *(
@@ -179,8 +185,13 @@ GITLAB_CELLS = [
             GITLAB_GUARD,
         )
     ),
-    *(PLAIN_GITLAB._replace(condition=c) for c in ("failure", "manual", "rule-never")),
-    *(PLAIN_GITLAB._replace(rest=r) for r in GITLAB_REST if r != "covers"),
+    *(SAFE_GITLAB._replace(condition=c) for c in ("failure", "manual", "rule-never")),
+    *(
+        SAFE_GITLAB._replace(wait=wait, rest=rest)
+        for wait in ("direct", "optional")
+        for rest in GITLAB_REST
+        if rest != "covers"
+    ),
 ]
 
 
