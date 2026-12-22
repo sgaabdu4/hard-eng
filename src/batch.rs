@@ -68,10 +68,10 @@ pub enum Fault {
     NoMember,
     SameName,
     SameHead,
-    EmptyName,
-    EmptyCommit,
-    EmptyTree,
-    EmptyPath,
+    BadName,
+    BadCommit,
+    BadTree,
+    BadPath,
     NotPassedAlone,
     NoBaseMove,
     NoMovedPath,
@@ -301,8 +301,8 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
     found.extend(refuse(
         &Subject::Base,
         [
-            (base.commit.is_empty(), Fault::EmptyCommit),
-            (base.tree.is_empty(), Fault::EmptyTree),
+            (base.commit.is_empty(), Fault::BadCommit),
+            (base.tree.is_empty(), Fault::BadTree),
         ],
     ));
     for (index, member) in members.iter().enumerate() {
@@ -312,13 +312,10 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
         found.extend(refuse(
             &Subject::Move(moved.clone()),
             [
-                (
-                    moved.from.is_empty() || moved.to.is_empty(),
-                    Fault::EmptyTree,
-                ),
+                (moved.from.is_empty() || moved.to.is_empty(), Fault::BadTree),
                 (paths.is_empty(), Fault::NoMovedPath),
                 (moved.from == moved.to, Fault::NoMove),
-                (has_empty(paths), Fault::EmptyPath),
+                (has_empty(paths), Fault::BadPath),
             ],
         ));
     }
@@ -361,10 +358,10 @@ fn member_faults(
             branch: member.branch.clone(),
         },
         [
-            (name.is_empty(), Fault::EmptyName),
-            (head.is_empty(), Fault::EmptyCommit),
-            (member.tree.is_empty() || no_own_base, Fault::EmptyTree),
-            (has_empty(&member.paths), Fault::EmptyPath),
+            (name.is_empty(), Fault::BadName),
+            (head.is_empty(), Fault::BadCommit),
+            (member.tree.is_empty() || no_own_base, Fault::BadTree),
+            (has_empty(&member.paths), Fault::BadPath),
             (names.count() > 1, Fault::SameName),
             (heads.count() > 1, Fault::SameHead),
             (!member.passed_alone || failed, Fault::NotPassedAlone),
@@ -384,11 +381,11 @@ fn join_faults(join: &Join, joined: &Joined) -> Vec<Refusal> {
     refuse(
         &Subject::Join(join.clone()),
         [
-            (join.member.name.is_empty(), Fault::EmptyName),
-            (join.member.head.is_empty(), Fault::EmptyCommit),
-            (join.onto.is_empty() || no_tree, Fault::EmptyTree),
+            (join.member.name.is_empty(), Fault::BadName),
+            (join.member.head.is_empty(), Fault::BadCommit),
+            (join.onto.is_empty() || no_tree, Fault::BadTree),
             (no_path, Fault::NoConflictPath),
-            (empty_path, Fault::EmptyPath),
+            (empty_path, Fault::BadPath),
         ],
     )
 }
@@ -401,9 +398,9 @@ fn check_faults(tree: &str, checked: &Checked) -> Vec<Refusal> {
     refuse(
         &Subject::Check { tree: tree.into() },
         [
-            (tree.is_empty(), Fault::EmptyTree),
+            (tree.is_empty(), Fault::BadTree),
             (no_job, Fault::NoFailedJob),
-            (empty_job, Fault::EmptyName),
+            (empty_job, Fault::BadName),
         ],
     )
 }
