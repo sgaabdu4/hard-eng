@@ -761,19 +761,26 @@ def narrow_run(shard: str | None) -> bool:
     )
 
 
-def _row_holds(
+def _row_held(
     root: Path, folder: Path, gates: list[Check], row: FixedRow, noted: Noted
-) -> bool:
+) -> str | None:
+    """Nothing when a record still proves the row, the reason when it still owes it, else None."""
     key = row_key(root, row, noted.changed)
     entry = read_entry(folder / f"row-{key}.json", key)
     if entry is None or (made := _from_record(root, gates, row, entry)) is None:
-        return False
+        return None
     present = {name: blob_id(root / name, noted.point) for name in row.files}
-    return made[0] == entry["inputs"] and not head_moved(row, present, entry["heads"])
+    owed = str(entry.get("owed", ""))
+    # An owed row whose record holds the whole checkout is compared in `proof_owner.py`.
+    if owed and (present != entry["heads"] or entry["checkout"] is not None):
+        return None
+    if made[0] != entry["inputs"] or head_moved(row, present, entry["heads"]):
+        return None
+    return owed
 
 
 def rows_hold(root: Path) -> bool:
-    """Each fixed row of a quick run is still proved by its record, so no search and no proof starts, and none of their modules loads."""
+    """Each fixed row of a quick run is still proved or owed by its record, so no search and no proof starts, and none of their modules loads."""
     if narrow_run(None):
         return True
     noted = noted_plans(root)
@@ -785,7 +792,15 @@ def rows_hold(root: Path) -> bool:
         return False
     rows = [r for r in held_rows(entry) if changed_now(root, r, noted.changed)]
     gates = tests_gates(root) if rows else []
-    if not all(_row_holds(root, record[0].parent, gates, row, noted) for row in rows):
-        return False
-    Tally(ran=len(rows), kept=len(rows)).report(0)
+    tally = Tally()
+    for row in rows:
+        owed = _row_held(root, record[0].parent, gates, row, noted)
+        if owed is None:
+            return False
+        if owed:
+            tally.owe(owed, row[:5])
+        else:
+            tally.ran += 1
+            tally.kept += 1
+    tally.report(0)
     return True
