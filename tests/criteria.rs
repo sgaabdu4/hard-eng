@@ -1610,3 +1610,91 @@ fn a_reading_gives_the_texts_of_the_file_that_passed_their_check() {
         (None, None, None)
     );
 }
+
+#[test]
+fn each_value_of_a_repeated_field_is_judged() {
+    let mut cases = 0;
+    for name in ["outcome", "scope", "undo"] {
+        let mut shape = file(vec![row("test", "good")]);
+        shape.fields.push((name.into(), "5".into()));
+        let expected = [
+            fault(name, Reason::RepeatedField),
+            fault(name, Reason::NotText),
+        ];
+        assert_eq!(read(&shape, Moment::Verify).faults(), expected);
+        cases += 1;
+    }
+    for (kind, field, reason) in [
+        ("test", "id", Reason::NotText),
+        ("test", "text", Reason::NotText),
+        ("test", "proof", Reason::NotObject),
+        ("test", "proof.kind", Reason::NotText),
+        ("test", "proof.file", Reason::NotText),
+        ("test", "proof.test", Reason::NotText),
+        ("rule", "proof.rule", Reason::NotText),
+        ("regression", "proof.fixes", Reason::NotList),
+        ("regression", "proof.same_cause", Reason::NotTextOrList),
+    ] {
+        let mut bad = row(kind, "bad");
+        match field.strip_prefix("proof.") {
+            Some(name) => bad.proof.push((name.into(), "5".into())),
+            None => bad.outer.push((field.into(), "5".into())),
+        }
+        let expected = [fault(field, Reason::RepeatedField), fault(field, reason)];
+        assert_eq!(beside_a_good_row(bad), both_moments(&expected), "{field}");
+        cases += 1;
+    }
+    assert_eq!(cases, 12);
+}
+
+#[test]
+fn a_waiting_row_keeps_its_id() {
+    let mut waits = row("test", "waits");
+    change(&mut waits.proof, "file", r#""tests/new.rs""#);
+    let reading = read(&file(vec![waits]), Moment::Plan);
+    let expected = Judged {
+        id: Some("waits".into()),
+        result: RowResult::Waiting(vec![missing("proof.file", "tests/new.rs")]),
+    };
+    assert_eq!(reading.rows(), [expected]);
+}
+
+#[test]
+fn a_second_id_of_one_row_is_shared_with_another_row() {
+    let mut twice = row("test", "first");
+    twice.outer.insert(1, ("id".into(), quoted("second")));
+    let shape = file(vec![twice, row("rule", "second"), row("pin", "own")]);
+    let shared = || fault("id", Reason::SharedId("second".into()));
+    let reading = read(&shape, Moment::Verify);
+    assert_eq!(
+        reading.rows()[0].result,
+        faulty(vec![fault("id", Reason::RepeatedField), shared()])
+    );
+    assert_eq!(reading.rows()[1].result, faulty(vec![shared()]));
+    assert_eq!(reading.rows()[2], ready("pin", "own"));
+}
+
+#[test]
+fn an_unknown_second_schema_version_ends_the_reading() {
+    let mut shape = file(vec![row("test", "good")]);
+    shape.fields.push(("schema_version".into(), "2".into()));
+    let reading = read(&shape, Moment::Plan);
+    let expected = [fault("schema_version", Reason::UnknownVersion)];
+    assert_eq!(reading.faults(), expected);
+    assert_eq!(reading.rows(), []);
+}
+
+#[test]
+fn a_field_named_file_or_row_is_not_the_whole_file_or_row() {
+    let mut bad = row("test", "bad");
+    change(&mut bad.outer, "row", "unknown");
+    let mut shape = file(vec![bad]);
+    change(&mut shape.fields, "file", "unknown");
+    let reading = read(&shape, Moment::Verify);
+    let unknown = |name: &str| Fault {
+        place: Place::Field(name.into()),
+        reason: Reason::UnknownField,
+    };
+    assert_eq!(reading.faults(), [unknown("file")]);
+    assert_eq!(reading.rows()[0].result, faulty(vec![unknown("row")]));
+}
