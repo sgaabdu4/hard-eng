@@ -1324,6 +1324,64 @@ fn a_conflict_that_no_known_change_touches_names_everything_that_can_be_the_caus
 }
 
 #[test]
+fn a_conflict_that_no_known_change_touches_leaves_out_what_is_proved_not_to_be_the_cause() {
+    let ends = Last::Conflicts(&["shared.ts"]);
+    let same = (member("a", &["own.ts"]), false);
+    let other = (member("b", &["own.ts"]), true);
+    let last = member("c", &["shared.ts"]);
+    let rows = [
+        (
+            "a member that changed nothing",
+            vec![same.clone(), other.clone()],
+            false,
+            one_of(&["b"], true),
+        ),
+        (
+            "the base that the member passes on alone",
+            vec![other.clone()],
+            true,
+            one_of(&["b"], false),
+        ),
+        (
+            "both",
+            vec![same.clone(), other],
+            true,
+            one_of(&["b"], false),
+        ),
+        ("all but the base", vec![same], false, one_of(&[], true)),
+    ];
+    for (left_out, kept, passes_here, with) in rows {
+        let mut made = after(&kept, &last, &["moved.ts"], &ends);
+        if passes_here {
+            made.joins.insert(onto("base", "c"), tree("c-here"));
+            made.checks.insert(id("c-here"), Checked::Passed);
+        }
+        assert_eq!(named(&kept, &last, &made), Some(with), "{left_out}");
+    }
+}
+
+#[test]
+fn a_conflict_with_no_possible_cause_left_is_refused_by_name() {
+    let last = here("c", &["shared.ts"]);
+    let refused = Answer::Refused(vec![at(3, "c", Fault::AgainstOwnBase)]);
+    for path in ["own.ts", "shared.ts"] {
+        let members = [member("a", &[path]), member("b", &[path]), last.clone()];
+        for middle in ["base", "+a"] {
+            let mut made = facts(
+                &[
+                    ("base", "a", tree(middle)),
+                    (middle, "b", tree("base")),
+                    ("base", "c", conflict(&["shared.ts"])),
+                ],
+                &[],
+            );
+            made.moves = moves(&["moved.ts"]);
+            assert_eq!(next(&base(), &members, &made), refused, "{path} {middle}");
+        }
+    }
+}
+
+#[test]
 fn a_kept_member_whose_join_changed_nothing_is_not_named() {
     let same = (member("a", &["shared.ts"]), false);
     let other = (member("b", &["shared.ts"]), true);
@@ -1513,13 +1571,15 @@ enum Shape {
     FolderFirst,
     FolderLast,
     AllChangeIt,
+    NotListed,
 }
 
-const SHAPES: [Shape; 4] = [
+const SHAPES: [Shape; 5] = [
     Shape::OneFile,
     Shape::FolderFirst,
     Shape::FolderLast,
     Shape::AllChangeIt,
+    Shape::NotListed,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1527,6 +1587,15 @@ enum Culprit {
     Base,
     Member(usize),
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Known {
+    Nothing,
+    BaseResult,
+    EachAlone,
+}
+
+const KNOWN: [Known; 3] = [Known::Nothing, Known::BaseResult, Known::EachAlone];
 
 #[derive(Debug)]
 struct World {
@@ -1578,6 +1647,7 @@ impl World {
     fn first(&self, spot: &str) -> String {
         match self.shape {
             Shape::FolderFirst => format!("{spot}/x.ts"),
+            Shape::NotListed => format!("{spot}-other"),
             Shape::OneFile | Shape::FolderLast | Shape::AllChangeIt => spot.into(),
         }
     }
@@ -1585,7 +1655,9 @@ impl World {
     fn last(&self, spot: &str) -> String {
         match self.shape {
             Shape::FolderLast => format!("{spot}/x.ts"),
-            Shape::OneFile | Shape::FolderFirst | Shape::AllChangeIt => spot.into(),
+            Shape::OneFile | Shape::FolderFirst | Shape::AllChangeIt | Shape::NotListed => {
+                spot.into()
+            }
         }
     }
 
@@ -1681,13 +1753,23 @@ impl World {
         }
     }
 
-    fn play(&self, base_known: bool) -> Vec<Answer> {
+    fn play(&self, before: Known) -> Vec<Answer> {
         let mut known = Facts {
             moves: self.moves(),
             ..Facts::default()
         };
-        if base_known {
+        if before != Known::Nothing {
             known.checks.insert(id("base"), Checked::Passed);
+        }
+        if before == Known::EachAlone {
+            for member in &self.members {
+                let join = onto("base", &member.branch.name);
+                let made = self.join(&join);
+                if let Joined::Tree(tree) = &made {
+                    known.checks.insert(tree.clone(), self.check(tree));
+                }
+                known.joins.insert(join, made);
+            }
         }
         play(
             &self.members,
@@ -1714,7 +1796,7 @@ impl World {
         ((!kept.is_empty()).then(|| self.tree(inside)), kept)
     }
 
-    fn proves(&self, kept: &[usize], aside: &Aside) -> bool {
+    fn proves(&self, kept: &[usize], aside: &Aside, facts: Known) -> bool {
         let place = self.place(&aside.member.name);
         let kind = match aside.cause {
             Cause::Paths(_) => Pair::Conflict,
@@ -1727,27 +1809,39 @@ impl World {
             .collect();
         let inside = before.iter().map(|other| 1 << other).sum();
         let causes = self.causes(place, inside, kind);
-        let named: Vec<Culprit> = match &aside.with {
-            With::Base => return causes == [Culprit::Base],
-            With::Member(name) => return causes == [Culprit::Member(self.place(name))],
-            With::Each { members, base } | With::OneOf { members, base } => members
-                .iter()
-                .map(|name| Culprit::Member(self.place(name)))
-                .chain(base.then_some(Culprit::Base))
-                .collect(),
+        let listed = kind == Pair::Fails || self.shape != Shape::NotListed;
+        let (members, base) = match &aside.with {
+            With::Base => return listed && causes == [Culprit::Base],
+            With::Member(name) => {
+                return listed && causes == [Culprit::Member(self.place(name))];
+            }
+            With::Each { members, base } | With::OneOf { members, base } => (members, *base),
         };
-        let known = |culprit: &Culprit| match culprit {
-            Culprit::Base => self.own[place] != Own::ThisBase,
+        let named: Vec<Culprit> = members
+            .iter()
+            .map(|name| Culprit::Member(self.place(name)))
+            .chain(base.then_some(Culprit::Base))
+            .collect();
+        let passes_here = [Pair::Conflict, Pair::Fails]
+            .iter()
+            .all(|kind| self.causes(place, 0, *kind).is_empty());
+        let base_is_out =
+            self.own[place] == Own::ThisBase || (facts == Known::EachAlone && passes_here);
+        let possible = |culprit: &Culprit| match culprit {
+            Culprit::Base => !base_is_out,
             Culprit::Member(other) => before.contains(other),
         };
-        let word_fits = matches!(
-            (&aside.with, kind),
-            (With::Each { .. }, Pair::Conflict) | (With::OneOf { .. }, Pair::Fails)
-        );
+        let word_fits = match &aside.with {
+            With::Each { .. } => kind == Pair::Conflict && listed && named.len() > 1,
+            With::OneOf { .. } => {
+                (kind == Pair::Fails && named.len() > 1)
+                    || (!listed && members.len() == before.len())
+            }
+            With::Base | With::Member(_) => false,
+        };
         word_fits
-            && named.len() > 1
             && !causes.is_empty()
-            && named.iter().all(known)
+            && named.iter().all(possible)
             && causes.iter().all(|cause| named.contains(cause))
     }
 
@@ -1800,7 +1894,7 @@ fn worlds_of(count: usize) -> Vec<World> {
         let pairs: BTreeMap<_, _> = places.iter().copied().zip(relation).collect();
         for own in &owns {
             let shapes = if count == 4 {
-                vec![SHAPES[(worlds.len() / owns.len() + worlds.len()) % 4]]
+                vec![SHAPES[(worlds.len() / owns.len() + worlds.len()) % SHAPES.len()]]
             } else {
                 SHAPES.to_vec()
             };
@@ -1812,8 +1906,8 @@ fn worlds_of(count: usize) -> Vec<World> {
     worlds
 }
 
-fn judge(world: &World, base_known: bool) -> Vec<Answer> {
-    let answers = world.play(base_known);
+fn judge(world: &World, known: Known) -> Vec<Answer> {
+    let answers = world.play(known);
     for (index, answer) in answers.iter().enumerate() {
         assert!(
             !answers[..index].contains(answer),
@@ -1838,7 +1932,10 @@ fn judge(world: &World, base_known: bool) -> Vec<Answer> {
         assert_eq!(world.check(&tree), Checked::Passed);
     }
     for one in aside {
-        assert!(world.proves(&kept, one), "{one:?} in {world:?}");
+        assert!(
+            world.proves(&kept, one, known),
+            "{one:?} {known:?} {world:?}"
+        );
     }
     answers
 }
@@ -1846,10 +1943,11 @@ fn judge(world: &World, base_known: bool) -> Vec<Answer> {
 #[test]
 fn every_world_of_up_to_three_members_ends_right_and_names_the_true_causes() {
     let worlds: Vec<World> = (1..=3).flat_map(worlds_of).collect();
-    assert_eq!(worlds.len(), 13_820);
+    assert_eq!(worlds.len(), 17_275);
     for world in &worlds {
-        judge(world, false);
-        judge(world, true);
+        for known in KNOWN {
+            judge(world, known);
+        }
     }
 }
 
@@ -1858,8 +1956,9 @@ fn worlds_of_four_members_with_mixed_bases_end_right_and_name_the_true_causes() 
     let worlds = worlds_of(4);
     assert_eq!(worlds.len(), 5_832);
     for world in &worlds {
-        judge(world, false);
-        judge(world, true);
+        for known in KNOWN {
+            judge(world, known);
+        }
     }
 }
 
@@ -1869,7 +1968,12 @@ fn checks_asked(count: usize, bad: Option<usize>, base_known: bool) -> usize {
         own[bad] = Own::OlderBase(Pair::Fails);
     }
     let world = World::new(own, BTreeMap::new(), Shape::OneFile);
-    judge(&world, base_known)
+    let known = if base_known {
+        Known::BaseResult
+    } else {
+        Known::Nothing
+    };
+    judge(&world, known)
         .iter()
         .filter(|answer| matches!(answer, Answer::Check { .. }))
         .count()
