@@ -1,4 +1,4 @@
-"""The cost of the second look of a Stop: none for a Stop that passes or that a gate refuses, and at most two Git starts when no plan is taken."""
+"""The search for taken plans: it does not run in a Stop that passes or that a gate refuses, and it starts Git at most two times when no plan is taken."""
 
 from pathlib import Path
 
@@ -55,7 +55,7 @@ def added(turn: Traced) -> list[str]:
     [({OWN: DONE}, "", "passes"), ({}, GATE_FAILS, "blocks")],
     ids=["passes", "a gate refuses"],
 )
-def test_a_stop_that_passes_or_that_a_gate_refuses_does_no_added_work(
+def test_a_stop_that_passes_or_that_a_gate_refuses_does_not_search(
     tmp_path: Path, own: dict[str, str], gate: str, verdict: str
 ) -> None:
     taken = plan("Complete") if verdict == "passes" else plan("Ready")
