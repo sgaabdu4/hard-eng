@@ -280,3 +280,22 @@ fn a_workflow_ref_with_a_multi_byte_character_is_refused_by_name_with_no_panic_a
     }
     Ok(())
 }
+
+#[test]
+fn each_fixture_test_names_the_setup_step_when_bun_is_missing() -> Result<(), Box<dyn Error>> {
+    let empty = scratch::scratch("origin-no-bun")?;
+    let out = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "a_run_in_github_actions_writes_the_workflow_run_and_attempt",
+            "a_run_outside_github_actions_writes_the_developer_machine",
+        ])
+        .env("HARD_ENG_TEST_DATA_HOME", &empty)
+        .output()?;
+    let said = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(101), "{said}");
+    assert!(said.contains("0 passed; 2 failed"), "{said}");
+    let step = "Error: \"bun is not installed: run `hard-eng tools install`, then `bun install --frozen-lockfile` in tests/fixtures/ts-workspace\"";
+    assert_eq!(said.matches(step).count(), 2, "{said}");
+    Ok(())
+}
