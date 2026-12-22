@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::Path;
 
-const BAD_IDS: [&str; 9] = [
+const BAD_IDS: [&str; 14] = [
     "",
     "HEAD",
     "c1",
@@ -21,6 +21,11 @@ const BAD_IDS: [&str; 9] = [
     "0123456789ABCDEF0123456789ABCDEF01234567",
     "0123456789abcdef0123456789abcdef0123456 ",
     "0123456789abcdef0123456789abcdef0123456g",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0",
+    "0123456789abcdef0123456789abcdef0123456/",
+    "0123456789abcdef0123456789abcdef0123456:",
+    "0123456789abcdef0123456789abcdef0123456`",
 ];
 
 #[test]

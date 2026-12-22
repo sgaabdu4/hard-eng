@@ -10,6 +10,7 @@ use scratch::scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::num::NonZeroU32;
+use std::path::Path;
 
 const PLAIN: &str = "100644";
 
@@ -381,6 +382,66 @@ fn every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order() -> Result
     let absent = root.join("absent");
     let faults = round_lines(&absent, id(main), &["", id(work)]);
     assert_eq!(faults, Err(vec![NoRepository, BadName(Head(1))]));
+    let faults = round_lines(&absent, "", &[]);
+    assert_eq!(faults, Err(vec![NoRepository, NoHead, BadName(Base)]));
+    Ok(())
+}
+
+#[test]
+fn a_store_with_a_lost_object_names_the_commit_whose_change_git_cannot_show()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch("review-lines-lost-object")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let start = commits.add(&[], &[(PLAIN, b"a", b"0\n")]);
+    let main = commits.add(&[start], &[(PLAIN, b"a", b"0\n"), (PLAIN, b"b", b"0\n")]);
+    let before = commits.add(&[start], &[(PLAIN, b"a", b"1\n")]);
+    let first = commits.add(&[before], &[(PLAIN, b"a", b"2\n")]);
+    let second = commits.add(&[first], &[(PLAIN, b"a", b"3\n")]);
+    let newest = commits.add(&[second], &[(PLAIN, b"a", b"4\n")]);
+    let ids = commits.ids()?;
+    let id = |place: usize| ids[place].as_str();
+    let heads = [id(first), id(second), id(newest)];
+    let read = |heads: &[&str]| round_lines(&root, id(main), heads);
+    let unread = |place| Fault::Unread(Commit::Head(place));
+    assert!(read(&heads).is_ok(), "nothing is lost yet");
+    for (row, object, heads, wanted) in [
+        (
+            "a commit before the first head",
+            id(before).to_owned(),
+            vec![id(start), id(first), id(newest)],
+            vec![unread(2), unread(3)],
+        ),
+        (
+            "a text of the newest head",
+            format!("{}:a", id(newest)),
+            heads.to_vec(),
+            vec![unread(3)],
+        ),
+        (
+            "a text of the first head",
+            format!("{}:a", id(first)),
+            heads.to_vec(),
+            vec![unread(3)],
+        ),
+        (
+            "the file list of the second head",
+            format!("{}^{{tree}}", id(second)),
+            heads.to_vec(),
+            vec![unread(2)],
+        ),
+    ] {
+        let shown = hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(["rev-parse", "--verify", &object])
+            .output()?;
+        let name = String::from_utf8(shown.stdout)?;
+        let (folder, rest) = name.trim().split_at_checked(2).ok_or(row)?;
+        let stored = root.join(".git/objects").join(folder).join(rest);
+        let away = root.join("away");
+        std::fs::rename(&stored, &away)?;
+        assert_eq!(read(&heads), Err(wanted), "{row}");
+        std::fs::rename(&away, &stored)?;
+        assert!(read(&heads).is_ok(), "{row}: the store is whole again");
+    }
     Ok(())
 }
 
