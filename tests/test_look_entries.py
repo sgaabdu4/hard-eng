@@ -511,7 +511,8 @@ def rerun(
         at.capture()
         first = at.run(at.images)
     entries = cast(list[Record], first["images"])
-    entries[1]["passes"] = []
+    unread: list[str] = []
+    entries[1]["passes"] = unread
     at.path(at.images).write_text(json.dumps(first))
     record = at.run(at.images)
     assert [row.sent for row in at.rows(record)] == [False, True]
