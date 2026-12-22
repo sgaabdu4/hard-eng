@@ -1,5 +1,6 @@
 mod commits;
 mod scratch;
+mod sealed;
 
 use commits::{Commits, File, git_starts};
 use hard_eng::git::{

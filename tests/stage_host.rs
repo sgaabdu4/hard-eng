@@ -1,6 +1,7 @@
 mod archives;
 mod fake_host;
 mod scratch;
+mod sealed;
 
 use fake_host::{Fake, Reply, serve};
 use hard_eng::decision::Found;
@@ -151,7 +152,7 @@ fn a_run_names_its_tree_and_request_and_a_job_its_steps() -> Result<(), Box<dyn 
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+    let out = sealed::own_git(dir)
         .args([
             "-c",
             "user.name=fixture",

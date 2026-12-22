@@ -1,6 +1,7 @@
 mod archives;
 mod fake_host;
 mod scratch;
+mod sealed;
 
 use fake_host::{Reply, serve};
 use hard_eng::host::{Host, Limits, Next, Stop};
@@ -505,7 +506,7 @@ fn a_push_to_the_base_branch_is_read_only_from_facts_in_their_one_form() {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+    let out = sealed::own_git(dir)
         .args([
             "-c",
             "user.name=fixture",

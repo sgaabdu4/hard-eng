@@ -1,5 +1,6 @@
 mod commits;
 mod scratch;
+mod sealed;
 
 use Newest::{FirstBase, Joined, Rebased};
 use commits::{Commits, File, git_starts};
