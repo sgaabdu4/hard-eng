@@ -389,7 +389,7 @@ def fix_place(root: Path, base: str) -> str:
     """The one branch where a fix goes: an installed base with no debt record refuses most fixes beside its first record."""
     first = git_file(root, base, DEBT_FILE) is None
     installed = git_file(root, base, SOURCE_FILE) is not None
-    return "the base branch" if first and installed else "this branch"
+    return "the base branch" if first and installed else "the checked branch"
 
 
 def _derive_for_judge(
@@ -409,12 +409,12 @@ def _derive_for_judge(
     counts = Counter(left_out) + rule_counts
     problems = (
         [
-            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this release, and {DEBT_FILE} cannot record its failure; fix it on {fix_place(root, base)}"
+            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this release, and {DEBT_FILE} cannot record its failure; fix the reported project files on {fix_place(root, base)}"
             for key in refused
         ]
         + notes
         + [
-            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on {fix_place(root, base)}"
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix the reported project files on {fix_place(root, base)}"
             for key, count in sorted(counts.items())
             if count
         ]
@@ -457,7 +457,7 @@ def _judge_join_or_merged(
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: the merged tree fails with {missing} finding{'s' * (missing != 1)} that {DEBT_FILE} does not hold; do not add them to that file, fix them on {fix_place(root, base)}"
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files on {fix_place(root, base)}"
             )
         elif extra and not direct_join(root, base):
             problems.append(

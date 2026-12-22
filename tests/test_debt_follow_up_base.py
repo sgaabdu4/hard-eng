@@ -139,8 +139,8 @@ def update_branch(root: Path, base_holds: str) -> str:
     ("base_holds", "place"),
     [
         ("install", "the base branch"),
-        ("install and record", "this branch"),
-        ("nothing", "this branch"),
+        ("install and record", "the checked branch"),
+        ("nothing", "the checked branch"),
     ],
 )
 def test_each_finding_line_names_the_one_place_of_its_fix(
@@ -169,15 +169,17 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
     with pytest.raises(ValueError) as refused:
         debt_update.judge_update(root, base, ([], []), (set(), {}))
     head = "HE-DEBT-SHRINK-ONLY: "
-    can_never = "that hard-eng.debt.json can never record; fix them on"
+    can_never = (
+        "that hard-eng.debt.json can never record; fix the reported project files on"
+    )
     expected = [
-        f"{head}the check ./tests changed in this release, and hard-eng.debt.json cannot record its failure; fix it on {place}",
+        f"{head}the check ./tests changed in this release, and hard-eng.debt.json cannot record its failure; fix the reported project files on {place}",
         f"{head}./lint has 1 finding {can_never} {place}",
         f"{head}rule HE-ENV-CONFIG has 2 findings {can_never} {place}",
         f"{head}rule HE-NO-SWITCH-OFF has 1 finding {can_never} {place}",
     ]
     if change == "join":
         expected.append(
-            f"{head}the merged tree fails with 1 finding that hard-eng.debt.json does not hold; do not add them to that file, fix them on {place}"
+            f"{head}hard-eng.debt.json lacks 1 finding that the merged tree still fails with; do not edit that file, fix the reported project files on {place}"
         )
     assert str(refused.value).splitlines() == expected

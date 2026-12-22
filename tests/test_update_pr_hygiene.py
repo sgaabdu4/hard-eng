@@ -563,7 +563,8 @@ def test_a_refusal_by_a_hook_with_older_code_does_not_blame_the_project(
         "check yet. First replace the hook: copy any other command out of it, delete it, "
         "then write an executable file at the same path that runs `python3 "
         '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
-        f"commands. Then run `{update_runner.UPDATE_COMMAND}` again."
+        "commands, and stops at the first failure. Then run "
+        f"`{update_runner.UPDATE_COMMAND}` again."
     ) in printed
     [command] = re.findall(r"at the same path that runs `([^`]+)`", printed)
     hook.unlink()

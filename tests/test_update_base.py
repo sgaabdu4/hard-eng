@@ -371,13 +371,13 @@ def two_shipping_bases(tmp_path: Path, default: str | None, current: str) -> Pat
 
 
 NOTE = (
-    "`shipping.base` in hard-eng.gates.json is {0} on origin/main and `{2}` on this "
-    "branch. An update follows origin/main: it is built on `{1}`, and its pull request "
-    "goes into `{1}`. In both cases below you can publish an update that is ready. If "
-    "`{1}` is correct, set `shipping.base` to `{1}` on this branch. If `{2}` is correct, "
-    "get the setting `{2}` onto main with a release of this project. Then run `git fetch "
-    "origin` and `python3 .hooks/hard-eng.py update`: from then on, an update is built "
-    "on `{2}`."
+    "`shipping.base` in hard-eng.gates.json is `{2}` on this branch, but on origin/main "
+    "it is {0}. An update follows origin/main: it is built on `{1}`, and its pull "
+    "request goes into `{1}`. If an update is ready, publish it into `{1}` now; it does "
+    "not wait for the steps below. If `{1}` is the correct base, set `shipping.base` to "
+    "`{1}` on this branch. If `{2}` is the correct base, first get the setting `{2}` "
+    "onto main with a release of this project, then run `git fetch origin` and `python3 "
+    ".hooks/hard-eng.py update`. From then on, an update is built on `{2}`."
 )
 
 
@@ -387,7 +387,11 @@ NOTE = (
     [
         ("develop", "work", NOTE.format("`develop`", "develop", "work")),
         ("develop", "main", NOTE.format("`develop`", "develop", "main")),
-        (None, "develop", NOTE.format("not set", "main", "develop")),
+        (
+            None,
+            "develop",
+            NOTE.format("not set, which means `main`", "main", "develop"),
+        ),
         ("develop", "develop", ""),
         ("develop", "", ""),
         (None, "main", ""),
