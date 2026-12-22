@@ -1,3 +1,4 @@
+mod locks;
 mod scratch;
 mod ws;
 
@@ -499,6 +500,7 @@ fn a_package_is_removed_when_every_file_that_remains_in_its_folder_belongs_to_a_
     ] {
         fs::remove_file(repo.root.join("packages/app-two").join(file))?;
     }
+    locks::commit_matching_lock(&mut repo)?;
     let out = hard_eng(&repo.root, &["units", "--base", &repo.base])?;
     assert!(out.status.success(), "{}", text(&out.stderr));
     fs::write(
@@ -579,6 +581,7 @@ fn a_dependency_with_a_path_makes_verify_run_the_tests_of_the_dependent_package(
         })?;
         commit_all(&mut repo, "a path dependency")?;
         repo.append("packages/app-two/src/counter.test.ts", EXTRA_TEST)?;
+        locks::commit_matching_lock(&mut repo)?;
         let out = repo.run("verify")?;
         assert!(
             out.status.success(),
@@ -618,6 +621,7 @@ fn a_nested_package_that_the_change_adds_does_not_hide_the_old_owner_in_verify()
         "{\"name\": \"@fixture/editor\"}\n",
     )?;
     repo.append(&format!("{editor}/editor.test.ts"), EXTRA_TEST)?;
+    locks::commit_matching_lock(&mut repo)?;
     let out = repo.run("verify")?;
     assert!(
         out.status.success(),

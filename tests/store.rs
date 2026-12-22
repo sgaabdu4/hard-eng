@@ -1,4 +1,5 @@
 mod isolated;
+mod locks;
 mod scratch;
 mod support;
 mod ws;
@@ -794,7 +795,7 @@ fn a_tracked_file_that_no_package_dependency_names_but_a_test_reads_is_in_the_ke
             .replace("../ignored.txt", "../../tools/data.txt")
             .replace(".toBe(\"one\")", ".toMatch(/^one/)"),
     )?;
-    let repo = commit(
+    let mut repo = commit(
         repo,
         &[
             "packages/tools/package.json",
@@ -803,6 +804,7 @@ fn a_tracked_file_that_no_package_dependency_names_but_a_test_reads_is_in_the_ke
         ],
         "a reader of a file in a package with no test",
     )?;
+    locks::commit_matching_lock(&mut repo)?;
     change(&repo)?;
     write(&repo.root, "packages/tools/data.txt", "one, edited\n")?;
     let cold = passed(&repo)?;

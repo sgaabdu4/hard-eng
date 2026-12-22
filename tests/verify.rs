@@ -1,5 +1,6 @@
 mod data;
 mod isolated;
+mod locks;
 mod scratch;
 mod ws;
 
@@ -628,6 +629,7 @@ fn the_test_files_of_a_nested_package_are_not_the_test_files_of_its_parent()
     git(&repo.root, &["commit", "-q", "-m", "a nested package"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
 
+    locks::commit_matching_lock(&mut repo)?;
     fs::remove_file(repo.root.join("packages/app-one/src/invoice.test.ts"))?;
     let out = repo.run("verify")?;
     assert_eq!(
@@ -1103,12 +1105,13 @@ fn lone_package(repo: &Repo) -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_start_that_loads_no_source_file_gives_an_empty_coverage_report() -> Result<(), Box<dyn Error>>
 {
-    let repo = ready("verify-no-lcov")?;
+    let mut repo = ready("verify-no-lcov")?;
     lone_package(&repo)?;
     repo.append(
         "packages/shared/src/money.ts",
         "\nexport const touched = 1;\n",
     )?;
+    locks::commit_matching_lock(&mut repo)?;
     let out = repo.run("verify")?;
     assert_eq!(
         out.status.code(),
@@ -1126,12 +1129,13 @@ fn a_start_that_loads_no_source_file_gives_an_empty_coverage_report() -> Result<
 #[test]
 fn a_changed_file_that_the_only_start_without_a_coverage_file_would_load_is_not_a_pass()
 -> Result<(), Box<dyn Error>> {
-    let repo = ready("verify-no-lcov-line")?;
+    let mut repo = ready("verify-no-lcov-line")?;
     lone_package(&repo)?;
     fs::write(
         repo.root.join("packages/lone/src/code.ts"),
         "export function unused(): number {\n  return 1;\n}\n",
     )?;
+    locks::commit_matching_lock(&mut repo)?;
     let out = repo.run("verify")?;
     assert_eq!(
         out.status.code(),

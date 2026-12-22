@@ -1,3 +1,4 @@
+mod locks;
 mod scratch;
 mod ws;
 use hard_eng::jobs;
@@ -594,6 +595,7 @@ enum Makes {
     Folder,
     LinkToFolder,
     Preload,
+    Dependency,
 }
 
 impl Makes {
@@ -608,6 +610,7 @@ impl Makes {
             Makes::Twice => add("\"private\": true,\n  ")?,
             Makes::Line => add("\"description\": \"a\u{2028}b\",\n  ")?,
             Makes::Comment => add("// a note\n  ")?,
+            Makes::Dependency => add("\"dependencies\": {\"left\": \"1.0.0\"},\n  ")?,
             Makes::Folder => fs::create_dir_all(&path)?,
             Makes::LinkToFolder => std::os::unix::fs::symlink(".", &path)?,
             Makes::Preload => {
@@ -633,6 +636,12 @@ impl Makes {
                     "the package graph cannot name the packages that the tests depend on: {file} cannot be read as strict JSON, or a field in it has the wrong form"
                 ),
                 JSON,
+            ),
+            Makes::Dependency => (
+                format!(
+                    "the package graph cannot name the packages that the tests depend on: bun.lock does not match {file}"
+                ),
+                "Run bun install, so that bun.lock matches each package.json.",
             ),
             Makes::Folder | Makes::LinkToFolder => (
                 format!("{file} is a link, or lies behind a link, or is not a regular file"),
@@ -668,6 +677,9 @@ fn run_refused(row: &Refused) -> Fine {
         Some(changed) => repo.append(changed, "\nexport const touched = 1;\n")?,
         None => {}
     }
+    if row.name != "lock-committed" {
+        locks::commit_matching_lock(&mut repo)?;
+    }
     let (why, step) = match told {
         Some(told) => told,
         None => row.makes.apply(&repo, row.file)?,
@@ -701,6 +713,21 @@ fn run_refused(row: &Refused) -> Fine {
             note,
             "{name} {host}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_old_lock_refuses_every_job_and_names_the_manifest_that_differs() -> Fine {
+    for (name, is_committed) in [("lock-changed", false), ("lock-committed", true)] {
+        run_refused(&Refused {
+            name,
+            file: "packages/app-two/package.json",
+            is_committed,
+            changed: Some(INVOICE),
+            alias: None,
+            makes: Makes::Dependency,
+        })?;
     }
     Ok(())
 }
@@ -848,6 +875,7 @@ fn run_route(name: &str, dependency: &str, field: Option<&str>) -> Fine {
     let shared = "packages/shared/src/index.ts";
     repo.append(shared, "\nexport const tag: number = 1;\n")?;
     commit_all(&mut repo)?;
+    locks::commit_matching_lock(&mut repo)?;
     repo.edit(shared, |text| text.replace("number = 1", "number = 2"))?;
     if tool_passes(&repo, Tool::Test)? {
         return Err("the test passes after the change".into());
@@ -916,6 +944,7 @@ fn run_reached(name: &str) -> Fine {
     if !tool_passes_in(&repo, USER, Tool::Test)? {
         return Err("the test fails before the change".into());
     }
+    locks::commit_matching_lock(&mut repo)?;
     repo.edit(shared, |text| text.replace("number = 1", "number = 2"))?;
     if tool_passes_in(&repo, USER, Tool::Test)? {
         return Err("the test passes after the change".into());
