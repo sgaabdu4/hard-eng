@@ -544,17 +544,15 @@ GATE_RUNS: dict[str, tuple[Files, Files, Files, dict[str, int]]] = {
 }
 
 
-@pytest.mark.parametrize("row", GATE_RUNS)
-def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
-    base, taken, work, runs = GATE_RUNS[row]
-    seen = tmp_path / "runs.txt"
-    note = f"import os; open({str(seen)!r}, 'a').write(os.path.basename(os.getcwd()) + ' ')"
-    reads = [PICTURE] if row == "a picture that a package reads" else []
+def two_packages(
+    folder: Path, files: Files, lint: str = "print('lint')", reads: Files | None = None
+) -> Path:
+    """A project with the packages `app` and `lib`; `lint` is the code of their lint gate, and `lib` reads the files of `reads`."""
     packages = [
         {
             "path": name,
             "depends_on": [],
-            "impact_inputs": reads if name == "lib" else [],
+            "impact_inputs": list(reads or {}) if name == "lib" else [],
             "performance_exception": "a fixture package with no code",
             "checks": [
                 {
@@ -563,7 +561,7 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
                     "command": [
                         sys.executable,
                         "-c",
-                        note if role == "lint" else f"print({role!r})",
+                        lint if role == "lint" else f"print({role!r})",
                     ],
                 }
                 for role in ("lockfiles", "vulnerabilities", "lint")
@@ -571,12 +569,21 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
         }
         for name in ("app", "lib")
     ]
-    files = {"app/one.txt": "1\n", "lib/two.txt": "1\n"}
-    root = project(tmp_path / "project", base | files)
+    root = project(folder, files | {"app/one.txt": "1\n", "lib/two.txt": "1\n"})
     gates = {"packages": packages, "shared": secrets_gates()}
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     commit(root, "two packages")
     git(root, "push", "-q", "origin", "main")
+    return root
+
+
+@pytest.mark.parametrize("row", GATE_RUNS)
+def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
+    base, taken, work, runs = GATE_RUNS[row]
+    seen = tmp_path / "runs.txt"
+    note = f"import os; open({str(seen)!r}, 'a').write(os.path.basename(os.getcwd()) + ' ')"
+    reads = work if row == "a picture that a package reads" else {}
+    root = two_packages(tmp_path / "project", base, note, reads)
     payload = helper(root, taken | ({PICTURE: "1"} if work else {}))
     write(root, {"app/one.txt": "2\n", OWN: DONE} | work)
     shown = stop(root, payload)
@@ -585,6 +592,7 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
     if row == "a picture that no package reads":
         again = quick_check(root, "--quick", "--stop-look", "passed")
         assert "Hard Eng: gates run in this look: 1;" in again.stdout
+        assert "Checking every package: " in again.stdout
         assert " checks passed" not in again.stdout
 
 
@@ -638,6 +646,31 @@ def test_only_the_check_of_a_stop_has_its_own_exit_codes(
     asked = quick_check(root, "--quick", "--stop-look", "first")
     assert asked.returncode == code, asked.stderr
     assert plain.returncode == min(code, 1), plain.stderr
+
+
+IN_APP = {"app/one.txt": "2\n"}
+SCOPES: dict[str, tuple[Files, str]] = {
+    "one package": (IN_APP, "Affected packages and dependents: app"),
+    "every package": ({"other.bin": "1\n"}, "Checking every package: no package owns"),
+    "no package": ({}, "No package reads this change; "),
+    "refused before its gates": (BLOCK_COMMENT, "Checking every package: "),
+}
+
+
+@pytest.mark.parametrize("look", ["passed", "owed"])
+@pytest.mark.parametrize("row", SCOPES)
+def test_a_later_look_names_what_it_checks_only_when_it_starts_a_gate(
+    tmp_path: Path, row: str, look: str
+) -> None:
+    work, scope = SCOPES[row]
+    root = two_packages(tmp_path / "project", {})
+    git(root, "switch", "-qc", "helper")
+    write(root, {OWN: DONE} | work)
+    assert scope in quick_check(root, "--quick", "--stop-look", "first").stdout
+    later = quick_check(root, "--quick", "--stop-look", look).stdout
+    starts = look == "owed" and row != "refused before its gates"
+    assert ("\nPASS " in later) == starts
+    assert (scope in later) == starts
 
 
 def test_the_exit_code_of_a_refusal_passes_through_the_restart_with_uv(
