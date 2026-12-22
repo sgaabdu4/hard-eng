@@ -723,7 +723,7 @@ fn a_fact_against_a_members_own_pass_is_refused_for_every_member_and_never_hides
 #[test]
 fn each_bad_field_has_its_own_fault_and_no_fault_comes_from_a_bad_field() {
     type Change = fn(&mut Vec<Member>, &mut Facts);
-    let rows: [(&str, Change, &[Found]); 10] = [
+    let rows: [(&str, Change, &[Found]); 11] = [
         (
             "both trees of a member",
             |members, _| {
@@ -807,6 +807,15 @@ fn each_bad_field_has_its_own_fault_and_no_fault_comes_from_a_bad_field() {
                 facts.checks.insert(String::new(), failed(&["types"]));
             },
             &[(None, Fault::BadTree), (None, Fault::BadTree)],
+        ),
+        (
+            "a bad tree of a member with a failed check of its join onto its own base",
+            |members, facts| {
+                members[1].tree.clear();
+                facts.joins.insert(onto("old-base", "b"), tree("+b"));
+                facts.checks.insert(id("+b"), failed(&["types"]));
+            },
+            &[(Some(2), Fault::BadTree)],
         ),
     ];
     let wrong: Vec<String> = rows
