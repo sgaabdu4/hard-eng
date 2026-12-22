@@ -1,3 +1,4 @@
+use crate::forms::{is_name, is_object_id};
 use crate::git;
 use crate::host::{CommitPull, Host, Limits, PAGE, Run, RunRef};
 use crate::jobs;
@@ -88,27 +89,8 @@ pub enum Event {
     Other(&'static str),
 }
 
-fn commit_id(text: &str) -> bool {
-    matches!(text.len(), 40 | 64)
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn zero_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte == b'0')
-}
-
-fn name_form(text: &str) -> bool {
-    (1..=128).contains(&text.len())
-        && text
-            .bytes()
-            .next()
-            .is_some_and(|first| first.is_ascii_alphanumeric())
-        && text.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(byte, b'.' | b'_' | b'-' | b'/' | b'+' | b'@' | b'#' | b'=')
-        })
 }
 
 fn event_ends(
@@ -127,7 +109,7 @@ pub fn event(
     base_branch: &str,
     base: &str,
 ) -> Result<Event, Vec<Fault>> {
-    if !name_form(base_branch) {
+    if !is_name(base_branch) {
         return Err(vec![Fault::BaseBranch]);
     }
     if get("GITHUB_ACTIONS").as_deref() != Some("true") {
@@ -150,7 +132,7 @@ pub fn event(
     if run_id.is_none() {
         faults.push(Fault::RunId);
     }
-    let sha = get("GITHUB_SHA").filter(|sha| commit_id(sha));
+    let sha = get("GITHUB_SHA").filter(|sha| is_object_id(sha));
     if sha.is_none() {
         faults.push(Fault::Sha);
     }
@@ -160,13 +142,13 @@ pub fn event(
         Some((before, after)) => {
             let before = if zero_id(&before) {
                 Some(None)
-            } else if commit_id(&before) {
+            } else if is_object_id(&before) {
                 Some(Some(before.clone()))
             } else {
                 faults.push(Fault::Before);
                 None
             };
-            if !commit_id(&after) || sha.as_ref().is_some_and(|sha| *sha != after) {
+            if !is_object_id(&after) || sha.as_ref().is_some_and(|sha| *sha != after) {
                 faults.push(Fault::After);
             }
             if let Some(before) = &before {
@@ -200,7 +182,11 @@ fn yes(held: bool) -> &'static str {
 }
 
 fn shown_commit(text: &str) -> &str {
-    if commit_id(text) { text } else { "other-form" }
+    if is_object_id(text) {
+        text
+    } else {
+        "other-form"
+    }
 }
 
 fn walk(top: &Path, after: &str, before: &str) -> (usize, bool) {
@@ -287,7 +273,7 @@ fn run_line(run: &Run, top: &Path, pushed_tree: Option<&str>) -> String {
         (Some(_), Some(_)) => "other",
         _ => "unknown",
     };
-    let stored = tree.is_some_and(|tree| commit_id(tree) && git::tree_of(top, tree).is_ok());
+    let stored = tree.is_some_and(|tree| is_object_id(tree) && git::tree_of(top, tree).is_ok());
     let listed = run
         .pull_requests
         .as_ref()
@@ -441,7 +427,7 @@ fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<Str
         .filter(|pull| {
             pull.merged_at.is_some()
                 && pull.base.git_ref == base_branch
-                && commit_id(&pull.head.sha)
+                && is_object_id(&pull.head.sha)
                 && same_repository(pull)
         })
         .collect();
