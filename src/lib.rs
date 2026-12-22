@@ -28,6 +28,7 @@ pub mod review_lines;
 pub mod rules;
 pub mod stage;
 pub mod stage_host;
+pub mod stage_run;
 pub mod store;
 pub mod tools;
 pub mod tsc;
