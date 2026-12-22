@@ -548,7 +548,7 @@ fn each_form_fault_of_a_row_field_is_named() {
 
 #[test]
 fn a_proof_kind_that_the_form_does_not_hold_blocks_at_both_moments() {
-    for kind in ["command", "Test", "tests", " test"] {
+    for kind in ["command", "Test", "tests", " test", "   "] {
         let mut bad = row("test", "bad");
         change(&mut bad.proof, "kind", &format!("{kind:?}"));
         change(&mut bad.proof, "command", "unknown");
@@ -1261,6 +1261,12 @@ fn each_planted_row_fault_alone_gives_its_own_result_and_leaves_the_others() {
             let at = format!("{} {} {moment:?}", plant.target, plant.how);
             assert_eq!(reading.faults, vec![], "{at}");
             assert_eq!(reading.rows[0].result, plant.alone("first", moment), "{at}");
+            let has_id = plant.target != "id" || ["repeated", "shared"].contains(&plant.how);
+            assert_eq!(
+                reading.rows[0].id.as_deref(),
+                has_id.then_some("first"),
+                "{at}"
+            );
             let shared = plant.how == "shared";
             assert_eq!(reading.rows.len(), 3 + usize::from(shared), "{at}");
             if shared {
@@ -1485,6 +1491,10 @@ fn a_proof_with_no_one_kind_stops_the_checks_of_its_own_other_fields_only() {
         (vec![r#""""#], vec![fault("proof.kind", Reason::Empty)]),
         (vec![r#""command""#], vec![unsupported()]),
         (vec![r#""regression""#, r#""pin""#], vec![repeated()]),
+        (
+            vec![r#""regression""#, r#""regression""#, r#""pin""#],
+            vec![repeated(), repeated()],
+        ),
         (vec![r#""pin""#, r#""regression""#], vec![repeated()]),
         (
             vec![r#""regression""#, r#""command""#],
@@ -1519,7 +1529,7 @@ fn a_proof_with_no_one_kind_stops_the_checks_of_its_own_other_fields_only() {
             cases += 1;
         }
     }
-    assert_eq!(cases, 40);
+    assert_eq!(cases, 45);
 }
 
 #[test]
@@ -1715,6 +1725,7 @@ fn a_plain_path_may_hold_dots_inner_spaces_and_the_listed_marks() {
         "src/a..b.rs",
         "...",
         "tests/my test.rs",
+        "tests/two  spaces.rs",
         "app/(group)/[id]/{x}/a,b.ts",
         "src/$a & b's!.rs",
         "src/a+b@c~d#e%C3%A9=f_g-h.rs",
@@ -2012,4 +2023,72 @@ fn a_file_with_a_fault_of_its_own_gives_no_header() {
         change(&mut shape.fields, "criteria", how);
         assert_eq!(read(&shape, Moment::Verify).header, None, "{how}");
     }
+}
+
+#[test]
+fn a_text_with_a_stray_control_character_gives_no_value() {
+    let twin = || row("test", "dup\0");
+    let mut shape = file(vec![twin(), twin()]);
+    for bad in &mut shape.rows {
+        change(&mut bad.outer, "id", &quoted("dup\0"));
+    }
+    let stray = Judged {
+        id: None,
+        result: faulty(vec![fault("id", Reason::StrayControl)]),
+    };
+    assert_eq!(read(&shape, Moment::Verify).rows, [stray.clone(), stray]);
+}
+
+#[test]
+fn a_file_two_levels_down_makes_the_top_folder_a_folder() {
+    let found = Facts::new(
+        names(&["src", "src/a/lib.rs"]),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    assert_eq!(found, Err(vec![folder(Tree::Base, "src")]));
+}
+
+#[test]
+fn a_ready_regression_keeps_each_fix_and_each_place() {
+    let mut shape = row("regression", "bug");
+    change(
+        &mut shape.proof,
+        "fixes",
+        r#"["src/lib.rs", "tests/base.rs", "tests/head.rs"]"#,
+    );
+    change(
+        &mut shape.proof,
+        "same_cause",
+        r#"["first", "second", "third"]"#,
+    );
+    let mut expected = typed("regression", "bug");
+    if let Proof::Regression {
+        fixes, same_cause, ..
+    } = &mut expected.proof
+    {
+        *fixes = ["src/lib.rs", "tests/base.rs", "tests/head.rs"]
+            .map(str::to_string)
+            .to_vec();
+        *same_cause = SameCause::Places(["first", "second", "third"].map(str::to_string).to_vec());
+    }
+    assert_eq!(
+        only_row(shape, Moment::Verify),
+        (RowResult::Ready(expected), Verdict::Ready)
+    );
+}
+
+#[test]
+fn a_third_id_of_one_row_is_shared_with_another_row() {
+    let mut thrice = row("test", "first");
+    thrice.outer.insert(1, ("id".into(), quoted("second")));
+    thrice.outer.insert(2, ("id".into(), quoted("third")));
+    let reading = read(&file(vec![thrice, row("rule", "third")]), Moment::Verify);
+    let shared = || fault("id", Reason::SharedId("third".into()));
+    let repeated = || fault("id", Reason::RepeatedField);
+    assert_eq!(
+        reading.rows[0].result,
+        faulty(vec![repeated(), repeated(), shared()])
+    );
+    assert_eq!(reading.rows[1].result, faulty(vec![shared()]));
 }
