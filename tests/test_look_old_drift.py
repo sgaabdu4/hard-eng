@@ -67,7 +67,7 @@ def redrawn(
         tmp_path / "app", ux=surface_ux("/a, /b and /c"), design=DESIGN
     )
     point = git(root, "rev-parse", "origin/main").strip()
-    names = dict(zip("abc", "bca", strict=True))
+    names = {"a": "b", "b": "c", "c": "a"}
     images = []
     for width in WIDTHS:
         for page, parts in base.items():
