@@ -1944,7 +1944,7 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 15] = [
+const LINK_ROWS: [(&str, &[&str], bool); 28] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -2024,6 +2024,71 @@ const LINK_ROWS: [(&str, &[&str], bool); 15] = [
         "a bare next before a second link",
         &["<https://example.invalid/2>; rel=next, <https://example.invalid/9>; rel=\"last\""],
         true,
+    ),
+    (
+        "next in the second link of one header",
+        &["<https://example.invalid/1>; rel=\"prev\", <https://example.invalid/2>; rel=\"next\""],
+        true,
+    ),
+    (
+        "spaces around the equals sign",
+        &["<https://example.invalid/2>; rel = \"next\""],
+        true,
+    ),
+    (
+        "tabs around the equals sign",
+        &["<https://example.invalid/2>; rel\t=\t\"next\""],
+        true,
+    ),
+    (
+        "a parameter with no value before rel",
+        &["<https://example.invalid/2>; crossorigin; rel=\"next\""],
+        true,
+    ),
+    (
+        "a leading comma",
+        &[", <https://example.invalid/2>; rel=\"next\""],
+        true,
+    ),
+    (
+        "two commas in a row",
+        &["<https://example.invalid/1>; rel=\"prev\", , <https://example.invalid/2>; rel=\"next\""],
+        true,
+    ),
+    (
+        "a semicolon and a comma inside a quoted value before rel",
+        &["<https://example.invalid/2>; title=\"a;b,c\"; rel=\"next\""],
+        true,
+    ),
+    (
+        "a space before the semicolon",
+        &["<https://example.invalid/2> ; rel=\"next\""],
+        true,
+    ),
+    (
+        "text before the address",
+        &["x <https://example.invalid/2>; rel=\"next\""],
+        false,
+    ),
+    (
+        "a badly formed link before a next link",
+        &["<https://example.invalid/1> x, <https://example.invalid/2>; rel=\"next\""],
+        false,
+    ),
+    (
+        "a quote in a parameter name",
+        &["<https://example.invalid/2>; x\"; rel=\"next\""],
+        false,
+    ),
+    (
+        "a byte outside ASCII in another parameter",
+        &["<https://example.invalid/2>; title=\"caf\u{e9}\"; rel=\"next\""],
+        false,
+    ),
+    (
+        "an anchor in other letter case",
+        &["<https://example.invalid/2>; ANCHOR=\"/other\"; rel=\"next\""],
+        false,
     ),
 ];
 
