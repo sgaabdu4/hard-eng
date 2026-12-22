@@ -9,10 +9,11 @@ from collections.abc import Collection
 from contextlib import nullcontext
 from pathlib import Path
 
-from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
 from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
+from update_notices import fix_steps
 from update_runner import (
     REPAIR_SUBJECT,
     UPDATE_BRANCH,
@@ -232,37 +233,6 @@ def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
         )
         refusal, stale = load_tip(tip, stale_args)
         return refusal, text, stale
-
-
-def fix_steps(root: Path) -> str:
-    from debt_change import base_record, own_record
-    from debt_update import base_fix
-
-    base = update_base(root)
-    tip = f"origin/{base}"
-    again = f"After it merges, run `{UPDATE_COMMAND}` again."
-    if own_record(root, tip) is None:
-        if base_record(root, tip) is not None:
-            return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
-        return (
-            f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
-            f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
-            f"be committed on {UPDATE_BRANCH}): fix other checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
-        )
-    existing, unavailable = publishing_checkout(root)
-    if unavailable is not None:
-        return unavailable
-    where = (
-        f"in {existing}"
-        if existing is not None
-        else f"in its own worktree (`git worktree add {root.parent / f'{root.name}-hard-eng-update'} {UPDATE_BRANCH}`)"
-    )
-    return (
-        f"Fix its checks on branch {UPDATE_BRANCH} only with clean non-schema `environments/*.json` fixes for "
-        f"HE-ENV-CONFIG and their plan, which stay uncounted in {DEBT_FILE}: commit them {where}, "
-        f"then run `{UPDATE_COMMAND}` from that worktree to push them. Fix other checks on {base} first, "
-        f"{base_fix(root, tip)}. {again}"
-    )
 
 
 def next_step(root: Path) -> str:
@@ -715,7 +685,7 @@ def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool
     if refusal is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
-            f"{refusal}. {fix_steps(root)}"
+            f"{refusal}. {fix_steps(root, repair=False)}"
         )
         return None, False
     if debt_text != "" and not record_waiting(root, debt_text, stale=stale):
@@ -730,10 +700,11 @@ def settle(
     state: str,
     merge: bool,
     pull: dict[str, JsonValue] | None,
+    repair: bool | None = None,
 ) -> int:
     print(f"Hard Eng update PR {url}: checks {state}.")
     if state == "failing":
-        print(fix_steps(root))
+        print(fix_steps(root, repair))
         return 1
     if state != "passing":
         option = "" if merge else " --no-merge"
@@ -826,7 +797,7 @@ def pushed_from(
     return push.wait() == 0, stopped
 
 
-def failed_push(root: Path, stopped: bool, other_code: str) -> int:
+def failed_push(root: Path, stopped: bool, other_code: str, repair: bool) -> int:
     """Say what a failed push of the update branch means; a stop by a signal is no fault, and `other_code` says that another release judged the push."""
     if stopped:
         print(
@@ -844,7 +815,7 @@ def failed_push(root: Path, stopped: bool, other_code: str) -> int:
         "not a fault, and neither is a gate that the stop ended: fix any other "
         f"failure printed above, then run `{UPDATE_COMMAND}` again. If a failing "
         "check is printed above with no stop line, the new release found a fault "
-        f"in this project. {fix_steps(root)} If no failing check is printed, the "
+        f"in this project. {fix_steps(root, repair)} If no failing check is printed, the "
         f"project is not at fault: run `{UPDATE_COMMAND}` again."
     )
     return 1
@@ -931,7 +902,7 @@ def publish(root: Path, merge: bool = True) -> int:
         expected = f"--force-with-lease={UPDATE_REF}:{lease}"
         pushed_ok, stopped, other_code = push_lines(root, expected)
         if not pushed_ok:
-            return failed_push(root, stopped, other_code)
+            return failed_push(root, stopped, other_code, repair)
     title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
@@ -966,7 +937,7 @@ def _publish_pull_request(root: Path, base: str, title: str, merge: bool) -> int
             title,
             BODY,
             merge,
-            lambda: fix_steps(root),
+            lambda: fix_steps(root, title == REPAIR_TITLE),
             UPDATE_COMMAND,
         )
     pull = open_pull(root)
@@ -997,4 +968,4 @@ def _publish_pull_request(root: Path, base: str, title: str, merge: bool) -> int
     )
     if pull is not None and pull.get("headRefOid") != head:
         state = "pending"
-    return settle(root, url, head, state, merge, pull)
+    return settle(root, url, head, state, merge, pull, title == REPAIR_TITLE)
