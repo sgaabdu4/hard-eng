@@ -35,13 +35,10 @@ OTHER_CODE = (
 )
 
 
-# The records of an update's base with a test that follows the new words; each other state, as a repair, prints the older words.
-FIX_STATES = ("no record", "a mark", "a share", "no share", "a waiting record")
-
-
 def fix_steps(root: Path, repair: bool | None = None) -> str:
     """What to do about a failed check of the update branch."""
-    from debt_rules import base_fix, base_owes
+    from debt import base_record
+    from debt_change import own_record
     from gate_config import BASE_FIRST
 
     base = update_base(root)
@@ -49,26 +46,29 @@ def fix_steps(root: Path, repair: bool | None = None) -> str:
     if repair is None:
         release = revision_at(root, f"origin/{UPDATE_BRANCH}")
         repair = release is not None and release == revision_at(root, tip)
-    held = "" if repair else base_owes(root, tip)[0]
-    if held not in FIX_STATES:
+    if repair:
         return older_fix_steps(root, base)
     again = f"After it merges, run `{UPDATE_COMMAND}` again."
-    if held == "a mark":
-        return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
-    if held == "no record":
+    if base_record(root, tip) is None:
         return first_record_steps(f"{base}, in a separate pull request", base, again)
+    if own_record(root, tip) is None:
+        return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
     where, unavailable = update_place(root)
-    return unavailable or counted_fix_steps(base, where, base_fix(root, tip))
+    return unavailable or counted_fix_steps(base, where)
 
 
-def counted_fix_steps(base: str, where: str, place: str) -> str:
+def counted_fix_steps(base: str, where: str) -> str:
+    """The record of the base can hold lines that are fixed there already, so only the refusal of the debt rule names a count."""
+    from debt import ADOPT
     from gate_config import DEBT_FILE
 
     return (
         f"Fix its checks on branch {UPDATE_BRANCH} only with clean non-schema `environments/*.json` fixes for "
         f"HE-ENV-CONFIG and their plan, which stay uncounted in {DEBT_FILE}: commit them {where}, "
         f"then run `{UPDATE_COMMAND}` from that worktree to push them. Fix other checks on {base} first, "
-        f"{place}. After it merges, run `{UPDATE_COMMAND}` again."
+        f"in a separate pull request. In that pull request, also run {ADOPT} and commit its changes. "
+        f"If HE-DEBT-SHRINK-ONLY still refuses that pull request, do the step that the refusal names. "
+        f"After the pull request merges, run `{UPDATE_COMMAND}` again."
     )
 
 

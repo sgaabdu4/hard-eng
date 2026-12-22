@@ -1,4 +1,4 @@
-"""Whole-project rule findings in the debt record: which may be recorded, which a change still fails with, and where a fix goes."""
+"""Whole-project rule findings in the debt record: which may be recorded, and which a change still fails with."""
 
 import os
 import subprocess
@@ -12,7 +12,6 @@ from debt import (
     DIGITS,
     NEVER_RULES,
     Record,
-    base_record,
     load_record,
     neutral,
     still_found,
@@ -418,30 +417,3 @@ def names_added(
         if not added.get(name, set()).isdisjoint(lines):
             return True
     return False
-
-
-def base_owes(root: Path, base: str) -> tuple[str, int]:
-    """The debt record of a base, and how many of its lines a pull request into that base must fix."""
-    from debt_change import own_record
-
-    if base_record(root, base) is None:
-        return "no record", 0
-    if (record := own_record(root, base)) is None:
-        return "a mark", 0
-    if record.pending:
-        return "a waiting record", 0
-    share = record.lines() - Record({}, {}, record.counted()).allowed()
-    return ("a share", share) if share > 0 else ("no share", 0)
-
-
-def base_fix(root: Path, base: str) -> str:
-    """The place of a fix on the shipping base, and what its pull request owes there: a base with a record that its own pull requests count against asks each of them for its share and for `adopt`."""
-    return share_there(*base_owes(root, base))
-
-
-def share_there(held: str, share: int) -> str:
-    place = "in a separate pull request into the base branch"
-    if held in {"no record", "a mark"}:
-        return place
-    owed = f"fix {share} of the lines that {DEBT_FILE} records, then "
-    return f"{place}. In that pull request, also {owed if share else ''}run {ADOPT} and commit its changes"
