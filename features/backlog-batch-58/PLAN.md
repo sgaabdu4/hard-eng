@@ -40,13 +40,13 @@ Decision: `.github/hard-eng.yml` keeps its number. Setup replaces it with the pr
 
 ## Acceptance + steps
 
-- [ ] Regression: for `ci_seconds` from 60 to 2700, with and without shards, the limit of each GitHub job that runs gates is at least `ci_seconds` plus 300 seconds, and the GitHub limit equals the GitLab limit for the same `ci_seconds` (T1, ruling A2) → `tests/test_shard_workflow.py::test_a_job_that_runs_gates_has_five_minutes_more_than_its_gate_on_both_hosts`
-- [ ] Logic: the committed workflow is the generated one, made by the budget step and the split step (T4, ruling B1) → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form`
-- [ ] Logic: The tests with fixed numbers hold the values of the new rule, and the join job keeps 5 (T3, row 2) → `tests/test_shard_workflow.py::test_shard_jobs_inherit_the_budget_timeout_and_the_gate_job_keeps_five`, `tests/test_ci_setup.py::test_generated_ci_timeout`, `tests/test_apple_jobs.py::test_swift_project_splits_the_check_by_runner` and `tests/test_gitlab_ci.py::test_gitlab_ci_generation_shards_and_custom_preservation`
-- [ ] Logic: The local stack job keeps its own limit (T3) → `tests/test_local_stack_setup.py::test_setup_adds_the_local_stack_job_once_and_requires_it` (exists, no change)
-- [ ] Each gate command keeps `ci_seconds` in CI (T2) → N/A — `gate_budget` does not change; the diff shows it
-- [ ] No hook entry gets an import, a file open, a process start or a pattern compile (T5) → N/A — a count in a fresh process, head against base; the result is in Verification
-- [ ] Static, quick and the rest shard pass, and the changed test files pass with `CI=true` → N/A — the commands are the proof; the result is in Verification
+- [x] Regression: for `ci_seconds` from 60 to 2700, with and without shards, the limit of each GitHub job that runs gates is at least `ci_seconds` plus 300 seconds, and the GitHub limit equals the GitLab limit for the same `ci_seconds` (T1, ruling A2); fixed in `.hooks/gate_times.py`, `.hooks/ci_setup.py` and `.hooks/gitlab_ci.py` → `tests/test_shard_workflow.py::test_a_job_that_runs_gates_has_five_minutes_more_than_its_gate_on_both_hosts`
+- [x] Logic: the committed workflow is the generated one, made by the budget step and the split step (T4, ruling B1) → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form`
+- [x] Logic: The tests with fixed numbers hold the values of the new rule, and the join job keeps 5 (T3, row 2) → `tests/test_shard_workflow.py::test_shard_jobs_inherit_the_budget_timeout_and_the_gate_job_keeps_five`, `tests/test_ci_setup.py::test_generated_ci_timeout`, `tests/test_apple_jobs.py::test_swift_project_splits_the_check_by_runner` and `tests/test_gitlab_ci.py::test_gitlab_ci_generation_shards_and_custom_preservation`
+- [x] Logic: The local stack job keeps its own limit (T3) → `tests/test_local_stack_setup.py::test_setup_adds_the_local_stack_job_once_and_requires_it` (exists, no change)
+- [x] Each gate command keeps `ci_seconds` in CI (T2) → N/A — `gate_budget` does not change; the diff shows it
+- [x] No hook entry gets an import, a file open, a process start or a pattern compile (T5) → N/A — a count in a fresh process, head against base; the result is in Verification
+- [x] Static, quick and the rest shard pass, and the changed test files pass with `CI=true` → N/A — the commands are the proof; the result is in Verification
 
 ## Baseline + execution
 
@@ -57,6 +57,7 @@ Execution: One builder. Order: the plan, the red tests, the fix with the generat
 ## Risks + recovery
 
 - An installed GitHub project keeps its old limit after an update, because setup writes the limit only when it makes the workflow → a later change (ruling B2). Until then the project can raise the number in its own workflow, and an update keeps it.
+- `ship` still refuses a required check that ran longer than `ci_seconds`. A project with one `hard-eng` job can thus pass in CI and be refused at ship, with the words "required check is outside the CI budget". This repository is not affected: its required check is the short join job.
 - A job that hangs outside its gate now holds a runner for up to twice `ci_seconds`. The gate itself still stops at `ci_seconds`.
 - Existing tests: wanted changes of old expectations, because the rule changed. Shard jobs at 1200 s: 20 becomes 40. Apple jobs at 1200 s: 20 becomes 40. The one-job workflow: 600 s 10 becomes 20, 601 s 11 becomes 21, 60 s 1 becomes 6. The GitLab job at 180 s: `6m` becomes `8m`, because twice 180 s left only 3 minutes above the gate.
 - Shared reach: `workflow_budget` has one caller, the first creation of a GitHub workflow. `render_gitlab_ci` has one caller, `configure_gitlab_ci`, which makes a managed file again at each update.
@@ -69,11 +70,16 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On `dffb62127`: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. The commit order check printed `order: None`. The four changed test files with `CI=true`: 217 passed. Every test file that names `ci_seconds` or `timeout-minutes`, and seven that read the workflow or the gate limits: 2,103 passed in 45 files.
+Red proof: on `6a2d6c34d`, before the fix, the new test failed for all 9 budgets, with and without shards. For 600 s the line is `assert (10 * 60) >= (600 + 300)`.
+Installed project: a project with the old limit of 10 minutes at 600 s ran through the update path, and its workflow did not change. A new project got 20.
+Hook work: in a fresh process, `gate_times`, `ci_setup`, `gitlab_ci` and `gate_runner` have the same number of imports, file opens, process starts and pattern compiles as the base: 13, 125, 50 and 90 compiles. The real hook entries were not timed here; the coordinator does that.
+Not checked: the whole test suite on one machine, and the new limit in a real CI run.
 E2E: N/A — no user journey; the pull request run is the proof of the jobs.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
+Retro: Escaped bug: two test jobs stopped at the job limit after their gate passed. The tests gate should have caught it, but its tests held the equal numbers as right → `tests/test_shard_workflow.py::test_a_job_that_runs_gates_has_five_minutes_more_than_its_gate_on_both_hosts` holds the relation on both hosts.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run with the `checks` and `tests` jobs at the new limit.
