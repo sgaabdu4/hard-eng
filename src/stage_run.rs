@@ -1,5 +1,5 @@
 use crate::git;
-use crate::host::{CommitPull, Host, Limits, PAGE, Run};
+use crate::host::{CommitPull, Host, Limits, PAGE, Run, RunRef};
 use crate::jobs;
 use crate::record::{Record, decimal};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
@@ -349,8 +349,23 @@ fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
         let Some((part, attempt)) = records_name(&artifact.name) else {
             continue;
         };
-        let state = if artifact.expired {
+        let state = if artifact
+            .workflow_run
+            .as_ref()
+            .is_none_or(|owner| owner.id != run.id)
+        {
+            "not read, other run".to_owned()
+        } else if attempt != run.run_attempt {
+            "not read, other attempt".to_owned()
+        } else if artifact.expired {
             "expired".to_owned()
+        } else if list
+            .iter()
+            .filter(|other| other.name == artifact.name)
+            .nth(1)
+            .is_some()
+        {
+            "not read, named twice".to_owned()
         } else {
             match host.download(repo, artifact.id) {
                 Err(_) => "not read".to_owned(),
@@ -400,28 +415,34 @@ pub struct Place<'a> {
     pub project: &'a Path,
 }
 
+fn same_repository(pull: &CommitPull) -> bool {
+    let id = |side: &RunRef| side.repo.as_ref().and_then(|repo| repo.id);
+    id(&pull.head).is_some() && id(&pull.head) == id(&pull.base)
+}
+
 fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<String> {
     let base_branch = push.base_branch();
     let Ok(pulls) = host.commit_pulls(push.repo(), push.after()) else {
         lines.push("requests of the pushed commit: not read".to_owned());
         return None;
     };
-    let cut = if pulls.len() as u64 >= PAGE {
-        ", cut"
-    } else {
-        ""
-    };
+    let cut = pulls.len() as u64 >= PAGE;
     lines.push(format!(
-        "requests of the pushed commit: {}{cut}",
-        pulls.len()
+        "requests of the pushed commit: {}{}",
+        pulls.len(),
+        if cut { ", cut" } else { "" }
     ));
     lines.extend(pulls.iter().map(|pull| request_line(pull, base_branch)));
+    if cut {
+        return None;
+    }
     let fitting: Vec<&CommitPull> = pulls
         .iter()
         .filter(|pull| {
             pull.merged_at.is_some()
                 && pull.base.git_ref == base_branch
                 && commit_id(&pull.head.sha)
+                && same_repository(pull)
         })
         .collect();
     if let [one] = fitting.as_slice() {
@@ -456,16 +477,34 @@ fn probe(
     };
     let ours: Vec<&Run> = runs
         .iter()
-        .filter(|run| run.path == jobs::WORKFLOW)
+        .filter(|run| run.path == jobs::WORKFLOW && run.event == "pull_request")
         .collect();
     lines.push(format!("runs of the request head: {}", ours.len()));
     lines.extend(ours.iter().map(|run| run_line(run, place.top, pushed_tree)));
     if let Some(newest) = ours.iter().max_by_key(|run| run.id) {
+        let asked = format!("jobs of run {} attempt {}", newest.id, newest.run_attempt);
+        lines.push(match host.jobs(repo, newest.id, newest.run_attempt) {
+            Ok(found) => format!("{asked}: {}", found.len()),
+            Err(_) => format!("{asked}: not read"),
+        });
         archives(host, repo, newest, lines);
     }
 }
 
 pub fn report(
+    push: &Push,
+    place: &Place,
+    host: &Host,
+    listed: Option<Vec<&'static str>>,
+) -> Vec<String> {
+    let mut lines = judged(push, place, host, listed);
+    if let Some(stop) = host.stopped() {
+        lines.push(format!("stage: refused, {}", stop.word()));
+    }
+    lines
+}
+
+fn judged(
     push: &Push,
     place: &Place,
     host: &Host,
@@ -626,6 +665,13 @@ pub fn run(
     (lines, code)
 }
 
+fn empty_or_missing(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 fn pushed(
     push: &Push,
     flags: &Flags,
@@ -638,6 +684,14 @@ fn pushed(
             0,
         );
     };
+    if let Some(dir) = flags.keep
+        && !empty_or_missing(Path::new(dir))
+    {
+        return (
+            vec!["stage: refused, the keep folder is not empty".to_owned()],
+            0,
+        );
+    }
     let Ok(host) = connect() else {
         return (vec!["stage: refused, no host connection".to_owned()], 0);
     };
