@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 import run_recap
 from change_size import judged_point
@@ -26,18 +27,22 @@ from gate_cache import (
     verdict_code,
     write_entry,
 )
-from gate_config import Gate, Group, config_groups, parse_config
+from gate_config import Gate, Group, changed_files, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
 from gate_times import gate_budget, gate_key, known_store
 from generated_marks import held_listing, listing_pairs
-from plan_order import RegressionCandidate
+from plan_order import RegressionCandidate, order_problem, same_cause
+from plan_order_full import OrderedRow, full_ordered_rows
+from plan_parent import fault_entries
+from plans import _parse_sections
 from process_group import INSTALLS, STOPPED, install_key
-from project_files import KEPT, is_ci_env
+from project_files import KEPT, is_ci_env, keeping
 from project_setup import project_scripts
 from proof_packages import (
     BUN_LOCKS,
     PackageReader,
     Unnamed,
+    _checked_out,
     _held_packages,
     _need,
     _packages,
@@ -129,9 +134,7 @@ def _full_order_candidates(
     if isinstance(held, list):
         return [c for c in held if isinstance(c, RegressionCandidate)], None
     from branch_cache import kept, passed, scoped, state_key
-    from plan_order import order_problem
     from plans import plan_files
-    from project_files import keeping
 
     plain = state_key(root, point, plan_files(root))
     key = plain if passed(plain) else scoped(root, plain)
@@ -142,8 +145,6 @@ def _full_order_candidates(
             try:
                 order_problem(root, point)
             except ValueError as error:
-                from plan_parent import fault_entries
-
                 return regression_candidates(root, point), fault_entries(error)
             cands = regression_candidates(root, point)
             held = kept(root, plain)
@@ -419,11 +420,11 @@ def _head_target(
     timeout: float,
     tally: run_recap.Tally,
     heads: Heads,
-) -> Target | str:
+) -> Target | str | None:
     group, gate = owner
     name = f"`{cand.path}::{cand.node}`"
     if swift_lock(group, cand.files):
-        return f"{name}: {run_recap.SWIFT_LOCK}."
+        return _refused(tally, cand, run_recap.SWIFT_LOCK)
     try:
         with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
             scratch = Path(directory)
@@ -431,14 +432,17 @@ def _head_target(
             node = heads.node(owner, cand, run)
     except (subprocess.TimeoutExpired, OSError):
         node = None
+    if node is None and tally.building:
+        tally.owe(run_recap.HEAD_FAILS, cand)
+        return None
     if node is None:
         return (
             f"{name} fails at the head, so it cannot prove the fix; "
             "make it pass at the head first."
         )
-    parent = _parent_commit(root, cand.fix_sha)
+    parent = _parent_commit(root, cand.fix_sha) if cand.fix_sha else _checked_out(root)
     if parent is None:
-        return f"{name}: {run_recap.no_parent(cand.fix_sha)}."
+        return _refused(tally, cand, run_recap.no_parent(cand.fix_sha))
 
     def missing(detail: str) -> None:
         tally.owe(f"its tests gate {gate_key(group, gate, None)} {detail}", cand)
@@ -453,8 +457,19 @@ def _head_target(
         group,
         gate,
         cand.fix_sha,
-        missing,
+        # A quick run judges the code before the fix as the full check in CI does.
+        None if tally.quick else missing,
     )
+
+
+def _refused(
+    tally: run_recap.Tally, cand: RegressionCandidate, reason: str
+) -> str | None:
+    """The failure of a row that this check cannot prove; a quick run owes it to the full check."""
+    if tally.quick:
+        tally.owe(reason, cand)
+        return None
+    return f"`{cand.path}::{cand.node}`: {reason}."
 
 
 def _ci_owners(
@@ -497,9 +512,8 @@ def _ci_target(
     heads: Heads,
 ) -> Target | str | None:
     owners = _ci_owners(root, gates, cand.path, since)
-    name = f"`{cand.path}::{cand.node}`"
     if not owners:
-        return f"{name}: {run_recap.NO_OWNER}."
+        return _refused(tally, cand, run_recap.NO_OWNER)
     if len(owners) > 1:
         keys = ", ".join(gate_key(g, t, None) for g, t in owners)
         tally.owe(
@@ -512,7 +526,7 @@ def _ci_target(
         tally.owe(run_recap.blocked("language", group, gate), cand)
         return None
     if INSTALLS.get(install_key(group)) is False:
-        return f"{name}: {run_recap.blocked('install', group, gate)}."
+        return _refused(tally, cand, run_recap.blocked("install", group, gate))
     key = gate_key(group, gate, None)
     try:
         return _head_target(root, owners[0], cand, timeout, tally, heads)
@@ -525,14 +539,18 @@ def _ci_target(
     return None
 
 
+def _tests_gates(root: Path) -> list[Check]:
+    config = root / "hard-eng.gates.json"
+    return _all_test_groups(config_groups(parse_config(config.read_text())))
+
+
 def _ci_proofs(
     root: Path,
     candidates: list[RegressionCandidate],
     tally: run_recap.Tally,
     since: float | None,
 ) -> list[str]:
-    config = root / "hard-eng.gates.json"
-    gates = _all_test_groups(config_groups(parse_config(config.read_text())))
+    gates = _tests_gates(root)
     timeout = gate_budget(root)
     targets: list[Target] = []
     problems: list[str] = []
@@ -558,6 +576,45 @@ def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
     )
 
 
+def _fixed_rows(plans: list[Path], changed: set[str]) -> list[OrderedRow]:
+    """The `Regression:` rows of these plans that name a changed file."""
+    found: list[OrderedRow] = []
+    for path in plans:
+        sections, _ = _parse_sections(path.read_text(), allow_placeholders=True)
+        if not same_cause(sections).startswith("N/A"):
+            rows, _ = full_ordered_rows(sections, "Regression:")
+            found += [row for row in rows if not changed.isdisjoint(row[3])]
+    return list(dict.fromkeys(found))
+
+
+def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
+    """Prove each committed fix of a `Regression:` row that the plan checks of this quick run noted."""
+    plans, changed = cast(
+        tuple[list[Path], set[str] | None],
+        KEPT["references"][("regression rows", str(root))],
+    )
+    with keeping("listings"):
+        point = judged_point(root)
+        if point is None:
+            return []
+        rows = _fixed_rows(plans, changed or changed_files(root, point) or set())
+        if not rows:
+            return []
+        faults: list[str] = []
+        try:
+            order_problem(root, point)
+        except ValueError as error:
+            faults = fault_entries(error)
+        found = regression_candidates(root, point)
+    for fault in faults:
+        print(f"FAIL {fault}", flush=True)
+    cands = [cand for cand in found if cand[:4] in rows]
+    tally = run_recap.Tally(quick=True, building=stage == "Ready")
+    problems = _ci_proofs(root, cands, tally, since) if cands else []
+    tally.report(len(problems))
+    return [*faults, *problems]
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -565,13 +622,16 @@ def check_regressions(
     failed_gates: Sequence[str],
     shard: str | None,
     since: float | None = None,
+    quick: str | None = None,
 ) -> list[str]:
-    """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
+    """The entry point called from `process_group.finish_check` after scope gating; `quick` is the plan stage of a quick run."""
     if shard == "merge" or STOPPED.is_set():
         return []
     cut = 2 if os.environ.get("CI") or is_ci_env() else 4
     if any(arg.startswith(NARROW_FLAGS[:cut]) for arg in sys.argv[1:]):
         return []
+    if quick is not None:
+        return _quick_proofs(root, quick, since)
     point = base or judged_point(root)
     cands, faults = _full_order_candidates(root, point)
     if faults and CI_LEAVES.is_set():

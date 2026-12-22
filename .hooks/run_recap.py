@@ -13,6 +13,10 @@ SWIFT_LOCK = (
     "a Swift test before such a fix"
 )
 PASSES = "a check in which it passes proves it"
+HEAD_FAILS = (
+    "the test fails at the head, so it cannot prove the fix; make it pass at the "
+    "head first"
+)
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
@@ -34,6 +38,8 @@ class Tally:
     elsewhere: dict[int, set[tuple[str, str, str]]] = field(default_factory=dict)
     ran: int = 0
     kept: int = 0
+    quick: bool = False
+    building: bool = False
 
     def owe(self, reason: str, cand: Candidate) -> None:
         path, _, node, _, fix = cand
