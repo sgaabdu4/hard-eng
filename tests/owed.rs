@@ -2125,6 +2125,48 @@ fn the_extends_key_is_read_as_the_pinned_compiler_reads_it_or_is_refused() -> Fi
 }
 
 #[test]
+fn a_referenced_settings_file_with_a_refused_base_prints_the_step_that_settles_it() -> Fine {
+    for (case, base, step) in [
+        ("package", r#""@fixture/cfg/tsconfig.json""#, RELATIVE),
+        ("list", r#"["../../tsconfig.base.json"]"#, EXTENDS),
+        ("missing", r#""../../absent.json""#, FILE),
+    ] {
+        let mut repo = ws::ready(&format!("owed-referenced-{case}"))?;
+        let root = repo.root.clone();
+        install_settings(&root, "node_modules/@fixture/cfg")?;
+        let shared = root.join("packages/shared");
+        let own = shared.join("tsconfig.own.json");
+        let extend = |base: &str| {
+            fs::write(
+                &own,
+                format!("{{ \"extends\": {base}, \"include\": [\"src\"] }}\n"),
+            )
+        };
+        fs::write(
+            shared.join("tsconfig.json"),
+            "{ \"files\": [], \"references\": [{ \"path\": \"./tsconfig.own.json\" }] }\n",
+        )?;
+        extend(base)?;
+        ws::git(&root, &["add", "--", "packages"])?;
+        ws::git(&root, &["commit", "-qm", "settings"])?;
+        repo.base = ws::git(&root, &["rev-parse", "HEAD"])?;
+        change(&mut repo, "source")?;
+        let out = repo.run("check")?;
+        let said = ws::text(&out.stdout) + &ws::text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{case}: {said}");
+        let line = said.lines().find(|line| line.contains("(js-types)"));
+        assert!(
+            line.is_some_and(|line| line.contains(step)),
+            "{case}: {said}"
+        );
+        extend(r#""../../node_modules/@fixture/cfg/tsconfig.json""#)?;
+        repo.run("check")?;
+        assert_eq!(last(&repo.run("verify")?, 0, true), ALL, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_base_file_that_the_disk_digest_skips_changes_the_key() -> Fine {
     let repo = ws::ready("owed-skipped-base")?;
     let base = repo.root.join(".git/base.json");
@@ -2152,7 +2194,7 @@ fn the_type_job_refuses_a_linked_and_an_unreadable_settings_file() -> Fine {
     assert!(settings("regular.json").is_ok());
     assert_eq!(
         settings("linked.json"),
-        Err("linked.json is not a regular project file".into())
+        Err(format!("linked.json is not a regular project file. {FILE}"))
     );
     let why = settings("closed.json").err().unwrap_or_default();
     assert!(why.starts_with("closed.json cannot be read: "), "{why}");
