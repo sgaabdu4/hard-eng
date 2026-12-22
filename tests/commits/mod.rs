@@ -4,6 +4,31 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// A test process and each Git start of a test get this in the place of the machine and the person.
+/// Without a home folder and with no other variable, Git finds no settings of a person.
+const SEALED: [(&str, &str); 2] = [("HOME", "/absent/home"), ("GIT_CONFIG_NOSYSTEM", "1")];
+
+/// Git in `root` for the test itself. It has no variable of the machine but the two places.
+pub fn own_git(root: &Path) -> Command {
+    let mut command = hard_eng::work::tool_command(Path::new("git"), root);
+    command.envs(SEALED);
+    command
+}
+
+/// One test of this file in a new process. Of the machine, it has only the folders of the programs
+/// and of temporary files. `SEALED_TEST` names the test.
+pub fn child(test: &str) -> Result<Command, Box<dyn Error>> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.args(["--exact", test]).env_clear().envs(SEALED);
+    for name in ["PATH", "TMPDIR"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command.env("SEALED_TEST", test);
+    Ok(command)
+}
+
 /// One file of a commit: its mode, its name and its bytes. The bytes of a submodule (`160000`) are a commit id.
 pub type File<'a> = (&'a str, &'a [u8], &'a [u8]);
 
@@ -17,7 +42,7 @@ pub struct Commits {
 impl Commits {
     pub fn new(root: &Path, object_format: &str) -> Result<Commits, Box<dyn Error>> {
         fs::create_dir_all(root)?;
-        let made = hard_eng::work::tool_command(Path::new("git"), root)
+        let made = own_git(root)
             .args(["init", "-q", "--object-format", object_format])
             .status()?;
         assert!(made.success());
@@ -61,7 +86,7 @@ impl Commits {
 
     pub fn ids(self) -> Result<Vec<String>, Box<dyn Error>> {
         let marks = self.root.join(".git/marks");
-        let mut child = hard_eng::work::tool_command(Path::new("git"), &self.root)
+        let mut child = own_git(&self.root)
             .args(["fast-import", "--quiet", "--export-marks=.git/marks"])
             .stdin(Stdio::piped())
             .spawn()?;
@@ -110,8 +135,7 @@ pub fn git_starts(
         ),
     )?;
     let path = format!("{}:{}", hard_eng::git::shown(dir), std::env::var("PATH")?);
-    let child = Command::new(std::env::current_exe()?)
-        .args(["--exact", test])
+    let child = child(test)?
         .env("PATH", path)
         .envs(set.iter().copied())
         .output()?;

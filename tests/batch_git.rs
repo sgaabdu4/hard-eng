@@ -1,14 +1,13 @@
 mod commits;
 mod scratch;
 
-use commits::{Commits, File, git_starts, program_file};
+use commits::{Commits, File, child, git_starts, own_git, program_file};
 use hard_eng::batch::{
     Answer, Aside, Branch, Cause, Checked, Join, Joined, Move, Possible, Proved, With,
 };
 use hard_eng::batch_git::{Batch, Commit, Fault, Ready};
 use hard_eng::git::{shown, tree_of};
 use hard_eng::work::TempFolder;
-use scratch::scratch;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -115,15 +114,18 @@ fn check(base: &str, tree: &str) -> Answer {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
-    let done = hard_eng::work::tool_command(Path::new("git"), root)
-        .args(args)
-        .output()?;
+    let done = own_git(root).args(args).output()?;
     assert!(done.status.success(), "{args:?} {done:?}");
     Ok(done.stdout)
 }
 
 #[test]
 fn a_member_has_the_tree_and_the_paths_of_its_own_base_and_the_base_move_has_its_paths() -> Tested {
+    if !sealed(
+        "a_member_has_the_tree_and_the_paths_of_its_own_base_and_the_base_move_has_its_paths",
+    )? {
+        return Ok(());
+    }
     for format in ["sha1", "sha256"] {
         let root = scratch(&format!("batch-git-read-{format}"))?;
         let mut commits = Commits::new(&root, format)?;
@@ -212,6 +214,9 @@ const MARK: &str = "zq9mark";
 
 #[test]
 fn every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order() -> Tested {
+    if !sealed("every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order")? {
+        return Ok(());
+    }
     use Commit::{Base, Member};
     use Fault::{BadCommit, NoMergeBase, NoRepository, NotLocal, SeveralMergeBases};
     let root = scratch("batch-git-faults")?;
@@ -276,6 +281,9 @@ fn every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order() -> Tested
 
 #[test]
 fn a_store_with_a_lost_object_names_the_member_that_git_cannot_show_or_join() -> Tested {
+    if !sealed("a_store_with_a_lost_object_names_the_member_that_git_cannot_show_or_join")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-lost")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let old = files(&[("a.ts", &nine(&[])), ("b.ts", "b\n")]);
@@ -322,6 +330,9 @@ fn a_store_with_a_lost_object_names_the_member_that_git_cannot_show_or_join() ->
 
 #[test]
 fn every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first() -> Tested {
+    if !sealed("every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first")? {
+        return Ok(());
+    }
     use Commit::{Base, Member};
     use Fault::{BadCommit, NoMergeBase, NotLocal, Unread};
     let root = scratch("batch-git-lost-all")?;
@@ -511,6 +522,11 @@ impl Trio {
 #[test]
 fn two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_third_stays() -> Tested
 {
+    if !sealed(
+        "two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_third_stays",
+    )? {
+        return Ok(());
+    }
     let trio = Trio::new("batch-git-conflict", 1)?;
     let given = trio.given();
     let mut batch = read(&trio.root, &trio.ids[0], &given)?;
@@ -531,6 +547,11 @@ fn two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_thi
 #[test]
 fn two_members_that_fail_one_job_together_are_found_before_the_review_and_the_third_stays() -> Tested
 {
+    if !sealed(
+        "two_members_that_fail_one_job_together_are_found_before_the_review_and_the_third_stays",
+    )? {
+        return Ok(());
+    }
     let trio = Trio::new("batch-git-fails", 9)?;
     let given = trio.given();
     let all = tree_of(&trio.root, &trio.ids[5])?;
@@ -591,6 +612,9 @@ fn asides(answer: &Answer) -> Vec<Aside> {
 
 #[test]
 fn a_setting_of_a_member_that_makes_the_conflict_is_a_possible_cause() -> Tested {
+    if !sealed("a_setting_of_a_member_that_makes_the_conflict_is_a_possible_cause")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-attributes")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let old = files(&[("shared.ts", &nine(&[]))]);
@@ -629,6 +653,9 @@ fn a_setting_of_a_member_that_makes_the_conflict_is_a_possible_cause() -> Tested
 
 #[test]
 fn a_conflict_names_the_base_that_changed_the_file_and_each_path_in_the_path_form() -> Tested {
+    if !sealed("a_conflict_names_the_base_that_changed_the_file_and_each_path_in_the_path_form")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-base")?;
     let mut commits = Commits::new(&root, "sha256")?;
     let name: &[u8] = b"100% caf\xe9.ts";
@@ -650,6 +677,9 @@ fn a_conflict_names_the_base_that_changed_the_file_and_each_path_in_the_path_for
 
 #[test]
 fn a_file_in_the_place_of_a_folder_names_the_member_that_changed_the_folder() -> Tested {
+    if !sealed("a_file_in_the_place_of_a_folder_names_the_member_that_changed_the_folder")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-folder")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let old = files(&[("dir/x.ts", "x\n"), ("other.ts", "o\n")]);
@@ -697,6 +727,9 @@ fn a_file_in_the_place_of_a_folder_names_the_member_that_changed_the_folder() ->
 
 #[test]
 fn a_conflict_for_which_git_lists_no_file_names_the_folder_of_its_message() -> Tested {
+    if !sealed("a_conflict_for_which_git_lists_no_file_names_the_folder_of_its_message")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-split")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let text = |place: usize| format!("file {place}\n").repeat(5);
@@ -737,6 +770,9 @@ fn a_conflict_for_which_git_lists_no_file_names_the_folder_of_its_message() -> T
 
 #[test]
 fn a_conflict_for_which_git_lists_no_file_names_each_path_of_its_message() -> Tested {
+    if !sealed("a_conflict_for_which_git_lists_no_file_names_each_path_of_its_message")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-two-to-one")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let text = |place: usize| format!("file {place}\n").repeat(5);
@@ -770,6 +806,9 @@ fn a_conflict_for_which_git_lists_no_file_names_each_path_of_its_message() -> Te
 
 #[test]
 fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Tested {
+    if !sealed("a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form")? {
+        return Ok(());
+    }
     let mut wrong = vec![];
     let text = nine(&[]);
     let (one, two) = ("one\n".repeat(9), "two\n".repeat(9));
@@ -909,6 +948,11 @@ fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Teste
 #[test]
 fn a_file_and_a_link_or_a_submodule_with_a_space_at_the_end_of_the_name_are_one_conflict_path()
 -> Tested {
+    if !sealed(
+        "a_file_and_a_link_or_a_submodule_with_a_space_at_the_end_of_the_name_are_one_conflict_path",
+    )? {
+        return Ok(());
+    }
     let root = scratch("batch-git-link")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let rest = (PLAIN, b"k".as_slice(), b"k\n".as_slice());
@@ -929,6 +973,9 @@ fn a_file_and_a_link_or_a_submodule_with_a_space_at_the_end_of_the_name_are_one_
 
 #[test]
 fn a_folder_of_a_linked_checkout_gives_the_answer_of_the_repository() -> Tested {
+    if !sealed("a_folder_of_a_linked_checkout_gives_the_answer_of_the_repository")? {
+        return Ok(());
+    }
     let trio = Trio::new("batch-git-linked", 1)?;
     let linked = scratch("batch-git-linked-checkout")?;
     fs::remove_dir(&linked)?;
@@ -965,6 +1012,9 @@ fn every_file(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> 
 
 #[test]
 fn no_setting_and_no_file_of_the_clone_takes_part_and_none_changes() -> Tested {
+    if !sealed("no_setting_and_no_file_of_the_clone_takes_part_and_none_changes")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-settings")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let old = files(&[
@@ -1038,6 +1088,9 @@ fn no_setting_and_no_file_of_the_clone_takes_part_and_none_changes() -> Tested {
 
 #[test]
 fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Tested {
+    if !sealed("a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind")? {
+        return Ok(());
+    }
     if let (Some(root), Ok(given)) = (std::env::var_os("BATCH_ROOT"), std::env::var("BATCH_IDS")) {
         let ids: Vec<&str> = given.split(' ').collect();
         let names: Vec<String> = (1..ids.len()).map(|place| format!("m{place}")).collect();
@@ -1193,6 +1246,9 @@ fn walks() -> [Walk; 4] {
 
 #[test]
 fn each_join_is_made_one_time_and_only_onto_a_tree_of_the_present_walk() -> Tested {
+    if !sealed("each_join_is_made_one_time_and_only_onto_a_tree_of_the_present_walk")? {
+        return Ok(());
+    }
     if let (Some(root), Ok(given)) = (std::env::var_os("WALK_ROOT"), std::env::var("WALK_IDS")) {
         let root = Path::new(&root);
         let ids: Vec<&str> = given.split(' ').collect();
@@ -1255,17 +1311,49 @@ fn each_join_is_made_one_time_and_only_onto_a_tree_of_the_present_walk() -> Test
     Ok(())
 }
 
-/// Runs one test of this file again in a child process with more variables.
+/// Runs one test of this file again in a sealed process with more variables.
 fn again(test: &str, set: &[(&str, &str)]) -> Tested {
-    let child = std::process::Command::new(std::env::current_exe()?)
-        .args(["--exact", test])
-        .envs(set.iter().copied())
-        .output()?;
-    if child.status.success() && String::from_utf8(child.stdout.clone())?.contains("1 passed") {
-        Ok(())
-    } else {
-        Err(format!("{set:?}: {child:?}").into())
+    let done = child(test)?.envs(set.iter().copied()).output()?;
+    let text = String::from_utf8(done.stdout)?;
+    if done.status.success() && text.contains("1 passed") {
+        return Ok(());
     }
+    println!("{text}{}", String::from_utf8(done.stderr)?);
+    Err(format!("{test} with {set:?}: {}", done.status).into())
+}
+
+/// Whether this process is sealed. When it is not, the test ran in a sealed one and is done.
+fn sealed(test: &str) -> Result<bool, Box<dyn Error>> {
+    let thread = std::thread::current();
+    let own = thread.name().filter(|name| *name != "main");
+    assert!(own.is_none_or(|own| own == test), "{own:?} is not {test}");
+    if std::env::var("SEALED_TEST").is_ok_and(|own| own == test) {
+        return Ok(true);
+    }
+    again(test, &[]).map(|()| false)
+}
+
+fn scratch(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    assert!(
+        std::env::var_os("SEALED_TEST").is_some(),
+        "{name}: not sealed"
+    );
+    scratch::scratch(name)
+}
+
+/// The settings of a person, in a new file.
+fn person(file: &Path, text: &str) -> Result<(&'static str, String), Box<dyn Error>> {
+    fs::write(file, text)?;
+    Ok(("GIT_CONFIG_GLOBAL", shown(file)))
+}
+
+/// A setting that comes only from variables.
+fn variable(name: &str, value: &str) -> [(&'static str, String); 3] {
+    [
+        ("GIT_CONFIG_COUNT", "1".into()),
+        ("GIT_CONFIG_KEY_0", name.into()),
+        ("GIT_CONFIG_VALUE_0", value.into()),
+    ]
 }
 
 /// The same repository in a folder that this process has not read before.
@@ -1281,6 +1369,9 @@ fn not_seen(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
 
 #[test]
 fn no_setting_that_git_reads_for_a_clone_changes_a_read() -> Tested {
+    if !sealed("no_setting_that_git_reads_for_a_clone_changes_a_read")? {
+        return Ok(());
+    }
     let story = |root: &Path, trio: &Trio, row: &str| -> Tested {
         let given = trio.given();
         let (answer, _) = end_of(root, &trio.ids[0], &given).map_err(|e| format!("{row}: {e}"))?;
@@ -1328,23 +1419,20 @@ fn no_setting_that_git_reads_for_a_clone_changes_a_read() -> Tested {
     git(&trio.root, &["clone", "-q", "--bare", ".", &shown(&bare)])?;
     wrong.extend(story(&bare, &trio, "a bare repository").err());
     let test = "no_setting_that_git_reads_for_a_clone_changes_a_read";
-    let person = bare.join("person");
-    fs::write(&person, order)?;
+    let of_person = person(&bare.join("person"), order)?;
     let words = [&shown(&trio.root), &trio.base, &trio.without_b];
     let ids = trio.ids.iter().take(4);
     let given = words.into_iter().chain(ids).map(String::as_str);
     let given = given.collect::<Vec<_>>().join("\n");
-    let global = [
-        ("CALLER_TRIO", given.as_str()),
-        ("GIT_CONFIG_GLOBAL", &shown(&person)),
-    ];
+    let global = [("CALLER_TRIO", given.as_str()), (of_person.0, &of_person.1)];
     wrong.extend(again(test, &global).err());
-    let count = [
-        ("CALLER_TRIO", given.as_str()),
-        ("GIT_CONFIG_COUNT", "1"),
-        ("GIT_CONFIG_KEY_0", "diff.orderFile"),
-        ("GIT_CONFIG_VALUE_0", "/absent/order"),
-    ];
+    let of_variable = variable("diff.orderFile", "/absent/order");
+    let mut count = vec![("CALLER_TRIO", given.as_str())];
+    count.extend(
+        of_variable
+            .iter()
+            .map(|(name, value)| (*name, value.as_str())),
+    );
     wrong.extend(again(test, &count).err());
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
@@ -1352,6 +1440,9 @@ fn no_setting_that_git_reads_for_a_clone_changes_a_read() -> Tested {
 
 #[test]
 fn a_repository_that_git_refuses_has_one_fault_of_its_own() -> Tested {
+    if !sealed("a_repository_that_git_refuses_has_one_fault_of_its_own")? {
+        return Ok(());
+    }
     let mut wrong = vec![];
     for (row, config) in [
         ("worktree", "[core]\n\tworktree = /absent/checkout\n"),
@@ -1379,6 +1470,9 @@ fn a_repository_that_git_refuses_has_one_fault_of_its_own() -> Tested {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_repository_with_a_path_that_is_not_text_is_read() -> Tested {
+    if !sealed("a_repository_with_a_path_that_is_not_text_is_read")? {
+        return Ok(());
+    }
     use std::os::unix::ffi::OsStrExt;
     let trio = Trio::new("batch-git-bytes", 1)?;
     let folder = scratch("batch-git-bytes-folder")?;
@@ -1395,7 +1489,7 @@ fn a_repository_with_a_path_that_is_not_text_is_read() -> Tested {
             let place = folder.join(if bare { "bare" } else { "whole" });
             fs::create_dir_all(&place)?;
             let to = place.join(std::ffi::OsStr::from_bytes(name));
-            let mut clone = hard_eng::work::tool_command(Path::new("git"), &trio.root);
+            let mut clone = own_git(&trio.root);
             clone.args(["clone", "-q", "--no-checkout"]);
             if bare {
                 clone.arg("--bare");
@@ -1479,6 +1573,9 @@ fn clean_pairs() -> [Pair; 4] {
 
 #[test]
 fn a_member_that_has_no_conflict_alone_with_the_last_one_is_not_the_proved_cause() -> Tested {
+    if !sealed("a_member_that_has_no_conflict_alone_with_the_last_one_is_not_the_proved_cause")? {
+        return Ok(());
+    }
     let mut wrong = vec![];
     for (place, pair) in clean_pairs().into_iter().enumerate() {
         let root = scratch(&format!("batch-git-pair-{place}"))?;
@@ -1511,6 +1608,9 @@ fn a_member_that_has_no_conflict_alone_with_the_last_one_is_not_the_proved_cause
 /// `first` conflicts with the base alone. Only the setting of `with` lets it join.
 #[test]
 fn a_member_that_cannot_stand_alone_on_the_base_is_not_the_proved_cause() -> Tested {
+    if !sealed("a_member_that_cannot_stand_alone_on_the_base_is_not_the_proved_cause")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-pair-none")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let old = files(&[("shared", "old\n"), ("z", &nine(&[]))]);
@@ -1566,6 +1666,11 @@ fn true_pair(root: &Path, older: bool) -> Result<Vec<String>, Box<dyn Error>> {
 #[test]
 fn a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_older_base() -> Tested
 {
+    if !sealed(
+        "a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_older_base",
+    )? {
+        return Ok(());
+    }
     let test =
         "a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_older_base";
     if let (Some(root), Ok(ids)) = (std::env::var_os("PAIR_ROOT"), std::env::var("PAIR_IDS")) {
@@ -1610,6 +1715,9 @@ fn a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_old
 
 #[test]
 fn a_join_of_a_pair_that_git_cannot_make_is_a_fault_of_the_last_member() -> Tested {
+    if !sealed("a_join_of_a_pair_that_git_cannot_make_is_a_fault_of_the_last_member")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-pair-lost")?;
     let ids = true_pair(&root, false)?;
     let given = [
@@ -1673,6 +1781,9 @@ fn edits(from: &Files, paths: &[&str], word: &str) -> Files {
 
 #[test]
 fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> Tested {
+    if !sealed("no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict")? {
+        return Ok(());
+    }
     let old = with_setting();
     let mut without = old.clone();
     without.remove(".gitattributes");
@@ -1865,6 +1976,9 @@ fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> 
 /// in a path that is not reported, or only the one that the base alone has.
 #[test]
 fn a_member_with_no_reported_path_of_its_own_is_no_proved_cause() -> Tested {
+    if !sealed("a_member_with_no_reported_path_of_its_own_is_no_proved_cause")? {
+        return Ok(());
+    }
     let setting = |words: &[(usize, &str)]| (".gitattributes", nine(words));
     let union = (1, "r merge=union");
     let texts = |own: &[(&str, String)]| -> Files {
@@ -1964,6 +2078,9 @@ fn a_member_with_no_reported_path_of_its_own_is_no_proved_cause() -> Tested {
 /// The decision leaves out a base on which the member passed alone. So does the reader.
 #[test]
 fn a_base_on_which_the_last_member_passed_alone_is_no_possible_cause() -> Tested {
+    if !sealed("a_base_on_which_the_last_member_passed_alone_is_no_possible_cause")? {
+        return Ok(());
+    }
     let old = with_setting();
     let moved = changed(&old, &[("k", "base\n")]);
     let mut away = moved.clone();
@@ -2005,6 +2122,9 @@ fn a_base_on_which_the_last_member_passed_alone_is_no_possible_cause() -> Tested
 
 #[test]
 fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -> Tested {
+    if !sealed("a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it")? {
+        return Ok(());
+    }
     let test = "a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it";
     let old = with_setting();
     let other = |base: &Files| (false, changed(base, &[("other", "o\n")]));
@@ -2098,6 +2218,9 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
 /// m1 to m5 go `T1`, `T2`, `T3`, `T1`, `T2`. In `T3` both lines of `shared` stay, so m1 is not proved.
 #[test]
 fn a_walk_that_repeats_a_step_joins_the_tree_between_and_proves_no_cause() -> Tested {
+    if !sealed("a_walk_that_repeats_a_step_joins_the_tree_between_and_proves_no_cause")? {
+        return Ok(());
+    }
     let root = scratch("batch-git-repeat")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let old = files(&[("shared", "old\n")]);
@@ -2141,6 +2264,9 @@ fn a_walk_that_repeats_a_step_joins_the_tree_between_and_proves_no_cause() -> Te
 
 #[test]
 fn no_attribute_file_of_the_person_or_the_machine_takes_part() -> Tested {
+    if !sealed("no_attribute_file_of_the_person_or_the_machine_takes_part")? {
+        return Ok(());
+    }
     if let (Some(root), Ok(given)) = (std::env::var_os("OWN_ROOT"), std::env::var("OWN_IDS")) {
         let ids: Vec<&str> = given.split(' ').collect();
         let given = [ready("a", ids[1]), ready("c", ids[2])];
@@ -2176,11 +2302,7 @@ fn no_attribute_file_of_the_person_or_the_machine_takes_part() -> Tested {
         shown(&template)
     );
     program_file(&wrapper, &script)?;
-    let child = std::process::Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            "no_attribute_file_of_the_person_or_the_machine_takes_part",
-        ])
+    let child = child("no_attribute_file_of_the_person_or_the_machine_takes_part")?
         .env(
             "PATH",
             format!("{}:{}", shown(&dir), std::env::var("PATH")?),
@@ -2287,7 +2409,7 @@ fn joined_by_git(
     head: &str,
 ) -> Result<Joined, Box<dyn Error>> {
     let from = String::from_utf8(git(root, &["merge-base", base, head])?)?;
-    let done = hard_eng::work::tool_command(Path::new("git"), root)
+    let done = own_git(root)
         .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
         .args(["-z", &format!("--merge-base={}", from.trim()), onto, head])
         .output()?;
@@ -2347,6 +2469,11 @@ fn stands(
 #[test]
 fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of_the_story()
 -> Tested {
+    if !sealed(
+        "every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of_the_story",
+    )? {
+        return Ok(());
+    }
     let names = ["a", "b", "c"];
     let root = scratch("batch-git-stories")?;
     let mut commits = Commits::new(&root, "sha1")?;
@@ -2532,6 +2659,10 @@ impl Broken {
             ("crossed", crossed),
         ];
         let ids: BTreeMap<_, _> = named.map(|(name, place)| (name, ids[place].clone())).into();
+        let outside = TempFolder::create("hard-eng-outside").map_err(|error| error.0)?;
+        let above = outside.path().ancestors();
+        let above = above.filter(|folder| folder.join(".git").exists());
+        assert_eq!(above.count(), 0, "set TMPDIR to a folder in no repository");
         Ok(Broken {
             base: ids["base"].clone(),
             head: ids["head"].clone(),
@@ -2540,7 +2671,7 @@ impl Broken {
             ids,
             set: vec![],
             locked: vec![],
-            outside: TempFolder::create("hard-eng-outside").map_err(|error| error.0)?,
+            outside,
         })
     }
 
@@ -2755,9 +2886,10 @@ fn places() -> Vec<Place> {
             "no repository, and a setting of the person prints other lines first",
             Fault::NoRepository,
             |own| {
-                let settings = own.dir.join("settings");
-                fs::write(&settings, "[trace2]\n\tnormalTarget = 2\n")?;
-                own.set.push(("GIT_CONFIG_GLOBAL", shown(&settings)));
+                own.set.push(person(
+                    &own.dir.join("settings"),
+                    "[trace2]\n\tnormalTarget = 2\n",
+                )?);
                 own.root = own.outside.path().to_owned();
                 Ok(())
             },
@@ -2778,9 +2910,10 @@ fn places() -> Vec<Place> {
             "a bare repository is not permitted",
             Fault::Refused,
             |own| {
-                let settings = own.dir.join("settings");
-                fs::write(&settings, "[safe]\n\tbareRepository = explicit\n")?;
-                own.set.push(("GIT_CONFIG_GLOBAL", shown(&settings)));
+                own.set.push(person(
+                    &own.dir.join("settings"),
+                    "[safe]\n\tbareRepository = explicit\n",
+                )?);
                 own.root = own.outside.path().to_owned();
                 git(&own.root, &["init", "-q", "--bare"]).map(drop)
             },
@@ -2790,9 +2923,7 @@ fn places() -> Vec<Place> {
             "a broken setting of the person",
             Fault::Refused,
             |own| {
-                let settings = own.dir.join("settings");
-                fs::write(&settings, "[core\n")?;
-                own.set.push(("GIT_CONFIG_GLOBAL", shown(&settings)));
+                own.set.push(person(&own.dir.join("settings"), "[core\n")?);
                 Ok(())
             },
         ),
@@ -2806,9 +2937,7 @@ fn places() -> Vec<Place> {
             own.setting("[core\n")
         }),
         row(ask, "trust only from a variable", Fault::Refused, |own| {
-            own.set.push(("GIT_CONFIG_COUNT", "1".into()));
-            own.set.push(("GIT_CONFIG_KEY_0", "safe.directory".into()));
-            own.set.push(("GIT_CONFIG_VALUE_0", "*".into()));
+            own.set.extend(variable("safe.directory", "*"));
             own.program("#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec 'GIT' \"$@\"\n")
         }),
         row(
@@ -3018,6 +3147,9 @@ fn judge(name: &str, row: &Place) -> Result<Option<String>, Box<dyn Error>> {
 
 #[test]
 fn each_place_that_gives_a_fault_prints_only_what_it_proved() -> Tested {
+    if !sealed("each_place_that_gives_a_fault_prints_only_what_it_proved")? {
+        return Ok(());
+    }
     if let (Some(root), Ok(ids)) = (std::env::var_os("PRINT_ROOT"), std::env::var("PRINT_IDS")) {
         let (base, head) = ids.split_once(' ').ok_or("no ids")?;
         let found = match Batch::read(Path::new(&root), base, &[ready("a", head)]) {
@@ -3048,6 +3180,9 @@ fn each_place_that_gives_a_fault_prints_only_what_it_proved() -> Tested {
 /// The rows whose answer comes from the settings that say which repository Git trusts.
 #[test]
 fn a_repository_that_no_settings_file_trusts_is_refused() -> Tested {
+    if !sealed("a_repository_that_no_settings_file_trusts_is_refused")? {
+        return Ok(());
+    }
     let trust = [
         "trust only from a variable",
         "a bare repository is not permitted",
@@ -3068,6 +3203,9 @@ fn a_repository_that_no_settings_file_trusts_is_refused() -> Tested {
 /// A machine whose own settings trust every repository, as those of a hosted runner do.
 #[test]
 fn the_trust_rows_do_not_read_the_settings_of_the_machine() -> Tested {
+    if !sealed("the_trust_rows_do_not_read_the_settings_of_the_machine")? {
+        return Ok(());
+    }
     let dir = scratch("batch-git-machine")?;
     let text = "[safe]\n\tdirectory = *\n\tbareRepository = all\n";
     fs::create_dir(dir.join("git"))?;
@@ -3081,12 +3219,9 @@ fn the_trust_rows_do_not_read_the_settings_of_the_machine() -> Tested {
         ("the home folder", "HOME", dir.clone()),
         ("the folder for settings", "XDG_CONFIG_HOME", dir.clone()),
     ] {
-        let mut child = std::process::Command::new(std::env::current_exe()?);
-        child.args([
-            "--exact",
-            "a_repository_that_no_settings_file_trusts_is_refused",
-        ]);
+        let mut child = child("a_repository_that_no_settings_file_trusts_is_refused")?;
         for own in [
+            "SEALED_TEST",
             "GIT_CONFIG_NOSYSTEM",
             "GIT_CONFIG_SYSTEM",
             "GIT_CONFIG_GLOBAL",
