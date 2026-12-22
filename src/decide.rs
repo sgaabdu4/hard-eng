@@ -2,14 +2,12 @@ use crate::decision::{self, Decision, Facts, Found, Reason, Refusal, RunFact};
 use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host};
 use crate::jobs;
-use crate::record::{Kind, Record};
+use crate::record::{Kind, Record, read_archive};
 use crate::work::{CheckError, unique};
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const MAX_RECORD: u64 = 8 * 1024 * 1024;
 const WORKFLOW_FOLDER: &str = ".github/workflows";
 
 pub struct Config {
@@ -204,36 +202,20 @@ fn fetch_records(
 }
 
 fn open(bytes: &[u8], job: &str) -> Found {
-    let mut archive = match zip::ZipArchive::new(Cursor::new(bytes)) {
+    let archive = match read_archive(bytes) {
         Ok(archive) => archive,
-        Err(error) => return Found::Unreadable(format!("not a zip archive: {error}")),
+        Err(unread) => {
+            return Found::Unreadable(format!("the archive is not read: {}", unread.word()));
+        }
     };
     let mut records = Vec::new();
     let mut report = None;
-    for index in 0..archive.len() {
-        let mut entry = match archive.by_index(index) {
-            Ok(entry) => entry,
-            Err(error) => return Found::Unreadable(format!("an entry cannot be opened: {error}")),
-        };
-        let name = match entry.name() {
-            Ok(name) => name.into_owned(),
-            Err(error) => return Found::Unreadable(format!("an entry name is not valid: {error}")),
-        };
-        if job == jobs::ANALYZE
-            && entry.is_file()
-            && name.rsplit('/').next() == Some(crate::analyzer::REPORT)
-        {
+    for (name, text) in archive.records {
+        if job == jobs::ANALYZE && name.rsplit('/').next() == Some(crate::analyzer::REPORT) {
             if report.is_some() {
                 return Found::Ambiguous;
             }
-            let mut text = String::new();
-            if entry.size() > MAX_RECORD
-                || (&mut entry)
-                    .take(MAX_RECORD)
-                    .read_to_string(&mut text)
-                    .is_err()
-                || !crate::report::analyzer_passes(&text)
-            {
+            if !crate::report::analyzer_passes(&text) {
                 return Found::Unreadable(
                     "the analyzer report is incomplete or has diagnostics".into(),
                 );
@@ -242,12 +224,8 @@ fn open(bytes: &[u8], job: &str) -> Found {
             continue;
         }
         let own = format!("{job}.json");
-        if !entry.is_file() || name.rsplit('/').next() != Some(own.as_str()) {
+        if name.rsplit('/').next() != Some(own.as_str()) {
             continue;
-        }
-        let mut text = String::new();
-        if let Err(error) = (&mut entry).take(MAX_RECORD).read_to_string(&mut text) {
-            return Found::Unreadable(format!("{name} cannot be read: {error}"));
         }
         match Record::from_json(&text) {
             Ok(record) => records.push((name, record)),

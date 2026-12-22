@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::io::{Cursor, Read};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,4 +99,82 @@ impl Record {
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
     }
+}
+
+const MAX_RECORD: u64 = 8 * 1024 * 1024;
+const MAX_ENTRIES: usize = 512;
+const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    NotZip,
+    Doubled,
+    Entries,
+    Unpacked,
+    Large,
+    Broken,
+}
+
+impl Unread {
+    pub fn word(self) -> &'static str {
+        match self {
+            Unread::NotZip => "not a zip archive",
+            Unread::Doubled => "two entries with one name",
+            Unread::Entries => "more than 512 entries",
+            Unread::Unpacked => "more than 64 MiB unpacked",
+            Unread::Large => "a record over 8 MiB",
+            Unread::Broken => "a record that does not read to its end",
+        }
+    }
+}
+
+pub struct Archive {
+    pub files: usize,
+    pub records: Vec<(String, String)>,
+}
+
+pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Unread::NotZip)?;
+    if archive.has_duplicate_names() {
+        return Err(Unread::Doubled);
+    }
+    if archive.len() > MAX_ENTRIES {
+        return Err(Unread::Entries);
+    }
+    let mut unpacked: u64 = 0;
+    for index in 0..archive.len() {
+        let entry = archive.by_index_data(index).map_err(|_| Unread::Unpacked)?;
+        unpacked = unpacked.saturating_add(entry.size());
+    }
+    if unpacked > MAX_UNPACKED {
+        return Err(Unread::Unpacked);
+    }
+    let mut found = Archive {
+        files: 0,
+        records: Vec::new(),
+    };
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|_| Unread::NotZip)?;
+        let name = entry.name().map_err(|_| Unread::NotZip)?.into_owned();
+        if !entry.is_file() {
+            continue;
+        }
+        found.files += 1;
+        if !name.ends_with(".json") {
+            continue;
+        }
+        if entry.size() > MAX_RECORD {
+            return Err(Unread::Large);
+        }
+        let mut text = String::new();
+        (&mut entry)
+            .take(MAX_RECORD + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| Unread::Broken)?;
+        if text.len() as u64 > MAX_RECORD {
+            return Err(Unread::Large);
+        }
+        found.records.push((name, text));
+    }
+    Ok(found)
 }

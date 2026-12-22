@@ -3,17 +3,12 @@ use crate::forms::is_object_id;
 use crate::git::{self, GitError};
 use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, PAGE, Run, Step};
 use crate::jobs;
-use crate::record::{Kind, Outcome, Record};
+use crate::record::{Kind, Outcome, Record, read_archive};
 use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
 use crate::tools::sha256_hex;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Seek};
 use std::path::Path;
-
-const MAX_RECORD: u64 = 8 * 1024 * 1024;
-const MAX_ENTRIES: usize = 512;
-const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
 
 pub struct Ask<'a> {
     pub root: &'a Path,
@@ -638,49 +633,23 @@ fn archive(
     }
 }
 
-pub fn too_large<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Option<&'static str> {
-    if archive.len() > MAX_ENTRIES {
-        return Some("more than 512 entries");
-    }
-    let mut unpacked: u64 = 0;
-    for index in 0..archive.len() {
-        if let Ok(entry) = archive.by_index_raw(index) {
-            unpacked = unpacked.saturating_add(entry.size());
-        }
-    }
-    (unpacked > MAX_UNPACKED).then_some("more than 64 MiB unpacked")
-}
-
 fn open(bytes: &[u8], job: &str) -> Found {
     if job == jobs::ANALYZE {
         return Found::Unreadable("the analyzer report is not read by the stage adapter".into());
     }
-    let mut archive = match zip::ZipArchive::new(Cursor::new(bytes)) {
+    let archive = match read_archive(bytes) {
         Ok(archive) => archive,
-        Err(error) => return Found::Unreadable(format!("not a zip archive: {error}")),
+        Err(unread) => {
+            return Found::Unreadable(format!("the archive is not read: {}", unread.word()));
+        }
     };
-    if let Some(word) = too_large(&mut archive) {
-        return Found::Unreadable(format!("the archive holds {word}"));
-    }
     let own = format!("{job}.json");
     let mut records = Vec::new();
-    for index in 0..archive.len() {
-        let mut entry = match archive.by_index(index) {
-            Ok(entry) => entry,
-            Err(error) => return Found::Unreadable(format!("an entry cannot be opened: {error}")),
-        };
-        let name = match entry.name() {
-            Ok(name) => name.into_owned(),
-            Err(error) => return Found::Unreadable(format!("an entry name is not valid: {error}")),
-        };
-        if !entry.is_file() || name.rsplit('/').next() != Some(own.as_str()) {
+    for (name, text) in &archive.records {
+        if name.rsplit('/').next() != Some(own.as_str()) {
             continue;
         }
-        let mut text = String::new();
-        if let Err(error) = (&mut entry).take(MAX_RECORD).read_to_string(&mut text) {
-            return Found::Unreadable(format!("{name} cannot be read: {error}"));
-        }
-        match Record::from_json(&text) {
+        match Record::from_json(text) {
             Ok(record) => records.push(record),
             Err(error) => return Found::Unreadable(format!("{name} is not a record: {error}")),
         }
