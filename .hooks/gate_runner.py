@@ -25,6 +25,7 @@ from dart_boundaries import (
     validate_dart_typing,
 )
 from debt import AFTER_RUN, OUTPUTS, conflicted, judge_later, remember, without_fixes
+from debt import rules_judged as judged_by_rest
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
@@ -620,12 +621,6 @@ def mark_part(
             mark_rules(ROOT, base, judged)
 
 
-def judged_by_rest(base: str | None) -> bool:
-    from debt import rules_judged
-
-    return rules_judged(ROOT, base)
-
-
 def _finish_proven(base: str | None, shard: str | None, timeout: float | None) -> int:
     from debt import judging_job
 
@@ -725,7 +720,7 @@ def check(
             )
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
-            if not (part or (joining and judged_by_rest(base))):
+            if not (part or (joining and judged_by_rest(ROOT, base))):
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
