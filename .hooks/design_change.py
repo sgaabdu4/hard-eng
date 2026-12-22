@@ -90,7 +90,16 @@ YES_FORM = re.compile(
     r'Decision: add (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
     r'the owner said "[^"]+" (?P<day>\d{4}-\d{2}-\d{2})(?: \(session [^()\s]+\))?'
 )
-FENCED = re.compile(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)")
+CODE_BLOCK = re.compile(
+    r"(?ms)^[ \t]*(?P<run>(?P<mark>[`~])(?P=mark){2,})(?:(?<=~)|(?=[^`\n]*$))[^\n]*"
+    r".*?(?:^[ \t]*(?P=run)(?P=mark)*[ \t]*$|\Z)"
+)
+CODE_WORD_LINE = re.compile(r"(?m)^[ \t]*```[^\n]*$")
+
+
+def without_code(text: str) -> str:
+    """The plan with no code block, which ends only at a line of at least as many marks, and with no line that starts with three marks but opens no block: `scan_decisions` reads such a line as a block."""
+    return CODE_WORD_LINE.sub("", CODE_BLOCK.sub("", text.replace("\r\n", "\n")))
 
 
 def library_parts_of(texts: dict[str, str]) -> dict[tuple[str, str], list[str]]:
@@ -152,7 +161,7 @@ def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
     riding = drafts if len(drafts) < len(texts) else set()
     before = batch_git_texts(root, [f"{point}:{name}" for name in texts])
     return {
-        name: FENCED.sub("", text)
+        name: without_code(text)
         for name, text in texts.items()
         if name not in riding
         and not plan_text_unchanged(before.get(f"{point}:{name}"), text)
@@ -168,7 +177,8 @@ def landed_parents(root: Path, point: str, steps: Iterable[str]) -> list[str]:
     }
     found: list[str] = []
     specs = [f"{point}:{name}" for name in sorted(parents)]
-    for spec, text in batch_git_texts(root, specs).items():
+    for spec, raw in batch_git_texts(root, specs).items():
+        text = without_code(raw)
         try:
             status_problem(spec, plan_status(text) or "", "Complete")
         except ValueError:
