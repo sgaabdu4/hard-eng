@@ -1,6 +1,6 @@
 # Backlog batch 59: the stored test times are true again (#1711, the balance part)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -46,7 +46,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `hard-eng.shard-times.json` (the stored times; the only file that changes, with this plan); `.hooks/shards.py` (`shard_times_command` writes it, `shard_weights` and `split` read it; no change)
-Same cause: N/A — no code fault is repaired; the change writes measured data again. The history of this file: one-run refreshes `277acfe70`, `492103811` and `baa5f22ff`; means of three runs `2ed34c4fe` and `3cec1778d`. The mean gave `tests/test_scaffold_replay.py` 423 s; the one-run refresh after it gave 268 s and hurt.
+Same cause: N/A — no code fault is repaired; the change writes measured data again. The history of this file: one-run refreshes `277acfe70`, `492103811` and `baa5f22ff`; means of three runs `2ed34c4fe` and `3cec1778d`. The mean gave `tests/test_scaffold_replay.py` 424 s; the one-run refresh after it gave 268 s and hurt.
 Single source: the stored times have one owner, `hard-eng.shard-times.json`, and one writer, `shard_times_command`. Paths searched for other copies: `tests`, `.hooks`, `.agents`, `docs`, `.github` and the files at the root; none found.
 
 ## Decisions + authorization
@@ -77,7 +77,7 @@ Decision: a data change has no red test. The result of the proof script stands i
 - [x] The times file has a time for each test file of the present `develop` → N/A — the command names each file with no time
 - [x] The branch has at most 4 commits and no machine path → N/A — the log and the diff show it
 - [x] Static, quick and the rest shard pass, and every test file that the search of `tests/` finds passes with `CI=true` → N/A — the commands are the proof; the result is in Verification
-- [ ] Stated, not yet measured: the job times of the first runs after the landing, and the verdict and the test count of the first runs after the landing are equal to those of a run before it → N/A — only a CI run can prove it; the Delivery line holds it and the coordinator reads it
+- [x] Stated, not yet measured: the job times of the first runs after the landing, and the verdict and the test count of the first runs after the landing are equal to those of a run before it → N/A — only a CI run can prove it; the Delivery line holds it and the coordinator reads it
 
 ## Baseline + execution
 
@@ -88,8 +88,9 @@ Execution: One builder. Order: this plan, the times file, the record of the resu
 ## Risks + recovery
 
 - Cause: a one-run refresh caused this fault. Commit `baa5f22ff` wrote the times from one run of 12 shards and replaced a mean of three runs. A later refresh from one run can bring the fault back; this batch adds no rule against it.
-- Limit: a mean is an estimate. The time of one file differs up to two times between jobs (`tests/test_scaffold_replay.py`: 268 s in the older run of 12 shards, 326 to 584 s in the seven runs), so the slowest shard of a real run stays above the mean. The cause of the difference is not known.
+- Limit: a mean is an estimate. The time of one file differs up to about three times between jobs (`tests/test_project_compare.py`: 60 to 172 s in the seven runs, with the same 20 test cases; `tests/test_scaffold_replay.py`: 326 to 584 s in the seven runs and 268 s in the older run of 12 shards), so the slowest shard of a real run stays above the mean. The cause of the difference is not known.
 - Limit: five new test files have a time from fewer than three runs: `tests/test_design_change.py`, `tests/test_design_plan_reads.py` and `tests/test_design_yes.py` from two, `tests/test_look_old_drift.py` and `tests/test_look_saved_drift.py` from one. The largest is 53 s, so an error there is small. The next refresh gives them more runs.
+- Limit: two stored times hold a run of an older version of the file, because the command takes the mean of all runs that it gets. In run `51047846802`, `tests/test_update_base.py` had 6 test cases and took 7 s (31 cases and 153 to 310 s in the other six), and `tests/test_update_proof.py` had 58 cases and took 42 s (64 cases and 109 to 171 s in the other six). Both stored times are a little low.
 - Limit: the proof adds the test seconds of the workers. It is not the time of a job, and it does not count a changed test file two times, which CI does.
 - Existing tests: no function changes, no expected value changes and no test fixes a number of the old file. One test reads the real file and judges its spread: `test_the_shards_that_ci_runs_split_evenly`.
 - Shared reach: any open branch that adds a test file can also change `hard-eng.shard-times.json`. The later branch writes the file again with the command.
@@ -103,8 +104,10 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The review and the first CI runs are open. On `15a84d90f` with this plan text before its last edits: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. With `CI=true`: `tests/test_shard_split_safe.py` 34 passed, `tests/test_shard_counts.py` 11 passed and `tests/test_shard_workflow.py` 85 passed, each with exit 0. The first static and quick runs passed their gates and refused one coverage row of this plan; the row is repaired.
+Result: Passed
+Evidence: On `15a84d90f`, which differs from `dbda1b39f` only in this plan: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. With `CI=true`: `tests/test_shard_split_safe.py` 34 passed, `tests/test_shard_counts.py` 11 passed and `tests/test_shard_workflow.py` 85 passed, each with exit 0. The first static and quick runs passed their gates and refused one coverage row of this plan; the row is repaired. On `dbda1b39f`: quick passed 7 gates, exit 0, and the commit order check printed `order: None`. `tests/test_shards.py` and `tests/test_ci_speed.py` gave 118 passed, and `tests/test_shard_join.py` and `tests/test_shard_local.py` gave 109 passed.
+Review: one round through `challenge` on `dbda1b39f`, clean, by a new Claude Sonnet session, the same model family as the builder, because the other model families had no usage left. 0 must fix. The reader corrected two statements of this plan, the spread of one file and a rounded time, and named the two stored times with an older version of the file.
+Repeat: the coordinator ran the command again in a separate clone of `dbda1b39f`; the file is equal to the committed one.
 Runs used: all seven, `51047846802`, `51056057922`, `51071558285`, `51075232997`, `51077881690`, `51084698281` and `51089001297`. Each has the reports of 16 shards, and each shard passed. The runs had trees of different ages: 620 files are in all seven runs, five in six runs (`tests/test_nothing_to_publish.py` and `tests/test_printed_steps.py` are two of them), one in five, three in two and two in one.
 Counts: the command printed "Wrote 631 weights to hard-eng.shard-times.json: 631 from the runs, 0 kept, 0 removed." and named no file with no time. The old file had 620 times, so 11 test files had none. A second calculation outside the repository gives the same file.
 Proof: the slowest shard divided by the mean, in measured test seconds. The new times of each row come from the other six runs. The planned ratio is 1.00 with both files, so the plan of the split alone does not show the fault.
@@ -126,7 +129,7 @@ Not checked: the job times, the test count and the verdict with the new times, a
 E2E: N/A — no user journey; the first CI runs are the proof of the job times.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: A one-run refresh of the stored times made shard 16 slow → no new rule, by ruling R2 of the brief; `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` judges the planned spread only, so it cannot find a stored time that is wrong. The first static run refused a coverage row with words added to its copied text → HE-SOURCE-COVERAGE; the row is repaired.
+Retro: A one-run refresh of the stored times made shard 16 slow → no new rule, by ruling R2 of the brief; `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` judges the planned spread only, so it cannot find a stored time that is wrong. The first static run refused a coverage row with words added to its copied text → HE-SOURCE-COVERAGE; the row is repaired. The review found two inexact statements in this plan → None — each is corrected here from the reports. One static run on the closing text ran out of time in the security scan, on a file that this branch does not change → a step: run the same check again when the machine is less busy, as the message says.
 
 Delivery target: Merge
 Delivery: Pending — the job times, the test count and the verdict of the first runs after the landing.
