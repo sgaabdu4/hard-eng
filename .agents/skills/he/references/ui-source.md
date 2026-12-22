@@ -10,12 +10,16 @@ It also names each HTML entry of a client-rendered web app (a page that loads a 
 
 An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes. First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
 
-The full check also asks for a person's yes to each new library part and library folder. It compares the branch with the commit where it left its base. No debt record holds these findings.
+The full check also asks for a person's yes to each new library part and library folder. It compares the branch with its start: the commit where the branch left its base. These findings cannot go into `hard-eng.debt.json`.
 
-- New part = a part name that the library files changed by the branch did not hold in that language. A moved or removed part is not new. A renamed part is new.
-- Its yes = one `Decision:` line in `ux_reference` for each part, in a plan of the same branch: `Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`. One line can hold several parts: quote each name, and ask one question that holds each name. Its file also needs a `new` entry in the `Controls:` line of [ux.md](../../he-plan/references/ux.md).
-- New folder = an entry that the branch adds to `ui_library`. Its yes = one row of Sources + coverage: ``- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer>``.
-- The task's own authorization is no yes. With no person to answer, use the parts that `UI-LIBRARY.md` lists, and list the wish in the plan.
-- A branch that writes the first `ui_library` is not judged.
+- New part = a part name in a changed library file, when no changed library file held that name at the start. Names are compared within one language. A renamed part is new, and so is a part that moves in from a page file. A part that moves from one library file to another is not new. A removed part needs no yes.
+- In a web library, a name that draws nothing on the screen belongs in a `.ts` file. There it is no part and needs no yes.
+- Yes for a part = a `Decision:` line in the `ux_reference` section of a plan of the same branch. It holds the question that you asked and the reply that the person typed. Only a plain yes counts, such as "yes", "ok" or "go ahead". Words that answer no question do not count: ask the question.
+  - One part: `Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`
+  - Several parts in one question: `Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", the owner said "yes" <YYYY-MM-DD>`
+- The file of each new part also needs a `new` entry in the `Controls:` line of [ux.md](../../he-plan/references/ux.md). A plan with a new part keeps its normal `ux_reference` section, also when nothing on the screen changes.
+- New folder = an entry that the branch adds to `ui_library`. Yes for a folder = this row in the Sources + coverage section of the plan: ``- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer, such as chat of 2026-12-22>``. It gives no yes to the parts in the folder.
+- The task's own authorization does not count as a yes. With no person to answer, add no new part: use the parts that `UI-LIBRARY.md` lists, and list the part that you want in the plan.
+- A branch that writes the first `ui_library` needs no yes for its folders and parts.
 
 The quick check also fails a changed Flutter platform file (`AndroidManifest.xml`, `Info.plist`, `runner/my_application.cc` or `runner/main.cpp`) that turns the Impeller renderer off: `io.flutter.embedding.android.EnableImpeller` set to `false`, `FLTEnableImpeller` set to `<false/>`, `fl_dart_project_set_enable_impeller` called with `FALSE`, `false` or `0`, or `set_impeller_switch` called with `ImpellerSwitch::Disabled`. It reads the whole file outside comments, old lines included, and none of the exemptions above apply. Remove the setting; there is no waiver.
