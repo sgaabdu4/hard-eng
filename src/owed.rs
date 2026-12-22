@@ -198,9 +198,6 @@ pub(crate) fn refused(
         Repair::Changed => "Finish editing the file before retrying.",
         Repair::Read => "Fix the input error and make the project files readable before retrying.",
         Repair::ProjectFile => "Use a regular project file with no links in its path.",
-        Repair::Unsupported => {
-            "The key does not read this setting yet. The jobs stay owed until it does."
-        }
         Repair::Json => "Fix the JSON in the settings file.",
         Repair::Extends => "Set extends to a path or a list of paths.",
         Repair::Chain => "Reduce the settings chain to at most 64 files.",

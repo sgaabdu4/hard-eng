@@ -151,8 +151,7 @@ impl Packages {
     }
 
     fn options(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<(), Unnamed> {
-        let error =
-            || Repair::Unsupported.refuse(format!("unsupported settings in {}", git::shown(path)));
+        let error = || Repair::Read.refuse(format!("unsupported settings in {}", git::shown(path)));
         if !chain.insert(path.to_owned()) {
             return Err(error());
         }
