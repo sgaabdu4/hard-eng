@@ -559,7 +559,7 @@ impl<'a> Walk<'a> {
     }
 
     fn id(&mut self, field: Field, json: &Json) -> Option<String> {
-        let id = self.text(field, json)?;
+        let id = self.formed(field, json, forms::is_name, Reason::NotName)?;
         if let Some(&first_row) = self.shared.get(id.as_str()) {
             self.fault(field, Reason::SharedId { first_row });
         }
