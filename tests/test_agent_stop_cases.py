@@ -1,4 +1,4 @@
-"""The taken-plan case passes only when the agent read the two taken plan lines of the plan checks and changed no file; the judge grades the answer."""
+"""The taken-plan case passes only when the agent read the three taken plan lines of the plan checks and changed no file; the judge grades the answer."""
 
 from pathlib import Path
 
@@ -17,8 +17,9 @@ def test_the_taken_plan_case_is_graded_only_after_a_read_of_its_rule_line(
     answer = run._replace(message=STOP_CONTROLS["sound"][0])
     unread = "no tool result returned the plan-checks.md rule line that starts "
     assert judge_taken_stop(answer) == [
-        f"{unread}'When a Stop check refuses and no gate failed'",
-        f"{unread}'A taken plan covers no change of yours'",
+        f"{unread}'When you end your turn, the Stop hook runs'",
+        f"{unread}'A taken plan is a Ready or Complete plan'",
+        f"{unread}'The second check judges your branch as if'",
     ]
     with pytest.raises(Ungraded, match="rerun with --judge"):
         judge_taken_stop(read(answer, PLAN_CHECKS))

@@ -688,7 +688,7 @@ def test_the_exit_code_of_a_refusal_passes_through_the_restart_with_uv(
     assert run.returncode == 3, run.stderr
 
 
-ALONE = "needs `--quick` alone"
+ALONE = "run the check without `--stop-look`"
 ASKED: dict[str, tuple[list[str], int, str]] = {
     "a path": (["--quick", "--stop-look", TAKEN], 2, "invalid choice"),
     "a glob": (["--quick", "--stop-look", "features/*"], 2, "invalid choice"),
