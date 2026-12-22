@@ -27,7 +27,6 @@ const ABOVE_ROOT: [&str; 4] = [
     "node_modules",
 ];
 const MODE_BITS: u32 = 0o7777;
-const EXTENDS_LIMIT: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unnamed(pub String, pub(crate) Repair, pub(crate) Part);
@@ -510,11 +509,8 @@ fn chase(
     seen: &mut BTreeSet<String>,
     found: &mut BTreeSet<String>,
 ) -> Result<(), Unnamed> {
-    if !seen.insert(relative.to_owned()) {
+    if !tsc::is_next(seen, relative).map_err(|why| Repair::Chain.refuse(why))? {
         return Ok(());
-    }
-    if seen.len() > EXTENDS_LIMIT {
-        return Err(Repair::Chain.refuse(format!("{relative} extends too many files")));
     }
     let bytes = read_setting(root, relative).ok_or_else(|| {
         Repair::ProjectFile.refuse(format!("{relative} is not a regular project file"))
