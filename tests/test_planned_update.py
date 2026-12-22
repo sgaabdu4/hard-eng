@@ -52,9 +52,8 @@ BASE = {
     ".github/package-lock.json": ENTRIES,
     "AGENTS.md": "# Rules\n",
     SOURCE: "VALUE = 1\n",
-    OPEN_PLAN: OTHER,
-    DONE_PLAN: OTHER.replace("Ready", "Complete"),
 }
+HELD_PLANS = {OPEN_PLAN: OTHER, DONE_PLAN: OTHER.replace("Ready", "Complete")}
 BUMPED = {"package.json": manifest("1.0.1"), PLAN: READY}
 
 
@@ -68,10 +67,14 @@ def write(root: Path, files: dict[str, str | None]) -> None:
             path.write_text(text)
 
 
-def changed(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, str]:
+def changed(
+    tmp_path: Path,
+    files: dict[str, str | None],
+    held: dict[str, str] | None = None,
+) -> tuple[Path, str]:
     root = tmp_path / "repo"
     init(root)
-    write(root, dict(BASE))
+    write(root, {**BASE, **(held or {})})
     base = commit(root, "base").strip()
     write(root, files)
     return root, base
@@ -167,7 +170,7 @@ OWES: dict[str, dict[str, str | None]] = {
 def test_the_debt_rule_takes_only_the_planned_update_form(
     tmp_path: Path, name: str
 ) -> None:
-    root, base = changed(tmp_path, {**EXEMPT, **OWES}[name])
+    root, base = changed(tmp_path, {**EXEMPT, **OWES}[name], HELD_PLANS)
     assert debt_change.dependency_bump(root, base) is (name in EXEMPT)
 
 
