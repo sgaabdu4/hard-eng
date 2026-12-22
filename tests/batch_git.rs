@@ -1665,6 +1665,14 @@ fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of
 fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
     let member = Commit::Member(2);
     match fault {
+        Fault::NoGit => (
+            "the program cannot start git here; put a git from outside this folder first on PATH and run again",
+            Some(Fault::NoFolder),
+        ),
+        Fault::NoFolder => (
+            "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again",
+            Some(Fault::NoRepository),
+        ),
         Fault::NoRepository => (
             "git cannot read a repository in this folder",
             Some(Fault::Refused),
@@ -1702,7 +1710,7 @@ fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
 
 #[test]
 fn each_fault_prints_one_plain_sentence() {
-    let mut next = Some(Fault::NoRepository);
+    let mut next = Some(Fault::NoGit);
     let mut rows = 0;
     while let Some(fault) = next {
         let (sentence, after) = sentence_and_next(fault);
@@ -1710,5 +1718,5 @@ fn each_fault_prints_one_plain_sentence() {
         next = after;
         rows += 1;
     }
-    assert_eq!(rows, 8);
+    assert_eq!(rows, 10);
 }
