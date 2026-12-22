@@ -201,6 +201,18 @@ def _scope(root: Path) -> tuple[str, str] | None:
     return (target, tip) if tip else None
 
 
+def unshipped_commits(root: Path, point: str, shipped: str) -> frozenset[str] | None:
+    """The commits after `point` that the `shipped` commit lacks; None, so every commit is judged, when git cannot list them."""
+    done = subprocess.run(
+        ["git", "rev-list", "HEAD", "--not", point, shipped, "--"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return frozenset(done.stdout.split()) if done.returncode == 0 else None
+
+
 def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) -> bool:
     """Whether `(base, head)` targets a shipping base other than `default`, never `default` itself."""
     from debt_change import committed_base
