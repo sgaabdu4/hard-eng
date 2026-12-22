@@ -1,6 +1,6 @@
 use hard_eng::batch::{
     Answer, Aside, Base, Branch, Cause, Checked, Facts, Fault, Join, Joined, Member, Move,
-    Possible, Refusal, Subject, With, next,
+    Possible, Proved, Refusal, Subject, With, next,
 };
 use std::collections::BTreeMap;
 
@@ -70,15 +70,15 @@ fn on_this_base(mut member: Member) -> Member {
 }
 
 fn each(members: &[&str], base: bool) -> With {
-    With::Each {
-        members: members.iter().map(|name| (*name).into()).collect(),
-        base,
-    }
+    Proved::new(texts(members), base).map_or(With::Member("no cause".into()), With::Each)
 }
 
 fn one_of(members: &[&str], base: bool) -> With {
-    let members = members.iter().map(|name| (*name).into()).collect();
-    Possible::new(members, base).map_or(With::Member("no cause".into()), With::OneOf)
+    Possible::new(texts(members), base).map_or(With::Member("no cause".into()), With::OneOf)
+}
+
+fn texts(list: &[&str]) -> Vec<String> {
+    list.iter().map(|text| (*text).into()).collect()
 }
 
 fn facts(joins: &[(&str, &str, Joined)], checks: &[(&str, Checked)]) -> Facts {
@@ -1421,17 +1421,37 @@ fn a_conflict_that_no_known_change_touches_leaves_out_what_is_proved_not_to_be_t
 }
 
 #[test]
-fn a_list_of_possible_causes_holds_a_member_or_the_base() {
-    for (members, base, made) in [
-        (vec![], false, false),
-        (vec![], true, true),
-        (vec!["a".to_owned()], false, true),
-        (vec!["a".to_owned(), "b".to_owned()], true, true),
-    ] {
-        let list = Possible::new(members.clone(), base);
+fn a_list_of_causes_refuses_each_form_that_no_answer_has() {
+    let long = "a".repeat(129);
+    let rows: [(&[&str], bool, bool, bool); 14] = [
+        (&[], false, false, false),
+        (&[], true, false, true),
+        (&["a"], false, false, true),
+        (&["a"], true, true, true),
+        (&["a", "b"], false, true, true),
+        (&["a", "b"], true, true, true),
+        (&["a", "a"], false, false, false),
+        (&["a", "b", "a"], true, false, false),
+        (&["a", ""], true, false, false),
+        (&["", "a"], true, false, false),
+        (&["a", "b c"], false, false, false),
+        (&["a", "b\u{200b}"], false, false, false),
+        (&["a", &long], false, false, false),
+        (&["a", "b", "c"], false, true, true),
+    ];
+    for (names, base, in_proved, in_possible) in rows {
+        let members = texts(names);
+        let proved = Proved::new(members.clone(), base);
         assert_eq!(
-            list.as_ref().map(|one| (one.members(), one.base())),
-            made.then_some((members.as_slice(), base))
+            proved.as_ref().map(|one| (one.members(), one.base())),
+            in_proved.then_some((members.as_slice(), base)),
+            "proved {names:?} {base}"
+        );
+        let possible = Possible::new(members.clone(), base);
+        assert_eq!(
+            possible.as_ref().map(|one| (one.members(), one.base())),
+            in_possible.then_some((members.as_slice(), base)),
+            "possible {names:?} {base}"
         );
     }
 }
@@ -1928,7 +1948,7 @@ impl World {
             With::Member(name) => {
                 return listed && causes == [Culprit::Member(self.place(name))];
             }
-            With::Each { members, base } => (members.as_slice(), *base),
+            With::Each(proved) => (proved.members(), proved.base()),
             With::OneOf(possible) => (possible.members(), possible.base()),
         };
         let named: Vec<Culprit> = members
@@ -1946,7 +1966,7 @@ impl World {
             Culprit::Member(other) => before.contains(other),
         };
         let word_fits = match &aside.with {
-            With::Each { .. } => kind == Pair::Conflict && listed && named.len() > 1,
+            With::Each(_) => kind == Pair::Conflict && listed && named.len() > 1,
             With::OneOf(_) => {
                 (kind == Pair::Fails && named.len() > 1)
                     || (!listed && members.len() == before.len())

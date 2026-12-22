@@ -99,8 +99,30 @@ pub enum Cause {
 pub enum With {
     Base,
     Member(String),
-    Each { members: Vec<String>, base: bool },
+    Each(Proved),
     OneOf(Possible),
+}
+
+/// Two or more proved causes. One cause alone is `Base` or `Member`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proved {
+    members: Vec<String>,
+    base: bool,
+}
+
+impl Proved {
+    pub fn new(members: Vec<String>, base: bool) -> Option<Proved> {
+        let causes = members.len() + usize::from(base);
+        (causes > 1 && are_members(&members)).then_some(Proved { members, base })
+    }
+
+    pub fn members(&self) -> &[String] {
+        &self.members
+    }
+
+    pub fn base(&self) -> bool {
+        self.base
+    }
 }
 
 /// Possible causes, not proved. A list of one entry is also not proved.
@@ -112,7 +134,8 @@ pub struct Possible {
 
 impl Possible {
     pub fn new(members: Vec<String>, base: bool) -> Option<Possible> {
-        (base || !members.is_empty()).then_some(Possible { members, base })
+        ((base || !members.is_empty()) && are_members(&members))
+            .then_some(Possible { members, base })
     }
 
     pub fn members(&self) -> &[String] {
@@ -307,26 +330,22 @@ fn set_aside(
         Cause::Jobs(_) => (Vec::new(), false),
     };
     let with = match (proved.as_slice(), base_proved) {
-        ([], true) => With::Base,
-        ([one], false) => With::Member(one.clone()),
-        ([_, ..], base) => With::Each {
-            members: proved,
-            base,
-        },
-        ([], false) => With::OneOf(Possible::new(names(&possible), base_possible).ok_or_else(
-            || {
-                Answer::Refused(refuse(
-                    &subject(index, member),
-                    [(true, Fault::AgainstOwnBase)],
-                ))
-            },
-        )?),
+        ([], true) => Some(With::Base),
+        ([one], false) => Some(With::Member(one.clone())),
+        ([_, ..], base) => Proved::new(proved, base).map(With::Each),
+        ([], false) => Possible::new(names(&possible), base_possible).map(With::OneOf),
     };
-    Ok(Aside {
-        member: member.branch.clone(),
-        cause,
-        with,
-    })
+    match with {
+        Some(with) => Ok(Aside {
+            member: member.branch.clone(),
+            cause,
+            with,
+        }),
+        None => Err(Answer::Refused(refuse(
+            &subject(index, member),
+            [(true, Fault::AgainstOwnBase)],
+        ))),
+    }
 }
 
 fn names<'a>(kept: impl IntoIterator<Item = &'a &'a Kept<'a>>) -> Vec<String> {
@@ -506,6 +525,13 @@ fn is_name(text: &str) -> bool {
         && text
             .chars()
             .all(|letter| letter.is_ascii_alphanumeric() || "._-/+@#=".contains(letter))
+}
+
+fn are_members(names: &[String]) -> bool {
+    names
+        .iter()
+        .enumerate()
+        .all(|(index, name)| is_name(name) && !names[..index].contains(name))
 }
 
 fn all_paths(list: &[String]) -> bool {
