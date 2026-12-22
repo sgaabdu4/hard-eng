@@ -1,6 +1,7 @@
 """Images whose measure record at the head holds findings: code fails them, so the reviewer never gets them."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
+from functools import cache
 from pathlib import Path
 from typing import cast
 
@@ -55,33 +56,72 @@ def old_findings(
     return old, same, reasons
 
 
-def drift_lines(root: Path, head: str, same: Collection[str] = ()) -> list[str]:
-    """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `same`, with the bytes of a clean base capture, is left out: drift among pages the change did not draw is old, and a page that the change drew still counts against the others."""
+def new_drift(
+    commits: tuple[Path, str, str],
+    evidence: Path,
+    records: Sequence[Mapping[str, object]],
+) -> list[str]:
+    """The drift lines of these records at the head without each old pair: in every slot where its two screens differ, each screen holds exactly the values of its base capture. `commits` are the root, the branch point and the head."""
+    from ui_drift import Slots, drift_problem, measured_parts, slot_values
+    from ui_proof import _stem
+    from ui_regress import _base_record, clean_records
+
+    items = clean_records(evidence)
+    screens = {str(record["image"]): record for record in records}
+
+    @cache
+    def base_parts(image: str) -> list[Mapping[str, object]]:
+        head = screens[image]
+        base = _base_record(commits, _stem(head), head, items, require_ancestor=True)
+        return measured_parts(base or {})
+
+    def old(
+        key: object, pair: Mapping[str, Slots], drifted: set[tuple[str, int]]
+    ) -> bool:
+        for image, now in pair.items():
+            before = slot_values([p for p in base_parts(image) if p.get("key") == key])
+            if any(before.get(slot) != now[slot] for slot in drifted):
+                return False
+        return True
+
+    return drift_problem(records, old)
+
+
+def drift_lines(
+    root: Path, head: str, same: Collection[str] = (), point: str = ""
+) -> list[str]:
+    """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `same`, with the bytes of a clean base capture, is left out: drift among pages the change did not draw is old, and a page that the change drew still counts against the others, except where both pages keep the values of their base captures at `point` (`new_drift`)."""
     from project_files import keep
     from ui_drift import current_records, drift_problem
 
-    return keep(
-        "run",
-        ("drift", str(root), head, *sorted(same)),
-        lambda: drift_problem(
-            [
-                record
-                for record in current_records(root, head, root)
-                if str(record["sha256"]) not in same
-            ]
-        ),
-    )
+    def found() -> list[str]:
+        records = [
+            record
+            for record in current_records(root, head, root)
+            if str(record["sha256"]) not in same
+        ]
+        lines = drift_problem(records)
+        return (
+            new_drift((root, point, head), root, records) if lines and point else lines
+        )
+
+    return keep("run", ("drift", str(root), head, point, *sorted(same)), found)
 
 
 def measured_fails(
-    root: Path, head: str, digests: list[str], old: set[str], same: set[str]
+    root: Path,
+    head: str,
+    digests: list[str],
+    old: set[str],
+    same: set[str],
+    point: str = "",
 ) -> set[str]:
-    """The digests whose measure record at the head holds findings that are not old (`old_findings`); every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says. Only the pages in `same` leave that drift check."""
+    """The digests whose measure record at the head holds findings that are not old (`old_findings`); every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says. The pages in `same` leave that drift check, and an old pair at `point` fails nothing."""
     from ui_proof import measure_found
 
     found = measure_found(root, head, digests)
     failing = {str(record["sha256"]) for _, record in found if record.get("findings")}
-    if found and not failing - old and (clash := drift_lines(root, head, same)):
+    if found and not failing - old and (clash := drift_lines(root, head, same, point)):
         print("\n".join(f"Hard Eng: look: {line}" for line in clash))
         return set(digests)
     return failing - old
@@ -94,11 +134,14 @@ def refused_places(
     places: list[int],
     old: set[str],
     same: set[str],
+    point: str = "",
 ) -> set[int]:
     """The places among these whose picture code fails (see `measured_fails`). An entry with a capture record of its own is judged by that record, not by the findings of an equal picture."""
     from ui_proof import measure_found
 
-    fails = measured_fails(root, head, [run[n].digest for n in places], old, same)
+    fails = measured_fails(
+        root, head, [run[n].digest for n in places], old, same, point
+    )
     found: dict[tuple[str, str], bool] = {}
     for _, record in measure_found(root, head, sorted(fails)):
         own = str(record["image"]), str(record["sha256"])

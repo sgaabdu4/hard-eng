@@ -298,6 +298,7 @@ def _web_evidence(
                     evidence,
                     library,
                     routes if plan_routes else None,
+                    point,
                     allow_dirty=dirty_ui,
                     named={
                         route

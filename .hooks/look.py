@@ -796,7 +796,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         and (notice := changed_input(root, head, rest, design_digest, scope))
     ):
         print(notice.format(count=len(rest)))
-    skipped = refused_places(root, head, run, open_places, old, same)
+    skipped = refused_places(root, head, run, open_places, old, same, start)
     sent = [images[place] for place in open_places if place not in skipped]
     print(sent_line(len(sent), len(run), len(held)))
     rules = plan_rules(root, Path(args.plan), head) if args.plan else None
@@ -829,7 +829,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         stamped(record, [entry.key for entry in run], design_digest)
         record.update(head=head, tree=tree)
         with_plan(record, rel_plan, plan_digest, decisions)
-        with_owner_lines(record, root, head, digests, rules, (old, same))
+        with_owner_lines(record, root, head, digests, rules, (old, same), start)
         with_passes(root, record, head, held)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
     path = record_path(root, head, hashes)

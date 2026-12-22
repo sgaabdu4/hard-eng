@@ -508,6 +508,19 @@ def branch_base(root: Path, base_branch: str, head: str) -> str:
     )
 
 
+def clean_records(evidence: Path) -> Records:
+    """The capture records of each commit that has a clean capture."""
+    from ui_proof import browser_record_files
+
+    items = [
+        (path, r)
+        for path, r in browser_record_files(evidence)
+        if isinstance(r.get("commit"), str)
+    ]
+    clean = {r.get("commit") for _, r in items if r.get("dirty") is False}
+    return [(path, r) for path, r in items if r.get("commit") in clean]
+
+
 def old_finder(
     root: Path, evidence: Path, point: Callable[[], str], head: str
 ) -> Callable[[Mapping[str, object]], str | None]:
@@ -516,7 +529,7 @@ def old_finder(
 
     def new_findings(record: Mapping[str, object]) -> str | None:
         from ui_position import position_replay_recovery
-        from ui_proof import _stem, browser_record_files
+        from ui_proof import _stem
 
         if not (base := point()):
             return fix
@@ -529,13 +542,7 @@ def old_finder(
                 root, base, head, stem, record, positional=True, finding=True
             )
             return f"{advice}. {recovery}" if advice else recovery
-        items = [
-            (path, r)
-            for path, r in browser_record_files(evidence)
-            if isinstance(r.get("commit"), str)
-        ]
-        clean = {r.get("commit") for _, r in items if r.get("dirty") is False}
-        items = [(path, r) for path, r in items if r.get("commit") in clean]
+        items = clean_records(evidence)
         changed = False
         for key, findings in _finding_groups(record).items():
             problem, worse = _group_problem(

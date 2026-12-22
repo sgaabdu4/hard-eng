@@ -47,7 +47,7 @@ Deliverables: None
 
 Owners: `.hooks/look_skipped.py` (156 lines) owns "old" and takes the new code. `.hooks/ui_drift.py` (220) owns the comparison. `.hooks/ui_regress.py` (969) owns the base capture of a screen (`_base_record`) and the clean-commit filter in `old_finder`. `.hooks/look_records.py` (896), `.hooks/look.py` (945) and `.hooks/ui_needs.py` (453) pass the branch point on. `.hooks/ui_proof.py` (990) gets one argument on an existing line and no added line.
 Same cause: Old measure findings (`look_skipped.old_findings`) and old measured items (#1443) already pass; the drift comparison had no such case. Searched `.hooks` for `drift_problem`: two callers, `look_skipped.drift_lines` and `ui_drift.screens_problem`. This change repairs both.
-Single source: "Is this drift hit old" → `look_skipped.new_drift`, which both callers use. The base capture of a screen → `ui_regress._base_record`. The clean-commit filter → one function in `ui_regress.py`, which `old_finder` and the new code use. The part key → one function in `ui_drift.py`. Parts and slot values → `ui_drift.measured_parts` and `slot_values`.
+Single source: "Is this drift hit old" → `look_skipped.new_drift`, which both callers use. The base capture of a screen → `ui_regress._base_record`. The clean-commit filter → one function in `ui_regress.py`, which `old_finder` and the new code use. The part key → the key that the capture records; `drift_problem` hands it to the owner. Parts and slot values → `ui_drift.measured_parts` and `slot_values`.
 
 ## Decisions + authorization
 
