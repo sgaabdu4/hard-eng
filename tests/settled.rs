@@ -406,6 +406,7 @@ const LEAVES: &str = r#"{"compilerOptions":{"paths":{"x":["../../../../../../../
 const TWICE: &str = r#"{"name":"extra","name":"extra"}"#;
 const MONEY: &str = "packages/shared/src/money.ts";
 const INVOICE: &str = "packages/app-one/src/invoice.ts";
+const NOTES: &str = "packages/app-one/notes.md";
 const DEMO: &str = "packages/app-one/src/fixtures/demo/demo.ts";
 
 fn faults() -> Vec<Fault> {
@@ -586,6 +587,7 @@ enum Makes {
     Comment,
     Folder,
     LinkToFolder,
+    Preload,
 }
 
 impl Makes {
@@ -602,6 +604,10 @@ impl Makes {
             Makes::Comment => add("// a note\n  ")?,
             Makes::Folder => fs::create_dir_all(&path)?,
             Makes::LinkToFolder => std::os::unix::fs::symlink(".", &path)?,
+            Makes::Preload => {
+                put(&repo.root.join("node_modules/early/index.js"), "")?;
+                put(&path, "[test]\npreload = [\"early\"]\n")?;
+            }
         }
         Ok(match self {
             Makes::Twice => (
@@ -626,6 +632,10 @@ impl Makes {
                 format!("{file} is a link, or lies behind a link, or is not a regular file"),
                 "Use a regular project file with no links in its path.",
             ),
+            Makes::Preload => (
+                format!("the preload \"early\" in {file} is not a plain path to a project file"),
+                "Use a plain ./ path to a project file for the preload.",
+            ),
         })
     }
 }
@@ -645,6 +655,7 @@ fn run_refused(row: &Refused) -> Fine {
     if row.is_committed {
         told = Some(row.makes.apply(&repo, row.file)?);
     }
+    put(&repo.root.join(NOTES), "# Notes\n")?;
     commit_all(&mut repo)?;
     match row.changed {
         Some("removed") => fs::remove_dir_all(repo.root.join("packages/app-two"))?,
@@ -672,21 +683,19 @@ fn run_refused(row: &Refused) -> Fine {
             end.ends_with(&format!("Settings refused ({why}). {step}")),
             "{name} {host}: {said}"
         );
-        if row.file.ends_with("bunfig.toml") {
-            continue;
+        let note = format!("result store: not used ({why}. {step})");
+        if command == "verify" && row.changed != Some("removed") {
+            assert!(said.contains(&note), "{name} {host}: {said}");
         }
+        let stored = fs::read_dir(repo.xdg.join("hard-eng/store")).map_or(0, Iterator::count);
+        assert_eq!(stored, 0, "{name} {host}: a result is stored: {said}");
         let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
         assert_eq!(
             fs::read_to_string(tree.join("result-store.txt")).unwrap_or_default(),
-            format!("result store: not used ({why}. {step})"),
+            note,
             "{name} {host}"
         );
     }
-    let stored = fs::read_dir(repo.xdg.join("hard-eng/store")).map_or(0, Iterator::count);
-    assert!(
-        stored == 0 || row.file.ends_with("bunfig.toml"),
-        "{name}: a result is stored"
-    );
     Ok(())
 }
 
@@ -756,6 +765,18 @@ fn a_fault_that_the_type_job_or_the_graph_meets_refuses_every_job_and_stores_not
             "bunfig-folder",
             "packages/app-one/src/bunfig.toml",
             Makes::Folder,
+            Some(INVOICE),
+        ),
+        row(
+            "above-folder",
+            "packages/package.json",
+            Makes::Folder,
+            Some(NOTES),
+        ),
+        row(
+            "preload",
+            "packages/app-one/bunfig.toml",
+            Makes::Preload,
             Some(INVOICE),
         ),
     ];
