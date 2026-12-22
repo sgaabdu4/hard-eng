@@ -696,7 +696,7 @@ def check(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
-                workflow_checked=ci_jobs.merging_in_workflow(shard),
+                workflow_checked=(joining := ci_jobs.merging_in_workflow(shard)),
                 all_groups=gate is not None,
             )
             groups = process_group.select_gate(
@@ -719,7 +719,7 @@ def check(
             )
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
-            if not part:
+            if not (part or joining):
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
