@@ -289,6 +289,7 @@ pub struct Artifact {
 pub struct Compared {
     pub base_commit: Option<Sha>,
     pub merge_base_commit: Sha,
+    pub behind_by: u64,
     pub status: Option<String>,
 }
 

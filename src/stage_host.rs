@@ -21,6 +21,7 @@ pub struct Ask<'a> {
     pub base_branch: &'a str,
     pub release_branch: &'a str,
     pub pushed: &'a str,
+    pub before: &'a str,
     pub candidates: &'a [String],
     pub jobs: &'a [JobSpec],
 }
@@ -75,7 +76,7 @@ const RUN_TWICE: &str = "runs.workflow_runs[].id: named twice";
 const JOB_TWICE: &str = "jobs.jobs[].name: named twice";
 const ARTIFACT_TWICE: &str = "artifacts.artifacts[].name: named twice";
 const DOWNLOAD: &str = "the archive cannot be downloaded";
-const NOT_LOCAL: &str = "the run commit is not local";
+const NOT_LOCAL: &str = "the run tree is not in the local store";
 const SCOPE: &str = "the changed files of the request cannot be read";
 const INPUTS: &str = "the definition or tool pin of the run tree cannot be read";
 const NO_HOST_JOB: &str = "no host job runs this job";
@@ -84,7 +85,6 @@ struct Request {
     repo_id: Option<u64>,
     stage: Stage,
     tree: String,
-    base: String,
     fault: Option<&'static str>,
 }
 
@@ -225,10 +225,10 @@ fn gather_one(
     let mut head_holds_base = false;
     let mut scope = None;
     if fault.is_none() && read.iter().any(|(_, facts)| facts.fault.is_none()) {
-        match compare_holds(ask, host, &request, head) {
+        match compare_holds(ask, host, head) {
             Ok(()) => {
                 head_holds_base = true;
-                scope = git::changed_between(ask.root, &request.base, head, "").ok();
+                scope = git::changed_between(ask.root, ask.before, &request.tree, "").ok();
             }
             Err(fact) => {
                 gathered.gaps.push(gap(None, fact));
@@ -389,17 +389,19 @@ fn request_of(
         .head_commit
         .as_ref()
         .ok_or("runs.workflow_runs[].head_commit")?;
-    let tree = git::tree_of(ask.root, head).map_err(|_| NOT_LOCAL)?;
+    let tree = commit.tree_id.clone();
     holds(
-        commit.tree_id == tree,
-        "runs.workflow_runs[].head_commit.tree_id",
+        is_object_id(&tree) && git::tree_of(ask.root, &tree).is_ok_and(|stored| stored == tree),
+        NOT_LOCAL,
     )?;
+    if let Ok(named) = git::tree_of(ask.root, head) {
+        holds(named == tree, "runs.workflow_runs[].head_commit.tree_id")?;
+    }
     let repo_id = run.repository.as_ref().and_then(|repository| repository.id);
     Ok(Request {
         repo_id,
         stage,
         tree,
-        base: pull.base.sha.clone(),
         fault: run_fault(ask, run, pull, head, entries).err(),
     })
 }
@@ -471,8 +473,7 @@ fn run_fault(
     let head_end = pull.head.repo.as_ref().ok_or("pulls[].head.repo")?;
     holds(head_end.id == Some(repo_id), "pulls[].head.repo.id")?;
     let base_end = pull.base.repo.as_ref().ok_or("pulls[].base.repo")?;
-    holds(base_end.id == Some(repo_id), "pulls[].base.repo.id")?;
-    holds(is_object_id(&pull.base.sha), "pulls[].base.sha")
+    holds(base_end.id == Some(repo_id), "pulls[].base.repo.id")
 }
 
 fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'static str> {
@@ -535,21 +536,17 @@ fn job_fault(job: &Job, run: &Run, steps: &[Step]) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn compare_holds(
-    ask: &Ask,
-    host: &Host,
-    request: &Request,
-    head: &str,
-) -> Result<(), &'static str> {
+fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<(), &'static str> {
     let compared = host
-        .compare(ask.repo, &request.base, head)
+        .compare(ask.repo, ask.before, head)
         .map_err(|_| COMPARE_UNREAD)?;
     let base = compared.base_commit.as_ref().ok_or("compare.base_commit")?;
-    holds(base.sha == request.base, "compare.base_commit.sha")?;
+    holds(base.sha == ask.before, "compare.base_commit.sha")?;
     holds(
-        compared.merge_base_commit.sha == request.base,
+        compared.merge_base_commit.sha == ask.before,
         "compare.merge_base_commit.sha",
     )?;
+    holds(compared.behind_by == 0, "compare.behind_by")?;
     holds(
         compared.status.as_deref() == Some("ahead"),
         "compare.status",
@@ -567,7 +564,7 @@ fn run_inputs(ask: &Ask, spec: &JobSpec, request: &Request) -> Option<String> {
         Vec::new(),
     )
     .ok()?;
-    Some(identity(&earlier, &request.tree, &request.base))
+    Some(identity(&earlier, &request.tree, ask.before))
 }
 
 fn owner_fault(owner: &ArtifactRun, run: &Run, request: &Request) -> Result<(), &'static str> {

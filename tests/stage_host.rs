@@ -384,6 +384,7 @@ fn zip_of(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Box<dyn Error>> {
 
 #[derive(Default)]
 struct World {
+    before: String,
     pulls: Value,
     runs: Value,
     jobs: Value,
@@ -501,6 +502,7 @@ fn world(
         ]
     });
     Ok(World {
+        before: commits.base.clone(),
         pulls,
         runs,
         jobs: jobs_reply,
@@ -718,10 +720,9 @@ fn answer_of(world: &World, target: &str, port: u16) -> Option<Reply> {
         if rest == format!("/actions/runs/{id}/artifacts?per_page=100") {
             return Some(Reply::json(&world.artifacts));
         }
-        let base = world.pulls[0]["base"]["sha"].as_str();
         let head = run["head_sha"].as_str();
-        if let (Some(base), Some(head)) = (base, head)
-            && rest == format!("/compare/{base}...{head}?per_page=1")
+        if let Some(head) = head
+            && rest == format!("/compare/{}...{head}?per_page=1", world.before)
         {
             return Some(Reply::json(&world.compare));
         }
@@ -781,6 +782,7 @@ fn ask<'a>(commits: &'a Commits, candidates: &'a [String], jobs: &'a [JobSpec]) 
         base_branch: BASE_BRANCH,
         release_branch: RELEASE_BRANCH,
         pushed: PUSHED,
+        before: &commits.base,
         candidates,
         jobs,
     }
@@ -978,6 +980,7 @@ const JOBS_UNREAD: &str = "jobs: the reply is missing, unreadable or cut short";
 const COMPARE_UNREAD: &str = "compare: the reply is missing or unreadable";
 const ARTIFACTS_UNREAD: &str = "artifacts: the reply is missing, unreadable or cut short";
 const PULLS_UNREAD: &str = "pulls: the reply is missing, unreadable or cut short";
+const NOT_LOCAL: &str = "the run tree is not in the local store";
 const NO_RUN: &str = "runs.workflow_runs[]: no request run of the workflow";
 const DOWNLOAD: &str = "the archive cannot be downloaded";
 const RUN_CONCLUSION: &str = "runs.workflow_runs[].conclusion";
@@ -1457,21 +1460,6 @@ fn fact_rows() -> Vec<FactRow> {
             }),
         },
         FactRow {
-            fact: "the request base is not in the local store",
-            edit: |w, _| {
-                let missing = "2".repeat(40);
-                w.pulls[0]["base"]["sha"] = json!(missing);
-                w.compare["base_commit"]["sha"] = json!(missing);
-                w.compare["merge_base_commit"]["sha"] = json!(missing);
-                Ok(())
-            },
-            then: Then::Both(
-                None,
-                "the changed files of the request cannot be read",
-                |p| p.witness.scope = None,
-            ),
-        },
-        FactRow {
             fact: "the archive download fails",
             edit: |w, _| {
                 w.blobs.clear();
@@ -1617,7 +1605,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             wrong.push(format!("{}: calls {stray:?}", row.fact));
         }
     }
-    assert_eq!(rows.len(), 18);
+    assert_eq!(rows.len(), 17);
     assert_eq!(
         covered,
         vec![
@@ -1718,6 +1706,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         current.runs["workflow_runs"][0]["head_sha"] = json!(missing);
         current.pulls[0]["head"]["sha"] = json!(missing);
         current.runs["workflow_runs"][0]["head_commit"]["id"] = json!(missing);
+        current.runs["workflow_runs"][0]["head_commit"]["tree_id"] = json!("3".repeat(40));
     }
     let candidates = vec![missing.clone()];
     let gathered = gather(&ask(&commits, &candidates, &specs), &host);
@@ -1725,9 +1714,38 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         words(&plan(&now, &specs, &gathered.priors)),
         vec![format!("{LINT}: run no-prior")]
     );
+    assert_eq!(gathered.gaps, vec![gap_of(&missing, None, NOT_LOCAL)]);
+    let absent_before = "2".repeat(40);
+    if let Ok(mut current) = state.lock() {
+        *current = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        current.before.clone_from(&absent_before);
+        current.compare["base_commit"]["sha"] = json!(absent_before);
+        current.compare["merge_base_commit"]["sha"] = json!(absent_before);
+    }
+    let candidates = vec![commits.head.clone()];
+    let gathered = gather(
+        &Ask {
+            before: &absent_before,
+            ..ask(&commits, &candidates, &specs)
+        },
+        &host,
+    );
     assert_eq!(
-        gathered.gaps,
-        vec![gap_of(&missing, None, "the run commit is not local")]
+        (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+        (
+            vec![format!("{LINT}: run scope-unknown")],
+            vec![gap_of(
+                &commits.head,
+                None,
+                "the changed files of the request cannot be read"
+            )]
+        )
     );
     assert_eq!(strays(&state), Vec::<String>::new());
     Ok(())
@@ -1737,7 +1755,11 @@ const SELF: &str = "";
 
 const RUN_REQUESTS: &str = "the stage step prints how many requests the run lists; the reader takes the request from the requests of the pushed commit, so no part of this list reaches a witness";
 
-const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 15] = [
+const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 16] = [
+    (
+        "pulls[].base.sha",
+        "the base of a push is the commit before it, so the reader does not read the base that the request names",
+    ),
     (
         "pulls[].number",
         "it names the request, but no query of this path asks for a request number; the request is matched by its head, base and repositories",
@@ -1861,23 +1883,18 @@ fn field_rows() -> Vec<FieldRow> {
             |v| json!(v.base),
             SELF,
         ),
-        row(
-            "runs.workflow_runs[].head_commit.tree_id",
-            |v| json!(v.other_tree),
-            SELF,
-        ),
+        FieldRow {
+            path: "runs.workflow_runs[].head_commit.tree_id",
+            other: |v| json!(v.other_tree),
+            gap: SELF,
+            empty: Some(NOT_LOCAL),
+        },
         row("pulls[].head", |_| json!({}), PULLS_UNREAD),
         row("pulls[].head.sha", |v| json!(v.base), SELF),
         row("pulls[].head.repo", |_| json!({}), "pulls[].head.repo.id"),
         row("pulls[].head.repo.id", |_| json!(2), SELF),
         row("pulls[].base", |_| json!({}), PULLS_UNREAD),
         row("pulls[].base.ref", |_| json!("feature"), SELF),
-        FieldRow {
-            path: "pulls[].base.sha",
-            other: |v| json!(v.other_base),
-            gap: "compare.base_commit.sha",
-            empty: Some(SELF),
-        },
         row("pulls[].base.repo", |_| json!({}), "pulls[].base.repo.id"),
         row("pulls[].base.repo.id", |_| json!(2), SELF),
         row(
@@ -1937,6 +1954,7 @@ fn field_rows() -> Vec<FieldRow> {
             |v| json!(v.other_base),
             SELF,
         ),
+        row("compare.behind_by", |_| json!(1), SELF),
         row("compare.status", |_| json!("diverged"), SELF),
         row("artifacts.total_count", |_| json!(3), ARTIFACTS_UNREAD),
         row("artifacts.artifacts", |_| json!([]), ARTIFACTS_UNREAD),
@@ -2228,7 +2246,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
-    assert_eq!((rows.len(), worlds), (59, 206));
+    assert_eq!((rows.len(), worlds), (59, 205));
     Ok(())
 }
 
@@ -2250,7 +2268,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 74);
+    assert_eq!(declared.len(), 75);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
@@ -2311,16 +2329,22 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
     assert_eq!(
         (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
         (
-            vec![format!("{LINT}: run head-lacks-base")],
-            vec![gap_of(&commits.head, None, "pulls[].base.sha")]
+            vec![format!("{LINT}: covered by {RUN} attempt 1")],
+            Vec::new()
         )
     );
     let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
-    assert_eq!(seen.len(), 6, "{seen:?}");
+    assert_eq!(seen.len(), 7, "{seen:?}");
     assert!(
-        seen.iter().all(|target| !target.contains("user")
-            && !target.contains("..")
-            && !target.contains("/compare/")),
+        seen.iter()
+            .all(|target| !target.contains("user") && !target.contains("../")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.contains(&format!(
+            "/repos/owner/name/compare/{}...{}?per_page=1",
+            commits.base, commits.head
+        )),
         "{seen:?}"
     );
     let path_shaped = vec!["../../../../user#".to_owned()];
@@ -2333,7 +2357,7 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
             "the candidate is not a commit id"
         )]
     );
-    assert_eq!(fake.targets().len(), 6);
+    assert_eq!(fake.targets().len(), 7);
     Ok(())
 }
 
@@ -2818,6 +2842,8 @@ fn compare_item(
 
 const THREADS: usize = 4;
 
+const AFTER_ROUND_ONE: [&str; 1] = ["compare.behind_by"];
+
 fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
     let values = Values {
         base: commits.base.clone(),
@@ -2830,6 +2856,9 @@ fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
         .collect();
     let mut items = Vec::new();
     for row in field_rows() {
+        if AFTER_ROUND_ONE.contains(&row.path) {
+            continue;
+        }
         let field = declared
             .get(row.path)
             .ok_or_else(|| format!("{}: not declared", row.path))?;
@@ -2886,7 +2915,7 @@ fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
     Ok(rows.into_iter().map(|(_, compared)| compared).collect())
 }
 
-const WORSE: [(&str, usize); 47] = [
+const WORSE: [(&str, usize); 46] = [
     ("Alone artifacts.artifacts[].workflow_run.head_branch", 4),
     (
         "Alone artifacts.artifacts[].workflow_run.head_repository_id",
@@ -2919,14 +2948,13 @@ const WORSE: [(&str, usize); 47] = [
         "DoubledArtifact compare: the reply is missing or unreadable",
         5,
     ),
-    ("DoubledJob jobs.jobs[].name", 90),
+    ("DoubledJob jobs.jobs[].name", 89),
     ("DoubledJob runs.workflow_runs[].conclusion", 16),
     ("DoubledJob runs.workflow_runs[].head_branch", 3),
     ("DoubledJob runs.workflow_runs[].head_commit.id", 4),
     ("DoubledJob runs.workflow_runs[].head_repository.id", 4),
     ("DoubledJob pulls[].base.repo", 2),
     ("DoubledJob pulls[].base.repo.id", 4),
-    ("DoubledJob pulls[].base.sha", 1),
     ("DoubledJob pulls[].head.ref", 3),
     ("DoubledJob pulls[].head.repo", 2),
     ("DoubledJob pulls[].head.repo.id", 4),
@@ -2944,19 +2972,19 @@ const WORSE: [(&str, usize); 47] = [
     ("TwoRecords compare: the reply is missing or unreadable", 5),
     (
         "Clean pulls: the reply is missing, unreadable or cut short",
-        14,
+        12,
     ),
     (
         "DoubledArtifact pulls: the reply is missing, unreadable or cut short",
-        14,
+        12,
     ),
     (
         "DoubledJob pulls: the reply is missing, unreadable or cut short",
-        14,
+        12,
     ),
     (
         "TwoRecords pulls: the reply is missing, unreadable or cut short",
-        14,
+        12,
     ),
 ];
 
@@ -3061,7 +3089,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         unnamed.len()
     );
     assert!(strays_seen.is_empty(), "{strays_seen:#?}");
-    assert_eq!(size, 3190);
+    assert_eq!(size, 3170);
     assert_eq!(
         worse,
         WORSE
@@ -3439,8 +3467,11 @@ fn a_candidate_or_request_base_that_is_not_a_lowercase_commit_id_reaches_no_call
         let candidates = vec![commits.head.clone()];
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
         let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
-        let want = vec![gap_of(&commits.head, None, "pulls[].base.sha")];
-        if gathered.gaps != want || seen.iter().any(|target| target.contains("/compare/")) {
+        if !gathered.gaps.is_empty()
+            || seen
+                .iter()
+                .any(|target| target.contains(&format!("/compare/{form}...")))
+        {
             wrong.push(format!(
                 "request base {case}: gaps {:?}, calls {seen:?}",
                 gathered.gaps
