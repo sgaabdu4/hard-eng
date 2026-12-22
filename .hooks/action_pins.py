@@ -36,7 +36,12 @@ def other_artifact_pins(written: str, found: str) -> dict[str, str]:
 
 
 def without_step(content: str, step: str, upload: str) -> str:
-    """The workflow without the first copy of this generated step, whichever full upload pin the copy has; a copy with another change stays."""
-    start = max(content.find(step.partition("        uses:")[0]), 0)
-    pin = other_artifact_pins(step, content[start:]).get("upload", upload)
-    return content.replace(step.replace(upload, pin), "", 1)
+    """The workflow without this generated step, whichever full upload pin it has; a step that is not the generated text from its first line to its end stays."""
+    from shards import step_end
+
+    name = step.partition("        uses:")[0]
+    before, named, after = content.partition(name)
+    end = step_end(after, 0)
+    pin = other_artifact_pins(step, named + after[:end]).get("upload", upload)
+    whole = named + after[:end] == step.replace(upload, pin)
+    return before + after[end:] if whole else content
