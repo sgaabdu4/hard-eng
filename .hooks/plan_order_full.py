@@ -37,7 +37,7 @@ class FullJudged(NamedTuple):
     causes: dict[str, str]
     pins: dict[str, OrderedRows]
     hotfixes: dict[str, str]
-    ticked: Ticked
+    ticked: Ticked | None
 
 
 def _norm_path(raw: str) -> str:
@@ -274,15 +274,12 @@ def unfixed_row(
     added: int | None,
     ticked: Ticked,
 ) -> list[str]:
-    """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611); a problem is judged again on the commits that the shipping base lacks."""
-    path, leaf, node, files = row
+    """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611)."""
+    path, _, node, files = row
     if added is None:
         return []
     fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
     if fixed or ticked.differs(branch, files):
-        return []
-    fresh = branch.unshipped()
-    if fresh is not branch and first_test_commit(fresh, path, leaf, node) is None:
         return []
     fault = "names no file that a commit of this branch changes"
     return [
@@ -328,7 +325,7 @@ def full_regression_first(
     branch: Branch,
     fixes: dict[str, OrderedRows],
     causes: dict[str, str],
-    ticked: Ticked,
+    ticked: Ticked | None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
@@ -389,7 +386,24 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
             and (pinned := pins(sections, root, changed)) is not None
         ):
             pin_rows[name] = pinned
-    return FullJudged(found, fixes, causes, pin_rows, hotfixes, ticked)
+    judged = ticked if _judges_rows(root) else None
+    return FullJudged(found, fixes, causes, pin_rows, hotfixes, judged)
+
+
+def _judges_rows(root: Path) -> bool:
+    """The local check judges each ticked row; CI judges them only in a task request, whose target is the shipping base that the head's own gates file names (#1611)."""
+    from project_files import is_ci_env
+
+    if not is_ci_env():
+        return True
+    from ship_record import ci_target_branch
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False, nightly=False)
+    except ShippingError:
+        return False
+    return policy is not None and policy["base"] == ci_target_branch()
 
 
 def _full_order_problems(
