@@ -17,8 +17,9 @@ from agent_rule_cases import (
     judge_repeat_advice,
     printed_step,
 )
-from design_change import asked_names
 from judge_cache import Ungraded
+
+from design_change import asked_names
 
 TESTING = ".agents/skills/he/references/testing.md"
 GOOD_SPEC = """import { expect, test } from "@playwright/test";
