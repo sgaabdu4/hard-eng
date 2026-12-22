@@ -1636,6 +1636,246 @@ fn a_join_of_a_pair_that_git_cannot_make_is_a_fault_of_the_last_member() -> Test
     Ok(())
 }
 
+/// The ids of the base and of each member; a member with `true` starts from the older base.
+fn batch_ids(
+    root: &Path,
+    old: &Files,
+    base: &Files,
+    members: &[(bool, Files)],
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut commits = Commits::new(root, "sha1")?;
+    let start = commit(&mut commits, &[], old);
+    let here = commit(&mut commits, &[start], base);
+    for (older, own) in members {
+        commit(&mut commits, &[if *older { start } else { here }], own);
+    }
+    Ok(commits.ids()?.split_off(here))
+}
+
+/// In `p` and `q` a setting of the base keeps both texts. In `r` and `s` two texts are a conflict.
+fn with_setting() -> Files {
+    let plain = nine(&[]);
+    files(&[
+        (".gitattributes", "p merge=union\nq merge=union\n"),
+        ("k", "k\n"),
+        ("p", &plain),
+        ("q", &plain),
+        ("r", &plain),
+        ("s", &plain),
+    ])
+}
+
+fn edits(from: &Files, paths: &[&str], word: &str) -> Files {
+    let text = nine(&[(5, word)]);
+    let list: Vec<(&str, &str)> = paths.iter().map(|path| (*path, text.as_str())).collect();
+    changed(from, &list)
+}
+
+#[test]
+fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> Tested {
+    let old = with_setting();
+    let mut without = old.clone();
+    without.remove(".gitattributes");
+    let away = |base: &Files| {
+        let mut own = base.clone();
+        own.remove(".gitattributes");
+        own
+    };
+    let moved = changed(&old, &[("k", "base\n")]);
+    let base_r = edits(&old, &["r"], "base");
+    let base_p = edits(&old, &["p"], "base");
+    let mut wrong = vec![];
+    for (place, (row, base, members, paths, names, with_base)) in [
+        (
+            "two members, and no pair has a conflict alone",
+            &old,
+            vec![
+                (false, without.clone()),
+                (false, edits(&old, &["p"], "b")),
+                (false, edits(&old, &["q"], "c")),
+                (false, edits(&old, &["p", "q"], "last")),
+            ],
+            vec!["p", "q"],
+            vec!["m1", "m2", "m3"],
+            false,
+        ),
+        (
+            "two members, and only the first pair has a conflict alone",
+            &old,
+            vec![
+                (false, without.clone()),
+                (false, edits(&old, &["r"], "b")),
+                (false, edits(&old, &["q"], "c")),
+                (false, edits(&old, &["r", "q"], "last")),
+            ],
+            vec!["q", "r"],
+            vec!["m1", "m2", "m3"],
+            false,
+        ),
+        (
+            "the base in one file, and a member that has no conflict of its own",
+            &base_r,
+            vec![
+                (false, away(&base_r)),
+                (false, edits(&base_r, &["p"], "b")),
+                (true, edits(&old, &["p", "r"], "last")),
+            ],
+            vec!["p", "r"],
+            vec!["m1", "m2"],
+            true,
+        ),
+        (
+            "the base alone, and it has no conflict of its own",
+            &base_p,
+            vec![(false, away(&base_p)), (true, edits(&old, &["p"], "last"))],
+            vec!["p"],
+            vec!["m1"],
+            true,
+        ),
+        (
+            "one member, and the base moved in another file",
+            &moved,
+            vec![
+                (false, away(&moved)),
+                (false, edits(&moved, &["p"], "b")),
+                (true, edits(&old, &["p"], "last")),
+            ],
+            vec!["p"],
+            vec!["m1", "m2"],
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = scratch(&format!("batch-git-setting-cause-{place}"))?;
+        let ids = batch_ids(&root, &old, base, &members)?;
+        let own_names: Vec<String> = (1..ids.len()).map(|own| format!("m{own}")).collect();
+        let given: Vec<_> = own_names
+            .iter()
+            .zip(&ids[1..])
+            .map(|(name, head)| ready(name, head))
+            .collect();
+        let (answer, _) = end_of(&root, &ids[0], &given)?;
+        let last = given.last().ok_or("no member")?;
+        let wanted = aside(last.name, last.head, &paths, one_of(&names, with_base)?);
+        note(&mut wrong, row, asides(&answer), vec![wanted]);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+/// The decision leaves out a base on which the member passed alone. So does the reader.
+#[test]
+fn a_base_on_which_the_last_member_passed_alone_is_no_possible_cause() -> Tested {
+    let old = with_setting();
+    let moved = changed(&old, &[("k", "base\n")]);
+    let mut away = moved.clone();
+    away.remove(".gitattributes");
+    let root = scratch("batch-git-setting-passed")?;
+    let members = [
+        (false, away),
+        (false, edits(&moved, &["p"], "b")),
+        (true, edits(&old, &["p"], "last")),
+        (false, edits(&moved, &["p"], "last")),
+    ];
+    let ids = batch_ids(&root, &old, &moved, &members)?;
+    let given = [
+        ready("m1", &ids[1]),
+        ready("m2", &ids[2]),
+        ready("m3", &ids[3]),
+    ];
+    for (result, with_base) in [
+        (Checked::Passed, false),
+        (
+            Checked::Failed {
+                jobs: vec!["types".into()],
+            },
+            true,
+        ),
+    ] {
+        let mut batch = read(&root, &ids[0], &given)?;
+        batch.checked(&tree_of(&root, &ids[4])?, result);
+        let mut answer = batch.answer()?;
+        if let Answer::Check { tree, .. } = answer {
+            batch.checked(&tree, Checked::Passed);
+            answer = batch.answer()?;
+        }
+        let with = one_of(&["m1", "m2"], with_base)?;
+        assert_eq!(asides(&answer), [aside("m3", &ids[3], &["p"], with)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -> Tested {
+    let test = "a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it";
+    let old = with_setting();
+    let other = |base: &Files| (false, changed(base, &[("other", "o\n")]));
+    let base_s = edits(&old, &["s"], "base");
+    let rows = [
+        (
+            &old,
+            vec![
+                other(&old),
+                (false, edits(&old, &["r"], "b")),
+                (false, edits(&old, &["s"], "c")),
+                (false, edits(&old, &["r", "s"], "last")),
+            ],
+            Proved::new(vec!["m2".into(), "m3".into()], false).ok_or("no cause")?,
+            // Four joins of the walk and three of the last member onto the trees before.
+            7 + 2,
+        ),
+        (
+            &base_s,
+            vec![
+                other(&base_s),
+                (false, edits(&base_s, &["r"], "b")),
+                (true, edits(&old, &["r", "s"], "last")),
+            ],
+            Proved::new(vec!["m2".into()], true).ok_or("no cause")?,
+            // Three joins of the walk and two of the last member. The base needs no more.
+            5 + 1,
+        ),
+    ];
+    for (place, (base, members, cause, count)) in rows.into_iter().enumerate() {
+        if let (Some(root), Ok(ids), Ok(row)) = (
+            std::env::var_os("LIST_ROOT"),
+            std::env::var("LIST_IDS"),
+            std::env::var("LIST_ROW"),
+        ) {
+            if row != place.to_string() {
+                continue;
+            }
+            let ids: Vec<&str> = ids.split(' ').collect();
+            let names: Vec<String> = (1..ids.len()).map(|own| format!("m{own}")).collect();
+            let given: Vec<_> = names
+                .iter()
+                .zip(&ids[1..])
+                .map(|(name, head)| ready(name, head))
+                .collect();
+            let (answer, mut batch) = end_of(Path::new(&root), ids[0], &given)?;
+            let last = given.last().ok_or("no member")?;
+            let wanted = aside(last.name, last.head, &["r", "s"], With::Each(cause));
+            assert_eq!(asides(&answer), [wanted]);
+            assert_eq!(batch.answer()?, answer, "again");
+            return Ok(());
+        }
+        let dir = scratch(&format!("batch-git-list-true-{place}"))?;
+        let root = dir.join("repo");
+        let ids = batch_ids(&root, &old, base, &members)?;
+        let set = [
+            ("LIST_ROOT", &*shown(&root)),
+            ("LIST_IDS", &ids.join(" ")),
+            ("LIST_ROW", &place.to_string()),
+        ];
+        let starts = git_starts(test, &dir, &set)?;
+        let joins = starts.iter().filter(|start| start.contains(" merge-tree "));
+        assert_eq!(joins.count(), count, "row {place}");
+    }
+    Ok(())
+}
+
 /// m1 to m5 go `T1`, `T2`, `T3`, `T1`, `T2`. In `T3` both lines of `shared` stay, so m1 is not proved.
 #[test]
 fn a_walk_that_repeats_a_step_joins_the_tree_between_and_proves_no_cause() -> Tested {
