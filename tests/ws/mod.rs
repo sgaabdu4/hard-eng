@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::{Mutex, PoisonError};
 
 #[path = "../command/mod.rs"]
 pub(super) mod command;
@@ -38,9 +39,14 @@ pub fn text(bytes: &[u8]) -> String {
 }
 
 fn require_tools() -> Result<(), Box<dyn Error>> {
-    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
-    if !found.status.success() {
-        return Err(format!("bun is not installed: {SETUP}").into());
+    static SEEN: Mutex<bool> = Mutex::new(false);
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !*seen {
+        let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
+        if !found.status.success() {
+            return Err(format!("bun is not installed: {SETUP}").into());
+        }
+        *seen = true;
     }
     Ok(())
 }
