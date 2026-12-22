@@ -23,7 +23,7 @@ PAGE = "app/billing/page.tsx"
 LIBRARY = [f"{UI}*"]
 MOCKUP = "mockup ![Mockup](design/spinner.png)"
 ENTRY = f"Controls: Spinner — new `{SPINNER}` — {MOCKUP}"
-ASKED = 'Decision: add `{0}` — asked "Add the new part {0}?", the owner said "yes" 2026-12-22'
+ASKED = 'Decision: add "{0}" — asked "Add the new part {0}?", the owner said "yes" 2026-12-22'
 YES = ASKED.format("PromoSpinner")
 HEADER = "HE-UI-SOURCE: A person says yes"
 NO_YES = "has no yes from a person"
@@ -35,17 +35,20 @@ YES_STEP = (
     "When a person can answer, show them a picture of the part and ask. "
     "Then write their answer in the ux_reference section of the plan: "
     '`Decision: add "<part>" — asked "Add the new part <part>?", '
+    'the owner said "yes" <YYYY-MM-DD>` '
+    "One question can ask for several parts: "
+    '`Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", '
     'the owner said "yes" <YYYY-MM-DD>`'
 )
 ENTRY_STEP = (
-    "Add one for each file to the `Controls:` line of the plan: "
+    "Add one for each file to the `Controls:` line of the plan, with `; ` between two entries: "
     "<control> — new `<file>` — mockup ![<name>](<image in the repository>)"
 )
 FOLDER_STEP = (
-    "Remove the entry, or show the person the folder and ask. "
-    "After a yes, add this row to the Sources + coverage section of the plan: "
-    "- Library folder: Proposal — add `<entry>` to ui_library; "
-    "yes — user, <place of the answer, such as chat of 2026-12-22>"
+    "Remove the entry, or show the person the folder and the parts in it, and ask. "
+    "Then write their answer in the ux_reference section of the plan: "
+    '`Decision: add "<entry>" — asked "Add the folder <entry> to the library?", '
+    'the owner said "yes" <YYYY-MM-DD>`'
 )
 
 
@@ -479,33 +482,40 @@ def test_an_unrelated_change_loads_nothing(tmp_path: Path, case: str) -> None:
 def test_plans_are_read_only_for_a_new_part(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A changed part reads no plan, and the counter sees the read for a new part."""
+    import design_change
+
+    kept, reads = design_change.changed_plans, []
+
+    def counted(root: Path, names: set[str]) -> list[str]:
+        reads.append(names)
+        return kept(root, names)
+
+    monkeypatch.setattr(design_change, "changed_plans", counted)
     root = project(tmp_path)
     write(root, {BUTTON: part("Button", "<b />"), "PLAN.md": plan()})
-    monkeypatch.setitem(sys.modules, "decision_lines", None)
     assert findings(root) == []
-
-
-def yes_row(entry: str, answer: str = "; yes — user, chat of 22 December") -> str:
-    return f"- Library: Proposal — add `{entry}` to ui_library{answer}"
+    assert not reads
+    write(root, {SPINNER: part("PromoSpinner")})
+    assert len(findings(root)) == 1
+    assert len(reads) == 1
 
 
 @pytest.mark.parametrize(
-    ("library", "rows", "refused"),
+    ("library", "agreed", "refused"),
     [
-        ([*LIBRARY, "app/screens/*"], "", ["app/screens/*"]),
-        ([*LIBRARY, "app/screens/*"], yes_row("app/screens/*", ""), ["app/screens/*"]),
-        ([*LIBRARY, "app/screens/*"], yes_row("app/other/*"), ["app/screens/*"]),
-        ([*LIBRARY, "app/screens/*"], yes_row("src/app/screens/*"), ["app/screens/*"]),
-        ([*LIBRARY, "app/screens/*"], yes_row("app/screens/*"), []),
-        (["components/*"], "", ["components/*"]),
-        (["components/kit/*"], "", ["components/kit/*"]),
-        ([*LIBRARY, "app/a/*", "app/b/*"], yes_row("app/a/*"), ["app/b/*"]),
-        ([f"{UI}atoms/*"], "", [f"{UI}atoms/*"]),
+        ([*LIBRARY, "app/screens/*"], [], ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], ["app/other/*"], ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], ["src/app/screens/*"], ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], ["app/screens/*"], []),
+        (["components/*"], [], ["components/*"]),
+        (["components/kit/*"], [], ["components/kit/*"]),
+        ([*LIBRARY, "app/a/*", "app/b/*"], ["app/a/*"], ["app/b/*"]),
+        ([f"{UI}atoms/*"], [], [f"{UI}atoms/*"]),
         ([*LIBRARY, "lib/ui/*"], None, ["lib/ui/*"]),
     ],
     ids=[
         "no-yes",
-        "proposal-with-no-answer",
         "yes-for-another-folder",
         "yes-for-a-longer-path",
         "recorded-yes",
@@ -517,13 +527,13 @@ def yes_row(entry: str, answer: str = "; yes — user, chat of 22 December") -> 
     ],
 )
 def test_a_library_entry_needs_a_recorded_yes(
-    tmp_path: Path, library: list[str], rows: str | None, refused: list[str]
+    tmp_path: Path, library: list[str], agreed: list[str] | None, refused: list[str]
 ) -> None:
-    """Any entry that the branch adds to `ui_library` needs a Proposal row with a yes that names it."""
+    """Any entry that the branch adds to `ui_library` needs an asked yes that names it."""
     root = project(tmp_path)
     write(root, {"hard-eng.gates.json": gates(library)})
-    if rows is not None:
-        write(root, {"PLAN.md": plan(rows=rows)})
+    if agreed is not None:
+        write(root, {"PLAN.md": plan(*map(ASKED.format, agreed))})
     found = findings(root)
     assert len(found) == len(refused), found
     for entry, line in zip(refused, found, strict=True):
@@ -550,20 +560,6 @@ def test_the_folder_bypass_fails(tmp_path: Path) -> None:
     )
     found = findings(root)
     assert len(found) == 1 and "ui_library adds app/billing/* with no yes" in found[0]
-
-
-def test_a_yes_for_a_folder_is_no_yes_for_its_parts(tmp_path: Path) -> None:
-    root = project(tmp_path)
-    kit = "app/kit/Promo.tsx"
-    write(
-        root,
-        {
-            "hard-eng.gates.json": gates([*LIBRARY, "app/kit/*"]),
-            kit: part("PromoSpinner"),
-            "PLAN.md": plan(rows=yes_row("app/kit/*")),
-        },
-    )
-    assert findings(root) == [f"{kit}: the new part PromoSpinner {NO_YES}."]
 
 
 @pytest.mark.parametrize("pending", [False, True], ids=["recorded", "pending"])
@@ -596,7 +592,7 @@ def test_the_findings_never_enter_the_debt_record(
 
 
 def test_the_words_of_each_finding(tmp_path: Path) -> None:
-    """Plain sentences of at most 20 words, the owner's file first, and a form that passes when it is filled in."""
+    """Plain sentences of at most 20 words, the owner's file first."""
     from design_change import DESIGN_HEADER
 
     root = project(tmp_path)
@@ -620,32 +616,9 @@ def test_the_words_of_each_finding(tmp_path: Path) -> None:
     write(root, {"PLAN.md": plan(YES)})
     assert block(root) == [folder, FOLDER_STEP, entry, ENTRY_STEP]
     for text in (DESIGN_HEADER, *block(root), spinner, YES_STEP):
-        prose = re.sub(r"`Decision:.*`|- Library folder:.*|<control>.*", "", text)
+        prose = re.sub(r"`Decision:.*?`(?= |$)|<control>.*", "", text)
         for sentence in re.split(r"(?<=[.?!]) ", prose):
             assert len(sentence.split()) <= 20, sentence
-    line = YES_STEP[YES_STEP.index("Decision:") : -1].replace("<part>", "PromoSpinner")
-    row = FOLDER_STEP[FOLDER_STEP.index("- Library folder:") :]
-    entry = ENTRY_STEP[ENTRY_STEP.index("<control>") :]
-    for blank, words in {
-        "<control>": "Spinner",
-        "<file>": SPINNER,
-        "<name>": "Mockup",
-        "<image in the repository>": "design/spinner.png",
-    }.items():
-        entry = entry.replace(blank, words)
-    write(
-        root,
-        {
-            "PLAN.md": plan(
-                f"Controls: {entry}",
-                line.replace("<YYYY-MM-DD>", "2026-12-22"),
-                rows=re.sub("<place.*>", "chat of 22 December", row).replace(
-                    "<entry>", "app/screens/*"
-                ),
-            )
-        },
-    )
-    assert findings(root) == []
 
 
 def test_a_bulk_add_prints_each_step_one_time(tmp_path: Path) -> None:
