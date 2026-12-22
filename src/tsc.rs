@@ -33,6 +33,9 @@ fn first_entry<'a>(root: &Path, paths: &[&'a str]) -> Result<Option<&'a str>, St
         match std::fs::symlink_metadata(root.join(path)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             _ if crate::git::is_project_file(root, path) => return Ok(Some(path)),
+            _ if path.is_empty() => {
+                return Err("the project root is not a regular project file".into());
+            }
             _ => return Err(format!("{path} is not a regular project file")),
         }
     }
@@ -97,11 +100,8 @@ pub(crate) fn chain(
         if layers.len() == CHAIN_LIMIT {
             return Err(Repair::Chain.refuse(format!("{file} extends too many files")));
         }
-        if file
-            .split('/')
-            .any(|part| part.eq_ignore_ascii_case(".git"))
-        {
-            let why = format!("{file} lies in a .git folder, which the key does not read");
+        if file.split('/').any(crate::plain::is_git) {
+            let why = format!("the key does not read {file}, because it is or lies in .git");
             return Err(Repair::GitFolder.refuse(why));
         }
         if !is_allowed(root, &file) {

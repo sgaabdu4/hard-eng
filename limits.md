@@ -24,8 +24,6 @@
 
 - In the test project with one changed package, one settled repeat `check` builds the key 8 times. It reads the settings file of that package 16 times and each further file that only its settings chain names 8 times. `verify` builds the key 5 times and reads these files 10 and 5 times. On the base before this slice the reads of the package settings file are the same, and each further file is read 16 and 10 times.
 
-- Five small faults in the refusal texts of a settings file stay open: a value with a line break splits the printed line of the type job, a base that is the project root gives a doubled space, the step for `.git` does not fit a worktree, two places judge `.GIT` in a different way, and "a single path" does not say that the path must be relative. The first is the same on the base before this slice. The other four come from texts of this slice. The next slice repairs all five first.
-
 - In the test of the `extends` key, the row with two `extends` keys expects a pass. It states today's result for `bun check` only. The reader gives the same result on the base before this slice.
 
 - If a run stops after both the test and coverage jobs fail, the end line counts coverage as failed where a normal run reports `needs-job js-test`.
