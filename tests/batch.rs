@@ -598,6 +598,7 @@ fn a_path_holds_only_characters_of_the_closed_set_at_every_place() {
         for (before, after) in [("", ""), ("", "a"), ("a", ""), ("a", "a")] {
             let (mut member, ask, refused) = ([member.clone()], &ask, &refused);
             scope.spawn(move || {
+                let (base, facts) = (base(), Facts::default());
                 for letter in '\0'..=char::MAX {
                     let passes = match letter {
                         'a'..='z' | 'A'..='Z' | '0'..='9' => true,
@@ -607,7 +608,7 @@ fn a_path_holds_only_characters_of_the_closed_set_at_every_place() {
                     };
                     member[0].paths = vec![format!("{before}{letter}{after}")];
                     assert_eq!(
-                        &next(&base(), &member, &Facts::default()),
+                        &next(&base, &member, &facts),
                         if passes { ask } else { refused },
                         "{before:?} {letter:?} {after:?}"
                     );
@@ -1994,26 +1995,30 @@ fn judge(world: &World, known: Known) -> Vec<Answer> {
     answers
 }
 
+fn judge_all(worlds: &[World]) {
+    std::thread::scope(|scope| {
+        for known in KNOWN {
+            scope.spawn(move || {
+                for world in worlds {
+                    judge(world, known);
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn every_world_of_up_to_three_members_ends_right_and_names_the_true_causes() {
     let worlds: Vec<World> = (1..=3).flat_map(worlds_of).collect();
     assert_eq!(worlds.len(), 17_275);
-    for world in &worlds {
-        for known in KNOWN {
-            judge(world, known);
-        }
-    }
+    judge_all(&worlds);
 }
 
 #[test]
 fn worlds_of_four_members_with_mixed_bases_end_right_and_name_the_true_causes() {
     let worlds = worlds_of(4);
     assert_eq!(worlds.len(), 5_832);
-    for world in &worlds {
-        for known in KNOWN {
-            judge(world, known);
-        }
-    }
+    judge_all(&worlds);
 }
 
 fn checks_asked(count: usize, bad: Option<usize>, base_known: bool) -> usize {
