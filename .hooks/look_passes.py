@@ -12,6 +12,7 @@ from look_pictures import (
     Read,
     RunEntry,
     carried,
+    read_name,
     renamed_entry,
     same_picture,
 )
@@ -408,7 +409,7 @@ def _own_read(source: Record, item: Record, head: str, file: str) -> bool:
         and source.get("outcome") in VERDICTS
         and item.get("read") is True
         and not carried(item)
-        and item.get("file") == file
+        and read_name(item) == file
     )
 
 
@@ -432,7 +433,7 @@ def combined(
         source, item = held[place] if place in held else ({}, next(rest))
         entry = {**item, "file": image.name}
         if place in held:
-            if item.get("file") != image.name:
+            if read_name(item) != image.name:
                 entry.pop("was", None)
             if _own_read(source, item, head, image.name):
                 entry["name"] = next(free)
@@ -539,7 +540,7 @@ def _stored_places(record: Record, run: list[RunEntry]) -> list[int]:
 def with_run_names(
     root: Path, head: str, kept: Record | None, run: list[RunEntry]
 ) -> Record | None:
-    """The kept verdict of this head, saved with the pictures of this run when their names are not the stored ones (see `same_names`), before anything can end the run: a later head finds the capture record of each picture by its stored name. The verdict, the reads and the time of the file stay, and no reviewer is asked."""
+    """The kept verdict of this head, saved with the pictures of this run when their names are not the stored ones (see `same_names`), before the run can end on that verdict or ask the reviewer: a later head finds the capture record of each picture by its stored name. The verdict, the reads and the time of the file stay, and no reviewer is asked."""
     if not kept or same_names(kept, run):
         return kept
     from look import record_path
