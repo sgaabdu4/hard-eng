@@ -78,6 +78,7 @@
 - One rule removal in `src/criteria.rs` is caught by no test: the return guard of `Walk::text`. The guard has no reachable effect, because each fault that it guards already makes the row faulty or takes the header away. 36,504 generated files read the same with and without it.
 - The reverse property test of `%` in `tests/forms.rs` does not mix `%` with `.` or `/` in one text. Separate tests cover them.
 - `src/git.rs` and `src/tools.rs` check tool output and the tool lock with forms of their own, which are not the same as the owner in `src/forms.rs`.
+- `is_key` in `src/store.rs` is a copy of the digest form in `src/forms.rs`. A later slice moves it.
 - No command calls the batch decision in `src/batch.rs` yet. The program that calls it must join, check and store the facts.
 - In the batch decision, a job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
 - The batch decision checks only the whole joined tree. A member that fails before a later join takes the failure back stays in the batch, because the whole tree passes.
