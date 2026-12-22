@@ -11,7 +11,6 @@ use std::process::ExitCode;
 const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
 const MAX_RECORD: u64 = 8 * 1024 * 1024;
-pub const OUTPUTS: &str = "check=run\nverify=run\n";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
 const KNOWN: [&str; 7] = [
@@ -656,19 +655,12 @@ fn pushed(
 pub fn command(words: &[&str], connect: impl Fn() -> Result<Host, String>) -> ExitCode {
     let get = |name: &str| std::env::var(name).ok();
     let read = |path: &Path| std::fs::read(path).ok();
-    let (lines, mut code) = run(words, &get, &read, &connect);
+    let (lines, code) = run(words, &get, &read, &connect);
     for line in &lines {
-        println!("{line}");
-    }
-    if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
-        let written = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, OUTPUTS.as_bytes()));
-        if written.is_err() {
-            eprintln!("hard-eng stage: the step outputs cannot be written");
-            code = 1;
+        if code == 0 {
+            println!("{line}");
+        } else {
+            eprintln!("{line}");
         }
     }
     ExitCode::from(code)
