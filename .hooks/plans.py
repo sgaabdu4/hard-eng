@@ -86,9 +86,10 @@ def plan_files(root: Path) -> list[Path]:
 
 
 def _plan_files(root: Path) -> list[Path]:
-    args = (*GIT_LISTING[1:], "ls-files", "--cached", "--others", "--exclude-standard")
-    places = (":(icase)plan.md", ":(icase,glob)features/**/plan.md")
-    names = _git_output(root, *args, "-z", "--", *places, *left_out())
+    listing = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--")
+    places = (":(icase)plan.md", ":(icase,glob)features/**/plan.md", *left_out())
+    command = [*GIT_LISTING, *listing, *places]
+    names = subprocess.check_output(command, cwd=root, text=True)
     return [
         root / name
         for name in sorted(set(names.split("\0")) - {""})
