@@ -887,6 +887,29 @@ fn an_empty_approved_list_is_a_fault_with_its_name() {
 }
 
 #[test]
+fn stops_of_two_jobs_in_one_list_are_a_fault() {
+    let list = approved(2);
+    let uses = Uses::Model { approved: &list };
+    let review = Attempt::Stopped(model("provider-a", Kind::Quota));
+    let test = Attempt::Stopped(runner("test"));
+    for attempts in [
+        vec![review.clone(), test.clone()],
+        vec![test.clone(), review.clone()],
+        vec![review, Attempt::Running, test.clone(), Attempt::Finished],
+    ] {
+        let found = answer(&uses, &attempts);
+        assert_eq!(
+            found.map_err(Fault::word),
+            Err("attempts-of-two-jobs"),
+            "{attempts:?}"
+        );
+    }
+    let lint = Attempt::Stopped(runner("lint"));
+    let found = answer(&Uses::Runner, &[test, lint]);
+    assert_eq!(found.map_err(Fault::word), Err("attempts-of-two-jobs"));
+}
+
+#[test]
 fn a_bad_name_on_the_approved_list_is_a_fault() {
     for bad in ["", "Provider", "provider_a", "-a", "person@example.invalid"] {
         for list in [
