@@ -327,7 +327,7 @@ def switch_offs(
         base = name_path(name).name
         entries = entry_file(root, name, LINE_IGNORES)
         if hard_eng_workflow(name, root):
-            found += workflow_hits(name, text)
+            found += workflow_hits(name, text, texts.get("hard-eng.gates.json"))
         if (
             entries
             or hard_eng_workflow(name, root)

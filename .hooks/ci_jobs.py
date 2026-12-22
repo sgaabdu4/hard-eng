@@ -908,11 +908,10 @@ def ci_check_gap(root: Path, sharded: bool = False) -> str | None:
         from gitlab_ci import gitlab_ci_check_gap
 
         return gitlab_ci_check_gap(root, sharded)
-    return workflow_gap(
-        parse_workflows(
-            {path.name: path.read_text() for path in project_workflows(root)}
-        ),
-        sharded,
+    from workflow_blocking import policy_gap
+
+    return policy_gap(
+        {path.name: path.read_text() for path in project_workflows(root)}, sharded
     )
 
 
