@@ -832,8 +832,8 @@ def _parse_pipeline(*texts: str) -> dict[object, object]:
     return resolved
 
 
-def _join_facts(job: dict[object, object]) -> tuple[set[str], object, list[str]]:
-    """What the job checks, its `needs`, and each place that also runs it after a failed job."""
+def _join_facts(job: dict[object, object]) -> tuple[list[set[str]], object, list[str]]:
+    """What each script line of the job checks, its `needs`, and each place that also runs it after a failed job."""
     rules = job.get("rules")
     late = any(
         isinstance(rule, dict)
@@ -841,7 +841,9 @@ def _join_facts(job: dict[object, object]) -> tuple[set[str], object, list[str]]
         and not _disjoint_from_mr(str(rule.get("if") or ""))
         for rule in _flatten_rules(rules if isinstance(rules, list) else [])
     )
-    scopes, _ = _script_check_scopes(_flatten_script(job.get("script")))
+    scopes = [
+        _script_check_scopes([line])[0] for line in _flatten_script(job.get("script"))
+    ]
     places = [""] if job.get("when") == "always" else []
     return (
         scopes,
