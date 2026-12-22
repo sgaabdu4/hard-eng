@@ -441,6 +441,11 @@ fn method_12(bytes: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
 fn forms() -> Result<Vec<Form>, Box<dyn Error>> {
     let pair: Vec<Entry> = vec![("t/a.json", FIRST, Stored), ("t/b.json", SECOND, Stored)];
     let two = written(&pair)?;
+    let local = |at: usize, value: &[u8]| -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut bytes = two.clone();
+        set(&mut bytes, at, value)?;
+        Ok(bytes)
+    };
     let with = |extra: Entry| -> Result<Vec<u8>, Box<dyn Error>> {
         let mut entries = pair.clone();
         entries.push(extra);
@@ -579,6 +584,51 @@ fn forms() -> Result<Vec<Form>, Box<dyn Error>> {
             "an entry that is not JSON with a damaged local header",
             local_damaged(noted()?)?,
             Err(UNOPENABLE),
+        ),
+        (
+            "a JSON entry whose local header states a name length of 0",
+            local(26, &0_u16.to_le_bytes())?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON entry whose local header states a name length of 3",
+            local(26, &3_u16.to_le_bytes())?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON entry whose local header states a name length of 60000",
+            local(26, &60_000_u16.to_le_bytes())?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON entry whose local header states an extra length of 2",
+            local(28, &2_u16.to_le_bytes())?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON entry whose local header states an extra length of 9",
+            local(28, &9_u16.to_le_bytes())?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON entry whose local header states an extra length of 60000",
+            local(28, &60_000_u16.to_le_bytes())?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON entry whose local header states packing method 99",
+            local(8, &99_u16.to_le_bytes())?,
+            Ok(2),
+        ),
+        (
+            "a JSON entry whose local header states the encrypted flag",
+            local(6, &1_u16.to_le_bytes())?,
+            Ok(2),
+        ),
+        (
+            "a JSON entry whose local header states another name",
+            local(30, b"t/z.json")?,
+            Ok(2),
         ),
         (
             "a JSON link entry with a wrong check sum",
