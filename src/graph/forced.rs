@@ -79,12 +79,13 @@ impl Reader<'_> {
         let name = name_in_key(key)?;
         let keyed = self.by_name.iter().filter(|(name, _)| is_key_of(key, name));
         let mut found: Vec<String> = keyed.map(|(_, dir)| dir.clone()).collect();
-        let is_keyed = !found.is_empty();
         let held = |name: &str| known.get(name).into_iter().flatten();
-        if !is_keyed && held(name).any(|(dir, one)| !self.links(dir, one).0.is_empty()) {
+        let is_second = !self.by_name.contains_key(name)
+            && held(name).any(|(dir, one)| !self.links(dir, one).0.is_empty());
+        if is_second {
             return None;
         }
-        let specs: Vec<&str> = match value.trim().strip_prefix('$') {
+        let specs: Vec<&str> = match value.strip_prefix('$') {
             Some(name) => held(name).map(|(_, one)| one.spec.as_str()).collect(),
             None => vec![value],
         };
@@ -92,6 +93,7 @@ impl Reader<'_> {
         for spec in specs {
             match catalog_tables(self.manifest, spec) {
                 None => values.push(spec),
+                Some(_) if spec.contains(char::is_whitespace) => return None,
                 Some(tables) => {
                     for (_, held) in tables
                         .into_iter()
@@ -107,30 +109,38 @@ impl Reader<'_> {
             return None;
         }
         for value in values {
-            found.extend(self.value(value, is_keyed)?);
+            found.extend(self.value(value)?);
         }
         Some(found)
     }
 
-    fn value(&self, value: &str, is_keyed: bool) -> Option<Vec<String>> {
+    fn value(&self, value: &str) -> Option<Vec<String>> {
         let is_named = |name: &str| self.by_name.contains_key(name);
-        let word = npm_name(value).or_else(|| Some(value).filter(|text| is_tag(text)));
-        if is_range(value) || word.is_some_and(|name| !is_named(name)) {
+        let is_other = self.npm_name(value).is_some_and(|name| !is_named(name));
+        if is_range(value) || self.is_tag(value) || is_other {
             return Some(Vec::new());
         }
         let text = value.trim();
-        let workspace = text.strip_prefix("workspace:");
         let mut found = self.places(text);
-        if is_keyed && workspace.is_some_and(is_workspace_range) {
-            return Some(found);
-        }
-        let is_alias = npm_name(text).or_else(|| workspace.and_then(workspace_name));
-        if found.is_empty() && !is_alias.is_some_and(is_named) {
+        if found.is_empty() && !self.npm_name(text).is_some_and(is_named) {
             return None;
         }
         let alias = alias_in_spec(text).and_then(|name| self.by_name.get(name));
         found.extend(alias.cloned());
         Some(found)
+    }
+
+    fn npm_name<'v>(&self, value: &'v str) -> Option<&'v str> {
+        let (name, end) = plain_name(value.strip_prefix("npm:")?)?;
+        let is_read = |text: &str| is_range(text) || self.is_tag(text);
+        (end.is_empty() || end.strip_prefix('@').is_some_and(is_read)).then_some(name)
+    }
+
+    fn is_tag(&self, text: &str) -> bool {
+        let is_next = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_');
+        text.starts_with(|letter: char| letter.is_ascii_alphabetic())
+            && text.chars().all(is_next)
+            && !self.by_name.contains_key(text)
     }
 
     fn places(&self, value: &str) -> Vec<String> {
@@ -233,22 +243,6 @@ fn plain_name(text: &str) -> Option<(&str, &str)> {
     Some((text.get(..length)?, text.get(length..)?))
 }
 
-fn npm_name(value: &str) -> Option<&str> {
-    let (name, end) = plain_name(value.strip_prefix("npm:")?)?;
-    let is_read = |text: &str| is_range(text) || is_tag(text);
-    (end.is_empty() || end.strip_prefix('@').is_some_and(is_read)).then_some(name)
-}
-
-fn workspace_name(text: &str) -> Option<&str> {
-    let (name, end) = plain_name(text)?;
-    is_workspace_range(end.strip_prefix('@')?).then_some(name)
-}
-
-fn is_tag(text: &str) -> bool {
-    let is_next = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_');
-    text.starts_with(|letter: char| letter.is_ascii_alphabetic()) && text.chars().all(is_next)
-}
-
 fn is_range(text: &str) -> bool {
     text.split(" || ")
         .flat_map(|range| range.split(' '))
@@ -257,10 +251,6 @@ fn is_range(text: &str) -> bool {
             let sign = signs.into_iter().find_map(|sign| part.strip_prefix(sign));
             is_version(sign.unwrap_or(part))
         })
-}
-
-fn is_workspace_range(text: &str) -> bool {
-    matches!(text, "^" | "~") || is_range(text)
 }
 
 fn is_version(text: &str) -> bool {
