@@ -152,6 +152,8 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
 ) -> None:
     root = tmp_path / "project"
     base = update_branch(root, base_holds)
+    if change == "join":
+        place = "the base branch, or on the default branch when only it holds them, in their own pull request; then join again"
     never = Counter({"rule HE-NO-SWITCH-OFF": 1, "rule HE-ENV-CONFIG": 2})
     found = OLD_RECORD
     if change == "join":
