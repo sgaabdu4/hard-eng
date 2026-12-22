@@ -17,6 +17,7 @@ from test_design_change import (
     NO_ENTRY,
     NO_YES,
     PAGE,
+    SOURCE,
     SPINNER,
     UI,
     YES,
@@ -254,6 +255,14 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
         },
     )
     assert block(root) == []
+
+
+def test_the_rule_text_holds_each_printed_form() -> None:
+    rules = SOURCE / ".agents/skills/he/references/ui-source.md"
+    text = rules.read_text(encoding="utf-8")
+    printed = [*forms(YES_STEP), *forms(FOLDER_STEP)]
+    assert len(printed) == 3
+    assert [form for form in printed if f"`{form}`" not in text] == []
 
 
 BILLING = "app/billing/*"
