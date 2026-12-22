@@ -408,3 +408,35 @@ fn a_lock_that_is_no_plain_file_links_every_package() -> Fine {
     }
     Ok(())
 }
+
+#[test]
+fn installed_packages_with_no_lock_link_every_package() -> Fine {
+    for (name, folders, lock, expected) in [
+        ("installed", &["node_modules"][..], None, Every),
+        ("below", &["packages/app/node_modules"][..], None, Nothing),
+        ("nothing", &[][..], None, Nothing),
+        (
+            "locked",
+            &["node_modules"][..],
+            Some(lock_of(&json!({}))),
+            Nothing,
+        ),
+    ] {
+        let (base, head) = sides(&format!("reached-no-lock-{name}"))?;
+        for side in [&base, &head] {
+            write(
+                side,
+                "package.json",
+                r#"{"name":"r","workspaces":["packages/*"]}"#,
+            )?;
+        }
+        for folder in folders {
+            std::fs::create_dir_all(head.join(folder))?;
+        }
+        if let Some(text) = lock {
+            write(&head, "bun.lock", &text)?;
+        }
+        assert_eq!(reach(&base, &head), Ok(expected), "{name}");
+    }
+    Ok(())
+}
