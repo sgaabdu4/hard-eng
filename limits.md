@@ -20,7 +20,11 @@
 
 - Each text in a settings file must be a path inside the repository and outside `.git`, except for the names in the table of `src/tsc.rs`. So a text that is no path but looks like one, such as a value that starts with `/`, is refused too.
 
-- A `paths` target with a `*` takes the text of the import. An import such as `@x/../../outside/a` can so name a file outside the repository. The type job refuses such a file when it exists. When it is added later, before another target that exists, a stored result can still be used.
+- A `paths` target with a `*` takes the text of the import. An import such as `@x/../../outside/a` can so name a file outside the repository. The type job refuses such a file when it exists. A stored result can still be used when all three conditions are true: an import walks out through the alias with `..`, the alias has a second target that exists, and the outside file is added later before that target.
+
+- The program judges a settings file by its exact name. A disk that ignores letter case can also open `Tsconfig.json`. That is not checked, and a job on macOS must show it.
+
+- The package graph refuses a package behind a folder link, so no settings file is read through such a link. Only the shapes on Linux were tried.
 
 - The program does not judge the paths in `imports` and `exports` of a `package.json`. When such a path leaves the repository, only the file list of the compiler shows it, and the type job then refuses the file.
 
