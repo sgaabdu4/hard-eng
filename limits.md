@@ -97,6 +97,9 @@
 - The reader of a batch tells every fault of the given commits at once, but a join that Git cannot make stops it at that join.
 - A member with more than one merge base with the base commit is refused. In a clone without the whole history, a member is refused with "git cannot read every commit and tree" when Git must read a commit that the clone does not have. This is also so when the history of the clone ends at the merge base. Fetch the whole history and run again.
 - Each join of a batch writes its new trees and files as loose objects into the store of the clone. Git removes them later when nothing names them.
+- For each conflict with a single member as its cause, the reader makes one more join: the member set aside onto the base with that member alone. When that member started from an older base, a second join makes this tree.
+- When that join has no conflict, or when the single member cannot join the base alone, the answer is `OneOf` every earlier member that stays in the batch. The single member is then not proved to be the cause, and the answer does not tell which of them are.
+- For a bare repository that Git trusts only through an environment variable, `git status` does not show the reason why the reader refuses it.
 - When a tree already holds a file with the name `<path>~<tree id>`, Git adds a counter such as `_0` to the name of the conflict, and the reader keeps that ending. The answer is then `OneOf`, and it can name a member that has no part in the conflict.
 - For a member in conflict the reader also joins it onto each earlier tree of the present walk, so the number of joins can grow with the square of the number of members.
 - The batch decision checks only the whole joined tree. A member that fails before a later join takes the failure back stays in the batch, because the whole tree passes.

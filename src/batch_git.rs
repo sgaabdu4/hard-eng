@@ -1,7 +1,10 @@
-use crate::batch::{self, Answer, Base, Branch, Checked, Facts, Join, Joined, Member, Move};
+use crate::batch::{
+    self, Answer, Aside, Base, Branch, Cause, Checked, Facts, Join, Joined, Member, Move, Possible,
+    With,
+};
 use crate::forms;
 use crate::git::{GitError, NotOpened, ObjectGit, TreeJoin};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
@@ -95,6 +98,8 @@ pub struct Batch {
     base: Base,
     members: Vec<Member>,
     facts: Facts,
+    /// Joins that the decision did not ask for. It does not see them.
+    pairs: BTreeMap<Join, Joined>,
 }
 
 impl Batch {
@@ -157,6 +162,7 @@ impl Batch {
                 },
                 members,
                 facts,
+                pairs: BTreeMap::new(),
             }),
             _ => Err(of_base.into_iter().chain(of_members).collect()),
         }
@@ -183,9 +189,73 @@ impl Batch {
         loop {
             match batch::next(&self.base, &self.members, &self.facts) {
                 Answer::Join(asked) => self.join(asked)?,
+                Answer::Review {
+                    base,
+                    tree,
+                    kept,
+                    aside,
+                } => {
+                    let aside = aside.into_iter().map(|one| self.proved(&kept, one));
+                    return Ok(Answer::Review {
+                        aside: aside.collect::<Result<_, _>>()?,
+                        base,
+                        tree,
+                        kept,
+                    });
+                }
                 answer => return Ok(answer),
             }
         }
+    }
+
+    /// The paths of a conflict do not prove its cause when another member changes how Git joins
+    /// them. One member is the proved cause only when it alone conflicts with the member set aside.
+    fn proved(&mut self, kept: &[Branch], mut one: Aside) -> Result<Aside, Fault> {
+        let (Cause::Paths(_), With::Member(name)) = (&one.cause, &one.with) else {
+            return Ok(one);
+        };
+        if self.conflict_alone(name, &one.member)? {
+            return Ok(one);
+        }
+        let place = |branch: &Branch| self.members.iter().position(|one| one.branch == *branch);
+        let earlier = kept.iter().filter(|kept| place(kept) < place(&one.member));
+        let names = earlier.map(|kept| kept.name.clone()).collect();
+        if let Some(possible) = Possible::new(names, false) {
+            one.with = With::OneOf(possible);
+        }
+        Ok(one)
+    }
+
+    fn conflict_alone(&mut self, cause: &str, last: &Branch) -> Result<bool, Fault> {
+        let causes = self.members.iter().find(|one| one.branch.name == cause);
+        let Some(cause) = causes.cloned() else {
+            return Ok(false);
+        };
+        let onto = if cause.own_base == self.base.tree {
+            cause.tree
+        } else {
+            let alone = Join {
+                onto: self.base.tree.clone(),
+                member: cause.branch,
+            };
+            match self.pair(alone)? {
+                Joined::Tree(tree) => tree,
+                Joined::Conflict { .. } => return Ok(false),
+            }
+        };
+        let member = last.clone();
+        let joined = self.pair(Join { onto, member })?;
+        Ok(matches!(joined, Joined::Conflict { .. }))
+    }
+
+    fn pair(&mut self, join: Join) -> Result<Joined, Fault> {
+        let known = self.facts.joins.get(&join).or(self.pairs.get(&join));
+        if let Some(joined) = known {
+            return Ok(joined.clone());
+        }
+        let joined = self.made(&join)?;
+        self.pairs.insert(join, joined.clone());
+        Ok(joined)
     }
 
     /// A member in conflict also joins each tree on the walk to the tree of that conflict, so that
