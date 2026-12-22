@@ -63,7 +63,7 @@ KEEP_ORIGIN = (
 NO_ORDER = (
     f"Hard Eng could not read from {{repository}} which release is newer, the one on {UPDATE_BRANCH} "
     f"or the one on the base branch. {UPDATE_BRANCH} stays as it is. When that repository "
-    "answers, run `python3 .hooks/hard-eng.py update` again."
+    "answers, run `python3 .hooks/hard-eng.py update`{again}."
 )
 type PinChanges = tuple[Path, str, list[MovedPin]]
 
@@ -151,8 +151,8 @@ def held_releases(root: Path, tip: str) -> Releases:
         return branch_releases(read, read(tip))
 
 
-def older_release(root: Path, releases: Releases) -> bool:
-    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that started at the release of the base is newer; the Hard Eng repository is asked for each other one."""
+def older_release(root: Path, releases: Releases, again: str = "") -> bool:
+    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that started at the release of the base is newer; the Hard Eng repository is asked for each other one. `again` ends the step when `update` itself asks."""
     from update import REPOSITORY
     from update_pr import revision_follows
 
@@ -162,7 +162,8 @@ def older_release(root: Path, releases: Releases) -> bool:
     try:
         return revision_follows(base, branch)
     except (OSError, subprocess.SubprocessError) as error:
-        raise UpdateWorktreeBlocked(NO_ORDER.format(repository=REPOSITORY)) from error
+        note = NO_ORDER.format(repository=REPOSITORY, again=again)
+        raise UpdateWorktreeBlocked(note) from error
 
 
 def outdated(
@@ -230,7 +231,7 @@ def unfinished_note(
     """The refusal for an update branch that has not landed: `update-pr` finishes a branch that brings a newer release or a repair to the base at `tip`, not one with the `same` release as the base."""
     if releases is not None and releases.branch is None:
         return f"No update was prepared. {left_over_note(root, NO_RELEASE)}"
-    if releases is not None and older_release(root, releases):
+    if releases is not None and older_release(root, releases, " again"):
         return f"No update was prepared. {left_over_note(root, OLDER_RELEASE)}"
     if not same or (REPAIR_SUBJECT in subjects and repair_waits(root, tip)):
         return UNFINISHED
