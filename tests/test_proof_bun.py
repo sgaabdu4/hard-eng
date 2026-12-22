@@ -439,7 +439,7 @@ def test_the_gates_of_one_lock_read_its_folders_once(
     with project_files.keeping("references"):
         for path in (".", names[0]):
             group = {"path": path, "language": "javascript", "checks": [gate]}
-            proof_owner._held_packages(case.repo, cast(Group, group), gate, "")
+            proof_owner._held_packages(case.repo, cast(Group, group), gate)
             counts.append(len(reads))
     assert counts[0] == counts[1]
     assert sum(f"/{names[0]}/node_modules" in read for read in reads) == 1

@@ -701,7 +701,7 @@ def test_a_check_reads_the_flutter_sdk_once(
                 Gate, {"name": name, "role": "tests", "command": ["dart", "test"]}
             )
             group = {"path": "app", "language": "dart", "checks": [gate]}
-            proof_owner._held_packages(root, cast(Group, group), gate, "")
+            proof_owner._held_packages(root, cast(Group, group), gate)
     assert reads == [VERSION_FILE, ".git/HEAD"]
 
 
