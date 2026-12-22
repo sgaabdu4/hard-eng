@@ -15,6 +15,9 @@ pub struct Reply {
     pub status: u16,
     pub location: Option<String>,
     pub body: Vec<u8>,
+    pub link: Option<String>,
+    pub pause: Duration,
+    pub short: bool,
 }
 
 impl Reply {
@@ -23,6 +26,9 @@ impl Reply {
             status: 200,
             location: None,
             body: value.to_string().into_bytes(),
+            link: None,
+            pause: Duration::ZERO,
+            short: false,
         }
     }
 
@@ -31,6 +37,9 @@ impl Reply {
             status: 200,
             location: None,
             body,
+            link: None,
+            pause: Duration::ZERO,
+            short: false,
         }
     }
 
@@ -39,6 +48,9 @@ impl Reply {
             status: 302,
             location: Some(to),
             body: Vec::new(),
+            link: None,
+            pause: Duration::ZERO,
+            short: false,
         }
     }
 
@@ -47,6 +59,9 @@ impl Reply {
             status: 404,
             location: None,
             body: b"{}".to_vec(),
+            link: None,
+            pause: Duration::ZERO,
+            short: false,
         }
     }
 }
@@ -143,13 +158,17 @@ fn answer(
         log.push(call.clone());
     }
     let reply = handler(&call, port);
+    std::thread::sleep(reply.pause);
+    let stated = reply.body.len() + if reply.short { 16 } else { 0 };
     let mut head = format!(
-        "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n",
+        "HTTP/1.1 {} X\r\nContent-Length: {stated}\r\nConnection: close\r\nContent-Type: application/json\r\n",
         reply.status,
-        reply.body.len()
     );
     if let Some(location) = &reply.location {
         head.push_str(&format!("Location: {location}\r\n"));
+    }
+    if let Some(link) = &reply.link {
+        head.push_str(&format!("Link: {link}\r\n"));
     }
     head.push_str("\r\n");
     let _ = stream.write_all(head.as_bytes());
