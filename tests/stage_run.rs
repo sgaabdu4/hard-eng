@@ -595,6 +595,34 @@ fn a_git_alias_of_the_sealed_git_sees_the_sealed_time_zone() -> Result<(), Box<d
     Ok(())
 }
 
+#[test]
+fn a_clone_by_the_sealed_git_gives_a_fixed_agent_and_not_the_system_name()
+-> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch("stage-run-sealed-agent")?;
+    let source = dir.join("source");
+    std::fs::create_dir_all(&source)?;
+    git(&source, &["init", "-q"])?;
+    git(&source, &["commit", "-q", "--allow-empty", "-m", "one"])?;
+    let packets = dir.join("packets");
+    let cloned = sealed::own_git(&dir)
+        .env("GIT_TRACE_PACKET", &packets)
+        .args(["clone", "-q", "source", "copy"])
+        .status()?;
+    assert!(cloned.success());
+    let agents: BTreeMap<String, usize> = std::fs::read_to_string(&packets)?
+        .split_whitespace()
+        .filter_map(|word| word.strip_prefix("agent="))
+        .fold(BTreeMap::new(), |mut seen, agent| {
+            *seen.entry(agent.to_owned()).or_default() += 1;
+            seen
+        });
+    assert!(
+        !agents.is_empty() && agents.keys().all(|agent| agent == "git/sealed"),
+        "{agents:?}"
+    );
+    Ok(())
+}
+
 fn commit(root: &Path, files: &[(&str, &str)], message: &str) -> Result<String, Box<dyn Error>> {
     for (path, text) in files {
         let file = root.join(path);
