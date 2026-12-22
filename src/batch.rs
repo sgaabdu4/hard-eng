@@ -315,12 +315,12 @@ fn set_aside(
         sources.extend(base_move(base, member, facts).map(|paths| Source {
             member: None,
             paths,
+            crossed: false,
         }));
     }
     let proved = match &cause {
         Cause::Paths(paths) => {
-            let touching = |path: &String| sources.iter().filter(|one| one.touches(path)).count();
-            let counts: Vec<usize> = paths.iter().map(touching).collect();
+            let counts: Vec<usize> = paths.iter().map(|path| touching(&sources, path)).collect();
             if !counts.contains(&0) {
                 sources.retain(|one| paths.iter().any(|path| one.touches(path)));
             }
@@ -355,11 +355,21 @@ fn set_aside(
 struct Source<'a> {
     member: Option<&'a str>,
     paths: &'a [String],
+    crossed: bool,
 }
 
 impl Source<'_> {
     fn touches(&self, path: &str) -> bool {
         self.paths.iter().any(|one| touch(one, path))
+    }
+}
+
+/// A member alone on a way back that another crosses counts as none: the tree also stood without it.
+fn touching(sources: &[Source], path: &str) -> usize {
+    let found: Vec<&Source> = sources.iter().filter(|one| one.touches(path)).collect();
+    match found.as_slice() {
+        [one] if one.crossed => 0,
+        _ => found.len(),
     }
 }
 
@@ -374,17 +384,19 @@ fn net_changes<'a>(base: &'a Base, kept: &[Kept<'a>]) -> Vec<Source<'a>> {
             .iter()
             .any(|inside| trees[..from].contains(inside) || trees[to + 1..].contains(inside))
     };
-    let taken_away = |join: usize| {
+    let on_a_way_back = |join: usize, is_crossed: bool| {
         (0..=join).any(|from| {
-            (join + 1..trees.len()).any(|to| trees[from] == trees[to] && !crossed(from, to))
+            (join + 1..trees.len())
+                .any(|to| trees[from] == trees[to] && crossed(from, to) == is_crossed)
         })
     };
     kept.iter()
         .enumerate()
-        .filter(|(join, _)| !taken_away(*join))
-        .map(|(_, one)| Source {
+        .filter(|(join, _)| !on_a_way_back(*join, false))
+        .map(|(join, one)| Source {
             member: Some(&one.member.branch.name),
             paths: &one.member.paths,
+            crossed: on_a_way_back(join, true),
         })
         .collect()
 }
