@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from decision_lines import AGREED, has_real_day, owner_quotes, scan_decisions
@@ -21,24 +22,52 @@ DESIGN_HEADER = (
     "It cannot approve a new part or folder. "
     "The rules are in .agents/skills/he/references/ui-source.md."
 )
+
+
+def part_question(names: list[str]) -> str:
+    """The one question that asks for these new parts."""
+    *rest, last = names
+    if rest:
+        return f"Add the new parts {', '.join(rest)} and {last}?"
+    return f"Add the new part {last}?"
+
+
+def folder_question(names: list[str]) -> str:
+    """The one question that asks for a new folder; no question asks for several."""
+    return f"Add the folder {names[0]} to the library?" if len(names) == 1 else ""
+
+
+def yes_line(names: list[str], question: str) -> str:
+    quoted = ", ".join(f'"{name}"' for name in names)
+    return f'`Decision: add {quoted} — asked "{question}", the owner said "yes" <YYYY-MM-DD>`'
+
+
+TWO, THREE = ["<part A>", "<part B>"], ["<part A>", "<part B>", "<part C>"]
+SECTION_STEP = (
+    "A ux_reference section that is `N/A` must first become the full section: "
+    "see Record in .agents/skills/he-plan/references/ux.md. "
+    "Then write their answer in the ux_reference section of the plan: "
+)
 YES_STEP = (
     "In a web library, move each name that draws nothing on the screen to a `.ts` file. "
     "With no person to answer, remove the new part and use the other parts in UI-LIBRARY.md. "
     "Write in the plan which part you want. "
-    "When a person can answer, show them a picture of the part and ask. "
-    "Then write their answer in the ux_reference section of the plan: "
-    '`Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>` '
-    "One question can ask for several parts: "
-    '`Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", the owner said "yes" <YYYY-MM-DD>`'
+    "When a person can answer, show them a picture of the part. "
+    "Ask the question in the form below, word for word. "
+    f"{SECTION_STEP}"
+    f"{yes_line(['<part>'], part_question(['<part>']))} "
+    f"One question can ask for several parts: {yes_line(TWO, part_question(TWO))} "
+    f"For three parts, ask: `{part_question(THREE)}`"
 )
 ENTRY_STEP = (
     "Add one for each file to the `Controls:` line of the plan, with `; ` between two entries: "
     "<control> — new `<file>` — mockup ![<name>](<image in the repository>)"
 )
 FOLDER_STEP = (
-    "Remove the entry, or show the person the folder and the parts in it, and ask. "
-    "Then write their answer in the ux_reference section of the plan: "
-    '`Decision: add "<entry>" — asked "Add the folder <entry> to the library?", the owner said "yes" <YYYY-MM-DD>`'
+    "Remove the entry, or show the person the folder and the parts in it. "
+    "Ask the question in the form below, word for word. "
+    f"{SECTION_STEP}"
+    f"{yes_line(['<entry>'], folder_question(['<entry>']))}"
 )
 YES_FORM = re.compile(
     r'Decision: add (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
@@ -104,14 +133,8 @@ def changed_plans(root: Path, names: set[str]) -> list[str]:
     ]
 
 
-def held(name: str, question: str) -> bool:
-    """Whether the question holds the name letter for letter, as a word of its own: a closing mark or punctuation may follow it."""
-    word = rf"(?:^|\s)[`'(]*{re.escape(name)}[`')]*[?.,;:!]*(?=\s|$)"
-    return re.search(word, question) is not None
-
-
-def asked_names(texts: list[str]) -> set[str]:
-    """The names, exact, that a person agreed to add in the one form of a yes (see YES_STEP); a line whose question leaves out one of its names gives none."""
+def asked_names(texts: list[str], question: Callable[[list[str]], str]) -> set[str]:
+    """The names, exact, that a person agreed to add in the one form of a yes (see `yes_line`), in answer to the question that `question` builds from the names of the line."""
     agreed: set[str] = set()
     for text in texts:
         for _, line, decision in scan_decisions(text):
@@ -123,7 +146,7 @@ def asked_names(texts: list[str]) -> set[str]:
             if (
                 len(answers) == len(questions) == 1
                 and AGREED.fullmatch(answers[0])
-                and all(held(name, form["question"]) for name in names)
+                and form["question"] == question(names)
             ):
                 agreed.update(names)
     return agreed
@@ -150,7 +173,7 @@ def part_problems(
     root: Path, names: set[str], added: list[tuple[str, str]]
 ) -> list[str]:
     plans = changed_plans(root, names)
-    agreed, entered = asked_names(plans), new_entry_files(plans)
+    agreed, entered = asked_names(plans, part_question), new_entry_files(plans)
     unasked: list[str] = []
     unlisted: list[str] = []
     for name, part in added:
@@ -162,7 +185,9 @@ def part_problems(
 
 
 def folder_problems(root: Path, names: set[str], added: list[str]) -> list[str]:
-    agreed = asked_names(changed_plans(root, names)) if added else set()
+    agreed = (
+        asked_names(changed_plans(root, names), folder_question) if added else set()
+    )
     found = [
         f"{SETTINGS}: ui_library adds {entry} with no yes."
         for entry in added

@@ -30,13 +30,18 @@ FOLDER = 'Decision: add "{0}" — asked "Add the folder {0} to the library?", th
 HEADER = "HE-UI-SOURCE: A person says yes"
 NO_YES = "has no yes from a person"
 NO_ENTRY = "has no `new` entry"
+SECTION_STEP = (
+    "A ux_reference section that is `N/A` must first become the full section: "
+    "see Record in .agents/skills/he-plan/references/ux.md. "
+    "Then write their answer in the ux_reference section of the plan: "
+)
 YES_STEP = (
     "In a web library, move each name that draws nothing on the screen to a `.ts` file. "
     "With no person to answer, remove the new part and use the other parts in UI-LIBRARY.md. "
     "Write in the plan which part you want. "
     "When a person can answer, show them a picture of the part. "
     "Ask the question in the form below, word for word. "
-    "Then write their answer in the ux_reference section of the plan: "
+    f"{SECTION_STEP}"
     '`Decision: add "<part>" — asked "Add the new part <part>?", '
     'the owner said "yes" <YYYY-MM-DD>` '
     "One question can ask for several parts: "
@@ -51,9 +56,7 @@ ENTRY_STEP = (
 FOLDER_STEP = (
     "Remove the entry, or show the person the folder and the parts in it. "
     "Ask the question in the form below, word for word. "
-    "A ux_reference section that is `N/A` must first become the full section of "
-    ".agents/skills/he-plan/references/ux.md. "
-    "Then write their answer in the ux_reference section of the plan: "
+    f"{SECTION_STEP}"
     '`Decision: add "<entry>" — asked "Add the folder <entry> to the library?", '
     'the owner said "yes" <YYYY-MM-DD>`'
 )
@@ -614,7 +617,7 @@ def test_the_words_of_each_finding(tmp_path: Path) -> None:
     write(root, {"PLAN.md": plan(YES)})
     assert block(root) == [folder, FOLDER_STEP, entry, ENTRY_STEP]
     for text in (DESIGN_HEADER, *block(root), spinner, YES_STEP):
-        prose = re.sub(r"`Decision:.*?`(?= |$)|<control>.*", "", text)
+        prose = re.sub(r"`Decision:.*?`(?= |$)|<control>.*", ".", text)
         for sentence in re.split(r"(?<=[.?!]) ", prose):
             assert len(sentence.split()) <= 20, sentence
 

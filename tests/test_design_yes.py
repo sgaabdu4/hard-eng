@@ -236,15 +236,15 @@ def test_ship_accepts_the_folder_yes_in_a_plan_with_one_request(
     assert findings(root) == []
 
 
-def test_the_printed_folder_step_works_from_a_plan_with_no_visual_section(
-    tmp_path: Path,
+@pytest.mark.parametrize("folder", [True, False], ids=["folder", "part"])
+def test_a_printed_step_works_from_a_plan_with_no_visual_section(
+    tmp_path: Path, folder: bool
 ) -> None:
     """The line alone breaks a plan whose section is N/A; the full section first, as the step says, passes the plan check of ship."""
     import design_change
 
-    step = design_change.FOLDER_STEP
-    (form,) = forms(step)
-    line = filled(form, {"<entry>": KIT})
+    step = design_change.FOLDER_STEP if folder else design_change.YES_STEP
+    line = filled(forms(step)[0], {"<entry>": KIT, "<part>": "PromoSpinner"})
     before = plan_document()
     none = "N/A — fixture commands have no visual interface.\n"
     assert none in before
@@ -254,8 +254,13 @@ def test_the_printed_folder_step_works_from_a_plan_with_no_visual_section(
     text = before.replace(none, f"{REAL_UX}\n{line}\n")
     assert plan_stage(tmp_path, text) == "Complete"
     root = project(tmp_path / "app")
-    write(root, {"hard-eng.gates.json": gates([*LIBRARY, KIT]), "PLAN.md": text})
-    assert block(root) == []
+    write(root, {"PLAN.md": text})
+    if folder:
+        write(root, {"hard-eng.gates.json": gates([*LIBRARY, KIT])})
+        assert block(root) == []
+    else:
+        write(root, {SPINNER: part("PromoSpinner")})
+        assert findings(root) == [f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."]
 
 
 SMUGGLED = f"Controls: None — no visual change; Spinner — new `{SPINNER}`"
