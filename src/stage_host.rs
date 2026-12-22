@@ -22,6 +22,7 @@ pub struct Ask<'a> {
     pub release_branch: &'a str,
     pub pushed: &'a str,
     pub before: &'a str,
+    pub prefix: &'a str,
     pub candidates: &'a [String],
     pub jobs: &'a [JobSpec],
 }
@@ -332,7 +333,12 @@ fn gather_one(
             Err(found) => found.clone(),
         };
         let record_scope = match &found {
-            Found::Record(record) => record.subject.paths.clone(),
+            Found::Record(record) => record
+                .subject
+                .paths
+                .iter()
+                .map(|path| format!("{}{path}", ask.prefix))
+                .collect(),
             Found::NoArtifact | Found::Expired | Found::Unreadable(_) | Found::Ambiguous => {
                 Vec::new()
             }
