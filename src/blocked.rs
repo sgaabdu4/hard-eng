@@ -309,6 +309,22 @@ pub struct Blocked {
     next: Vec<Next>,
 }
 
+/// A record that was read. Its names may be older than the lists, so it cannot be written again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    facts: Facts,
+}
+
+impl Saved {
+    pub fn facts(&self) -> &Facts {
+        &self.facts
+    }
+
+    pub fn next(&self, now: &Known<'_>) -> Vec<Next> {
+        next(&self.facts, Some(now))
+    }
+}
+
 impl Blocked {
     pub fn new(facts: Facts, known: &Known<'_>) -> Result<Blocked, Problem> {
         check(&facts, Some(known))?;
@@ -316,7 +332,7 @@ impl Blocked {
         Ok(Blocked { facts, next })
     }
 
-    pub fn from_json(text_given: &str) -> Result<Facts, Problem> {
+    pub fn from_json(text_given: &str) -> Result<Saved, Problem> {
         let node: Node = serde_json::from_str(text_given).map_err(|_| Problem::NotObject)?;
         let names = ["causes", "tree", "base", "settings", "done", "left", "next"];
         let [causes, tree, base, settings, done, left, next] =
@@ -334,7 +350,7 @@ impl Blocked {
             .and_then(|text| serde_json::from_str::<Node>(&text))
             .map_err(|_| Problem::Value("next"))?;
         require(*next == derived, Problem::Value("next"))?;
-        Ok(facts)
+        Ok(Saved { facts })
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -586,7 +602,7 @@ impl Refusal {
 }
 
 pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
-    let Ok(facts) = Blocked::from_json(record) else {
+    let Ok(saved) = Blocked::from_json(record) else {
         return Handoff::Refused(Refusal::Unreadable);
     };
     let Now {
@@ -605,6 +621,8 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         return Handoff::Refused(Refusal::Settings);
     }
     let approved = known.approved;
+    let next = saved.next(known);
+    let facts = saved.facts;
     let needs_no_model = |cause: &Cause| matches!(cause, Cause::RunnerStopped { .. });
     let may_run = match provider {
         Some(provider) => approved.iter().any(|name| name == provider),
@@ -613,7 +631,6 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
     if !may_run || !approved.iter().all(|name| is_name(name)) {
         return Handoff::Refused(Refusal::Provider);
     }
-    let next = next(&facts, Some(known));
     let mut done: BTreeMap<String, Done> = facts
         .done
         .into_iter()
