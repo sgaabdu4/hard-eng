@@ -181,7 +181,8 @@ fn plain_count(bytes: &[u8]) -> Option<usize> {
         && field(20, 2)? == 0;
     let small = count != 0xFFFF && size != 0xFFFF_FFFF && start != 0xFFFF_FFFF;
     let abuts = start.checked_add(size) == u64::try_from(end).ok();
-    let walked = walk(bytes, usize::try_from(start).ok()?, end) == Some(count);
+    let list_end = usize::try_from(start.checked_add(size)?).ok()?;
+    let walked = walk(bytes, usize::try_from(start).ok()?, list_end) == Some(count);
     usize::try_from(count)
         .ok()
         .filter(|_| record && small && abuts && walked)

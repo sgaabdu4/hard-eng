@@ -310,6 +310,17 @@ fn commented(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(writer.finish()?.into_inner())
 }
 
+fn extended() -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut options = zip::write::FullFileOptions::default().compression_method(Stored);
+    options.add_extra_field(0x6666, b"data", false)?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in [("t/a.json", FIRST), ("t/b.json", SECOND)] {
+        writer.start_file(name, options.clone())?;
+        writer.write_all(body)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
 fn linked(mut bytes: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
     let (start, _) = list_of(&bytes)?;
     set(&mut bytes, start + 5, &[3])?;
@@ -317,12 +328,12 @@ fn linked(mut bytes: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(bytes)
 }
 
-fn trailing_list(good: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+fn trailing_list(good: &[u8], at: usize, value: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let end = end_of(good)?;
     let (start, size) = list_of(good)?;
     let list = good.get(start..start + size).ok_or("no list")?;
     let mut record = good.get(end..).ok_or("no end record")?.to_vec();
-    set(&mut record, 0, b"Q")?;
+    set(&mut record, at, value)?;
     set(&mut record, 16, &u32::try_from(good.len())?.to_le_bytes())?;
     Ok(joined(&[good, list, &record]))
 }
@@ -414,6 +425,7 @@ fn forms() -> Result<Vec<Form>, Box<dyn Error>> {
             Ok(2),
         ),
         ("not a zip archive", b"not a zip".to_vec(), Err(NOT_ZIP)),
+        ("entries with an extra field", extended()?, Ok(2)),
         (
             "an archive with a comment",
             commented(&pair)?,
@@ -432,7 +444,12 @@ fn forms() -> Result<Vec<Form>, Box<dyn Error>> {
         ("two joined archives", joined(&[&two, &two]), Err(NOT_PLAIN)),
         (
             "a copy of the list and an end record with no signature after the end record",
-            trailing_list(&two)?,
+            trailing_list(&two, 0, b"Q")?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "a copy of the list and an end record with a comment length of 1 after the end record",
+            trailing_list(&two, 20, &[1, 0])?,
             Err(NOT_PLAIN),
         ),
         ("65535 entries", written(&many)?, Err(NOT_PLAIN)),
@@ -536,6 +553,9 @@ fn the_archive_reader_reads_only_the_plain_form_and_names_each_refusal()
     ];
     let streamed = streamed(&[("t/a.json", FIRST, Deflated)])?;
     assert_eq!(number(&streamed, 6, 2)? & 8, 8);
+    let extended = extended()?;
+    let (start, _) = list_of(&extended)?;
+    assert_ne!(number(&extended, start + 30, 2)?, 0);
     let mut rows = forms()?;
     rows.push(("a record of 8 MiB", at_limit(&good)?, Ok(2)));
     for (fact, bytes, word) in broken(&good, b"{\"failed\":1}")? {
