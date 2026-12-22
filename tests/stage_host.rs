@@ -394,6 +394,7 @@ struct World {
     blobs: BTreeMap<u64, Vec<u8>>,
     strays: Vec<String>,
     second: Option<(String, Box<World>)>,
+    next: Vec<&'static str>,
 }
 
 fn world(
@@ -516,6 +517,7 @@ fn world(
         blobs,
         strays: Vec::new(),
         second: None,
+        next: Vec::new(),
     })
 }
 
@@ -679,9 +681,17 @@ fn requests_of(world: &World) -> Value {
     }
 }
 
+fn page(world: &World, list: &str, value: &Value) -> Reply {
+    let mut reply = Reply::json(value);
+    if world.next.iter().any(|name| *name == list) {
+        reply.links = vec!["<https://example.invalid/2>; rel=\"next\"".into()];
+    }
+    reply
+}
+
 fn answer_of(world: &World, target: &str, port: u16) -> Option<Reply> {
     if target == format!("/repos/owner/name/commits/{PUSHED}/pulls?per_page=100") {
-        return Some(Reply::json(&requests_of(world)));
+        return Some(page(world, "pulls", &requests_of(world)));
     }
     if let Some((head, second)) = &world.second {
         if target.contains("/actions/runs?") {
@@ -709,17 +719,17 @@ fn answer_of(world: &World, target: &str, port: u16) -> Option<Reply> {
         let head = query
             .strip_prefix("head_sha=")?
             .strip_suffix("&event=pull_request&per_page=100")?;
-        return commit_id(head).then(|| Reply::json(&world.runs));
+        return commit_id(head).then(|| page(world, "runs", &world.runs));
     }
     for run in world.runs["workflow_runs"].as_array()? {
         let (Some(id), Some(attempt)) = (run["id"].as_u64(), run["run_attempt"].as_u64()) else {
             continue;
         };
         if rest == format!("/actions/runs/{id}/attempts/{attempt}/jobs?per_page=100") {
-            return Some(Reply::json(&world.jobs));
+            return Some(page(world, "jobs", &world.jobs));
         }
         if rest == format!("/actions/runs/{id}/artifacts?per_page=100") {
-            return Some(Reply::json(&world.artifacts));
+            return Some(page(world, "artifacts", &world.artifacts));
         }
         let head = run["head_sha"].as_str();
         if let Some(head) = head
@@ -1642,6 +1652,62 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             "the archive holds a report beside the record"
         ]
     );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_list_reply_that_names_a_next_page_is_cut_however_few_items_it_holds()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-next")?;
+    let state = Arc::new(Mutex::new(World::default()));
+    let fake = stand_in(Arc::clone(&state))?;
+    let host = host_at(fake.address());
+    let candidates = vec![commits.head.clone()];
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let run_verdict = format!("{LINT}: run ");
+    let mut wrong = Vec::new();
+    for (list, gap) in [
+        ("pulls", PULLS_UNREAD),
+        ("runs", RUNS_UNREAD),
+        ("jobs", JOBS_UNREAD),
+        ("artifacts", ARTIFACTS_UNREAD),
+    ] {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        changed.next = vec![list];
+        if let Ok(mut current) = state.lock() {
+            *current = changed;
+        }
+        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let got = words(&plan(&now, &specs, &gathered.priors));
+        let want_gaps = vec![gap_of(&commits.head, None, gap)];
+        if got.len() != 1
+            || !got.iter().all(|word| word.starts_with(&run_verdict))
+            || gathered.gaps != want_gaps
+        {
+            wrong.push(format!(
+                "{list}: got {got:?} {:?}, want {run_verdict:?} {want_gaps:?}",
+                gathered.gaps
+            ));
+        }
+        let stray = strays(&state);
+        if !stray.is_empty() {
+            wrong.push(format!("{list}: calls {stray:?}"));
+        }
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
