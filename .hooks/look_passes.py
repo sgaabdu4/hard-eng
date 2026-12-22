@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Collection
 from itertools import count
 from pathlib import Path
 from typing import cast
@@ -491,9 +492,14 @@ def _sources(held: Held) -> list[Record]:
 
 
 def kept_verdict(
-    root: Path, head: str, run: list[RunEntry], old: set[str]
+    root: Path,
+    head: str,
+    run: list[RunEntry],
+    old: set[str],
+    same: Collection[str] = (),
+    point: str = "",
 ) -> dict[str, object] | None:
-    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`). A findings record stays also when equal pictures took each other's captures, since a rerun cannot pick another result."""
+    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`) or one whose drift Fail is not the present one (`look_skipped.drift_moved`). A findings record stays also when equal pictures took each other's captures, since a rerun cannot pick another result."""
     from look import record_path
 
     path = record_path(root, head, [entry.digest for entry in run])
@@ -511,11 +517,16 @@ def kept_verdict(
     ):
         return None
     saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
-    same = saved == sorted((entry.digest, entry.key) for entry in run) and (
+    kept = saved == sorted((entry.digest, entry.key) for entry in run) and (
         record["outcome"] == "findings"
         or all(speaking(run, place, [record], head) for place in range(len(run)))
     )
-    return record if same else None
+    if not kept:
+        return None
+    from look_skipped import drift_moved
+
+    rules = cast(list[object], record.get("rules") or [])
+    return None if drift_moved(root, head, rules, same, point) else record
 
 
 def same_names(record: Record, run: list[RunEntry]) -> bool:

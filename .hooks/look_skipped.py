@@ -7,6 +7,7 @@ from typing import cast
 from look_pictures import RunEntry
 
 NOT_READ = "not read: an image has measure findings at the head; fix them, capture again and run look"
+DRIFT_FIX = "; fix the screens and capture them again"
 
 
 def old_findings(
@@ -105,6 +106,22 @@ def drift_lines(
         )
 
     return keep("run", ("drift", str(root), head, point, *sorted(same)), found)
+
+
+def drift_fail(lines: Sequence[str]) -> str:
+    """The Fail text that a record stores for these drift lines."""
+    return "; ".join(lines) + DRIFT_FIX
+
+
+def drift_moved(
+    root: Path, head: str, rules: Sequence[object], same: Collection[str], point: str
+) -> bool:
+    """Whether the stored rule lines hold a drift Fail that the drift lines of this run do not give; only such a stored Fail asks for the drift lines. A saved `clean` record stays when base captures change after it; the UI proof and `ship ready` compare the pages again on each run and refuse a drift that is no longer old."""
+    stored = [line for line in map(str, rules) if line.endswith(DRIFT_FIX)]
+    if not stored:
+        return False
+    now = f" — measured: {drift_fail(drift_lines(root, head, same, point))}"
+    return not all(line.endswith(now) for line in stored)
 
 
 def measured_fails(

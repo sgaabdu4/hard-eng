@@ -649,7 +649,7 @@ def measure_verdict(
     point: str = "",
 ) -> tuple[str, str]:
     """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record. Findings of an image in `old` (`look_skipped.old_findings`) fail nothing, and the Pass text counts them; an image in `same` leaves the drift check, and a pair that is old at `point` fails nothing there."""
-    from look_skipped import drift_lines
+    from look_skipped import drift_fail, drift_lines
     from ui_proof import finding_rules, measure_found, sha256
 
     found = measure_found(root, head, digests)
@@ -662,7 +662,7 @@ def measure_verdict(
             for record in failed
         ) + "; fix the screen and capture it again"
     if drift := drift_lines(root, head, same, point):
-        return "Fail", "; ".join(drift) + "; fix the screens and capture them again"
+        return "Fail", drift_fail(drift)
     widths = sorted({int(str(record["width"])) for _, record in found})
     seen = ", ".join(map(str, widths[:-1]))
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
