@@ -100,7 +100,7 @@ for (const el of [...document.querySelectorAll("h1,h2")].filter(seen)) {
   if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words), was, was_shown: hide(was) };
 }
 const labelOf = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
-const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter((el) => seen(el) && !framed.has(el)).map((el) => ({ words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el), early: first.words.has(el) }));"""
+const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter(seen).map((el) => ({ kind: /^(button|link)$/.test(el.getAttribute("role")) ? el.getAttribute("role") : el.localName === "a" ? "link" : "button", framed: framed.has(el), words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el), early: first.words.has(el) }));"""
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -109,6 +109,8 @@ type Findings = Callable[[], list[Finding]]
 
 
 class Control(TypedDict):
+    kind: str
+    framed: bool
     words: str
     at: str
     box: list[int]
@@ -143,7 +145,7 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link that is no frame part, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
     from browser import HIDE_JS
 
     return (
@@ -260,12 +262,19 @@ def empty_busy(held: Frame) -> list[Finding]:
     return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
 
 
+def content_controls(frame: Frame) -> list[Control]:
+    """The buttons and links that are no frame part."""
+    return [
+        item for item in cast(list[Control], frame["controls"]) if not item["framed"]
+    ]
+
+
 def has_first_frame(held: Frame, loaded: Frame) -> bool:
     """Whether the loaded page marked its elements before its first data reply; a reply that came before the page drew anything that the held page shows gives no first frame."""
     marks = loaded.get("marks")
     if not held.get("holds") or marks is None:
         return False
-    return bool(marks or not (held["headings"] or held["controls"]))
+    return bool(marks or not (held["headings"] or content_controls(held)))
 
 
 def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
@@ -289,22 +298,28 @@ def overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def was_in_place(control: Control, held: Frame) -> bool:
+    """Whether the control is an element of the first frame, or the held page shows a painted box with no words or a control of its kind in its place."""
+    boxes = cast(list[list[int]], held["shapes"]) + [
+        old["box"]
+        for old in cast(list[Control], held["controls"])
+        if old["kind"] == control["kind"]
+    ]
+    return control["early"] or any(overlaps(box, control["box"]) for box in boxes)
+
+
 def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
-    """Each button and link of the loaded page's first screen that the page with emptied lists shows too, whose element came after the first data reply, and that has no painted box with no words in its place on the held page; controls with the same words are counted."""
+    """Each button and link of the loaded page's first screen that the page with emptied lists shows too, and that had nothing in its place before (`was_in_place`); a frame part is left to `frame_findings`, and controls with the same words are counted."""
     if not has_first_frame(held, loaded):
         return []
-    last, fixed = (cast(list[Control], frame["controls"]) for frame in (loaded, empty))
-    shapes = cast(list[list[int]], held["shapes"])
+    last, fixed = content_controls(loaded), content_controls(empty)
     groups: dict[str, list[Control]] = {}
     for control in last:
         if control["first"]:
             groups.setdefault(control["words"], []).append(control)
     found: list[Finding] = []
     for words, group in groups.items():
-        kept = sum(
-            control["early"] or any(overlaps(shape, control["box"]) for shape in shapes)
-            for control in group
-        )
+        kept = sum(was_in_place(control, held) for control in group)
         shown = min(len(group), sum(control["words"] == words for control in fixed))
         finding: Finding = {"rule": "late-control", "at": group[0]["at"][:30]}
         found += [finding] * (shown - kept)
