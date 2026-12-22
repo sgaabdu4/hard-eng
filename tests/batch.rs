@@ -4,25 +4,30 @@ use hard_eng::batch::{
 };
 use std::collections::BTreeMap;
 
+fn id(label: &str) -> String {
+    let hex: String = label.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("{hex:0<40}")
+}
+
 fn base() -> Base {
     Base {
-        commit: "base-commit".into(),
-        tree: "base".into(),
+        commit: id("base-commit"),
+        tree: id("base"),
     }
 }
 
 fn branch(name: &str) -> Branch {
     Branch {
         name: name.into(),
-        head: format!("head-{name}"),
+        head: id(&format!("head-{name}")),
     }
 }
 
 fn member(name: &str, paths: &[&str]) -> Member {
     Member {
         branch: branch(name),
-        tree: format!("alone-{name}"),
-        own_base: "old-base".into(),
+        tree: id(&format!("alone-{name}")),
+        own_base: id("old-base"),
         paths: paths.iter().map(|path| (*path).into()).collect(),
         passed_alone: true,
     }
@@ -30,7 +35,7 @@ fn member(name: &str, paths: &[&str]) -> Member {
 
 fn onto(tree: &str, name: &str) -> Join {
     Join {
-        onto: tree.into(),
+        onto: id(tree),
         member: branch(name),
     }
 }
@@ -49,8 +54,8 @@ fn failed(jobs: &[&str]) -> Checked {
 
 fn moved(from: &str, to: &str) -> Move {
     Move {
-        from: from.into(),
-        to: to.into(),
+        from: id(from),
+        to: id(to),
     }
 }
 
@@ -60,7 +65,7 @@ fn moves(paths: &[&str]) -> BTreeMap<Move, Vec<String>> {
 }
 
 fn on_this_base(mut member: Member) -> Member {
-    member.own_base = "base".into();
+    member.own_base = id("base");
     member
 }
 
@@ -87,13 +92,13 @@ fn facts(joins: &[(&str, &str, Joined)], checks: &[(&str, Checked)]) -> Facts {
             .collect(),
         checks: checks
             .iter()
-            .map(|(tree, checked)| ((*tree).into(), checked.clone()))
+            .map(|(tree, checked)| (id(tree), checked.clone()))
             .collect(),
     }
 }
 
 fn tree(name: &str) -> Joined {
-    Joined::Tree(name.into())
+    Joined::Tree(id(name))
 }
 
 fn ready_pair() -> (Base, Vec<Member>, Facts) {
@@ -129,13 +134,31 @@ fn headless_join() -> Join {
     join
 }
 
+fn join_onto_nothing() -> Join {
+    let mut join = onto("base", "b");
+    join.onto.clear();
+    join
+}
+
+fn from_nothing() -> Move {
+    let mut moved = moved("old-base", "base");
+    moved.from.clear();
+    moved
+}
+
+fn to_nothing() -> Move {
+    let mut moved = moved("old-base", "base");
+    moved.to.clear();
+    moved
+}
+
 type Change = fn(&mut Base, &mut Vec<Member>, &mut Facts);
 
 #[test]
 fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
     let unnamed = Branch {
         name: String::new(),
-        head: "head-b".into(),
+        head: id("head-b"),
     };
     let headless = Branch {
         name: "b".into(),
@@ -193,7 +216,7 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
         (
             "a failed check of the member's own tree",
             |_, _, facts| {
-                facts.checks.insert("alone-b".into(), failed(&["types"]));
+                facts.checks.insert(id("alone-b"), failed(&["types"]));
             },
             vec![at(2, "b", Fault::NotPassedAlone)],
         ),
@@ -205,7 +228,7 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
                 second(
                     &Branch {
                         name: "a".into(),
-                        head: "head-b".into(),
+                        head: id("head-b"),
                     },
                     Fault::SameName,
                 ),
@@ -213,13 +236,13 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
         ),
         (
             "one head twice",
-            |_, members, _| members[1].branch.head = "head-a".into(),
+            |_, members, _| members[1].branch.head = id("head-a"),
             vec![
                 at(1, "a", Fault::SameHead),
                 second(
                     &Branch {
                         name: "b".into(),
-                        head: "head-a".into(),
+                        head: id("head-a"),
                     },
                     Fault::SameHead,
                 ),
@@ -232,7 +255,7 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
         ),
         (
             "own base with no move to this base",
-            |_, members, _| members[1].own_base = "older-base".into(),
+            |_, members, _| members[1].own_base = id("older-base"),
             vec![at(2, "b", Fault::NoBaseMove)],
         ),
         (
@@ -277,18 +300,16 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
         (
             "move from an empty tree",
             |_, _, facts| {
-                facts.moves.insert(moved("", "base"), vec!["x.ts".into()]);
+                facts.moves.insert(from_nothing(), vec!["x.ts".into()]);
             },
-            vec![of(Subject::Move(moved("", "base")), Fault::EmptyTree)],
+            vec![of(Subject::Move(from_nothing()), Fault::EmptyTree)],
         ),
         (
             "move to an empty tree",
             |_, _, facts| {
-                facts
-                    .moves
-                    .insert(moved("old-base", ""), vec!["x.ts".into()]);
+                facts.moves.insert(to_nothing(), vec!["x.ts".into()]);
             },
-            vec![of(Subject::Move(moved("old-base", "")), Fault::EmptyTree)],
+            vec![of(Subject::Move(to_nothing()), Fault::EmptyTree)],
         ),
         (
             "conflict with no path",
@@ -307,16 +328,18 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
         (
             "join that made an empty tree",
             |_, _, facts| {
-                facts.joins.insert(onto("+a", "b"), tree(""));
+                facts
+                    .joins
+                    .insert(onto("+a", "b"), Joined::Tree(String::new()));
             },
             vec![of(Subject::Join(onto("+a", "b")), Fault::EmptyTree)],
         ),
         (
             "join onto an empty tree",
             |_, _, facts| {
-                facts.joins.insert(onto("", "b"), tree("+b"));
+                facts.joins.insert(join_onto_nothing(), tree("+b"));
             },
-            vec![of(Subject::Join(onto("", "b")), Fault::EmptyTree)],
+            vec![of(Subject::Join(join_onto_nothing()), Fault::EmptyTree)],
         ),
         (
             "join of a member with no name",
@@ -335,26 +358,16 @@ fn each_malformed_input_is_refused_by_its_place_and_its_fault() {
         (
             "failure with no job",
             |_, _, facts| {
-                facts.checks.insert("+a+b".into(), failed(&[]));
+                facts.checks.insert(id("+a+b"), failed(&[]));
             },
-            vec![of(
-                Subject::Check {
-                    tree: "+a+b".into(),
-                },
-                Fault::NoFailedJob,
-            )],
+            vec![of(Subject::Check { tree: id("+a+b") }, Fault::NoFailedJob)],
         ),
         (
             "failure with an empty job name",
             |_, _, facts| {
-                facts.checks.insert("+a+b".into(), failed(&["types", ""]));
+                facts.checks.insert(id("+a+b"), failed(&["types", ""]));
             },
-            vec![of(
-                Subject::Check {
-                    tree: "+a+b".into(),
-                },
-                Fault::EmptyName,
-            )],
+            vec![of(Subject::Check { tree: id("+a+b") }, Fault::EmptyName)],
         ),
         (
             "check of an empty tree",
@@ -400,7 +413,7 @@ fn one_refusal_names_every_member_and_every_fault() {
                 fault: Fault::NoConflictPath,
             },
             Refusal {
-                subject: Subject::Check { tree: "+b".into() },
+                subject: Subject::Check { tree: id("+b") },
                 fault: Fault::NoFailedJob,
             },
         ])
@@ -452,12 +465,12 @@ fn ask_join(tree: &str, name: &str) -> Answer {
 }
 
 fn ask_check(tree: &str) -> Answer {
-    Answer::Check { tree: tree.into() }
+    Answer::Check { tree: id(tree) }
 }
 
 fn review(tree: &str, kept: &[&str], aside: Vec<Aside>) -> Answer {
     Answer::Review {
-        tree: tree.into(),
+        tree: id(tree),
         kept: kept.iter().map(|name| branch(name)).collect(),
         aside,
     }
@@ -525,7 +538,7 @@ fn a_batch_ends_the_same_as_when_the_conflicting_member_was_never_in_it() {
         matches!(
             with_b.last(),
             Some(Answer::Review { tree, kept, .. })
-                if tree == "+a+c" && *kept == [branch("a"), branch("c")]
+                if *tree == id("+a+c") && *kept == [branch("a"), branch("c")]
         ),
         "{with_b:?}"
     );
@@ -579,17 +592,17 @@ fn a_moved_base_or_a_moved_member_voids_the_joins_made_before() {
         review("+a+b", &["a", "b"], vec![])
     );
     let moved_base = Base {
-        commit: "base-commit-2".into(),
-        tree: "base-2".into(),
+        commit: id("base-commit-2"),
+        tree: id("base-2"),
     };
     assert_eq!(next(&moved_base, &members, &made), ask_join("base-2", "a"));
     let mut moved = members;
-    moved[1].branch.head = "head-b-2".into();
-    moved[1].tree = "alone-b-2".into();
+    moved[1].branch.head = id("head-b-2");
+    moved[1].tree = id("alone-b-2");
     assert_eq!(
         next(&old_base, &moved, &made),
         Answer::Join(Join {
-            onto: "+a".into(),
+            onto: id("+a"),
             member: moved[1].branch.clone(),
         })
     );
@@ -893,38 +906,50 @@ fn a_member_whose_conflict_partner_fails_is_joined_again() {
     );
 }
 
+fn grown(mask: u64) -> String {
+    if mask == 0 {
+        id("base")
+    } else {
+        format!("c{mask:039x}")
+    }
+}
+
+fn alone(place: usize) -> String {
+    format!("a{:039x}", 1_u64 << place)
+}
+
+fn mask(tree: &str) -> u64 {
+    tree.strip_prefix(['a', 'c'])
+        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .unwrap_or(0)
+}
+
 #[test]
 fn the_named_member_always_turns_a_passing_tree_into_a_failing_tree() {
     let names = ["a", "b", "c", "d"];
-    let chain = ["base", "+a", "+a+b", "+a+b+c", "+a+b+c+d"];
     let members = names.map(|name| member(name, &[name]));
+    let place = |name: &str| names.iter().position(|one| *one == name).unwrap_or(64);
     for pattern in 0..16_u32 {
-        let fails = |index: usize| index == 4 || pattern & (1 << index) != 0;
+        let fails = |joined: usize| joined == 4 || pattern & (1 << joined) != 0;
+        let job = |joined: usize| format!("fails-with-{joined}");
         let answers = play(
             &members,
             facts(&[], &[]),
-            |join| {
-                let next = names
-                    .iter()
-                    .position(|name| *name == join.member.name)
-                    .filter(|place| chain[*place] == join.onto)
-                    .map(|place| chain[place + 1].to_owned());
-                Joined::Tree(next.unwrap_or_else(|| format!("{}/{}", join.onto, join.member.name)))
-            },
-            |tree| match chain.iter().position(|known| *known == tree) {
-                Some(index) if fails(index) => failed(&[tree]),
+            |join| Joined::Tree(grown(mask(&join.onto) | 1 << place(&join.member.name))),
+            |tree| match (0..=4).find(|joined| grown((1 << joined) - 1) == tree) {
+                Some(joined) if fails(joined) => failed(&[&job(joined)]),
                 _ => Checked::Passed,
             },
         );
         let named = match answers.last() {
-            Some(Answer::BaseFails { jobs }) => fails(0) && *jobs == ["base"],
+            Some(Answer::BaseFails { jobs }) => fails(0) && *jobs == [job(0)],
             Some(Answer::Review { aside, .. }) => (0..4).any(|place| {
                 !fails(place)
                     && fails(place + 1)
                     && matches!(
                         aside.as_slice(),
                         [found] if found.member.name == names[place]
-                            && found.cause == Cause::Jobs(vec![chain[place + 1].into()])
+                            && found.cause == Cause::Jobs(vec![job(place + 1)])
                     )
             }),
             _ => false,
@@ -973,10 +998,11 @@ impl World {
                     }
                 }
                 let mut made = member(&place.to_string(), &[]);
-                made.own_base = match own[place] {
+                made.tree = alone(place);
+                made.own_base = id(&match own[place] {
                     Own::ThisBase => "base".into(),
                     Own::OlderBase(_) => format!("base-before-{place}"),
-                };
+                });
                 made.paths = paths;
                 made
             })
@@ -1004,19 +1030,14 @@ impl World {
 
     fn tree(&self, inside: &[usize]) -> String {
         match inside {
-            [only] if self.own[*only] == Own::ThisBase => format!("alone-{only}"),
-            _ => inside
-                .iter()
-                .fold("base".into(), |tree, place| format!("{tree}+{place}")),
+            [only] if self.own[*only] == Own::ThisBase => alone(*only),
+            _ => grown(inside.iter().map(|place| 1 << place).sum()),
         }
     }
 
     fn inside(&self, tree: &str) -> Vec<usize> {
-        let names = tree.strip_prefix("alone-").or(tree.strip_prefix("base"));
-        names
-            .into_iter()
-            .flat_map(|names| names.split('+'))
-            .filter_map(|name| name.parse().ok())
+        (0..self.members.len())
+            .filter(|place| mask(tree) & (1 << place) != 0)
             .collect()
     }
 
@@ -1070,7 +1091,7 @@ impl World {
             ..Facts::default()
         };
         if base_known {
-            known.checks.insert("base".into(), Checked::Passed);
+            known.checks.insert(id("base"), Checked::Passed);
         }
         play(
             &self.members,
