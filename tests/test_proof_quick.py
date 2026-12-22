@@ -9,6 +9,7 @@ from typing import cast
 
 import agent_hooks
 import change_size
+import failed_gates
 import gate_cache
 import plan_tests
 import process_group
@@ -539,6 +540,10 @@ def test_a_wrong_row_is_judged_again_in_each_quick_run(
     assert _ran(starts) == PROOF
 
 
+def _no_note(*_: object) -> None:
+    pass
+
+
 @pytest.mark.parametrize("plan", ["no row", "no fix"])
 def test_a_quick_run_with_no_row_does_no_added_work(
     repository: Path, quick: Quick, monkeypatch: pytest.MonkeyPatch, plan: str
@@ -559,7 +564,7 @@ def test_a_quick_run_with_no_row_does_no_added_work(
 
     sys.addaudithook(watch)
     try:
-        for note in (lambda *_: None, real, lambda *_: None, real):
+        for note in (_no_note, real, _no_note, real):
             monkeypatch.setattr(plan_tests, "note_regression_rows", note)
             seen.clear()
             assert quick("Ready") == (False, [])
@@ -569,3 +574,18 @@ def test_a_quick_run_with_no_row_does_no_added_work(
     assert counts[2][1] == counts[3][1]
     if plan == "no row":
         assert counts[2] == counts[3]
+
+
+def test_the_stop_summary_keeps_a_failed_proof_beside_a_failed_gate() -> None:
+    proof = f"`{TAX}` passes on the code before the fix at `0123456789ab`."
+    log = (
+        "OUTPUT ./lint\nlint bad\n"
+        "FAIL lint (exit 1; elapsed 1.0s; limit 600s per command) @ .\n"
+        f"FAIL {proof}\n{FAILED}\n"
+        "Hard Eng: every failure of this run (2):\n"
+        f"  gate failed: ./lint\n  regression proof failed: {proof}\n"
+        "Hard Eng: verification failed in ./lint; the next stage is blocked.\n"
+    )
+    assert failed_gates.failure_summary(log) == (
+        f"Failed gates: lint\nlint bad\n  regression proof failed: {proof}\n"
+    )
