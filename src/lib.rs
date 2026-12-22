@@ -15,7 +15,6 @@ pub mod graph;
 pub mod host;
 pub mod install;
 pub mod jobs;
-pub mod jsonc;
 pub mod key;
 pub mod origin;
 pub mod owed;
