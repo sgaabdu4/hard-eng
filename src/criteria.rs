@@ -1,12 +1,10 @@
+use crate::forms::{self, ToldFault};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 const FILE_FIELDS: [&str; 5] = ["schema_version", "outcome", "scope", "undo", "criteria"];
 const ROW_FIELDS: [&str; 3] = ["id", "text", "proof"];
-const NAME_MARKS: &str = "._-/+@#=";
-const NAME_LENGTH: usize = 128;
-const PATH_MARKS: &str = " ._-+@~#%=,()[]{}!$&'";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moment {
@@ -168,33 +166,11 @@ pub enum Verdict {
     Blocked,
 }
 
-fn is_plain(path: &str) -> bool {
-    let may_pass = |c: char| c.is_ascii_alphanumeric() || PATH_MARKS.contains(c);
-    path.split('/').all(|part| {
-        !matches!(part, "" | "." | "..")
-            && !part.starts_with(' ')
-            && !part.ends_with(' ')
-            && part.chars().all(may_pass)
-    })
-}
-
-fn holds_stray_control(text: &str) -> bool {
-    text.replace("\r\n", "\n")
-        .contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t'))
-}
-
-fn is_name(text: &str) -> bool {
-    let may_pass = |c: char| c.is_ascii_alphanumeric() || NAME_MARKS.contains(c);
-    text.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && text.chars().all(may_pass)
-        && text.len() <= NAME_LENGTH
-}
-
 fn bad_paths(tree: Tree, paths: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
     let (plain, odd): (Vec<_>, Vec<_>) = paths
         .iter()
         .enumerate()
-        .partition(|(_, path)| is_plain(path));
+        .partition(|(_, path)| forms::is_path(path));
     let folders: BTreeSet<&str> = plain
         .iter()
         .flat_map(|(_, path)| {
@@ -221,7 +197,10 @@ impl Facts {
         head: BTreeSet<String>,
         rules: BTreeSet<String>,
     ) -> Result<Facts, Vec<BadFact>> {
-        let bad_rules = rules.iter().enumerate().filter(|(_, rule)| !is_name(rule));
+        let bad_rules = rules
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| !forms::is_name(rule));
         let bad: Vec<BadFact> = bad_paths(Tree::Base, &base)
             .chain(bad_paths(Tree::Head, &head))
             .chain(bad_rules.map(|(index, _)| BadFact::NotRuleId { index }))
@@ -491,15 +470,15 @@ impl<'a> Walk<'a> {
 
     fn text(&mut self, field: Field, json: &Json) -> Option<String> {
         let text = self.filled_text(field, json)?;
-        let has_word = text.contains(|c: char| c.is_ascii_alphanumeric());
-        let has_stray = holds_stray_control(&text);
-        if !has_word {
-            self.fault(field, Reason::Empty);
+        let faults = forms::told_faults(&text);
+        for fault in &faults {
+            let reason = match fault {
+                ToldFault::NoWord => Reason::Empty,
+                ToldFault::StrayControl => Reason::StrayControl,
+            };
+            self.fault(field, reason);
         }
-        if has_stray {
-            self.fault(field, Reason::StrayControl);
-        }
-        (has_word && !has_stray).then_some(text)
+        faults.is_empty().then_some(text)
     }
 
     fn list<'j>(&mut self, field: Field, json: &'j Json) -> &'j [Json] {
@@ -638,7 +617,7 @@ impl<'a> Walk<'a> {
 
     fn rule(&mut self, field: Field, json: &Json) -> Option<String> {
         let rule = self.filled_text(field, json)?;
-        if !is_name(&rule) {
+        if !forms::is_name(&rule) {
             self.fault(field, Reason::NotRuleId);
             return None;
         }
@@ -650,7 +629,7 @@ impl<'a> Walk<'a> {
 
     fn path(&mut self, field: Field, json: &Json) -> Option<String> {
         let path = self.filled_text(field, json)?;
-        if !is_plain(&path) {
+        if !forms::is_path(&path) {
             self.fault(field, Reason::NotPlainPath);
             return None;
         }
