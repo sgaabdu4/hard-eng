@@ -62,8 +62,7 @@ def test_the_join_needs_the_report_of_each_shard(
     count: int,
 ) -> None:
     for number in range(1, count + 1):
-        lines = {number} if number <= 10 else {1}
-        reports = (junit_text(f"case_{number}"), cov_json(lines))
+        reports = (junit_text(f"case_{number}"), cov_json({number}, count))
         keep_shard(merge_project, number, ".", [f"tests/test_{number}.py"], reports)
     groups = merge_group(".", count)
     assert run_merge(runner, groups) is False
@@ -72,7 +71,7 @@ def test_the_join_needs_the_report_of_each_shard(
         str(number) for number in range(1, count + 1)
     ]
     covered = json.loads((merge_project / "c.json").read_text())["files"]["lib.py"]
-    assert covered["executed_lines"] == list(range(1, 11))
+    assert covered["executed_lines"] == list(range(1, count + 1))
     (merge_project / f"coverage/shards/{count}/j.xml").unlink()
     capsys.readouterr()
     assert run_merge(runner, groups) is True
