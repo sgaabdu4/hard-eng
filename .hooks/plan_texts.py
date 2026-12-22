@@ -4,27 +4,22 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from gate_config import changed_files
 from plans import is_plan_path
 from project_files import keep
 
 
-def judged_plans(root: Path, head: str = "HEAD") -> list[Path]:
-    """The plans that a check judges: the checkout's, or those that `head` holds when a caller names it."""
-    if head == "HEAD":
-        from plans import plan_files
-
-        return plan_files(root)
+def held_plans(root: Path, head: str) -> list[Path]:
+    """The plans that the commit `head` holds."""
     return list(
         keep(
             "listings",
-            ("judged_plans", str(root), head),
-            lambda: _held_plans(root, head),
+            ("held_plans", str(root), head),
+            lambda: _listed_plans(root, head),
         )
     )
 
 
-def _held_plans(root: Path, head: str) -> list[Path]:
+def _listed_plans(root: Path, head: str) -> list[Path]:
     listed = subprocess.check_output(
         ["git", "ls-tree", "-r", "-z", "--full-tree", head], cwd=root, text=True
     )
@@ -36,10 +31,8 @@ def _held_plans(root: Path, head: str) -> list[Path]:
     )
 
 
-def judged_changed(root: Path, point: str, head: str = "HEAD") -> set[str] | None:
-    """The files a check judges as changed since `point`: against the checkout, or `head` when a caller names it."""
-    if head == "HEAD":
-        return changed_files(root, point)
+def held_changed(root: Path, point: str, head: str) -> set[str]:
+    """The files that differ between `point` and the commit `head`."""
     listed = subprocess.check_output(
         ["git", "diff", "--name-only", "--no-renames", "-z", point, head, "--"],
         cwd=root,

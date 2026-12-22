@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
-from plan_texts import judged_changed, judged_plans
+from plan_parent import judged_changed, judged_plans
 from plans import _parse_sections, judged_text, plain_path
 from py_test_boundaries import has_py_test, py_case_unresolvable
 from test_boundaries import (

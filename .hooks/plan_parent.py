@@ -31,8 +31,29 @@ def parent_name(path: Path, text: str | None = None) -> str | None:
     return found[0] if found else None
 
 
+def judged_plans(root: Path, head: str = "HEAD") -> list[Path]:
+    """The plans that a check judges: the checkout's, or those that `head` holds when a caller names it."""
+    if head == "HEAD":
+        from plans import plan_files
+
+        return plan_files(root)
+    from plan_texts import held_plans
+
+    return held_plans(root, head)
+
+
+def judged_changed(root: Path, point: str, head: str = "HEAD") -> set[str] | None:
+    """The files a check judges as changed since `point`: against the checkout, or `head` when a caller names it."""
+    if head == "HEAD":
+        from gate_config import changed_files
+
+        return changed_files(root, point)
+    from plan_texts import held_changed
+
+    return held_changed(root, point, head)
+
+
 def find_plan(root: Path, name: str, head: str = "HEAD") -> Path | None:
-    from plan_texts import judged_plans
 
     wanted = PurePosixPath(name).as_posix().lower()
     return next(

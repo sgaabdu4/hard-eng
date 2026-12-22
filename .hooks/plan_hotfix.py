@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from plan_texts import batch_git_texts, judged_changed, judged_plans
+from plan_parent import judged_changed, judged_plans
 from plans import (
     BACKTICKED_TEXT,
     is_plan_capture,
@@ -63,7 +63,7 @@ def follow_up(
     return found, None
 
 
-def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
+def _size(root: Path, span: list[str], names: list[str], head: str) -> tuple[int, int]:
     if not names:
         return 0, 0
     done = subprocess.run(
@@ -78,7 +78,7 @@ def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
         added, removed, name = entry.split("\t", 2)
         lines += int(added) + int(removed) if added != "-" else 0
         counted.add(name)
-    for name in set(names) - counted if len(span) == 1 else ():
+    for name in set(names) - counted if head == "HEAD" else ():
         path = root / name
         lines += (
             len(path.read_text(errors="replace").splitlines()) if path.is_file() else 0
@@ -163,7 +163,7 @@ def own_problems(
             f"{plan}: Hotfix — the change touches {outside[0]}{more}, which no step "
             "names; name it in a step, or move that work to the follow-up plan"
         )
-    files, lines = _size(root, span, diff)
+    files, lines = _size(root, span, diff, head)
     if files > HOTFIX_FILES or lines > HOTFIX_LINES:
         problems.append(
             f"{plan}: Hotfix — the change has {lines} changed lines in {files} files, "
@@ -268,6 +268,8 @@ def _hotfix_plans(root: Path, head: str) -> list[tuple[str, str]]:
         return [
             (name, judged_text(root, name)) for name in names if _is_hotfix(root / name)
         ]
+    from plan_texts import batch_git_texts
+
     held = batch_git_texts(root, [f"{head}:{name}" for name in names])
     texts = ((name, held.get(f"{head}:{name}", "")) for name in names)
     return [(name, text) for name, text in texts if is_hotfix_text(text)]
