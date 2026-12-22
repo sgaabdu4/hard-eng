@@ -186,19 +186,6 @@ def current_head(root: Path) -> str:
     return found.stdout.strip()
 
 
-def built_commit(candidate: Path, tip: str) -> str | None:
-    """The update worktree is private, so its new HEAD is the updater's commit; a repair keeps the revision and needs its subject."""
-    commit = current_head(candidate)
-    if not commit or commit == tip:
-        return None
-    if revision_at(candidate, commit) != revision_at(candidate, tip):
-        return commit
-    subject = subprocess.check_output(
-        ["git", "log", "-1", "--format=%s", commit], cwd=candidate, text=True
-    )
-    return commit if subject.strip() == REPAIR_SUBJECT else None
-
-
 def tree_entries(
     root: Path, command: list[str], column: int, names: list[str]
 ) -> dict[str, tuple[str, str]]:
@@ -634,21 +621,12 @@ def repair_checkout(root: Path, previous: str) -> tuple[str, frozenset[str]]:
     return f"This checkout: {'; '.join(notes)}." if notes else "", added
 
 
-def failure_kind(error: Exception) -> type[Exception]:
-    """The base class a caller catches for this error; each takes one message."""
-    from update_checkout import UpdateWorktreeBlocked
-
-    for kind in (UpdateWorktreeBlocked, subprocess.SubprocessError, OSError, TypeError):
-        if isinstance(error, kind):
-            return kind
-    return ValueError
-
-
 def prepare_update(
     root: Path, repair: bool = False, *, take_update: bool = False
 ) -> str:
     """Build the update as one commit on its own branch from the remote base; it first undoes what earlier reruns left in the main hooks folder."""
     from stale_updates import settle_worktree_hook
+    from update_checkout import failure_kind
 
     settle_worktree_hook(root)
     note = ""
@@ -787,6 +765,7 @@ def build_update(
     from local_edits import refuse_untracked_overlap
     from update import update
     from update_checkout import (
+        built_commit,
         land_prepared_update,
         read_update_checkout,
         refuse_changed_checkout,
