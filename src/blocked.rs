@@ -1,3 +1,4 @@
+use crate::forms::{is_digest, is_job_or_provider_name, is_object_id};
 use serde::de::value::{Error as WordError, StrDeserializer};
 use serde::de::{IntoDeserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -468,18 +469,18 @@ impl<'a> Draft<'a> {
         let is_empty = self.causes.as_ref().is_some_and(Vec::is_empty);
         found.holds(!is_empty, Problem::Value("causes"));
         for cause in self.causes.iter().flatten() {
-            found.form(cause.job, is_name, "causes.job");
-            found.form(cause.provider, is_name, "causes.provider");
+            found.form(cause.job, is_job_or_provider_name, "causes.job");
+            found.form(cause.provider, is_job_or_provider_name, "causes.provider");
         }
-        found.form(self.tree, is_object, "tree");
-        found.form(self.base, is_object, "base");
+        found.form(self.tree, is_object_id, "tree");
+        found.form(self.base, is_object_id, "base");
         found.form(self.settings, is_digest, "settings");
         for done in self.done.iter().flatten() {
-            found.form(done.job, is_name, "done.job");
+            found.form(done.job, is_job_or_provider_name, "done.job");
             found.form(done.inputs, is_digest, "done.inputs");
         }
         for left in self.left.iter().flatten() {
-            found.form(left.job, is_name, "left.job");
+            found.form(left.job, is_job_or_provider_name, "left.job");
         }
         if found.passed(&["left", "left.needs_blocked"]) {
             found.holds(has_waiting_job(self), Problem::Value("left"));
@@ -646,7 +647,7 @@ fn own_next(draft: &Draft<'_>) -> Option<Vec<Next>> {
 }
 
 fn are_names(names: &[String]) -> bool {
-    names.iter().all(|name| is_name(name))
+    names.iter().all(|name| is_job_or_provider_name(name))
 }
 
 /// The one door of the lists of now.
@@ -664,7 +665,7 @@ fn list_faults(known: &Known<'_>) -> impl Iterator<Item = (Refusal, Problem)> {
 
 fn faults_now(known: &Known<'_>, inputs: &BTreeMap<String, String>) -> BTreeSet<Refusal> {
     let mut why: BTreeSet<Refusal> = list_faults(known).map(|(refusal, _)| refusal).collect();
-    if !inputs.keys().all(|name| is_name(name)) {
+    if !inputs.keys().all(|name| is_job_or_provider_name(name)) {
         why.insert(Refusal::Job("inputs"));
     }
     if !inputs.values().all(|inputs| is_digest(inputs)) {
@@ -675,29 +676,6 @@ fn faults_now(known: &Known<'_>, inputs: &BTreeMap<String, String>) -> BTreeSet<
 
 fn holds(names: &[String], name: &str) -> bool {
     names.iter().any(|listed| listed == name)
-}
-
-fn is_hex(text: &str) -> bool {
-    text.bytes()
-        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn is_object(text: &str) -> bool {
-    matches!(text.len(), 40 | 64) && is_hex(text)
-}
-
-fn is_digest(text: &str) -> bool {
-    text.len() == 64 && is_hex(text)
-}
-
-fn is_name(text: &str) -> bool {
-    text.len() <= 64
-        && text.split('-').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -967,12 +945,12 @@ pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, BTreeSet<
             Attempt::Finished | Attempt::Running => {}
         }
     }
-    let are_jobs = jobs.iter().all(|name| is_name(name));
+    let are_jobs = jobs.iter().all(|name| is_job_or_provider_name(name));
     let faults: BTreeSet<Fault> = [
         (!is_runner && approved.is_empty(), Fault::NoApprovedProvider),
         (!are_names(approved), Fault::ProviderName("approved")),
         (
-            !providers.iter().all(|name| is_name(name)),
+            !providers.iter().all(|name| is_job_or_provider_name(name)),
             Fault::ProviderName("attempts"),
         ),
         (!are_jobs, Fault::JobName),
@@ -1118,7 +1096,7 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         .map_err(|problems| why.insert(Refusal::Unreadable(problems)))
         .ok();
     for (id, field) in [(tree, "tree"), (base, "base")] {
-        if !is_object(id) {
+        if !is_object_id(id) {
             why.insert(Refusal::Object(field));
         }
     }
@@ -1126,12 +1104,12 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
     if !are_digests {
         why.insert(Refusal::Settings);
     }
-    let is_form = provider.is_none_or(is_name);
+    let is_form = provider.is_none_or(is_job_or_provider_name);
     if !is_form {
         why.insert(Refusal::ProviderName("provider"));
     }
 
-    if is_object(tree) && is_object(base) && tree.len() != base.len() {
+    if is_object_id(tree) && is_object_id(base) && tree.len() != base.len() {
         why.insert(Refusal::Object("base"));
     }
     if are_digests && settings != base_settings {
