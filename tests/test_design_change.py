@@ -26,6 +26,7 @@ MOCKUP = "mockup ![Mockup](design/spinner.png)"
 ENTRY = f"Controls: Spinner — new `{SPINNER}` — {MOCKUP}"
 ASKED = 'Decision: add "{0}" — asked "Add the new part {0}?", the owner said "yes" 2026-12-22'
 YES = ASKED.format("PromoSpinner")
+FOLDER = 'Decision: add "{0}" — asked "Add the folder {0} to the library?", the owner said "yes" 2026-12-22'
 HEADER = "HE-UI-SOURCE: A person says yes"
 NO_YES = "has no yes from a person"
 NO_ENTRY = "has no `new` entry"
@@ -33,20 +34,25 @@ YES_STEP = (
     "In a web library, move each name that draws nothing on the screen to a `.ts` file. "
     "With no person to answer, remove the new part and use the other parts in UI-LIBRARY.md. "
     "Write in the plan which part you want. "
-    "When a person can answer, show them a picture of the part and ask. "
+    "When a person can answer, show them a picture of the part. "
+    "Ask the question in the form below, word for word. "
     "Then write their answer in the ux_reference section of the plan: "
     '`Decision: add "<part>" — asked "Add the new part <part>?", '
     'the owner said "yes" <YYYY-MM-DD>` '
     "One question can ask for several parts: "
     '`Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", '
-    'the owner said "yes" <YYYY-MM-DD>`'
+    'the owner said "yes" <YYYY-MM-DD>` '
+    "For three parts, ask: `Add the new parts <part A>, <part B> and <part C>?`"
 )
 ENTRY_STEP = (
     "Add one for each file to the `Controls:` line of the plan, with `; ` between two entries: "
     "<control> — new `<file>` — mockup ![<name>](<image in the repository>)"
 )
 FOLDER_STEP = (
-    "Remove the entry, or show the person the folder and the parts in it, and ask. "
+    "Remove the entry, or show the person the folder and the parts in it. "
+    "Ask the question in the form below, word for word. "
+    "A ux_reference section that is `N/A` must first become the full section of "
+    ".agents/skills/he-plan/references/ux.md. "
     "Then write their answer in the ux_reference section of the plan: "
     '`Decision: add "<entry>" — asked "Add the folder <entry> to the library?", '
     'the owner said "yes" <YYYY-MM-DD>`'
@@ -525,7 +531,7 @@ def test_a_library_entry_needs_a_recorded_yes(
     root = project(tmp_path)
     write(root, {"hard-eng.gates.json": gates(library)})
     if agreed is not None:
-        write(root, {"PLAN.md": plan(*map(ASKED.format, agreed))})
+        write(root, {"PLAN.md": plan(*map(FOLDER.format, agreed))})
     found = findings(root)
     assert len(found) == len(refused), found
     for entry, line in zip(refused, found, strict=True):
