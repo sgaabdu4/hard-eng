@@ -558,6 +558,22 @@ def test_only_the_command_in_hard_eng_reads_action_pins(
     assert asked and not [url for url in asked if "owner/tool" in url]
 
 
+def test_the_command_loads_no_action_pin_module_in_an_installed_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from project_files import SOURCE_FILE
+
+    root = pin_repository(tmp_path)
+    (root / SOURCE_FILE).write_text("{}\n")
+    monkeypatch.setattr(tool_pins, "fetch_json", replies())
+    monkeypatch.setattr(tool_pins, "TOOL_HOLDS", [])
+    monkeypatch.delitem(sys.modules, "action_pins")
+    assert tool_pins.tool_pins_command(root) == 0
+    assert "action_pins" not in sys.modules
+
+
 def test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
