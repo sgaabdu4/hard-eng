@@ -31,7 +31,7 @@ const markFirst = (entry) => {
   CLEAR_JS
   WORDS_JS
   const there = [...document.querySelectorAll("h1,h2," + CONTROLS_JSON)].filter(seen);
-  for (const el of there) firstFrame.words.set(el, el.matches("h1,h2") && inFirst(el) ? wordsOf(el) : "");
+  for (const el of there) if (el.matches("h1,h2") && inFirst(el)) firstFrame.words.set(el, wordsOf(el));
   firstFrame.marks = there.length;
 };
 const HOLD = HOLD_MS;
@@ -248,7 +248,7 @@ def settle_script(storage: bool = False) -> str:
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged, with a mark on one that failed; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are marked, with the words of each heading of the first screen (`__heFirst`)."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged, with a mark on one that failed; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are counted, and the words of each heading of the first screen are kept (`__heFirst`)."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )
