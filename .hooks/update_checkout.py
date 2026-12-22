@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from gate_config import DEBT_FILE, SOURCE_FILE
+from local_edits import edits_back
 from project_files import UPDATE_BRANCH, UPDATE_REF, git_folder, update_branch_tip
 from submodules import MovedPin, query
 from update_runner import (
@@ -446,12 +447,11 @@ def save_worktree_edits(
                 f"Save the commit in {nested} on a branch and restore its recorded checkout, then rerun `python3 .hooks/hard-eng.py update`."
             )
     if has_intent_to_add(worktree):
-        step = f"Keep the intent-to-add edits in {worktree} on their own branch with `{keep_branch}`"
-    else:
-        command = stash_command(worktree)
-        step = f"Save the edits in {worktree} with `{command}`"
+        return UpdateWorktreeBlocked(
+            f"Keep the intent-to-add edits in {worktree} on their own branch with `{keep_branch}`, then rerun `python3 .hooks/hard-eng.py update`."
+        )
     return UpdateWorktreeBlocked(
-        f"{step}, then rerun `python3 .hooks/hard-eng.py update`."
+        f"Save the edits in {worktree} with `{stash_command(worktree)}`, {edits_back(worktree, holder)}"
     )
 
 
@@ -627,7 +627,7 @@ def reattachment_step(worktree: Path) -> str:
         "--ignore-submodules=all",
     )
     if edits:
-        attach = f"{stash_command(worktree)} && {attach}"
+        return f"Run `{stash_command(worktree)} && {attach}` to restore the update checkout, then {edits_back(worktree, worktree)}"
     return f"Run `{attach}` to restore the update checkout."
 
 
