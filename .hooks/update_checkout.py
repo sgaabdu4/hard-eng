@@ -12,6 +12,7 @@ from update_runner import (
     REPAIR_SUBJECT,
     UP_TO_DATE,
     UPDATE_COMMAND,
+    current_head,
     last_result,
     ready_message,
     revision_at,
@@ -290,6 +291,27 @@ def has_intent_to_add(worktree: Path) -> bool:
         return False
     staged = query(None, worktree, *diff, "--ita-invisible-in-index")
     return staged is None or visible != staged
+
+
+def built_commit(candidate: Path, tip: str) -> str | None:
+    """The update worktree is private, so its new HEAD is the updater's commit; a repair keeps the revision and needs its subject."""
+    commit = current_head(candidate)
+    if not commit or commit == tip:
+        return None
+    if revision_at(candidate, commit) != revision_at(candidate, tip):
+        return commit
+    subject = subprocess.check_output(
+        ["git", "log", "-1", "--format=%s", commit], cwd=candidate, text=True
+    )
+    return commit if subject.strip() == REPAIR_SUBJECT else None
+
+
+def failure_kind(error: Exception) -> type[Exception]:
+    """The base class a caller catches for this error; each takes one message."""
+    for kind in (UpdateWorktreeBlocked, subprocess.SubprocessError, OSError, TypeError):
+        if isinstance(error, kind):
+            return kind
+    return ValueError
 
 
 def save_worktree_edits(
