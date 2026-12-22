@@ -28,16 +28,8 @@ pub(crate) fn object(text: &str) -> Result<Object, String> {
         tokens: true,
     };
     let form = ParseOptions {
-        allow_comments: true,
-        allow_trailing_commas: true,
-        allow_loose_object_property_names: false,
         allow_missing_commas: false,
-        allow_single_quoted_strings: false,
-        allow_hexadecimal_numbers: false,
-        allow_unary_plus_numbers: false,
-        allow_bare_decimal_point_numbers: false,
-        allow_non_finite_numbers: false,
-        allow_extended_string_escapes: false,
+        ..ParseOptions::default()
     };
     let parsed = parse_to_ast(text, &collect, &form).map_err(|why| why.to_string())?;
     let mut end = 0;
