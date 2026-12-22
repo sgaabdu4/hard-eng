@@ -3,7 +3,7 @@ use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
 use hard_eng::blocked::{
     Answer, Attempt, Blocked, Cause, Done, Facts, Fault, Handoff, Kind, Known, Left, Next, Now,
-    Owner, Problem, Refusal, Uses, Work, answer, resume,
+    Owner, Problem, Refusal, Saved, Uses, Work, answer, resume,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,7 +125,7 @@ fn build(facts: &Facts) -> Result<Blocked, Problem> {
     Blocked::new(facts.clone(), &lists().known())
 }
 
-fn read(value: &Value) -> Result<Facts, Problem> {
+fn read(value: &Value) -> Result<Saved, Problem> {
     Blocked::from_json(&value.to_string())
 }
 
@@ -227,8 +227,8 @@ fn each_shape_reads_back_as_written() -> Outcome {
         let record = build(&shape)?;
         assert_eq!(record.facts(), &shape);
         let text = record.to_json()?;
-        assert_eq!(Blocked::from_json(&text)?, shape);
-        assert_eq!(read(&serde_json::from_str(&text)?)?, shape);
+        assert_eq!(Blocked::from_json(&text)?.facts(), &shape);
+        assert_eq!(read(&serde_json::from_str(&text)?)?.facts(), &shape);
     }
     Ok(())
 }
@@ -571,7 +571,7 @@ fn a_name_off_the_lists_is_never_built_and_a_record_that_holds_it_is_still_read(
             if field == "causes.provider" {
                 change(&mut value, "/causes/1/provider", json!("1"))?;
             }
-            let facts = read(&value)?;
+            let facts = read(&value)?.facts().clone();
             let mut lists = lists();
             lists.approved.push("1".into());
             assert_eq!(
@@ -1571,6 +1571,37 @@ fn a_digest_of_another_job_keeps_nothing() -> Outcome {
         resumed(&case),
         runs(&[], &["lint", "types"], &["test"], &[], &[START_RUNNER])
     );
+    Ok(())
+}
+
+#[test]
+fn a_refused_resume_still_shows_what_to_do_by_the_lists_now() -> Outcome {
+    let mut case = case(&several_facts())?;
+    case.settings = digest('9');
+    assert_eq!(resumed(&case), Handoff::Refused(Refusal::Settings));
+    let saved = Blocked::from_json(&case.record)?;
+    assert_eq!(saved.facts(), &several_facts());
+    let all = [START_RUNNER, SIGN_IN, Next::DoLeftWork, WAIT_OR_CHOOSE];
+    for (approved, jobs, wanted) in [
+        (
+            &["provider-a", "provider-b"][..],
+            &["docs", "test"][..],
+            &all[..],
+        ),
+        (
+            &["provider-b"],
+            &["docs"],
+            &[START_RUNNER, Next::DoLeftWork, WAIT_OR_CHOOSE],
+        ),
+        (&["provider-a"], &["test"], &[START_RUNNER, SIGN_IN]),
+        (&["provider-c"], &["test"], &[START_RUNNER]),
+    ] {
+        let lists = Lists {
+            approved: approved.iter().map(|name| (*name).into()).collect(),
+            jobs: jobs.iter().map(|name| (*name).into()).collect(),
+        };
+        assert_eq!(saved.next(&lists.known()), wanted, "{approved:?} {jobs:?}");
+    }
     Ok(())
 }
 
