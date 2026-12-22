@@ -209,12 +209,15 @@ impl Batch {
     }
 
     /// The paths of a conflict do not prove its cause when another member changes how Git joins
-    /// them. Each reported path must also be in conflict when the member set aside joins one of the
-    /// causes alone. The decision proves the base only by such a join, so only members are asked.
+    /// them. The share of a cause is the reported paths in conflict when the member set aside joins
+    /// it alone; a path in conflict with the base alone is only in the share of the base. Each named
+    /// cause must have a share, and each reported path must be in one.
     fn proved(&mut self, kept: &[Branch], mut one: Aside) -> Result<Aside, Fault> {
-        let (reported, causes) = match (&one.cause, &one.with) {
-            (Cause::Paths(paths), With::Member(name)) => (paths, vec![name.clone()]),
-            (Cause::Paths(paths), With::Each(causes)) => (paths, causes.members().to_vec()),
+        let (reported, causes, with_base) = match (&one.cause, &one.with) {
+            (Cause::Paths(paths), With::Member(name)) => (paths, vec![name.clone()], false),
+            (Cause::Paths(paths), With::Each(causes)) => {
+                (paths, causes.members().to_vec(), causes.base())
+            }
             _ => return Ok(one),
         };
         let place = |branch: &Branch| self.members.iter().position(|one| one.branch == *branch);
@@ -223,16 +226,21 @@ impl Batch {
         };
         let earlier = kept.iter().filter(|kept| place(kept) < place(&one.member));
         let earlier = earlier.map(|kept| kept.name.clone()).collect();
-        let mut alone = match self.facts.joins.get(&self.on_base(&last)) {
+        let of_base = match self.facts.joins.get(&self.on_base(&last)) {
             Some(Joined::Conflict { paths }) => paths.clone(),
             _ => vec![],
         };
+        let mut shares = vec![];
         for cause in causes {
-            alone.extend(self.conflict_alone(&cause, &last)?);
+            let mut share = self.conflict_alone(&cause, &last)?;
+            share.retain(|path| !of_base.contains(path));
+            shares.push(share);
         }
-        if !reported.iter().all(|path| alone.contains(path))
-            && let Some(possible) = Possible::new(earlier, self.base_is_possible(&last))
-        {
+        shares.extend(with_base.then_some(of_base));
+        let has_share = |share: &Vec<String>| share.iter().any(|path| reported.contains(path));
+        let in_a_share = |path: &String| shares.iter().any(|share| share.contains(path));
+        let proved = shares.iter().all(has_share) && reported.iter().all(in_a_share);
+        if !proved && let Some(possible) = Possible::new(earlier, self.base_is_possible(&last)) {
             one.with = With::OneOf(possible);
         }
         Ok(one)
