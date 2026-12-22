@@ -824,8 +824,8 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
             row, key, inputs = facts[cand]
             same = _row_key(root, row, changed) == key
             if inputs and same and _row_inputs(root, gates, cand, _packages) == inputs:
-                entry = {"key": key, "inputs": inputs}
-                write_entry(folder / f"row-{key}.json", entry)
+                record: dict[str, object] = {"key": key, "inputs": inputs}
+                write_entry(folder / f"row-{key}.json", record)
     tally.ran += kept
     tally.kept += kept
     tally.report(len(problems))
