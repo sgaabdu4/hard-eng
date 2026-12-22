@@ -13,7 +13,7 @@ import run_recap
 from change_size import judged_point
 from dart_test_report import dart_event_lines
 from dependency_graph import failed_locks, gate_failed, setup_block
-from gate_config import TEST_FOLDERS, Gate, Group
+from gate_config import Gate, Group
 from gate_schedule import Check
 from gate_times import gate_budget
 from plan_order import RegressionCandidate
@@ -54,11 +54,11 @@ from regression_swift import (
     sync_xcode_test_sources,
     xcode_pbx_paths,
 )
+from run_recap import _all_test_groups, _is_test_input, _test_language
 from test_boundaries import JS_GROUPS
 from tool_setup import managed_command
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
-JS_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
 
 
 @dataclass(frozen=True)
@@ -101,28 +101,6 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def _parent_commit(root: Path, sha: str) -> str | None:
     done = _git(root, "rev-parse", "--verify", f"{sha}^")
     return done.stdout.strip() if done.returncode == 0 else None
-
-
-def _test_language(test_path: str) -> str | None:
-    suffix = PurePosixPath(test_path).suffix.lower()
-    if suffix == ".py":
-        return "python"
-    if suffix in JS_SUFFIXES:
-        return "javascript"
-    if suffix == ".dart":
-        return "dart"
-    if suffix == ".swift":
-        return "swift"
-    return None
-
-
-def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
-    return [
-        (group, gate)
-        for group in groups
-        for gate in group["checks"]
-        if gate.get("role") == "tests"
-    ]
 
 
 def _gate_positional_paths(root: Path, group: Group, gate: Gate) -> list[PurePosixPath]:
@@ -333,19 +311,6 @@ def _no_owner(
         tally.missing(root, owners, cand, shard)
     elif not tally.other_job(root, ranked[0], cand, shard):
         tally.owe(why, cand)
-
-
-def _is_test_input(rel: str) -> bool:
-    path = PurePosixPath(rel)
-    if {"vendor", "node_modules"} & set(path.parts):
-        return False
-    return (
-        any(p.lower() in TEST_FOLDERS or p.endswith("Tests") for p in path.parts[:-1])
-        or path.name == "conftest.py"
-        or path.name.startswith("test_")
-        or path.name.endswith("Tests.swift")
-        or path.stem.endswith(("_test", ".test", ".spec"))
-    )
 
 
 def _blob_at(root: Path, sha: str, rel: str) -> str | None:

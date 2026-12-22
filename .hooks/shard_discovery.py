@@ -9,7 +9,7 @@ from pathlib import Path
 
 from coverage_sources import file_sections
 from gate_config import Group
-from retry_forms import PYTEST_FILES
+from project_files import PYTEST_FILES
 
 OVERRIDE_OPTIONS = ("-o", "--override-ini")
 SKIP_TEST_DIRS = frozenset(
