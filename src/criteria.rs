@@ -138,13 +138,43 @@ pub enum Verdict {
     Blocked,
 }
 
+fn is_plain(path: &str) -> bool {
+    let odd = |c: char| matches!(c, '\\' | ':') || c.is_control();
+    path.split('/')
+        .all(|part| !matches!(part, "" | "." | "..") && !part.contains(odd))
+}
+
+fn bad_paths(tree: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
+    let folders: BTreeSet<&str> = tree
+        .iter()
+        .flat_map(|path| {
+            path.match_indices('/')
+                .filter_map(|(end, _)| path.get(..end))
+        })
+        .collect();
+    tree.iter().filter_map(move |path| {
+        if !is_plain(path) {
+            Some(BadFact::NotPlainPath(path.clone()))
+        } else if folders.contains(path.as_str()) {
+            Some(BadFact::Folder(path.clone()))
+        } else {
+            None
+        }
+    })
+}
+
 impl Facts {
     pub fn new(
         base: BTreeSet<String>,
         head: BTreeSet<String>,
         rules: BTreeSet<String>,
     ) -> Result<Facts, Vec<BadFact>> {
-        Ok(Facts { base, head, rules })
+        let bad: Vec<BadFact> = [&base, &head].into_iter().flat_map(bad_paths).collect();
+        if bad.is_empty() {
+            Ok(Facts { base, head, rules })
+        } else {
+            Err(bad)
+        }
     }
 }
 
@@ -349,17 +379,21 @@ impl<'a> Walk<'a> {
         None
     }
 
-    fn any_text(&mut self, field: &str, json: &Json) -> Option<String> {
-        if let Json::Text(text) = json {
-            return Some(text.clone());
+    fn filled_text(&mut self, field: &str, json: &Json) -> Option<String> {
+        let Json::Text(text) = json else {
+            self.fault(field, Reason::NotText);
+            return None;
+        };
+        if text.is_empty() {
+            self.fault(field, Reason::Empty);
+            return None;
         }
-        self.fault(field, Reason::NotText);
-        None
+        Some(text.clone())
     }
 
-    fn filled_text(&mut self, field: &str, json: &Json) -> Option<String> {
-        let text = self.any_text(field, json)?;
-        if text.is_empty() {
+    fn text(&mut self, field: &str, json: &Json) -> Option<String> {
+        let text = self.filled_text(field, json)?;
+        if !text.contains(|c: char| c.is_ascii_alphanumeric()) {
             self.fault(field, Reason::Empty);
             return None;
         }
@@ -399,7 +433,7 @@ impl<'a> Walk<'a> {
                 entries.iter(),
                 |walk, name, field, value| match name {
                     "id" => id = walk.id(field, value),
-                    "text" => text = walk.filled_text(field, value),
+                    "text" => text = walk.text(field, value),
                     _ => proof = walk.proof(field, value),
                 },
             );
@@ -424,7 +458,7 @@ impl<'a> Walk<'a> {
     }
 
     fn id(&mut self, field: &str, json: &Json) -> Option<String> {
-        let id = self.filled_text(field, json)?;
+        let id = self.text(field, json)?;
         if self.shared.contains(id.as_str()) {
             self.fault(field, Reason::SharedId(id.clone()));
         }
@@ -459,7 +493,7 @@ impl<'a> Walk<'a> {
             |walk, key, field, value| match key {
                 "kind" => walk.kind(key, field, value),
                 "file" => file = walk.test_file(field, value, kind),
-                "test" => name = walk.filled_text(field, value),
+                "test" => name = walk.text(field, value),
                 "rule" => rule = walk.rule(field, value),
                 "fixes" => fixes = walk.items(field, value, Self::fix),
                 _ => same_cause = walk.same_cause(field, value),
@@ -487,13 +521,9 @@ impl<'a> Walk<'a> {
 
     fn same_cause(&mut self, field: &str, json: &Json) -> Option<SameCause> {
         if matches!(json, Json::Text(_)) {
-            return self.filled_text(field, json).map(SameCause::Search);
+            return self.text(field, json).map(SameCause::Search);
         }
-        Some(SameCause::Places(self.items(
-            field,
-            json,
-            Self::filled_text,
-        )))
+        Some(SameCause::Places(self.items(field, json, Self::text)))
     }
 
     fn rule(&mut self, field: &str, json: &Json) -> Option<String> {
@@ -506,11 +536,7 @@ impl<'a> Walk<'a> {
 
     fn path(&mut self, field: &str, json: &Json) -> Option<String> {
         let path = self.filled_text(field, json)?;
-        let plain = !path.contains('\\')
-            && path
-                .split('/')
-                .all(|part| !part.is_empty() && part != "." && part != "..");
-        if !plain {
+        if !is_plain(&path) {
             self.fault(field, Reason::NotPlainPath(path));
             return None;
         }
@@ -598,7 +624,7 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
             "schema_version" => {}
             "criteria" => rows.extend(walk.list(field, value)),
             _ => {
-                walk.filled_text(field, value);
+                walk.text(field, value);
             }
         },
     );
