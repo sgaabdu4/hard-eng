@@ -625,14 +625,14 @@ def test_a_stopped_rescan_ranks_each_file_by_the_sum_of_its_passes(
 
 def broken_times_report(broken: str) -> JsonObject:
     """A finished scan with one pass for each file, a time-out on a.py and one broken field of the times."""
-    targets = [
+    targets: list[JsonObject] = [
         {"path": name, "num_bytes": 10, "run_time": spent, "match_times": [spent / 2]}
         for name, spent in [("a.py", 1.2), ("b.py", 0.5)]
     ]
     document = json.loads(json.dumps(report(BOTH, [timeout("a.py")])))
     time = document["time"]
     time["targets"] = targets
-    values = {
+    values: dict[str, JsonValue] = {
         "null-match-time": [None],
         "text-match-time": ["0.6"],
         "match-times-no-list": 0.6,
