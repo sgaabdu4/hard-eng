@@ -279,13 +279,18 @@ def semgrep_complete(
     return set(scanned), timeouts
 
 
-def scan_times(path: Path) -> dict[str, float]:
+def scan_times(path: Path, *, strict: bool = False) -> dict[str, float]:
     """The seconds that Semgrep spent on each file, from the timing targets of its report: a retry keeps the first scan's targets."""
     files: dict[str, float] = {}
     # Semgrep lists a file one time for each pass over it.
     for target in json.loads(path.read_text())["time"]["targets"]:
         if isinstance(spent := target.get("run_time"), int | float):
-            files[target["path"]] = files.get(target["path"], 0.0) + spent
+            try:
+                files[target["path"]] = files.get(target["path"], 0.0) + float(spent)
+            except OverflowError:
+                if strict:
+                    raise
+                files[target["path"]] = spent
     return files
 
 
@@ -417,8 +422,8 @@ def scan_costs(path: Path | None) -> tuple[dict[str, float], dict[str, float]]:
         for target in timing["targets"]:
             for rule, matched in zip(timing["rules"], target.get("match_times", [])):
                 rules[rule] = rules.get(rule, 0.0) + matched
-        return scan_times(path), rules
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return scan_times(path, strict=True), rules
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return {}, {}
 
 
