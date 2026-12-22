@@ -916,6 +916,119 @@ fn two_commits_or_the_base_with_one_id_are_refused() {
 }
 
 #[test]
+fn a_shared_id_is_refused_beside_an_ill_formed_base_id() {
+    let mut facts = faulty_facts();
+    facts.base.id = "base".into();
+    facts.commits[2].id = id(1);
+    assert_eq!(
+        Row::new(&facts),
+        Err(vec![
+            refusal(Place::BaseId, Why::Form),
+            refusal(Place::CommitId(2), Why::SameId),
+        ])
+    );
+}
+
+#[test]
+fn every_ill_formed_parent_is_refused_at_its_own_position() {
+    let good = id(0);
+    for (parents, positions) in [
+        (["bad", &good, &good], vec![0]),
+        ([&good, "bad", &good], vec![1]),
+        (["bad", "worse", &good], vec![0, 1]),
+        (["bad", &good, "worse"], vec![0, 2]),
+    ] {
+        let mut facts = faulty_facts();
+        facts.commits[0].parents = texts(&parents);
+        let want: Vec<Refused> = positions
+            .into_iter()
+            .map(|at| refusal(Place::Parent { commit: 0, at }, Why::Form))
+            .collect();
+        assert_eq!(Row::new(&facts), Err(want), "{parents:?}");
+    }
+}
+
+#[test]
+fn every_ill_formed_path_of_one_set_is_refused_at_its_own_position() {
+    let paths = set(&["/first", "good", "sub//last"]);
+    let mut facts = faulty_facts();
+    facts.fixes = paths.clone();
+    facts.base_row = base_row(FIRST).map(|old| BaseRowFacts {
+        fixes: paths.clone(),
+        ..old
+    });
+    facts.base.holders = paths.clone();
+    facts.commits[1].changes = paths.clone();
+    facts.commits[1].holders = paths;
+    let commit = 1;
+    let mut want = Vec::new();
+    for at in [0, 2] {
+        want.extend([
+            Place::Fix(at),
+            Place::BaseRowFix(at),
+            Place::BaseHolder(at),
+            Place::Change { commit, at },
+            Place::Holder { commit, at },
+        ]);
+    }
+    want.sort();
+    let want = want
+        .into_iter()
+        .map(|place| refusal(place, Why::Form))
+        .collect();
+    assert_eq!(Row::new(&facts), Err(want));
+}
+
+#[test]
+fn every_commit_id_may_have_64_digits() {
+    let long = |at: usize| format!("{at:064x}");
+    let mut facts = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    facts.base.id = long(0);
+    for (at, commit) in (1..).zip(&mut facts.commits) {
+        commit.id = long(at);
+        commit.parents = vec![long(at - 1)];
+    }
+    assert_eq!(
+        choose(&facts),
+        Choice::Replay {
+            commit: long(1),
+            name: NAME.into(),
+            replay_file: FIRST.into(),
+            head_file: FIRST.into(),
+        }
+    );
+}
+
+#[test]
+fn a_refused_row_with_a_good_id_keeps_the_id_on_its_line() {
+    let mut facts = faulty_facts();
+    facts.test.name = "\n".into();
+    let refused = vec![refusal(Place::TestName, Why::Form)];
+    assert_eq!(
+        lines(&[facts]),
+        vec![line(
+            0,
+            Some("total-is-kept"),
+            Choice::Faulty(vec![Fault::Refused(refused)])
+        )]
+    );
+}
+
+#[test]
+fn a_checked_text_reads_as_it_was_given() {
+    let read = [
+        RowId::new("area/7").map(|checked| checked.as_str().to_string()),
+        TestName::new("keeps (it)").map(|checked| checked.as_str().to_string()),
+        PlainPath::new(FIX).map(|checked| checked.as_str().to_string()),
+        CommitId::new(SIDE).map(|checked| checked.as_str().to_string()),
+    ];
+    assert_eq!(
+        read.map(Option::unwrap_or_default),
+        ["area/7", "keeps (it)", FIX, SIDE]
+    );
+}
+
+#[test]
 fn a_refused_row_has_its_line_beside_a_good_row() {
     let good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
     let mut bad = good.clone();
