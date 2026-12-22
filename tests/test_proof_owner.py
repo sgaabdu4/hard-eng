@@ -712,6 +712,7 @@ def test_selected_syntax_error(repository: Path, ci: Owe, fix: str) -> None:
         "<testcase name='other'><failure/></testcase>",
         "<testcase name='other'/>",
         "<testcase name='test_tax'><error/></testcase>",
+        "<testcase name='test_tax'><failure/></testcase>",
     ],
 )
 def test_wrong_result(
@@ -734,15 +735,19 @@ def test_wrong_result(
             owed.TAX,
         )
         return
+    if before and "failure" in body:
+        assert ci(_bare(), [cand]) == [PROVED]
+        return
     out = ci(_bare(), [cand], fails=True)
     if before:
         assert out[0].startswith(
             f"FAIL `{owed.TAX}` did not run and fail on the pre-fix tree"
         )
     else:
+        ends = "fails" if "failure" in body else "ends with an error"
         assert (
             out[0]
-            == f"FAIL `{owed.TAX}` fails at the head, so it cannot prove the fix; make it pass at the head first."
+            == f"FAIL `{owed.TAX}` {ends} at the head, so it cannot prove the fix; make it pass at the head first."
         )
     assert out[-1] == owed.FAILED
 
