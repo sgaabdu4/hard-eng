@@ -923,8 +923,9 @@ def run_update(root: Path, *, take_update: bool = False) -> int:
 
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         tidy(root)
-    result = last_result(root)
-    print("\n".join(filter(None, (result, base_note(root)))))
+    result, log = last_result(root), root / LOG_FILE
+    logged = log.exists() and os.path.samestat(log.stat(), os.fstat(1))
+    print("\n".join(filter(None, (result, "" if logged else base_note(root)))))
     return 1 if "Hard Eng update failed" in result.partition("\n")[0] else 0
 
 
