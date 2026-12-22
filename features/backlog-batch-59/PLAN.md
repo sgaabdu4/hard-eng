@@ -19,7 +19,7 @@ Deliverables: None
 - #1711 first note, point 1, the job limit and the command limit: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026, brief: "this is a data change with its proof."
 - #1711 first note, point 2, "more shards or newer stored times are needed": In scope — `hard-eng.shard-times.json` holds the mean time of each test file over the seven runs
 - #1711 second note, wanted 1 and 2, a measured time or a named file before the push for a new test file: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026, brief: "this is a data change with its proof." and R2: "Not in this batch: any change of `split`, of the weight rule for a file with no time, of the shard count, or a rule that the command needs a number of runs."
-- #1711 second note, wanted 3, more shards: In scope — the committed workflow is the generated one with 16 shards (batch 56 landed the count; no change here)
+- #1711 second note, wanted 3, more shards (batch 56 landed the count; no change here): In scope — the committed workflow is the generated one with 16 shards
 - Brief, title, "no shard is 40% slower than the mean": In scope — The slowest shard stays under 1.40 of the mean with the new times in each of the seven runs
 - Brief, change 1, "Write `hard-eng.shard-times.json` again with the project's own command, from the mean of the recent runs with 16 shards", with no edit by hand: In scope — `hard-eng.shard-times.json` holds the mean time of each test file over the seven runs
 - Brief, change 2, "Use all seven unless a folder is damaged; say which you used.": In scope — Verification names the runs used
@@ -58,25 +58,25 @@ Decision: a data change has no red test. The result of the proof script stands i
 
 ## Acceptance + steps
 
-- [ ] `hard-eng.shard-times.json` holds the mean time of each test file over the seven runs, written by `shard-times` with no edit by hand → N/A — data; a second calculation outside the repository gives the same file
-- [ ] For each run, judged with weights of the other six, the slowest shard divided by the mean is lower with the new times in each of the seven runs → N/A — measured data of CI runs that the repository does not keep; the table is in Verification
-- [ ] The slowest shard stays under 1.40 of the mean with the new times in each of the seven runs → N/A — the same table
-- [ ] The planned load and the measured seconds of each of the 16 shards, old and new, are in the proof output → N/A — the proof script and its output stay outside the repository; the ratios are in Verification
-- [ ] Stated: the count of the seven runs where the slowest shard is within 15% of the mean is stated; the real runs decide → N/A — the same table
-- [ ] The old and the new time of the three files are in Verification → N/A — a stated fact
-- [ ] With the new times, the two files are in two different shards → N/A — a result of the data; Verification names the shards
-- [ ] Verification names the runs used → N/A — a stated fact
-- [ ] Verification holds the counts that the command prints → N/A — a stated fact
-- [ ] Logic: the largest predicted load stays under 1.1 of the mean and the smallest over 0.9 (limits of the test that exists) → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` (exists, no change)
-- [ ] Logic: each test file is in exactly one shard (rule of the test that exists) → `tests/test_shard_split_safe.py::test_every_test_file_of_this_repository_is_in_one_shard` (exists, no change)
-- [ ] Logic: the committed workflow is the generated one with 16 shards → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form` and `tests/test_shard_counts.py::test_the_job_list_the_gates_file_and_the_join_agree` (both exist, no change)
-- [ ] No file under `.hooks/` or `tests/` changes → N/A — the diff to the base shows it
-- [ ] Risks states that a one-run refresh caused this fault → N/A — a stated cause
-- [ ] Risks states that a mean is an estimate, and that the cause of the difference is not known → N/A — a stated limit
-- [ ] Risks states whether a test fixes a number of the old file → N/A — a stated fact
-- [ ] The times file has a time for each test file of the present `develop` → N/A — the command names each file with no time
-- [ ] The branch has at most 4 commits and no machine path → N/A — the log and the diff show it
-- [ ] Static, quick and the rest shard pass, and every test file that the search of `tests/` finds passes with `CI=true` → N/A — the commands are the proof; the result is in Verification
+- [x] `hard-eng.shard-times.json` holds the mean time of each test file over the seven runs, written by `shard-times` with no edit by hand → N/A — data; a second calculation outside the repository gives the same file
+- [x] For each run, judged with weights of the other six, the slowest shard divided by the mean is lower with the new times in each of the seven runs → N/A — measured data of CI runs that the repository does not keep; the table is in Verification
+- [x] The slowest shard stays under 1.40 of the mean with the new times in each of the seven runs → N/A — the same table
+- [x] The planned load and the measured seconds of each of the 16 shards, old and new, are in the proof output → N/A — the proof script and its output stay outside the repository; the ratios are in Verification
+- [x] Stated: the count of the seven runs where the slowest shard is within 15% of the mean is stated; the real runs decide → N/A — the same table
+- [x] The old and the new time of the three files are in Verification → N/A — a stated fact
+- [x] With the new times, the two files are in two different shards → N/A — a result of the data; Verification names the shards
+- [x] Verification names the runs used → N/A — a stated fact
+- [x] Verification holds the counts that the command prints → N/A — a stated fact
+- [x] Logic: the largest predicted load stays under 1.1 of the mean and the smallest over 0.9 (limits of the test that exists) → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` (exists, no change)
+- [x] Logic: each test file is in exactly one shard (rule of the test that exists) → `tests/test_shard_split_safe.py::test_every_test_file_of_this_repository_is_in_one_shard` (exists, no change)
+- [x] Logic: the committed workflow is the generated one with 16 shards → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form` and `tests/test_shard_counts.py::test_the_job_list_the_gates_file_and_the_join_agree` (both exist, no change)
+- [x] No file under `.hooks/` or `tests/` changes → N/A — the diff to the base shows it
+- [x] Risks states that a one-run refresh caused this fault → N/A — a stated cause
+- [x] Risks states that a mean is an estimate, and that the cause of the difference is not known → N/A — a stated limit
+- [x] Risks states whether a test fixes a number of the old file → N/A — a stated fact
+- [x] The times file has a time for each test file of the present `develop` → N/A — the command names each file with no time
+- [x] The branch has at most 4 commits and no machine path → N/A — the log and the diff show it
+- [x] Static, quick and the rest shard pass, and every test file that the search of `tests/` finds passes with `CI=true` → N/A — the commands are the proof; the result is in Verification
 - [ ] Stated, not yet measured: the job times of the first runs after the landing, and the verdict and the test count of the first runs after the landing are equal to those of a run before it → N/A — only a CI run can prove it; the Delivery line holds it and the coordinator reads it
 
 ## Baseline + execution
@@ -88,7 +88,8 @@ Execution: One builder. Order: this plan, the times file, the record of the resu
 ## Risks + recovery
 
 - Cause: a one-run refresh caused this fault. Commit `baa5f22ff` wrote the times from one run of 12 shards and replaced a mean of three runs. A later refresh from one run can bring the fault back; this batch adds no rule against it.
-- Limit: a mean is an estimate. The time of one file differs up to two times between jobs (268 to 584 s measured for `tests/test_scaffold_replay.py`), so the slowest shard of a real run stays above the mean. The cause of the difference is not known.
+- Limit: a mean is an estimate. The time of one file differs up to two times between jobs (`tests/test_scaffold_replay.py`: 268 s in the older run of 12 shards, 326 to 584 s in the seven runs), so the slowest shard of a real run stays above the mean. The cause of the difference is not known.
+- Limit: five new test files have a time from fewer than three runs: `tests/test_design_change.py`, `tests/test_design_plan_reads.py` and `tests/test_design_yes.py` from two, `tests/test_look_old_drift.py` and `tests/test_look_saved_drift.py` from one. The largest is 53 s, so an error there is small. The next refresh gives them more runs.
 - Limit: the proof adds the test seconds of the workers. It is not the time of a job, and it does not count a changed test file two times, which CI does.
 - Existing tests: no function changes, no expected value changes and no test fixes a number of the old file. One test reads the real file and judges its spread: `test_the_shards_that_ci_runs_split_evenly`.
 - Shared reach: any open branch that adds a test file can also change `hard-eng.shard-times.json`. The later branch writes the file again with the command.
@@ -103,10 +104,29 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: The review and the first CI runs are open. On `15a84d90f` with this plan text before its last edits: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. With `CI=true`: `tests/test_shard_split_safe.py` 34 passed, `tests/test_shard_counts.py` 11 passed and `tests/test_shard_workflow.py` 85 passed, each with exit 0. The first static and quick runs passed their gates and refused one coverage row of this plan; the row is repaired.
+Runs used: all seven, `51047846802`, `51056057922`, `51071558285`, `51075232997`, `51077881690`, `51084698281` and `51089001297`. Each has the reports of 16 shards, and each shard passed. The runs had trees of different ages: 620 files are in all seven runs, five in six runs (`tests/test_nothing_to_publish.py` and `tests/test_printed_steps.py` are two of them), one in five, three in two and two in one.
+Counts: the command printed "Wrote 631 weights to hard-eng.shard-times.json: 631 from the runs, 0 kept, 0 removed." and named no file with no time. The old file had 620 times, so 11 test files had none. A second calculation outside the repository gives the same file.
+Proof: the slowest shard divided by the mean, in measured test seconds. The new times of each row come from the other six runs. The planned ratio is 1.00 with both files, so the plan of the split alone does not show the fault.
+
+| Run | Old times | New times |
+| --- | --- | --- |
+| 51047846802 | 1.31 | 1.13 |
+| 51056057922 | 1.20 | 1.13 |
+| 51071558285 | 1.45 | 1.13 |
+| 51075232997 | 1.44 | 1.11 |
+| 51077881690 | 1.28 | 1.17 |
+| 51084698281 | 1.43 | 1.12 |
+| 51089001297 | 1.31 | 1.15 |
+
+Balance: the new times are lower in seven of seven runs, under 1.40 in seven and within 15% of the mean in six. The old times are within 15% in none.
+Real split: for two of the runs, the old times with each changed test file counted two times give the exact 16 shards that CI ran.
+Three files, old and new time: `tests/test_scaffold_replay.py` 268 s and 516 s, shard 16 and shard 2; `tests/test_nothing_to_publish.py` 265 s and 509 s, shard 16 and shard 3; `tests/test_printed_steps.py` 271 s and 409 s, shard 15 and shard 12.
+Not checked: the job times, the test count and the verdict with the new times, and the whole test suite.
 E2E: N/A — no user journey; the first CI runs are the proof of the job times.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
+Retro: A one-run refresh of the stored times made shard 16 slow → no new rule, by ruling R2 of the brief; `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` judges the planned spread only, so it cannot find a stored time that is wrong. The first static run refused a coverage row with words added to its copied text → HE-SOURCE-COVERAGE; the row is repaired.
 
 Delivery target: Merge
 Delivery: Pending — the job times, the test count and the verdict of the first runs after the landing.
