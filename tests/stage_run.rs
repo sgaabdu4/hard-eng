@@ -1934,6 +1934,16 @@ fn a_download_follows_each_redirect_status_and_only_to_a_safe_address() -> Resul
     Ok(())
 }
 
+#[test]
+fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<dyn Error>> {
+    let fake = serve(|_, port| Reply::redirect(format!("http://127.0.0.1:{port}/blob/9")))?;
+    let host = Host::new(fake.address(), false, TOKEN.into());
+    assert!(host.download(REPO, 9).is_err());
+    assert!(host.artifacts(REPO, 5).is_err());
+    assert_eq!(fake.targets().len(), 0);
+    Ok(())
+}
+
 const LINK_ROWS: [(&str, &[&str], bool); 12] = [
     (
         "next in the first header",
