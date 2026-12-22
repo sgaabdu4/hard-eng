@@ -557,7 +557,10 @@ fn fails_on_own_base(member: &Member, facts: &Facts) -> bool {
     match facts.joins.get(&join) {
         Some(Joined::Conflict { .. }) => true,
         Some(Joined::Tree(tree)) => {
-            *tree != member.tree && is_object(tree) && has_failed(tree, facts)
+            is_object(&member.tree)
+                && *tree != member.tree
+                && is_object(tree)
+                && has_failed(tree, facts)
         }
         None => false,
     }
