@@ -70,7 +70,8 @@ def validate_osv_package(
     source: JsonObject,
     layers: list[JsonObject],
     image: bool,
-    unfixed: Callable[[str], object] | None = None,
+    unfixed: Callable[[str], object] | None,
+    silent: set[str],
 ) -> int:
     """1 when the package has vulnerabilities that no release fixes, else 0."""
     package = item["package"]
@@ -92,7 +93,7 @@ def validate_osv_package(
         from osv_unfixed import accept_unfixed
 
         try:
-            accept_unfixed(item, unfixed)
+            accept_unfixed(item, unfixed, silent)
         except ValueError as error:
             raise refused_package(item, package, name, str(error)) from error
     if image:
@@ -139,6 +140,7 @@ def read_packages(
 ) -> tuple[int, int]:
     """The count of packages and of those that no release fixes; one ValueError names every refused package."""
     refused: dict[str, str] = {}
+    silent: set[str] = set()
     count = open_ = 0
     try:
         for result in results:
@@ -154,7 +156,9 @@ def read_packages(
                 raise TypeError("OSV packages must be a list")
             for item in cast(list[JsonObject], packages):
                 try:
-                    open_ += validate_osv_package(item, source, layers, image, unfixed)
+                    open_ += validate_osv_package(
+                        item, source, layers, image, unfixed, silent
+                    )
                 except RefusedPackage as error:
                     refused[str(error)] = error.name
                 count += 1

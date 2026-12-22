@@ -143,7 +143,25 @@ def bound_of(advisory: JsonObject, ecosystem: str, name: str) -> list[Bound | No
         raise ValueError(f"{advisory.get('id')}: {error}") from error
 
 
-def accept_unfixed(item: JsonObject, fetch: Fetch) -> None:
+def registry_versions(
+    ecosystem: str, name: str, fetch: Fetch, silent: set[str]
+) -> list[str]:
+    """`silent` holds each ecosystem whose registry gave no answer in this run; it is not asked again."""
+    if ecosystem in silent:
+        raise ValueError(
+            "the registry was not asked for this package, because it did not answer for an earlier one"
+        )
+    try:
+        return READERS[ecosystem](name, fetch)
+    except (OSError, TypeError, ValueError) as error:
+        from urllib.error import HTTPError
+
+        if isinstance(error, OSError) and not isinstance(error, HTTPError):
+            silent.add(ecosystem)
+        raise ValueError(f"the registry could not be read: {error}") from error
+
+
+def accept_unfixed(item: JsonObject, fetch: Fetch, silent: set[str]) -> None:
     """Print one line and return when the advisories of this package are proven unfixed, else raise ValueError."""
     package = item["package"]
     if not isinstance(package, dict):
@@ -167,11 +185,7 @@ def accept_unfixed(item: JsonObject, fetch: Fetch) -> None:
     closed = [bound for bound in bounds if bound is not None]
     if closed and installed > min(closed):
         raise ValueError(f"{version} is above the affected range")
-    try:
-        versions = READERS[ecosystem](name, fetch)
-    except (OSError, TypeError, ValueError) as error:
-        raise ValueError(f"the registry could not be read: {error}") from error
-    for other in versions:
+    for other in registry_versions(ecosystem, name, fetch, silent):
         if (closed and above(other, min(closed), ecosystem)) or (
             None in bounds and above_installed(other, version, ecosystem)
         ):
