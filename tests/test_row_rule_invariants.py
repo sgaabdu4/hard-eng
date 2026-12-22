@@ -85,6 +85,43 @@ def test_the_row_rule_reads_only_the_branch_own_change(
     }
 
 
+def _dated(monkeypatch: pytest.MonkeyPatch, when: str) -> None:
+    monkeypatch.setenv("GIT_AUTHOR_DATE", when)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", when)
+
+
+@pytest.mark.parametrize("develop_first", [True, False])
+def test_two_merge_bases_give_no_refusal_that_the_merge_base_form_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, develop_first: bool
+) -> None:
+    root = tmp_path / "repository"
+    init(root)
+    write(root, {FIX: START, "README.md": "x\n"})
+    commit(root, "base")
+    git(root, "branch", "-M", "develop")
+    git(root, "checkout", "-q", "-b", "work")
+    early, late = "2026-01-01T00:00:00", "2026-01-02T00:00:00"
+    git(root, "checkout", "-q", "develop")
+    _dated(monkeypatch, early if develop_first else late)
+    _set(root, 4)
+    edit = commit(root, "the base edits the named file")
+    git(root, "checkout", "-q", "work")
+    _dated(monkeypatch, late if develop_first else early)
+    write(root, {"docs/work.md": "x\n"})
+    own = commit(root, "the branch edits another file")
+    monkeypatch.delenv("GIT_AUTHOR_DATE")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    git(root, "merge", "-q", "--no-ff", "-m", "join the base", edit)
+    git(root, "checkout", "-q", "develop")
+    git(root, "merge", "-q", "--no-ff", "-m", "join the branch", own)
+    git(root, "checkout", "-q", "work")
+    _rows_and_test(root, monkeypatch, ROW)
+    assert len(git(root, "merge-base", "--all", "develop", "HEAD").split()) == 2
+    merge_base = set(_faults(root, git(root, "merge-base", "develop", "HEAD")))
+    for point in (git(root, "rev-parse", "develop"), "develop"):
+        assert set(_faults(root, point)) <= merge_base
+
+
 def _rows_case(
     root: Path, monkeypatch: pytest.MonkeyPatch, rows: int, tests: int, state: str
 ) -> str:
