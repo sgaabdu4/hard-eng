@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -48,6 +49,44 @@ LOCKS = {
 }
 PATCHED = '{"patchedDependencies": {"zod@1.0.0": "fixes/zod.patch"}}'
 SITE = "app/.venv/lib/python3.13/site-packages"
+RECORDS = "app/.dart_tool/package_config.json"
+TOOLS = {name: shutil.which(name) for name in ("bun", "dart")}
+
+
+def bun_lock(*entries: list[object], sha: str = "A") -> str:
+    zod = ["zod@1.0.0", "", {}, f"sha512-{sha * 86}=="]
+    held = {str(entry[0]).split("@")[0]: entry for entry in (zod, *entries)}
+    spaces: dict[str, object] = {"": {"name": "app"}}
+    return json.dumps({"lockfileVersion": 2, "workspaces": spaces, "packages": held})
+
+
+def dart_entry(source: str, description: object) -> dict[str, object]:
+    return {"source": source, "description": description, "version": "1.0.0"}
+
+
+def dart_lock(sha: str = "0", **entries: object) -> str:
+    named = {"name": "path", "sha256": sha * 64, "url": "https://pub.dev"}
+    return json.dumps({"packages": {"path": dart_entry("hosted", named), **entries}})
+
+
+def dart_records(generator: str = "3", **uris: str) -> str:
+    hosted = "file:///cache/hosted/pub.dev/path-1.0.0"
+    found = {"app": "../", "path": hosted, **uris}
+    packages = [{"name": name, "rootUri": uri} for name, uri in found.items()]
+    return json.dumps({"packages": packages, "generatorVersion": generator})
+
+
+def uv_lock(*sources: str, sha: str = "0") -> str:
+    wheel = f'[{{ url = "https://x/six.whl", hash = "sha256:{sha * 64}" }}]'
+    six = f'source = {{ registry = "https://pypi.org/simple" }}\nwheels = {wheel}'
+    rows = ['source = { virtual = "." }', six, *sources]
+    return "version = 1\n" + "".join(
+        f'[[package]]\nname = "p{number}"\nversion = "1"\n{row}\n'
+        for number, row in enumerate(rows)
+    )
+
+
+VALID = {"python": uv_lock, "javascript": bun_lock, "dart": dart_lock}
 
 
 @pytest.fixture
@@ -82,6 +121,8 @@ def real_check(
     def make(path: str, body: str = RED) -> Check:
         write(repository, ".gitignore", "__pycache__/\n")
         write(repository, "src/other.py", "A = 1\n")
+        write(repository, "uv.lock", uv_lock())
+        write(repository, "pyproject.toml", '[project]\nname = "app"\n')
         base, _ = _setup_calc_fix(repository, body, FIXED)
         groups = [_python_group()]
         if path == "local":
@@ -90,6 +131,7 @@ def real_check(
         def local() -> tuple[bool, list[str]]:
             import proof_owner
 
+            listed_names(repository)
             monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
             capsys.readouterr()
             with project_files.keeping("references"):
@@ -177,10 +219,10 @@ class Case:
             write(repo, f"app/{name}", PATCHED if name.endswith("json") else "\n")
         write(repo, "app/fixes/zod.patch", "one\n")
         write(repo, "app/lib/l10n/app_en.arb", "{}\n")
-        for name in LOCKS.values():
-            write(repo, name, "one\n")
+        for name, lock in LOCKS.items():
+            write(repo, lock, VALID[name]())
         self.python()
-        write(repo, "app/.dart_tool/package_config.json", "{}\n")
+        write(repo, RECORDS, dart_records())
         write(repo, "app/lib/model.g.dart", "one\n")
         (repo / "app/node_modules/zod").mkdir(parents=True)
         write(repo, self.source, "old\n")
@@ -214,6 +256,7 @@ class Case:
             self.test, "tax", self.node, frozenset(self.files), self.fix
         )
         before = self.runs
+        listed_names(self.repo)
 
         def ran(*_args: object) -> list[str]:
             self.runs += 1
@@ -303,20 +346,21 @@ SHARED: dict[str, Change] = {
 }
 OWN: dict[str, dict[str, Change]] = {
     "python": {
-        "lockfile": _file(LOCKS["python"]),
+        "lockfile": _file(LOCKS["python"], uv_lock(sha="1")),
         "installed package": _file(f"{SITE}/six-1.dist-info/RECORD"),
         "new package": _file(f"{SITE}/new-1.dist-info/RECORD"),
         "runtime": lambda case: case.python("3.13.2"),
     },
     "javascript": {
-        "lockfile": _file(LOCKS["javascript"]),
+        "lockfile": _file(LOCKS["javascript"], bun_lock(sha="B")),
         "package patch": _file("app/fixes/zod.patch"),
         "package manifest": _file("app/package.json", '{"name": "app"}'),
+        "installed version": _file("app/node_modules/zod/package.json", "{}"),
         "runtime": lambda case: case.tool("bun", "2"),
     },
     "dart": {
-        "lockfile": _file(LOCKS["dart"]),
-        "package record": _file("app/.dart_tool/package_config.json", "[]\n"),
+        "lockfile": _file(LOCKS["dart"], dart_lock("1")),
+        "package record": _file(RECORDS, dart_records("4")),
         "build record": _file("app/.dart_tool/build/asset_graph.json"),
         "ignored generated file": _file("app/lib/model.g.dart"),
         "source of a generated file": _file("app/lib/other.dart"),
@@ -346,6 +390,8 @@ def test_a_changed_package_folder_runs_the_proof_again(
     case: Callable[[str], Case],
 ) -> None:
     project = case("python")
+    write(project.repo, "uv.lock", uv_lock())
+    write(project.repo, "pyproject.toml", "\n")
     project.patch.setenv("UV_PROJECT_ENVIRONMENT", str(project.repo / "app/.venv"))
     assert [project.check(), project.check()] == [True, False]
     project.folder = "."
@@ -559,16 +605,8 @@ NO_NAME: dict[str, tuple[str, Change]] = {
         "javascript",
         lambda case: (case.repo / LOCKS["javascript"]).unlink(),
     ),
-    "Bun package from a folder": (
-        "javascript",
-        _file(LOCKS["javascript"], '"x": ["x@file:../x"]\n'),
-    ),
     "linked Bun package outside": ("javascript", _outside_link),
     "no Dart lockfile": ("dart", lambda case: (case.repo / LOCKS["dart"]).unlink()),
-    "Dart package at an absolute path": (
-        "dart",
-        _file(LOCKS["dart"], "      relative: false\n"),
-    ),
     "browser": ("dart", lambda case: case.command.append("--platform=chrome")),
     "Poetry": ("python", lambda case: case.command.insert(0, "poetry")),
     "no runtime": (
@@ -586,6 +624,219 @@ def test_an_unnamed_input_keeps_no_result(
     language, change = NO_NAME[name]
     project = case(language)
     change(project)
+    assert [project.check(), project.check()] == [True, True]
+
+
+def _bun(case: Case, spec: str, target: str, *rest: object) -> None:
+    write(case.repo, LOCKS["javascript"], bun_lock([f"dep@{spec}", *rest]))
+    (case.repo / "app/node_modules/dep").symlink_to(target)
+
+
+def _dart(case: Case, source: str, description: object, uri: str) -> None:
+    lock = dart_lock(dep=dart_entry(source, description))
+    write(case.repo, LOCKS["dart"], lock)
+    write(case.repo, RECORDS, dart_records(dep=uri))
+
+
+def _python(case: Case, source: str, folder: Path) -> None:
+    write(case.repo, LOCKS["python"], uv_lock(f"source = {source}"))
+    data = {"url": folder.as_uri(), "dir_info": {"editable": True}}
+    write(case.repo, f"{SITE}/dep-1.dist-info/direct_url.json", json.dumps(data))
+    write(case.repo, f"{SITE}/dep-1.dist-info/RECORD", "dep.pth,,\n")
+    write(case.repo, f"{SITE}/dep.pth", f"{folder}\n")
+
+
+def _path_entry(language: str, folder: str, absolute: bool, case: Case) -> None:
+    """A path package of the lock at `folder`, which is relative to the package folder, installed as the tool installs it."""
+    full = case.repo / "app" / folder
+    path = str(full.resolve()) if absolute else folder
+    if language == "javascript":
+        _bun(case, f"workspace:{path}", str(full))
+    elif language == "dart":
+        uri = full.as_uri() if absolute else f"../{folder}"
+        _dart(case, "path", {"path": path, "relative": not absolute}, uri)
+    else:
+        _python(case, f'{{ editable = "{path}" }}', full)
+
+
+def _path(folder: str, absolute: bool = False) -> dict[str, Change]:
+    return {name: partial(_path_entry, name, folder, absolute) for name in LOCKS}
+
+
+def _lock(data: bytes | None) -> dict[str, Change]:
+    def change(name: str, case: Case) -> None:
+        (case.repo / LOCKS[name]).unlink()
+        if data is not None:
+            binary = "app/bun.lockb" if name == "javascript" else LOCKS[name]
+            (case.repo / binary).write_bytes(data)
+
+    return {name: partial(change, name) for name in LOCKS}
+
+
+GIT = {"url": "https://x/dep.git", "ref": "main", "resolved-ref": "a" * 40, "path": "."}
+KINDS: dict[str, dict[str, Change]] = {
+    "registry, pinned": {name: lambda _case: None for name in LOCKS},
+    "path inside, covered": _path("../shared"),
+    "path inside, not covered": _path("../ignored"),
+    "path outside by ..": _path("../../outside"),
+    "path outside by a link": _path("../linked"),
+    "absolute path": _path("../shared", absolute=True),
+    "git": {
+        "python": _file(
+            LOCKS["python"], uv_lock('source = { git = "https://x/dep.git#aaaa" }')
+        ),
+        "javascript": _file(
+            LOCKS["javascript"],
+            bun_lock(["dep@github:x/dep#aaaa", {}, "x-dep", f"sha512-{'A' * 86}=="]),
+        ),
+        "dart": lambda case: _dart(case, "git", GIT, "file:///cache/git/dep-aaaa/"),
+    },
+    "unknown form": {
+        "python": _file(LOCKS["python"], uv_lock('source = { other = "dep" }')),
+        "javascript": _file(LOCKS["javascript"], bun_lock(["dep@other:dep", {}])),
+        "dart": lambda case: _dart(case, "other", "dep", "../../shared"),
+    },
+    "binary lock": _lock(b"\x00\xffbinary"),
+    "no lock": _lock(None),
+}
+REUSED = ("registry, pinned", "path inside, covered")
+ENTRIES = {
+    f"{language}, {kind}": (language, change, kind in REUSED)
+    for kind, row in KINDS.items()
+    for language, change in row.items()
+}
+
+
+def _packages(case: Case) -> None:
+    outside = case.repo.parent / "outside"
+    with (case.repo / ".gitignore").open("a") as ignored:
+        ignored.write("ignored/\ndist/\n")
+    for folder in (case.repo / "shared", case.repo / "ignored", outside):
+        for name in ("package.json", "pubspec.yaml", "pyproject.toml", "lib/dep.dart"):
+            write(folder, name, "{}\n")
+    (case.repo / "linked").symlink_to(outside)
+    commit(case.repo, "packages")
+
+
+@pytest.mark.parametrize("name", ENTRIES)
+def test_only_a_closed_lock_entry_keeps_the_result(
+    case: Callable[[str], Case], name: str
+) -> None:
+    language, change, reused = ENTRIES[name]
+    project = case(language)
+    _packages(project)
+    change(project)
+    assert [project.check(), project.check()] == [True, not reused]
+
+
+def _with(first: Change, *rest: Change) -> Change:
+    def change(case: Case) -> None:
+        for step in (first, *rest):
+            step(case)
+
+    return change
+
+
+def _store_link(case: Case) -> None:
+    store = case.repo / "app/node_modules/.bun/zod@1.0.0/node_modules"
+    store.mkdir(parents=True)
+    (store / "dep").symlink_to(case.repo / "shared")
+
+
+SHARED_PATH = KINDS["path inside, covered"]
+DISAGREE: dict[str, tuple[str, Change]] = {
+    "Dart SDK package": (
+        "dart",
+        lambda case: _dart(case, "sdk", "flutter", "file:///flutter/packages/dep"),
+    ),
+    "Dart record that leaves the lock": (
+        "dart",
+        _file(RECORDS, dart_records(path="../../../outside")),
+    ),
+    "Dart record that the lock does not name": (
+        "dart",
+        _file(RECORDS, dart_records(dep="../../../outside")),
+    ),
+    "Dart package with no record": (
+        "dart",
+        _with(SHARED_PATH["dart"], _file(RECORDS, dart_records())),
+    ),
+    "hosted Dart package with no hash": ("dart", _file(LOCKS["dart"], dart_lock(""))),
+    "Bun copy of a folder": (
+        "javascript",
+        _file(LOCKS["javascript"], bun_lock(["dep@file:../shared", {}])),
+    ),
+    "Bun entry with no hash": (
+        "javascript",
+        _file(LOCKS["javascript"], bun_lock(["dep@1.0.0", "", {}, ""])),
+    ),
+    "Bun link that the lock does not name": (
+        "javascript",
+        lambda case: (case.repo / "app/node_modules/dep").symlink_to(
+            case.repo / "shared"
+        ),
+    ),
+    "Bun store link to a live package": (
+        "javascript",
+        _with(SHARED_PATH["javascript"], _store_link),
+    ),
+    "built code of a Bun path package": (
+        "javascript",
+        _with(SHARED_PATH["javascript"], _file("shared/dist/index.js")),
+    ),
+    "built code of a Python path package": (
+        "python",
+        _with(SHARED_PATH["python"], _file("shared/dist/dep.py")),
+    ),
+    "Python copy of a folder": (
+        "python",
+        _file(LOCKS["python"], uv_lock('source = { directory = "../shared" }')),
+    ),
+    "Python link that the lock does not name": (
+        "python",
+        _with(SHARED_PATH["python"], _file(LOCKS["python"], uv_lock())),
+    ),
+    "Python package with no hash": (
+        "python",
+        _file(LOCKS["python"], uv_lock('source = { registry = "../wheels" }')),
+    ),
+    "import line of no package": ("python", _file(f"{SITE}/x.pth", "import other\n")),
+}
+
+
+@pytest.mark.parametrize("name", DISAGREE)
+def test_an_install_that_the_lock_does_not_name_keeps_no_result(
+    case: Callable[[str], Case], name: str
+) -> None:
+    language, change = DISAGREE[name]
+    project = case(language)
+    _packages(project)
+    change(project)
+    assert [project.check(), project.check()] == [True, True]
+
+
+@pytest.mark.parametrize("language", TOOLS)
+def test_a_package_outside_that_the_real_tool_installs_keeps_no_result(
+    case: Callable[[str], Case], language: str
+) -> None:
+    """`dart pub get` writes the relative path of the package, and Bun writes a lock that is not text."""
+    project = case("dart" if language == "dart" else "javascript")
+    _packages(project)
+    app, tool = project.repo / "app", TOOLS[language]
+    spec = "name: {}\nenvironment:\n  sdk: ^3.5.0\n"
+    write(app.parent.parent, "outside/pubspec.yaml", spec.format("dep"))
+    own = spec.format("app") + "dependencies:\n  dep:\n    path: ../../outside\n"
+    write(app, "pubspec.yaml", own)
+    write(app.parent.parent, "outside/package.json", '{"name": "dep"}')
+    write(app, "package.json", '{"dependencies": {"dep": "file:../../outside"}}')
+    write(app, "bunfig.toml", "[install]\nsaveTextLockfile = false\n")
+    KINDS["path outside by .." if language == "dart" else "binary lock"][
+        project.language
+    ](project)
+    if tool:
+        shutil.rmtree(app / "node_modules")
+        arguments = ["pub", "get", "--offline"] if language == "dart" else ["install"]
+        subprocess.run([tool, *arguments], cwd=app, check=True, capture_output=True)
     assert [project.check(), project.check()] == [True, True]
 
 
