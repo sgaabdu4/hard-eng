@@ -325,17 +325,21 @@ def join_edits(
     return [*([needs] if unnamed else []), *condition, *guards]
 
 
-def join_lines(name: str, joins: dict[object, list[list[str]]]) -> list[str]:
-    """One line for each join that no complete set of rest jobs makes safe."""
+def join_lines(
+    name: str, joins: dict[object, list[list[str]]], unproven: Mapping[object, str]
+) -> list[str]:
+    """One line for each join that no complete set of rest jobs makes safe; `unproven` holds the reason for a join that the host can still make safe."""
     lines = []
     shortest = {job: min(choices, key=len) for job, choices in joins.items()}
     for job, edits in shortest.items():
         if len(edits) > 1:
             edits = [f"({place}) {edit}" for place, edit in enumerate(edits, 1)]
         if edits:
-            lines.append(
-                f"{name}:1 job `{job}` can end green without a successful `check --shard rest` of the same run: {', '.join(edits)}"
+            reason = unproven.get(
+                job,
+                "can end green without a successful `check --shard rest` of the same run",
             )
+            lines.append(f"{name}:1 job `{job}` {reason}: {', '.join(edits)}")
     return lines
 
 
@@ -504,7 +508,9 @@ def pipeline_lines(
 ) -> list[str]:
     """The lines for the joins of a GitLab pipeline, from what each job checks, its `needs` and the places that run it after a failed job. A `config` of None means that the caller knows the project is sharded."""
     parts: list[object] = [job for job, fact in facts.items() if "part" in fact[0]]
+    rests = [job for job, fact in facts.items() if fact[0] & {"", "rest"}]
     joins: dict[object, list[list[str]]] = {}
+    unproven: dict[object, str] = {}
     for job, (scopes, needs, late) in facts.items():
         if "merge" not in scopes:
             continue
@@ -528,10 +534,15 @@ def pipeline_lines(
                     for place in late
                 ],
             )
-            for rest, (found, _, _) in facts.items()
-            if found & {"", "rest"}
+            for rest in rests
         ]
-    lines = join_lines(name, joins)
+        if not late:
+            rest = rests[0]
+            check = "check --shard rest" if "rest" in facts[rest][0] else "check"
+            unproven[job] = (
+                f"does not name job `{rest}` of the same pipeline in `needs`, so Hard Eng cannot prove that job `{job}` ends green only after a successful `{check}` in job `{rest}`"
+            )
+    lines = join_lines(name, joins, unproven)
     return lines if lines and (config is None or has_shards(config)) else []
 
 
@@ -558,7 +569,7 @@ def policy_gap(texts: Mapping[str, str], sharded: bool) -> str | None:
     unsafe = {
         name: lines[0]
         for name, workflow in loaded.items()
-        if (lines := join_lines(name, github_joins(workflow_jobs(workflow))))
+        if (lines := join_lines(name, github_joins(workflow_jobs(workflow)), {}))
     }
     safe = {
         name: _only_calls(data) if name in unsafe else data
@@ -651,5 +662,5 @@ def _github_workflow_hits(name: str, text: str, config: str | Path | None) -> li
         found.append(f"{name}:1 holds no generated check step: {FIX}")
     if found or config is None or "--shard" not in text or not isinstance(jobs, dict):
         return found
-    lines = join_lines(name, github_joins(jobs))
+    lines = join_lines(name, github_joins(jobs), {})
     return lines if lines and has_shards(config) else []
