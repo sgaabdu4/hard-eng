@@ -231,9 +231,17 @@ pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
         Some(Attempt::Finished) => Answer::Done,
         Some(Attempt::Running) => Answer::Running,
         Some(Attempt::Stopped(cause @ Cause::RunnerStopped { .. })) => {
-            Answer::Blocked(vec![cause.clone()])
+            let mut causes = vec![cause.clone()];
+            causes.extend(last_stops(approved, attempts));
+            Answer::Blocked(causes)
         }
-        Some(Attempt::Stopped(Cause::Model { .. })) | None => next_provider(approved, attempts),
+        Some(Attempt::Stopped(Cause::Model { .. })) | None => {
+            let untried = |name: &&String| last_stop(name, attempts).is_none();
+            match approved.iter().find(untried) {
+                Some(name) => Answer::TryNext(name.clone()),
+                None => Answer::Blocked(last_stops(approved, attempts)),
+            }
+        }
     })
 }
 
@@ -241,22 +249,20 @@ fn is_model_stop(attempt: &Attempt) -> bool {
     matches!(attempt, Attempt::Stopped(Cause::Model { .. }))
 }
 
-fn next_provider(approved: &[String], attempts: &[Attempt]) -> Answer {
-    let mut causes = Vec::new();
-    for name in approved {
-        let last = attempts.iter().rev().find_map(|attempt| match attempt {
-            Attempt::Stopped(cause @ Cause::Model { provider, .. }) if provider == name => {
-                Some(cause)
-            }
-            _ => None,
-        });
-        match last {
-            None => return Answer::TryNext(name.clone()),
-            Some(cause) if !causes.contains(cause) => causes.push(cause.clone()),
-            Some(_) => {}
-        }
-    }
-    Answer::Blocked(causes)
+fn last_stop<'a>(name: &str, attempts: &'a [Attempt]) -> Option<&'a Cause> {
+    attempts.iter().rev().find_map(|attempt| match attempt {
+        Attempt::Stopped(cause @ Cause::Model { provider, .. }) if provider == name => Some(cause),
+        _ => None,
+    })
+}
+
+fn last_stops(approved: &[String], attempts: &[Attempt]) -> Vec<Cause> {
+    let names: BTreeSet<&String> = approved.iter().collect();
+    names
+        .into_iter()
+        .filter_map(|name| last_stop(name, attempts))
+        .cloned()
+        .collect()
 }
 
 pub fn next(cause: &Cause, left: &[Left]) -> Next {
