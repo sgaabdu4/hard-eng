@@ -139,12 +139,6 @@ def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] 
         if name not in names:
             continue
         if reason := _file_reason(name, added, removed):
-            if reason.endswith("versions change") and all(
-                _is_dependency_file(PurePosixPath(other)) for other in names
-            ):
-                from dependency_versions import planned_update_note
-
-                reason += planned_update_note(names)
             return reason
         total += int(added) + int(removed)
         if int(removed) and _is_test(PurePosixPath(name)):
@@ -402,6 +396,15 @@ def _verdict(
         return False, f"it adds, deletes or renames the file {added[0]}"
     counted = _counted_lines(counts, names)
     if isinstance(counted, str):
+        whole = {*status[1::2], *untracked}
+        if (
+            revision is None
+            and counted.endswith("versions change")
+            and bump_with_notes(root, point, whole, planned=True)
+        ):
+            from dependency_versions import planned_update_note
+
+            counted += planned_update_note(set(filter(_bump_candidate, whole)))
         return False, counted
     total, losing = counted
     if len(names) > MAX_SMALL_FILES:
