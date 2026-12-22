@@ -19,6 +19,7 @@ const EVENT_FILE: &str = "/event.json";
 const B40: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const A40: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const Z40: &str = "0000000000000000000000000000000000000000";
+const TOKEN: &str = "token-text-that-must-stay-hidden";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Want {
@@ -624,12 +625,22 @@ fn reported(
             Reply::missing()
         }
     })?;
-    let host = Host::new(fake.address(), true, "token".into());
+    let host = Host::new(fake.address(), true, TOKEN.into());
     let place = Place {
         top: &repo.root,
         project: &repo.root.join("proj"),
     };
     let lines = report(push, &place, &host, listed);
+    assert!(
+        lines.iter().all(|line| !line.contains(TOKEN)),
+        "a printed line holds the token"
+    );
+    assert!(
+        fake.targets()
+            .iter()
+            .filter(|seen| !seen.target.starts_with("/blob/"))
+            .all(|seen| seen.authorization.as_deref() == Some(&format!("Bearer {TOKEN}")))
+    );
     let targets = fake
         .targets()
         .into_iter()
@@ -1009,7 +1020,7 @@ fn the_host_keeps_each_reply_with_its_status_and_never_the_download_address()
         }
     })?;
     let dir = scratch::scratch("stage-run-keep")?.join("replies");
-    let host = Host::new(fake.address(), true, "token".into()).keeping(dir.clone());
+    let host = Host::new(fake.address(), true, TOKEN.into()).keeping(dir.clone());
     assert_eq!(host.runs(REPO, HEAD)?, Vec::new());
     assert!(host.commit_pulls(REPO, HEAD).is_err());
     assert_eq!(host.download(REPO, 9)?, blob);
@@ -1035,8 +1046,8 @@ fn the_host_keeps_each_reply_with_its_status_and_never_the_download_address()
         let bytes = std::fs::read(entry?.path())?;
         let holds = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
         assert!(
-            !holds(b"secret-signature") && !holds(b"/blob/"),
-            "a kept file holds the download address"
+            !holds(b"secret-signature") && !holds(b"/blob/") && !holds(TOKEN.as_bytes()),
+            "a kept file holds the download address or the token"
         );
         files += 1;
     }
@@ -1305,4 +1316,44 @@ fn the_stage_step_runs_only_on_a_push_after_the_gate_and_keeps_the_replies_a_sho
         .collect();
     assert_eq!(names, vec!["rebuild/from-scratch"]);
     Ok(())
+}
+
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || ".-_/+@#=".contains(c)
+}
+
+#[test]
+fn a_base_branch_name_is_refused_for_each_character_outside_the_closed_set_at_each_place() {
+    let vars = push_vars(A40);
+    let file = ends(B40, A40);
+    let mut wrong = Vec::new();
+    for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+        for (place, name) in [
+            ("alone", c.to_string()),
+            ("first", format!("{c}ab")),
+            ("middle", format!("a{c}b")),
+            ("last", format!("ab{c}")),
+        ] {
+            let first = name
+                .chars()
+                .next()
+                .is_some_and(|first| first.is_ascii_alphanumeric());
+            let passes = first && name.chars().all(name_char);
+            let got = judged(&vars, &file, &name, B40);
+            let want = if passes {
+                Want::Other("other-branch")
+            } else {
+                Want::Faults(vec![Fault::BaseBranch])
+            };
+            if got != want {
+                wrong.push(format!("{:#x} {place}: got {got:?}", u32::from(c)));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong: {:?}",
+        wrong.len(),
+        wrong.iter().take(20).collect::<Vec<_>>()
+    );
 }
