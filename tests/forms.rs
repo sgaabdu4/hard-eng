@@ -345,6 +345,16 @@ fn a_percent_sign_needs_two_upper_case_hex_digits() {
 }
 
 #[test]
+fn a_space_is_written_as_20_only_at_the_edge_of_a_segment() {
+    let edge = [
+        "%20a", "a%20", "%20", "%20%20", "a %20", "s/%20a/t", "s/a%20/t",
+    ];
+    assert_each(is_path, &edge, true);
+    let inside = ["a%20b", "a%20%20", "%20%20a", "s/a%20b/t", "a%20b/t"];
+    assert_each(is_path, &inside, false);
+}
+
+#[test]
 fn a_percent_sign_names_a_byte_that_cannot_stand_there() {
     let mut good = 0;
     for byte in 0..=u8::MAX {
