@@ -364,6 +364,29 @@ def _packages(
     return _dart_packages(root, group, gate, sdk)
 
 
+def _python_packages(root: Path, home: Path) -> list[object]:
+    """The `uv` program, the named environment and each package of the `.venv` folders from the package up to the checkout, with the time of its install."""
+    top = root.resolve()
+    folders = [f for f in (home, *home.parents) if f.is_relative_to(top)]
+    found = [
+        (os.path.relpath(place, top), place.stat().st_mtime_ns)
+        for folder in folders
+        for place in sorted(folder.glob(".venv/lib/python*/site-packages/*.dist-info"))
+    ]
+    uv = _program("uv") if shutil.which("uv") else []
+    return [uv, os.environ.get("VIRTUAL_ENV", ""), found]
+
+
+def row_packages(
+    read: PackageReader, root: Path, group: Group, gate: Gate
+) -> list[object]:
+    """The packages that the record of a proved row names; a language with no reader of its packages names none."""
+    if group.get("language") == "python":
+        return _python_packages(root, (root / group["path"]).resolve())
+    known = group.get("language") in {"javascript", "dart"}
+    return read(root, group, gate) if known else []
+
+
 def _held_packages(root: Path, group: Group, gate: Gate) -> list[object]:
     """The packages as this check first read them, for every key but the one that proves that a run changed nothing."""
     key = ("packages", str(root), group["path"], json.dumps(gate))

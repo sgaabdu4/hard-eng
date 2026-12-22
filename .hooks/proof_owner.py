@@ -1,5 +1,6 @@
 """Select regression proofs for a check and collect their results."""
 
+import hashlib
 import json
 import os
 import platform
@@ -11,9 +12,10 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import NamedTuple, cast
 
 import run_recap
+from branch_cache import branch_blobs
 from change_size import judged_point
 from gate_cache import (
     UNNAMED as UNREADABLE,
@@ -31,10 +33,16 @@ from gate_config import Gate, Group, changed_files, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
 from gate_times import gate_budget, gate_key, known_store
 from generated_marks import held_listing, listing_pairs
-from plan_order import RegressionCandidate, order_problem, same_cause
-from plan_order_full import OrderedRow, full_ordered_rows
+from plan_order import (
+    Branch,
+    RegressionCandidate,
+    order_problem,
+    read_history,
+    same_cause,
+)
+from plan_order_full import OrderedRow, _added, full_ordered_rows, row_first_change
 from plan_parent import fault_entries
-from plans import _parse_sections
+from plans import _parse_sections, default_branch_point, is_plan_path
 from process_group import INSTALLS, STOPPED, install_key
 from project_files import KEPT, is_ci_env, keeping
 from project_setup import project_scripts
@@ -47,6 +55,7 @@ from proof_packages import (
     _need,
     _packages,
     _program,
+    row_packages,
 )
 from regression_commands import (
     PY_JUNIT_FILE,
@@ -59,6 +68,8 @@ from regression_red import (
     NoResult,
     Target,
     _all_test_groups,
+    _git,
+    _is_test_input,
     _parent_commit,
     _test_language,
     overlay_paths,
@@ -155,6 +166,7 @@ def _full_order_candidates(
 
 
 type TestName = tuple[str, str, str]
+type BranchBlobs = list[tuple[str, dict[str, list[str]]]]
 
 
 def _entry(path: Path) -> list[object] | None:
@@ -549,10 +561,13 @@ def _ci_proofs(
     candidates: list[RegressionCandidate],
     tally: run_recap.Tally,
     since: float | None,
+    proved: list[RegressionCandidate] | None = None,
 ) -> list[str]:
+    """`proved` gets each candidate whose proof passed."""
     gates = _tests_gates(root)
     timeout = gate_budget(root)
     targets: list[Target] = []
+    judged: list[RegressionCandidate] = []
     problems: list[str] = []
     heads = Heads(root, known_store(root))
     for cand in dict.fromkeys(candidates):
@@ -562,9 +577,16 @@ def _ci_proofs(
             problems.append(result)
         elif result is not None:
             targets.append(result)
+            judged.append(cand)
     heads.save()
     tally.ran = len(targets) + len(problems)
-    return problems + run_targets(root, targets, partial(_kept_proof, root, tally))
+    failed = run_targets(root, targets, partial(_kept_proof, root, tally))
+    if proved is not None:
+        starts = tuple(f"`{cand.path}::{cand.leaf}`" for cand in judged)
+        if all(problem.startswith(starts) for problem in failed):
+            text = "\n".join(failed)
+            proved += [c for c in judged if f"`{c.path}::{c.leaf}`" not in text]
+    return problems + failed
 
 
 def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
@@ -587,30 +609,223 @@ def _fixed_rows(plans: list[Path], changed: set[str]) -> list[OrderedRow]:
     return list(dict.fromkeys(found))
 
 
+class FixedRow(NamedTuple):
+    """A row with its fix; an open fix has no commit yet. `code` holds the blob ids before the fix, and `heads` those of its files at the last commit when the fix is open."""
+
+    cand: RegressionCandidate
+    code: dict[str, str]
+    heads: dict[str, str]
+
+
+type Search = tuple[list[str], list[FixedRow]]
+
+
+def _in_tests(cand: OrderedRow | RegressionCandidate, name: str) -> bool:
+    """The tree before the fix takes this file from the checkout."""
+    path, files = cand[0], cand[3]
+    return name == path or (_is_test_input(name) and name not in files)
+
+
+def _code_before(row: OrderedRow, commits: BranchBlobs, stop: int) -> dict[str, str]:
+    """The blob id of each code file that these commits had changed before `stop`, and of each changed file of the row."""
+    first: dict[str, str] = {}
+    state: dict[str, str] = {}
+    for at, (_, blobs) in enumerate(commits):
+        for name, (old, new) in blobs.items():
+            first.setdefault(name, old)
+            if at < stop:
+                state[name] = new
+    return {
+        name: state.get(name, old)
+        for name, old in sorted(first.items())
+        if name in row[3]
+        or (
+            state.get(name, old) != old
+            and not is_plan_path(Path(name))
+            and not _in_tests(row, name)
+        )
+    }
+
+
+def _open_rows(
+    root: Path, point: str, rows: list[OrderedRow], commits: BranchBlobs
+) -> list[FixedRow]:
+    """The rows whose test a commit of the branch adds and whose files no commit changes yet."""
+    if not rows:
+        return []
+    paths = {name for path, _, _, files in rows for name in (path, *files)}
+    branch = Branch(root, point, read_history(root, point, paths))
+    tests = _added(branch, rows)
+    waiting = [
+        row
+        for row in rows
+        if tests[(row[0], row[2])] is not None
+        and row_first_change(branch, row[0], row[3], tests) is None
+    ]
+    names = sorted({name for row in waiting for name in row[3]})
+    if not names:
+        return []
+    listed = _git(root, "ls-tree", "-r", "-z", "HEAD", "--", *names).stdout
+    pairs = (entry.partition("\t") for entry in listed.split("\0") if entry)
+    held = {name: facts.split()[2] for facts, _, name in pairs}
+    return [
+        FixedRow(
+            RegressionCandidate(*row, ""),
+            _code_before(row, commits, len(commits)),
+            {name: held.get(name, "") for name in row[3]},
+        )
+        for row in waiting
+    ]
+
+
+def _searched(root: Path, point: str, rows: list[OrderedRow]) -> Search:
+    """The order faults of the branch and each row with its fix, from the history."""
+    faults: list[str] = []
+    try:
+        order_problem(root, point)
+    except ValueError as error:
+        faults = fault_entries(error)
+    commits = branch_blobs(root, point)
+    places = {sha: at for at, (sha, _) in enumerate(commits)}
+    fixed = [
+        FixedRow(cand, _code_before(cand[:4], commits, places[cand.fix_sha]), {})
+        for cand in dict.fromkeys(regression_candidates(root, point))
+        if cand[:4] in rows and cand.fix_sha in places
+    ]
+    known = {row.cand[:4] for row in fixed}
+    left = [row for row in rows if row not in known]
+    waiting = _open_rows(root, point, left, commits)
+    # The commit of an open fix ends this fault of a ticked row; its proof judges it until then.
+    early = [
+        f"the ticked Regression row of `{row.cand.path}::{row.cand.node}` names no file"
+        for row in waiting
+    ]
+    kept = [fault for fault in faults if not any(text in fault for text in early)]
+    return kept, fixed + waiting
+
+
+def _kept_search(root: Path, folder: Path | None, rows: list[OrderedRow]) -> Search:
+    """The search of this commit, from an earlier quick run that found no fault."""
+    point = default_branch_point(root)
+    try:
+        head = _checked_out(root)
+        asked = [(*row[:3], sorted(row[3])) for row in rows]
+        key = digest("search", verdict_code(), head, point, asked)
+    except UNREADABLE:
+        folder, key = None, ""
+    path = folder / f"search-{key}.json" if folder else None
+    if path and (entry := read_entry(path, key)):
+        held = cast(
+            list[tuple[list[str], list[str], str, dict[str, str], dict[str, str]]],
+            entry["rows"],
+        )
+        return [], [
+            FixedRow(
+                RegressionCandidate(
+                    names[0], names[1], names[2], frozenset(files), sha
+                ),
+                code,
+                heads,
+            )
+            for names, files, sha, code, heads in held
+        ]
+    if (judged := judged_point(root)) is None:
+        return [], []
+    with keeping("listings"):
+        faults, found = _searched(root, judged, rows)
+    if path and not faults:
+        kept = [
+            (cand[:3], sorted(cand.files), cand.fix_sha, code, heads)
+            for cand, code, heads in found
+        ]
+        write_entry(path, {"key": key, "rows": kept})
+    return faults, found
+
+
+def _blob_id(path: Path, like: str) -> str:
+    """The id that Git gives to the bytes of this file, in the hash of `like`."""
+    if not path.is_file():
+        return ""
+    body = path.read_bytes()
+    name = "sha256" if len(like) == 64 else "sha1"
+    return hashlib.new(
+        name, b"blob %d\0" % len(body) + body, usedforsecurity=False
+    ).hexdigest()
+
+
+def _changed_now(root: Path, row: FixedRow, changed: set[str]) -> bool:
+    """The work tree holds the open fix: a file of the row differs from the last commit."""
+    return bool(row.cand.fix_sha) or any(
+        _blob_id(root / name, blob) != blob
+        for name, blob in row.heads.items()
+        if name in changed
+    )
+
+
+def _row_key(root: Path, row: FixedRow, changed: set[str]) -> str:
+    """The content of a row: its tests as they are now and the code before its fix, so an edit or the commit of an open fix changes nothing."""
+    cand = row.cand
+    tests = sorted({cand.path, *(n for n in changed if _in_tests(cand, n))})
+    code = {n: blob for n, blob in row.heads.items() if n in changed} | row.code
+    return digest(
+        "row",
+        (cand.path, cand.leaf, cand.node, sorted(cand.files)),
+        [(name, file_entry(root / name)) for name in tests],
+        code,
+    )
+
+
+def _row_inputs(
+    root: Path, gates: list[Check], cand: RegressionCandidate, read: PackageReader
+) -> str | None:
+    """What a proof takes from outside the branch; None when a part of it has no name."""
+    test = (cand.path, cand.leaf, cand.node)
+    owners = [(owner, test) for owner in _ci_owners(root, gates, cand.path, None)]
+    try:
+        return digest(_inputs(root, owners, partial(row_packages, read)))
+    except UNREADABLE:
+        return None
+
+
 def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
-    """Prove each committed fix of a `Regression:` row that the plan checks of this quick run noted."""
-    plans, changed = cast(
+    """Prove each fixed `Regression:` row that the plan checks of this quick run noted, once for its content and inputs."""
+    plans, noted = cast(
         tuple[list[Path], set[str] | None],
         KEPT["references"][("regression rows", str(root))],
     )
-    with keeping("listings"):
-        point = judged_point(root)
-        if point is None:
-            return []
-        rows = _fixed_rows(plans, changed or changed_files(root, point) or set())
-        if not rows:
-            return []
-        faults: list[str] = []
-        try:
-            order_problem(root, point)
-        except ValueError as error:
-            faults = fault_entries(error)
-        found = regression_candidates(root, point)
+    point = default_branch_point(root)
+    if point is None:
+        return []
+    changed = noted or changed_files(root, point) or set()
+    if not (rows := _fixed_rows(plans, changed)):
+        return []
+    folder = known_store(root)
+    faults, found = _kept_search(root, folder, rows)
     for fault in faults:
         print(f"FAIL {fault}", flush=True)
-    cands = [cand for cand in found if cand[:4] in rows]
     tally = run_recap.Tally(quick=True, building=stage == "Ready")
-    problems = _ci_proofs(root, cands, tally, since) if cands else []
+    gates = _tests_gates(root)
+    facts: dict[RegressionCandidate, tuple[FixedRow, str, str | None]] = {}
+    kept = 0
+    for row in found:
+        if not _changed_now(root, row, changed):
+            continue
+        key = _row_key(root, row, changed)
+        inputs = _row_inputs(root, gates, row.cand, _held_packages)
+        entry = read_entry(folder / f"row-{key}.json", key) if folder else None
+        if entry and inputs and entry.get("inputs") == inputs:
+            kept += 1
+        else:
+            facts[row.cand] = row, key, inputs
+    proved: list[RegressionCandidate] = []
+    problems = _ci_proofs(root, list(facts), tally, since, proved) if facts else []
+    for cand in proved if folder and not STOPPED.is_set() else ():
+        row, key, inputs = facts[cand]
+        same = _row_key(root, row, changed) == key
+        if inputs and same and _row_inputs(root, gates, cand, _packages) == inputs:
+            write_entry(folder / f"row-{key}.json", {"key": key, "inputs": inputs})
+    tally.ran += kept
+    tally.kept += kept
     tally.report(len(problems))
     return [*faults, *problems]
 
