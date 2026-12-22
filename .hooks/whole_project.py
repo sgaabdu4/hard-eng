@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tomllib
+from fnmatch import fnmatchcase
 from functools import partial
 from pathlib import Path, PurePosixPath
 
@@ -896,6 +897,27 @@ def whole_kinds(
     return kinds
 
 
+def design_kinds(
+    root: Path, changed: set[str], base: str | None
+) -> list[tuple[str, list[str]]]:
+    """What the branch adds to the shared library; it joins after the debt record, so no record holds or excuses it. A change of no library file and no settings loads nothing."""
+    try:
+        policy = load_policy(root, required=False) if changed else None
+    except ShippingError:
+        return []
+    library = policy["ui_library"] if policy else []
+    if not library or not any(
+        name == "hard-eng.gates.json" or fnmatchcase(name, entry)
+        for name in changed
+        for entry in library
+    ):
+        return []
+    from design_change import DESIGN_HEADER, design_problems
+
+    found = design_problems(root, changed, base, library)
+    return [(DESIGN_HEADER, found)] if found else []
+
+
 def whole_blocks(
     root: Path,
     changed: set[str] | None = None,
@@ -910,6 +932,7 @@ def whole_blocks(
         from debt_rules import recorded_rules
 
         kinds = recorded_rules(root, kinds, added or {}, base, changed)
+    kinds += design_kinds(root, changed or set(), base)
     return [
         "\n".join([header, *(f"  {hit}" for hit in found)]) if header else found[0]
         for header, found in kinds
