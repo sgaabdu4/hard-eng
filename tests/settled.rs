@@ -77,6 +77,8 @@ fn rows() -> Vec<Row> {
             Tool::Check,
         ),
     ];
+    rows.push(row("line-2028", sub, Tests, Tool::Test));
+    rows.push(row("line-2029", own, Types(JSON), Tool::Accepts));
     for row in &mut rows {
         row.keeps_records = row.name.starts_with("edited-");
     }
@@ -171,6 +173,16 @@ fn prepare(repo: &ws::Repo, name: &str) -> Fine {
         )?;
         return options(LOCAL);
     }
+    if name == "line-2028" {
+        put(&outside.join("data.json"), r#"{"tag":"good"}"#)?;
+        put(&app.join("src/data.json"), r#"{"tag":"good"}"#)?;
+        put(&app.join("src/sub/nested.test.ts"), DATA_TEST)?;
+        put(
+            &app.join("src/sub/tsconfig.json"),
+            "{ // note\u{2028}\"compilerOptions\":{\"paths\":{\"@data/*\":[\"../../../../../outside/*\"]}}\n}",
+        )?;
+        return options(LOCAL);
+    }
     let loose = "export function sneaky(x) {\n  return x;\n}\n";
     let two = |up: &str, first: &str| {
         format!(
@@ -190,6 +202,10 @@ fn prepare(repo: &ws::Repo, name: &str) -> Fine {
                 &two(shared, r#""strict":false,"noImplicitAny":false"#),
             )?;
             own(r#"{"extends":"./base.json"}"#)
+        }
+        "line-2029" => {
+            put(&app.join("src/sneaky.ts"), loose)?;
+            options("\"strict\":true, // note\u{2029}\"noImplicitAny\":false,\n")
         }
         "two-options-trace" => own(&two(shared, r#""generateTrace":"./trace-out""#)),
         "two-paths" => {
@@ -247,6 +263,7 @@ fn break_it(repo: &ws::Repo, name: &str) -> Fine {
             put(&outside.join("base.json"), &mapped("bad"))
         }
         "two-paths" => put(&git.join("secret/data.json"), r#"{"tag":"bad"}"#),
+        "line-2028" => put(&outside.join("data.json"), r#"{"tag":"bad"}"#),
         "added-include-git" => put(&git.join("extra/bad.ts"), wrong),
         "added-include-outside" => put(&outside.join("bad.ts"), wrong),
         "added-paths" => put(&git.join("extra/tag.ts"), "export const tag = \"1\";\n"),
@@ -341,23 +358,24 @@ fn run_row(row: &Row) -> Fine {
     Ok(())
 }
 
-#[test]
-fn no_reviewed_settings_input_settles_a_job_wrongly() -> Fine {
+fn in_groups<T: Sync>(rows: &[T], run: impl Fn(&T) -> (&'static str, Fine) + Sync) -> Fine {
     let mut wrong = Vec::new();
-    for group in rows().chunks(4) {
+    for group in rows.chunks(4) {
         std::thread::scope(|scope| {
             let runs: Vec<_> = group
                 .iter()
                 .map(|row| {
-                    let run = scope.spawn(|| run_row(row).map_err(|error| error.to_string()));
-                    (row.name, run)
+                    scope.spawn(|| {
+                        let (name, result) = run(row);
+                        result.map_err(|error| format!("{name}: {error}"))
+                    })
                 })
                 .collect();
-            for (name, run) in runs {
+            for run in runs {
                 match run.join() {
                     Ok(Ok(())) => {}
-                    Ok(Err(error)) => wrong.push(format!("{name}: {error}")),
-                    Err(_) => wrong.push(format!("{name}: panic")),
+                    Ok(Err(error)) => wrong.push(error),
+                    Err(_) => wrong.push("a row panicked, printed above".into()),
                 }
             }
         });
@@ -371,128 +389,275 @@ fn no_reviewed_settings_input_settles_a_job_wrongly() -> Fine {
     Ok(())
 }
 
-fn kinds() -> [(
-    &'static str,
-    &'static str,
-    &'static str,
-    Option<&'static str>,
-); 10] {
-    let leaves = r#"{"compilerOptions":{"paths":{"x":["../../../../../outside/*"]}}}"#;
-    let twice = r#"{"name":"extra","name":"extra"}"#;
-    [
-        (
+#[test]
+fn no_reviewed_settings_input_settles_a_job_wrongly() -> Fine {
+    in_groups(&rows(), |row| (row.name, run_row(row)))
+}
+
+struct Fault {
+    name: &'static str,
+    file: &'static str,
+    text: &'static str,
+    step: Option<&'static str>,
+    changed: &'static str,
+}
+
+const LEAVES: &str = r#"{"compilerOptions":{"paths":{"x":["../../../../../../../outside/*"]}}}"#;
+const TWICE: &str = r#"{"name":"extra","name":"extra"}"#;
+const MONEY: &str = "packages/shared/src/money.ts";
+const INVOICE: &str = "packages/app-one/src/invoice.ts";
+const DEMO: &str = "packages/app-one/src/fixtures/demo/demo.ts";
+
+fn faults() -> Vec<Fault> {
+    let row = |name, file, text, step, changed| Fault {
+        name,
+        file,
+        text,
+        step,
+        changed,
+    };
+    let dep = "node_modules/dep/tsconfig.json";
+    vec![
+        row(
             "jsconfig",
             "packages/app-one/jsconfig.json",
-            leaves,
+            LEAVES,
             Some(PATH),
+            MONEY,
         ),
-        ("root", "tsconfig.json", leaves, Some(PATH)),
-        (
+        row("root", "tsconfig.json", LEAVES, Some(PATH), MONEY),
+        row(
             "loose",
             "packages/app-one/src/tsconfig.json",
-            leaves,
+            LEAVES,
             Some(PATH),
+            MONEY,
         ),
-        (
+        row(
             "loose-above-a-change",
             "packages/shared/src/tsconfig.json",
-            leaves,
+            LEAVES,
             Some(PATH),
+            MONEY,
         ),
-        (
-            "ignored",
-            "node_modules/../extra/tsconfig.json",
-            leaves,
+        row("ignored", "extra/tsconfig.json", LEAVES, Some(PATH), MONEY),
+        row(
+            "fixture-settings",
+            "packages/app-one/src/fixtures/demo/tsconfig.json",
+            LEAVES,
             Some(PATH),
+            DEMO,
         ),
-        (
-            "installed",
-            "node_modules/dep/tsconfig.json",
-            leaves,
+        row(
+            "fixture-manifest",
+            "packages/app-one/src/fixtures/demo/package.json",
+            TWICE,
+            Some(JSON),
+            DEMO,
+        ),
+        row(
+            "nested-manifest",
+            "packages/app-one/src/package.json",
+            TWICE,
+            Some(JSON),
+            INVOICE,
+        ),
+        row(
+            "dependency-settings",
+            "packages/shared/tsconfig.json",
+            LEAVES,
             Some(PATH),
+            INVOICE,
         ),
-        (
+        row(
+            "other-package-settings",
+            "packages/app-two/tsconfig.json",
+            LEAVES,
+            Some(PATH),
+            MONEY,
+        ),
+        row(
+            "other-package-manifest",
+            "packages/app-two/package.json",
+            r#"{"name":"@fixture/app-two","type":"module","type":"module"}"#,
+            Some(JSON),
+            MONEY,
+        ),
+        row("installed", dep, LEAVES, Some(PATH), MONEY),
+        row(
             "installed-base",
             "node_modules/dep/jsconfig.json",
             r#"{"compilerOptions":{"baseUrl":"../../.."}}"#,
             Some(PATH),
+            MONEY,
         ),
-        (
+        row(
             "installed-text",
-            "node_modules/dep/tsconfig.json",
+            dep,
             r#"{"compilerOptions":{},"compilerOptions":{}}"#,
             Some(JSON),
+            MONEY,
         ),
-        (
+        row(
             "installed-extends",
-            "node_modules/dep/tsconfig.json",
+            dep,
             r#"{"extends":"@other/config","include":["../../../outside"],"compilerOptions":{"paths":{"x":["./lib/*"]}}}"#,
             None,
-        ),
-        (
-            "manifest",
-            "packages/app-one/src/package.json",
-            twice,
-            Some(JSON),
+            MONEY,
         ),
     ]
 }
 
-#[test]
-fn a_fault_in_a_file_kind_that_only_tests_read_keeps_their_results_out_of_the_store() -> Fine {
-    for (name, file, text, step) in kinds() {
-        let repo = ws::ready(&format!("settled-kind-{name}"))?;
-        put(&repo.root.join(file), text)?;
-        repo.append(
-            "packages/shared/src/money.ts",
-            "\nexport const touched = 1;\n",
-        )?;
-        let shown = file.trim_start_matches("node_modules/../");
-        repo.run("check")?;
-        for round in ["first", "second"] {
-            let said = said(&repo.run("verify")?);
-            assert!(said.lines().any(|line| line == ALL), "{name}: {said}");
-            let told = said.lines().any(|line| {
-                step.is_some_and(|step| {
-                    line.contains("result store: not used (")
-                        && line.contains(shown)
-                        && line.contains(step)
-                })
-            });
-            assert_eq!(told, step.is_some(), "{name} {round}: {said}");
-            let test = &repo.records(&[jobs::TEST])?[jobs::TEST];
-            let is_hit = matches!(test.evidence, Evidence::StoreHit { .. });
-            assert_eq!(
-                is_hit,
-                step.is_none() && round == "second",
-                "{name} {round}"
+fn run_fault(row: &Fault) -> Fine {
+    let Fault {
+        name,
+        file,
+        step,
+        changed,
+        ..
+    } = *row;
+    let mut repo = ws::ready(&format!("settled-kind-{name}"))?;
+    put(&repo.root.join(DEMO), "export type Demo = 1;\n")?;
+    put(
+        &repo.root.join(DEMO).with_file_name("package.json"),
+        r#"{"name":"demo"}"#,
+    )?;
+    put(&repo.root.join(file), row.text)?;
+    commit_all(&mut repo)?;
+    let more = if changed == DEMO {
+        "type Touched = 1"
+    } else {
+        "const touched = 1"
+    };
+    repo.append(changed, &format!("\nexport {more};\n"))?;
+    repo.run("check")?;
+    for round in ["first", "second"] {
+        let said = said(&repo.run("verify")?);
+        assert!(said.lines().any(|line| line == ALL), "{name}: {said}");
+        let told = said
+            .lines()
+            .find(|line| line.contains("result store: not used ("));
+        assert_eq!(told.is_some(), step.is_some(), "{name} {round}: {said}");
+        let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
+        let why = fs::read_to_string(tree.join("result-store.txt")).unwrap_or_default();
+        if let (Some(told), Some(step)) = (told, step) {
+            assert!(told.contains(file) && told.contains(step), "{name}: {told}");
+            assert!(
+                why.starts_with("result store: not used (") && told.contains(why.trim()),
+                "{name} {round}: the reason file holds {why:?}"
             );
         }
+        let test = &repo.records(&[jobs::TEST])?[jobs::TEST];
+        let is_hit = matches!(test.evidence, Evidence::StoreHit { .. });
+        assert_eq!(
+            is_hit,
+            step.is_none() && round == "second",
+            "{name} {round}"
+        );
     }
     Ok(())
 }
 
 #[test]
-fn a_fault_in_the_manifest_of_a_changed_package_refuses_every_job() -> Fine {
-    let repo = ws::ready("settled-kind-package")?;
-    repo.edit("packages/app-one/package.json", |text| {
+fn a_fault_in_a_file_kind_that_only_tests_read_keeps_their_results_out_of_the_store() -> Fine {
+    in_groups(&faults(), |row| (row.name, run_fault(row)))
+}
+
+fn commit_all(repo: &mut ws::Repo) -> Fine {
+    ws::git(&repo.root, &["add", "--", "."])?;
+    ws::git(&repo.root, &["commit", "-qm", "settings"])?;
+    repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(())
+}
+
+type Manifest = (&'static str, &'static str, bool, Option<&'static str>);
+
+fn run_manifest(&(name, package, is_committed, changed): &Manifest) -> Fine {
+    let mut repo = ws::ready(&format!("settled-manifest-{name}"))?;
+    let file = format!("{package}/package.json");
+    repo.edit(&file, |text| {
         text.replacen("\"private\"", "\"type\": \"module\",\n  \"private\"", 1)
     })?;
-    let why = "Settings refused (packages/app-one/package.json is not a plain JSON object: the name type stands two times in one object).";
-    let alone = said(&repo.run("verify")?);
-    assert!(alone.contains(&format!("{why} {JSON}")), "{alone}");
-    repo.append(
-        "packages/app-one/src/invoice.ts",
-        "\nexport const touched = 1;\n",
-    )?;
-    fs::remove_dir_all(&repo.records)?;
+    if is_committed {
+        commit_all(&mut repo)?;
+    }
+    if let Some(changed) = changed {
+        repo.append(changed, "\nexport const touched = 1;\n")?;
+    }
+    let why = format!(
+        "Settings refused ({file} is not a plain JSON object: the name type stands two times in one object). {JSON}"
+    );
     for host in ["check", "verify", "check"] {
         let said = said(&repo.run(host)?);
         let end = said.lines().last().unwrap_or_default();
-        assert!(end.starts_with("0 passed here, 0 failed, 6 owed"), "{said}");
-        assert!(end.ends_with(&format!("{why} {JSON}")), "{said}");
+        assert!(
+            end.starts_with("0 passed here, 0 failed, "),
+            "{name}: {said}"
+        );
+        assert!(end.ends_with(&why), "{name}: {said}");
+    }
+    fs::remove_dir_all(&repo.records)?;
+    let alone = said(&repo.run("verify")?);
+    assert!(alone.contains(&why), "{name}: {alone}");
+    Ok(())
+}
+
+#[test]
+fn a_fault_in_the_manifest_of_a_picked_package_or_its_dependency_refuses_every_job() -> Fine {
+    let rows: [Manifest; 4] = [
+        ("own", APP, false, Some(INVOICE)),
+        ("alone", APP, false, None),
+        ("dependent", APP, true, Some(MONEY)),
+        ("dependency", "packages/shared", true, Some(INVOICE)),
+    ];
+    in_groups(&rows, |row| (row.0, run_manifest(row)))
+}
+
+#[test]
+fn a_run_in_ci_uses_no_stored_test_result() -> Fine {
+    let mut repo = ws::ready("settled-ci")?;
+    let outside = repo.root.with_file_name("outside/tag.txt");
+    put(&outside, "good")?;
+    put(
+        &repo.root.join("packages/app-one/src/tag.test.ts"),
+        "import { readFileSync } from \"node:fs\";\nimport { expect, test } from \"bun:test\";\n\ntest(\"the tag is good\", () => {\n  const file = `${import.meta.dir}/../../../../outside/tag.txt`;\n  expect(readFileSync(file, \"utf8\")).toBe(\"good\");\n});\n",
+    )?;
+    commit_all(&mut repo)?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    let is_hit = |repo: &ws::Repo| -> Result<bool, Box<dyn Error>> {
+        let test = &repo.records(&[jobs::TEST])?[jobs::TEST];
+        Ok(matches!(test.evidence, Evidence::StoreHit { .. }))
+    };
+    for expected in [false, true] {
+        assert_eq!(repo.run("verify")?.status.code(), Some(0));
+        assert_eq!(is_hit(&repo)?, expected);
+    }
+    fs::write(&outside, "bad")?;
+    assert_eq!(repo.run("verify")?.status.code(), Some(0));
+    assert!(is_hit(&repo)?);
+    for variable in ["CI", "GITHUB_ACTIONS"] {
+        let ci = repo.run_with_env("verify", &ci_variables(variable))?;
+        assert_eq!(ci.status.code(), Some(1), "{variable}: {}", said(&ci));
+        assert!(!is_hit(&repo)?, "{variable}");
+        fs::remove_dir_all(&repo.records)?;
     }
     Ok(())
+}
+
+fn ci_variables(name: &'static str) -> Vec<(&'static str, &'static str)> {
+    let mut found = vec![(name, "true")];
+    if name == "GITHUB_ACTIONS" {
+        found.extend([
+            (
+                "GITHUB_WORKFLOW_REF",
+                "owner/name/.github/workflows/ci.yml@refs/heads/x",
+            ),
+            ("GITHUB_RUN_ID", "5"),
+            ("GITHUB_RUN_ATTEMPT", "1"),
+            ("GITHUB_SHA", "0123456789012345678901234567890123456789"),
+        ]);
+    }
+    found
 }
 
 #[test]

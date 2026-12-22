@@ -2115,6 +2115,10 @@ fn a_missing_type_package_is_one_row_for_the_project_with_the_compilers_own_erro
             !errors.contains("not in the compiled set"),
             "{form}: {errors}"
         );
+        assert!(
+            !errors.contains("is outside the project"),
+            "{form}: {errors}"
+        );
         refused_only(&repo, "js-types")?;
         let records = repo.records(&["js-types"])?;
         let Evidence::ToolReport { path } = &records["js-types"].evidence else {
