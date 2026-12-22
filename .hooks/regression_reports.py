@@ -864,11 +864,7 @@ def judge_named(
     if ended.state == SKIPPED and ended.node is not None and not quick:
         return not_red(*test, ran[0], MARKED if ended.expected else SKIPS)
     if ended.state == ERROR and refused:
-        if not test[0].endswith(".dart"):
-            return not_red(*test, *ran)
-        if ended.clash:
-            return not_red(*test, ran[0], str(UnnamedTest(ended)))
-        return _dart_no_start(*test, *ran, copies)
+        return not_red(*test, *ran)
     raise UnnamedTest(ended)
 
 
