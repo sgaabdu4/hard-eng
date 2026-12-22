@@ -7,7 +7,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TypedDict, cast
 
-from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
+from ui_requests import (
+    BLANK_JS,
+    CONTROLS,
+    HOLD_KEY,
+    PLACE_JS,
+    VISIBLE,
+    WORDS_JS,
+    settle_script,
+)
 
 BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script")
 FAIL_DATA = ("network", "route", "**", "--abort", "--resource-type", "xhr,fetch")
@@ -38,7 +46,6 @@ const ready = () => {
 while (!ready() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 return ready();
 })()"""
-VISIBLE = "{ checkOpacity: true, checkVisibilityCSS: true }"
 FRAME_SCRIPT = """(() => {
 BLANK_JS
 const VISIBLE = VISIBLE_OPTIONS;
@@ -62,14 +69,11 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
 const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, holds, busy, shapes, controls, headings });
+return JSON.stringify({ blank, parts, ran, holds, busy, shapes, controls, headings, marks: first.marks });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
-SEEN_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE); };
-const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
-const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
+SEEN_JS = """const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
 const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
 const drawnBox = (el, s) => inked(s) || edged(s) || drawsPart(el);
-const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
 const isMedia = (el) => el.localName.includes("-") || el.matches("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea,progress,meter");
 const climb = (set, el) => { for (let n = el; n && !set.has(n); n = n.parentElement) set.add(n); };
 const boxOf = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top + scrollY, b.right, b.bottom + scrollY].map(Math.round); };
@@ -88,17 +92,15 @@ for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(see
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
   if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || worded.has(el);
 }
+const first = window.__heFirst || { marks: null, words: new WeakMap() };
 const headings = {}, headingCounts = {};
 for (const el of [...document.querySelectorAll("h1,h2")].filter(seen)) {
   const count = (headingCounts[el.localName] = (headingCounts[el.localName] || 0) + 1);
-  const words = worded.has(el) ? el.innerText.replace(/\\s+/g, " ").trim() : "";
-  if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words) };
+  const words = wordsOf(el), was = first.words.get(el) || "";
+  if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words), was, was_shown: hide(was) };
 }
 const labelOf = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
-const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter((el) => seen(el) && !framed.has(el)).map((el) => ({ words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el) }));"""
-CONTROLS = (
-    "a[href],button,[role=button],[role=link],input:is([type=button],[type=submit])"
-)
+const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter((el) => seen(el) && !framed.has(el)).map((el) => ({ words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el), early: first.words.has(el) }));"""
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -111,6 +113,7 @@ class Control(TypedDict):
     at: str
     box: list[int]
     first: bool
+    early: bool
 
 
 def tool_steps(
@@ -140,11 +143,11 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link that is no frame part, and the words of each h1 and h2 of the first screen."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link that is no frame part, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
     from browser import HIDE_JS
 
     return (
-        FRAME_SCRIPT.replace("SEEN_JS", HIDE_JS + SEEN_JS)
+        FRAME_SCRIPT.replace("SEEN_JS", f"{HIDE_JS}{WORDS_JS}\n{SEEN_JS}")
         .replace("CONTROLS_JSON", json.dumps(CONTROLS))
         .replace("BLANK_JS", BLANK_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
@@ -257,24 +260,28 @@ def empty_busy(held: Frame) -> list[Finding]:
     return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
 
 
+def has_first_frame(held: Frame, loaded: Frame) -> bool:
+    """Whether the loaded page marked its elements before its first data reply; a reply that came before the page drew anything that the held page shows gives no first frame."""
+    marks = loaded.get("marks")
+    if not held.get("holds") or marks is None:
+        return False
+    return bool(marks or not (held["headings"] or held["controls"]))
+
+
 def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
-    """Each h1 and h2 that shows words on the held page and other words at the same place in the order on the loaded page, counted for each tag; a heading with no words is a placeholder."""
-    if not held.get("holds"):
+    """Each h1 and h2 element that shows words before the first data reply and other words on the loaded page; a heading with no words is a placeholder."""
+    if not has_first_frame(held, loaded):
         return []
-    before, after = (
-        cast(dict[str, dict[str, str]], frame["headings"]) for frame in (held, loaded)
-    )
+    headings = cast(dict[str, dict[str, str]], loaded["headings"])
     return [
         {
             "rule": "changed-heading",
             "at": at,
-            "held": heading["shown"][:30],
-            "loaded": after[at]["shown"][:30],
+            "held": heading["was_shown"][:30],
+            "loaded": heading["shown"][:30],
         }
-        for at, heading in before.items()
-        if heading["words"]
-        and at in after
-        and after[at]["words"] not in ("", heading["words"])
+        for at, heading in headings.items()
+        if heading["was"] and heading["words"] not in ("", heading["was"])
     ]
 
 
@@ -283,12 +290,10 @@ def overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
 
 
 def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
-    """Each button and link of the loaded page's first screen that the page with emptied lists shows too, and that the held page shows neither with the same words nor as a painted box with no words in its place; controls with the same words are counted."""
-    if not held.get("holds"):
+    """Each button and link of the loaded page's first screen that the page with emptied lists shows too, whose element came after the first data reply, and that has no painted box with no words in its place on the held page; controls with the same words are counted."""
+    if not has_first_frame(held, loaded):
         return []
-    early, last, fixed = (
-        cast(list[Control], frame["controls"]) for frame in (held, loaded, empty)
-    )
+    last, fixed = (cast(list[Control], frame["controls"]) for frame in (loaded, empty))
     shapes = cast(list[list[int]], held["shapes"])
     groups: dict[str, list[Control]] = {}
     for control in last:
@@ -296,21 +301,13 @@ def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
             groups.setdefault(control["words"], []).append(control)
     found: list[Finding] = []
     for words, group in groups.items():
-        covered = [
-            control["box"]
+        kept = sum(
+            control["early"] or any(overlaps(shape, control["box"]) for shape in shapes)
             for control in group
-            if any(overlaps(shape, control["box"]) for shape in shapes)
-        ]
-        same = [
-            control
-            for control in early
-            if control["words"] == words
-            and not any(overlaps(control["box"], box) for box in covered)
-        ]
+        )
         shown = min(len(group), sum(control["words"] == words for control in fixed))
-        late = shown - len(covered) - len(same)
         finding: Finding = {"rule": "late-control", "at": group[0]["at"][:30]}
-        found += [finding] * late
+        found += [finding] * (shown - kept)
     return found
 
 
@@ -556,10 +553,15 @@ def add_states(
     places: dict[int, tuple[Path, str, str]],
     frames: dict[int, Frame],
 ) -> None:
-    """Add each reached state page's findings to the record of its width, and the late controls once the emptied page is reached; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
+    """Add each reached state page's findings to the record of its width, and the late controls once the emptied page is reached; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen, and mark a page with no first frame (`has_first_frame`)."""
     for width, (record, _, _) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
+        kept = cast(dict[str, Frame], frames[width])
+        if kept["held"].get("holds") and not has_first_frame(
+            kept["held"], kept["loaded"]
+        ):
+            payload["no_first_frame"] = True
         missed: list[str] = []
         for state, page in pages[width].items():
             if page is None:
@@ -568,7 +570,6 @@ def add_states(
                 blank, found, frame = page
                 payload["findings"] += state_extra(state, blank, found, loaded)
                 if state == "empty":
-                    kept = cast(dict[str, Frame], frames[width])
                     payload["findings"] += late_controls(
                         kept["held"], kept["loaded"], frame
                     )
