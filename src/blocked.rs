@@ -43,6 +43,7 @@ pub struct Done {
     pub inputs: String,
 }
 
+/// `needs_blocked`: the job needs the part that the causes of the record block, whichever job they name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Left {
     pub job: String,
@@ -334,10 +335,8 @@ impl Saved {
     /// What to do while no provider is chosen. It is empty only when each listed job is kept.
     pub fn next(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> Vec<Next> {
         let work = self.work(now, inputs);
-        let no_provider = |job: &&String| {
-            self.has_model_cause(job, None) && !self.has_model_cause(job, Some(now.approved))
-        };
-        if !now.jobs.iter().any(|job| no_provider(&job)) {
+        let is_model = |cause: &Cause| matches!(cause, Cause::Model { .. });
+        if !self.asks(now) || self.active_causes(now).any(is_model) {
             return work.next;
         }
         let [_, _, approve, _, wait_or_choose] = ACTIONS;
@@ -346,36 +345,33 @@ impl Saved {
         } else {
             wait_or_choose
         };
-        let free = !work.left_free.is_empty() || !work.again.iter().all(|job| no_provider(&job));
+        let free = !work.left_free.is_empty() || !work.again.iter().all(|job| self.waits(job));
         let more = [can_run(free), &[choose]].concat();
         actions(self.active_causes(now), &more)
     }
 
     fn active_causes(&self, now: &Known<'_>) -> impl Iterator<Item = &Cause> {
-        self.facts.causes.iter().filter(|cause| match cause {
-            Cause::RunnerStopped { job } => now.jobs.contains(job),
-            Cause::Model { job, provider, .. } => {
-                now.jobs.contains(job) && now.approved.contains(provider)
-            }
+        let has_waiting = now.jobs.iter().any(|job| self.waits(job));
+        self.facts.causes.iter().filter(move |cause| match cause {
+            Cause::RunnerStopped { .. } => has_waiting,
+            Cause::Model { provider, .. } => has_waiting && now.approved.contains(provider),
         })
     }
 
-    fn has_model_cause(&self, name: &str, approved: Option<&[String]>) -> bool {
+    fn waits(&self, name: &str) -> bool {
+        let mut left = self.facts.left.iter();
+        left.any(|left| left.job == name && left.needs_blocked)
+    }
+
+    fn asks(&self, now: &Known<'_>) -> bool {
         self.facts.causes.iter().any(|cause| match cause {
             Cause::RunnerStopped { .. } => false,
-            Cause::Model { job, provider, .. } => {
-                job == name && approved.is_none_or(|listed| listed.contains(provider))
-            }
+            Cause::Model { job, .. } => now.jobs.contains(job),
         })
     }
 
     fn work(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> Work {
-        let blocked: BTreeSet<&String> = self
-            .active_causes(now)
-            .map(|cause| match cause {
-                Cause::RunnerStopped { job } | Cause::Model { job, .. } => job,
-            })
-            .collect();
+        let is_blocked = self.active_causes(now).next().is_some();
         let mut work = Work {
             kept: Vec::new(),
             again: Vec::new(),
@@ -389,7 +385,7 @@ impl Saved {
             let is_free = |left: &Left| left.job == *job && !left.needs_blocked;
             if let Some(done) = self.facts.done.iter().find(is_equal) {
                 work.kept.push(done.clone());
-            } else if blocked.contains(job) {
+            } else if is_blocked && self.waits(job) {
                 work.left_blocked.push(job.clone());
             } else if self.facts.left.iter().any(is_free) {
                 work.left_free.push(job.clone());
@@ -733,11 +729,8 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
     }
     let approved = known.approved;
     let is_approved = |name: &str| approved.iter().any(|listed| listed == name);
-    let asks = known
-        .jobs
-        .iter()
-        .any(|job| saved.has_model_cause(job, None));
-    if !approved.iter().all(|name| is_name(name)) || (asks && !provider.is_some_and(is_approved)) {
+    let is_unproven = saved.asks(known) && !provider.is_some_and(is_approved);
+    if !approved.iter().all(|name| is_name(name)) || is_unproven {
         return Handoff::Refused(Refusal::Provider);
     }
     Handoff::Resume(saved.work(known, inputs))
