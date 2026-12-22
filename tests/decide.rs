@@ -1268,7 +1268,13 @@ fn an_archive_that_is_too_large_doubled_or_damaged_is_refused_as_unreadable()
         world.blobs.insert(1000, blob);
         let fake = start(world)?;
         let answer = ask(&case, &fake, &[])?;
-        if answer.code != Some(1) || !answer.err.lines().any(|line| line.starts_with(&wanted)) {
+        let reason = format!("the archive is not read: {word}");
+        if answer.code != Some(1)
+            || !answer
+                .err
+                .lines()
+                .any(|line| line.starts_with(&wanted) && line.ends_with(&reason))
+        {
             wrong.push(format!(
                 "{fact} ({word}): {:?} {}{}",
                 answer.code, answer.out, answer.err

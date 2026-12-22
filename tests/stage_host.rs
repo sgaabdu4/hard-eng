@@ -394,7 +394,7 @@ struct World {
     blobs: BTreeMap<u64, Vec<u8>>,
     strays: Vec<String>,
     second: Option<(String, Box<World>)>,
-    next: Vec<&'static str>,
+    next: Vec<(&'static str, &'static str)>,
 }
 
 fn world(
@@ -681,10 +681,13 @@ fn requests_of(world: &World) -> Value {
     }
 }
 
-fn page(world: &World, list: &'static str, value: &Value) -> Reply {
+const NEXT_LINK: &str = "<https://example.invalid/2>; rel=\"next\"";
+const DAMAGED_LINK: &str = "<https://example.invalid/2>; rel=\"next";
+
+fn page(world: &World, list: &str, value: &Value) -> Reply {
     let mut reply = Reply::json(value);
-    if world.next.contains(&list) {
-        reply.links = vec!["<https://example.invalid/2>; rel=\"next\"".into()];
+    if let Some((_, link)) = world.next.iter().find(|(name, _)| *name == list) {
+        reply.links = vec![(*link).to_owned()];
     }
     reply
 }
@@ -1682,7 +1685,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
 }
 
 #[test]
-fn a_list_reply_that_names_a_next_page_is_cut_however_few_items_it_holds()
+fn a_list_reply_is_whole_only_when_its_link_headers_prove_no_next_page()
 -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-next")?;
     let state = Arc::new(Mutex::new(World::default()));
@@ -1699,12 +1702,18 @@ fn a_list_reply_that_names_a_next_page_is_cut_however_few_items_it_holds()
     let now = now_for(&commits, &commits.head, &commits.base)?;
     let run_verdict = format!("{LINT}: run ");
     let mut wrong = Vec::new();
+    let mut cases = vec![(None, Vec::new())];
     for (list, gap) in [
         ("pulls", PULLS_UNREAD),
         ("runs", RUNS_UNREAD),
         ("jobs", JOBS_UNREAD),
         ("artifacts", ARTIFACTS_UNREAD),
     ] {
+        for link in [NEXT_LINK, DAMAGED_LINK] {
+            cases.push((Some((list, link)), vec![gap_of(&commits.head, None, gap)]));
+        }
+    }
+    for (next, want_gaps) in cases {
         let mut changed = world(
             &commits,
             &[(LINT, Class::Tree)],
@@ -1712,25 +1721,29 @@ fn a_list_reply_that_names_a_next_page_is_cut_however_few_items_it_holds()
             Shape::Whole,
             None,
         )?;
-        changed.next = vec![list];
+        changed.next = next.into_iter().collect();
         if let Ok(mut current) = state.lock() {
             *current = changed;
         }
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
         let got = words(&plan(&now, &specs, &gathered.priors));
-        let want_gaps = vec![gap_of(&commits.head, None, gap)];
-        if got.len() != 1
-            || !got.iter().all(|word| word.starts_with(&run_verdict))
-            || gathered.gaps != want_gaps
-        {
+        let want = if want_gaps.is_empty() {
+            vec![format!("{LINT}: covered by {RUN} attempt 1")]
+        } else {
+            got.iter()
+                .filter(|word| word.starts_with(&run_verdict))
+                .cloned()
+                .collect()
+        };
+        if got.len() != 1 || got != want || gathered.gaps != want_gaps {
             wrong.push(format!(
-                "{list}: got {got:?} {:?}, want {run_verdict:?} {want_gaps:?}",
+                "{next:?}: got {got:?} {:?}, want {want:?} {want_gaps:?}",
                 gathered.gaps
             ));
         }
         let stray = strays(&state);
         if !stray.is_empty() {
-            wrong.push(format!("{list}: calls {stray:?}"));
+            wrong.push(format!("{next:?}: calls {stray:?}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -1774,13 +1787,20 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
         "a stored record of exactly 8 MiB",
         archives::at_limit(&good)?,
         verdict(None)?,
+        None,
     )];
     for (fact, blob, word) in archives::broken(&good, failed.to_json()?.as_bytes())? {
-        assert!(!word.is_empty());
-        rows.push((fact, blob, verdict(Some(Found::Unreadable(String::new())))?));
+        rows.push((
+            fact,
+            blob,
+            verdict(Some(Found::Unreadable(String::new())))?,
+            Some(Found::Unreadable(format!(
+                "the archive is not read: {word}"
+            ))),
+        ));
     }
     let mut wrong = Vec::new();
-    for (fact, blob, want) in rows {
+    for (fact, blob, want, found) in rows {
         let mut changed = world(
             &commits,
             &[(LINT, Class::Tree)],
@@ -1799,6 +1819,16 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
                 "{fact}: got {got:?} {:?}, want {want:?}",
                 gathered.gaps
             ));
+        }
+        let read = gathered
+            .priors
+            .get(LINT)
+            .and_then(|priors| priors.first())
+            .map(|prior| &prior.found);
+        if let Some(found) = &found
+            && read != Some(found)
+        {
+            wrong.push(format!("{fact}: found {read:?}, want {found:?}"));
         }
     }
     assert_eq!(
