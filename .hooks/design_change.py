@@ -1,16 +1,16 @@
 """HE-UI-SOURCE: what a branch adds to the design system needs a person's yes."""
 
 import json
+import re
 from pathlib import Path, PurePosixPath
 
-from decision_lines import answered_names, normal, owner_quotes, scan_decisions
+from decision_lines import AGREED, owner_quotes, scan_decisions
 from gate_config import changed_files
 from generated_marks import generated_sources
-from plan_controls import new_part
-from plan_coverage import changed_plans, plan_records_yes
+from plan_controls import control_entries, new_part
 from plan_texts import batch_git_texts
 from plans import _is_test as is_test_path
-from plans import _parse_sections, default_branch_point
+from plans import _parse_sections, default_branch_point, is_plan_path
 from project_files import UNOWNED
 from ui_library import component_files, library_entry, parts_by_language
 
@@ -27,17 +27,24 @@ YES_STEP = (
     "List the part that you want in the plan. "
     "When a person can answer, show them a picture of the part and ask. "
     "Then write their answer in the ux_reference section of the plan: "
-    '`Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`'
+    '`Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>` '
+    "One question can ask for several parts: "
+    '`Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", the owner said "yes" <YYYY-MM-DD>`'
 )
 ENTRY_STEP = (
-    "Add one for each file to the `Controls:` line of the plan: "
+    "Add one for each file to the `Controls:` line of the plan, with `; ` between two entries: "
     "<control> — new `<file>` — mockup ![<name>](<image in the repository>)"
 )
 FOLDER_STEP = (
-    "Remove the entry, or show the person the folder and ask. "
-    "After a yes, add this row to the Sources + coverage section of the plan: "
-    "- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer, such as chat of 2026-12-22>"
+    "Remove the entry, or show the person the folder and the parts in it, and ask. "
+    "Then write their answer in the ux_reference section of the plan: "
+    '`Decision: add "<entry>" — asked "Add the folder <entry> to the library?", the owner said "yes" <YYYY-MM-DD>`'
 )
+YES_FORM = re.compile(
+    r'Decision: add (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
+    r'the owner said "[^"]+" \d{4}-\d{2}-\d{2}(?: \(session [^()\s]+\))?'
+)
+FENCED = re.compile(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)")
 
 
 def library_parts_of(texts: dict[str, str]) -> dict[tuple[str, str], list[str]]:
@@ -88,28 +95,48 @@ def added_parts(
     return [(name, part) for name, part in added if name not in skipped]
 
 
+def changed_plans(root: Path, names: set[str]) -> list[str]:
+    """The text of each plan among these changed files, with no fenced code block."""
+    return [
+        FENCED.sub("", (root / name).read_text(errors="replace"))
+        for name in sorted(names)
+        if is_plan_path(Path(name)) and (root / name).is_file()
+    ]
+
+
+def held(name: str, question: str) -> bool:
+    """Whether the question holds the name letter for letter, as a word of its own: a closing mark or punctuation may follow it."""
+    word = rf"(?:^|\s)[`'(]*{re.escape(name)}[`')]*[?.,;:!]*(?=\s|$)"
+    return re.search(word, question) is not None
+
+
 def asked_names(texts: list[str]) -> set[str]:
-    """The names that a person agreed to in answer to a quoted question; other quoted words can refuse the name that they hold."""
-    return {
-        name
-        for text in texts
-        for _, _, decision in scan_decisions(text)
-        if decision and owner_quotes(decision.approval)[1]
-        for name in answered_names(decision)
-    }
+    """The names, exact, that a person agreed to add in the one form of a yes (see YES_STEP); a line whose question leaves out one of its names gives none."""
+    agreed: set[str] = set()
+    for text in texts:
+        for _, line, decision in scan_decisions(text):
+            form = YES_FORM.fullmatch(line)
+            if form is None or decision is None or not decision.dated:
+                continue
+            names = form["names"][1:-1].split('", "')
+            (answer,), _ = owner_quotes(decision.approval)
+            if AGREED.fullmatch(answer) and all(
+                held(name, form["question"]) for name in names
+            ):
+                agreed.update(names)
+    return agreed
 
 
 def new_entry_files(texts: list[str]) -> set[str]:
-    """The file of each `new` entry in the `Controls:` lines."""
+    """The file of each `new` entry, with its mockup, on the `Controls:` line that the plan check judges."""
     return {
         entry.partition(" — new `")[2].partition("`")[0]
         for text in texts
-        for line in _parse_sections(text, allow_placeholders=True)[0]
-        .get("ux_reference", "")
-        .splitlines()
-        if line.startswith("Controls:")
-        for entry in line[9:].strip().split("; ")
-        if new_part(entry)[0]
+        for entry in control_entries(
+            _parse_sections(text, allow_placeholders=True)[0].get("ux_reference", "")
+        )
+        or []
+        if new_part(entry)[1]
     }
 
 
@@ -125,7 +152,7 @@ def part_problems(
     unasked: list[str] = []
     unlisted: list[str] = []
     for name, part in added:
-        if normal(part) not in agreed:
+        if part not in agreed:
             unasked.append(f"{name}: the new part {part} has no yes from a person.")
         elif name not in entered:
             unlisted.append(f"{name}: the new part {part} has no `new` entry.")
@@ -133,11 +160,11 @@ def part_problems(
 
 
 def folder_problems(root: Path, names: set[str], added: list[str]) -> list[str]:
-    plans = changed_plans(root, names) if added else []
+    agreed = asked_names(changed_plans(root, names)) if added else set()
     found = [
         f"{SETTINGS}: ui_library adds {entry} with no yes."
         for entry in added
-        if not plan_records_yes(plans, f"`{entry}`")
+        if entry not in agreed
     ]
     return with_step(found, FOLDER_STEP)
 

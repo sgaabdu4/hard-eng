@@ -150,28 +150,15 @@ def edit_refusals(root: Path, changed: set[str]) -> list[str]:
     if policy is None or not policy["ui_paths"]:
         return []
     point = plans.default_branch_point(root)
-    names = changed | ((point and changed_files(root, point)) or set())
-    return (
-        []
-        if plan_records_yes(changed_plans(root, names), "DESIGN.md")
-        else [EDIT_REFUSAL]
-    )
-
-
-def changed_plans(root: Path, names: set[str]) -> list[str]:
-    """The text of each plan among these changed files."""
-    return [
-        (root / name).read_text(errors="replace")
-        for name in sorted(names)
-        if plans.is_plan_path(Path(name)) and (root / name).is_file()
-    ]
-
-
-def plan_records_yes(texts: list[str], name: str) -> bool:
-    return any(
-        records_yes(plans._parse_sections(text, allow_placeholders=True)[0], name)
-        for text in texts
-    )
+    for name in sorted(changed | ((point and changed_files(root, point)) or set())):
+        path = root / name
+        if plans.is_plan_path(Path(name)) and path.is_file():
+            sections, _ = plans._parse_sections(
+                path.read_text(errors="replace"), allow_placeholders=True
+            )
+            if records_yes(sections, "DESIGN.md"):
+                return []
+    return [EDIT_REFUSAL]
 
 
 def standing_words(plan: Path) -> str:
