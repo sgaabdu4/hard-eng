@@ -760,7 +760,7 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             "pushed commits: 1, the first parent below them is before: yes".to_owned(),
             format!("pushed tree: {tree}"),
             "requests of the pushed commit: 1".to_owned(),
-            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
             format!("candidate: {head}"),
             "compare of before and the request head: status ahead, merge base is before: yes".to_owned(),
             "runs of the request head: 1".to_owned(),
@@ -834,7 +834,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         "pushed: no earlier commit".into(),
         format!("pushed tree: {}", repo.tree),
         "requests of the pushed commit: 1".into(),
-        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
         format!("candidate: {head}"),
         "runs of the request head: 1".into(),
         "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
@@ -862,10 +862,10 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 2".into(),
             format!(
-                "request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"
+                "request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"
             ),
             format!(
-                "request 8: head {head}, merged yes, base branch asked, base {before}, head repository 1"
+                "request 8: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"
             ),
             "candidate: none, 2 fit".into(),
             "jobs: not read".into(),
@@ -878,10 +878,13 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
     );
 
     let mut world = whole.clone();
+    let mut empty_time = pull(10, head, true, BRANCH, before);
+    empty_time["merged_at"] = json!("");
     world.pulls = Some(json!([
         pull(7, head, false, BRANCH, before),
         pull(8, head, true, "main", before),
-        pull(9, "not-a-commit", true, BRANCH, "x")
+        pull(9, "not-a-commit", true, BRANCH, "x"),
+        empty_time
     ]));
     let (lines, _) = reported(&repo, world, &push, Some(Vec::new()))?;
     check(
@@ -891,10 +894,11 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "stage: base-push".into(),
             "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
-            "requests of the pushed commit: 3".into(),
-            format!("request 7: head {head}, merged no, base branch asked, base {before}, head repository 1"),
-            format!("request 8: head {head}, merged yes, base branch other, base {before}, head repository 1"),
-            "request 9: head other-form, merged yes, base branch asked, base other-form, head repository 1".into(),
+            "requests of the pushed commit: 4".into(),
+            format!("request 7: head {head}, merged no, base branch asked, base {before}, head repository 1, base repository 1"),
+            format!("request 8: head {head}, merged yes, base branch other, base {before}, head repository 1, base repository 1"),
+            "request 9: head other-form, merged yes, base branch asked, base other-form, head repository 1, base repository 1".into(),
+            format!("request 10: head {head}, merged no, base branch asked, base {before}, head repository 1, base repository 1"),
             "candidate: none, 0 fit".into(),
             "jobs: 0".into(),
         ],
@@ -930,7 +934,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         format!("pushed tree: {}", repo.tree),
         "requests of the pushed commit: 1".into(),
         format!(
-            "request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"
+            "request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"
         ),
         format!("candidate: {head}"),
         "compare of before and the request head: status diverged, merge base is before: no".into(),
@@ -953,7 +957,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 1".into(),
-            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
             format!("candidate: {head}"),
             "compare of before and the request head: not read".into(),
             "runs of the request head: 1".into(),
@@ -987,7 +991,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 1".into(),
-            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
             format!("candidate: {head}"),
             "compare of before and the request head: status ahead, merge base is before: yes".into(),
             "runs of the request head: 1".into(),
@@ -1016,7 +1020,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 1".into(),
-            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
             format!("candidate: {head}"),
             "compare of before and the request head: status ahead, merge base is before: yes".into(),
             "runs of the request head: 1".into(),
@@ -1048,7 +1052,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 1".into(),
-            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
             format!("candidate: {head}"),
             "compare of before and the request head: status ahead, merge base is before: yes".into(),
             "runs of the request head: 1".into(),
@@ -1119,7 +1123,7 @@ fn many_runs_attempts_and_archives_make_two_downloads_and_nine_calls() -> Result
         "pushed commits: 1, the first parent below them is before: yes".to_owned(),
         format!("pushed tree: {tree}"),
         "requests of the pushed commit: 1".to_owned(),
-        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
         format!("candidate: {head}"),
         "compare of before and the request head: status ahead, merge base is before: yes".to_owned(),
         "runs of the request head: 2".to_owned(),
@@ -1172,7 +1176,7 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
     let mut want = start.clone();
     want.push("requests of the pushed commit: 100, cut".to_owned());
     want.extend((1..=100).map(|number| {
-        format!("request {number}: head {head}, merged yes, base branch asked, base {before}, head repository 1")
+        format!("request {number}: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1")
     }));
     want.push("jobs: 0".to_owned());
     assert_eq!(lines, want);
@@ -1198,13 +1202,45 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
     let mut want = start;
     want.extend([
         "requests of the pushed commit: 3".to_owned(),
-        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 2"),
-        format!("request 8: head {head}, merged yes, base branch asked, base {before}, head repository none"),
-        format!("request 9: head {head}, merged yes, base branch asked, base {before}, head repository none"),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 2, base repository 1"),
+        format!("request 8: head {head}, merged yes, base branch asked, base {before}, head repository none, base repository 1"),
+        format!("request 9: head {head}, merged yes, base branch asked, base {before}, head repository none, base repository none"),
         "candidate: none, 0 fit".to_owned(),
         "jobs: 0".to_owned(),
     ]);
     assert_eq!(lines, want);
+    Ok(())
+}
+
+#[test]
+fn a_push_of_more_than_1000_commits_says_more_than_1000() -> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-walk")?;
+    let mut tip = repo.before.clone();
+    let mut tips = Vec::new();
+    for _ in 0..1001 {
+        tip = git(
+            &repo.root,
+            &["commit-tree", &repo.tree, "-p", &tip, "-m", "step"],
+        )?;
+        tips.push(tip.clone());
+    }
+    let mut world = whole_world(&repo)?;
+    world.pulls = None;
+    for (count, line) in [
+        (
+            1000,
+            "pushed commits: 1000, the first parent below them is before: yes",
+        ),
+        (
+            1001,
+            "pushed commits: more than 1000, the first parent below them is before: no",
+        ),
+    ] {
+        let after = tips.get(count - 1).ok_or("a tip of the chain")?;
+        let push = push_of(&repo, after, Some(&repo.before))?;
+        let (lines, _) = reported(&repo, world.clone(), &push, None)?;
+        assert_eq!(lines.get(1).map(String::as_str), Some(line), "{count}");
+    }
     Ok(())
 }
 
@@ -3022,7 +3058,7 @@ fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_c
         "pushed commits: 1, the first parent below them is before: yes".to_owned(),
         format!("pushed tree: {tree}"),
         "requests of the pushed commit: 1".to_owned(),
-        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
         format!("candidate: {head}"),
         "compare of before and the request head: status ahead, merge base is before: yes".to_owned(),
         "runs of the request head: 1".to_owned(),
