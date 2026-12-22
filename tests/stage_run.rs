@@ -2,7 +2,7 @@ mod fake_host;
 mod scratch;
 
 use fake_host::{Reply, serve};
-use hard_eng::host::Host;
+use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage_run::{Event, Fault, Place, Push, event, known_jobs, report, run};
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const REPO: &str = "owner/name";
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -1015,63 +1016,305 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     Ok(())
 }
 
-#[test]
-fn the_host_keeps_each_reply_with_its_status_and_never_the_download_address()
--> Result<(), Box<dyn Error>> {
-    let runs = json!({"total_count": 0, "workflow_runs": []}).to_string();
-    let refused = br#"{"message":"Resource not accessible by integration"}"#.to_vec();
-    let blob = b"PK archive bytes".to_vec();
-    let served = (runs.clone(), refused.clone(), blob.clone());
-    let fake = serve(move |seen, port| {
-        let path = seen.target.split('?').next().unwrap_or("");
-        match path {
-            "/repos/owner/name/actions/runs" => Reply::bytes(served.0.clone().into_bytes()),
-            "/repos/owner/name/commits/1111111111111111111111111111111111111111/pulls" => Reply {
-                status: 403,
-                location: None,
-                body: served.1.clone(),
-            },
-            "/repos/owner/name/actions/artifacts/9/zip" => Reply::redirect(format!(
-                "http://127.0.0.1:{port}/blob/9?sig=secret-signature"
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Next,
+    Last,
+    Moved,
+    Client,
+    Server,
+    Cut,
+    OverCap,
+    Closed,
+    Slow,
+}
+
+const OUTCOMES: [Ending; 9] = [
+    Ending::Next,
+    Ending::Last,
+    Ending::Moved,
+    Ending::Client,
+    Ending::Server,
+    Ending::Cut,
+    Ending::OverCap,
+    Ending::Closed,
+    Ending::Slow,
+];
+
+const SERVED: &[u8] = br#"{"x":1}"#;
+const NOT_FOUND: &[u8] = br#"{"message":"Not Found"}"#;
+const BAD_GATEWAY: &[u8] = b"bad gateway";
+const ZIP: &str = "/repos/owner/name/actions/artifacts/9/zip";
+
+fn outcome_reply(outcome: Ending, port: u16) -> Reply {
+    match outcome {
+        Ending::Next => Reply {
+            link: Some(format!(
+                "<http://127.0.0.1:{port}/?page=2>; rel=\"next\", <http://127.0.0.1:{port}/?page=9>; rel=\"last\""
             )),
-            "/blob/9" => Reply::bytes(served.2.clone()),
-            _ => Reply::missing(),
+            ..Reply::bytes(SERVED.to_vec())
+        },
+        Ending::Last | Ending::Closed => Reply::bytes(SERVED.to_vec()),
+        Ending::Moved => Reply {
+            body: b"moved-secret-body".to_vec(),
+            ..Reply::redirect(format!("http://127.0.0.1:{port}/moved-secret"))
+        },
+        Ending::Client => Reply {
+            status: 404,
+            ..Reply::bytes(NOT_FOUND.to_vec())
+        },
+        Ending::Server => Reply {
+            status: 502,
+            ..Reply::bytes(BAD_GATEWAY.to_vec())
+        },
+        Ending::Cut => Reply {
+            short: true,
+            ..Reply::bytes(SERVED.to_vec())
+        },
+        Ending::OverCap => Reply::bytes(vec![b'a'; 100]),
+        Ending::Slow => Reply {
+            pause: Duration::from_secs(1),
+            ..Reply::bytes(SERVED.to_vec())
+        },
+    }
+}
+
+fn api_row(outcome: Ending) -> (&'static str, Option<&'static [u8]>) {
+    match outcome {
+        Ending::Next => ("200\tnext yes", Some(SERVED)),
+        Ending::Last => ("200\tnext no", Some(SERVED)),
+        Ending::Moved => ("302\tnext no", None),
+        Ending::Client => ("404\tnext no", Some(NOT_FOUND)),
+        Ending::Server => ("502\tnext no", Some(BAD_GATEWAY)),
+        Ending::Cut => ("cut\t-", None),
+        Ending::OverCap => ("over-cap\t-", None),
+        Ending::Closed => ("no-connection\t-", None),
+        Ending::Slow => ("time-limit\t-", None),
+    }
+}
+
+fn signed_row(outcome: Ending) -> (&'static str, Option<&'static [u8]>) {
+    match outcome {
+        Ending::Next | Ending::Last => ("200\t-", Some(SERVED)),
+        Ending::Moved => ("302\t-", None),
+        Ending::Client => ("404\t-", None),
+        Ending::Server => ("502\t-", None),
+        Ending::Cut => ("cut\t-", None),
+        Ending::OverCap => ("over-cap\t-", None),
+        Ending::Closed => ("no-connection\t-", None),
+        Ending::Slow => ("time-limit\t-", None),
+    }
+}
+
+fn closed_address() -> Result<String, Box<dyn Error>> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    drop(listener);
+    Ok(format!("http://127.0.0.1:{port}"))
+}
+
+fn bounded(address: String, outcome: Ending) -> Host {
+    let time = if outcome == Ending::Slow {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(60)
+    };
+    Host::new(address, true, TOKEN.into()).limited(Limits::new(time, 10, 64))
+}
+
+type Call = fn(&Host) -> bool;
+
+fn kept_rows(dir: &Path, want: &[(String, Option<&[u8]>)]) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut wrong = Vec::new();
+    let index = std::fs::read_to_string(dir.join("index.tsv"))?;
+    let mut names = vec!["index.tsv".to_owned()];
+    let mut rows = Vec::new();
+    for (number, (row, body)) in (1..).zip(want) {
+        let file = body.map(|_| format!("{number:04}.body"));
+        rows.push(format!(
+            "{number:04}\t{row}\t{}",
+            file.as_deref().unwrap_or("-")
+        ));
+        if let (Some(file), Some(body)) = (file, body) {
+            if std::fs::read(dir.join(&file))? != *body {
+                wrong.push(format!("{file} is not the body the host sent"));
+            }
+            names.push(file);
+        }
+    }
+    if index.lines().collect::<Vec<_>>() != rows {
+        wrong.push(format!("index {index:?}, want {rows:?}"));
+    }
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let bytes = std::fs::read(entry.path())?;
+        let holds = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
+        if holds(b"secret") || holds(b"/blob/") || holds(TOKEN.as_bytes()) {
+            wrong.push("a kept file holds an address, a moved body or the token".into());
+        }
+        found.push(entry.file_name().into_string().map_err(|_| "a file name")?);
+    }
+    found.sort();
+    names.sort();
+    if found != names {
+        wrong.push(format!("files {found:?}, want {names:?}"));
+    }
+    Ok(wrong)
+}
+
+#[test]
+fn the_index_has_one_true_row_for_each_host_call_and_each_outcome() -> Result<(), Box<dyn Error>> {
+    let calls: [(&str, String, Call); 6] = [
+        (
+            "requests of a commit",
+            format!("/repos/owner/name/commits/{HEAD}/pulls?per_page=100"),
+            |host| host.commit_pulls(REPO, HEAD).is_ok(),
+        ),
+        (
+            "runs",
+            format!(
+                "/repos/owner/name/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
+            ),
+            |host| host.runs(REPO, HEAD).is_ok(),
+        ),
+        (
+            "jobs",
+            "/repos/owner/name/actions/runs/200/attempts/3/jobs?per_page=100".to_owned(),
+            |host| host.jobs(REPO, 200, 3).is_ok(),
+        ),
+        (
+            "artifacts",
+            "/repos/owner/name/actions/runs/200/artifacts?per_page=100".to_owned(),
+            |host| host.artifacts(REPO, 200).is_ok(),
+        ),
+        (
+            "compare",
+            format!("/repos/owner/name/compare/{B40}...{A40}?per_page=1"),
+            |host| host.compare(REPO, B40, A40).is_ok(),
+        ),
+        ("download address", ZIP.to_owned(), |host| {
+            host.download(REPO, 9).is_ok()
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (name, path, call) in &calls {
+        for outcome in OUTCOMES {
+            if *name == "download address" && outcome == Ending::Moved {
+                continue;
+            }
+            let fake = serve(move |_, port| outcome_reply(outcome, port))?;
+            let address = if outcome == Ending::Closed {
+                closed_address()?
+            } else {
+                fake.address()
+            };
+            let dir = scratch::scratch(&format!("stage-run-row-{name}-{outcome:?}"))?.join("keep");
+            let host = bounded(address, outcome).keeping(dir.clone());
+            call(&host);
+            let (row, body) = api_row(outcome);
+            for fault in kept_rows(&dir, &[(format!("{path}\t{row}"), body)])? {
+                wrong.push(format!("{name} {outcome:?}: {fault}"));
+            }
+        }
+    }
+    for outcome in OUTCOMES {
+        let closed = closed_address()?;
+        let fake = serve(move |seen, port| {
+            if seen.target == ZIP {
+                let place = if outcome == Ending::Closed {
+                    closed.clone()
+                } else {
+                    format!("http://127.0.0.1:{port}")
+                };
+                Reply::redirect(format!("{place}/blob/9?sig=secret-signature"))
+            } else {
+                outcome_reply(outcome, port)
+            }
+        })?;
+        let dir = scratch::scratch(&format!("stage-run-row-signed-{outcome:?}"))?.join("keep");
+        let host = bounded(fake.address(), outcome).keeping(dir.clone());
+        assert_eq!(
+            host.download(REPO, 9).is_ok(),
+            matches!(outcome, Ending::Next | Ending::Last),
+            "{outcome:?}"
+        );
+        let (row, body) = signed_row(outcome);
+        let want = [
+            (format!("{ZIP}\t302\tnext no"), None),
+            (format!("signed:{ZIP}\t{row}"), body),
+        ];
+        for fault in kept_rows(&dir, &want)? {
+            wrong.push(format!("signed {outcome:?}: {fault}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn a_reply_is_fetched_once_and_a_limit_stops_every_later_call() -> Result<(), Box<dyn Error>> {
+    let fake = serve(|seen, _| {
+        if seen.target.contains("/slow/") {
+            Reply {
+                pause: Duration::from_secs(1),
+                ..Reply::bytes(SERVED.to_vec())
+            }
+        } else {
+            Reply::bytes(vec![b'b'; 40])
         }
     })?;
-    let dir = scratch::scratch("stage-run-keep")?.join("replies");
-    let host = Host::new(fake.address(), true, TOKEN.into()).keeping(dir.clone());
-    assert_eq!(host.runs(REPO, HEAD)?, Vec::new());
-    assert!(host.commit_pulls(REPO, HEAD).is_err());
-    assert_eq!(host.download(REPO, 9)?, blob);
-    assert_eq!(host.kept(), Some((4, 0)));
-    let index = std::fs::read_to_string(dir.join("index.tsv"))?;
+    let host = Host::new(fake.address(), true, TOKEN.into()).limited(Limits::new(
+        Duration::from_secs(60),
+        3,
+        1000,
+    ));
+    assert!(host.artifacts(REPO, 1).is_err());
+    assert!(host.artifacts(REPO, 1).is_err());
+    assert!(host.artifacts(REPO, 2).is_err());
+    assert!(host.artifacts(REPO, 3).is_err());
+    assert_eq!(host.stopped(), None);
+    assert!(host.artifacts(REPO, 4).is_err());
+    assert_eq!(host.stopped(), Some(Stop::Calls));
+    assert_eq!(fake.targets().len(), 3);
+
+    let dir = scratch::scratch("stage-run-byte-cap")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into())
+        .limited(Limits::new(Duration::from_secs(60), 10, 64))
+        .keeping(dir.clone());
+    assert!(host.artifacts(REPO, 1).is_err());
+    assert_eq!(host.stopped(), None);
+    assert!(host.artifacts(REPO, 2).is_err());
+    assert_eq!(host.stopped(), Some(Stop::Bytes));
+    assert!(host.artifacts(REPO, 3).is_err());
     assert_eq!(
-        index.lines().collect::<Vec<_>>(),
-        vec![
-            format!(
-                "0001\t200\tjson\t/repos/owner/name/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
-            ),
-            format!("0002\t403\tjson\t/repos/owner/name/commits/{HEAD}/pulls?per_page=100"),
-            "0003\t302\tredirect\t/repos/owner/name/actions/artifacts/9/zip".to_owned(),
-            "0004\t200\tzip\t/repos/owner/name/actions/artifacts/9/zip".to_owned(),
-        ]
+        std::fs::read_to_string(dir.join("index.tsv"))?,
+        "0001\t/repos/owner/name/actions/runs/1/artifacts?per_page=100\t200\tnext no\t0001.body\n0002\t/repos/owner/name/actions/runs/2/artifacts?per_page=100\tover-cap\t-\t-\n"
     );
-    assert_eq!(std::fs::read(dir.join("0001.json"))?, runs.into_bytes());
-    assert_eq!(std::fs::read(dir.join("0002.json"))?, refused);
-    assert_eq!(std::fs::read(dir.join("0003.redirect"))?, Vec::<u8>::new());
-    assert_eq!(std::fs::read(dir.join("0004.zip"))?, blob);
-    let mut files = 0;
-    for entry in std::fs::read_dir(&dir)? {
-        let bytes = std::fs::read(entry?.path())?;
-        let holds = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
-        assert!(
-            !holds(b"secret-signature") && !holds(b"/blob/") && !holds(TOKEN.as_bytes()),
-            "a kept file holds the download address or the token"
-        );
-        files += 1;
-    }
-    assert_eq!(files, 5);
+
+    let host = Host::new(fake.address(), true, TOKEN.into()).limited(Limits::new(
+        Duration::from_millis(250),
+        10,
+        1000,
+    ));
+    assert!(host.compare("owner/slow", B40, A40).is_err());
+    assert_eq!(host.stopped(), Some(Stop::Time));
+    let before = fake.targets().len();
+    assert!(host.artifacts(REPO, 5).is_err());
+    assert_eq!(fake.targets().len(), before);
+    assert_eq!(
+        (Stop::Calls.word(), Stop::Time.word(), Stop::Bytes.word()),
+        ("call-limit", "time-limit", "byte-limit")
+    );
     Ok(())
+}
+
+#[test]
+fn the_step_limits_are_120_seconds_10_calls_and_64_mib() {
+    assert_eq!(
+        hard_eng::stage_run::limits(),
+        Limits::new(Duration::from_secs(120), 10, 64 * 1024 * 1024)
+    );
 }
 
 #[test]
