@@ -60,7 +60,7 @@ CURRENT = "Nothing to publish: Hard Eng is current on main."
 NO_ANSWER = (
     f"Hard Eng could not read from {update.REPOSITORY} which release is newer, the one "
     "on hard-eng/update or the one on the base branch. hard-eng/update stays as it is. "
-    "When that repository answers, run `python3 .hooks/hard-eng.py update` again."
+    "When that repository answers, run `python3 .hooks/hard-eng.py update`"
 )
 
 
@@ -429,15 +429,15 @@ def test_no_answer_about_the_order_stops_both_commands(
     name: str,
     says: str,
 ) -> None:
-    """The commands change nothing; when the repository answers, the named command gives the answer of the table."""
+    """The commands change nothing, and only `update` calls its own step a second run; when the repository answers, the named command gives the answer of the table."""
     source, target, remote = feature
     in_row(feature, monkeypatch, ROWS[name])
     kept = git(target, "rev-parse", BRANCH)
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "url.file:///no-such-source.insteadOf")
-    assert update_pr_says(target, monkeypatch, capsys) == (1, NO_ANSWER)
+    assert update_pr_says(target, monkeypatch, capsys) == (1, f"{NO_ANSWER}.")
     assert update_runner.apply_update(target) == 0
     failed = update_result(target).partition(": ")[2].strip()
-    assert failed == f"Hard Eng update failed: {NO_ANSWER}"
+    assert failed == f"Hard Eng update failed: {NO_ANSWER} again."
     assert (git(target, "rev-parse", BRANCH), on_origin(remote)) == (kept, "")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{source.as_uri()}.insteadOf")
     assert update_runner.apply_update(target) == 0
