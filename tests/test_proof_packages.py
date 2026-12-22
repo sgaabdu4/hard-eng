@@ -18,7 +18,6 @@ from test_plan_order import write
 from test_proof_kept import (
     LOCKS,
     RECORDS,
-    SITE,
     Case,
     Change,
     _file,
@@ -26,7 +25,6 @@ from test_proof_kept import (
     dart_entry,
     dart_lock,
     dart_records,
-    uv_lock,
 )
 
 TOOLS = {name: shutil.which(name) for name in ("bun", "dart")}
@@ -50,25 +48,15 @@ def _dart(case: Case, source: str, description: object, uri: str) -> None:
     write(case.repo, RECORDS, dart_records(dep=uri))
 
 
-def _python(case: Case, source: str, folder: Path) -> None:
-    write(case.repo, LOCKS["python"], uv_lock(f"source = {source}"))
-    data = {"url": folder.as_uri(), "dir_info": {"editable": True}}
-    write(case.repo, f"{SITE}/dep-1.dist-info/direct_url.json", json.dumps(data))
-    write(case.repo, f"{SITE}/dep-1.dist-info/RECORD", "dep.pth,,\n")
-    write(case.repo, f"{SITE}/dep.pth", f"{folder}\n")
-
-
 def _path_entry(language: str, folder: str, absolute: bool, case: Case) -> None:
     """A path package of the lock at `folder`, which is relative to the package folder, installed as the tool installs it."""
     full = case.repo / "app" / folder
     path = str(full.resolve()) if absolute else folder
     if language == "javascript":
         _bun(case, f"workspace:{path}", str(full))
-    elif language == "dart":
+    else:
         uri = full.as_uri() if absolute else f"../{folder}"
         _dart(case, "path", {"path": path, "relative": not absolute}, uri)
-    else:
-        _python(case, f'{{ editable = "{path}" }}', full)
 
 
 def _path(folder: str, absolute: bool = False) -> dict[str, Change]:
@@ -94,9 +82,6 @@ KINDS: dict[str, dict[str, Change]] = {
     "path outside by a link": _path("../linked"),
     "absolute path": _path("../shared", absolute=True),
     "git": {
-        "python": _file(
-            LOCKS["python"], uv_lock('source = { git = "https://x/dep.git#aaaa" }')
-        ),
         "javascript": _file(
             LOCKS["javascript"],
             bun_lock(["dep@github:x/dep#aaaa", {}, "x-dep", f"sha512-{'A' * 86}=="]),
@@ -104,7 +89,6 @@ KINDS: dict[str, dict[str, Change]] = {
         "dart": lambda case: _dart(case, "git", GIT, "file:///cache/git/dep-aaaa/"),
     },
     "unknown form": {
-        "python": _file(LOCKS["python"], uv_lock('source = { other = "dep" }')),
         "javascript": _file(LOCKS["javascript"], bun_lock(["dep@other:dep", {}])),
         "dart": lambda case: _dart(case, "other", "dep", "../../shared"),
     },
@@ -124,7 +108,7 @@ def _packages(case: Case) -> None:
     with (case.repo / ".gitignore").open("a") as ignored:
         ignored.write("ignored/\ndist/\n")
     for folder in (case.repo / "shared", case.repo / "ignored", outside):
-        for name in ("package.json", "pubspec.yaml", "pyproject.toml", "lib/dep.dart"):
+        for name in ("package.json", "pubspec.yaml", "lib/dep.dart"):
             write(folder, name, "{}\n")
     (case.repo / "linked").symlink_to(outside)
     commit(case.repo, "packages")
@@ -162,8 +146,6 @@ def _dart_path(source: str, relative: bool, uri: str, case: Case) -> None:
     _dart(case, source, {"path": "../shared", "relative": relative}, uri)
 
 
-WHEEL = f"wheels = [{{ url = 'x', hash = 'sha256:{'0' * 64}' }}]"
-REGISTRY = "source = { registry = 'https://pypi.org/simple' }"
 SHARED_PATH = KINDS["path inside, covered"]
 DISAGREE: dict[str, tuple[str, Change]] = {
     "Dart SDK package": (
@@ -210,53 +192,6 @@ DISAGREE: dict[str, tuple[str, Change]] = {
     "built code of a Bun path package": (
         "javascript",
         _with(SHARED_PATH["javascript"], _file("shared/dist/index.js")),
-    ),
-    "built code of a Python path package": (
-        "python",
-        _with(SHARED_PATH["python"], _file("shared/dist/dep.py")),
-    ),
-    "Python copy of a folder": (
-        "python",
-        _file(LOCKS["python"], uv_lock('source = { directory = "../shared" }')),
-    ),
-    "Python link that the lock does not name": (
-        "python",
-        _with(SHARED_PATH["python"], _file(LOCKS["python"], uv_lock())),
-    ),
-    "Python package with no hash": (
-        "python",
-        _file(LOCKS["python"], uv_lock('source = { registry = "../wheels" }')),
-    ),
-    "import line of no package": ("python", _file(f"{SITE}/x.pth", "import other\n")),
-    **{
-        f"Python {name}": ("python", _file(LOCKS["python"], uv_lock(source)))
-        for name, source in (
-            ("git package with hashes", f"source = {{ git = 'x' }}\n{WHEEL}"),
-            ("package with a weak hash", f"{REGISTRY}\n{WHEEL.replace('sha', 'md')}"),
-        )
-    },
-    "Python package with no version": (
-        "python",
-        _file(LOCKS["python"], uv_lock().replace('version = "1"', 'version = ""')),
-    ),
-    "installed copy of a folder": (
-        "python",
-        _with(
-            SHARED_PATH["python"],
-            lambda case: write(
-                case.repo,
-                f"{SITE}/dep-1.dist-info/direct_url.json",
-                json.dumps({"url": str(case.repo / "shared"), "dir_info": {}}),
-            ),
-        ),
-    ),
-    "no installed Python package": (
-        "python",
-        lambda case: shutil.rmtree(case.repo / f"{SITE}/six-1.dist-info"),
-    ),
-    "no folder of Python packages": (
-        "python",
-        lambda case: shutil.rmtree(case.repo / SITE),
     ),
     "binary Bun lock next to the text": ("javascript", _file("app/bun.lockb")),
     "unknown part of a Bun lock": (
@@ -328,14 +263,6 @@ def _moved(path: str, target: str) -> Change:
     return change
 
 
-def _entry_link(name: str, target: str) -> Change:
-    def change(case: Case) -> None:
-        write(case.repo.parent, "outside/six.py", "one\n")
-        (case.repo / SITE / name).symlink_to((case.repo / target).resolve())
-
-    return change
-
-
 def _hosted(linked: bool) -> Change:
     """The hosted package of the lock in a real package cache, as a folder or as a link to one."""
 
@@ -351,69 +278,7 @@ def _hosted(linked: bool) -> Change:
     return change
 
 
-VENV = "app/.venv"
 INSTALLS: dict[str, tuple[str, Change, bool]] = {
-    **{
-        f"Python, {name} is a link to {side}": (
-            "python",
-            _moved(path, f"{place}/{Path(path).name}"),
-            False,
-        )
-        for name, path in (
-            ("the environment", VENV),
-            ("the folder of the version", str(Path(SITE).parent)),
-            ("the folder of packages", SITE),
-        )
-        for side, place in (("outside", "../other"), ("inside", "vendor"))
-    },
-    **{
-        f"Python, a named environment is a {name}": (
-            "python",
-            lambda case, step=step, place=place: (
-                step(case),
-                case.command.__setitem__(
-                    slice(None),
-                    [
-                        "sh",
-                        "-c",
-                        f"UV_PROJECT_ENVIRONMENT={place.format(case.repo)} uv run pytest",
-                    ],
-                ),
-            )[0],
-            kept,
-        )
-        for name, step, place, kept in (
-            ("folder", KINDS["registry, pinned"]["python"], ".venv", True),
-            ("link", _moved(VENV, "../other/.venv"), ".venv", False),
-            ("link to inside", _moved(VENV, "vendor/.venv"), ".venv", False),
-            (
-                "link by its full path",
-                _moved(VENV, "../other/.venv"),
-                "{}/app/.venv",
-                False,
-            ),
-        )
-    },
-    "Python, a package is a link to outside": (
-        "python",
-        _entry_link("six", "../outside"),
-        False,
-    ),
-    "Python, a module is a link to outside": (
-        "python",
-        _entry_link("six.py", "../outside/six.py"),
-        False,
-    ),
-    "Python, a package is a link to a folder of the checkout": (
-        "python",
-        _entry_link("six", "shared"),
-        False,
-    ),
-    "Python, a package is a link in the environment": (
-        "python",
-        _entry_link("six", f"{SITE}/six-1.dist-info"),
-        True,
-    ),
     "Dart, the records are a link to outside": (
         "dart",
         _moved("app/.dart_tool", "../other/.dart_tool"),
@@ -449,9 +314,6 @@ def test_a_checkout_behind_a_link_keeps_the_result(
     linked.symlink_to(project.repo)
     project.repo = linked
     assert [project.check(), project.check()] == [True, False]
-    if language == "python":
-        _moved(VENV, "../other/.venv")(project)
-        assert [project.check(), project.check()] == [True, True]
 
 
 def _script(path: Path, text: str) -> None:

@@ -8,26 +8,35 @@ import subprocess
 import sys
 from collections.abc import Callable
 from functools import partial
-from importlib.metadata import distribution
 from pathlib import Path
 from typing import cast
 
+import bun_reach
 import gate_cache
 import project_files
 import pytest
 import regression_red
-import test_regression_red
 from conftest import commit, git
 from gate_config import Gate, Group, listed_names
 from plan_order import RegressionCandidate, order_problem
 from test_plan_order import PLAN, write
-from test_regression_owed import PROVED, _ci_check, _one, _owed
-from test_regression_red import _python_group, _setup_calc_fix, _write_py_report
+from test_regression_owed import PROVED, _ci_check, _configure, _one, _owed
+from test_regression_red import (
+    _fix_plan,
+    _python_group,
+    _setup_calc_fix,
+    _write_py_report,
+)
 
 RED = (
+    'import { expect, test } from "bun:test";\n'
+    'import { total } from "../src/calc";\n'
+    'test("tax", () => { expect(total(2)).toBe(4); });\n'
+)
+PY_RED = (
     "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(2) == 4\n"
 )
-FIXED = "def total(x: int) -> int:\n    return x * 2\n"
+PY_FIXED = "def total(x: int) -> int:\n    return x * 2\n"
 KEPT = (
     "Hard Eng: regression proofs: 1 proved (1 from an earlier check), 0 failed, 0 owed."
 )
@@ -44,14 +53,8 @@ COMMANDS = {
     "dart": ["dart", "test", "--flag=$PROOF_FLAG"],
     "swift": ["swift", "test"],
 }
-LOCKS = {
-    "python": "app/uv.lock",
-    "javascript": "app/bun.lock",
-    "dart": "app/pubspec.lock",
-}
+LOCKS = {"javascript": "app/bun.lock", "dart": "app/pubspec.lock"}
 PATCHED = '{"patchedDependencies": {"zod@1.0.0": "fixes/zod.patch"}}'
-PYTEST = ("python", "-m", "pytest")
-SITE = "app/.venv/lib/python3.13/site-packages"
 RECORDS = "app/.dart_tool/package_config.json"
 
 
@@ -78,17 +81,7 @@ def dart_records(generator: str = "3", **uris: str) -> str:
     return json.dumps({"packages": packages, "generatorVersion": generator})
 
 
-def uv_lock(*sources: str, sha: str = "0") -> str:
-    wheel = f'[{{ url = "https://x/six.whl", hash = "sha256:{sha * 64}" }}]'
-    six = f'source = {{ registry = "https://pypi.org/simple" }}\nwheels = {wheel}'
-    rows = ['source = { virtual = "." }', six, *sources]
-    return "version = 1\n" + "".join(
-        f'[[package]]\nname = "p{number}"\nversion = "1"\n{row}\n'
-        for number, row in enumerate(rows)
-    )
-
-
-VALID = {"python": uv_lock, "javascript": bun_lock, "dart": dart_lock}
+VALID = {"javascript": bun_lock, "dart": dart_lock}
 
 
 @pytest.fixture
@@ -114,20 +107,41 @@ def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 Check = Callable[[], tuple[bool, list[str]]]
 
 
-def _own_environment(repo: Path) -> None:
-    """A real `.venv` folder with the pytest of this run, as uv makes it."""
-    home = repo / ".venv"
-    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-    for name in ("pytest", "pluggy", "iniconfig", "packaging", "pygments"):
-        package = distribution(name)
-        for file in package.files or ():
-            if ".." not in file.parts and file.suffix != ".pyc":
-                place = home / "lib" / version / "site-packages" / file
-                place.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(str(package.locate_file(file)), place)
-    write(repo, ".venv/pyvenv.cfg", (Path(sys.prefix) / "pyvenv.cfg").read_text())
-    (home / "bin").mkdir()
-    (home / "bin/python").symlink_to(Path(sys.executable).resolve())
+def _bun_fix(repo: Path, body: str) -> tuple[str, list[Group]]:
+    """A Bun project whose last commit fixes the code under its regression test."""
+    groups = _one("javascript", ["bun", "test"])
+    groups[0]["checks"][0]["report"] = {"type": "lcov-tests", "tests": "suite.xml"}
+    _configure(repo, groups)
+    spaces = '"lockfileVersion": 1, "workspaces": {"": {"name": "app"}}'
+    write(repo, "bun.lock", f'{{{spaces}, "packages": {{}}}}')
+    write(repo, "package.json", '{"name": "app"}\n')
+    write(repo, ".gitignore", "node_modules/\nsuite.xml\n")
+    write(repo, "src/other.ts", "export const a = 1;\n")
+    code = "export const total = (x: number): number => {};\n"
+    write(repo, "src/calc.ts", code.format("x"))
+    base = commit(repo, "base buggy code")
+    row = "- [ ] Regression: total skips tax; `src/calc.ts` → `tests/calc.test.ts::tax`"
+    write(repo, PLAN, _fix_plan(row))
+    commit(repo, "plan")
+    write(repo, "tests/calc.test.ts", body)
+    commit(repo, "regression test")
+    write(repo, "src/calc.ts", code.format("x * 2"))
+    commit(repo, "fix")
+    return base, groups
+
+
+def _python_fix(repo: Path) -> tuple[str, list[Group]]:
+    write(repo, ".gitignore", "__pycache__/\n")
+    return _setup_calc_fix(repo, PY_RED, PY_FIXED)[0], [_python_group()]
+
+
+def _head_report(repo: Path, language: str) -> None:
+    """The report of the tests gate that a local check reads."""
+    if language == "python":
+        _write_py_report(repo, "tests/test_calc.py", ["test_tax"])
+        return
+    case = '<testcase name="tax" file="tests/calc.test.ts"/>'
+    write(repo, "suite.xml", f'<testsuite file="tests/calc.test.ts">{case}</testsuite>')
 
 
 @pytest.fixture
@@ -136,18 +150,15 @@ def real_check(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> Callable[..., Check]:
-    def make(path: str, body: str = RED) -> Check:
-        write(repository, ".gitignore", "__pycache__/\n.venv/\n")
-        _own_environment(repository)
-        write(repository, "src/other.py", "A = 1\n")
-        write(repository, "uv.lock", uv_lock())
-        write(repository, "pyproject.toml", '[project]\nname = "app"\nversion = "1"\n')
-        groups = [_python_group(cmd=["uv", "run", "--no-sync", *PYTEST])]
-        monkeypatch.setattr(test_regression_red, "_python_group", lambda: groups[0])
-        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
-        base, _ = _setup_calc_fix(repository, body, FIXED)
+    bun = shutil.which("bun")
+    assert bun
+    monkeypatch.setattr(bun_reach, "pinned_bun", lambda: ("pin", Path(bun).parent))
+
+    def make(path: str, body: str = RED, language: str = "javascript") -> Check:
+        python = language == "python"
+        base, groups = _python_fix(repository) if python else _bun_fix(repository, body)
         if path == "local":
-            _write_py_report(repository, "tests/test_calc.py", ["test_tax"])
+            _head_report(repository, language)
 
         def local() -> tuple[bool, list[str]]:
             import proof_owner
@@ -199,10 +210,20 @@ def test_the_count_line_names_kept_proofs(
 
 
 @pytest.mark.parametrize("path", ["local", "ci"])
+def test_a_python_proof_runs_again_in_each_check(
+    real_check: Callable[..., Check], starts: list[str], path: str
+) -> None:
+    check = real_check(path, language="python")
+    assert [check(), check()] == [(False, [PROVED])] * 2
+    first = ["test"] if path == "ci" else []
+    assert starts == [*first, "tree", "test"] * 2
+
+
+@pytest.mark.parametrize("path", ["local", "ci"])
 def test_a_wrong_row_fails_in_each_check(
     real_check: Callable[..., Check], starts: list[str], path: str
 ) -> None:
-    check = real_check(path, RED.replace("total(2) == 4", "total(0) == 0"))
+    check = real_check(path, RED.replace("total(2)).toBe(4)", "total(0)).toBe(0)"))
     first = check()
     assert first[0]
     assert "it does not reproduce the bug." in first[1][0]
@@ -230,7 +251,6 @@ class Case:
         self.node = "test_tax"
         self.files = {self.source}
         monkeypatch.setenv("PROOF_FLAG", "1")
-        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
         for name in ("bun", "dart", "flutter"):
             self.tool(name, "1")
         monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
@@ -243,7 +263,6 @@ class Case:
         write(repo, "app/lib/l10n/app_en.arb", "{}\n")
         for name, lock in LOCKS.items():
             write(repo, lock, VALID[name]())
-        self.python()
         write(repo, RECORDS, dart_records())
         write(repo, "app/lib/model.g.dart", "one\n")
         (repo / "app/node_modules/zod").mkdir(parents=True)
@@ -261,12 +280,6 @@ class Case:
     def tool(self, name: str, version: str) -> None:
         write(self.tools, name, f"#!/bin/sh\necho {version}\n")
         (self.tools / name).chmod(0o755)
-
-    def python(self, version: str = "3.13.1") -> None:
-        write(self.repo, "app/.venv/pyvenv.cfg", "version_info = 3.13\n")
-        write(self.repo, "app/.venv/bin/python", f"#!/bin/sh\necho {version}\n")
-        (self.repo / "app/.venv/bin/python").chmod(0o755)
-        write(self.repo, f"{SITE}/six-1.dist-info/RECORD", "six.py,sha256=1,1\n")
 
     def check(self) -> bool:
         """Whether this check ran the proof."""
@@ -367,12 +380,6 @@ SHARED: dict[str, Change] = {
     },
 }
 OWN: dict[str, dict[str, Change]] = {
-    "python": {
-        "lockfile": _file(LOCKS["python"], uv_lock(sha="1")),
-        "installed package": _file(f"{SITE}/six-1.dist-info/RECORD"),
-        "new package": _file(f"{SITE}/new-1.dist-info/RECORD"),
-        "runtime": lambda case: case.python("3.13.2"),
-    },
     "javascript": {
         "lockfile": _file(LOCKS["javascript"], bun_lock(sha="B")),
         "package patch": _file("app/fixes/zod.patch"),
@@ -411,10 +418,9 @@ def test_each_changed_input_runs_the_proof_again(
 def test_a_changed_package_folder_runs_the_proof_again(
     case: Callable[[str], Case],
 ) -> None:
-    project = case("python")
-    write(project.repo, "uv.lock", uv_lock())
-    write(project.repo, "pyproject.toml", "\n")
-    shutil.copytree(project.repo / "app/.venv", project.repo / ".venv")
+    project = case("javascript")
+    write(project.repo, "bun.lock", bun_lock())
+    write(project.repo, "package.json", "{}")
     assert [project.check(), project.check()] == [True, False]
     project.folder = "."
     assert [project.check(), project.check()] == [True, False]
@@ -471,15 +477,15 @@ def test_a_plan_amend_starts_no_test_under_ci_ownership(
     assert (check(), starts) == ((False, [KEPT]), [])
 
 
-@pytest.mark.parametrize("changed", ["src/other.py", "src/untracked.py"])
+@pytest.mark.parametrize("changed", ["src/other.ts", "src/untracked.ts"])
 def test_a_changed_checkout_runs_the_head_test_and_keeps_the_proof(
     repository: Path, real_check: Callable[..., Check], starts: list[str], changed: str
 ) -> None:
     check = real_check("ci")
-    write(repository, changed, "A = 1\n")
+    write(repository, changed, "export const a = 1;\n")
     check()
     starts.clear()
-    write(repository, changed, "A = 2\n")
+    write(repository, changed, "export const a = 2;\n")
     assert (check(), starts) == ((False, [KEPT]), ["test"])
 
 
@@ -505,7 +511,7 @@ def test_only_a_proved_result_is_kept(
     repository: Path,
     case: Callable[[str], Case],
 ) -> None:
-    project = case("python")
+    project = case("javascript")
     project.problems = ["failed"]
     assert [project.check(), project.check()] == [True, True]
     project.problems = []
@@ -518,7 +524,7 @@ def test_only_a_proved_result_is_kept(
         project.check()
     project.during = _file(project.test, "edited during the run\n").__get__(project)
     assert project.check()
-    write(repository, project.test, PATHS["python"][2])
+    write(repository, project.test, PATHS["javascript"][2])
     project.during = lambda: None
     assert [project.check(), project.check()] == [True, False]
 
@@ -583,8 +589,8 @@ def test_a_check_starts_no_process_for_its_key(
     check = real_check(path)
     check()
     check()
-    test = repository / "tests/test_calc.py"
-    test.write_text(test.read_text() + "\n# changed\n")
+    test = repository / "tests/calc.test.ts"
+    test.write_text(test.read_text() + "// changed\n")
     check()
     # Without a store, one check starts the same six, and one more test at the head under CI ownership.
     asks, head = ["diff", "ls-files", "rev-parse"], ["test"] if path == "ci" else []
@@ -597,7 +603,7 @@ def test_a_failing_head_starts_only_its_test(
 ) -> None:
     check = real_check("ci")
     check()
-    write(repository, "src/calc.py", "def total(x: int) -> int:\n    return 0\n")
+    write(repository, "src/calc.ts", "export const total = (): number => 0;\n")
     assert [check()[0], check()[0]] == [True, True]
     assert counts[1:] == [["test"], ["test"]]
 
@@ -608,27 +614,22 @@ def _outside_link(case: Case) -> None:
     (case.repo / "app/node_modules/zod").symlink_to(case.repo.parent / "zod")
 
 
-def _outside_editable(case: Case) -> None:
-    data = {"url": case.repo.parent.as_uri(), "dir_info": {"editable": True}}
-    write(case.repo, f"{SITE}/six-1.dist-info/direct_url.json", json.dumps(data))
-
-
-def _no_environment(case: Case) -> None:
-    (case.repo / "app/.venv").rename(case.repo / "app/gone")
+def _python_environment(case: Case) -> None:
+    """A real environment with one installed package that its lock names."""
+    wheel = f'[{{ url = "https://x/six.whl", hash = "sha256:{"0" * 64}" }}]'
+    source = f'source = {{ registry = "https://pypi.org/simple" }}\nwheels = {wheel}'
+    package = f'[[package]]\nname = "six"\nversion = "1"\n{source}\n'
+    write(case.repo, "app/uv.lock", f"version = 1\n{package}")
+    write(case.repo, "app/.venv/pyvenv.cfg", "version_info = 3.13\n")
+    write(case.repo, "app/.venv/bin/python", "#!/bin/sh\n")
+    (case.repo / "app/.venv/bin/python").chmod(0o755)
+    site = "app/.venv/lib/python3.13/site-packages"
+    write(case.repo, f"{site}/six-1.dist-info/RECORD", "six.py,sha256=1,1\n")
 
 
 NO_NAME: dict[str, tuple[str, Change]] = {
     "Swift": ("swift", lambda _case: None),
-    "no Python environment": (
-        "python",
-        _no_environment,
-    ),
-    "system packages": (
-        "python",
-        _file("app/.venv/pyvenv.cfg", "include-system-site-packages = true\n"),
-    ),
-    "editable package outside": ("python", _outside_editable),
-    "path file outside": ("python", _file(f"{SITE}/x.pth", "/\n")),
+    "Python": ("python", _python_environment),
     "no Bun lockfile": (
         "javascript",
         lambda case: (case.repo / LOCKS["javascript"]).unlink(),
@@ -636,19 +637,13 @@ NO_NAME: dict[str, tuple[str, Change]] = {
     "linked Bun package outside": ("javascript", _outside_link),
     "no Dart lockfile": ("dart", lambda case: (case.repo / LOCKS["dart"]).unlink()),
     "browser": ("dart", lambda case: case.command.append("--platform=chrome")),
-    "Poetry": ("python", lambda case: case.command.insert(0, "poetry")),
-    "no runtime": (
-        "python",
-        lambda case: (case.repo / "app/.venv/bin/python").unlink(),
-    ),
 }
 
 
 @pytest.mark.parametrize("name", NO_NAME)
 def test_an_unnamed_input_keeps_no_result(
-    case: Callable[[str], Case], monkeypatch: pytest.MonkeyPatch, name: str
+    case: Callable[[str], Case], name: str
 ) -> None:
-    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
     language, change = NO_NAME[name]
     project = case(language)
     change(project)
