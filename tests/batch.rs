@@ -473,7 +473,7 @@ fn only_an_object_name_is_a_commit_or_a_tree() {
 }
 
 #[test]
-fn a_name_holds_a_letter_or_a_digit_and_no_control_character() {
+fn a_name_starts_with_a_letter_or_a_digit_and_has_at_most_128_characters() {
     type Put = fn(&mut Vec<Member>, &mut Facts, &str);
     let places: [(&str, Put); 3] = [
         ("member", |members, _, text| {
@@ -496,15 +496,16 @@ fn a_name_holds_a_letter_or_a_digit_and_no_control_character() {
             ("/", true),
             ("é", true),
             ("a\0", true),
-            ("a\u{1b}b", true),
-            ("a\u{85}b", true),
-            ("a\r", true),
-            ("a\rb", true),
-            ("a\r\r\nb", true),
-            ("a\r\nb", false),
-            ("a\tb\nc", false),
-            ("-7-", false),
-            ("task/Q", false),
+            ("a\r\nb", true),
+            ("a\tb\nc", true),
+            ("a\u{200b}", true),
+            ("a b", true),
+            ("a:b", true),
+            ("-7-", true),
+            (&"a".repeat(129), true),
+            (&"a".repeat(128), false),
+            ("7", false),
+            ("task/Q._-/+@#=", false),
         ] {
             let (base, mut members, mut facts) = ready_pair();
             put(&mut members, &mut facts, text);
@@ -589,29 +590,34 @@ fn only_a_plain_path_is_a_path() {
 }
 
 #[test]
-fn a_path_holds_only_characters_of_the_closed_set_at_every_place() {
-    const MARKS: &str = "._-+@~#%=,()[]{}!$&'";
-    let member = here("a", &["a.ts"]);
-    let ask = Answer::Join(onto("base", "a"));
-    let refused = Answer::Refused(vec![at(1, "a", Fault::BadPath)]);
+fn a_name_and_a_path_hold_only_characters_of_their_closed_set_at_every_place() {
     std::thread::scope(|scope| {
         for (before, after) in [("", ""), ("", "a"), ("a", ""), ("a", "a")] {
-            let (mut member, ask, refused) = ([member.clone()], &ask, &refused);
             scope.spawn(move || {
                 let (base, facts) = (base(), Facts::default());
+                let mut member = [here("a", &["a.ts"])];
                 for letter in '\0'..=char::MAX {
-                    let passes = match letter {
-                        'a'..='z' | 'A'..='Z' | '0'..='9' => true,
+                    let plain = letter.is_ascii_alphanumeric();
+                    let name = plain || (before == "a" && "._-/+@#=".contains(letter));
+                    let path = match letter {
                         ' ' | '/' => (before, after) == ("a", "a"),
                         '.' => (before, after) != ("", ""),
-                        _ => MARKS.contains(letter),
+                        _ => plain || "_-+@~#%=,()[]{}!$&'".contains(letter),
                     };
-                    member[0].paths = vec![format!("{before}{letter}{after}")];
-                    assert_eq!(
-                        &next(&base, &member, &facts),
-                        if passes { ask } else { refused },
-                        "{before:?} {letter:?} {after:?}"
-                    );
+                    let text = format!("{before}{letter}{after}");
+                    member[0].branch.name.clone_from(&text);
+                    member[0].paths = vec![text];
+                    let found = match next(&base, &member, &facts) {
+                        Answer::Refused(found) => found.iter().map(|one| one.fault).collect(),
+                        _ => Vec::new(),
+                    };
+                    let wanted: &[Fault] = match (name, path) {
+                        (true, true) => &[],
+                        (true, false) => &[Fault::BadPath],
+                        (false, true) => &[Fault::BadName],
+                        (false, false) => &[Fault::BadName, Fault::BadPath],
+                    };
+                    assert_eq!(found, wanted, "{before:?} {letter:?} {after:?}");
                 }
             });
         }
@@ -1833,7 +1839,10 @@ impl World {
         let jobs: Vec<String> = (0..self.own.len())
             .filter(|place| inside & (1 << place) != 0)
             .flat_map(|place| self.causes(place, inside, Pair::Fails))
-            .map(|cause| format!("job-{cause:?}"))
+            .map(|cause| match cause {
+                Culprit::Base => "job-base".into(),
+                Culprit::Member(other) => format!("job-{other}"),
+            })
             .collect();
         if jobs.is_empty() {
             Checked::Passed
