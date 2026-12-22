@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::graph::{Cause, Link, Pick, Reason, Side, pick};
+use hard_eng::graph::{Cause, Link, Pick, Reason, Side, pick, with_dependencies};
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -557,6 +557,31 @@ fn a_path_that_leaves_the_workspace_or_names_no_package_widens_the_pick_with_the
                     }),
                 "{case}: {result:?}"
             );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_behind_a_folder_link_has_no_dependency_closure() -> Result<(), Box<dyn Error>> {
+    for (number, pattern) in ["packages/*", SHARED, "**", "*/shared"].iter().enumerate() {
+        for (linked, target) in [(SHARED, "../moved"), ("packages", "moved")] {
+            let root = scratch(&format!("closure-link-{number}-{target}").replace("../", "up-"))?;
+            let fixture = Fixture {
+                workspaces: json!([pattern]),
+                ..Fixture::new()
+            };
+            fixture.write(&root)?;
+            let dirs = BTreeSet::from([SHARED.to_owned()]);
+            assert_eq!(
+                with_dependencies(&root, &dirs),
+                Some(dirs.clone()),
+                "{pattern}"
+            );
+            std::fs::rename(root.join(linked), root.join("moved"))?;
+            std::os::unix::fs::symlink(target, root.join(linked))?;
+            assert!(root.join(SHARED).join("package.json").is_file());
+            assert_eq!(with_dependencies(&root, &dirs), None, "{pattern} {linked}");
         }
     }
     Ok(())

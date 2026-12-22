@@ -251,15 +251,11 @@ impl Disk {
         Self::tree(&root, prefix, store)
     }
 
-    fn tree(root: &Path, prefix: &Path, store: Option<&Store>) -> Result<Self, Unnamed> {
+    pub(super) fn tree(root: &Path, prefix: &Path, store: Option<&Store>) -> Result<Self, Unnamed> {
         let (mut disk, entries) = Self::scan(root, prefix, store, |_| Ok(()))?;
         disk.prefix = text_of(prefix)?.to_owned();
         disk.verdicts = settings::verdicts(root, &disk.prefix, &entries)?;
         Ok(disk)
-    }
-
-    pub(super) fn knows(&self, file: &str) -> bool {
-        self.verdicts.contains_key(&join(&self.prefix, file))
     }
 
     pub(super) fn fault(&self) -> Option<&Unnamed> {

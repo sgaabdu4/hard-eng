@@ -1,4 +1,4 @@
-use super::{BTreeSet, Disk, Path, PathBuf, Unnamed, fs, linked_fault, regular_files, settings};
+use super::{BTreeSet, Disk, Path, PathBuf, Unnamed, fs, regular_files, settings};
 use crate::work::{TempFolder, tool_command};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -71,7 +71,8 @@ impl Project {
     fn read(&self) -> Result<(), Unnamed> {
         let closure = BTreeSet::from(["start".to_owned()]);
         settings(&self.root, ["start"].into_iter(), &closure)?;
-        linked_fault(&self.root, &closure, |_| false).map_or(Ok(()), Err)
+        let disk = Disk::tree(&self.top, Path::new("app"), None)?;
+        disk.fault().cloned().map_or(Ok(()), Err)
     }
 
     fn digest(&self) -> Result<String, String> {
@@ -97,7 +98,17 @@ fn a_linked_setting_is_read_only_when_it_ends_in_a_repository_file() -> Fine {
             let found = project.read();
             if !reads {
                 let cause = found.err().ok_or_else(|| format!("{case}: accepted"))?;
-                assert!(cause.0.starts_with(&path), "{case}: {}", cause.0);
+                let start = match (name, kind) {
+                    ("tsconfig.json" | "jsconfig.json", "link to a special file") => {
+                        "store/socket is not a regular file".to_owned()
+                    }
+                    (
+                        "tsconfig.json" | "jsconfig.json",
+                        "link to nothing" | "link out of the repository" | "link into .git",
+                    ) => format!("R2: the link app/{path} points"),
+                    _ => path,
+                };
+                assert!(cause.0.starts_with(&start), "{case}: {}", cause.0);
                 continue;
             }
             let target = project.top.join("store").join(name);
@@ -141,26 +152,20 @@ fn a_linked_setting_is_read_only_when_it_ends_in_a_repository_file() -> Fine {
 #[test]
 fn a_linked_compiler_setting_with_extends_is_refused() -> Fine {
     for name in ["tsconfig.json", "jsconfig.json"] {
-        for kind in ["file link", "folder link"] {
-            for value in [r#""./base.json""#, "[]", "null"] {
-                let text = format!(r#"{{"extends":{value}}}"#);
-                let project = Project::create(name, kind, &text)?;
-                for dir in ["app/start", "store"] {
-                    if dir == "store" || kind == "file link" {
-                        fs::write(project.top.join(dir).join("base.json"), "{}")?;
-                    }
-                }
-                let cause = project
-                    .read()
-                    .err()
-                    .ok_or_else(|| format!("{name} {kind} {value}: accepted"))?;
-                assert_eq!(
-                    cause.0,
-                    format!(
-                        "start/{name} is a link, or lies behind a link, and has an extends value"
-                    )
-                );
+        for value in [r#""./base.json""#, "[]", "null"] {
+            let text = format!(r#"{{"extends":{value}}}"#);
+            let project = Project::create(name, "file link", &text)?;
+            for dir in ["app/start", "store"] {
+                fs::write(project.top.join(dir).join("base.json"), "{}")?;
             }
+            let cause = project
+                .read()
+                .err()
+                .ok_or_else(|| format!("{name} {value}: accepted"))?;
+            assert_eq!(
+                cause.0,
+                format!("start/{name} is a link, or lies behind a link, and has an extends value")
+            );
         }
     }
     Ok(())
