@@ -622,12 +622,6 @@ def record_problems(
     return schedule_problems(current, before, base=base)
 
 
-def keeps_schedules(root: Path, base: str) -> bool:
-    """A dependency bump or pure default-branch join keeps each schedule and counts no PR."""
-    target = join_target(root, base) or base
-    return dependency_bump(root, target) or join_source(root, target) is not None
-
-
 def keeps_fixed_rules(root: Path, base: str | None) -> bool:
     """An update PR or a verified CI direct default-branch join does not fail on recorded rule lines that are already fixed."""
     if base is None:
