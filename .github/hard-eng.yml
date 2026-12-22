@@ -131,7 +131,7 @@ jobs:
           key: hard-eng-gates-${{ runner.os }}-${{ github.sha }}
       - name: Share the record of passed gates with the base branch
         if: ((steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true') || steps.impact.outputs.base_cache == 'true') && steps.impact.outputs.gate_store != 'kept'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hard-eng-gates-${{ runner.os }}
           path: .git/hard-eng/gate-cache
@@ -141,7 +141,7 @@ jobs:
           if-no-files-found: ignore
       - name: Keep the Fallow report of a failed check
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hard-eng-fallow-report
           path: "**/fallow.json"
