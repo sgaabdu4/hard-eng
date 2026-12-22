@@ -7,7 +7,6 @@ use crate::graph;
 use crate::jobs;
 use crate::store::Store;
 use crate::tools::sha256_hex;
-use crate::tsc;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 pub(crate) use disk::Disk;
 use std::collections::BTreeSet;
@@ -249,10 +248,7 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
     {
         return Err(cause.clone());
     }
-    let fault = disk
-        .fault()
-        .cloned()
-        .or_else(|| linked_fault(inputs.root, &closure, |file| disk.knows(file)));
+    let fault = disk.fault().cloned();
     Ok(Snapshot {
         text,
         packages: closure,
@@ -478,27 +474,6 @@ fn settings<'a>(
         wanted.extend(preloads(root, folder)?);
     }
     regular_files(root, &wanted)
-}
-
-fn linked_fault(
-    root: &Path,
-    closure: &BTreeSet<String>,
-    is_known: impl Fn(&str) -> bool,
-) -> Option<Unnamed> {
-    let place = tsc::Place { root, prefix: "" };
-    folders_of(closure)
-        .iter()
-        .flat_map(|dir| ["tsconfig.json", "jsconfig.json"].map(|name| join(dir, name)))
-        .filter(|file| !is_known(file) && fs::symlink_metadata(root.join(file)).is_ok())
-        .find_map(|file| {
-            let mut read = |file: &str| {
-                let bytes = fs::read(root.join(file))
-                    .map_err(|error| unnamed(format!("{file} cannot be read: {error}")))?;
-                tsc::layer(file, bytes)
-            };
-            tsc::chain(&place, &file, ends_in_a_file, &mut read).err()
-        })
-        .map(Unnamed::in_settings)
 }
 
 fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> BTreeSet<String> {
