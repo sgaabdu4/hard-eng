@@ -43,6 +43,7 @@ from reports import junit_root
 from run_recap import (
     ERROR,
     FAILED,
+    MARKED,
     NOT_RUN,
     PASSED,
     SKIPPED,
@@ -861,7 +862,7 @@ def judge_named(
     # A quick run got a pass at the head from this machine, so a load error is the fault of the tree.
     refused = ended.node is not None or quick
     if ended.state == SKIPPED and ended.node is not None and not quick:
-        return not_red(*test, ran[0], SKIPS)
+        return not_red(*test, ran[0], MARKED if ended.expected else SKIPS)
     if ended.state == ERROR and refused:
         if not test[0].endswith(".dart"):
             return not_red(*test, *ran)

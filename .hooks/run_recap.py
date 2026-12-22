@@ -49,6 +49,10 @@ WHY = {
     NOT_RUN: "its result does not name this test",
     EXPECTED: "the runner reports an expected failure of this test",
 }
+MARKED = (
+    f"{WHY[EXPECTED]}, not a failure; remove the expected-failure mark or call, so "
+    "that the test fails before the fix"
+)
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
 BLOCK = "Hard Eng: every failure of this run"
