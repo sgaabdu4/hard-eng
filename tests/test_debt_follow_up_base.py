@@ -14,7 +14,19 @@ import pytest
 from conftest import commit, copy_product_docs, git, init
 from debt import Record
 from gate_config import DEBT_FILE, SOURCE_FILE
-from test_debt_fix_place import COUNTED, JOIN_PLACE, ON_BASE
+from test_debt_fix_place import (
+    ADOPT,
+    COUNTED,
+    FAULTS,
+    HEAD,
+    JOIN_PLACE,
+    JOINED,
+    OLD_AGAIN,
+    ON_BASE,
+    RECORD_AGAIN,
+    UPDATED,
+    WAITS,
+)
 from test_debt_hop import _existing_debt_env_update
 from test_debt_schedule import project
 
@@ -115,6 +127,12 @@ LINE = Counter({"a.py:N holds a TODO marker": 1})
 OLD_RECORD = Record({}, {"HE-COMMENT-LINES": LINE}, [(1, 0)])
 
 
+CAN_NEVER = "that hard-eng.debt.json can never record"
+OLDER_FIX = "fix them on this branch"
+OLDER_REFUSED = f"{HEAD}./tests changed in this release and fails in a way hard-eng.debt.json cannot record; fix it on this branch"
+LACKING = "hard-eng.debt.json lacks 1 finding that the merged tree still fails with"
+
+
 def update_branch(root: Path, base_holds: str) -> str:
     """An update commit that carries the record, on a base that holds the named files; the base."""
     init(root)
@@ -152,7 +170,7 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
     root = tmp_path / "project"
     base = update_branch(root, base_holds)
     if change == "join":
-        place = JOIN_PLACE
+        place = JOIN_PLACE if base_holds == "install" else ""
     never = Counter({"rule HE-NO-SWITCH-OFF": 1, "rule HE-ENV-CONFIG": 2})
     found = OLD_RECORD
     if change == "join":
@@ -169,18 +187,106 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
     )
     with pytest.raises(ValueError) as refused:
         debt_update.judge_update(root, base, ([], []), (set(), {}))
-    head = "HE-DEBT-SHRINK-ONLY: "
-    can_never = (
-        "that hard-eng.debt.json can never record; fix the reported project files"
-    )
+    step = f"fix the reported project files {place}" if place else OLDER_FIX
     expected = [
-        f"{head}the check ./tests changed in this Hard Eng release, and hard-eng.debt.json cannot record its failure; fix the reported project files {place}",
-        f"{head}./lint has 1 finding {can_never} {place}",
-        f"{head}rule HE-ENV-CONFIG has 2 findings {can_never} {place}",
-        f"{head}rule HE-NO-SWITCH-OFF has 1 finding {can_never} {place}",
+        OLDER_REFUSED
+        if change == "join"
+        else f"{HEAD}the check ./tests changed in this Hard Eng release, and hard-eng.debt.json cannot record its failure; {step}",
+        f"{HEAD}./lint has 1 finding {CAN_NEVER}; {step}",
+        f"{HEAD}rule HE-ENV-CONFIG has 2 findings {CAN_NEVER}; {step}",
+        f"{HEAD}rule HE-NO-SWITCH-OFF has 1 finding {CAN_NEVER}; {step}",
     ]
     if change == "join":
-        expected.append(
-            f"{head}hard-eng.debt.json lacks 1 finding that the merged tree still fails with; do not edit that file, fix the reported project files {place}"
-        )
+        step = f"do not edit that file, {step}" if place else step
+        expected.append(f"{HEAD}{LACKING}; {step}")
     assert str(refused.value).splitlines() == expected
+
+
+UPDATE_ROWS = {held for held, _ in UPDATED.values()}
+UPDATE_STATES = {
+    f"{c}, {held}" for c in ("update", "update request") for held in UPDATE_ROWS
+}
+JOIN_STATES = {
+    f"{c}, {held}" for c in ("join", "open join") for held in JOINED.values()
+}
+LANDED = "landed join, a share"
+DIRECT = {"direct join, no record", "direct join, a share"}
+# The rows with new words are the rows of the tests in test_debt_fix_place that follow them.
+NEW_WORDS = {
+    "a check that no record holds": UPDATE_STATES,
+    "a finding that no record holds": UPDATE_STATES | JOIN_STATES | DIRECT | {LANDED},
+    "a finding that the record lacks": JOIN_STATES | {LANDED},
+    "a recorded line that is fixed": {"join, a share"},
+    "a changed record": {"update request, no record", "update request, a share"},
+}
+CHANGES = (
+    "update",
+    "update request",
+    "join",
+    "open join",
+    "direct join",
+    "landed join",
+)
+HOLDS = ("no record", "a mark", "a share", "no share", "a waiting record")
+EVERY_STATE = ["", *(f"{change}, {held}" for change in CHANGES for held in HOLDS)]
+
+
+def printed(
+    root: Path, monkeypatch: pytest.MonkeyPatch, text: str, state: str
+) -> list[str]:
+    """The lines of the judge for one text in one state of the change."""
+    judged = mock.Mock(return_value=state)
+    monkeypatch.setattr(debt_update, "judged_state", judged)
+    if text == "a changed record":
+        return [
+            line
+            for fault in FAULTS
+            for line in debt_update.changed_record(
+                root, "main", fault, on="" if fault == WAITS else " on this branch"
+            )
+        ]
+    more = Record({}, {"HE-COMMENT-LINES": LINE + LINE}, [(1, 0)])
+    none = Record({}, {}, [(1, 0)])
+    lacks = {
+        "a finding that the record lacks": more,
+        "a recorded line that is fixed": none,
+    }
+    found = lacks.get(text, OLD_RECORD)
+    refused = ["./tests"] if text == "a check that no record holds" else []
+    never = ["rule HE-NO-SWITCH-OFF"] * (text == "a finding that no record holds")
+    derived = mock.Mock(return_value=(found, refused, Counter(), Counter(never), []))
+    monkeypatch.setattr(debt, "derived", derived)
+    monkeypatch.setattr(debt, "require_shrink", mock.Mock())
+    monkeypatch.setattr(debt_change, "join_base", mock.Mock(return_value=OLD_RECORD))
+    monkeypatch.setattr(debt_change, "direct_join", mock.Mock(return_value=False))
+    with pytest.raises(ValueError) as refusal:
+        debt_update.judge_update(root, "main", ([], []), (set(), {}))
+    return str(refusal.value).splitlines()
+
+
+@pytest.mark.parametrize("text", NEW_WORDS)
+def test_each_state_prints_the_followed_words_or_the_older_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """The older words are the bytes that the release before this change printed."""
+    root = tmp_path / "project"
+    update_branch(root, "install and record")
+    again = [
+        f"{HEAD}{f}; {OLD_AGAIN}{' on this branch' * (f != WAITS)}" for f in FAULTS
+    ]
+    older = {
+        "a check that no record holds": [OLDER_REFUSED],
+        "a finding that no record holds": [
+            f"{HEAD}rule HE-NO-SWITCH-OFF has 1 finding {CAN_NEVER}; {OLDER_FIX}"
+        ],
+        "a finding that the record lacks": [f"{HEAD}{LACKING}; {OLDER_FIX}"],
+        "a recorded line that is fixed": [
+            f"{HEAD}hard-eng.debt.json holds 1 recorded line already fixed on this branch; {ADOPT}"
+        ],
+        "a changed record": again,
+    }
+    shown = {s: printed(root, monkeypatch, text, s) for s in EVERY_STATE}
+    assert {s for s, lines in shown.items() if lines != older[text]} == NEW_WORDS[text]
+    if text == "a changed record":
+        new = [f"{HEAD}{fault}; {RECORD_AGAIN}" for fault in FAULTS]
+        assert all(shown[state] == new for state in NEW_WORDS[text])

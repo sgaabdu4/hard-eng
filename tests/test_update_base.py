@@ -2,15 +2,12 @@
 
 import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import update
 import update_checkout
-import update_notices
 import update_runner
 from conftest import add_origin, commit, default_policy, git, init
 from debt_change import marked_branch
@@ -189,6 +186,7 @@ def test_update_pr_publishes_the_next_update_after_a_squash_into_the_default_bra
     _, target, remote = feature
     gh: FakeGh = use_fake_gh(monkeypatch)
     second = fixed_update_on_main_alone(feature, monkeypatch)
+    assert update_runner.apply_update(target) == 0
     assert publish(target, monkeypatch) == 0
     assert second in git(remote, "show", f"{BRANCH}:{update.SOURCE_FILE}")
     create = next(call for call in gh.calls if call[:2] == ("pr", "create"))
@@ -254,49 +252,42 @@ def update_that_landed_on(tmp_path: Path, landed: str, default_ships_to: str) ->
 
 
 LANDED = [
-    ("develop", "develop", True, 0),
-    ("main develop", "develop", True, 0),
-    ("main", "develop", True, 1),
-    ("", "develop", False, 1),
-    ("", "main", False, 0),
-    ("develop", "main", False, 0),
+    ("develop", "develop", True, False),
+    ("main develop", "develop", True, True),
+    ("main", "develop", False, True),
+    ("", "develop", False, False),
+    ("", "main", False, False),
+    ("develop", "main", False, False),
 ]
 
 
-@pytest.mark.parametrize(("on", "base", "answer", "_fetches"), LANDED)
-def test_landed_reads_the_shipping_base_and_the_default_branch(
-    tmp_path: Path, on: str, base: str, answer: bool, _fetches: int
+@pytest.mark.parametrize(("on", "base", "there", "on_default"), LANDED)
+def test_landed_reads_the_shipping_base_and_only_a_refusal_asks_the_default_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on: str,
+    base: str,
+    there: bool,
+    on_default: bool,
 ) -> None:
     root = update_that_landed_on(tmp_path, on, base)
     tip = update_runner.fetch_base(root, base)
+    _, default = update_runner.update_bases(root)
+    assert default == ("main" if base == "develop" else "")
+    fetched = Mock(side_effect=update_runner.fetch_base)
+    monkeypatch.setattr(update_checkout, "fetch_base", fetched)
     for compared in (tip, f"origin/{base}"):
-        assert update_runner.landed(root, compared, update_runner.UPDATE_REF) is answer
+        assert update_runner.landed(root, compared, update_runner.UPDATE_REF) is there
+    assert fetched.call_count == 0
+    assert update_checkout.landed_on_default(root, default) is on_default
+    assert fetched.call_count == bool(default)
 
 
 def test_an_unreadable_default_branch_never_counts_as_landed(tmp_path: Path) -> None:
     root = update_that_landed_on(tmp_path, "main", "develop")
     git(root, "fetch", "-q", "origin")
     git(tmp_path / "origin.git", "update-ref", "-d", "refs/heads/main")
-    tip = update_runner.fetch_base(root, "develop")
-    assert not update_runner.landed(root, tip, update_runner.UPDATE_REF)
-
-
-@pytest.mark.parametrize(("on", "base", "_answer", "fetches"), LANDED)
-def test_landed_fetches_the_default_branch_only_when_the_base_differs(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    on: str,
-    base: str,
-    _answer: bool,
-    fetches: int,
-) -> None:
-    root = update_that_landed_on(tmp_path, on, base)
-    tip = update_runner.fetch_base(root, base)
-    spy = Mock(side_effect=subprocess.run)
-    monkeypatch.setattr(subprocess, "run", spy)
-    update_runner.landed(root, tip, update_runner.UPDATE_REF)
-    commands = [call.args[0] for call in spy.call_args_list]
-    assert sum("fetch" in command for command in commands) == fetches
+    assert not update_checkout.landed_on_default(root, "main")
 
 
 def left_over_branch(
@@ -391,198 +382,19 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
 
 
 @pytest.mark.parametrize(
-    ("on_base", "on_branch", "subjects", "left_over"),
+    ("same", "subjects", "left_over"),
     [
-        ("a", "a", ["Fix the update"], True),
-        ("a", "a", ["Fix the update", update_runner.REPAIR_SUBJECT], False),
-        ("a", "b", ["Fix the update"], False),
-        (None, None, ["Fix the update"], False),
+        (True, ["Fix the update"], True),
+        (True, ["Fix the update", update_runner.REPAIR_SUBJECT], False),
+        (False, ["Fix the update"], False),
     ],
 )
 def test_the_refusal_of_an_update_branch_follows_the_release_on_the_base(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    on_base: str | None,
-    on_branch: str | None,
-    subjects: list[str],
-    left_over: bool,
+    tmp_path: Path, same: bool, subjects: list[str], left_over: bool
 ) -> None:
-    held = {"tip": on_base, update_runner.UPDATE_REF: on_branch}
-
-    def revision(_root: Path, ref: str) -> str | None:
-        return held[ref]
-
-    monkeypatch.setattr(update_checkout, "revision_at", revision)
-    note = update_checkout.unfinished_note(tmp_path, "tip", subjects)
+    note = update_checkout.unfinished_note(tmp_path, "tip", subjects, same)
     assert ("`python3 .hooks/hard-eng.py update-pr`" not in note) is left_over
     assert ("holds unfinished work" not in note) is left_over
-
-
-def two_shipping_bases(tmp_path: Path, default: str | None, current: str) -> Path:
-    """A clone on a work branch whose committed gates file names `current` as its shipping base, or no policy when empty, while origin's main names `default`."""
-
-    def write(name: str | None) -> None:
-        bare = json.dumps({"packages": [], "shared": []})
-        gates.write_text(gates_naming(name) if name else bare)
-        note.write_text(f"{name}\n")
-
-    root = tmp_path / "project"
-    init(root)
-    gates, note = root / "hard-eng.gates.json", root / "note.txt"
-    note.write_text("no Hard Eng yet\n")
-    commit(root, "The project before Hard Eng")
-    (root / update.SOURCE_FILE).parent.mkdir(parents=True)
-    (root / update.SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
-    write(default)
-    commit(root, "The default branch")
-    add_origin(root)
-    git(root, "fetch", "-q", "origin")
-    set_origin_head(root)
-    git(root, "switch", "-qc", "work")
-    write(current)
-    (root / "work.txt").write_text("work\n")
-    commit(root, "The work branch")
-    return root
-
-
-NOTE = (
-    "`shipping.base` in hard-eng.gates.json is `{2}` on this branch, but on origin/main "
-    "it is {0}. An update follows origin/main: it is built on `{1}`, and its pull "
-    "request goes into `{1}`. If an update is ready, publish it now with `python3 "
-    ".hooks/hard-eng.py update-pr`; it does not wait for the steps below. If `{1}` is "
-    "the correct base, set `shipping.base` to `{1}` on this branch and commit the change."
-)
-INSTALLED = (
-    " If `{2}` is the correct base, first get the setting `{2}` onto main with a release "
-    "of this project, not of Hard Eng. Then run `git fetch origin` and `python3 "
-    ".hooks/hard-eng.py update`. From then on, an update is built on `{2}`."
-)
-NO_INSTALL = (
-    " If `{2}` is the correct base, first merge `{1}` into `{2}` on origin, or create `{2}` "
-    "there from `{1}` when it does not exist, because origin/{2}, as this clone last "
-    "fetched it, holds no Hard Eng install. Then run `git fetch "
-    "origin` and `python3 .hooks/hard-eng.py update`, which prints the next step."
-)
-DEVELOP, UNSET = ("`develop`", "develop"), ("not set, which means `main`", "main")
-
-
-@pytest.mark.parametrize("command", ["update", "setup rerun"])
-@pytest.mark.parametrize(
-    ("default", "current", "installed", "printed"),
-    [
-        ("develop", "work", False, (NOTE + NO_INSTALL).format(*DEVELOP, "work")),
-        ("develop", "work", True, (NOTE + INSTALLED).format(*DEVELOP, "work")),
-        ("develop", "main", False, (NOTE + INSTALLED).format(*DEVELOP, "main")),
-        (None, "develop", False, (NOTE + NO_INSTALL).format(*UNSET, "develop")),
-        (None, "develop", True, (NOTE + INSTALLED).format(*UNSET, "develop")),
-        ("develop", "develop", True, ""),
-        ("develop", "", True, ""),
-        (None, "main", False, ""),
-        (None, "", False, ""),
-    ],
-)
-def test_update_prints_the_two_shipping_bases_and_the_step_that_makes_them_equal(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    default: str | None,
-    current: str,
-    installed: bool,
-    printed: str,
-    command: str,
-) -> None:
-    root = two_shipping_bases(tmp_path, default, current)
-    if installed:
-        named = f"origin/main:refs/heads/{current or 'develop'}"
-        git(root, "push", "-q", "--no-verify", "origin", named)
-        git(root, "fetch", "-q", "origin")
-    base = update_runner.update_base(root)
-    if command == "update":
-        update_runner.record_result(root, "The outcome.")
-        done = [sys.executable, "-c", "pass"]
-        monkeypatch.setattr(update_runner, "update_command", Mock(return_value=done))
-        monkeypatch.setattr(update_runner.signal, "signal", Mock())
-        assert update_runner.run_update(root) == 0
-        shown = capsys.readouterr().out.strip()
-    else:
-        outcome = Mock(return_value="The outcome.")
-        monkeypatch.setattr(update_runner, "prepare_update", outcome)
-        shown = update_runner.locked_update(root, repair=True)
-    first, _, rest = shown.partition("\n")
-    assert first.endswith("The outcome.")
-    assert rest == printed
-    assert update_result(root).strip().endswith("The outcome.")
-    assert update_runner.update_base(root) == base == (default or "main")
-
-
-@pytest.mark.parametrize("keeps", [False, True], ids=["move", "keep"])
-@pytest.mark.parametrize(
-    ("default", "mine", "held"),
-    [
-        ("develop", "work", "no branch"),
-        ("develop", "work", "no install"),
-        ("develop", "work", "install"),
-        ("develop", "main", "install"),
-        (None, "develop", "no branch"),
-        (None, "develop", "no install"),
-        (None, "develop", "install"),
-    ],
-)
-def test_the_printed_step_builds_the_update_on_the_base_that_the_branch_names(
-    tmp_path: Path, default: str | None, mine: str, held: str, keeps: bool
-) -> None:
-    root = two_shipping_bases(tmp_path, default, mine)
-    built, landing = default or "main", tmp_path / "landing"
-
-    def push(source: str, branch: str) -> None:
-        git(
-            root, "push", "-q", "--no-verify", "origin", f"{source}:refs/heads/{branch}"
-        )
-        git(root, "fetch", "-q", "origin")
-
-    if default:
-        push("main", built)
-    if mine != "main" and held != "no branch":
-        push("main" if held == "install" else "main~1", mine)
-    values = (f"`{default}`" if default else UNSET[0], built, mine)
-    first = INSTALLED if held == "install" else NO_INSTALL
-    assert update_notices.base_note(root) == (NOTE + first).format(*values)
-    if keeps:
-        (root / "hard-eng.gates.json").write_text(gates_naming(built))
-        assert update_notices.base_note(root)
-        commit(root, "Keep the shipping base")
-        assert update_notices.base_note(root) == ""
-        assert update_runner.update_base(root) == built
-        return
-    git(root, "worktree", "add", "-q", "--detach", str(landing), "origin/main")
-    if held == "no branch":
-        push(f"origin/{built}", mine)
-    elif held == "no install":
-        git(landing, "switch", "-q", "--detach", f"origin/{mine}")
-        git(landing, "merge", "-q", "--no-edit", f"origin/{built}")
-        push(git(landing, "rev-parse", "HEAD"), mine)
-    assert update_notices.base_note(root) == (NOTE + INSTALLED).format(*values)
-    git(landing, "switch", "-q", "--detach", "origin/main")
-    (landing / "hard-eng.gates.json").write_text(gates_naming(mine))
-    push(commit(landing, "Release the setting"), "main")
-    assert update_notices.base_note(root) == ""
-    assert update_runner.update_base(root) == mine
-
-
-def test_an_update_that_prints_into_its_log_does_not_read_the_two_bases(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Nobody reads the log of the detached update, so it starts no process for the note."""
-    root = two_shipping_bases(tmp_path, "develop", "main")
-    update_runner.record_result(root, "The outcome.")
-    done = [sys.executable, "-c", "pass"]
-    monkeypatch.setattr(update_runner, "update_command", Mock(return_value=done))
-    monkeypatch.setattr(update_runner.signal, "signal", Mock())
-    log = root / update_runner.LOG_FILE
-    log.write_text("")
-    monkeypatch.setattr(update_runner.os, "fstat", Mock(return_value=log.stat()))
-    assert update_runner.run_update(root) == 0
-    assert "shipping.base" not in capsys.readouterr().out
 
 
 def test_update_pr_after_a_fix_on_the_base_builds_the_update_on_that_fix(
@@ -602,37 +414,6 @@ def test_update_pr_after_a_fix_on_the_base_builds_the_update_on_that_fix(
     assert publish(target, monkeypatch) == 0
     base = git(remote, "rev-parse", "main")
     assert git(remote, "rev-parse", f"{BRANCH}^") == base
-
-
-@pytest.mark.parametrize("published", [False, True], ids=["ready", "published"])
-def test_an_update_after_the_printed_step_is_built_on_the_base_of_the_branch(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, published: bool
-) -> None:
-    source, target, remote = feature
-    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main", "HEAD:develop")
-    git(target, "fetch", "-q", "origin")
-    set_origin_head(target)
-    (target / "notes.txt").write_text("notes\n")
-    ship_checkout_to_develop(target)
-    newer_release(source, monkeypatch, "first update")
-    assert update_runner.apply_update(target) == 0
-    assert git(target, "rev-parse", f"{BRANCH}^") == git(remote, "rev-parse", "main")
-    assert "it is built on `main`" in update_notices.base_note(target)
-    gh: FakeGh = use_fake_gh(monkeypatch)
-    assert publish(target, monkeypatch) == 0
-    create = next(call for call in gh.calls if call[:2] == ("pr", "create"))
-    assert create[create.index("--base") + 1] == "main"
-    if published:
-        git(target, "push", "-q", "--no-verify", "origin", f"{BRANCH}:main")
-        git(target, "fetch", "-q", "origin")
-    landing = target.parent / "landing"
-    git(target, "worktree", "add", "-q", "--detach", str(landing), "origin/main")
-    ship_checkout_to_develop(landing)
-    git(landing, "push", "-q", "--no-verify", "origin", "HEAD:main")
-    git(target, "fetch", "origin")
-    assert update_runner.apply_update(target) == 0
-    assert git(target, "rev-parse", f"{BRANCH}^") == git(remote, "rev-parse", "develop")
-    assert update_notices.base_note(target) == ""
 
 
 @pytest.mark.parametrize("repair", [False, True], ids=["update", "setup rerun"])
