@@ -1,7 +1,7 @@
 mod commits;
 mod scratch;
 
-use commits::{Commits, File};
+use commits::{Commits, File, git_starts};
 use hard_eng::review::{
     Changed, Entry, FileState, Finding, History, Kind, Loop, Origins, Place, Reply, decide,
 };
@@ -424,4 +424,196 @@ fn each_fault_prints_one_plain_sentence() {
         rows += 1;
     }
     assert_eq!(rows, 7);
+}
+
+const LINK: &str = "120000";
+const OLD: &[u8] = b"one\ntwo\nthree\n";
+
+type Side = Option<(&'static str, &'static [u8])>;
+
+/// One row: the name, the file on the base, at the first and at the newest read head, and what the reader must say.
+struct Row {
+    name: &'static [u8],
+    sides: [Side; 3],
+    state: FileState,
+    unknown: bool,
+}
+
+fn row(name: &'static [u8], sides: [Side; 3], state: FileState) -> Row {
+    Row {
+        name,
+        sides,
+        state,
+        unknown: false,
+    }
+}
+
+fn unknown(name: &'static [u8], sides: [Side; 3]) -> Row {
+    Row {
+        unknown: true,
+        ..row(name, sides, changed(&[], &[]))
+    }
+}
+
+fn rows() -> Vec<Row> {
+    let text = |bytes: &'static [u8]| Some((PLAIN, bytes));
+    let link = |bytes: &'static [u8]| Some((LINK, bytes));
+    let old = text(OLD);
+    let edited = text(b"one\n2\nthree\n");
+    let twice = text(b"one\n2\n3\n");
+    let not_text = text(b"one\n\xff\n");
+    let null = text(b"one\n\0\n");
+    vec![
+        row(b"added", [None, edited, twice], changed(&[1, 2, 3], &[3])),
+        row(
+            b"added-later",
+            [None, None, old],
+            changed(&[1, 2, 3], &[1, 2, 3]),
+        ),
+        row(b"deleted", [old, None, None], changed(&[], &[])),
+        row(b"deleted-later", [old, edited, None], changed(&[], &[])),
+        row(b"renamed-from", [old, edited, None], changed(&[], &[])),
+        row(
+            b"renamed-to",
+            [None, None, edited],
+            changed(&[1, 2, 3], &[1, 2, 3]),
+        ),
+        row(
+            b"mode",
+            [old, old, Some(("100755", OLD))],
+            changed(&[], &[]),
+        ),
+        row(
+            b"line-ends",
+            [
+                old,
+                text(b"one\r\n2\r\nthree\r\n"),
+                text(b"one\r\n2\r\n3\r\n"),
+            ],
+            changed(&[2, 3], &[3]),
+        ),
+        row(b"left", [old, edited, old], FileState::Left),
+        row(b"left-added", [None, old, None], FileState::Left),
+        row(b"left-link", [None, link(b"x"), None], FileState::Left),
+        row(b"left-deleted", [old, None, old], FileState::Left),
+        row(
+            b"was-a-link",
+            [old, link(b"x"), edited],
+            changed(&[2], &[2]),
+        ),
+        row(b"odd: \xff%.rs", [old, old, edited], changed(&[2], &[2])),
+        row(b"odd-left: \xff%.rs", [old, edited, old], FileState::Left),
+        unknown(b"link", [None, link(b"x"), link(b"x")]),
+        unknown(b"module", [None, None, Some(("160000", &[b'1'; 40]))]),
+        unknown(b"not-text", [old, old, not_text]),
+        unknown(b"null", [old, null, null]),
+        unknown(b"was-not-text", [old, not_text, edited]),
+        unknown(b"had-a-null", [old, null, edited]),
+    ]
+}
+
+fn plain(name: &[u8]) -> String {
+    let text = name.escape_ascii().to_string();
+    text.replace('%', "%25")
+        .replace(':', "%3A")
+        .replace("\\xff", "%FF")
+}
+
+/// The base and the two read heads that hold the rows, in this order.
+fn row_commits(root: &std::path::Path, rows: &[Row]) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut commits = Commits::new(root, "sha1")?;
+    let mut below = vec![];
+    for side in 0..3 {
+        let files = rows.iter().filter_map(|row| {
+            let (mode, bytes) = row.sides[side]?;
+            Some((mode, row.name, bytes))
+        });
+        let same: File = (PLAIN, b"same", OLD);
+        below = vec![commits.add(&below, &files.chain([same]).collect::<Vec<_>>())];
+    }
+    commits.ids()
+}
+
+#[test]
+fn each_kind_of_file_has_its_state_and_a_file_without_lines_is_named_as_unknown()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch("review-lines-files")?;
+    let rows = rows();
+    let ids = row_commits(&root, &rows)?;
+    let found =
+        round_lines(&root, &ids[0], &[&ids[1], &ids[2]]).map_err(|faults| format!("{faults:?}"))?;
+    let states = rows.iter().map(|row| (plain(row.name), row.state.clone()));
+    assert_eq!(found.files(), &states.collect());
+    let unknown = rows.iter().filter(|row| row.unknown);
+    assert_eq!(
+        found.unknown(),
+        &unknown.map(|row| plain(row.name)).collect()
+    );
+    assert_eq!((found.files().len(), found.unknown().len()), (21, 6));
+    let mut history = History::default();
+    for _ in 0..2 {
+        history.add(Entry::Read(Reply::new(vec![])))?;
+    }
+    let files = found.files().clone();
+    assert_eq!(
+        decide(&Loop { history, files })?.origins,
+        Origins::default()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_only_the_base_changed_starts_no_read_of_its_text() -> Result<(), Box<dyn Error>> {
+    if let Ok(given) = std::env::var("LINES_COMMITS") {
+        let root = std::env::var_os("LINES_ROOT").ok_or("no root")?;
+        let ids: Vec<&str> = given.split(' ').collect();
+        let (base, heads) = ids.split_first().ok_or("no base")?;
+        let found = round_lines(std::path::Path::new(&root), base, heads);
+        let files = found.map_err(|faults| format!("{faults:?}"))?.files().len();
+        assert_eq!(files, 2);
+        return Ok(());
+    }
+    let dir = scratch("review-lines-starts")?;
+    let root = dir.join("repo");
+    let mut commits = Commits::new(&root, "sha1")?;
+    let names: Vec<String> = (0..30).map(|place| format!("base{place}")).collect();
+    let mut add = |parents: &[usize], ours: [&'static [u8]; 2], theirs: &'static [u8]| {
+        let others = names.iter().map(|name| (PLAIN, name.as_bytes(), theirs));
+        let ours = [(PLAIN, &b"a"[..], ours[0]), (PLAIN, &b"b"[..], ours[1])];
+        commits.add(parents, &others.chain(ours).collect::<Vec<_>>())
+    };
+    let old = add(&[], [OLD, OLD], OLD);
+    let base = add(&[old], [OLD, OLD], b"moved\n");
+    let first = add(&[old], [b"1\n", b"1\n"], OLD);
+    let second = add(&[first], [b"2\n", b"1\n"], OLD);
+    let newest = add(&[base], [b"2\n", b"3\n"], b"moved\n");
+    let ids = commits.ids()?;
+    for (heads, blobs) in [
+        (vec![newest], 4),
+        (vec![first, newest], 8),
+        (vec![first, second, newest], 8),
+    ] {
+        let rounds = heads.len();
+        let given: Vec<&str> = [base]
+            .iter()
+            .chain(&heads)
+            .map(|place| ids[*place].as_str())
+            .collect();
+        let starts = git_starts(
+            "a_file_that_only_the_base_changed_starts_no_read_of_its_text",
+            &dir,
+            &[
+                ("LINES_ROOT", &hard_eng::git::shown(&root)),
+                ("LINES_COMMITS", &given.join(" ")),
+            ],
+        )?;
+        let read = starts
+            .iter()
+            .filter(|start| start.contains(" cat-file blob "));
+        assert_eq!(read.count(), blobs, "{rounds} rounds");
+        let fixed = if rounds == 1 { 5 } else { 3 + 3 * rounds };
+        assert_eq!(starts.len(), fixed + blobs, "{rounds} rounds: {starts:#?}");
+        std::fs::remove_file(dir.join("starts"))?;
+    }
+    Ok(())
 }
