@@ -664,7 +664,8 @@ def run_proof(
             if isinstance(output, bytes):
                 output = output.decode(errors="replace")
             last = output.strip().rpartition("\n")[2] or "no output"
-            raise NoResult(f"(timeout, no exit code): {last}") from error
+            late = report.exists()
+            raise NoResult(f"(timeout, no exit code): {last}", late=late) from error
         raise NoResult(f"(no exit code): {error}", started=False) from error
     if report is not None:
         result = (
@@ -691,6 +692,9 @@ def _run_one_target(
         return _replay(root, tree, item, timeout, copies)
     except NoResult as error:
         assert item.on_missing is not None
+        if error.late and not item.quick:
+            end = run_recap.no_stop(f"on the pre-fix tree at `{item.pre_fix[:12]}`")
+            return f"{run_recap.head_refusal(f'`{item.path}::{item.name}`', end)}."
         item.on_missing(f"gave no result on the pre-fix tree {error}")
         return None
     except UnnamedTest as error:

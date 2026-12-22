@@ -38,6 +38,11 @@ HEAD_ENDS = {
     ),
 }
 SKIPS = "the runner reports this test as skipped"
+RUNNERS = {
+    "python": "`pytest`",
+    "javascript": "`bun test`",
+    "swift": "`swift test` or `xcodebuild test`",
+}
 WHY = {
     ERROR: "the runner reports an error for this test or its file",
     SKIPPED: f"{SKIPS}; only a check in which it runs can prove it",
@@ -156,6 +161,39 @@ class Tally:
 def head_refusal(test: str, end: tuple[str, str]) -> str:
     ends, step = end
     return f"{test} {ends}, so it cannot prove the fix; {step}"
+
+
+def many_classes(path: str, names: list[str]) -> tuple[str, str]:
+    """The end of a row whose name more than one class of the test file defines."""
+    shown = ", ".join(f"`{name}`" for name in names)
+    return (
+        f"is defined by more than one class ({shown})",
+        f"write the class in the row, as in `{path}::{names[0]}`",
+    )
+
+
+def no_form(group: Group, gate: Gate) -> tuple[str, str]:
+    """The end of a row whose tests gate cannot run one test."""
+    key, runner = gate_key(group, gate, None), RUNNERS[group.get("language", "")]
+    return (
+        f"has no run of its own, as its tests gate {key} has no form that runs this one test",
+        f"make that gate run this file with {runner}",
+    )
+
+
+def no_stop(where: str) -> tuple[str, str]:
+    """The end of a run that wrote its report and passed the time limit."""
+    return (
+        f"wrote its report {where}, but its run did not stop within the time limit",
+        "make the run of this one test stop by itself first",
+    )
+
+
+def no_start(error: OSError) -> tuple[str, str]:
+    return (
+        f"has no run at the head ({error})",
+        "repair that error and run this check again",
+    )
 
 
 def owed_why(state: str, clash: tuple[str, str] | None, *, expected: bool) -> str:

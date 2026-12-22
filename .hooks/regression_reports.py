@@ -233,23 +233,23 @@ def _py_case_matches(
     return _py_mod_match(cn, mods, cls_part)
 
 
-def _py_selector(node: str, classes: set[str | None]) -> str | None:
-    if len(classes) == 1 and (only := next(iter(classes))) is not None:
-        return f"{only.replace('.', '::')}::{node}"
-    if len(classes) > 1 and None not in classes:
-        return None
-    return node
+def _py_names(node: str, classes: set[str | None]) -> list[str]:
+    """The full names of a test; more than one when only classes define it."""
+    named = sorted(cls for cls in classes if cls is not None)
+    if not named or len(named) != len(classes):
+        return [node]
+    return [f"{cls.replace('.', '::')}::{node}" for cls in named]
 
 
-def py_source_selector(path: Path, node: str) -> str | None:
+def py_source_names(path: Path, node: str) -> list[str]:
     name = node.partition("[")[0]
     if "::" in name:
-        return node
+        return [node]
     try:
         tree = ast.parse(path.read_bytes())
     except (OSError, SyntaxError, ValueError):
-        return node
-    return _py_selector(node, {cls for cls, _ in _py_test_nodes(tree, {name})})
+        return [node]
+    return _py_names(node, {cls for cls, _ in _py_test_nodes(tree, {name})})
 
 
 def _py_cases(
@@ -305,13 +305,14 @@ def _py_node(
 ) -> str | None:
     if cls_part is not None:
         return node
-    return _py_selector(
+    names = _py_names(
         node,
         {
             _extract_py_class((c.get("classname") or "").replace("/", "."), mods)
             for c in cases
         },
     )
+    return names[0] if len(names) == 1 else None
 
 
 def _path_matches_attr(attr: str, rel: str, test_path: str) -> bool:
@@ -780,7 +781,7 @@ def _junit_result(
 
 
 class NoResult(Exception):
-    """The proof run produced no report on this machine; `ran` is None when no test tool ended."""
+    """The proof run gave no verdict on this machine; `ran` is None when no test tool ended, `late` says that a report stood at the time limit, and `end` is the refusal of a row that has no run."""
 
     def __init__(
         self,
@@ -788,9 +789,11 @@ class NoResult(Exception):
         ran: subprocess.CompletedProcess[str] | None = None,
         *,
         started: bool = True,
+        late: bool = False,
+        end: tuple[str, str] | None = None,
     ) -> None:
         super().__init__(why)
-        self.ran, self.started = ran, started
+        self.ran, self.started, self.late, self.end = ran, started, late, end
 
 
 def clash_of(
