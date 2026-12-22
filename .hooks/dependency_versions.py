@@ -186,7 +186,7 @@ def planned_update_note(names: set[str]) -> str:
         for name in names
     ):
         return ""
-    return "; with a plan, a change of only version updates and lock files keeps the update's exemption from debt fixes"
+    return ". A pull request with only a plan, version updates and lock files owes no debt fixes"
 
 
 def plans_of_change(root: Path, base: str, changed: set[str], plans: set[str]) -> bool:
