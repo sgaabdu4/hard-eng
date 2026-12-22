@@ -2399,12 +2399,65 @@ fn a_join_onto_a_tree_without_every_change_of_a_conflict_path_keeps_the_names() 
                 ("+a", "b", tree("base")),
                 ("base", "c", tree("+a")),
                 ("base", "d", tree("+d")),
-                ("+a", "d", shared),
+                ("+a", "d", shared.clone()),
             ],
             &["moved.ts"],
             one_of(&["a", "b"], false),
         ),
+        (
+            "one of the two changes of the path came after the clean join",
+            vec![
+                here("a", &["shared.ts"]),
+                here("b", &["other.ts"]),
+                here("c", &["shared.ts"]),
+                here("d", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a+b+c")),
+                ("+a", "d", tree("+a+d")),
+                ("+a+b+c", "d", shared.clone()),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "c"], false),
+        ),
+        (
+            "an earlier clean join had both changes and a later one had none",
+            vec![
+                here("a", &["shared.ts"]),
+                here("b", &["shared.ts"]),
+                here("c", &["other.ts"]),
+                here("d", &["other.ts"]),
+                here("e", &["other.ts"]),
+                here("f", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("base")),
+                ("base", "d", tree("+a")),
+                ("+a", "e", tree("+a+e")),
+                ("+a+b", "f", tree("+a+b+f")),
+                ("base", "f", tree("+f")),
+                ("+a+e", "f", shared),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
     ]);
+    let kept = [("a", "shared.ts"), ("b", "other.ts")];
+    let kept = kept.map(|(name, path)| (member(name, &[path]), true));
+    let last = member("last", &["shared.ts"]);
+    let ends = Last::Conflicts(&["shared.ts"]);
+    let mut made = after(&kept, &last, &["shared.ts"], &ends);
+    made.joins.insert(onto("base", "last"), tree("+last"));
+    let with = one_of(&["a"], true);
+    assert_eq!(
+        named(&kept, &last, &made),
+        Some(with),
+        "a member and the base"
+    );
 }
 
 #[test]
