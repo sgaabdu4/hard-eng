@@ -170,3 +170,15 @@ def versions_only(root: Path, base: str, changed: set[str]) -> bool:
         else changed_only_versions(root, base, name)
         for name in sorted(changed)
     )
+
+
+def update_versions_only(
+    root: Path, base: str, bumped: set[str], planned: bool
+) -> bool:
+    """The debt rule's answer: where a manifest, pin file or pointer moved, only those are judged, so a lock file may hold anything. An MCP file or lock files alone get the plan rule's answer."""
+    moved = {
+        name for name in bumped if PurePosixPath(name).name not in DEPENDENCY_LOCKS
+    }
+    if moved and moved.isdisjoint(MCP_FILES):
+        return versions_only(root, base, moved)
+    return not planned and versions_only(root, base, bumped)
