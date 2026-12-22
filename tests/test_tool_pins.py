@@ -30,6 +30,8 @@ from tool_setup import (
     TOOL_VERSIONS,
 )
 
+from action_pins import ACTION_PIN_FILES, action_pins
+
 type Flags = dict[str, bool]
 type Releases = dict[str, tuple[float, Flags]]
 
@@ -339,6 +341,237 @@ def test_a_preview_pin_trails_only_a_stable_release() -> None:
     assert tool_pins.pin_check(replies({"tsgo": preview}), NOW, []) == 0
     stable: Releases = {"7.0.0": (3.0, PLAIN)}
     assert tool_pins.pin_check(replies({"tsgo": stable}), NOW, []) == 1
+
+
+CURRENT, PATCH, MAJOR = "7.1.1", "7.1.2", "8.0.0"
+COMMIT = "a" * 40
+
+
+def uses(name: str = "owner/tool", version: str = CURRENT) -> str:
+    return f"      - uses: {name}@{COMMIT} # v{version}\n"
+
+
+def pin_files(root: Path, workflow: str, module: str = "") -> Path:
+    """Each file of the closed list, empty but for the first workflow and the first module."""
+    texts = dict.fromkeys(ACTION_PIN_FILES, "")
+    texts[next(name for name in texts if name.endswith(".yml"))] = workflow
+    texts[next(name for name in texts if name.endswith(".py"))] = module
+    for name, text in texts.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    return root
+
+
+def action_replies(ages: dict[str, float]) -> Callable[[str], object]:
+    """The saved replies of the tools, and the release list of owner/tool with these ages in days."""
+    tools = replies()
+    releases = [
+        {
+            "tag_name": f"v{version}",
+            "published_at": stamp(age),
+            "draft": False,
+            "prerelease": False,
+        }
+        for version, age in ages.items()
+    ]
+
+    def fetch(url: str) -> object:
+        if url != "https://api.github.com/repos/owner/tool/releases?per_page=30":
+            return tools(url)
+        if not ages:
+            raise OSError("no network")
+        return releases
+
+    return fetch
+
+
+def action_hold(version: str) -> JsonObject:
+    return {
+        "package": "owner/tool",
+        "version": version,
+        "reason": "test",
+        "until": "2026-12-12",
+    }
+
+
+BEHIND = [("owner/tool", CURRENT, PATCH)]
+PATCHED = {CURRENT: 30.0, PATCH: 3.0}
+CONSTANT = f'TOOL = "owner/tool@{COMMIT} # v{CURRENT}"\n'
+
+
+@pytest.mark.parametrize(
+    ("workflow", "module", "ages", "hold", "expected"),
+    [
+        pytest.param(uses(), "", {CURRENT: 30.0}, None, [], id="current"),
+        pytest.param(uses(), "", PATCHED, None, BEHIND, id="one-patch-behind"),
+        pytest.param(
+            uses(),
+            "",
+            {**PATCHED, MAJOR: 3.0},
+            None,
+            [("owner/tool", CURRENT, MAJOR)],
+            id="one-major-behind",
+        ),
+        pytest.param(uses(), "", {CURRENT: 30.0, PATCH: 1.0}, None, [], id="too-young"),
+        pytest.param(uses(), "", PATCHED, PATCH, [], id="held"),
+        pytest.param(uses(), "", PATCHED, MAJOR, BEHIND, id="another-release-held"),
+        pytest.param(
+            uses("owner/tool/restore"), "", PATCHED, None, BEHIND, id="a-path"
+        ),
+        pytest.param("", CONSTANT, PATCHED, None, BEHIND, id="a-module-constant"),
+        pytest.param(
+            "",
+            f'    r"owner/tool@{COMMIT} # v{CURRENT}"\n'
+            f'    "      - uses: owner/tool@{COMMIT} # v{CURRENT}\\n"\n'
+            'TOOL = re.compile(r"owner/tool@[0-9a-f]{40} # v7.1.1")\n',
+            PATCHED,
+            None,
+            [],
+            id="a-pattern-or-a-test-string",
+        ),
+        pytest.param(
+            uses(version="6.0.0") + uses(),
+            "",
+            PATCHED,
+            None,
+            [("owner/tool", "6.0.0", PATCH), *BEHIND],
+            id="two-versions",
+        ),
+        pytest.param(
+            uses(version=PATCH) + uses(),
+            "",
+            PATCHED,
+            None,
+            BEHIND,
+            id="two-versions-one-current",
+        ),
+        pytest.param(
+            uses() + uses("owner/tool/save"),
+            CONSTANT,
+            PATCHED,
+            None,
+            BEHIND,
+            id="one-version-on-three-lines",
+        ),
+    ],
+)
+def test_an_action_pin_gets_the_result_of_the_table(
+    tmp_path: Path,
+    workflow: str,
+    module: str,
+    ages: dict[str, float],
+    hold: str | None,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    pins = action_pins(pin_files(tmp_path, workflow, module))
+    holds = [action_hold(hold)] if hold else []
+    fetch = action_replies(ages)
+    assert tool_pins.stale_pins(fetch, NOW, holds, pins) == (expected, [])
+    assert tool_pins.pin_check(fetch, NOW, holds, pins) == (1 if expected else 0)
+
+
+def test_an_action_pin_prints_the_words_of_a_tool_pin(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pins = action_pins(pin_files(tmp_path, uses()))
+    advice = (
+        "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass "
+        "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256; "
+        "an action: its commit and its version comment in each file of ACTION_PIN_FILES "
+        "in .hooks/action_pins.py), "
+        "or add a dated hold to TOOL_HOLDS in .hooks/tool_pins.py that names the reason.\n"
+    )
+    count = (
+        "No pinned tool or action trails its newest stable release without a hold "
+        f"({len(tool_pins.PINS) + 1} checked)\n"
+    )
+    assert tool_pins.pin_check(action_replies(PATCHED), NOW, [], pins) == 1
+    assert capsys.readouterr().out == (
+        f"owner/tool: pinned {CURRENT}, newest stable release at least 2 days old {PATCH}\n"
+        + advice
+    )
+    held = [action_hold(PATCH)]
+    assert tool_pins.pin_check(action_replies(PATCHED), NOW, held, pins) == 0
+    assert capsys.readouterr().out == (
+        f"owner/tool: held at {CURRENT} until 2026-12-12: test\n" + count
+    )
+    assert tool_pins.pin_check(action_replies({}), NOW, [], pins) == 1
+    assert capsys.readouterr().out == (
+        "owner/tool: lookup failed: OSError('no network')\n" + advice
+    )
+
+
+def test_the_closed_list_names_each_file_that_holds_an_action_pin() -> None:
+    text = {
+        path.relative_to(SOURCE).as_posix(): path.read_text()
+        for pattern in (".github/**/*.yml", ".hooks/*.py")
+        for path in SOURCE.glob(pattern)
+    }
+    pinned = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
+    assert {name for name in text if pinned.search(text[name])} == set(ACTION_PIN_FILES)
+    named = {
+        (match[1], match[2])
+        for name in ACTION_PIN_FILES
+        for match in re.finditer(
+            r"([\w.-]+/[\w.-]+)[\w./-]*@[0-9a-f]{40}(?: # v([\d.]+))?", text[name]
+        )
+    }
+    assert set(action_pins(SOURCE)) == named
+    for name in ACTION_PIN_FILES:
+        for line in re.findall(r"(?m)^ *(?:- )?uses: .*$", text[name]):
+            assert pinned.search(line) or re.search(r"uses: \{\w+\}$", line), line
+
+
+def test_the_daily_job_checks_out_each_file_of_the_closed_list() -> None:
+    workflow = yaml.safe_load((SOURCE / ".github/workflows/tool-pins.yml").read_text())
+    steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
+    folders = next(
+        step["with"]["sparse-checkout"].split()
+        for step in steps
+        if "sparse-checkout" in step.get("with", {})
+    )
+    for name in (*ACTION_PIN_FILES, tool_pins.PIN_TABLE):
+        assert name.partition("/")[0] in folders
+
+
+def test_only_the_command_in_hard_eng_reads_action_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import SOURCE_FILE
+
+    root = pin_repository(tmp_path)
+    pin_files(root, uses())
+    asked: list[str] = []
+
+    def fetch(url: str) -> object:
+        asked.append(url)
+        return action_replies({CURRENT: 30.0})(url)
+
+    monkeypatch.setattr(tool_pins, "fetch_json", fetch)
+    monkeypatch.setattr(tool_pins, "TOOL_HOLDS", [])
+    assert tool_pins.tool_pins_command(root) == 0
+    assert sum("owner/tool" in url for url in asked) == 1
+    asked.clear()
+    assert tool_pins.bump_pins(root) == ([], [])
+    (root / SOURCE_FILE).write_text("{}\n")
+    assert tool_pins.tool_pins_command(root) == 0
+    assert asked and not [url for url in asked if "owner/tool" in url]
+
+
+def test_the_command_loads_no_action_pin_module_in_an_installed_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from project_files import SOURCE_FILE
+
+    root = pin_repository(tmp_path)
+    (root / SOURCE_FILE).write_text("{}\n")
+    monkeypatch.setattr(tool_pins, "fetch_json", replies())
+    monkeypatch.setattr(tool_pins, "TOOL_HOLDS", [])
+    monkeypatch.delitem(sys.modules, "action_pins")
+    assert tool_pins.tool_pins_command(root) == 0
+    assert "action_pins" not in sys.modules
 
 
 def test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug(

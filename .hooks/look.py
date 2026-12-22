@@ -29,7 +29,7 @@ from look_ends import (
     earlier_ends,
     rename_links,
 )
-from look_pictures import design_deltas, keys_under, stamped
+from look_pictures import RunEntry, design_deltas, keys_under, stamped
 from look_records import STORE, changed_input
 from look_reviewer import (
     MEASURED_FILE,
@@ -625,60 +625,6 @@ def record_path(root: Path, head: str, hashes: list[str]) -> Path:
     return store(root, f"{head}-{key}", STORE).with_suffix(".json")
 
 
-def kept_verdict(
-    root: Path, head: str, digests: list[str], keys: list[str], old: set[str]
-) -> dict[str, object] | None:
-    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`)."""
-    path = record_path(root, head, digests)
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict) or record.get("outcome") not in VERDICT_OUTCOMES:
-        return None
-    entries = record.get("images")
-    if not isinstance(entries, list) or any(
-        not isinstance(item, dict)
-        or (item.get("skipped") and item.get("sha256") in old)
-        for item in entries
-    ):
-        return None
-    saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
-    return record if saved == sorted(zip(digests, keys, strict=True)) else None
-
-
-def held_from(
-    root: Path,
-    head: str,
-    point: str,
-    kept: dict[str, object] | None,
-    wanted: dict[str, str],
-) -> tuple[dict[str, object], set[str]]:
-    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; any other record holds back what `covering_record` covers once it is cut to the images with a counted pass, so a record whose images have a read is not passed over for one that covers more."""
-    from look_passes import held_back
-    from look_records import covering_record
-
-    if kept:
-        return kept, held_back(root, head, point, kept, set(wanted))
-    found = covering_record(
-        root,
-        head,
-        wanted,
-        lambda record, covered: held_back(root, head, point, record, covered),
-    )
-    return found if found else ({}, set())
-
-
-def announce_carry(
-    base: dict[str, object], head: str, tree: str, covered: set[str]
-) -> None:
-    """Name the earlier commit with the tree of this head when its record holds images back."""
-    if covered and (source := base.get("head")) != head and base.get("tree") == tree:
-        print(
-            f"Hard Eng: look: carried across an equal tree from {source}: the code is the same."
-        )
-
-
 def rerun_refusal(
     root: Path, head: str, digests: list[str], kept: dict[str, object]
 ) -> int:
@@ -793,14 +739,23 @@ def head_and_tree(root: Path) -> list[str]:
 
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
-    from look_passes import base_point, branch_point, with_passes
-    from look_records import (
+    from look_passes import (
+        announce_carry,
+        base_point,
+        branch_point,
         combined,
+        held_from,
+        kept_verdict,
+        sent_line,
+        with_passes,
+        with_run_names,
+    )
+    from look_records import (
         lacks_record,
         stale_problem,
         with_owner_lines,
     )
-    from look_skipped import measured_fails, old_findings, with_skipped
+    from look_skipped import old_findings, refused_places, with_skipped
 
     started = time.monotonic()
     args = _parse_look_args(argv)
@@ -816,40 +771,34 @@ def look_command(root: Path, argv: list[str]) -> int:
         raise ValueError(f"look: {stale}")
     lacking, names = lacks_record(root, digests), [image.name for image in images]
     keyed = keys_under(root, scope, digests, lacking, decisions, names, head)
-    keys = keyed(design_digest)
+    run = [
+        RunEntry(*entry)
+        for entry in zip(names, digests, keyed(design_digest), strict=True)
+    ]
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
-    kept = kept_verdict(root, head, digests, keys, old)
+    kept = kept_verdict(root, head, run, old)
     links = rename_links(root, head, point, list(zip(names, digests, strict=True)))
     deltas, wanted = design_deltas(
-        root, head, point, images, digests, keys, keyed, design_digest, args.all, links
+        root, head, point, run, keyed, design_digest, args.all, links
     )
-    base, covered = held_from(root, head, point, kept, wanted)
-    if kept and (
-        kept["outcome"] != "clean" or (covered >= set(digests) and not args.all)
+    base, held = held_from(root, head, point, kept, wanted, args.all)
+    if (saved := with_run_names(root, head, kept, run)) and (
+        saved["outcome"] != "clean" or len(held) == len(run)
     ):
-        return rerun_refusal(root, head, digests, kept)
-    covered = set() if args.all else covered
-    announce_carry(base, head, tree, covered)
+        return rerun_refusal(root, head, digests, saved)
+    announce_carry(held, head, tree)
+    open_places = [place for place in range(len(run)) if place not in held]
     if (
-        (rest := [d for d in digests if d not in covered | set(deltas)])
+        (rest := [digests[n] for n in open_places if digests[n] not in deltas])
         and not args.all
         and (notice := changed_input(root, head, rest, design_digest, scope))
     ):
         print(notice.format(count=len(rest)))
-    skipped = measured_fails(
-        root, head, [d for d in digests if d not in covered], old, same
-    )
-    sent = [
-        i
-        for i, d in zip(images, digests, strict=True)
-        if d not in covered and d not in skipped
-    ]
-    print(
-        f"Hard Eng: look: sent {len(sent)} of {len(images)} pictures to the reviewer; "
-        f"held back {len(covered)}"
-    )
+    skipped = refused_places(root, head, run, open_places, old, same)
+    sent = [images[place] for place in open_places if place not in skipped]
+    print(sent_line(len(sent), len(run), len(held)))
     rules = plan_rules(root, Path(args.plan), head) if args.plan else None
     fresh = (
         review(
@@ -860,7 +809,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             design=design,
             design_digest=design_digest,
             head=head,
-            held=sum(digest in covered for digest in digests),
+            held=len(held),
             unmeasured=lacking,
             decisions=decisions,
             point=point,
@@ -874,14 +823,14 @@ def look_command(root: Path, argv: list[str]) -> int:
     timed = reviewer_ran(fresh)
     with keeping("records"):
         fresh = with_skipped(
-            fresh, images, digests, keys, skipped, judged_names(lacking), reasons
+            fresh, run, open_places, skipped, judged_names(lacking), reasons
         )
-        record = combined(images, digests, base, covered, fresh, root)
-        stamped(record, keys, design_digest)
+        record = combined(images, held, base, fresh, root, head)
+        stamped(record, [entry.key for entry in run], design_digest)
         record.update(head=head, tree=tree)
         with_plan(record, rel_plan, plan_digest, decisions)
         with_owner_lines(record, root, head, digests, rules, (old, same))
-        with_passes(root, record, head, {d for d in digests if d not in covered}, base)
+        with_passes(root, record, head, held)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
     path = record_path(root, head, hashes)
     if not kept or record["outcome"] in VERDICT_OUTCOMES:

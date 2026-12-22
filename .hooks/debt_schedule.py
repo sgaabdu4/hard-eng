@@ -11,7 +11,10 @@ def keeps_schedules(root: Path, base: str) -> bool:
     from debt_change import dependency_bump, join_source, join_target
 
     target = join_target(root, base) or base
-    return dependency_bump(root, target) or join_source(root, target) is not None
+    return (
+        dependency_bump(root, target, planned=True)
+        or join_source(root, target) is not None
+    )
 
 
 def recorded_schedules(

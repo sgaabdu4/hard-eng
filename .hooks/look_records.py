@@ -110,7 +110,7 @@ def carried_record(
     evidence: Path | None = None,
     design_rev: str = "",
 ) -> dict[str, object] | None:
-    """A clean or findings record of another head, with its disputes, set to this head, when each image has the same key now; a findings record also needs each image's captures to count at this head, since a dispute does not check them. The browser records come from `evidence`, the design documents from `design_rev` or the disk."""
+    """A clean or findings record of another head, with its disputes, set to this head, when each dispute holds (see `look_passes.dispute_holds`) and each image has the same key now; a findings record also needs each image's captures to count at this head, since a dispute does not check them. The browser records come from `evidence`, the design documents from `design_rev` or the disk."""
     images = record.get("images")
     outcome = record.get("outcome")
     if (
@@ -120,17 +120,23 @@ def carried_record(
     ):
         return None
     import look
-    import look_dispute
+    from look_dispute import carries
+    from look_passes import dispute_holds
 
-    if not look_dispute.carries(root, head, record):
+    disputes = cast(list[dict[str, object]], record.get("disputes", []))
+    if not all(
+        dispute_holds(root, head, record, dispute) for dispute in disputes
+    ) or not carries(root, head, {**record, "disputes": []}):
         return None
     entries = look.listed_images(record)
     digests = [str(item["sha256"]) for item in entries]
     if outcome == "findings":
-        from ui_proof import browser_record_files
-
-        captures = [item for _, item in browser_record_files(evidence or root)]
-        if _stale_digests(root, captures, head, digests):
+        known = Pictures.read(evidence or root)
+        if any(
+            known.by_digest.get(digest)
+            and not known.current(root, head, str(item.get("file")), digest)
+            for item, digest in zip(entries, digests, strict=True)
+        ):
             return None
     plan = record.get("plan")
     try:
@@ -270,7 +276,22 @@ def records_for(root: Path, head: str) -> list[dict[str, object]]:
 
 
 def failing_images(record: dict[str, object]) -> set[str] | None:
-    """The digests of the images that own a Fail item of the record: the image that each item names first, found through the entries of this record's own review. An owner-check line is left out, since code writes it again at each head. A piece with no image name (an opening sentence, or words after an item) belongs to the item before it. None when a Fail line names no image of that review at all, or an image that is not in it, or an entry that the reviewer got has no name, or the record holds no Fail line at all (a findings verdict with only Pass lines), so no image can be told apart."""
+    """The digests of the entries that `failing_names` finds."""
+    names = failing_names(record)
+    entries = cast(list[dict[str, object]], record.get("images", []))
+    return (
+        None
+        if names is None
+        else {
+            str(item["sha256"])
+            for item in entries
+            if not carried(item) and item.get("name") in names
+        }
+    )
+
+
+def failing_names(record: dict[str, object]) -> set[str] | None:
+    """The names of the entries that own a Fail item of the record: the image that each item names first, found through the entries of this record's own review. An owner-check line is left out, since code writes it again at each head. A piece with no image name (an opening sentence, or words after an item) belongs to the item before it. None when a Fail line names no image of that review at all, or an image that is not in it, or an entry that the reviewer got has no name, or the record holds no Fail line at all (a findings verdict with only Pass lines), so no image can be told apart."""
     entries = [
         item
         for item in cast(list[dict[str, object]], record.get("images", []))
@@ -278,11 +299,7 @@ def failing_images(record: dict[str, object]) -> set[str] | None:
     ]
     if not all(item.get("name") and item.get("sha256") for item in entries):
         return None
-    own = {
-        str(item["name"]): str(item["sha256"])
-        for item in entries
-        if "carried_from" not in item
-    }
+    own = {str(item["name"]) for item in entries if not carried(item)}
     prefixes = owner_prefixes()
     lines = [
         *(
@@ -306,65 +323,8 @@ def failing_images(record: dict[str, object]) -> set[str] | None:
         ]
         if not named or any(name not in own for name in named):
             return None
-        failing.update(own[name] for name in named)
+        failing.update(named)
     return failing
-
-
-def unambiguous_keys(digests: list[str], keys: list[str]) -> dict[str, str]:
-    """A digest can hold images back only when all of them have the same inputs."""
-    wanted = dict(zip(digests, keys, strict=True))
-    for digest, key in zip(digests, keys, strict=True):
-        if wanted.get(digest) != key:
-            wanted.pop(digest, None)
-    return wanted
-
-
-def covering_record(
-    root: Path,
-    head: str,
-    wanted: dict[str, str],
-    narrow: Callable[[dict[str, object], set[str]], set[str]],
-) -> tuple[dict[str, object], set[str]] | None:
-    """The clean or findings record of an earlier head on this branch that covers the most images with the wanted key (image digest to key), and the digests it covers. For each digest, only the newest record that holds it with that key decides, in the order of `_newest_paths`: an older record never covers an image that a newer record failed or did not read, and a record of this head holds its images without covering them. A findings record covers only the images that no Fail item names first, and never the whole set. `narrow` cuts the digests that a record covers before the records are ranked."""
-    decided: set[str] = set()
-    wanted_keys = set(wanted)
-    found: list[tuple[int, dict[str, object], set[str]]] = []
-    for path, record in branch_records(root, head, ("clean", "findings", "partial")):
-        outcome = record.get("outcome")
-        kept = cast(list[str], record.get("kept") or [])
-        partial = bool(kept)
-        images = cast(list[dict[str, object]], record.get("images", []))
-        entries = [
-            item
-            for item in images
-            if str(item.get("sha256")) not in decided
-            and _same(item.get("inputs"), wanted.get(str(item.get("sha256"))))
-        ]
-        if not entries:
-            continue
-        if record.get("head") == head and not partial:
-            decided.update(str(item["sha256"]) for item in entries)
-            continue
-        failing = set() if outcome == "clean" or partial else failing_images(record)
-        covered = {
-            str(item["sha256"])
-            for item in entries
-            if failing is not None
-            and item.get("read") is True
-            and str(item["sha256"]) not in failing
-            and (not partial or item.get("name") in kept)
-        }
-        decided.update(str(item["sha256"]) for item in entries)
-        for item in images:
-            digest = str(item.get("sha256"))
-            if digest in covered and item.get("inputs") != wanted[digest]:
-                covered.discard(digest)
-        covered = narrow(record, covered)
-        whole = (outcome == "findings" or partial) and covered >= wanted_keys
-        if covered and not whole:
-            found.append((path.stat().st_mtime_ns, record, covered))
-    best = max(found, key=lambda row: (len(row[2]), row[0]), default=None)
-    return (best[1], best[2]) if best else None
 
 
 @dataclass
@@ -442,49 +402,6 @@ def _carried_heads(
         base.get("head"),
     )
     return list(dict.fromkeys(v for v in raw if isinstance(v, str) and v))
-
-
-def combined(
-    images: list[Path],
-    digests: list[str],
-    base: dict[str, object],
-    covered: set[str],
-    fresh: dict[str, object] | None,
-    root: Path | None = None,
-) -> dict[str, object]:
-    """One record for all images: each covered image keeps its entry from the earlier record, the others come from the new review."""
-    record = dict(fresh if fresh is not None else base)
-    index = _LegacyIndex()
-    kept = {
-        str(item["sha256"]): {
-            **item,
-            "carried_from": base.get("head"),
-            "carried_heads": _carried_heads(item, base, root, index),
-        }
-        for item in cast(list[dict[str, object]], base.get("images", []))
-        if str(item["sha256"]) in covered
-    }
-    reviewed = iter(cast(list[dict[str, object]], fresh["images"]) if fresh else [])
-    entries = []
-    for image, digest in zip(images, digests, strict=True):
-        item = kept[digest] if digest in covered else next(reviewed)
-        entry = {**item, "file": image.name}
-        if digest in covered and item.get("file") != image.name:
-            entry.pop("was", None)
-        entries.append(entry)
-    record["images"] = entries
-    if covered or any("skipped" in entry for entry in entries):
-        from look_ends import carry_uncounted
-
-        carry_uncounted(record, base, covered)
-    if fresh is None:
-        from look_dispute import explaining
-
-        for key in ("plan", "plan_sha256", "disputes"):
-            record.pop(key, None)
-        if disputes := explaining(base, covered):
-            record["disputes"] = disputes
-    return record
 
 
 UNKNOWN_PICTURE = "an earlier picture"
@@ -663,23 +580,6 @@ def lacks_record(root: Path | None, digests: list[str]) -> bool:
 
     recorded = {record["sha256"] for _, record in browser_record_files(root)}
     return any(digest not in recorded for digest in digests)
-
-
-def _stale_digests(
-    root: Path, records: list[dict[str, object]], head: str, digests: list[str]
-) -> set[str]:
-    """The digests that have capture records and none that counts at the head (see `capture_fresh.capture_current`); a digest with no record is a mockup or a native screen."""
-    from capture_fresh import capture_current
-
-    own: dict[str, list[dict[str, object]]] = {}
-    for record in records:
-        if record["sha256"] in digests:
-            own.setdefault(record["sha256"], []).append(record)
-    return {
-        digest
-        for digest, held in own.items()
-        if not any(capture_current(root, item, head, allow_dirty=True) for item in held)
-    }
 
 
 def stale_problem(

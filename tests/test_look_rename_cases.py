@@ -3,10 +3,10 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from conftest import git
+from conftest import commit, git, init
 from look import record_path
 from look_answer import fail_parts
-from look_records import combined
+from look_passes import combined
 from test_look import (
     PNG,
     good_answer,
@@ -98,10 +98,44 @@ def test_fix_rename_change(tmp_path: Path, project: Path, renamed: bool) -> None
     assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
 
 
+def carry_chain_repo(tmp_path: Path) -> tuple[Path, str, str, str, Path]:
+    """A repository with a web head, a native head and a later head, and its folder of look records."""
+    repo = tmp_path / "carry-chain"
+    init(repo)
+    (repo / "app/web/icons").mkdir(parents=True)
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    (repo / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
+    commit(repo, "web head")
+    old_web = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    commit(repo, "middle native head")
+    middle = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "notes.txt").write_text("docs\n")
+    commit(repo, "latest native head")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    look_dir = repo / ".git/hard-eng/look"
+    look_dir.mkdir(parents=True)
+    return repo, old_web, middle, head, look_dir
+
+
+def held_first(
+    record: dict[str, object],
+) -> dict[int, tuple[dict[str, object], dict[str, object]]]:
+    """The first picture of a run, held back by the first entry of this record."""
+    return {0: (record, listed(record, "images")[0])}
+
+
 def test_a_carried_rename_link_only_belongs_to_its_original_file() -> None:
-    entry = {"file": "s.png", "was": "r.png", "sha256": "X"}
+    entry: dict[str, object] = {"file": "s.png", "was": "r.png", "sha256": "X"}
     base: dict[str, object] = {"head": "before", "images": [entry]}
-    record = combined([Path("t.png"), Path("s.png")], ["X", "X"], base, {"X"}, None)
+    held = {0: (base, entry), 1: (base, entry)}
+    record = combined([Path("t.png"), Path("s.png")], held, base, None)
     moved, kept = listed(record, "images")
     assert moved["file"] == "t.png" and moved["carried_from"] == "before"
     assert "was" not in moved

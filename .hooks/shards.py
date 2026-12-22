@@ -67,14 +67,14 @@ SHARD_REST_FLAG = re.compile(r"--shard[ \t]+rest\b")
 SHARD_VAR_FLAG = re.compile(r'--shard[ \t]+"\$SHARD"')
 JOB_NAME = re.compile(r"(?m)^  ([\w-]+):\n")
 SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
-UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
+UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
 RECORD_STEP = "      - name: Restore the record of passed gates\n"
 SAVE_STEP = "      - name: Save the record of passed gates\n"
 SHARE_STEP = "      - name: Share the record of passed gates with the base branch\n"
 NATIVE_CACHE_STEP = "      - name: Cache native check tools\n"
 SEED_STEP = "      - name: Seed mise tool installs on the base branch\n"
 STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
-DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1"
+DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
 CHECKS_HEADER = "  checks:\n    name: hard-eng-checks\n"
 UPLOAD_STEP = f"""      - name: Keep the shard reports
@@ -805,8 +805,10 @@ def step_end(text: str, start: int) -> int:
     return found.start() if found else len(text)
 
 
-def split_job(content: str, numbers: str) -> str | None:
-    """The one-job workflow as checks, one tests job per shard and the gate job; None when it is not the generated one-job form."""
+def split_job(
+    content: str, numbers: str, upload: str = UPLOAD, download: str = DOWNLOAD
+) -> str | None:
+    """The one-job workflow as checks, one tests job per shard and the gate job, with these artifact pins in the two steps written here; None when it is not the generated one-job form."""
     names = JOB_NAME.findall(content.partition("\njobs:\n")[2])
     start, checkout = content.find(HEADER), CHECKOUT.search(content)
     if (
@@ -838,9 +840,9 @@ def split_job(content: str, numbers: str) -> str | None:
         + "\n  tests:\n    name: hard-eng-tests ${{ matrix.shard }}\n"
         + f"    strategy:\n      fail-fast: false\n      matrix:\n        shard: [{numbers}]\n"
         + tests
-        + UPLOAD_STEP
+        + UPLOAD_STEP.replace(UPLOAD, upload)
         + "\n"
-        + GATE_JOB % checkout[0]
+        + GATE_JOB.replace(DOWNLOAD, download) % checkout[0]
     )
 
 
@@ -892,7 +894,13 @@ def one_job(content: str) -> str:
     body = rest.partition("\n  tests:\n")[0].replace(" --shard rest", "")
     restored = head + HEADER + body
     numbers = normalized[shards.end(1) : shards.end() - 1]
-    return restored if split_job(restored, numbers) == normalized else content
+    split = split_job(restored, numbers)
+    if split and split != normalized:
+        from action_pins import other_artifact_pins
+
+        pins = other_artifact_pins(split, normalized)
+        split = split_job(restored, numbers, **pins)
+    return restored if split == normalized else content
 
 
 def shard_count(config: GateConfig) -> int:

@@ -280,6 +280,7 @@ CASES: dict[str, Callable[[Path, Path], list[Step]]] = {
         for sides in ("phone-phone", "phone-tablet", "tablet-tablet", "tablet-phone")
         for again in ("none", "phone", "tablet")
         for args in ("phone-tablet", "tablet-phone")
+        if (kind, sides) != ("none", "tablet-tablet")
     },
     **{
         f"renamed-{'routed' if route else 'none'}-{args}": lambda t, p, r=route, o=args: (

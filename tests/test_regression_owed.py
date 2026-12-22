@@ -19,7 +19,7 @@ import project_files
 import pytest
 import regression_red
 import test_shards
-from conftest import commit, git
+from conftest import SOURCE, commit, git
 from gate_config import Gate, Group
 from plan_order import RegressionCandidate, order_problem
 from reports import quick_groups
@@ -821,6 +821,32 @@ def test_a_gate_with_no_language_owes_the_proof(owe: Owe, fix: str) -> None:
     cand = RegressionCandidate("src/lib.rs", "test_tax", "test_tax", files, fix)
     reason = "the group of its tests gate ./tests names no language"
     assert owe(groups, [cand]) == _expect(reason, "src/lib.rs::test_tax")
+
+
+@pytest.mark.parametrize(
+    "earlier,later",
+    [
+        (
+            "test_plans.py::test_stage_handoff_only_follows_successful_gate[True-None-ready for ship]",
+            "test_regression_owed.py::test_a_gate_with_no_language_owes_the_proof",
+        ),
+        (
+            "test_single_gate_coverage.py::test_the_one_printed_command_of_a_failed_reader_runs_it_again_in_the_same_mode[whole-none-no-base-ci]",
+            "test_proof_kept.py::test_a_second_equal_check_starts_nothing[local]",
+        ),
+    ],
+    ids=["failed-install", "left-to-ci"],
+)
+def test_the_check_of_an_earlier_test_leaves_no_state_for_the_next(
+    tmp_path: Path, earlier: str, later: str
+) -> None:
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    names = [f"tests/{earlier}", f"tests/{later}"]
+    run = [*command, f"--basetemp={tmp_path / 'run'}", *names]
+    done = subprocess.run(
+        run, cwd=SOURCE, capture_output=True, text=True, check=False, timeout=600
+    )
+    assert done.stdout.splitlines()[-1].startswith("2 passed"), done.stdout[-3000:]
 
 
 def test_an_owed_case_is_named_by_its_full_plan_node(

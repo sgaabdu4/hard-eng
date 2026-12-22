@@ -8,6 +8,7 @@ import shipping
 import ui_proof
 from conftest import commit, git
 from test_local_ui_proof import clear_ci, flutter_app_root
+from test_look_rename_cases import carry_chain_repo, held_first
 from test_shipping import FakeGitHub, Fixture
 from test_ui_quality import (
     GUIDELINE_TEST,
@@ -347,57 +348,27 @@ def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     assert ui_proof.is_native(["Resources/example.svg"], sparse)
 
 
-def _carry_chain_repo(tmp_path: Path) -> tuple[Path, str, str, str, Path]:
-    import json
-
-    from conftest import init
-
-    repo = tmp_path / "carry-chain"
-    init(repo)
-    (repo / "app/web/icons").mkdir(parents=True)
-    (repo / "hard-eng.gates.json").write_text(
-        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
-    )
-    (repo / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
-    commit(repo, "web head")
-    old_web = git(repo, "rev-parse", "HEAD").strip()
-
-    (repo / "hard-eng.gates.json").write_text(
-        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
-    )
-    commit(repo, "middle native head")
-    middle = git(repo, "rev-parse", "HEAD").strip()
-
-    (repo / "notes.txt").write_text("docs\n")
-    commit(repo, "latest native head")
-    head = git(repo, "rev-parse", "HEAD").strip()
-    look_dir = repo / ".git/hard-eng/look"
-    look_dir.mkdir(parents=True)
-    return repo, old_web, middle, head, look_dir
-
-
 def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     tmp_path: Path,
 ) -> None:
     import json
 
-    import look_records
+    import look_passes
     import native_ui
 
-    repo, old_web, middle, head, look_dir = _carry_chain_repo(tmp_path)
+    repo, old_web, middle, head, look_dir = carry_chain_repo(tmp_path)
     shot1, shot2 = tmp_path / "shot1.png", tmp_path / "shot2.png"
     base_old: dict[str, object] = {
         "head": old_web,
         "outcome": "clean",
         "images": [{"sha256": "d1", "read": True}],
     }
-    mid_record = look_records.combined([shot1], ["d1"], base_old, {"d1"}, None)
+    mid_record = look_passes.combined([shot1], held_first(base_old), base_old, None)
     mid_record["head"] = middle
-    head_record = look_records.combined(
+    head_record = look_passes.combined(
         [shot1, shot2],
-        ["d1", "d2"],
+        held_first(mid_record),
         mid_record,
-        {"d1"},
         {"outcome": "clean", "images": [{"sha256": "d2", "read": True}]},
     )
     head_record["head"] = head
@@ -420,8 +391,8 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
         "outcome": "clean",
         "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
     }
-    native_reused = look_records.combined(
-        [shot1], ["d4"], native_base, {"d4"}, None, repo
+    native_reused = look_passes.combined(
+        [shot1], held_first(native_base), native_base, None, repo
     )
     native_reused_head = "d" * 40
     native_reused["head"] = native_reused_head
@@ -455,10 +426,10 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
 ) -> None:
     import json
 
-    import look_records
+    import look_passes
     import native_ui
 
-    repo, old_web, middle, _, look_dir = _carry_chain_repo(tmp_path)
+    repo, old_web, middle, _, look_dir = carry_chain_repo(tmp_path)
     shot1 = tmp_path / "shot1.png"
     visible = ["app/web/icons/brand.svg"]
 
@@ -490,7 +461,8 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
     assert native_ui.backing_record_is_web(
         repo, legacy_head, visible, {"d3"}, lambda _: True
     )
-    reused = look_records.combined([shot1], ["d3"], legacy_record, {"d3"}, None, repo)
+    held = held_first(legacy_record)
+    reused = look_passes.combined([shot1], held, legacy_record, None, repo)
     reused_head = "c" * 40
     reused["head"] = reused_head
     (look_dir / f"{middle}-legacy.json").unlink()
@@ -773,12 +745,13 @@ def _write_carried_look(
     import json
 
     import look
-    import look_records
+    import look_passes
 
     shot = tmp_path / "shot.png"
     shot.write_bytes(after)
     digest = ui_proof.sha256(after)
-    carried = look_records.combined([shot], [digest], old_record, {digest}, None, root)
+    held = held_first(old_record)
+    carried = look_passes.combined([shot], held, old_record, None, root)
     carried["head"] = new_head
     record_path = look.record_path(root, new_head, [digest])
     record_path.parent.mkdir(parents=True, exist_ok=True)

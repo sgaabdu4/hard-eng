@@ -7,7 +7,6 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from change_size import _is_dependency_file, _pin_file
 from project_files import (
     DEPENDENCY_LOCKS,
     FORCED,
@@ -17,6 +16,9 @@ from project_files import (
     SKILL_SUBMODULES,
     TABLE,
     VERSION_MANIFESTS,
+    VERSION_READ_FILES,
+    _is_dependency_file,
+    _pin_file,
 )
 
 REQUIREMENT = re.compile(
@@ -170,3 +172,49 @@ def versions_only(root: Path, base: str, changed: set[str]) -> bool:
         else changed_only_versions(root, base, name)
         for name in sorted(changed)
     )
+
+
+def is_lock(name: str) -> bool:
+    """A lock file of the owner's list, where a dependency file counts."""
+    path = PurePosixPath(name)
+    return path.name in DEPENDENCY_LOCKS and _is_dependency_file(path)
+
+
+def planned_update_note(names: set[str]) -> str:
+    """The step that keeps the debt exemption, said only for a change of lock files and of manifests that the content rule reads."""
+    if {is_lock(name) for name in names} != {True, False} or not all(
+        PurePosixPath(name).name in VERSION_READ_FILES | DEPENDENCY_LOCKS
+        for name in names
+    ):
+        return ""
+    return ". A pull request with only a plan, version updates and lock files owes no debt fixes"
+
+
+def plans_of_change(root: Path, base: str, changed: set[str], plans: set[str]) -> bool:
+    """Each changed plan file is one that the plan check takes for this change, with a status, and that the base does not hold."""
+    if not plans:
+        return True
+    from change_size import judged_plans
+    from plans import held_text, plan_status
+
+    _, _, applicable = judged_plans(root, base, changed)
+    judged = {
+        str(path.relative_to(root))
+        for path in applicable
+        if path.is_file() and plan_status(path.read_text())
+    }
+    return plans <= judged and all(
+        held_text(root, base, name) is None for name in plans
+    )
+
+
+def update_versions_only(
+    root: Path, base: str, bumped: set[str], plans: set[str], changed: set[str]
+) -> bool:
+    """The debt rule's answer: where a manifest, pin file or pointer moved, only those are judged, so a lock file may hold anything. An MCP file or lock files alone get the plan rule's answer."""
+    moved = {name for name in bumped if not is_lock(name)}
+    if moved and moved.isdisjoint(MCP_FILES):
+        return versions_only(root, base, moved) and plans_of_change(
+            root, base, changed, plans
+        )
+    return not plans and versions_only(root, base, bumped)

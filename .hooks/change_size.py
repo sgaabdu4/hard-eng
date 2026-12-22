@@ -34,13 +34,12 @@ from plans import (
     validate_plan,
 )
 from project_files import (
-    DEPENDENCY_MANIFEST_FILES,
     GIT_LISTING,
     KEPT,
-    MCP_FILES,
-    PIN_TABLE,
-    SKILL_SUBMODULES,
+    PROTECTED_DIRECTORIES,
     VERSION_READ_FILES,
+    _bump_candidate,
+    _is_dependency_file,
     git_folder,
     keep,
     keeping,
@@ -61,15 +60,6 @@ PROTECTED_NAMES = VERSION_READ_FILES | {
     "deno.jsonc",
     "deno.lock",
     ".gitlab-ci.yml",
-}
-PROTECTED_DIRECTORIES = {
-    ".github",
-    ".gitlab",
-    ".hooks",
-    ".agents",
-    ".claude",
-    "environments",
-    "migrations",
 }
 
 
@@ -327,29 +317,6 @@ def update_needs_no_plan(
     return True
 
 
-def _is_dependency_file(path: PurePosixPath) -> bool:
-    if PROTECTED_DIRECTORIES.intersection(path.parts[:-1]):
-        return False
-    return path.name in DEPENDENCY_MANIFEST_FILES or (
-        path.suffix == ".txt" and path.name.startswith(("requirements", "constraints"))
-    )
-
-
-def _pin_file(name: str) -> bool:
-    """A file that holds the tool pins the bump job moves: the pin table or a workflow."""
-    return name == PIN_TABLE or (name.startswith(".github/") and name.endswith(".yml"))
-
-
-def _bump_candidate(name: str) -> bool:
-    """A first look by path alone: a dependency file, an MCP file, a pin file or a skill submodule."""
-    return (
-        _is_dependency_file(PurePosixPath(name))
-        or name in MCP_FILES
-        or _pin_file(name)
-        or name.startswith(SKILL_SUBMODULES)
-    )
-
-
 def _bump_note(name: str) -> bool:
     """Root Markdown that the size rule counts as documentation, such as a README; a plan or a rule file keeps its own check."""
     path = Path(name)
@@ -361,18 +328,24 @@ def _bump_note(name: str) -> bool:
     )
 
 
-def bump_with_notes(root: Path, base: str, changed: set[str]) -> bool:
-    """The change moves only dependency versions or pins, beside root notes and the debt file: judged by path first, stopping at the first other path, then by content."""
-    bumped = set()
+def bump_with_notes(
+    root: Path, base: str, changed: set[str], *, planned: bool = False
+) -> bool:
+    """The change moves only dependency versions or pins, beside root notes and the debt file: judged by path first, stopping at the first other path, then by content. `planned` also takes the plans of the change, for the debt rule."""
+    bumped, plans = set(), set()
     for name in changed:
         if _bump_candidate(name):
             bumped.add(name)
+        elif planned and is_plan_path(Path(name)):
+            plans.add(name)
         elif name != DEBT_FILE and not _bump_note(name):
             return False
     if not bumped:
         return False
-    from dependency_versions import versions_only
+    from dependency_versions import update_versions_only, versions_only
 
+    if planned:
+        return update_versions_only(root, base, bumped, plans, changed)
     return versions_only(root, base, bumped)
 
 
@@ -423,6 +396,15 @@ def _verdict(
         return False, f"it adds, deletes or renames the file {added[0]}"
     counted = _counted_lines(counts, names)
     if isinstance(counted, str):
+        whole = {*status[1::2], *untracked}
+        if (
+            revision is None
+            and counted.endswith("versions change")
+            and bump_with_notes(root, point, whole, planned=True)
+        ):
+            from dependency_versions import planned_update_note
+
+            counted += planned_update_note(set(filter(_bump_candidate, whole)))
         return False, counted
     total, losing = counted
     if len(names) > MAX_SMALL_FILES:

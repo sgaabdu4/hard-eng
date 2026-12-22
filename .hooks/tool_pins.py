@@ -1,9 +1,9 @@
-"""Report each pinned tool that trails its newest stable release, and move those pins for the bump job."""
+"""Report each pinned tool or action that trails its newest stable release, and move the tool pins for the bump job."""
 
 import hashlib
 import re
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from freshness import (
     validate_holds,
 )
 from gate_config import JsonObject
-from project_files import PIN_TABLE, parallel_map
+from project_files import PIN_TABLE, SOURCE_FILE, parallel_map
 from tool_setup import (
     PACKAGES,
     RELEASE_AGE_SECONDS,
@@ -60,6 +60,7 @@ WORKFLOW_PINS = {
     "uv": (r"((?<![\w-])uv@)", r"(?![\w.+-])"),
     "bun": (r"(steps\.impact\.outputs\.bun \|\| '|bun-version: )", r"(?=['\n])"),
 }
+Pin = tuple[str, str]
 Row = tuple[str, str, str]
 PIN_BLOCK = re.compile(r"(?ms)^(?:TOOL_VERSIONS|SHELL_SHA256)\b[^\n=]* = \{\n.*?^\}$")
 PIN_VALUE = re.compile(r'(?m)^(    "[\w-]+": ")[\w.+-]+(",)$')
@@ -68,7 +69,9 @@ MASK = r"\g<1><pin>"
 
 
 def source(tool: str) -> tuple[str, str]:
-    """Where the tool's releases are published: PyPI, npm or GitHub, and its name there."""
+    """Where the releases of a tool or an `owner/name` action are published: PyPI, npm or GitHub, and its name there."""
+    if "/" in tool:
+        return "github", tool
     if tool in GITHUB_TOOLS:
         return "github", GITHUB_TOOLS[tool]
     if tool in NPM_TOOLS:
@@ -139,11 +142,15 @@ def newest_release(tool: str, fetch: Fetch, now: datetime) -> str | None:
 
 
 def stale_pins(
-    fetch: Fetch, now: datetime, holds: list[JsonObject]
+    fetch: Fetch,
+    now: datetime,
+    holds: list[JsonObject],
+    actions: Sequence[Pin] = (),
 ) -> tuple[list[Row], list[str]]:
     """(tool, pin, newest release past the cutoff) for each pin that trails with no hold, and one line for each failed lookup."""
     validate_holds(holds, now.date())
-    tools = sorted(PINS)
+    pins = [*sorted(PINS.items()), *actions]
+    tools = list(dict(pins))
 
     def look(tool: str) -> str | None | Exception:
         try:
@@ -158,20 +165,26 @@ def stale_pins(
         if isinstance(target, Exception)
     ]
     stale = []
-    for tool, target in found.items():
-        if isinstance(target, str) and newer(target, PINS[tool]):
-            row = (tool, PINS[tool], target)
+    for tool, pinned in pins:
+        target = found[tool]
+        if isinstance(target, str) and newer(target, pinned):
+            row = (tool, pinned, target)
             if hold := hold_for(row, holds, now.date()):
                 print(
-                    f"{tool}: held at {row[1]} until {hold['until']}: {hold['reason']}"
+                    f"{tool}: held at {pinned} until {hold['until']}: {hold['reason']}"
                 )
             else:
                 stale.append(row)
     return stale, failed
 
 
-def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
-    stale, failed = stale_pins(fetch, now, holds)
+def pin_check(
+    fetch: Fetch,
+    now: datetime,
+    holds: list[JsonObject],
+    actions: Sequence[Pin] = (),
+) -> int:
+    stale, failed = stale_pins(fetch, now, holds, actions)
     for line in failed:
         print(line)
     for tool, pinned, target in stale:
@@ -181,12 +194,15 @@ def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
     if stale or failed:
         print(
             "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass "
-            "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256), "
+            "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256; "
+            "an action: its commit and its version comment in each file of ACTION_PIN_FILES "
+            "in .hooks/action_pins.py), "
             "or add a dated hold to TOOL_HOLDS in .hooks/tool_pins.py that names the reason."
         )
         return 1
     print(
-        f"No pinned tool trails its newest stable release without a hold ({len(PINS)} checked)"
+        "No pinned tool or action trails its newest stable release without a hold "
+        f"({len(PINS) + len(actions)} checked)"
     )
     return 0
 
@@ -270,5 +286,11 @@ def bump_pins(root: Path) -> tuple[list[str], list[str]]:
     return ([] if failed else move_pins(root, rows, archive_sha256)), failed
 
 
-def tool_pins_command() -> int:
-    return pin_check(fetch_json, datetime.now(UTC), TOOL_HOLDS)
+def tool_pins_command(root: Path) -> int:
+    """The daily check; an installed project owns its workflow files, so only Hard Eng itself reads action pins."""
+    actions: list[Pin] = []
+    if not (root / SOURCE_FILE).exists():
+        from action_pins import action_pins
+
+        actions = action_pins(root)
+    return pin_check(fetch_json, datetime.now(UTC), TOOL_HOLDS, actions)
