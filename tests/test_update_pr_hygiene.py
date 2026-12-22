@@ -206,6 +206,119 @@ def test_update_pr_no_merge_from_a_detached_base_checkout_names_the_project_comm
     assert gh.calls == []
 
 
+def fixes_on_origin(target: Path, remote: Path, count: int) -> tuple[Path, list[str]]:
+    """The built update branch on origin with `count` fix commits that another clone pushed; that clone and the fixes, newest first."""
+    git(target, "push", "-q", "--no-verify", "origin", BRANCH)
+    other = other_checkout(target, remote)
+    git(other, "switch", "-q", BRANCH)
+    fixes = []
+    for number in range(count):
+        (other / f"fix-{number}.txt").write_text("fix\n")
+        fixes.append(commit(other, f"Fix {number} on origin"))
+    git(other, "push", "-q", "--no-verify", "origin", BRANCH)
+    return other, fixes[::-1]
+
+
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["alone", "beside-a-branch"])
+@pytest.mark.parametrize("count", [1, 4], ids=["one", "several"])
+def test_the_steps_for_commits_that_origin_alone_holds_work_with_the_hook_on(
+    built: tuple[Path, Path, Path],
+    gh: FakeGh,
+    capsys: pytest.CaptureFixture[str],
+    count: int,
+    elsewhere: bool,
+) -> None:
+    _, target, remote = built
+    other, fixes = fixes_on_origin(target, remote, count)
+    if elsewhere:
+        git(other, "switch", "-qc", "feature/other", "origin/main")
+        (other / "other.txt").write_text("other\n")
+        commit(other, "Work that holds no fix")
+        git(other, "push", "-q", "--no-verify", "origin", "feature/other")
+    capsys.readouterr()
+    assert update_pr.publish(target) == 1
+    printed = capsys.readouterr().out
+    assert remote_branch(remote) == fixes[0]
+    assert os.access(target / ".git/hooks/pre-push", os.X_OK)
+    for step in re.findall(r"`(git [^`]+)`", printed):
+        git(target, *step.replace("<name>", "kept").split()[1:])
+    assert git(target, "rev-list", f"--max-count={count}", "kept").split() == fixes
+    assert update_pr.publish(target) == 0
+    assert "The branch was not replaced" not in capsys.readouterr().out
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+    said = "1 commit that sits" if count == 1 else f"{count} commits that sit"
+    shown = "; ".join(
+        f"{fix[:7]} Fix {number} on origin"
+        for number, fix in zip(range(count - 1, -1, -1), fixes[:3])
+    )
+    assert (
+        f"origin/{BRANCH} holds {said} on no other branch: {shown}. The branch was not "
+        "replaced, because commits that are not generated update commits sit on it. Keep "
+        "them on their own branch in this clone: `git fetch origin`, then `git branch "
+        f"<name> origin/{BRANCH}`. Then delete {BRANCH} on origin, which closes its open "
+        f"pull request: `git push --force-with-lease={BRANCH} origin --delete {BRANCH}`. "
+        f"Then run `{update_runner.UPDATE_COMMAND}` again.\n"
+    ) in printed
+
+
+def test_commits_that_a_branch_of_origin_holds_do_not_stop_the_update_before_a_fetch(
+    built: tuple[Path, Path, Path],
+    gh: FakeGh,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, target, remote = built
+    other, fixes = fixes_on_origin(target, remote, 2)
+    git(other, "switch", "-qc", "feature/fixes")
+    (other / "more.txt").write_text("more\n")
+    holder = commit(other, "More work above the fixes")
+    git(other, "push", "-q", "--no-verify", "origin", "feature/fixes")
+    capsys.readouterr()
+    assert update_pr.publish(target) == 0
+    assert "on no other branch" not in capsys.readouterr().out
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+    assert git(remote, "rev-parse", "feature/fixes") == holder
+    assert set(fixes) <= set(git(remote, "rev-list", "feature/fixes").split())
+
+
+def test_the_deletion_that_a_repair_first_note_names_lets_the_next_update_publish(
+    built: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, target, remote = built
+    _, [fix] = fixes_on_origin(target, remote, 1)
+    git(target, "fetch", "-q", "origin")
+    blocked = Mock(return_value=(PULL, "main", "base"))
+    monkeypatch.setattr(update_notices, "_base_blocked_detail", blocked)
+    note = update_notices.base_first_note(target, "a" * 40, PULL) or ""
+    [save, _, delete] = re.findall(r"`(git (?:branch|push) [^`]+)`", note)
+    git(target, *save.replace("<remote-backup>", "saved").split()[1:])
+    git(target, "branch", "-D", BRANCH)
+    assert update_runner.apply_update(target) == 0
+    assert update_pr.publish(target) == 1
+    assert remote_branch(remote) == fix
+    command = delete.replace("<remote-backup>", "saved")
+    subprocess.run(["bash", "-c", command], cwd=target, check=True)
+    assert update_pr.publish(target) == 0
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+    assert git(target, "rev-parse", "saved") == fix
+
+
+def test_a_fix_beside_the_update_goes_out_from_its_worktree_with_the_hook_on(
+    built: tuple[Path, Path, Path], gh: FakeGh, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, target, remote = built
+    fix = fix_update_branch(target)
+    capsys.readouterr()
+    assert update_pr.publish(target.parent / "fixing") == 0
+    tip = git(target, "rev-parse", BRANCH)
+    pushed = f"{NEW_PUSH_CHECK} with refs refs/heads/{BRANCH} {tip} refs/heads/{BRANCH}"
+    assert pushed in capsys.readouterr().out
+    assert remote_branch(remote) == tip
+    assert fix in git(remote, "rev-list", BRANCH).split()
+
+
 def test_the_note_names_each_commit_once_when_an_older_update_commit_sits_among_the_project_commits(
     tmp_path: Path,
 ) -> None:
