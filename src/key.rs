@@ -329,7 +329,7 @@ pub(crate) struct Check<'a> {
     pub base: &'a str,
     pub bun: &'a str,
     pub disk: &'a Disk,
-    pub pick: &'a graph::Pick,
+    pub judged: &'a Judged,
     pub files: &'a [String],
 }
 
@@ -358,7 +358,7 @@ fn check_settings(inputs: &Check<'_>, text: &mut Text) -> Result<(), Unnamed> {
             dirs.insert(text_of(dir)?.to_owned());
         }
     }
-    settings_fault(root, inputs.pick, inputs.disk)?;
+    inputs.judged.0.clone()?;
     let mut wanted = config_paths(root, &dirs);
     wanted.extend(env_files(root, "")?);
     wanted.extend(inputs.files.iter().cloned());
@@ -461,7 +461,19 @@ fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
     ))
 }
 
-pub(crate) fn settings_fault(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Unnamed> {
+pub(crate) struct Judged(Result<(), Unnamed>);
+
+impl Judged {
+    pub(crate) fn fault(&self) -> Option<&Unnamed> {
+        self.0.as_ref().err()
+    }
+}
+
+pub(crate) fn judge(root: &Path, pick: &graph::Pick, disk: &Disk) -> Judged {
+    Judged(settings_fault(root, pick, disk))
+}
+
+fn settings_fault(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Unnamed> {
     let is_head = |cause: &&graph::Cause| {
         matches!(
             cause,
