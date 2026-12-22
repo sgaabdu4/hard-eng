@@ -26,6 +26,8 @@
 
 - A change in a workspace package that an `overrides` or `resolutions` entry names, by its key or by its value, picks every workspace package. A path in these two fields that ends in no workspace package gives no link and no refusal.
 
+- A package can import a dependency that only the `package.json` of the project root states. The package graph gives no link for such a dependency, also when it is a workspace package.
+
 - The package graph does not read the `package.json` of an installed package. Bun can link a dependency of an installed package to a workspace package. A change in that workspace package then does not pick the package that uses the installed one, so the tests of that package do not run.
 
 - The compiler also reads a `package.json` in a folder inside a package when the package compiles a file in that folder. The type job then uses what the compiler reads, also when that file is not in the plain form. The key holds the file, so a change of it runs the type job again.
