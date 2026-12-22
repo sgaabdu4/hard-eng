@@ -533,7 +533,10 @@ fn forced_targets(
 
 fn root_places(root: &Path, real_root: &Path, value: &str) -> Vec<PathBuf> {
     let text = value.trim().replace('\\', "/");
-    let Some(rest) = path_in_spec(&text) else {
+    let Some(rest) = text
+        .strip_prefix("workspace:")
+        .or_else(|| path_in_spec(&text))
+    else {
         return Vec::new();
     };
     let inside = Path::new(rest).strip_prefix(real_root).ok();
