@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from comments import validate_suppressions
+from comments import RuleFindings, validate_suppressions
 from conftest import commit, git, init
 from debt_rules import rule_lines
 from test_ui_quality import REAL_UX, full_ship, ready, serve_attachments, ship_setup
@@ -117,7 +117,7 @@ def block(root: Path, *, full: bool = True) -> list[str]:
     """The findings and steps that the real check prints below the header of this rule; in CI the debt rule repeats the lines of a stale record in its own block."""
     try:
         validate_suppressions(root, None, full=full)
-    except ValueError as error:
+    except RuleFindings as error:
         return [
             line.strip() for line in str(error).partition(HEADER)[2].splitlines()[1:]
         ]
