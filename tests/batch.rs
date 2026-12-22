@@ -2250,6 +2250,154 @@ fn a_member_that_is_known_to_pass_on_this_base_alone_clears_the_base() {
     }
 }
 
+fn causes(with: &With) -> (bool, Vec<String>, bool) {
+    match with {
+        With::Base => (true, Vec::new(), true),
+        With::Member(name) => (true, vec![name.clone()], false),
+        With::Each(all) => (true, all.members().to_vec(), all.base()),
+        With::OneOf(some) => (false, some.members().to_vec(), some.base()),
+    }
+}
+
+#[test]
+fn a_clean_join_onto_a_tree_with_every_change_of_a_conflict_path_leaves_no_proof() {
+    let hidden = &[".gitattributes"];
+    let one: &[&str] = &["shared.ts"];
+    let two: &[&str] = &["p1", "p2"];
+    let rows = [
+        (
+            "the base changed the path",
+            vec![member("a", hidden), member("b", one)],
+            (one, "base", Last::Conflicts(&["shared.ts"])),
+            [one_of(&["a"], true), one_of(&["a"], false)],
+        ),
+        (
+            "a member changed one path and the base the other",
+            vec![here("a", &["p1"]), here("b", hidden), member("c", two)],
+            (&["p2"], "base", Last::Conflicts(&["p1", "p2"])),
+            [one_of(&["a", "b"], true), one_of(&["a", "b"], false)],
+        ),
+        (
+            "a member before the last one changed the path",
+            vec![here("a", one), here("b", hidden), here("c", one)],
+            (&["moved.ts"], "alone-a", Last::Conflicts(&["shared.ts"])),
+            [one_of(&["a", "b"], false), one_of(&["a", "b"], false)],
+        ),
+        (
+            "only the change of the first path stood in the tree",
+            vec![
+                here("a", &["p1"]),
+                here("b", &["p2"]),
+                here("d", hidden),
+                here("c", two),
+            ],
+            (&["moved.ts"], "alone-a", Last::Conflicts(&["p1", "p2"])),
+            [
+                one_of(&["a", "b", "d"], false),
+                one_of(&["a", "b", "d"], false),
+            ],
+        ),
+        (
+            "two members changed the path",
+            vec![
+                here("a", one),
+                here("b", one),
+                here("d", hidden),
+                here("c", one),
+            ],
+            (&["moved.ts"], "+a+b", Last::Conflicts(&["shared.ts"])),
+            [
+                one_of(&["a", "b", "d"], false),
+                one_of(&["a", "b", "d"], false),
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (row, members, (moved_paths, clean, ends), [not_passed, passed]) in rows {
+        let kept: Vec<_> = members.iter().map(|one| (one.clone(), true)).collect();
+        let Some(((last, _), kept)) = kept.split_last() else {
+            continue;
+        };
+        for (checked, with) in [
+            (None, &not_passed),
+            (Some(failed(&["types"])), &not_passed),
+            (Some(Checked::Passed), &passed),
+        ] {
+            let mut made = after(kept, last, moved_paths, &ends);
+            made.joins
+                .insert(onto(clean, &last.branch.name), tree("clean"));
+            made.checks
+                .extend(checked.clone().map(|result| (id("clean"), result)));
+            let got = named(kept, last, &made);
+            if got.as_ref() != Some(with) {
+                wrong.push(format!("{row}, {checked:?}: {got:?}, not {with:?}"));
+            }
+        }
+        let (_, few, few_base) = causes(&passed);
+        let (_, many, many_base) = causes(&not_passed);
+        assert!(few.iter().all(|one| many.contains(one)), "{row}");
+        assert!(many_base || !few_base, "{row}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_join_onto_a_tree_without_every_change_of_a_conflict_path_keeps_the_names() {
+    let shared = conflict(&["shared.ts"]);
+    names_in_each_story(vec![
+        (
+            "the change of the path came after the clean join",
+            vec![
+                here("a", &["other.ts"]),
+                here("b", &["shared.ts"]),
+                here("c", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a", "c", tree("+a+c")),
+                ("+a+b", "c", shared.clone()),
+            ],
+            &["moved.ts"],
+            With::Member("b".into()),
+        ),
+        (
+            "the join onto the tree with the change is a conflict too",
+            vec![
+                here("a", &["shared.ts"]),
+                here("b", &["other.ts"]),
+                here("c", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a", "c", shared.clone()),
+                ("+a+b", "c", shared.clone()),
+            ],
+            &["moved.ts"],
+            With::Member("a".into()),
+        ),
+        (
+            "the way back to the tree of the clean join took the changes away",
+            vec![
+                here("a", &["shared.ts"]),
+                here("b", &["shared.ts"]),
+                here("c", &["other.ts"]),
+                here("d", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("base")),
+                ("base", "c", tree("+a")),
+                ("base", "d", tree("+d")),
+                ("+a", "d", shared),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+    ]);
+}
+
 #[test]
 fn a_member_that_joins_this_base_as_its_own_tree_passes_here_without_a_check() {
     let kept = [(member("a", &["a.ts"]), true)];
@@ -3155,6 +3303,129 @@ fn worlds_whose_joins_go_back_and_forth_end_with_the_whole_answer_of_their_story
     let worlds = worlds_that_go_back_and_forth();
     assert_eq!(counts(&worlds), [17_664, 0, 0, 8_832, 5_888]);
     judge_all(&worlds);
+}
+
+/// The trees of a walk, and each change that can start the conflict with the member that made it.
+type Walk = (&'static [&'static str], &'static [(usize, &'static str)]);
+
+const WALKS: [Walk; 9] = [
+    (&["base", "+a"], &[(0, "+a")]),
+    (&["base", "+a", "+a+b"], &[(0, "+a"), (1, "+b")]),
+    (
+        &["base", "+a", "+a+b", "+a+b+c"],
+        &[(0, "+a"), (1, "+b"), (2, "+c")],
+    ),
+    (
+        &["base", "+a", "+a+b", "+a+b+c", "+a+b+c+d"],
+        &[(1, "+b"), (3, "+d")],
+    ),
+    (&["base", "+a", "base", "+c"], &[(2, "+c")]),
+    (
+        &["base", "+a", "+a+b", "+a", "+a+d"],
+        &[(0, "+a"), (3, "+d")],
+    ),
+    (
+        &["base", "+a", "+a+b", "+a+b+c", "+a+b"],
+        &[(0, "+a"), (1, "+b")],
+    ),
+    (
+        &["base", "+a", "+a+b", "+a", "+a+b"],
+        &[(0, "+a"), (1, "+b")],
+    ),
+    (
+        &["base", "+a", "+a+b", "+a", "+a+b", "+a+b+e"],
+        &[(1, "+b"), (4, "+e")],
+    ),
+];
+
+const RESULTS: [Option<bool>; 3] = [None, Some(false), Some(true)];
+
+/// One change starts both conflict paths, and a change before it can be the only one that lists them.
+fn planted(
+    trees: &[&str],
+    lists: &[Option<usize>],
+    clean: &[(&str, Option<bool>)],
+    last_here: bool,
+) -> (Vec<(Member, bool)>, Member, Facts) {
+    let listed = |by: Option<usize>| -> Vec<&str> {
+        let paths = ["p1", "p2"].into_iter().zip(lists);
+        paths
+            .filter(|(_, one)| **one == by)
+            .map(|(path, _)| path)
+            .collect()
+    };
+    let letters = ["a", "b", "c", "d", "e"];
+    let kept: Vec<_> = (0..trees.len() - 1)
+        .map(|place| (here(letters[place], &listed(Some(place))), true))
+        .collect();
+    let last = if last_here {
+        here("last", &["p1", "p2"])
+    } else {
+        member("last", &["p1", "p2"])
+    };
+    let mut made = facts(
+        &[(trees[trees.len() - 1], "last", conflict(&["p1", "p2"]))],
+        &[(trees[trees.len() - 1], Checked::Passed)],
+    );
+    made.moves = moves(&[listed(None), vec!["moved.ts"]].concat());
+    for (place, step) in trees.windows(2).enumerate() {
+        made.joins
+            .insert(onto(step[0], letters[place]), tree(step[1]));
+    }
+    for (at, passes) in clean {
+        let joined = format!("{at}+last");
+        made.joins.insert(onto(at, "last"), tree(&joined));
+        let result = |passes| {
+            if passes {
+                Checked::Passed
+            } else {
+                failed(&["types"])
+            }
+        };
+        made.checks
+            .extend(passes.map(|passes| (id(&joined), result(passes))));
+    }
+    (kept, last, made)
+}
+
+#[test]
+fn a_walk_with_each_clean_join_known_names_the_change_that_starts_the_conflict() {
+    let (mut worlds, mut wrong) = (0, Vec::new());
+    for (trees, starts) in WALKS {
+        for (starter, change) in starts {
+            let mut clean = trees.to_vec();
+            clean.retain(|one| !one.contains(change));
+            clean.sort_unstable();
+            clean.dedup();
+            let mut listers = vec![None];
+            listers.extend((0..=*starter).map(Some));
+            for lists in every(&listers, 2) {
+                for results in every(&RESULTS, clean.len()) {
+                    let clean: Vec<_> = clean.iter().copied().zip(results).collect();
+                    let against = clean.contains(&("base", Some(false))) || lists.contains(&None);
+                    for last_here in [false, true] {
+                        if last_here && against {
+                            continue;
+                        }
+                        worlds += 1;
+                        let (kept, last, made) = planted(trees, &lists, &clean, last_here);
+                        let cause = &kept[*starter].0.branch.name;
+                        let got = named(&kept, &last, &made);
+                        let holds = got.as_ref().is_some_and(|with| {
+                            let (proved, names, base) = causes(with);
+                            names.contains(cause) && (!proved || names.len() == 1 && !base)
+                        });
+                        if !holds {
+                            wrong.push(format!("{trees:?} {cause} {lists:?} {clean:?}: {got:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(worlds, 6_780);
+    let first = &wrong[..wrong.len().min(5)];
+    assert!(wrong.is_empty(), "{} worlds: {first:#?}", wrong.len());
 }
 
 fn checks_asked(count: usize, bad: Option<usize>, base_known: bool) -> usize {
