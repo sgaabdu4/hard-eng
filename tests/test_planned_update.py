@@ -8,8 +8,10 @@ import debt_change
 import dependency_versions
 import plans
 import pytest
+import ship_scope
 from change_size import dependency_bump_needs_no_plan
 from conftest import commit, git, init
+from shipping import ShippingError
 from test_debt_schedule import adopted, project, schedules
 
 __all__ = ["project"]
@@ -323,3 +325,31 @@ def test_a_change_with_another_path_starts_no_process(
     monkeypatch.setattr(dependency_versions, "update_versions_only", read)
     assert not debt_change.dependency_bump(root, base)
     read.assert_not_called()
+
+
+NO_PLAN = {"lock gains an entry": GAINS, "lock of any content": "{{{ not a lock\n"}
+
+
+@pytest.mark.parametrize("lock", NO_PLAN.values(), ids=NO_PLAN)
+def test_ship_still_needs_a_plan_for_a_changed_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root = branched(tmp_path, {"package.json": manifest("1.0.1"), LOCK: lock})
+    commit(root, "bump")
+    reason = f"it changes {LOCK}, which {VERSION_ONLY}{KEPT}"
+    assert ship_scope.ship_size(root) == (False, reason)
+    with pytest.raises(ShippingError, match="a big change needs a plan"):
+        ship_scope.delivery_scope(root, None, [], True)
+
+
+@pytest.mark.parametrize("lock", NO_PLAN.values(), ids=NO_PLAN)
+def test_the_plan_check_still_needs_a_plan_for_the_same_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    files: dict[str, str | None] = {"package.json": manifest("1.0.1"), LOCK: lock}
+    root, base = changed(tmp_path, files)
+    assert not dependency_bump_needs_no_plan(root, base, set(files))
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)
