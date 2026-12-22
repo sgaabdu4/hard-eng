@@ -1307,6 +1307,32 @@ fn an_object_parent_gives_the_result_of_the_same_parent_in_the_key() -> Fine {
 }
 
 #[test]
+fn an_object_parent_in_resolutions_links_what_its_key_form_links() -> Fine {
+    let (base, head) = sides("routes-resolutions-object")?;
+    let all = BTreeSet::from([APP, SHARED, PLAIN, LONE]);
+    for value in ["1.0.0", "workspace:*"] {
+        for entries in [
+            json!({"plain@1.0.0>left": value}),
+            json!({"plain@1.0.0": {"left": value}}),
+        ] {
+            for side in [&base, &head] {
+                put(side, &json!({"resolutions": entries}), &uses("1.0.0"))?;
+            }
+            for (changed, expected) in [
+                (PLAIN, &all),
+                (SHARED, &BTreeSet::from([SHARED])),
+                (LONE, &BTreeSet::from([LONE])),
+            ] {
+                let found = change(&base, &head, changed);
+                assert!(!found.is_all(), "{entries} {changed}");
+                assert_eq!(found.packages(), *expected, "{entries} {changed}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_catalog_value_of_an_override_needs_an_entry_of_its_own_name() -> Fine {
     let mut rows = Vec::new();
     for field in ["overrides", "resolutions"] {
