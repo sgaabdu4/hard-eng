@@ -10,6 +10,7 @@ use std::path::Path;
 pub struct RoundLines {
     files: BTreeMap<String, FileState>,
     unknown: BTreeSet<String>,
+    rebased: bool,
 }
 
 impl RoundLines {
@@ -20,6 +21,11 @@ impl RoundLines {
     /// Files whose lines Git cannot show; `review::decide` would count a line of such a file as base.
     pub fn unknown(&self) -> &BTreeSet<String> {
         &self.unknown
+    }
+
+    /// Whether the newest read head has another merge base with the base commit than the first one.
+    pub fn rebased(&self) -> bool {
+        self.rebased
     }
 }
 
@@ -86,13 +92,20 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
     let (Some((newest, earlier)), Some(newest_base)) = (heads.split_last(), bases.last()) else {
         return Err(vec![Fault::NoHead]);
     };
+    let rebased = bases.first() != bases.last();
     let unread = |place: usize| move |_: GitError| vec![Fault::Unread(head(place))];
     let last = earlier.len();
     let mut unknown = BTreeSet::new();
     let mut changed: BTreeMap<String, Changed> = BTreeMap::new();
+    let mut has_lines = BTreeSet::new();
     for (path, change) in git::added_between(root, newest_base, newest).map_err(unread(last))? {
         let branch = match change {
-            Between::Added(lines) => numbers(&lines),
+            Between::Added(lines) => {
+                if !rebased || !lines.is_empty() {
+                    has_lines.insert(path.clone());
+                }
+                numbers(&lines)
+            }
             Between::Deleted => BTreeSet::new(),
             Between::Unknown => {
                 unknown.insert(path.clone());
@@ -103,21 +116,17 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
         changed.insert(path, Changed { branch, repair });
     }
     if let Some(first) = earlier.first() {
-        let has_lines = |path: &str| {
-            changed
-                .get(path)
-                .is_some_and(|file| !file.branch.is_empty())
-        };
-        let since_first = git::added_between_matching(root, first, newest, has_lines);
+        let since_first =
+            git::added_between_matching(root, first, newest, |path| has_lines.contains(path));
         for (path, change) in since_first.map_err(unread(last))? {
             let Some(file) = changed.get_mut(&path) else {
                 continue;
             };
             if let Between::Added(lines) = change {
-                file.repair = numbers(&lines)
-                    .intersection(&file.branch)
-                    .copied()
-                    .collect();
+                file.repair = numbers(&lines);
+                if rebased {
+                    file.repair.retain(|line| file.branch.contains(line));
+                }
             } else {
                 *file = Changed::default();
                 unknown.insert(path);
@@ -133,7 +142,11 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
             files.entry(path).or_insert(FileState::Left);
         }
     }
-    Ok(RoundLines { files, unknown })
+    Ok(RoundLines {
+        files,
+        unknown,
+        rebased,
+    })
 }
 
 /// The merge base of the base commit with each read head, or every fault of the given commits.
