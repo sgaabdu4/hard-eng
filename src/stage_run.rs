@@ -1,5 +1,5 @@
 use crate::git;
-use crate::host::{CommitPull, Host, PAGE, Run};
+use crate::host::{CommitPull, Host, Limits, PAGE, Run};
 use crate::jobs;
 use crate::record::{Record, decimal};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
@@ -7,6 +7,7 @@ use crate::stage_host::{Ask, gather, job_spec};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
@@ -383,6 +384,10 @@ fn verdict_line(verdict: &Verdict) -> String {
     }
 }
 
+pub fn limits() -> Limits {
+    Limits::new(Duration::from_secs(120), 10, 64 * 1024 * 1024)
+}
+
 pub fn known_jobs(names: &[String]) -> Option<Vec<&'static str>> {
     names
         .iter()
@@ -636,6 +641,7 @@ fn pushed(
     let Ok(host) = connect() else {
         return (vec!["stage: refused, no host connection".to_owned()], 0);
     };
+    let host = host.limited(limits());
     let host = match flags.keep {
         Some(dir) => host.keeping(PathBuf::from(dir)),
         None => host,

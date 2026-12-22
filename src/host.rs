@@ -1,14 +1,17 @@
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const REAL_API: &str = "https://api.github.com";
 const LOOPBACK: &str = "http://127.0.0.1:";
 const MAX_BODY: u64 = 64 * 1024 * 1024;
+const CALL_TIME: Duration = Duration::from_secs(120);
 pub const PAGE: u64 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,12 +58,102 @@ pub struct Host {
     loopback: bool,
     agent: ureq::Agent,
     kept: Option<Kept>,
+    bound: Option<Bound>,
 }
 
 struct Kept {
     dir: PathBuf,
     count: AtomicU32,
     faults: AtomicU32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    time: Duration,
+    calls: u32,
+    bytes: u64,
+}
+
+impl Limits {
+    pub fn new(time: Duration, calls: u32, bytes: u64) -> Limits {
+        Limits { time, calls, bytes }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    Calls,
+    Time,
+    Bytes,
+}
+
+impl Stop {
+    pub fn word(self) -> &'static str {
+        match self {
+            Stop::Calls => "call-limit",
+            Stop::Time => "time-limit",
+            Stop::Bytes => "byte-limit",
+        }
+    }
+}
+
+struct Bound {
+    start: Instant,
+    limits: Limits,
+    spent: Mutex<Spent>,
+}
+
+#[derive(Default)]
+struct Spent {
+    calls: u32,
+    bytes: u64,
+    stop: Option<Stop>,
+    answers: BTreeMap<String, Answer>,
+}
+
+#[derive(Clone)]
+enum Answer {
+    Reply {
+        status: u16,
+        body: Vec<u8>,
+        location: Option<String>,
+    },
+    Failed(&'static str),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Api,
+    Signed,
+}
+
+#[derive(Clone, Copy)]
+enum Failure {
+    NoConnection,
+    TimeLimit,
+    Unknown,
+    Cut,
+    OverCap,
+}
+
+impl Failure {
+    fn word(self) -> &'static str {
+        match self {
+            Failure::NoConnection => "no-connection",
+            Failure::TimeLimit => "time-limit",
+            Failure::Unknown => "other-failure",
+            Failure::Cut => "cut",
+            Failure::OverCap => "over-cap",
+        }
+    }
+
+    fn stop(self) -> Option<Stop> {
+        match self {
+            Failure::TimeLimit => Some(Stop::Time),
+            Failure::OverCap => Some(Stop::Bytes),
+            Failure::NoConnection | Failure::Unknown | Failure::Cut => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -216,7 +309,7 @@ impl Host {
             .https_only(!loopback)
             .max_redirects(0)
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(120)))
+            .timeout_global(Some(CALL_TIME))
             .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
@@ -226,7 +319,21 @@ impl Host {
             loopback,
             agent,
             kept: None,
+            bound: None,
         }
+    }
+
+    pub fn limited(mut self, limits: Limits) -> Host {
+        self.bound = Some(Bound {
+            start: Instant::now(),
+            limits,
+            spent: Mutex::new(Spent::default()),
+        });
+        self
+    }
+
+    pub fn stopped(&self) -> Option<Stop> {
+        self.bound.as_ref()?.spent.lock().ok()?.stop
     }
 
     pub fn keeping(mut self, dir: PathBuf) -> Host {
@@ -247,66 +354,187 @@ impl Host {
         })
     }
 
-    fn keep(&self, path: &str, status: u16, body: &[u8], kind: &str) {
+    fn keep(&self, shown: &str, result: &str, next: &str, body: Option<&[u8]>) {
         let Some(kept) = &self.kept else {
             return;
         };
-        let number = kept.count.fetch_add(1, Ordering::SeqCst) + 1;
+        let number = kept.count.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        let file = body.map(|_| format!("{number:04}.body"));
         let written = std::fs::create_dir_all(&kept.dir)
-            .and_then(|()| std::fs::write(kept.dir.join(format!("{number:04}.{kind}")), body))
+            .and_then(|()| match (&file, body) {
+                (Some(file), Some(body)) => std::fs::write(kept.dir.join(file), body),
+                _ => Ok(()),
+            })
             .and_then(|()| {
                 std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(kept.dir.join("index.tsv"))?
-                    .write_all(format!("{number:04}\t{status}\t{kind}\t{path}\n").as_bytes())
+                    .write_all(
+                        format!(
+                            "{number:04}\t{shown}\t{result}\t{next}\t{}\n",
+                            file.as_deref().unwrap_or("-")
+                        )
+                        .as_bytes(),
+                    )
             });
         if written.is_err() {
             kept.faults.fetch_add(1, Ordering::SeqCst);
         }
     }
 
-    fn get(
-        &self,
-        url: &str,
-        with_token: bool,
-    ) -> Result<ureq::http::Response<ureq::Body>, HostError> {
+    fn admit(&self) -> Result<(Duration, u64), &'static str> {
+        let Some(bound) = &self.bound else {
+            return Ok((CALL_TIME, MAX_BODY));
+        };
+        let Ok(mut spent) = bound.spent.lock() else {
+            return Err(Failure::Unknown.word());
+        };
+        let left = bound.limits.time.saturating_sub(bound.start.elapsed());
+        let stop = spent.stop.or(if spent.calls >= bound.limits.calls {
+            Some(Stop::Calls)
+        } else if left.is_zero() {
+            Some(Stop::Time)
+        } else {
+            None
+        });
+        if let Some(stop) = stop {
+            spent.stop = Some(stop);
+            return Err(stop.word());
+        }
+        spent.calls = spent.calls.saturating_add(1);
+        let room = bound.limits.bytes.saturating_sub(spent.bytes);
+        Ok((left.min(CALL_TIME), room.min(MAX_BODY)))
+    }
+
+    fn settle(&self, bytes: usize, stop: Option<Stop>) {
+        let Some(spent) = self
+            .bound
+            .as_ref()
+            .and_then(|bound| bound.spent.lock().ok())
+        else {
+            return;
+        };
+        let mut spent = spent;
+        spent.bytes = spent
+            .bytes
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        spent.stop = spent.stop.or(stop);
+    }
+
+    fn failed(&self, shown: &str, failure: Failure) -> Answer {
+        self.settle(0, failure.stop());
+        self.keep(shown, failure.word(), "-", None);
+        Answer::Failed(failure.word())
+    }
+
+    fn call(&self, url: &str, shown: &str, side: Side) -> Answer {
+        let (time, room) = match self.admit() {
+            Ok(given) => given,
+            Err(word) => return Answer::Failed(word),
+        };
         let mut request = self
             .agent
             .get(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28");
-        if with_token {
+        if side == Side::Api {
             request = request.header("Authorization", &format!("Bearer {}", self.token));
         }
-        request
-            .call()
-            .map_err(|error| HostError(format!("GET {url} failed: {error}")))
+        let mut response = match request.config().timeout_global(Some(time)).build().call() {
+            Ok(response) => response,
+            Err(ureq::Error::Timeout(_)) => return self.failed(shown, Failure::TimeLimit),
+            Err(ureq::Error::ConnectionFailed | ureq::Error::HostNotFound | ureq::Error::Io(_)) => {
+                return self.failed(shown, Failure::NoConnection);
+            }
+            Err(_) => return self.failed(shown, Failure::Unknown),
+        };
+        let status = response.status().as_u16();
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        let location = header("location");
+        let next = match side {
+            Side::Signed => "-",
+            Side::Api
+                if header("link").is_some_and(|link| {
+                    link.split(',').any(|part| part.contains("rel=\"next\""))
+                }) =>
+            {
+                "next yes"
+            }
+            Side::Api => "next no",
+        };
+        if (300..400).contains(&status) {
+            self.keep(shown, &status.to_string(), next, None);
+            return Answer::Reply {
+                status,
+                body: Vec::new(),
+                location,
+            };
+        }
+        match response.body_mut().with_config().limit(room).read_to_vec() {
+            Ok(body) => {
+                self.settle(body.len(), None);
+                let whole = (200..300).contains(&status) || side == Side::Api;
+                self.keep(
+                    shown,
+                    &status.to_string(),
+                    next,
+                    whole.then_some(body.as_slice()),
+                );
+                Answer::Reply {
+                    status,
+                    body,
+                    location,
+                }
+            }
+            Err(ureq::Error::BodyExceedsLimit(_)) => self.failed(shown, Failure::OverCap),
+            Err(ureq::Error::Timeout(_)) => self.failed(shown, Failure::TimeLimit),
+            Err(_) => self.failed(shown, Failure::Cut),
+        }
+    }
+
+    fn fetch(&self, url: &str, shown: String, side: Side) -> Answer {
+        let Some(bound) = &self.bound else {
+            return self.call(url, &shown, side);
+        };
+        let known = bound
+            .spent
+            .lock()
+            .ok()
+            .and_then(|spent| spent.answers.get(&shown).cloned());
+        if let Some(answer) = known {
+            return answer;
+        }
+        let answer = self.call(url, &shown, side);
+        if let Ok(mut spent) = bound.spent.lock() {
+            spent.answers.insert(shown, answer.clone());
+        }
+        answer
     }
 
     fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HostError> {
         let url = format!("{}{path}", self.api);
-        let mut response = self.get(&url, true)?;
-        let status = response.status().as_u16();
-        let read = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_BODY)
-            .read_to_vec();
-        self.keep(path, status, read.as_deref().unwrap_or_default(), "json");
-        if status != 200 {
-            return Err(HostError(format!(
+        match self.fetch(&url, path.to_owned(), Side::Api) {
+            Answer::Failed(word) => Err(HostError(format!(
+                "GET {path}: no whole answer was read ({word})."
+            ))),
+            Answer::Reply {
+                status: 200, body, ..
+            } => serde_json::from_slice(&body).map_err(|error| {
+                HostError(format!(
+                    "GET {path}: the answer is not in a shape the program knows: {error}"
+                ))
+            }),
+            Answer::Reply { status, .. } => Err(HostError(format!(
                 "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
-            )));
+            ))),
         }
-        let bytes = read.map_err(|error| {
-            HostError(format!("GET {path}: the answer cannot be read: {error}"))
-        })?;
-        serde_json::from_slice(&bytes).map_err(|error| {
-            HostError(format!(
-                "GET {path}: the answer is not in a shape the program knows: {error}"
-            ))
-        })
     }
 
     pub fn pull(&self, repo: &str, number: u64) -> Result<Pull, HostError> {
@@ -347,42 +575,42 @@ impl Host {
     pub fn download(&self, repo: &str, artifact: u64) -> Result<Vec<u8>, HostError> {
         let path = format!("/repos/{repo}/actions/artifacts/{artifact}/zip");
         let url = format!("{}{path}", self.api);
-        let response = self.get(&url, true)?;
-        let status = response.status().as_u16();
-        self.keep(&path, status, &[], "redirect");
-        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
-            return Err(HostError(format!(
-                "GET {path}: the host answered {status}, and a redirect was expected"
-            )));
-        }
-        let location = response
-            .headers()
-            .get("location")
-            .and_then(|value| value.to_str().ok())
-            .ok_or_else(|| HostError(format!("GET {path}: the redirect has no location")))?
-            .to_owned();
+        let location = match self.fetch(&url, path.clone(), Side::Api) {
+            Answer::Failed(word) => {
+                return Err(HostError(format!(
+                    "GET {path}: no whole answer was read ({word})."
+                )));
+            }
+            Answer::Reply {
+                status: 301 | 302 | 303 | 307 | 308,
+                location,
+                ..
+            } => location
+                .ok_or_else(|| HostError(format!("GET {path}: the redirect has no location")))?,
+            Answer::Reply { status, .. } => {
+                return Err(HostError(format!(
+                    "GET {path}: the host answered {status}, and a redirect was expected"
+                )));
+            }
+        };
         let safe =
             location.starts_with("https://") || (self.loopback && location.starts_with(LOOPBACK));
         if !safe {
             return Err(HostError(format!(
-                "GET {path}: the redirect leads to {location:?}, which is not an https address"
+                "GET {path}: the redirect leads to an address that is not https"
             )));
         }
-        let mut blob = self.get(&location, false)?;
-        let blob_status = blob.status().as_u16();
-        let read = blob.body_mut().with_config().limit(MAX_BODY).read_to_vec();
-        self.keep(
-            &path,
-            blob_status,
-            read.as_deref().unwrap_or_default(),
-            "zip",
-        );
-        if blob_status != 200 {
-            return Err(HostError(format!(
-                "GET {path}: the download answered {blob_status}"
-            )));
+        match self.fetch(&location, format!("signed:{path}"), Side::Signed) {
+            Answer::Failed(word) => Err(HostError(format!(
+                "GET {path}: the download was not read whole ({word})."
+            ))),
+            Answer::Reply {
+                status: 200, body, ..
+            } => Ok(body),
+            Answer::Reply { status, .. } => Err(HostError(format!(
+                "GET {path}: the download answered {status}"
+            ))),
         }
-        read.map_err(|error| HostError(format!("GET {path}: the download failed: {error}")))
     }
 }
 
