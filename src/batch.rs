@@ -265,10 +265,10 @@ fn set_aside(
 ) -> Result<Aside, Answer> {
     let member = &members[index];
     let built_here = member.own_base == base.tree;
-    let passed_on_this = built_here && tip(base, kept) == base.tree;
+    let on_this_base = tip(base, kept) == base.tree;
     let possible: Vec<&Kept> = kept
         .iter()
-        .filter(|one| one.changed && !passed_on_this)
+        .filter(|one| one.changed && !on_this_base)
         .collect();
     let base_possible = !built_here && !passes_here(base, members, facts, member);
     let (proved, base_proved) = match &cause {
