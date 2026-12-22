@@ -35,7 +35,7 @@ Deliverables: None
 - Brief, notes, "every place where a pin moved, and the output of the daily check command on your head with the real host if the machine lets you run it"; report, the yes or no answers and the words for the issue: In scope — the final report holds each place where a pin moved
 - Brief, ends, "When a fix decides between results, write the few facts that decide it and give every combination one stated result, with "all else exactly as on the base".": In scope — a split workflow with an earlier artifact pin joins back into one job
 - Brief, ends, "No check becomes weaker.": In scope — the old results of the tool pins stay
-- Brief, ends, "No hook becomes slower.": In scope — a hook that loads `tool_pins.py` compiles no added pattern
+- Brief, ends, "No hook becomes slower.": In scope — a hook that loads `tool_pins.py` or `shards.py` compiles no added pattern
 - Brief, ends, "Every line that a fix prints has a test of its words.": In scope — the finding, the hold line, the failed lookup line, the advice line and the count line have tested words
 - Brief, ends, "An existing test expectation never changes to fit new code.": In scope — no existing test expectation changes
 - Brief, ends, "A new blocking rule (a finding that can stop work in an installed project) needs a comparison on real projects before it lands.": In scope — only the `tool-pins` command in Hard Eng itself reads action pins
@@ -46,7 +46,7 @@ Deliverables: None
 
 Owners: `.hooks/tool_pins.py` (274 lines; the pin check and the bump), `.hooks/tool_setup.py` (997 lines; the pin table; one value changes), `.hooks/shards.py` (943 lines; the workflow text of the shards), `.hooks/deliver.py` (335 lines; the command), `.github/workflows/tool-pins.yml` (the daily job)
 Same cause: The pin of an action in `one_job` of `.hooks/shards.py` is part of an exact text comparison, so each move of the artifact pins stops the join of an older split workflow. Searched: each use of `UPLOAD`, `DOWNLOAD`, `CACHE_ACTION`, `CHECKOUT_ACTION` and `uses:` in `.hooks/`. The other readers match any commit or use the pin only in text that they write. No earlier fix of this cause.
-Single source: The files that hold action pins → `ACTION_PIN_FILES` in `.hooks/tool_pins.py`. `WORKFLOW_PINS` is not that owner: it maps three tools to the form of their version in a workflow line. `move_pins` finds workflow files by folder for those tools and stays as it is. The age rule, the holds and the release reader stay at their owners. Searched `.hooks/`, `.github/`, `.agents/` and `tests/` for each old commit and version.
+Single source: The files that hold action pins → `ACTION_PIN_FILES` in `.hooks/action_pins.py`, a new module of about 30 lines that also owns the form of a pin. No existing owner fits: the pattern rule wants a constant pattern at module level, and hooks load `tool_pins.py` (for `masked_pins`) and `shards.py`, so a pattern there adds a compile to those hooks. Only the `tool-pins` command and the join of a split workflow load the new module. `WORKFLOW_PINS` is not that owner: it maps three tools to the form of their version in a workflow line. `move_pins` finds workflow files by folder for those tools and stays as it is. The age rule, the holds and the release reader stay at their owners. Searched `.hooks/`, `.github/`, `.agents/` and `tests/` for each old commit and version.
 
 ## Decisions + authorization
 
@@ -89,7 +89,7 @@ Decision: the bump job does not move an action pin, because a move needs the com
 - [ ] Logic: one closed list names each file of Hard Eng that holds an action pin, and each `uses:` line of those files is read; `WORKFLOW_PINS` holds no file, so the list is its own name beside it (brief, part 2; the decision on `ACTION_PIN_FILES`) → `tests/test_tool_pins.py::test_the_closed_list_names_each_file_that_holds_an_action_pin`
 - [ ] Logic: the daily job checks out each file of the closed list (brief, part 2, "the daily pin check reads the action pins of Hard Eng") → `tests/test_tool_pins.py::test_the_daily_job_checks_out_each_file_of_the_closed_list`
 - [ ] Logic: only the `tool-pins` command in Hard Eng itself reads action pins; the same command in an installed project and the bump job read none (brief, part 2, cost); the importers are `deliver.py` for the command, `dependency_bump.py` for the bump and `dependency_versions.py` for `masked_pins` → `tests/test_tool_pins.py::test_only_the_command_in_hard_eng_reads_action_pins`
-- [ ] Logic: a hook that loads `tool_pins.py` compiles no added pattern (brief, ends, "No hook becomes slower.") → N/A — read from the diff: the new pattern is text until `action_pins` runs; the coordinator times the hooks
+- [ ] Logic: a hook that loads `tool_pins.py` or `shards.py` compiles no added pattern (brief, ends, "No hook becomes slower.") → N/A — read from the diff: the new patterns are in `.hooks/action_pins.py`, which those two load only inside `tool_pins_command` and `one_job`; the coordinator times the hooks
 - [ ] Logic: the old results of the tool pins stay (brief, ends, "No check becomes weaker.") → `tests/test_tool_pins.py::test_a_trailing_pin_fails_unless_held` + `tests/test_tool_pins.py::test_a_held_pin_moves_nothing_and_a_failed_lookup_is_named`
 - [ ] Logic: the `mise` pin moves through `move_pins` (brief, part 1) → N/A — a command that runs once; the commit names it
 - [ ] Logic: a search finds no old pin in a file that this repository tracks, except plans of earlier batches (brief, part 1) → N/A — a search, not a test; the report holds the result
@@ -98,7 +98,7 @@ Decision: the bump job does not move an action pin, because a move needs the com
 - [ ] Logic: the daily check command runs on the head with the real host (brief, notes) → N/A — a read of outside release lists, not a test; the report holds the output
 - [ ] Logic: no existing test expectation changes; the pin text in `tests/test_local_stack.py` is an input (brief, ends) → N/A — read from the diff of `tests/`
 - [ ] Logic: the final report holds each place where a pin moved, the output of the daily check, the yes or no answers and the words for the issue (brief, notes and report) → N/A — read from the report
-- [ ] Logic: the diff stays at the owners: no new module, option or dependency, no dead code left in the changed functions, no private name or path, and no file passes 1,000 lines (brief, ends) → N/A — read from the diff and `wc -l`
+- [ ] Logic: the diff stays at the owners: no new option or dependency, one new module with its reason in the Single source line, no dead code left in the changed functions, no private name or path, and no file passes 1,000 lines (brief, ends) → N/A — read from the diff and `wc -l`
 
 ## Baseline + execution
 
