@@ -459,7 +459,7 @@ fn catalog_places() -> Vec<Row> {
     let own = merged(uses("catalog:"), &top());
     rows.push(row("catalog of a package", json!({}), own, Free));
     let by_name = json!({"dependencies": {NAME: "catalog:"}});
-    for value in ["1.0.0", "workspace:*"] {
+    for value in ["1.0.0", "workspace:*", "workspace:packages/shared"] {
         let root = json!({"catalog": {NAME: value}});
         rows.push(row(
             format!("workspace name {value}"),
@@ -868,7 +868,10 @@ fn a_parent_key_that_ends_with_white_space_reaches_every_package() -> Fine {
     judge_apart("white-space", &rows)
 }
 
-const KEYS: [(&str, &str, &str); 22] = [
+const KEYS: [(&str, &str, &str); 25] = [
+    ("name", "left", ".left"),
+    ("name", "left", "-left"),
+    ("range of a parent", "ext@1.0.0>left", "ext@>=1.0.0>left"),
     ("name", "left", "left "),
     ("name", "left", " left"),
     ("name", "left", "left\u{a0}"),
@@ -893,7 +896,15 @@ const KEYS: [(&str, &str, &str); 22] = [
     ("range of a parent", "@x/ext@1.x>left", "@x/ext@1.x >left"),
 ];
 
-const VALUES: [(&str, &str, &str); 45] = [
+const VALUES: [(&str, &str, &str); 53] = [
+    ("npm: name and tag", "npm:other@next", "npm:other@plain"),
+    ("part of a version", "1.X", "1.Y"),
+    ("part of a version", "1.*", "1.**"),
+    ("any version", "X", "X."),
+    ("label", "1.0.0-beta.1", "1.0.0-beta.rc"),
+    ("$ to a free value", "$free", " $free"),
+    ("catalog: by name", "catalog:x", " catalog:x"),
+    ("catalog: by name", "catalog:x", "catalog: x"),
     ("version", "1.0.0", "1.0.0 "),
     ("version", "1.0.0", " 1.0.0"),
     ("version", "1.0.0", "1.0.0.0"),
@@ -1023,28 +1034,109 @@ fn an_entry_is_free_only_in_a_form_of_the_closed_list() -> Fine {
                 json!({"left": "npm:plain@file:x"}),
                 Every,
             ),
-            ("link by name", json!({"plain": "workspace:*"}), Free),
-            ("link by name, ^", json!({"plain": "workspace:^"}), Free),
+            ("empty list", json!([]), Every),
+            ("empty text", json!(""), Every),
+            ("link by name", json!({"plain": "1.0.0"}), Free),
+            (
+                "link by the name of a parent",
+                json!({"plain@1.0.0>left": "1.0.0"}),
+                Free,
+            ),
             (
                 "link by name to a far place",
                 json!({"plain": "../far"}),
                 Every,
             ),
             (
-                "link by value with an unread end",
-                json!({"left": "workspace:plain@file:x"}),
+                "link by name and path",
+                json!({"plain": "./packages/plain"}),
+                Free,
+            ),
+            (
+                "link by path",
+                json!({"left": "workspace:packages/plain"}),
+                Free,
+            ),
+            (
+                "link with spaces",
+                json!({"left": " npm:plain@1.0.0 "}),
+                Free,
+            ),
+            (
+                "workspace:* beside a name",
+                json!({"plain": "workspace:*"}),
                 Every,
             ),
             (
-                "link by value and name",
+                "workspace:^ beside a name",
+                json!({"plain": "workspace:^"}),
+                Every,
+            ),
+            (
+                "name after workspace:",
                 json!({"left": "workspace:plain@^1.0.0"}),
-                Free,
+                Every,
+            ),
+            (
+                "unread end after workspace:",
+                json!({"left": "workspace:plain@file:x"}),
+                Every,
             ),
         ] {
             add(name.to_owned(), entries, reach);
         }
     }
     judge_apart("closed", &rows)
+}
+
+#[test]
+fn a_workspace_value_names_one_package_only_when_its_place_exists() -> Fine {
+    let (base, head) = sides("routes-missing-place")?;
+    let inner = "@f";
+    let all = BTreeSet::from([APP, SHARED, PLAIN, LONE, inner]);
+    let mut wrong = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for key in ["left", NAME] {
+            for (range, is_there) in [
+                ("1.0.0", false),
+                ("^", false),
+                ("~", false),
+                ("*", false),
+                ("2.0.0", true),
+            ] {
+                let value = format!("workspace:{NAME}@{range}");
+                let root = json!({field: {key: value}, "workspaces": ["packages/*", inner]});
+                for side in [&base, &head] {
+                    put(side, &root, &uses("1.0.0"))?;
+                    for (dir, name) in [(inner, "inner"), ("@f/shared@2.0.0", "deep")] {
+                        let text = json!({"name": name, "version": "1.0.0"}).to_string();
+                        write(side, &format!("{dir}/package.json"), &text)?;
+                    }
+                }
+                for changed in [SHARED, inner, LONE] {
+                    let expected = if is_there && changed == LONE {
+                        BTreeSet::from([LONE])
+                    } else {
+                        all.clone()
+                    };
+                    let found = change(&base, &head, changed);
+                    if found.is_all() || found.packages() != expected {
+                        wrong.push(format!(
+                            "{field} {key} {value}, {changed} changes: found {:?}",
+                            found.packages()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
 }
 
 #[test]
@@ -1071,6 +1163,16 @@ fn a_key_that_is_an_alias_of_a_workspace_package_is_not_free() -> Fine {
             let name = format!("{field} the root {value}");
             rows.push((name, root, uses("1.0.0"), reach));
         }
+    }
+    for (entries, reach) in [
+        (json!({"right": "npm:left"}), Free),
+        (json!({"right": "npm:left@^1.0.0"}), Free),
+        (json!({"plain@1.0.0>right": "1.0.0"}), Free),
+        (json!({"plain@1.0.0>left": "1.0.0"}), Every),
+    ] {
+        let name = format!("a second name beside {entries}");
+        let root = json!({"overrides": entries, "dependencies": {"left": ALIAS}});
+        rows.push((name, root, uses("1.0.0"), reach));
     }
     let root = json!({"overrides": {"left": "2.0.0"}, "dependencies": {"a": 1, "left": ALIAS}});
     rows.push(("unread root".to_owned(), root, uses("1.0.0"), Every));
