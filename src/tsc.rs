@@ -23,31 +23,130 @@ pub fn is_source(path: &str) -> bool {
         .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
 }
 
+fn is_absent(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(error.kind(), NotFound | NotADirectory)
+}
+
+fn first_entry<'a>(root: &Path, paths: &'a [String]) -> Result<Option<&'a String>, String> {
+    for path in paths {
+        match std::fs::symlink_metadata(root.join(path)) {
+            Err(error) if is_absent(&error) => {}
+            _ if crate::git::is_project_file(root, path) => return Ok(Some(path)),
+            _ => return Err(format!("{path} is not a regular project file")),
+        }
+    }
+    Ok(None)
+}
+
+fn manifest(root: &Path, path: &str) -> Result<Value, String> {
+    let bytes = match std::fs::read(root.join(path)) {
+        Err(error) if is_absent(&error) => return Ok(Value::Null),
+        found => found.map_err(|error| format!("{path} cannot be read: {error}"))?,
+    };
+    String::from_utf8(bytes)
+        .ok()
+        .and_then(|text| crate::jsonc::parse(&text))
+        .ok_or_else(|| format!("{path} is not valid JSON"))
+}
+
+fn mapped(exports: &Value, request: &str) -> Option<String> {
+    let mut targets = exports
+        .as_object()?
+        .iter()
+        .filter_map(|(key, target)| {
+            let middle = match key.split_once('*') {
+                Some((start, end)) => request.strip_prefix(start)?.strip_suffix(end)?,
+                None if key.ends_with('/') && request.starts_with(key) => return Some(None),
+                None => (request == key).then_some("")?,
+            };
+            Some(target.as_str().map(|target| target.replace('*', middle)))
+        })
+        .collect::<Option<BTreeSet<_>>>()?;
+    let target = targets.pop_first();
+    target.filter(|_| targets.is_empty())
+}
+
+fn package_file(root: &Path, folder: &str, base: &str) -> Result<Option<String>, String> {
+    let parts: Vec<&str> = base.split('/').collect();
+    if base.starts_with('#') || parts.iter().any(|part| matches!(*part, "" | "." | "..")) {
+        return Ok(None);
+    }
+    let named = parts.len().min(if base.starts_with('@') { 2 } else { 1 });
+    let (name, inside) = (parts[..named].join("/"), parts[named..].join("/"));
+    let is_mapped = |package: &Value| !package["exports"].is_null();
+    let path = |dir: &Path, file: &str| {
+        crate::git::path_text(&dir.join(file))
+            .map(str::to_owned)
+            .map_err(|error| error.to_string())
+    };
+    for dir in Path::new(folder).ancestors() {
+        let own = path(dir, "package.json")?;
+        let package = manifest(root, &own)?;
+        if package["name"] == *name && is_mapped(&package) {
+            return Err(format!("{own} maps its own files"));
+        }
+    }
+    for dir in Path::new(folder).ancestors() {
+        if dir.ends_with("node_modules") {
+            continue;
+        }
+        let plain = path(dir, &format!("node_modules/{base}"))?;
+        let mut files = [plain.clone(), format!("{plain}.json")];
+        let mut request = format!("./{inside}");
+        let extensionless = !base.ends_with(".json");
+        if extensionless {
+            files.reverse();
+        }
+        let own = path(dir, &format!("node_modules/{name}/package.json"))?;
+        let package = manifest(root, &own)?;
+        if !package["typesVersions"].is_null() {
+            return Err(format!("{own} maps its files"));
+        }
+        if is_mapped(&package) {
+            let target = mapped(&package["exports"], &request);
+            if extensionless {
+                request.push_str(".json");
+            }
+            return match first_entry(root, &files[..1])? {
+                Some(file) if target == Some(request) => Ok(Some(file.clone())),
+                _ => Err(format!("{own} maps its files")),
+            };
+        }
+        match first_entry(root, &files)? {
+            Some(file) if extensionless && *file == plain => {
+                return Err(format!("the compiler does not read {file}"));
+            }
+            Some(file) => return Ok(Some(file.clone())),
+            None => {}
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn base_file(root: &Path, from: &str, base: &str) -> Result<String, String> {
     if base.starts_with('/') {
         return Err(format!("absolute settings base {base} is not supported"));
     }
     let folder = from.rsplit_once('/').map_or("", |(dir, _)| dir);
-    for dir in Path::new(folder).ancestors() {
-        let relative = base.starts_with("./") || base.starts_with("../");
-        let request = if relative {
-            base.to_owned()
-        } else {
-            format!("node_modules/{base}")
-        };
-        let folder = crate::git::path_text(dir).map_err(|e| e.to_string())?;
-        let path =
-            crate::covered::project_path(folder, &request).ok_or("base leaves the project")?;
-        for candidate in [path.clone(), format!("{path}.json")] {
-            if crate::git::is_project_file(root, &candidate) {
-                return Ok(candidate);
-            }
+    let found = if base.contains('\\') {
+        Ok(None)
+    } else if base.starts_with("./") || base.starts_with("../") {
+        let path = crate::covered::project_path(folder, base).ok_or("base leaves the project")?;
+        let mut files = vec![path.clone()];
+        if !path.ends_with(".json") {
+            files.push(format!("{path}.json"));
         }
-        if relative {
-            break;
-        }
+        first_entry(root, &files).map(|file| file.cloned())
+    } else {
+        package_file(root, folder, base)
+    };
+    let refused = format!("cannot resolve settings base {base}");
+    match found {
+        Ok(Some(file)) => Ok(file),
+        Ok(None) => Err(refused),
+        Err(why) => Err(format!("{refused}: {why}")),
     }
-    Err(format!("cannot resolve settings base {base}"))
 }
 
 pub fn settings(root: &Path, file: &str) -> Result<String, String> {
