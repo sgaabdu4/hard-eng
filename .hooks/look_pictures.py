@@ -201,7 +201,7 @@ class Pictures:
     def held(self, records: list[dict[str, object]]) -> list[Held]:
         """The entries that each record judged, with their pictures; a skipped entry was not judged. A carried entry takes its read name from the file names of the entries that these records read."""
         names = {
-            _stored_picture(item)[0]
+            read_name(item)
             for record in records
             for item in cast(list[dict[str, object]], record.get("images", []))
             if not carried(item)
@@ -255,8 +255,13 @@ def carried(item: Mapping[str, object]) -> bool:
     return "carried_from" in item
 
 
+def read_name(item: Mapping[str, object]) -> str:
+    """The file name that the picture of a stored entry had when its run read it (see `renamed_entry`)."""
+    return str(item.get("read_as") or item.get("file"))
+
+
 def _stored_picture(item: dict[str, object]) -> Picture:
-    file = str(item.get("read_as") or item.get("file"))
+    file = read_name(item)
     shown = str(item.get("picture") or "")
     return file, shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
 
@@ -268,8 +273,8 @@ def shown_picture(picture: Picture) -> str:
 
 
 def renamed_entry(item: dict[str, object], file: str) -> dict[str, object]:
-    """A stored image entry under a new file name; `read_as` keeps the name that it had, by which `_stored_picture` knows its read."""
-    return {**item, "file": file, "read_as": item.get("read_as") or item.get("file")}
+    """A stored image entry under a new file name; `read_as` keeps the name that its run read (see `read_name`)."""
+    return {**item, "file": file, "read_as": read_name(item)}
 
 
 def same_picture(stored: Picture, new: Picture) -> int:
