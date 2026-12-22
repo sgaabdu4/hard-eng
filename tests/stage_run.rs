@@ -4,7 +4,7 @@ mod scratch;
 mod sealed;
 
 use fake_host::{Reply, serve};
-use hard_eng::host::{Host, Limits, Next, Stop};
+use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, identity};
 use hard_eng::stage_host::job_spec;
@@ -955,7 +955,10 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "stage: base-push".into(),
             "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
-            "requests of the pushed commit: not read".into(),
+            absent(
+                "requests of the pushed commit",
+                &format!("/repos/owner/name/commits/{pushed}/pulls?per_page=100"),
+            ),
             "jobs: 0".into(),
         ],
     );
@@ -979,7 +982,12 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         ),
         format!("candidate: {head}"),
         "compare of before and the request head: status diverged, merge base is before: no".into(),
-        "runs of the request head: not read".into(),
+        absent(
+            "runs of the request head",
+            &format!(
+                "/repos/owner/name/actions/runs?head_sha={head}&event=pull_request&per_page=100"
+            ),
+        ),
         "jobs: 1".into(),
         "job js-types: run no-prior".into(),
         format!("gap {head} - runs: the reply is missing, unreadable or cut short"),
@@ -1004,7 +1012,10 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "runs of the request head: 1".into(),
             "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
             "jobs of run 200 attempt 1: 0".into(),
-            "archives of run 200: not read".into(),
+            absent(
+                "archives of run 200",
+                "/repos/owner/name/actions/runs/200/artifacts?per_page=100",
+            ),
             "jobs: not read".into(),
         ],
     );
@@ -1098,7 +1109,10 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "compare of before and the request head: status ahead, merge base is before: yes".into(),
             "runs of the request head: 1".into(),
             "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
-            "jobs of run 200 attempt 1: not read".into(),
+            absent(
+                "jobs of run 200 attempt 1",
+                "/repos/owner/name/actions/runs/200/attempts/1/jobs?per_page=100",
+            ),
             "archives of run 200: 3".into(),
             "archive check attempt 1: read, 2 files, 1 records".into(),
             "archive verify attempt 1: expired".into(),
@@ -1107,6 +1121,12 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
+}
+
+fn absent(list: &str, path: &str) -> String {
+    format!(
+        "{list}: not read, GET {path}: the host answered 404. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
+    )
 }
 
 fn run_entry(id: u64, path: &str, attempt: u32, head: &str, tree: &str) -> Value {
@@ -1215,22 +1235,25 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
     ));
     let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
     let mut want = start.clone();
-    want.push("requests of the pushed commit: 100, cut".to_owned());
-    want.extend((1..=100).map(|number| {
-        format!("request {number}: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1")
-    }));
-    want.push("jobs: 0".to_owned());
+    let pulls = format!("/repos/owner/name/commits/{pushed}/pulls?per_page=100");
+    want.extend([
+        format!("requests of the pushed commit: not read, GET {pulls}: the host gave 100 items, a full page, so the answer is not read in full. Next step: ask for a program that reads more than one page."),
+        "jobs: 0".to_owned(),
+    ]);
     assert_eq!(lines, want);
     assert_eq!(
         targets,
         vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
     );
 
-    for (link, cut) in [
-        ("<http://127.0.0.1:{port}/?page=2>; rel=\"next\"", "cut"),
+    for (link, cause) in [
+        (
+            "<http://127.0.0.1:{port}/?page=2>; rel=\"next\"",
+            "the host gave 1 items and names a next page, so the answer is not read in full. Next step: ask for a program that reads more than one page.",
+        ),
         (
             "<http://127.0.0.1:{port}/?page=2>; rel=\"next",
-            "Link header not read",
+            "the Link header of the host cannot be read, so it is not known if a next page exists, and the answer is not read in full.",
         ),
     ] {
         let mut world = whole_world(&repo)?;
@@ -1238,8 +1261,7 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
         let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
         let mut want = start.clone();
         want.extend([
-            format!("requests of the pushed commit: 1, {cut}"),
-            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
+            format!("requests of the pushed commit: not read, GET {pulls}: {cause}"),
             "jobs: 0".to_owned(),
         ]);
         assert_eq!(lines, want, "{link}");
@@ -1750,12 +1772,15 @@ fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tr
 fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-limits")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
-    let want = |word: &str| {
+    let want = |cause: &str, word: &str| {
         vec![
             "stage: base-push".to_owned(),
             "pushed commits: 1, the first parent below them is before: yes".to_owned(),
             format!("pushed tree: {}", repo.tree),
-            "requests of the pushed commit: not read".to_owned(),
+            format!(
+                "requests of the pushed commit: not read, GET /repos/owner/name/commits/{}/pulls?per_page=100: no whole answer was read ({cause}).",
+                repo.pushed
+            ),
             "jobs: 0".to_owned(),
             format!("stage: refused, {word}"),
         ]
@@ -1764,12 +1789,12 @@ fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(),
     slow.pause = Duration::from_secs(1);
     slow.limits = Limits::new(Duration::from_millis(250), 10, 1024 * 1024);
     let (lines, targets) = reported(&repo, slow, &push, Some(Vec::new()))?;
-    assert_eq!(lines, want("time-limit"));
+    assert_eq!(lines, want("time-limit", "time-limit"));
     assert_eq!(targets.len(), 1);
     let mut large = whole_world(&repo)?;
     large.limits = Limits::new(Duration::from_secs(60), 10, 64);
     let (lines, targets) = reported(&repo, large, &push, Some(Vec::new()))?;
-    assert_eq!(lines, want("byte-limit"));
+    assert_eq!(lines, want("over-cap", "byte-limit"));
     assert_eq!(targets.len(), 1);
     Ok(())
 }
@@ -3121,8 +3146,7 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
         }
     })?;
     let host = Host::new(fake.address(), true, "token".into());
-    let (pulls, next) = host.commit_pulls(REPO, HEAD)?;
-    assert_eq!(next, Next::No);
+    let pulls = host.commit_pulls(REPO, HEAD)?;
     let read: Vec<_> = pulls
         .iter()
         .map(|pull| {
@@ -3615,7 +3639,9 @@ fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_c
         "stage: base-push".to_owned(),
         "pushed commits: 1, the first parent below them is before: yes".to_owned(),
         format!("pushed tree: {tree}"),
-        "requests of the pushed commit: not read".to_owned(),
+        format!(
+            "requests of the pushed commit: not read, GET /repos/owner/name/commits/{pushed}/pulls?per_page=100: no whole answer was read (over-cap)."
+        ),
         "jobs: not read".to_owned(),
         "stage: refused, byte-limit".to_owned(),
         "kept: 1 replies, 0 not kept".to_owned(),
