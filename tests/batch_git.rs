@@ -216,12 +216,19 @@ fn every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order() -> Tested
     let ids = commits.ids()?;
     let id = |place: usize| ids[place].as_str();
     let tree = tree_of(&root, id(first))?;
+    let own = ["-c", "user.name=f", "-c", "user.email=f@example.invalid"];
+    let make = ["tag", "-a", "-m", "own", "release", id(work)];
+    git(&root, &[&own[..], &make[..]].concat())?;
+    let tag = String::from_utf8(git(&root, &["rev-parse", "release"])?)?;
+    let tag = tag.trim();
+    assert_ne!(tag, id(work));
     let lost = "1".repeat(40);
     let short = id(main).get(..39).ok_or("short id")?;
     for (row, base, heads, wanted) in [
         ("a branch name", "c1", vec![id(work)], vec![BadCommit(Base)]),
         ("a lost base", &lost, vec![id(work)], vec![NotLocal(Base)]),
         ("a tree", id(main), vec![&tree], vec![NotLocal(Member(1))]),
+        ("a tag", id(main), vec![tag], vec![NotLocal(Member(1))]),
         (
             "one of each",
             id(cross),
@@ -545,14 +552,21 @@ fn a_conflict_for_which_git_lists_no_file_names_the_folder_of_its_message() -> T
         own.map(|(place, folder)| (format!("{folder}/f{place}.ts"), text(place)))
             .collect()
     };
-    let old = at(["x"; 4]);
+    let old = changed(&at(["x"; 4]), &[("both.ts", &nine(&[]))]);
     let base = commit(&mut commits, &[], &old);
-    let split = commit(&mut commits, &[base], &at(["y", "y", "z", "z"]));
+    let moved = changed(
+        &at(["y", "y", "z", "z"]),
+        &[("both.ts", &nine(&[(1, "a")]))],
+    );
+    let split = commit(&mut commits, &[base], &moved);
     let other = commit(&mut commits, &[base], &changed(&old, &[("k.ts", "k\n")]));
     let adds = commit(
         &mut commits,
         &[base],
-        &changed(&old, &[("x/new.ts", "new\n")]),
+        &changed(
+            &old,
+            &[("x/new.ts", "new\n"), ("both.ts", &nine(&[(9, "c")]))],
+        ),
     );
     let ids = commits.ids()?;
     for (first, last) in [(split, adds), (adds, split)] {
@@ -563,6 +577,39 @@ fn a_conflict_for_which_git_lists_no_file_names_the_folder_of_its_message() -> T
         ];
         let (answer, _) = end_of(&root, &ids[base], &given)?;
         let wanted = aside("c", &ids[last], &["x"], With::Member("a".into()));
+        assert_eq!(asides(&answer), [wanted], "{answer:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_conflict_for_which_git_lists_no_file_names_each_path_of_its_message() -> Tested {
+    let root = scratch("batch-git-two-to-one")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let text = |place: usize| format!("file {place}\n").repeat(5);
+    let at = |first: &str, second: &str| -> Files {
+        let own = [first, first, second, second].into_iter().enumerate();
+        own.map(|(place, folder)| (format!("{folder}/f{place}.ts"), text(place)))
+            .collect()
+    };
+    let old = at("w", "x");
+    let base = commit(&mut commits, &[], &old);
+    let moves = commit(&mut commits, &[base], &at("y", "y"));
+    let other = commit(&mut commits, &[base], &changed(&old, &[("k.ts", "k\n")]));
+    let two = [("w/new.ts", "1\n"), ("x/new.ts", "2\n")];
+    let adds = commit(&mut commits, &[base], &changed(&old, &two));
+    let ids = commits.ids()?;
+    for (first, last) in [(adds, moves), (moves, adds)] {
+        let given = [
+            ready("a", &ids[first]),
+            ready("b", &ids[other]),
+            ready("c", &ids[last]),
+        ];
+        let (answer, _) = end_of(&root, &ids[base], &given)?;
+        let paths = ["w/new.ts", "x/new.ts", "y/new.ts"];
+        // No member lists `y/new.ts`, so no cause is proved.
+        let with = one_of(&["a", "b"], false)?;
+        let wanted = aside("c", &ids[last], &paths, with);
         assert_eq!(asides(&answer), [wanted], "{answer:?}");
     }
     Ok(())
@@ -695,10 +742,11 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
         let dir = scratch(&format!("batch-git-starts-{count}"))?;
         let root = dir.join("repo");
         let mut commits = Commits::new(&root, "sha1")?;
-        let base = commit(&mut commits, &[], &files(&[("a", "a\n")]));
+        let old = commit(&mut commits, &[], &files(&[("a", "a\n")]));
+        commit(&mut commits, &[old], &files(&[("a", "new\n")]));
         for place in 0..count {
             let own = files(&[("a", "a\n"), (&format!("m{place}"), "own\n")]);
-            commit(&mut commits, &[base], &own);
+            commit(&mut commits, &[old], &own);
         }
         let ids = commits.ids()?;
         let temp = dir.join("temp");
@@ -708,7 +756,7 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
             &dir,
             &[
                 ("BATCH_ROOT", &shown(&root)),
-                ("BATCH_IDS", &ids.join(" ")),
+                ("BATCH_IDS", &ids[1..].join(" ")),
                 ("TMPDIR", &shown(&temp)),
             ],
         )?;
@@ -716,8 +764,137 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
         assert_eq!(joins.count(), count);
         let folders = starts.iter().filter(|start| start.contains(" init "));
         assert_eq!(folders.count(), 1);
+        let changes = starts.iter().filter(|start| start.contains(" diff "));
+        assert_eq!(changes.count(), count + 1, "the base move is read once");
         assert_eq!(fs::read_dir(&temp)?.count(), 0, "a folder is left");
     }
+    Ok(())
+}
+
+#[test]
+fn no_join_is_made_two_times_when_a_failed_check_starts_the_batch_again() -> Tested {
+    if let (Some(root), Ok(given)) = (std::env::var_os("AGAIN_ROOT"), std::env::var("AGAIN_IDS")) {
+        let root = Path::new(&root);
+        let ids: Vec<&str> = given.split(' ').collect();
+        let given: Vec<_> = ["a", "b", "d", "e", "c"]
+            .iter()
+            .zip(&ids[1..])
+            .map(|(name, head)| ready(name, head))
+            .collect();
+        let mut batch = read(root, ids[0], &given)?;
+        for _ in 0..12 {
+            let Answer::Check { tree, .. } = batch.answer()? else {
+                break;
+            };
+            let names = String::from_utf8(git(root, &["ls-tree", "--name-only", &tree])?)?;
+            let fails = ["b", "d"]
+                .iter()
+                .all(|name| names.lines().any(|one| one == *name));
+            let result = if fails {
+                Checked::Failed {
+                    jobs: vec!["types".into()],
+                }
+            } else {
+                Checked::Passed
+            };
+            batch.checked(&tree, result);
+        }
+        let out: Vec<String> = asides(&batch.answer()?)
+            .into_iter()
+            .map(|one| one.member.name)
+            .collect();
+        assert_eq!(out, ["d", "c"]);
+        return Ok(());
+    }
+    let dir = scratch("batch-git-again")?;
+    let root = dir.join("repo");
+    let mut commits = Commits::new(&root, "sha1")?;
+    let old = files(&[("shared", "old\n")]);
+    let base = commit(&mut commits, &[], &old);
+    let own = [("shared", "a\n"), ("b", "b\n"), ("d", "d\n"), ("e", "e\n")];
+    for one in own.iter().chain(&[("shared", "c\n")]) {
+        commit(&mut commits, &[base], &changed(&old, &[*one]));
+    }
+    let whole = commit(&mut commits, &[base], &files(&own));
+    let without_d = commit(&mut commits, &[base], &files(&[own[0], own[1], own[3]]));
+    let ids = commits.ids()?;
+    let starts = git_starts(
+        "no_join_is_made_two_times_when_a_failed_check_starts_the_batch_again",
+        &dir,
+        &[
+            ("AGAIN_ROOT", &shown(&root)),
+            ("AGAIN_IDS", &ids[..6].join(" ")),
+        ],
+    )?;
+    let joins: Vec<&str> = starts
+        .iter()
+        .filter_map(|start| start.split_once(" merge-tree "))
+        .map(|(_, join)| join)
+        .collect();
+    let c = tree_of(&root, &ids[5])?;
+    for onto in [whole, without_d] {
+        let join = format!("{} {c}", tree_of(&root, &ids[onto])?);
+        assert!(joins.iter().any(|one| one.ends_with(&join)), "{joins:?}");
+    }
+    let different: std::collections::BTreeSet<_> = joins.iter().collect();
+    assert_eq!(different.len(), joins.len(), "{joins:?}");
+    Ok(())
+}
+
+#[test]
+fn no_attribute_file_of_the_person_or_the_machine_takes_part() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    if let (Some(root), Ok(given)) = (std::env::var_os("OWN_ROOT"), std::env::var("OWN_IDS")) {
+        let ids: Vec<&str> = given.split(' ').collect();
+        let given = [ready("a", ids[1]), ready("c", ids[2])];
+        let (answer, _) = end_of(Path::new(&root), ids[0], &given)?;
+        let wanted = aside("c", ids[2], &["union.ts"], With::Member("a".into()));
+        assert_eq!(asides(&answer), [wanted]);
+        return Ok(());
+    }
+    let dir = scratch("batch-git-person")?;
+    let root = dir.join("repo");
+    let mut commits = Commits::new(&root, "sha1")?;
+    let base = commit(&mut commits, &[], &files(&[("union.ts", "old\n")]));
+    for word in ["a\n", "c\n"] {
+        commit(&mut commits, &[base], &files(&[("union.ts", word)]));
+    }
+    let ids = commits.ids()?;
+    fs::create_dir_all(dir.join(".config/git"))?;
+    fs::write(dir.join(".config/git/attributes"), "* merge=union\n")?;
+    let machine = dir.join("machine");
+    let found = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()?;
+    let real = String::from_utf8(found.stdout)?;
+    let wrapper = dir.join("git");
+    // Git itself says which attribute file of the machine it reads for each join.
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *' merge-tree '*) echo \"join $('{0}' var GIT_ATTR_SYSTEM)\" >> '{1}';; esac\nexec '{0}' \"$@\"\n",
+        real.trim(),
+        shown(&machine)
+    );
+    fs::write(&wrapper, script)?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let child = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "no_attribute_file_of_the_person_or_the_machine_takes_part",
+        ])
+        .env(
+            "PATH",
+            format!("{}:{}", shown(&dir), std::env::var("PATH")?),
+        )
+        .env("HOME", &dir)
+        .env("OWN_ROOT", &root)
+        .env("OWN_IDS", ids.join(" "))
+        .output()?;
+    assert!(child.status.success(), "{child:?}");
+    let machine = fs::read_to_string(machine)?;
+    assert!(
+        !machine.is_empty() && machine.lines().all(|line| line == "join "),
+        "{machine}"
+    );
     Ok(())
 }
 
