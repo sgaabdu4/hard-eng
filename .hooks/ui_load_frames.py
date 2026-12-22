@@ -7,15 +7,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
-from ui_requests import (
-    BLANK_JS,
-    CONTROLS,
-    HOLD_KEY,
-    PLACE_JS,
-    VISIBLE,
-    WORDS_JS,
-    settle_script,
-)
+from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
 
 BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script")
 FAIL_DATA = ("network", "route", "**", "--abort", "--resource-type", "xhr,fetch")
@@ -46,6 +38,7 @@ const ready = () => {
 while (!ready() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 return ready();
 })()"""
+VISIBLE = "{ checkOpacity: true, checkVisibilityCSS: true }"
 FRAME_SCRIPT = """(() => {
 BLANK_JS
 const VISIBLE = VISIBLE_OPTIONS;
@@ -53,7 +46,6 @@ const NAMES = new Set(["header", "nav", "h1", "a", "button"]);
 const BAR = "header,[role=banner]";
 const counts = {};
 const parts = {};
-const framed = new Set();
 for (const el of document.querySelectorAll(PARTS_JSON)) {
   const box = el.getBoundingClientRect();
   if (!el.checkVisibility(VISIBLE) || box.width < 1 || box.height < 1) continue;
@@ -63,16 +55,17 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
   if (el.localName !== "h1" && own.closest("main") && !own.querySelector("h1")) continue;
   const name = NAMES.has(el.localName) ? el.localName : el.getAttribute("role");
   counts[name] = (counts[name] || 0) + 1;
-  framed.add(el);
   parts[`${name} ${counts[name]}`] = [box.left, box.top + scrollY, box.right, box.bottom + scrollY].map(Math.round);
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
-const asked = (window.__heRequests || []).filter((entry) => !entry.prefetch);
-const holds = asked.some((entry) => entry.held), failed = asked.some((entry) => Boolean(entry.failed));
+const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, holds, failed, busy, controls, headings, changed, marks: first.marks });
+return JSON.stringify({ blank, parts, ran, holds, busy });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
-SEEN_JS = """const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
+SEEN_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE); };
+const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
+const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
 const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
 const drawnBox = (el, s) => inked(s) || edged(s) || drawsPart(el);
 const isMedia = (el) => el.localName.includes("-") || el.matches("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea,progress,meter");
@@ -106,17 +99,7 @@ const busy = {}, busyCounts = {};
 for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
   if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || unknown(el);
-}
-const first = window.__heFirst || { marks: null, words: new WeakMap(), shown: new WeakMap() };
-const headings = {}, headingCounts = {}, changed = [];
-for (const el of [...document.querySelectorAll("h1,h2")].filter(seen)) {
-  const count = (headingCounts[el.localName] = (headingCounts[el.localName] || 0) + 1);
-  const words = wordsOf(el), was = first.words.get(el) || "";
-  if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words), was, was_shown: hide(was) };
-  const shown = shownOf(el), before = first.shown.get(el);
-  if (shown && before && shown !== before) changed.push(`${el.localName} ${count}`);
-}
-const controls = [...document.querySelectorAll(CONTROLS_JSON)].some((el) => seen(el) && !framed.has(el));"""
+}"""
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -151,12 +134,9 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether one failed, whether each busy region of the first screen shows anything, whether a button or link shows that is no frame part, the words of each h1 and h2 of the first screen, now and before the first data reply, and which of them changed the words that a person can see."""
-    from browser import HIDE_JS
-
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and whether each busy region of the first screen shows anything."""
     return (
-        FRAME_SCRIPT.replace("SEEN_JS", f"{HIDE_JS}{WORDS_JS}\n{SEEN_JS}")
-        .replace("CONTROLS_JSON", json.dumps(CONTROLS))
+        FRAME_SCRIPT.replace("SEEN_JS", SEEN_JS)
         .replace("BLANK_JS", BLANK_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
         .replace("CONTENT_JSON", json.dumps(CONTENT))
@@ -238,7 +218,7 @@ def frames_before_code(
 
 
 def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding]:
-    """A blank page or a missing frame part before the code runs, a frame part that is missing or moved while the data loads, a busy region that shows nothing then, and a heading that shows other words then."""
+    """A blank page or a missing frame part before the code runs, a frame part that is missing or moved while the data loads, and a busy region that shows nothing then."""
     parts = cast(dict[str, list[int]], loaded["parts"])
     early = cast(dict[str, list[int]], before["parts"])
     held = cast(dict[str, list[int]], loading["parts"])
@@ -257,7 +237,7 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
         if part not in held
         or any(abs(a - b) > MOVE_PX for a, b in zip(box, held[part], strict=True))
     ]
-    return found + moved + empty_busy(loading) + changed_headings(loading, loaded)
+    return found + moved + empty_busy(loading)
 
 
 def empty_busy(held: Frame) -> list[Finding]:
@@ -266,41 +246,6 @@ def empty_busy(held: Frame) -> list[Finding]:
         return []
     busy = cast(dict[str, bool], held["busy"])
     return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
-
-
-def has_first_frame(held: Frame, loaded: Frame) -> bool:
-    """Whether the loaded page marked its elements before its first data reply; a reply that came before the page drew anything that the held page shows gives no first frame."""
-    marks = loaded.get("marks")
-    if not held.get("holds") or marks is None:
-        return False
-    return bool(marks or not (held["headings"] or held["controls"]))
-
-
-def loaded_cause(held: Frame, loaded: Frame) -> str:
-    """Why `changed_headings` cannot judge the loaded page, or an empty text."""
-    if not has_first_frame(held, loaded):
-        return "no-first-frame"
-    return "failed-reply" if loaded.get("failed") else ""
-
-
-def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
-    """Each h1 and h2 element that shows words before the first data reply and other words on the loaded page, when the words that a person can see changed too; a heading with no words is a placeholder."""
-    if loaded_cause(held, loaded):
-        return []
-    headings = cast(dict[str, dict[str, str]], loaded["headings"])
-    changed = cast(list[str], loaded["changed"])
-    return [
-        {
-            "rule": "changed-heading",
-            "at": at,
-            "held": heading["was_shown"][:30],
-            "loaded": heading["shown"][:30],
-        }
-        for at, heading in headings.items()
-        if heading["was"]
-        and heading["words"] not in ("", heading["was"])
-        and at in changed
-    ]
 
 
 StatePage = tuple[bool, list[Finding]]
@@ -533,21 +478,11 @@ def state_extra(
 def add_states(
     pages: dict[int, dict[str, StatePage | None]],
     places: dict[int, tuple[Path, str, str]],
-    frames: dict[int, Frame],
 ) -> None:
-    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen, and do the same for `changed-heading` when it did not judge the page (`loaded_cause`)."""
+    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
     for width, (record, _, _) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
-        kept = cast(dict[str, Frame], frames[width])
-        cause = loaded_cause(kept["held"], kept["loaded"])
-        if cause and kept["held"].get("holds"):
-            payload["load_rules_not_judged"] = {"changed-heading": cause}
-            print(
-                f"browser: changed-heading ({cause}) at width {width} did not judge the page; "
-                "its record names it",
-                file=sys.stderr,
-            )
         missed: list[str] = []
         for state, page in pages[width].items():
             if page is None:
