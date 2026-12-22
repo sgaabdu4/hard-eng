@@ -3,7 +3,7 @@ use super::{Entry, Repair, Unnamed, join, sha256_hex, unnamed};
 use crate::plain::Object;
 use crate::tsc::{self, INSTALLED_VALUES, Place};
 use crate::work::has_modules_folder;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -13,33 +13,53 @@ pub(crate) type Verdicts = BTreeMap<String, Option<Unnamed>>;
 enum Kind {
     Installed,
     Jsconfig,
-    Root,
-    Loose,
-    Package,
-    Manifest,
+    OtherSettings,
+    OtherManifest,
+    Main,
 }
 
 const ONLY_TESTS_READ: [(Kind, &str); 4] = [
     (Kind::Installed, "the compiler opens no installed settings"),
     (Kind::Jsconfig, "the type job starts at tsconfig.json"),
-    (Kind::Root, "the type job starts in a package"),
-    (Kind::Loose, "the type job starts at the root of a package"),
+    (
+        Kind::OtherSettings,
+        "the type job starts at the root of a picked package",
+    ),
+    (
+        Kind::OtherManifest,
+        "the folder is not the project root, a picked package or its dependency",
+    ),
 ];
 
-fn kind(prefix: &str, path: &str, has: impl Fn(&str) -> bool) -> Kind {
-    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+pub(crate) struct Packages<'a> {
+    pub picked: &'a BTreeSet<String>,
+    pub closure: &'a BTreeSet<String>,
+}
+
+fn kind(file: Option<&str>, path: &str, packages: &Packages<'_>) -> Kind {
+    let (dir, name) = file.map_or((None, path.rsplit('/').next().unwrap_or(path)), |file| {
+        let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+        (Some(dir), name)
+    });
+    let is_in = |found: &BTreeSet<String>| dir.is_some_and(|dir| found.contains(dir));
     match name {
         _ if has_modules_folder(path) => Kind::Installed,
-        "package.json" => Kind::Manifest,
         "jsconfig.json" => Kind::Jsconfig,
-        _ if dir == prefix => Kind::Root,
-        _ if !has(&join(dir, "package.json")) => Kind::Loose,
-        _ => Kind::Package,
+        "tsconfig.json" if !is_in(packages.picked) => Kind::OtherSettings,
+        "package.json" if dir != Some("") && !is_in(packages.closure) => Kind::OtherManifest,
+        _ => Kind::Main,
     }
 }
 
-pub(crate) fn type_job_reads(prefix: &str, path: &str, verdicts: &Verdicts) -> bool {
-    let kind = kind(prefix, path, |file| verdicts.contains_key(file));
+fn in_project<'a>(prefix: &str, path: &'a str) -> Option<&'a str> {
+    if prefix.is_empty() {
+        return Some(path);
+    }
+    path.strip_prefix(prefix)?.strip_prefix('/')
+}
+
+pub(crate) fn type_job_reads(prefix: &str, path: &str, packages: &Packages<'_>) -> bool {
+    let kind = kind(in_project(prefix, path), path, packages);
     !ONLY_TESTS_READ.iter().any(|(only, _)| *only == kind)
 }
 
@@ -99,13 +119,7 @@ pub(super) fn verdicts(top: &Path, prefix: &str, entries: &[Entry]) -> Result<Ve
         {
             continue;
         }
-        let own = if prefix.is_empty() {
-            Some(path)
-        } else {
-            path.strip_prefix(prefix)
-                .and_then(|rest| rest.strip_prefix('/'))
-        };
-        let (root, before, file) = match own {
+        let (root, before, file) = match in_project(prefix, path) {
             Some(file) => (project.as_path(), prefix, file),
             None => (top, "", path),
         };

@@ -8,7 +8,7 @@ use crate::jobs;
 use crate::store::Store;
 use crate::tools::sha256_hex;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
-pub(crate) use disk::Disk;
+pub(crate) use disk::{Disk, Packages};
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -242,10 +242,11 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
         &closure,
     )
     .map_err(Unnamed::in_settings)?;
-    if let Some(cause) = folders_of(&closure)
-        .iter()
-        .find_map(|dir| disk.type_fault(&join(dir, "package.json")))
-    {
+    let packages = Packages {
+        picked: &BTreeSet::new(),
+        closure: &closure,
+    };
+    if let Some(cause) = disk.type_fault(&packages) {
         return Err(cause.clone());
     }
     let fault = disk.fault().cloned();
@@ -325,6 +326,7 @@ pub(crate) struct Check<'a> {
     pub base: &'a str,
     pub bun: &'a str,
     pub disk: &'a Disk,
+    pub pick: &'a graph::Pick,
     pub files: &'a [String],
 }
 
@@ -353,11 +355,20 @@ fn check_settings(inputs: &Check<'_>, text: &mut Text) -> Result<(), Unnamed> {
             dirs.insert(text_of(dir)?.to_owned());
         }
     }
-    for dir in &dirs {
-        for name in SETTINGS {
-            if let Some(cause) = inputs.disk.type_fault(&join(dir, name)) {
-                return Err(cause.clone());
-            }
+    if inputs.disk.fault().is_some() {
+        let picked = inputs
+            .pick
+            .packages()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let closure = graph::with_dependencies(root, &picked);
+        let packages = Packages {
+            picked: &picked,
+            closure: closure.as_ref().unwrap_or(&picked),
+        };
+        if let Some(cause) = inputs.disk.type_fault(&packages) {
+            return Err(cause.clone());
         }
     }
     let mut wanted = config_paths(root, &dirs);
