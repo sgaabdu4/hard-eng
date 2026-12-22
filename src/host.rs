@@ -742,9 +742,13 @@ fn listed<T>(
         )));
     }
     if !whole(total, items.len(), next) {
+        let counted = |count: u64| match count {
+            1 => "1 item".to_owned(),
+            count => format!("{count} items"),
+        };
         let gave = match total {
-            Some(total) => format!("lists {total} items, gave {}", items.len()),
-            None => format!("gave {} items", items.len()),
+            Some(total) => format!("lists {}, gave {}", counted(total), items.len()),
+            None => format!("gave {}", counted(items.len() as u64)),
         };
         let more = match (next, total) {
             (Next::Yes, _) => " and names a next page",
