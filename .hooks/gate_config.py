@@ -5,7 +5,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import NotRequired, Required, TypedDict
 
 from dependency_graph import (
     changed_entries,
@@ -101,17 +101,18 @@ Group = TypedDict(
 GateConfig = TypedDict(
     "GateConfig",
     {
-        "packages": list[Group],
-        "shared": list[Gate],
-        "version": NotRequired[int],
-        "scan_git_history": NotRequired[bool],
-        "shipping": NotRequired[JsonObject],
-        "browser": NotRequired[JsonObject],
-        "e2e": NotRequired[JsonObject],
-        "nightly_e2e": NotRequired[JsonObject],
-        "text_walls": NotRequired[JsonObject],
-        "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
+        "packages": Required[list[Group]],
+        "shared": Required[list[Gate]],
+        "version": int,
+        "scan_git_history": bool,
+        "shipping": JsonObject,
+        "browser": JsonObject,
+        "e2e": JsonObject,
+        "nightly_e2e": JsonObject,
+        "text_walls": JsonObject,
+        "file_size_exceptions": dict[str, dict[str, str]],
     },
+    total=False,
 )
 
 LANGUAGES = {
