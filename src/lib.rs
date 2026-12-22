@@ -1,5 +1,6 @@
 mod analyzer;
 pub mod batch;
+pub mod batch_git;
 pub mod blocked;
 pub mod booking;
 pub mod bunfig;
