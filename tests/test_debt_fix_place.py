@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -39,7 +39,7 @@ ADOPT = "run `python3 .hooks/hard-eng.py adopt`"
 IN_BASE = "in a separate pull request into the base branch"
 AGAIN = ". After it merges, run `python3 .hooks/hard-eng.py update-pr` again"
 ALSO = f"{IN_BASE}. In that pull request, also "
-RECORDED = "fix 3 of the findings that hard-eng.debt.json records, then "
+RECORDED = "fix 3 of the lines that hard-eng.debt.json records, then "
 ON_BASE = IN_BASE + AGAIN
 COUNTED = f"{ALSO}{ADOPT} and commit its changes{AGAIN}"
 CUT = f"{ALSO}{RECORDED}{ADOPT} and commit its changes{AGAIN}"
@@ -244,6 +244,12 @@ def test_a_pull_request_of_the_default_branch_itself_takes_the_fix_in_a_new_join
     assert judged(project, "origin/develop") == ""
 
 
+def landed_on_develop(folder: Path, forge: str) -> AbstractContextManager[object]:
+    """CI judges a push that is on develop already."""
+    pushed = {**ci_env(folder, forge, push=True), "GITHUB_REF_NAME": "develop"}
+    return mock.patch.dict(os.environ, pushed)
+
+
 @pytest.mark.parametrize("forge", ["github", "gitlab"])
 @pytest.mark.parametrize("direct", [True, False], ids=["direct", "join-branch"])
 def test_a_landed_join_takes_the_fix_in_a_pull_request_of_its_own(
@@ -260,8 +266,7 @@ def test_a_landed_join_takes_the_fix_in_a_pull_request_of_its_own(
         amend_debt(project)
         git(project, "switch", "-q", "develop")
         git(project, "merge", "-q", "--ff-only", "join")
-    landed = {**ci_env(tmp_path, forge, push=True), "GITHUB_REF_NAME": "develop"}
-    with mock.patch.dict(os.environ, landed):
+    with landed_on_develop(tmp_path, forge):
         state = debt_rules.judged_state(project, develop, True)
         assert state == "landed join, a share"
         shown = judged(project, develop)
@@ -299,8 +304,7 @@ def test_a_landed_join_that_holds_fixed_lines_names_no_count(
     git(project, "commit", "-q", "--no-edit")
     git(project, "switch", "-q", "develop")
     git(project, "merge", "-q", "--ff-only", "join")
-    landed = {**ci_env(tmp_path, forge, push=True), "GITHUB_REF_NAME": "develop"}
-    with mock.patch.dict(os.environ, landed):
+    with landed_on_develop(tmp_path, forge):
         shown = judged(project, develop)
     if fault:
         assert shown == f"{NEVER.partition('; ')[0]}; {OLDER}\n{OLD_LACKS}"

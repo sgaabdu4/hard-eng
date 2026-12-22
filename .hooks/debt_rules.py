@@ -494,7 +494,7 @@ def share_there(branch: str, held: str, share: int) -> str:
     place = f"in a separate pull request into {branch}"
     if held in {"no record", "a mark"}:
         return place
-    owed = f"fix {share} of the findings that {DEBT_FILE} records, then "
+    owed = f"fix {share} of the lines that {DEBT_FILE} records, then "
     return f"{place}. In that pull request, also {owed if share else ''}run {ADOPT} and commit its changes"
 
 
