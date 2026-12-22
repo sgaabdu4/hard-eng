@@ -65,7 +65,7 @@ pub enum Owner {
     AgentApp,
 }
 
-/// Both lists come from the base branch, never from the record.
+/// Both lists come from the base branch of now, never from the record.
 #[derive(Debug, Clone, Copy)]
 pub struct Known<'a> {
     pub approved: &'a [String],
@@ -311,12 +311,12 @@ pub struct Blocked {
 
 impl Blocked {
     pub fn new(facts: Facts, known: &Known<'_>) -> Result<Blocked, Problem> {
-        check(&facts, known)?;
-        let next = next(&facts);
+        check(&facts, Some(known))?;
+        let next = next(&facts, None);
         Ok(Blocked { facts, next })
     }
 
-    pub fn from_json(text_given: &str, known: &Known<'_>) -> Result<Blocked, Problem> {
+    pub fn from_json(text_given: &str) -> Result<Facts, Problem> {
         let node: Node = serde_json::from_str(text_given).map_err(|_| Problem::NotObject)?;
         let names = ["causes", "tree", "base", "settings", "done", "left", "next"];
         let [causes, tree, base, settings, done, left, next] =
@@ -329,12 +329,12 @@ impl Blocked {
             done: list(done, "done", read_done)?,
             left: list(left, "left", read_left)?,
         };
-        let record = Blocked::new(facts, known)?;
-        let derived = serde_json::to_string(&record.next)
+        check(&facts, None)?;
+        let derived = serde_json::to_string(&self::next(&facts, None))
             .and_then(|text| serde_json::from_str::<Node>(&text))
             .map_err(|_| Problem::Value("next"))?;
         require(*next == derived, Problem::Value("next"))?;
-        Ok(record)
+        Ok(facts)
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -350,7 +350,8 @@ impl Blocked {
     }
 }
 
-fn check(facts: &Facts, known: &Known<'_>) -> Result<(), Problem> {
+/// The lists bind a record that is built. A record that is read may be older than the lists.
+fn check(facts: &Facts, lists: Option<&Known<'_>>) -> Result<(), Problem> {
     let Facts {
         causes,
         tree,
@@ -359,8 +360,10 @@ fn check(facts: &Facts, known: &Known<'_>) -> Result<(), Problem> {
         done,
         left,
     } = facts;
-    let is_job = |name: &String| is_name(name) && known.jobs.contains(name);
-    let is_provider = |name: &String| is_name(name) && known.approved.contains(name);
+    let is_job =
+        |name: &String| is_name(name) && lists.is_none_or(|known| known.jobs.contains(name));
+    let is_provider =
+        |name: &String| is_name(name) && lists.is_none_or(|known| known.approved.contains(name));
     let mut order = Vec::new();
     for cause in causes {
         let (job, provider) = match cause {
@@ -401,20 +404,26 @@ fn check(facts: &Facts, known: &Known<'_>) -> Result<(), Problem> {
     require(causes.iter().all(is_left), Problem::Value("left"))
 }
 
-fn next(facts: &Facts) -> Vec<Next> {
+fn next(facts: &Facts, lists: Option<&Known<'_>>) -> Vec<Next> {
+    let is_approved = |name| lists.is_none_or(|known| known.approved.contains(name));
+    let is_listed = |name| lists.is_none_or(|known| known.jobs.contains(name));
     let mut runner = false;
     let mut sign_in = false;
     let mut wait = false;
     for cause in &facts.causes {
         match cause {
             Cause::RunnerStopped { .. } => runner = true,
+            Cause::Model { provider, .. } if !is_approved(provider) => {}
             Cause::Model { kind, .. } => match kind {
                 Kind::SignIn => sign_in = true,
                 Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence => wait = true,
             },
         }
     }
-    let free = facts.left.iter().any(|left| !left.needs_blocked);
+    let free = facts
+        .left
+        .iter()
+        .any(|left| !left.needs_blocked && is_listed(&left.job));
     let person = Owner::Person;
     let agent_app = Owner::AgentApp;
     [
@@ -541,13 +550,14 @@ pub struct Now<'a> {
     pub provider: Option<&'a str>,
 }
 
-/// `kept` points at records that the caller still has to read; no entry says that a job passed.
+/// Each job of the list now stands in one part. `kept` points at records that the caller still has to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Work {
     pub kept: Vec<Done>,
     pub again: Vec<String>,
     pub left_blocked: Vec<String>,
     pub left_free: Vec<String>,
+    pub next: Vec<Next>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -576,7 +586,7 @@ impl Refusal {
 }
 
 pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
-    let Ok(Blocked { facts, .. }) = Blocked::from_json(record, &now.known) else {
+    let Ok(facts) = Blocked::from_json(record) else {
         return Handoff::Refused(Refusal::Unreadable);
     };
     let Now {
@@ -603,18 +613,33 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
     if !may_run || !approved.iter().all(|name| is_name(name)) {
         return Handoff::Refused(Refusal::Provider);
     }
-    let (kept, again) = facts
+    let next = next(&facts, Some(known));
+    let mut done: BTreeMap<String, Done> = facts
         .done
         .into_iter()
-        .partition(|done: &Done| inputs.get(&done.job) == Some(&done.inputs));
-    let (blocked, free): (Vec<Left>, _) =
-        facts.left.into_iter().partition(|left| left.needs_blocked);
-    let names = |list: Vec<Left>| list.into_iter().map(|left| left.job).collect();
-    let again: Vec<Done> = again;
-    Handoff::Resume(Work {
-        kept,
-        again: again.into_iter().map(|done| done.job).collect(),
-        left_blocked: names(blocked),
-        left_free: names(free),
-    })
+        .map(|done| (done.job.clone(), done))
+        .collect();
+    let left: BTreeMap<String, bool> = facts
+        .left
+        .into_iter()
+        .map(|left| (left.job, left.needs_blocked))
+        .collect();
+    let mut work = Work {
+        kept: Vec::new(),
+        again: Vec::new(),
+        left_blocked: Vec::new(),
+        left_free: Vec::new(),
+        next,
+    };
+    let mut seen = BTreeSet::new();
+    for job in known.jobs.iter().filter(|job| seen.insert(*job)) {
+        let equal = |done: &Done| inputs.get(job) == Some(&done.inputs);
+        match (done.remove(job).filter(equal), left.get(job)) {
+            (Some(done), _) => work.kept.push(done),
+            (None, Some(true)) => work.left_blocked.push(job.clone()),
+            (None, Some(false)) => work.left_free.push(job.clone()),
+            (None, None) => work.again.push(job.clone()),
+        }
+    }
+    Handoff::Resume(work)
 }
