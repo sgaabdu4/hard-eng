@@ -93,19 +93,35 @@ pub enum Cause {
     Jobs(Vec<String>),
 }
 
+/// A cause is proved by a path that touches the conflict, or as the only change between a tree that
+/// passed and the tree that failed. Only `OneOf` names what is possible and not proved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum With {
     Base,
     Member(String),
-    Each {
-        members: Vec<String>,
-        base: bool,
-    },
-    /// Possible, not proved. A list of one entry is also not proved.
-    OneOf {
-        members: Vec<String>,
-        base: bool,
-    },
+    Each { members: Vec<String>, base: bool },
+    OneOf(Possible),
+}
+
+/// Possible causes, not proved. A list of one entry is also not proved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Possible {
+    members: Vec<String>,
+    base: bool,
+}
+
+impl Possible {
+    pub fn new(members: Vec<String>, base: bool) -> Option<Possible> {
+        (base || !members.is_empty()).then_some(Possible { members, base })
+    }
+
+    pub fn members(&self) -> &[String] {
+        &self.members
+    }
+
+    pub fn base(&self) -> bool {
+        self.base
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,16 +313,14 @@ fn set_aside(
             members: proved,
             base,
         },
-        ([], false) if possible.is_empty() && !base_possible => {
-            return Err(Answer::Refused(refuse(
-                &subject(index, member),
-                [(true, Fault::AgainstOwnBase)],
-            )));
-        }
-        ([], false) => With::OneOf {
-            members: names(&possible),
-            base: base_possible,
-        },
+        ([], false) => With::OneOf(Possible::new(names(&possible), base_possible).ok_or_else(
+            || {
+                Answer::Refused(refuse(
+                    &subject(index, member),
+                    [(true, Fault::AgainstOwnBase)],
+                ))
+            },
+        )?),
     };
     Ok(Aside {
         member: member.branch.clone(),
