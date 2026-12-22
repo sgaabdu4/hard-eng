@@ -512,7 +512,8 @@ def pipeline_lines(
         named = [
             entry.get("job") if isinstance(entry, dict) else entry
             for entry in entries
-            if not isinstance(entry, dict) or not {"pipeline", "project"} & set(entry)
+            if not isinstance(entry, dict)
+            or not ("pipeline" in entry or "project" in entry)
         ]
         mapped = any(isinstance(entry, dict) for entry in entries)
         joins[job] = [
