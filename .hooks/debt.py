@@ -402,6 +402,16 @@ def base_record(root: Path, base: str) -> Record | None:
     return None if text is None else parse(json.loads(text))
 
 
+def repair_counts(root: Path, tip: str) -> bool:
+    """The record of the base counts a fix there; a record that cannot be read counts as one."""
+    from debt_change import own_record
+
+    try:
+        return own_record(root, tip) is not None
+    except ValueError:
+        return True
+
+
 def changed_gate_paths(root: Path, base: str) -> set[str] | None:
     """The packages whose recorded gate lines differ from the base; rule lines belong to no package."""
     try:

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
+    NO_NEWER,
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
@@ -37,7 +38,7 @@ OTHER_CODE = (
 
 def fix_steps(root: Path, repair: bool | None = None) -> str:
     """What to do about a failed check of the update branch."""
-    from debt import base_record
+    from debt import base_record, repair_counts
     from debt_change import own_record
     from gate_config import BASE_FIRST, DEBT_FILE
 
@@ -47,10 +48,11 @@ def fix_steps(root: Path, repair: bool | None = None) -> str:
         release = revision_at(root, f"origin/{UPDATE_BRANCH}")
         repair = release is not None and release == revision_at(root, tip)
     if repair:
-        from forge import detect_forge
+        from forge import request_word
+        from update_checkout import holds_alone
 
-        request = "merge request" if detect_forge(root) == "gitlab" else "pull request"
-        return repair_fix_steps(base, request, repair_counts(root, tip))
+        counted, alone = repair_counts(root, tip), holds_alone(root, tip)
+        return repair_fix_steps(base, request_word(root), counted, alone)
     again = f"After it merges, run `{UPDATE_COMMAND}` again."
     if base_record(root, tip) is None:
         return (
@@ -95,31 +97,28 @@ def own_worktree(root: Path) -> str:
     return f"in its own worktree (`git worktree add {folder} {UPDATE_BRANCH}`)"
 
 
-def repair_counts(root: Path, tip: str) -> bool:
-    """The record of the base counts a fix there; a record that cannot be read counts as one."""
-    from debt_change import own_record
-
-    try:
-        return own_record(root, tip) is not None
-    except ValueError:
-        return True
-
-
-def repair_fix_steps(base: str, request: str, counted: bool) -> str:
-    """A repair brings no other release, so the debt rule judges it with any fix beside it as ordinary work; the fix goes on the base, and setup builds the repair there again."""
+def repair_fix_steps(base: str, request: str, counted: bool, alone: bool) -> str:
+    """A repair brings no other release, so the debt rule judges it with any fix beside it as ordinary work; the fix goes on the base, and setup builds the repair there again. Setup keeps a branch that `alone` holds commits of a person, so that branch gets another name first."""
     from debt import ADOPT
     from hook_chain import SETUP_COMMAND
 
     adopt = (
-        f" In that {request}, also run {ADOPT} and commit what it changes. If "
-        f"HE-DEBT-SHRINK-ONLY still refuses that {request}, do the step that the refusal names."
+        f" After the fix, run {ADOPT} on that new branch and commit what it changes. If "
+        f"HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names."
+    )
+    rename = (
+        f"rename {UPDATE_BRANCH}, because it also holds commits that are not part of the repair; "
+        f"they stay on the new name: `git branch -m {UPDATE_BRANCH} <name>`. Then "
     )
     return (
-        f"Fix the failing checks of this repair on {base}, in a {request} of its own, not on branch "
-        f"{UPDATE_BRANCH}.{adopt if counted else ''} After that {request} merges, run setup again in the root "
-        f"folder of this project: `{SETUP_COMMAND}`. If it prints that an update is ready, run "
-        f"`{UPDATE_COMMAND}` again. If it prints no ready update and no error, no repair is needed: "
-        f"close the {request} of {UPDATE_BRANCH} when one is open."
+        f"{UPDATE_BRANCH} holds a repair of the Hard Eng install. Do not commit the fix there: make "
+        f"a new branch from {base}, fix the failing checks on it, and open a {request} into "
+        f"{base}.{adopt if counted else ''} After that {request} merges, {rename if alone else ''}run setup "
+        f"again in the root folder of this project: `{SETUP_COMMAND}`. If setup prints "
+        f'"ready on {UPDATE_BRANCH}", run `{UPDATE_COMMAND}` again. If setup ends with an error or '
+        "names another step, do that step, then run setup again. If setup prints "
+        f'"{NO_NEWER}" and names no step, no repair is needed: close the {request} of '
+        f"{UPDATE_BRANCH} when one is open."
     )
 
 

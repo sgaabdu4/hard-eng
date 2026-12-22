@@ -254,6 +254,7 @@ Line counts now, and the expected change:
 | `tests/test_printed_steps.py` | 249 | about 430 | the tests of #1720 |
 | `tests/test_repair_steps.py` | new | about 190 | the states of rule P |
 | `.hooks/forge.py` | 627 | about 632 | the host word of a request |
+| `.hooks/debt.py` | 951 | about 961 | takes `repair_counts`, a question about the debt record, from `.hooks/update_notices.py` |
 | `tests/agent_update_cases.py` | 202 | about 260 | the two judge cases |
 | `tests/test_agent_update_cases.py` | 64 | about 70 | the prompts hold the printed words |
 | `features/backlog-batch-41/PLAN.md` | 211 | 211 | one test name, by the ruling |

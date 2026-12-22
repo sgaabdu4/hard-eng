@@ -810,6 +810,14 @@ def failed_push(root: Path, stopped: bool, other_code: str, repair: bool) -> int
     if other_code:
         print(other_code)
         return 1
+    if repair:
+        print(
+            f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. If they show "
+            f"no failing check, the project is not at fault: run `{UPDATE_COMMAND}` again. A check "
+            "or a gate that was stopped before it finished is no failing check. If they show a "
+            f"failing check, do these steps: {fix_steps(root, repair)}"
+        )
+        return 1
     print(
         f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. "
         "If the output says the check was stopped before it finished, the stop is "
