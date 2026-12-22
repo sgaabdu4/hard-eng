@@ -1,6 +1,6 @@
 use hard_eng::regression::{
-    Base, BaseRow, Choice, Commit, Fault, Line, Row, Run, Runs, Side, State, Test, choose, lines,
-    prove,
+    self, BaseFacts, BaseRowFacts, Choice, CommitFacts, Facts, Fault, Line, Row, Run, Runs, Side,
+    State, TestFacts, lines, prove,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +10,8 @@ const FIRST: &str = "tests/first.rs";
 const SECOND: &str = "tests/second.rs";
 const OTHER: &str = "tests/other.rs";
 const EARLY: &str = "src/early.rs";
+const SIDE: &str = "5555555555555555555555555555555555555555";
+const ELSEWHERE: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
 fn set(paths: &[&str]) -> BTreeSet<String> {
     paths.iter().map(|path| (*path).into()).collect()
@@ -20,30 +22,34 @@ fn texts(words: &[&str]) -> Vec<String> {
 }
 
 fn id(at: usize) -> String {
-    match at {
-        0 => "base".into(),
-        _ => format!("commit-{at}"),
+    format!("{at:040x}")
+}
+
+fn choose(facts: &Facts) -> Choice {
+    match Row::new(facts) {
+        Ok(row) => regression::choose(&row),
+        Err(refused) => Choice::Faulty(vec![Fault::Refused(refused)]),
     }
 }
 
 /// One `(changed paths, files that hold the test)` for each commit after the base.
-fn row(file: &str, base: &[&str], commits: &[(&[&str], &[&str])]) -> Row {
-    Row {
+fn row(file: &str, base: &[&str], commits: &[(&[&str], &[&str])]) -> Facts {
+    Facts {
         id: "total-is-kept".into(),
-        test: Test {
+        test: TestFacts {
             file: file.into(),
             name: NAME.into(),
         },
         fixes: set(&[FIX]),
         base_row: None,
-        base: Base {
+        base: BaseFacts {
             id: id(0),
             holders: set(base),
         },
         commits: commits
             .iter()
             .enumerate()
-            .map(|(at, (changes, holders))| Commit {
+            .map(|(at, (changes, holders))| CommitFacts {
                 id: id(at + 1),
                 parents: vec![id(at)],
                 changes: set(changes),
@@ -53,9 +59,9 @@ fn row(file: &str, base: &[&str], commits: &[(&[&str], &[&str])]) -> Row {
     }
 }
 
-fn base_row(file: &str) -> Option<BaseRow> {
-    Some(BaseRow {
-        test: Test {
+fn base_row(file: &str) -> Option<BaseRowFacts> {
+    Some(BaseRowFacts {
+        test: TestFacts {
             file: file.into(),
             name: NAME.into(),
         },
@@ -193,8 +199,8 @@ fn every_reason_that_can_be_known_is_in_one_result() {
         ],
     );
     bad.fixes = set(&["add_total"]);
-    bad.commits[0].parents = vec![id(0), "side".into()];
-    bad.commits[1].parents = texts(&["elsewhere"]);
+    bad.commits[0].parents = vec![id(0), SIDE.into()];
+    bad.commits[1].parents = texts(&[ELSEWHERE]);
     assert_eq!(
         choose(&bad),
         Choice::Faulty(vec![
@@ -284,7 +290,7 @@ fn with_parents(parents: &[&[&str]]) -> Choice {
 #[test]
 fn two_parents_that_are_both_wrong_are_not_one_parent() {
     assert_eq!(
-        with_parents(&[&["side", "elsewhere"]]),
+        with_parents(&[&[SIDE, ELSEWHERE]]),
         Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
     );
 }
@@ -303,7 +309,7 @@ fn every_commit_with_a_bad_link_is_named() {
         _ => BTreeMap::new(),
     };
     assert_eq!(
-        named(with_parents(&[&[], &["side"], &["side"], &[]])),
+        named(with_parents(&[&[], &[SIDE], &[SIDE], &[]])),
         BTreeMap::from([
             ("not one", BTreeSet::from([id(1), id(4)])),
             ("other", BTreeSet::from([id(2), id(3)])),
@@ -314,7 +320,7 @@ fn every_commit_with_a_bad_link_is_named() {
 #[test]
 fn commits_with_a_bad_link_are_in_the_order_of_the_branch() {
     assert_eq!(
-        with_parents(&[&[], &["side"], &["side"], &[]]),
+        with_parents(&[&[], &[SIDE], &[SIDE], &[]]),
         Choice::Faulty(vec![
             Fault::NotOneParent(vec![id(1), id(4)]),
             Fault::OtherParent(vec![id(2), id(3)]),
@@ -399,7 +405,7 @@ fn a_fault_that_only_one_source_proves_is_not_reported() {
     assert_eq!(choose(&one_at_base), sources);
     assert_eq!(choose(&fixed_between_the_starts), sources);
     assert_eq!(choose(&made_again), sources);
-    other_parent_below.commits[0].parents = texts(&["elsewhere"]);
+    other_parent_below.commits[0].parents = texts(&[ELSEWHERE]);
     assert_eq!(
         choose(&other_parent_below),
         Choice::Faulty(vec![
@@ -540,20 +546,20 @@ fn a_test_starts_at_a_commit_with_no_parent() {
 fn another_parent_or_a_second_parent_proves_nothing_more() {
     let commits: &[(&[&str], &[&str])] = &[(&[FIRST, FIX], &[FIRST])];
     let mut merged = row(FIRST, &[], commits);
-    merged.commits[0].parents.push("side".into());
+    merged.commits[0].parents.push(SIDE.into());
     assert_eq!(
         choose(&merged),
         Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
     );
     let mut elsewhere = row(FIRST, &[], commits);
-    elsewhere.commits[0].parents = texts(&["side"]);
+    elsewhere.commits[0].parents = texts(&[SIDE]);
     assert_eq!(
         choose(&elsewhere),
         Choice::Faulty(vec![Fault::OtherParent(vec![id(1)])])
     );
 }
 
-type RowChange = fn(&mut Row);
+type RowChange = fn(&mut Facts);
 
 #[test]
 fn an_empty_name_of_a_fact_is_refused() {
@@ -661,7 +667,7 @@ struct Life {
 }
 
 struct Story {
-    row: Row,
+    row: Facts,
     life: Option<Life>,
     fixed: Vec<(usize, &'static str)>,
 }
@@ -745,7 +751,7 @@ fn story(acts: &[Act], held: &[&str], paths: &[&'static str]) -> Option<Story> {
         }
         changes.extend(before.symmetric_difference(&holders).cloned());
         before = holders.clone();
-        told.commits.push(Commit {
+        told.commits.push(CommitFacts {
             id: id(at),
             parents: vec![id(at - 1)],
             changes,
@@ -760,21 +766,21 @@ fn story(acts: &[Act], held: &[&str], paths: &[&'static str]) -> Option<Story> {
     })
 }
 
-fn planted(row: &Row, plant: &Plant, old: Old) -> Row {
+fn planted(row: &Facts, plant: &Plant, old: Old) -> Facts {
     let mut row = row.clone();
     if plant.no_fix_path {
         row.fixes.clear();
     }
     for (at, link) in &plant.links {
         row.commits[at - 1].parents = match link {
-            Link::SecondParent => vec![id(at - 1), "side".into()],
+            Link::SecondParent => vec![id(at - 1), SIDE.into()],
             Link::NoParent => Vec::new(),
-            Link::OtherParent => texts(&["side"]),
-            Link::TwoOtherParents => texts(&["side", "elsewhere"]),
+            Link::OtherParent => texts(&[SIDE]),
+            Link::TwoOtherParents => texts(&[SIDE, ELSEWHERE]),
         };
     }
-    let mut at_base = BaseRow {
-        test: Test {
+    let mut at_base = BaseRowFacts {
+        test: TestFacts {
             file: FIRST.into(),
             name: NAME.into(),
         },
@@ -808,7 +814,7 @@ fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
     }
 }
 
-fn expected(story: &Story, plant: &Plant, old: Old, row: &Row) -> Choice {
+fn expected(story: &Story, plant: &Plant, old: Old, row: &Facts) -> Choice {
     let fixed: &[(usize, &str)] = if plant.no_fix_path { &[] } else { &story.fixed };
     let fix_after = |made: usize| fixed.iter().map(|(at, _)| *at).find(|at| *at > made);
     let mut faults = Vec::new();
@@ -952,6 +958,7 @@ fn words(choice: &Choice) -> Vec<&'static str> {
                 Fault::SourceNotKnown(_) => "source not known",
                 Fault::NoFixPath => "no fix path",
                 Fault::EmptyFact => "empty fact",
+                Fault::Refused(_) => "refused",
             }))
             .collect(),
     }
@@ -972,7 +979,7 @@ struct Reading<'a> {
 }
 
 /// Every past that ends in the file of the row, listed forward from the base with no result used twice.
-fn readings(row: &Row) -> Vec<Reading<'_>> {
+fn readings(row: &Facts) -> Vec<Reading<'_>> {
     let begin = |origin, at, file| Reading {
         origin,
         files: BTreeMap::from([(at, file)]),
@@ -1019,7 +1026,7 @@ fn readings(row: &Row) -> Vec<Reading<'_>> {
     open
 }
 
-fn fix_after(row: &Row, start: usize) -> Option<usize> {
+fn fix_after(row: &Facts, start: usize) -> Option<usize> {
     (1..)
         .zip(&row.commits)
         .filter(|(_, commit)| commit.changes.iter().any(|path| row.fixes.contains(path)))
@@ -1027,11 +1034,11 @@ fn fix_after(row: &Row, start: usize) -> Option<usize> {
         .find(|at| *at > start)
 }
 
-fn proved_by(row: &Row, reading: &Reading) -> BTreeSet<Fault> {
+fn proved_by(row: &Facts, reading: &Reading) -> BTreeSet<Fault> {
     let fault = match reading.origin {
         Origin::Base => {
-            let same = BaseRow {
-                test: Test {
+            let same = BaseRowFacts {
+                test: TestFacts {
                     file: reading.files[&0].clone(),
                     name: row.test.name.clone(),
                 },
@@ -1047,7 +1054,7 @@ fn proved_by(row: &Row, reading: &Reading) -> BTreeSet<Fault> {
     fault.into_iter().collect()
 }
 
-fn proved_by_every_reading(row: &Row, readings: &[Reading]) -> BTreeSet<Fault> {
+fn proved_by_every_reading(row: &Facts, readings: &[Reading]) -> BTreeSet<Fault> {
     readings
         .iter()
         .map(|reading| proved_by(row, reading))
@@ -1055,7 +1062,7 @@ fn proved_by_every_reading(row: &Row, readings: &[Reading]) -> BTreeSet<Fault> {
         .unwrap_or_default()
 }
 
-fn from_every_reading(row: &Row) -> Choice {
+fn from_every_reading(row: &Facts) -> Choice {
     let readings = readings(row);
     let mut faults = proved_by_every_reading(row, &readings);
     if readings.is_empty() {
@@ -1126,7 +1133,7 @@ struct Compared {
 }
 
 impl Compared {
-    fn row(&mut self, row: &Row) {
+    fn row(&mut self, row: &Facts) {
         let want = from_every_reading(row);
         let got = choose(row);
         self.rows += 1;
@@ -1152,12 +1159,12 @@ impl Compared {
 }
 
 /// `holders` is the files that hold the test at the base and at each commit; `fixed` has one bit for each commit.
-fn graph(file: &str, holders: &[BTreeSet<String>], fixed: usize) -> Row {
+fn graph(file: &str, holders: &[BTreeSet<String>], fixed: usize) -> Facts {
     let mut row = row(file, &[], &[]);
     row.base.holders = holders[0].clone();
     for (at, held) in (1..).zip(&holders[1..]) {
         let fix = fixed & (1 << (at - 1)) != 0;
-        row.commits.push(Commit {
+        row.commits.push(CommitFacts {
             id: id(at),
             parents: vec![id(at - 1)],
             changes: set(&[if fix { FIX } else { "README.md" }]),

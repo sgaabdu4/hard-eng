@@ -1,39 +1,224 @@
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Row {
+pub struct Facts {
     pub id: String,
-    pub test: Test,
+    pub test: TestFacts,
     pub fixes: BTreeSet<String>,
-    pub base_row: Option<BaseRow>,
-    pub base: Base,
-    pub commits: Vec<Commit>,
+    pub base_row: Option<BaseRowFacts>,
+    pub base: BaseFacts,
+    pub commits: Vec<CommitFacts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Test {
+pub struct TestFacts {
     pub file: String,
     pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BaseRow {
-    pub test: Test,
+pub struct BaseRowFacts {
+    pub test: TestFacts,
     pub fixes: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Base {
+pub struct BaseFacts {
     pub id: String,
     pub holders: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Commit {
+pub struct CommitFacts {
     pub id: String,
     pub parents: Vec<String>,
     pub changes: BTreeSet<String>,
     pub holders: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RowId(String);
+
+impl RowId {
+    pub fn new(text: &str) -> Option<Self> {
+        Some(Self(text.into()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TestName(String);
+
+impl TestName {
+    pub fn new(text: &str) -> Option<Self> {
+        Some(Self(text.into()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CommitId(String);
+
+impl CommitId {
+    pub fn new(text: &str) -> Option<Self> {
+        Some(Self(text.into()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PlainPath(String);
+
+impl PlainPath {
+    pub fn new(text: &str) -> Option<Self> {
+        Some(Self(text.into()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    id: RowId,
+    test: Test,
+    fixes: BTreeSet<PlainPath>,
+    base_row: Option<BaseRow>,
+    base: Base,
+    commits: Vec<Commit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Test {
+    file: PlainPath,
+    name: TestName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BaseRow {
+    test: Test,
+    fixes: BTreeSet<PlainPath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Base {
+    id: CommitId,
+    holders: BTreeSet<PlainPath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Commit {
+    id: CommitId,
+    parents: Vec<CommitId>,
+    changes: BTreeSet<PlainPath>,
+    holders: BTreeSet<PlainPath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Refused {
+    pub place: Place,
+    pub text: String,
+    pub why: Why,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    RowId,
+    TestFile,
+    TestName,
+    Fix,
+    BaseRowFile,
+    BaseRowName,
+    BaseRowFix,
+    BaseId,
+    BaseHolder,
+    CommitId(usize),
+    Parent(usize),
+    Change(usize),
+    Holder(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    Form,
+    SameId,
+}
+
+impl Row {
+    pub fn new(facts: &Facts) -> Result<Row, Vec<Refused>> {
+        let mut door = Door::default();
+        let id = door.one(Place::RowId, &facts.id, RowId::new);
+        let test = door.test(Place::TestFile, Place::TestName, &facts.test);
+        let fixes = door.paths(Place::Fix, &facts.fixes);
+        let base_row = facts.base_row.as_ref().and_then(|old| {
+            let test = door.test(Place::BaseRowFile, Place::BaseRowName, &old.test);
+            let fixes = door.paths(Place::BaseRowFix, &old.fixes);
+            test.map(|test| BaseRow { test, fixes })
+        });
+        let base_id = door.one(Place::BaseId, &facts.base.id, CommitId::new);
+        let holders = door.paths(Place::BaseHolder, &facts.base.holders);
+        let mut commits = Vec::new();
+        for (at, commit) in facts.commits.iter().enumerate() {
+            let id = door.one(Place::CommitId(at), &commit.id, CommitId::new);
+            let parents = commit
+                .parents
+                .iter()
+                .filter_map(|parent| door.one(Place::Parent(at), parent, CommitId::new))
+                .collect();
+            let changes = door.paths(Place::Change(at), &commit.changes);
+            let holders = door.paths(Place::Holder(at), &commit.holders);
+            commits.extend(id.map(|id| Commit {
+                id,
+                parents,
+                changes,
+                holders,
+            }));
+        }
+        match (id, test, base_id) {
+            (Some(id), Some(test), Some(base_id)) if door.refused.is_empty() => Ok(Row {
+                id,
+                test,
+                fixes,
+                base_row,
+                base: Base {
+                    id: base_id,
+                    holders,
+                },
+                commits,
+            }),
+            _ => Err(door.refused),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Door {
+    refused: Vec<Refused>,
+}
+
+impl Door {
+    fn one<T>(&mut self, place: Place, text: &str, new: fn(&str) -> Option<T>) -> Option<T> {
+        let value = new(text);
+        if value.is_none() {
+            self.refuse(place, text, Why::Form);
+        }
+        value
+    }
+
+    fn refuse(&mut self, place: Place, text: &str, why: Why) {
+        self.refused.push(Refused {
+            place,
+            text: text.into(),
+            why,
+        });
+    }
+
+    fn test(&mut self, file: Place, name: Place, facts: &TestFacts) -> Option<Test> {
+        let file = self.one(file, &facts.file, PlainPath::new);
+        let name = self.one(name, &facts.name, TestName::new);
+        file.zip(name).map(|(file, name)| Test { file, name })
+    }
+
+    fn paths(&mut self, place: Place, texts: &BTreeSet<String>) -> BTreeSet<PlainPath> {
+        texts
+            .iter()
+            .filter_map(|text| self.one(place, text, PlainPath::new))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +250,7 @@ pub enum Fault {
     SourceNotKnown(Vec<String>),
     NoFixPath,
     EmptyFact,
+    Refused(Vec<Refused>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,11 +285,17 @@ pub enum State {
     Owed(Vec<Side>),
 }
 
-pub fn lines(rows: &[Row]) -> Vec<Line> {
+pub fn lines(rows: &[Facts]) -> Vec<Line> {
     rows.iter()
-        .map(|row| Line {
-            id: row.id.clone(),
-            choice: choose(row),
+        .map(|facts| match Row::new(facts) {
+            Ok(row) => Line {
+                choice: choose(&row),
+                id: row.id.0,
+            },
+            Err(refused) => Line {
+                id: facts.id.clone(),
+                choice: Choice::Faulty(vec![Fault::Refused(refused)]),
+            },
         })
         .collect()
 }
@@ -120,7 +312,7 @@ pub fn choose(row: &Row) -> Choice {
             stop => {
                 if let Stop::Sources(_, files) = &stop {
                     faults.push(Fault::SourceNotKnown(
-                        files.iter().copied().cloned().collect(),
+                        files.iter().map(|file| file.0.clone()).collect(),
                     ));
                 }
                 faults.extend(proved_by_every_reading(row, stop));
@@ -143,7 +335,7 @@ pub fn choose(row: &Row) -> Choice {
         .fixes
         .iter()
         .filter(|path| !row.commits.iter().any(|c| c.changes.contains(*path)))
-        .cloned()
+        .map(|path| path.0.clone())
         .collect();
     if !never.is_empty() {
         faults.push(Fault::FixNeverChanged(never));
@@ -156,13 +348,18 @@ pub fn choose(row: &Row) -> Choice {
 }
 
 fn required(row: &Row) -> impl Iterator<Item = &str> {
-    [&row.id, &row.test.file, &row.test.name, &row.base.id]
-        .into_iter()
-        .chain(row.commits.iter().map(|commit| &commit.id))
-        .map(String::as_str)
+    [
+        &row.id.0,
+        &row.test.file.0,
+        &row.test.name.0,
+        &row.base.id.0,
+    ]
+    .into_iter()
+    .chain(row.commits.iter().map(|commit| &commit.id.0))
+    .map(String::as_str)
 }
 
-fn is_unchanged(row: &Row, file: &String) -> bool {
+fn is_unchanged(row: &Row, file: &PlainPath) -> bool {
     row.base_row.as_ref().is_some_and(|old| {
         old.test.name == row.test.name && old.fixes == row.fixes && old.test.file == *file
     })
@@ -174,13 +371,13 @@ struct Walk<'a> {
 }
 
 enum Stop<'a> {
-    AtBase(&'a String),
+    AtBase(&'a PlainPath),
     Start(usize),
-    Sources(usize, Vec<&'a String>),
+    Sources(usize, Vec<&'a PlainPath>),
     NotKnown,
 }
 
-fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
+fn walk<'a>(row: &'a Row, file: &'a PlainPath, commits: usize) -> Walk<'a> {
     let mut file = file;
     let mut replay = None;
     let mut stop = None;
@@ -197,7 +394,7 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
             }
         }
         if !step.before.contains(file) {
-            let ended: Vec<&String> = step.before.difference(&step.commit.holders).collect();
+            let ended: Vec<&PlainPath> = step.before.difference(&step.commit.holders).collect();
             match ended.as_slice() {
                 [] => {
                     stop = Some(Stop::Start(at));
@@ -212,10 +409,10 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
         }
         if !step.commit.changes.is_disjoint(&row.fixes) {
             replay = Some(Choice::Replay {
-                commit: step.parent.into(),
-                name: row.test.name.clone(),
-                replay_file: file.clone(),
-                head_file: row.test.file.clone(),
+                commit: step.parent.0.clone(),
+                name: row.test.name.0.clone(),
+                replay_file: file.0.clone(),
+                head_file: row.test.file.0.clone(),
             });
         }
     }
@@ -261,8 +458,8 @@ fn is_fixed_after(row: &Row, start: usize) -> bool {
 }
 
 struct Step<'a> {
-    parent: &'a str,
-    before: &'a BTreeSet<String>,
+    parent: &'a CommitId,
+    before: &'a BTreeSet<PlainPath>,
     commit: &'a Commit,
 }
 
@@ -286,8 +483,8 @@ fn link_faults(row: &Row) -> Vec<Fault> {
     for Step { parent, commit, .. } in steps(row) {
         match commit.parents.as_slice() {
             [only] if only == parent => {}
-            [_] => other.push(commit.id.clone()),
-            _ => not_one.push(commit.id.clone()),
+            [_] => other.push(commit.id.0.clone()),
+            _ => not_one.push(commit.id.0.clone()),
         }
     }
     let mut faults = Vec::new();
