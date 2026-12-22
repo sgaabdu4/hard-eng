@@ -396,14 +396,16 @@ def _judges_rows(root: Path) -> bool:
 
     if not is_ci_env():
         return True
-    from ship_record import ci_target_branch
+    from ship_record import ci_request_target
     from shipping import ShippingError, load_policy
 
+    if not (target := ci_request_target()):
+        return False
     try:
         policy = load_policy(root, required=False, nightly=False)
     except ShippingError:
         return False
-    return policy is not None and policy["base"] == ci_target_branch()
+    return policy is not None and policy["base"] == target
 
 
 def _full_order_problems(
