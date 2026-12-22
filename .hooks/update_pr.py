@@ -825,8 +825,8 @@ def failed_push(root: Path, stopped: bool, other_code: str, repair: bool) -> int
 type Listing = list[tuple[str, str, list[str]]]
 
 
-def rebuilt(root: Path, tip: str) -> tuple[str, str | None, Listing | None]:
-    """Prepare the newest release: what the update said, and the release and commits that the update branch then has to publish."""
+def rebuilt(root: Path, tip: str, held: bool) -> tuple[str, str | None, Listing | None]:
+    """Prepare the newest release: what the update said, and the release and commits that the update branch then has to publish; a branch that was `held` back stays so."""
     from update_checkout import held_back, held_releases
 
     outcome, listed = locked_update(root), None
@@ -836,7 +836,7 @@ def rebuilt(root: Path, tip: str) -> tuple[str, str | None, Listing | None]:
     if revision is None or outcome.startswith(FAILED_UPDATE):
         return outcome, revision, None
     if unfinished_update(root, tip, single=releases.base is not None):
-        nothing = revision != releases.base and held_back(root, tip, releases)
+        nothing = held or (revision != releases.base and held_back(root, tip, releases))
     else:
         listed = current_commits(root, tip)
         nothing = listed is None
@@ -850,6 +850,7 @@ def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
         held_alone,
         kept_subjects,
         nothing_note,
+        older_alone,
         outdated,
     )
 
@@ -858,10 +859,13 @@ def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
         releases = branch_releases(read, current)
     revision = releases.branch
     outcome: str | None = None
-    stale, listed = outdated(root, tip, releases)
+    stale, listed, held = outdated(root, tip, releases)
+    if held and (outcome := older_alone(root, tip, releases)):
+        print(outcome)
+        stale, revision = False, None
     while True:
         if stale:
-            outcome, revision, listed = rebuilt(root, tip)
+            outcome, revision, listed = rebuilt(root, tip, held)
         if (outcome or "").startswith(FAILED_UPDATE):
             return 1
         if listed is None:

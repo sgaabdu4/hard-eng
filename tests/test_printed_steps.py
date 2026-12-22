@@ -158,9 +158,12 @@ def test_the_printed_fix_on_the_base_lets_the_next_update_publish(
 
     monkeypatch.delenv(PUSH_CODE, raising=False)
     gh.pulls = [{**pull, "statusCheckRollup": list[object]()} for pull in gh.pulls]
-    fixed = fix_the_base(target, held)
-    capsys.readouterr()
-    assert update_pr.publish(target) == 0, capsys.readouterr().out
+    publishes_with(fix_the_base(target, held), target, remote, refused)
+
+
+def publishes_with(fixed: str, target: Path, remote: Path, refused: str) -> None:
+    """The branch goes out on a base that holds the fix, in place of the refused one."""
+    assert update_pr.publish(target) == 0
     assert remote_branch(remote) == git(target, "rev-parse", BRANCH) != refused
     assert fixed in git(remote, "rev-list", BRANCH).split()
 
@@ -318,10 +321,7 @@ def test_the_printed_steps_of_a_failing_repair_let_it_publish(
     forge_host.checks("pending")
     fixed = fix_the_base(target, held)
     assert "ready on" in run_the_printed_setup(target, printed)
-    capsys.readouterr()
-    assert update_pr.publish(target) == 0, capsys.readouterr().out
-    assert remote_branch(remote) == git(target, "rev-parse", BRANCH) != refused
-    assert fixed in git(remote, "rev-list", BRANCH).split()
+    publishes_with(fixed, target, remote, refused)
     repair = target.parent / "repair"
     git(target, "worktree", "add", "-q", "--detach", str(repair), BRANCH)
     monkeypatch.setattr(update, "verified_revision", mock.Mock(return_value=True))
