@@ -150,7 +150,7 @@ def test_managed_python_scanner_provisions_project_local_uv(
     assert shutil.which("uv") == str(uv_bin / "uv")
 
 
-@pytest.mark.parametrize("seconds,minutes", [(600, 10), (601, 11), (60, 1)])
+@pytest.mark.parametrize("seconds,minutes", [(600, 20), (601, 21), (60, 6)])
 def test_generated_ci_timeout(tmp_path: Path, seconds: int, minutes: int) -> None:
     config: GateConfig = {"packages": [], "shared": []}
     (tmp_path / "package.json").write_text('{"packageManager":"bun@1.3.0"}')

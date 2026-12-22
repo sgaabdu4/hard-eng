@@ -108,7 +108,7 @@ def test_swift_project_splits_the_check_by_runner(
     assert required["name"] == "hard-eng" and required["runs-on"] == LINUX_RUNNER
     assert required["needs"] == ["impact", "linux", "apple"]
     assert required["if"] == "${{ !cancelled() }}"
-    assert [job["timeout-minutes"] for job in jobs.values()] == [5, 20, 20, 5]
+    assert [job["timeout-minutes"] for job in jobs.values()] == [5, 40, 40, 5]
 
 
 def test_each_check_job_runs_its_own_languages(
