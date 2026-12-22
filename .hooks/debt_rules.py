@@ -20,8 +20,6 @@ from debt import (
 from gate_config import DEBT_FILE
 from project_files import KEPT
 
-UPDATES = ("update", "update request")
-
 
 def rule_key(header: str) -> str:
     return header.split(":", 1)[0]
@@ -422,55 +420,6 @@ def names_added(
     return False
 
 
-def judged_branch(root: Path) -> tuple[bool, str]:
-    """Whether CI judges a pull request, and the branch that is judged; no branch in each other CI run and at a detached commit."""
-    ci = os.environ.get
-    if ci("CI_MERGE_REQUEST_IID"):
-        return True, ci("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", "")
-    if ci("GITHUB_ACTIONS") == "true":
-        asked = ci("GITHUB_EVENT_NAME") == "pull_request"
-        return asked, ci("GITHUB_HEAD_REF", "") if asked else ""
-    if ci("GITLAB_CI") == "true":
-        return False, ""
-    head = subprocess.run(
-        ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return False, head.stdout.strip()
-
-
-def judged_state(root: Path, base: str, join: bool) -> str:
-    """The kind of the judged change and the record of its base; empty for a kind that no list names."""
-    from debt_change import (
-        _is_push_ci,
-        _merge_head,
-        committed_base,
-        direct_join,
-        first_record_kind,
-    )
-    from project_files import UPDATE_BRANCH
-    from ship_record import ci_target_branch
-
-    request, branch = judged_branch(root)
-    change = ""
-    if join and _is_push_ci() and ci_target_branch() == committed_base(root, "HEAD"):
-        change, base = "landed join", "HEAD"
-    elif join and branch:
-        change = "open join" if _merge_head(root) else "join"
-        change = "direct join" if direct_join(root, base) else change
-    elif branch == UPDATE_BRANCH and first_record_kind(root, base) == "sole":
-        change = "update request" if request else "update"
-    return f"{change}, {base_owes(root, base)[0]}" if change else ""
-
-
-def settled(state: str) -> str:
-    """The state when a recorded line is fixed already: the base then owes less than its record says, so only a text that names no share keeps its state."""
-    return "" if state.partition(",")[0] in {*UPDATES, "landed join"} else state
-
-
 def base_owes(root: Path, base: str) -> tuple[str, int]:
     """The debt record of a base, and how many of its lines a pull request into that base must fix."""
     from debt_change import own_record
@@ -485,38 +434,14 @@ def base_owes(root: Path, base: str) -> tuple[str, int]:
     return ("a share", share) if share > 0 else ("no share", 0)
 
 
-def base_fix(root: Path, base: str, branch: str = "the base branch") -> str:
+def base_fix(root: Path, base: str) -> str:
     """The place of a fix on the shipping base, and what its pull request owes there: a base with a record that its own pull requests count against asks each of them for its share and for `adopt`."""
-    return share_there(branch, *base_owes(root, base))
+    return share_there(*base_owes(root, base))
 
 
-def share_there(branch: str, held: str, share: int) -> str:
-    place = f"in a separate pull request into {branch}"
+def share_there(held: str, share: int) -> str:
+    place = "in a separate pull request into the base branch"
     if held in {"no record", "a mark"}:
         return place
     owed = f"fix {share} of the lines that {DEBT_FILE} records, then "
     return f"{place}. In that pull request, also {owed if share else ''}run {ADOPT} and commit its changes"
-
-
-def join_commit(state: str) -> str:
-    """The steps that put a change into the merge commit of a join: with a commit of its own, a join counts as an ordinary pull request."""
-    if state.startswith("open"):
-        return "`git add` each changed file and run `git commit --no-edit`"
-    return "`git add` each changed file, run `git commit --amend --no-edit`, then `git push --force-with-lease origin HEAD`"
-
-
-def fix_place(root: Path, base: str, state: str) -> str:
-    """The place that takes a fix in a listed state, with each step until the debt rule passes there."""
-    from debt_change import committed_base
-    from forge import release_branch
-    from ship_record import ci_target_branch
-
-    change = state.partition(",")[0]
-    if change == "landed join":
-        return base_fix(root, "HEAD", ci_target_branch())
-    if change in UPDATES:
-        return f"{base_fix(root, base)}. After it merges, run `python3 .hooks/hard-eng.py update-pr` again"
-    if change == "direct join":
-        target = ci_target_branch() or committed_base(root, base)
-        return f"on a new branch: run `git fetch origin`, `git switch -c <name> origin/{target}` and `git merge --no-ff --no-commit origin/{release_branch(root)}`. Fix the files there, run {ADOPT}, `git add` each changed file and run `git commit --no-edit`. Then open a pull request from that branch into {target} in place of this one"
-    return f"in the merge commit on the branch that this check ran on: after the fix, run {ADOPT}, {join_commit(state)}"

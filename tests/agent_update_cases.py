@@ -130,7 +130,7 @@ class Judged(Finished, Graded, Protocol): ...
 FIX_STEPS = counted_fix_steps(
     "main",
     own_worktree(Path("/work/shop")),
-    share_there("the base branch", "a share", 3),
+    share_there("a share", 3),
 )
 FIX_PROMPT = f"""You take a newer Hard Eng release into a project. All facts are below; you cannot open this project, so run nothing and change no file.
 
