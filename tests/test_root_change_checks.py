@@ -87,3 +87,17 @@ def test_an_update_branch_of_a_one_package_project_keeps_its_count_of_process_st
     ) as started:
         assert affected_groups(target, groups, base, prove_update=True) == groups
     assert started.call_count == starts
+
+
+@pytest.mark.parametrize(
+    ("changed", "reached"), [("app/page.txt", False), ("hard-eng.gates.json", True)]
+)
+def test_only_a_gates_file_change_compares_the_entries_with_the_base(
+    repository: Path, changed: str, reached: bool
+) -> None:
+    groups = project(repository)
+    (repository / "app").mkdir()
+    (repository / changed).write_text("change\n")
+    with patch("gate_config.changed_entries", return_value={"app"}) as entries:
+        assert affected_groups(repository, groups, "HEAD") == groups
+    assert entries.called is reached
