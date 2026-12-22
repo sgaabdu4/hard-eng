@@ -56,8 +56,8 @@ def _git(root: Path, *words: str, env: dict[str, str] | None = None) -> str:
     ).stdout
 
 
-def _changes(root: Path, point: str) -> list[Change]:
-    if _git(root, "rev-list", "--min-parents=2", f"{point}..HEAD").strip():
+def _changes(root: Path, point: str, old: str) -> list[Change]:
+    if _git(root, "rev-list", "--min-parents=2", f"{point}..{old}").strip():
         raise ValueError("fold refuses a branch with a merge commit; rebase it first.")
     text = _git(
         root,
@@ -69,7 +69,7 @@ def _changes(root: Path, point: str) -> list[Change]:
         "--no-renames",
         "--no-abbrev",
         "--format=%x1e%H%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%B%x1f",
-        f"{point}..HEAD",
+        f"{point}..{old}",
     )
     found = []
     for record in text.split("\x1e")[1:]:
@@ -89,7 +89,11 @@ def _changes(root: Path, point: str) -> list[Change]:
 
 
 def _row_barriers(
-    root: Path, point: str, plans: list[list[OrderedRow]], cause_plans: set[str]
+    root: Path,
+    point: str,
+    old: str,
+    plans: list[list[OrderedRow]],
+    cause_plans: set[str],
 ) -> set[str]:
     from plan_order import Branch, changed_cause, read_history
     from plan_order_full import row_first_change
@@ -100,7 +104,7 @@ def _row_barriers(
     } | cause_plans
     if not paths:
         return set()
-    branch = Branch(root, point, read_history(root, point, paths))
+    branch = Branch(root, point, read_history(root, point, paths, old), old)
     barriers = {
         c.sha
         for c in branch.commits
@@ -152,6 +156,7 @@ def _places(branch: Branch, rows: list[OrderedRow]) -> Places:
 def _moves(
     root: Path,
     point: str,
+    old: str,
     plans: list[list[OrderedRow]],
     single: dict[int, tuple[Branch, Places]],
     group: list[Change],
@@ -175,7 +180,7 @@ def _moves(
             continue
         paths = {name for path, _, _, files in rows for name in (path, *files)}
         if index not in single:
-            branch = Branch(root, point, read_history(root, point, paths))
+            branch = Branch(root, point, read_history(root, point, paths, old), old)
             single[index] = branch, _places(branch, rows)
         branch, places = single[index]
         asked = [number for number, row in enumerate(rows) if row[0] in tests]
@@ -190,7 +195,7 @@ def _moves(
         at = next(n for n, item in enumerate(branch.commits) if item.sha in members)
         view = [item for item in branch.commits if item.sha not in members]
         view[at:at] = _path_history(root, f"{group[0].sha}^..{joined}", paths)
-        if _places(Branch(root, point, view), [rows[n] for n in asked]) != [
+        if _places(Branch(root, point, view, old), [rows[n] for n in asked]) != [
             tuple(joined if sha in members else sha for sha in places[number])
             for number in asked
         ]:
@@ -211,23 +216,24 @@ def _remembered(moves: Moves) -> Moves:
     return asked
 
 
-def _rules(root: Path, point: str, changes: list[Change]) -> Rules:
+def _rules(root: Path, point: str, old: str, changes: list[Change]) -> Rules:
     from plan_order_full import _full_judged
-    from plans import is_plan_capture, is_plan_path, plan_files, plan_folders
+    from plan_texts import judged_plans
+    from plans import is_plan_capture, is_plan_path, plan_folders
     from project_files import keeping
 
     with keeping("listings"):
-        folders = plan_folders(root)
-        plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
+        folders = plan_folders(root, old)
+        plans = {path.relative_to(root).as_posix() for path in judged_plans(root, old)}
         touched = {path for change in changes for path in change.files}
-        judged = _full_judged(root, plans | touched)
+        judged = _full_judged(root, plans | touched, old)
     rows = [rows for group in (judged.fixes, judged.pins) for rows, _ in group.values()]
     cause_plans = {p for p, (rows, bad) in judged.fixes.items() if bad or not rows}
     fixes = [found for found, _ in judged.fixes.values() if found]
     return Rules(
         lambda name: is_plan_path(Path(name)) or is_plan_capture(name, folders),
-        _row_barriers(root, point, rows, cause_plans),
-        _remembered(partial(_moves, root, point, fixes, {})),
+        _row_barriers(root, point, old, rows, cause_plans),
+        _remembered(partial(_moves, root, point, old, fixes, {})),
     )
 
 
@@ -442,13 +448,13 @@ def fold(root: Path, base: str | None, limit: int | None) -> int:
         raise ValueError(
             "fold needs a checked-out branch, not a detached HEAD."
         ) from error
-    point = _git(root, "merge-base", base, "HEAD").strip()
     old = _git(root, "rev-parse", "HEAD").strip()
-    changes = _changes(root, point)
+    point = _git(root, "merge-base", base, old).strip()
+    changes = _changes(root, point, old)
     if len(changes) <= limit:
         print(f"Hard Eng: the branch has {len(changes)} commits; nothing to fold.")
         return 0
-    rules = _rules(root, point, changes)
+    rules = _rules(root, point, old, changes)
     groups = _grouped(changes, limit, rules)
     if len(groups) > limit:
         works = len(groups) < len(changes) and _step_works(
