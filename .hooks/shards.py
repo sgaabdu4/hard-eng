@@ -41,6 +41,8 @@ ASSIGNED: dict[tuple[str, str, str], tuple[Path, dict[str, str]]] = {}
 PROVEN = "proven.txt"
 FALLOW_STEP = "      - name: Keep the Fallow report"
 RAN = "ran.txt"
+JUDGED = "rest/judged.txt"
+FULL_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 MINIMUM_DECIMALS_FROM = (7, 17, 1)
 PYTEST_FILE = "Move those settings to a file that pytest reads with no option."
@@ -86,6 +88,12 @@ UPLOAD_STEP = f"""      - name: Keep the shard reports
           overwrite: true
           if-no-files-found: ignore
 """
+PROOF_STEP = UPLOAD_STEP.replace("${{ matrix.shard }}", "rest")
+PROOF_FORM = re.compile(
+    r"actions/upload-artifact@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+".join(
+        re.escape(text) for text in PROOF_STEP.split(UPLOAD)
+    )
+)
 GATE_JOB = (
     HEADER
     + "    needs: [checks, tests]\n    if: ${{ !cancelled() }}\n"
@@ -416,6 +424,33 @@ def mark_shard(root: Path, part: str, proven: bool) -> None:
         folder = root / KEPT / part
         folder.mkdir(parents=True, exist_ok=True)
         (folder / (PROVEN if proven else RAN)).write_text("ok\n")
+
+
+def rules_proof(root: Path, base: str | None) -> str | None:
+    """The commit and the base that a proof of judged rules names; None when the base is no full commit name, which can move between two jobs, or Git sees a change that the commit does not hold."""
+    from project_files import clean_tree
+
+    if not FULL_COMMIT.fullmatch(base or ""):
+        return None
+    state = clean_tree(root)
+    return f"{state[0]} {base}\n" if state and state[1] else None
+
+
+def mark_rules(root: Path, base: str | None) -> None:
+    """Leave the proof that the rest job judged the rules of this commit and passed."""
+    if proof := rules_proof(root, base):
+        path = root / KEPT / JUDGED
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(proof)
+
+
+def rules_judged(root: Path, base: str | None) -> bool:
+    """Whether the downloaded files hold the proof of the rest job for this commit and base."""
+    try:
+        kept = (root / KEPT / JUDGED).read_text()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return kept == rules_proof(root, base)
 
 
 def proven_shard(root: Path) -> bool:
@@ -806,9 +841,14 @@ def step_end(text: str, start: int) -> int:
 
 
 def split_job(
-    content: str, numbers: str, upload: str = UPLOAD, download: str = DOWNLOAD
+    content: str,
+    numbers: str,
+    upload: str = UPLOAD,
+    download: str = DOWNLOAD,
+    *,
+    proof: bool = True,
 ) -> str | None:
-    """The one-job workflow as checks, one tests job per shard and the gate job, with these artifact pins in the two steps written here; None when it is not the generated one-job form."""
+    """The one-job workflow as checks, one tests job per shard and the gate job, with these artifact pins in the steps written here; without `proof`, the form of an older release, whose checks job sends no proof; None when it is not the generated one-job form."""
     names = JOB_NAME.findall(content.partition("\njobs:\n")[2])
     start, checkout = content.find(HEADER), CHECKOUT.search(content)
     if (
@@ -822,6 +862,9 @@ def split_job(
     rest = content[start + len(HEADER) :].rstrip("\n") + "\n"
     checks = CHECK_LINE.sub(lambda match: match[1] + " --shard rest", rest)
     checks = IMPACT_LINE.sub(lambda match: match[1] + " --shard rest", checks)
+    if proof:
+        ran, report, after = checks.partition(FALLOW_STEP)
+        checks = ran + PROOF_STEP.replace(UPLOAD, upload) + report + after
     from ci_mise_cache import strip_shard_seed
 
     tests = strip_shard_seed(
@@ -859,7 +902,8 @@ def add_fallow_report(template: str, content: str) -> str:
     if names != ["checks", "tests", "hard-eng"]:
         return content
     checks, _, rest = content.partition("\n  tests:\n")
-    if not checks.rstrip("\n").endswith("--shard rest"):
+    ran = (checks.rstrip("\n") + "\n").removesuffix(PROOF_STEP)
+    if not ran.rstrip("\n").endswith("--shard rest"):
         return content
     upload = "      - name: Keep the shard reports\n"
     return (
@@ -886,7 +930,7 @@ def _migrate_split_impact(content: str) -> str:
 
 def one_job(content: str) -> str:
     """The one-job workflow back from the generated split form; any other workflow is unchanged."""
-    normalized = _migrate_split_impact(content)
+    normalized = PROOF_FORM.sub("", _migrate_split_impact(content), count=1)
     shards = SHARD_LIST.search(normalized)
     head, found, rest = normalized.partition(CHECKS_HEADER)
     if shards is None or not found:
@@ -894,12 +938,12 @@ def one_job(content: str) -> str:
     body = rest.partition("\n  tests:\n")[0].replace(" --shard rest", "")
     restored = head + HEADER + body
     numbers = normalized[shards.end(1) : shards.end() - 1]
-    split = split_job(restored, numbers)
+    split = split_job(restored, numbers, proof=False)
     if split and split != normalized:
         from action_pins import other_artifact_pins
 
         pins = other_artifact_pins(split, normalized)
-        split = split_job(restored, numbers, **pins)
+        split = split_job(restored, numbers, **pins, proof=False)
     return restored if split == normalized else content
 
 
