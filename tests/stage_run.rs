@@ -2526,7 +2526,7 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 37] = [
+const LINK_ROWS: [(&str, &[&str], bool); 38] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -2719,6 +2719,11 @@ const LINK_ROWS: [(&str, &[&str], bool); 37] = [
         &["<https://example.invalid/anchor=1>; rel=\"next\""],
         true,
     ),
+    (
+        "an address with no closing bracket",
+        &["<https://example.invalid/2; rel=\"next\""],
+        false,
+    ),
 ];
 
 #[test]
@@ -2771,7 +2776,8 @@ fn the_next_column_reads_the_rel_parameter_of_every_link_header() -> Result<(), 
     Ok(())
 }
 
-const UNREAD_LINKS: [&str; 9] = [
+const UNREAD_LINKS: [&str; 10] = [
+    "an address with no closing bracket",
     "text after the address that is not a parameter",
     "text before the address",
     "a badly formed link before a next link",
