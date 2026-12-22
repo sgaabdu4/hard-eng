@@ -2,17 +2,15 @@ use crate::forms::{is_name, is_object_id};
 use crate::git;
 use crate::host::{CommitPull, Host, Limits, PAGE, Run, RunRef};
 use crate::jobs;
-use crate::record::{Record, decimal};
+use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
-use crate::stage_host::{Ask, gather, job_spec, too_large};
-use std::io::{Cursor, Read};
+use crate::stage_host::{Ask, gather, job_spec};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
-const MAX_RECORD: u64 = 8 * 1024 * 1024;
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
 const KNOWN: [&str; 7] = [
@@ -309,31 +307,16 @@ fn records_name(name: &str) -> Option<(&'static str, u32)> {
 }
 
 fn count(bytes: &[u8]) -> Result<(usize, usize), String> {
-    let not_zip = |_| "not a zip archive".to_owned();
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(not_zip)?;
-    if let Some(word) = too_large(&mut archive) {
-        return Err(format!("not read, {word}"));
-    }
-    let (mut files, mut records) = (0, 0);
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(not_zip)?;
-        if !entry.is_file() {
-            continue;
-        }
-        files += 1;
-        let json = entry.name().is_ok_and(|name| name.ends_with(".json"));
-        let mut text = String::new();
-        if json
-            && (&mut entry)
-                .take(MAX_RECORD)
-                .read_to_string(&mut text)
-                .is_ok()
-            && Record::from_json(&text).is_ok()
-        {
-            records += 1;
-        }
-    }
-    Ok((files, records))
+    let archive = read_archive(bytes).map_err(|unread| match unread {
+        Unread::NotZip => unread.word().to_owned(),
+        _ => format!("not read, {}", unread.word()),
+    })?;
+    let records = archive
+        .records
+        .iter()
+        .filter(|(_, text)| Record::from_json(text).is_ok())
+        .count();
+    Ok((archive.files, records))
 }
 
 fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
