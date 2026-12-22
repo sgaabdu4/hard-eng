@@ -20,7 +20,13 @@
 
 - A `package.json` or `bunfig.toml` that is not a regular file, such as a folder or a link to one, refuses all jobs when it lies in or above the folder of a changed JavaScript or TypeScript file, of a package whose tests run, or of a workspace dependency of that package. That holds also in a test fixture.
 
-- The package graph follows a dependency by its name and by a path value. It does not follow an `npm:` alias that names a workspace package, and it does not read the `catalog`, `overrides` and `resolutions` fields of the root. Bun can link such a name to a workspace package. A change in that package then does not pick the package that uses the alias, so the tests of that package do not run.
+- The package graph follows a dependency by its name, by a path value, by an `npm:` alias, and by a `workspace:` value that holds a name and an `@`. It also reads the `catalog`, `catalogs`, `overrides` and `resolutions` fields of the project root. It compares no versions, so it can pick a package that uses the registry version.
+
+- A catalog value that a dependency uses is judged like a value in that dependency, but its path starts at the project root. A `catalog:` value with no entry gives no link and no refusal, because the package tool decides that case.
+
+- A change in a workspace package that an `overrides` or `resolutions` entry names, by its key or by its value, picks every workspace package. A path in these two fields that ends in no workspace package gives no link and no refusal.
+
+- The package graph does not read the `package.json` of an installed package. Bun can link a dependency of an installed package to a workspace package. A change in that workspace package then does not pick the package that uses the installed one, so the tests of that package do not run.
 
 - The compiler also reads a `package.json` in a folder inside a package when the package compiles a file in that folder. The type job then uses what the compiler reads, also when that file is not in the plain form. The key holds the file, so a change of it runs the type job again.
 
