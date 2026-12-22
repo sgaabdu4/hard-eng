@@ -93,6 +93,7 @@ from regression_red import (
     swift_lock,
 )
 from regression_reports import (
+    Ended,
     UnnamedTest,
     py_source_selector,
     report_names_file,
@@ -346,12 +347,17 @@ def _head_node(
     )
     if ended.state == run_recap.PASSED:
         return ended.node
-    # The full check refuses an error of the test itself and owes a file that does not load.
-    if ended.state == run_recap.FAILED or (
-        ended.state == run_recap.ERROR and ended.node and not quick
-    ):
+    if ended.state == run_recap.FAILED:
         return None
     raise UnnamedTest(ended)
+
+
+def _head_end(ended: Ended, *, quick: bool) -> str:
+    """The end at the head that proves a wrong row, or nothing; the full check also refuses an error of the test itself, and only owes a file that does not load."""
+    if ended.expected:
+        return run_recap.EXPECTED
+    own_error = ended.state == run_recap.ERROR and ended.node is not None
+    return run_recap.ERROR if own_error and not quick else ""
 
 
 def _head_target(
@@ -366,6 +372,7 @@ def _head_target(
     name = f"`{cand.path}::{cand.node}`"
     if swift_lock(group, cand.files):
         return _refused(tally, cand, run_recap.SWIFT_LOCK)
+    end = run_recap.FAILED
     try:
         with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
             scratch = Path(directory)
@@ -375,14 +382,15 @@ def _head_target(
             node = heads.node(owner, cand, run)
     except OSError as error:
         raise NoResult(f"(no exit code): {error}", started=False) from error
+    except UnnamedTest as error:
+        end, node = _head_end(error.ended, quick=tally.quick), None
+        if not end:
+            raise
     if node is None and tally.building:
-        tally.owe(run_recap.HEAD_FAILS, cand)
+        tally.owe(run_recap.head_refusal("the test", end), cand)
         return None
     if node is None:
-        return (
-            f"{name} fails at the head, so it cannot prove the fix; "
-            "make it pass at the head first."
-        )
+        return f"{run_recap.head_refusal(name, end)}."
     parent = _parent_commit(root, cand.fix_sha) if cand.fix_sha else _checked_out(root)
     if parent is None:
         return _refused(tally, cand, run_recap.no_parent(cand.fix_sha))

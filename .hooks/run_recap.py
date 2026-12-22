@@ -14,10 +14,6 @@ SWIFT_LOCK = (
     "a Swift test before such a fix"
 )
 PASSES = "a check in which it passes proves it"
-HEAD_FAILS = (
-    "the test fails at the head, so it cannot prove the fix; make it pass at the "
-    "head first"
-)
 NO_RUN = "(no run): Hard Eng cannot build a run of this one test"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
@@ -27,10 +23,17 @@ PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
     "skipped",
     "not run",
 )
+EXPECTED = "expected failure"
+HEAD_ENDS = {
+    FAILED: ("fails", ""),
+    ERROR: ("ends with an error", ""),
+    EXPECTED: ("is marked as an expected failure", "remove the mark and "),
+}
 WHY = {
     ERROR: "the runner reports an error for this test or its file",
-    SKIPPED: "the runner reports this test as skipped; a check in which it runs and passes proves it",
+    SKIPPED: "the runner reports this test as skipped; only a check in which it runs can prove it",
     NOT_RUN: "its result does not name this test",
+    EXPECTED: "the runner reports an expected failure of this test",
 }
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
@@ -139,6 +142,14 @@ class Tally:
                 f"{failed} failed, {owed} owed.",
                 flush=True,
             )
+
+
+def head_refusal(test: str, end: str) -> str:
+    ends, step = HEAD_ENDS[end]
+    return (
+        f"{test} {ends} at the head, so it cannot prove the fix; {step}make it pass at "
+        "the head first"
+    )
 
 
 def passes_before(path: str, name: str, pre_fix: str) -> str:
