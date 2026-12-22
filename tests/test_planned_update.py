@@ -1,5 +1,6 @@
 """A dependency update whose lock gains or loses entries needs a plan; with that plan it still owes no old debt fix."""
 
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -206,6 +207,7 @@ UNREAD = {"deno.json": "{}\n", "setup.cfg": "[metadata]\n"}
 VERSION_ONLY = "needs a plan unless only dependency versions change"
 KEPT = ". A pull request with only a plan, version updates and lock files owes no debt fixes"
 SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
+PAIR: dict[str, str | None] = {"package.json": manifest("1.0.1"), "bun.lock": GAINS}
 
 
 def branched(
@@ -278,22 +280,21 @@ def test_the_refusal_names_the_planned_update(
     assert max(len(sentence.split()) for sentence in printed.split(". ")) <= 20
 
 
-def test_a_refusal_for_a_change_with_another_path_asks_for_no_note(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "other",
+    [{SOURCE: "VALUE = 2\n"}, {"docs/guide.md": "# Guide\n"}],
+    ids=["source file", "guide"],
+)
+def test_a_refusal_for_a_change_with_another_path_loads_no_version_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: dict[str, str | None]
 ) -> None:
-    """The base loads nothing for such a change; neither does the printed step."""
+    """`develop` loads nothing for such a change; neither does the printed step."""
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    files: dict[str, str | None] = {
-        "package.json": manifest("1.0.1"),
-        "bun.lock": GAINS,
-        SOURCE: "VALUE = 2\n",
-    }
-    root = branched(tmp_path, files)
-    note = Mock(side_effect=AssertionError)
-    monkeypatch.setattr(dependency_versions, "planned_update_note", note)
+    root = branched(tmp_path, {**PAIR, **other})
+    monkeypatch.delitem(sys.modules, "dependency_versions")
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root)
-    note.assert_not_called()
+    assert "dependency_versions" not in sys.modules
 
 
 def test_one_update_passes_the_plan_check_and_owes_no_debt_cut(
@@ -383,3 +384,55 @@ def test_every_caller_outside_the_debt_rule_answers_as_develop(
         size_verdict(root)[0],
     )
     assert answers == DEVELOP_PASSED.get(name, DEVELOP_REFUSED)
+
+
+STEP_CASES: dict[str, dict[str, str | None]] = {
+    **WALKED,
+    "guide beside the update": {**PAIR, "docs/guide.md": "# Guide\n"},
+    "root note beside the update": {**PAIR, "README.md": "# Renamed\n"},
+    "more than versions, no plan": {"package.json": SCRIPTS, "bun.lock": GAINS},
+}
+PRINTED = {
+    "gains an entry",
+    "loses an entry",
+    "gains and loses",
+    "changed range form",
+    "lock of any content",
+    "uv",
+    "root note and debt file",
+    "no plan",
+    "plan of this change at the root",
+    "own plan at its final state",
+    "uv pair",
+    "pnpm pair",
+    "bun pair",
+    "lock gains an entry, no plan",
+    "lock of any content, no plan",
+    "root note beside the update",
+}
+
+
+@pytest.mark.parametrize("name", STEP_CASES)
+def test_the_step_is_printed_only_where_the_debt_rule_takes_the_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    files = STEP_CASES[name]
+    root = branched(tmp_path, files, HELD_PLANS)
+    base = git(root, "rev-parse", "HEAD").strip()
+    assert (KEPT in size_verdict(root)[1]) is (name in PRINTED)
+    if name in PRINTED:
+        if not any(plans.is_plan_path(Path(path)) for path in files):
+            write(root, {PLAN: READY})
+        assert debt_change.dependency_bump(root, base, planned=True)
+
+
+def test_a_verdict_on_a_commit_prints_no_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step is judged on the files of the working tree, so a commit gets none."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root = branched(tmp_path, PAIR)
+    base = git(root, "rev-parse", "HEAD").strip()
+    commit(root, "change")
+    assert KEPT not in size_verdict(root, revision="HEAD", tree=base)[1]
