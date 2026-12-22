@@ -469,9 +469,9 @@ fn forced_entries<'a>(parent: &'a str, table: &'a Value, found: &mut Vec<(&'a st
 
 fn is_key_of(key: &str, name: &str) -> bool {
     key.match_indices(name).any(|(at, _)| {
-        let (before, rest) = key.split_at(at);
-        let before = before.trim_end();
-        let after = rest.strip_prefix(name).unwrap_or(rest);
+        let before = key.get(..at).unwrap_or(key).trim_end();
+        let rest = key.get(at..).and_then(|rest| rest.strip_prefix(name));
+        let after = rest.unwrap_or(key);
         let is_in_scope = before
             .strip_suffix('/')
             .and_then(|parents| parents.rsplit(['/', '>']).next())
