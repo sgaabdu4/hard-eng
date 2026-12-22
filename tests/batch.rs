@@ -2423,6 +2423,24 @@ fn a_join_onto_a_tree_without_every_change_of_a_conflict_path_keeps_the_names() 
             one_of(&["a", "c"], false),
         ),
         (
+            "the clean tree had the first and the last of three changes of the path",
+            vec![
+                member("a", &["p"]),
+                member("b", &["other.ts"]),
+                member("c", &["p"]),
+                member("d", &["p"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a+b+c")),
+                ("+a", "d", tree("+a+d")),
+                ("+a+b+c", "d", conflict(&["p"])),
+            ],
+            &["p"],
+            one_of(&["a", "c"], true),
+        ),
+        (
             "an earlier clean join had both changes and a later one had none",
             vec![
                 here("a", &["shared.ts"]),
@@ -2545,6 +2563,57 @@ fn a_recorded_conflict_that_does_not_agree_with_a_proof_leaves_no_proof() {
             one_of(&["a", "b"], false),
         ),
         (
+            "only a path below the listed one was in conflict in the tree of its member",
+            vec![
+                here("a", &["dir"]),
+                here("b", &[".gitattributes"]),
+                here("c", &["dir"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a", "c", conflict(&["dir/x.ts"])),
+                ("+a+b", "c", conflict(&["dir"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
+            "the path is the middle one of an earlier conflict",
+            vec![
+                here("a", &[".gitattributes"]),
+                here("b", &["p"]),
+                here("c", &["p"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a", "c", conflict(&["x", "p", "z"])),
+                ("+a+b", "c", conflict(&["p"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
+            "the walk stood on the last tree before the members that list the path",
+            vec![
+                here("a", &["x"]),
+                here("b", &["y"]),
+                here("c", &["shared.ts"]),
+                here("d", &["shared.ts"]),
+                here("e", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a")),
+                ("+a", "d", tree("+a+b")),
+                ("+a+b", "e", conflict(&["shared.ts"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d"], false),
+        ),
+        (
             "the folder was in conflict before the only member that lists the path",
             vec![
                 here("a", &["other.ts"]),
@@ -2584,6 +2653,23 @@ fn a_recorded_conflict_that_does_not_agree_with_a_proof_leaves_no_proof() {
 }
 
 #[test]
+fn an_earlier_join_of_another_head_of_the_member_is_not_used() {
+    let kept = [
+        (here("a", &["shared.ts"]), true),
+        (here("b", &[".gitattributes"]), true),
+    ];
+    let last = here("c", &["shared.ts"]);
+    let ends = Last::Conflicts(&["shared.ts"]);
+    let mut made = after(&kept, &last, &["moved.ts"], &ends);
+    let mut older = onto("alone-a", "c");
+    older.member.head = id("older-head-c");
+    made.joins.insert(older, tree("older"));
+    assert_eq!(named(&kept, &last, &made), Some(With::Member("a".into())));
+    made.joins.insert(onto("alone-a", "c"), tree("this"));
+    assert_eq!(named(&kept, &last, &made), Some(one_of(&["a", "b"], false)));
+}
+
+#[test]
 fn a_recorded_conflict_that_agrees_with_the_names_keeps_them() {
     let shared = conflict(&["shared.ts"]);
     names_in_each_story(vec![
@@ -2604,6 +2690,26 @@ fn a_recorded_conflict_that_agrees_with_the_names_keeps_them() {
             ],
             &["moved.ts"],
             one_of(&["a", "d"], false),
+        ),
+        (
+            "only the middle one of three members that list the path stood in the tree",
+            vec![
+                here("a", &["p"]),
+                here("b", &["other.ts"]),
+                here("c", &["p"]),
+                here("d", &["p"]),
+                here("e", &["p"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("base")),
+                ("base", "c", tree("+c")),
+                ("+c", "d", tree("+a")),
+                ("+c", "e", conflict(&["p"])),
+                ("+a", "e", conflict(&["p"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "c", "d"], false),
         ),
         (
             "one of two members that list the path stood in a tree with a conflict in the folder",
