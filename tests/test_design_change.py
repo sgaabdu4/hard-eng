@@ -25,6 +25,7 @@ MOCKUP = "mockup ![Mockup](design/spinner.png)"
 ENTRY = f"Controls: Spinner — new `{SPINNER}` — {MOCKUP}"
 ASKED = 'Decision: add `{0}` — asked "Add the new part {0}?", the owner said "yes" 2026-12-22'
 YES = ASKED.format("PromoSpinner")
+HEADER = "HE-UI-SOURCE: A person says yes"
 NO_YES = "has no yes from a person"
 NO_ENTRY = "has no `new` entry"
 
@@ -91,13 +92,13 @@ def project(
 
 
 def findings(root: Path, *, full: bool = True) -> list[str]:
-    """The lines of this rule that the real check refuses the branch with."""
+    """The lines of this rule that the real check refuses the branch with; in CI the debt rule repeats the lines of a stale record in its own block."""
     try:
         validate_suppressions(root, None, full=full)
     except ValueError as error:
         return [
             line.strip()
-            for line in str(error).splitlines()
+            for line in str(error).partition(HEADER)[2].splitlines()
             if ": the new part " in line or ": ui_library adds " in line
         ]
     return []
