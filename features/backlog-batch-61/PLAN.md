@@ -50,7 +50,7 @@ So with `local` only the file check runs. That is why a missing `rest` job passe
 144 texts made by the real setup functions, and the workflow and the template of this repository: 146 in all. The options: 1, 3 or no shards, Swift or not, each value of `pre_push_checks`, the local stack job or not, new or updated from three older forms, GitHub and GitLab. Each GitHub `rest` job has the docs-only step pair. 37 texts are different, and 25 of them have a join.
 
 - The file check refuses none of the 146.
-- The policy check refuses 36. All are GitHub workflows of a Swift project. They have no join, because setup adds no shards there. This is a fault of `develop` that is not in #1750; the report names it.
+- The policy check would refuse 36, all GitHub workflows of a Swift project with no join. Only 12 of them have `ci`, and that pair is forced by the sweep: `ci_default.write_push_checks` does not write `ci` when the policy check has a gap. So no text on a real setup path is refused.
 - Each of the 25 texts with a join passes both checks. The GitHub join waits, runs after any result and has the guard. The GitLab join waits and runs only after success.
 - The canary workflow holds none of these jobs. There is no nightly workflow.
 
@@ -74,7 +74,9 @@ With no sharded gate the file check gives the same results. The policy check the
 
 The first row that fits decides. The result is equal for `ci` and `local`, except row 4 of GitHub. "Changed" counts the cells that go from accepted to refused. "Direct" means that `needs` names the job that has the `rest` check, or that lost it.
 
-GitHub. A guard counts in three forms: the generated block, the step `test "${{ needs.<rest>.result }}" = success`, and a step with `if: needs.<rest>.result != 'success'` that ends with a failing exit. A guard does not count when it reads another job, fails only on `failure`, has another condition, or may fail.
+The two checks are judged one by one. The file check reads only `hard-eng.yml` and gives the numbers for `local`. The policy check reads a GitHub workflow of any name and gives the numbers for `ci`.
+
+GitHub. A guard counts in three forms: the generated block, a step with `if: needs.<rest>.result != 'success'` that ends with a failing exit, and the step `test "${{ needs.<rest>.result }}" = success`. A guard does not count when it reads another job, fails only on `failure`, has another condition, or may fail.
 
 | # | Wait for `rest` | Condition of the join | Guard | `rest` job | Result | Changed |
 |---|---|---|---|---|---|---|
@@ -89,7 +91,7 @@ GitHub. A guard counts in three forms: the generated block, the step `test "${{ 
 | 9 | through a job that runs after any result | none | does not count | in each run | open (R3), 10 cells | |
 | 10 | direct, or through a plain job | none | does not count | in each run | accepted, see R2, 20 cells | 0 |
 
-GitLab. No variable of GitLab gives a job the result of another job, so there is no guard that the check can read.
+GitLab. The generated join has no guard step, and the builder knows no GitLab variable that holds the result of another job (not checked). So the table has no guard that the check can read.
 
 | # | Wait for `rest` | Condition of the join | Script test of its own | `rest` job | Result | Changed |
 |---|---|---|---|---|---|---|
@@ -118,7 +120,7 @@ No fix commit lands before the coordinator rules on R1 to R12. Each line gives r
 
 - R1, a passing row contradicts rule J: `tests/test_shipping_policy.py::test_with_a_sharded_gate_the_rest_and_merge_jobs_are_the_whole_check`. Its join has `needs: t` and `!cancelled()`. It does not wait for the `rest` job `c`, and it has no guard. Old value: accepted. New value: refused (row 7). A: its text gets the wait and the guard, and the old text becomes a refused row. B: the row stays, and then the first form of the issue stays open.
 - R2, a GitHub join that waits, with no condition and no guard (20 cells): it is skipped when `rest` fails. A: accepted, because a skipped check is not green; `ship` refuses it ("required check was skipped"). B: refused, because the issue says that the join "fails when it did not succeed" and a skipped job does not fail. The host may also count a skipped required check as passed; that is not checked.
-- R3, a GitHub join that waits through a job with `!cancelled()` (10 cells): A: refused, because that job can succeed after `rest` failed, and `skippable_jobs` reads the chain in this way. B: accepted, if the host skips the join when any earlier job of the chain failed. Not checked.
+- R3, a GitHub join that waits through a job with `!cancelled()` (10 cells): A: refused, because that job can succeed after `rest` failed, and `skippable_jobs` reads the chain in this way. B: accepted, if the host skips the join when any earlier job of the chain failed. Not checked. With B these cells become the skipped join of R2, so the two rulings go together.
 - R4, a guard that reads a job which the join does not need, and no complete `rest` job (36 cells, `local`): such a join always fails. A: refused, because the brief names a join with no `rest` job as a form to refuse. B: accepted, because the join can never end green, and the brief lets a cell change only when it can.
 - R5, GitLab `optional: true` on the `rest` job (9 cells): A: accepted, because the check already demands that the `rest` job is in each merge request pipeline, and only those block a merge request. B: refused, because rule J says "in every run", and a branch pipeline can lack the `rest` job and still have the join. With B, a join that waits only by its stage has the same gap.
 - R6, GitLab, a script line of the project that tests a file of the `rest` job (28 cells): A: refused, because the check cannot know what the file proves. B: accepted when the line stands before the join command. The brief wants a guard step to pass, and A can refuse a real one.
@@ -132,7 +134,7 @@ No fix commit lands before the coordinator rules on R1 to R12. Each line gives r
 
 ### The refusal lines, word for word
 
-The file check puts `<file>:1 ` before the line. The policy check puts its usual sentence before it. `join`, `checks` and `parts` stand for the job names of the project. The line starts with these words, then lists the edits:
+The file check puts `<file>:1 ` before the line. The policy check puts its usual sentence before it and names the file in the same way. For a workflow that it refuses today, its first sentence stays. `join`, `checks` and `parts` stand for the job names of the project. The line starts with these words, then lists the edits:
 
 `job join can end green without a successful `check --shard rest` of the same run: <edit>, then <edit>`
 
@@ -141,16 +143,19 @@ The file check puts `<file>:1 ` before the line. The policy check puts its usual
 | no complete `rest` job, none has the check | add a job `rest` with the step `- run: python3 .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest` |
 | the `rest` step has no fallback pair | remove the line `if: steps.impact.outputs.docs_only != 'true'` from job checks |
 | the join does not wait | set `needs: [parts, checks]` in job join |
-| GitHub, the join runs after any result with no guard | add this first step to job join: `- run: test "${{ needs.checks.result }}" = success` |
+| GitHub, the join runs after any result with no guard | add this first step to job join: `- {if: needs.checks.result != 'success', run: exit 1}` |
 | GitLab, the join runs after any result | set `when: on_success` in job join (in a rule: in the rule of job join) |
+
+The guard is not the form with `test` in `run`, because `zizmor` with the persona of the gate reports template injection for it. It reports none for the printed step. `actionlint` did not run on it.
 
 The `needs` line keeps the jobs that the join names now and adds the `rest` job. A new `rest` job also needs the runner, `BASE_SHA` and the tools of the other check jobs. The check passes without them, but the job does not run without them.
 
 ## Acceptance + steps
 
 - [ ] Regression: each cell of table H has its result for both forges and both policies; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_cell_of_the_table_has_its_result`
-- [ ] Regression: each new refusal names the job and every edit, and the edits give a pass; the fix changes the same files → `tests/test_join_needs_rest.py::test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass`
-- [ ] Regression: each form of the issue, by its own small text, is refused with its line word for word; the fix changes the same files → `tests/test_join_needs_rest.py::test_each_form_of_the_issue_is_refused_with_its_line_word_for_word`
+- [ ] Regression: each new refusal names the job and every edit, and the edits give a pass; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass`
+- [ ] Regression: each form of the issue, by its own small text, is refused with its line word for word; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_form_of_the_issue_is_refused_with_its_line_word_for_word`
+- [ ] Regression: the policy check says the same line for a workflow of any name; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_policy_check_says_the_same_line_for_a_workflow_of_any_name`
 - [ ] Logic: a guard that passes before the fix too: no workflow that setup writes gets a new refusal → `tests/test_join_needs_rest.py::test_no_workflow_that_setup_writes_is_refused`
 - [ ] Logic: a guard that passes before the fix too: with no sharded gate the result of each cell equals `develop` → `tests/test_join_needs_rest.py::test_a_project_with_no_sharded_gate_keeps_each_result`
 - [ ] Logic: a guard that passes before the fix too: a workflow that was refused before keeps its first line → `tests/test_join_needs_rest.py::test_a_workflow_that_was_refused_before_keeps_its_first_line`
@@ -178,6 +183,7 @@ Passing rows read before the tables, each with a join in its text (recorded from
 
 ## Risks + recovery
 
+- How a host runs the jobs is not checked against the documents of GitHub or GitLab in this stage. This holds for the cells of a chain, `when: always` with `needs`, `optional: true`, the stage order, and a skipped job.
 - A new stop in installed projects: a project with a workflow of its own can get a new refusal → the comparison on real projects before the last review round. The refusal prints the repair.
 - Existing tests: the policy check is called in `tests/test_ci_default.py`, `tests/test_gitlab_ci.py`, `tests/test_local_stack_setup.py`, `tests/test_shard_workflow.py` and `tests/test_shipping_policy.py`. The file check is called in `tests/test_e2e_recording.py`, `tests/test_gitlab_ci.py`, `tests/test_gitlab_ci_run_facts.py`, `tests/test_local_stack_setup.py`, `tests/test_mise_cache.py`, `tests/test_shard_workflow.py`, `tests/test_workflow_step_lines.py` and, through the project scan, `tests/test_ci_blocking.py`. One expected value changes (R1). Tests that run the whole check on a project with a sharded gate come on top; the build stage lists and runs them.
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
@@ -192,7 +198,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: The red run on `4f1898b46` with the new test file: 13 failed, 23 passed. The table test finds 50 and 142 wrong GitHub cells and 56 wrong GitLab cells for each policy. It asks nothing of the open cells; each gets its value from the ruling.
+Evidence: The red run on `4f1898b46` with the new test file: 18 failed, 27 passed. The table test finds 50 and 142 wrong GitHub cells and 56 wrong GitLab cells for each policy. It asks nothing of the open cells; each gets its value from the ruling. The red rows already take reading A of R1, R2, R10 and R11, so another ruling there changes a test of this branch.
 E2E: N/A — no user journey; the check reads a file.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — the product makes none.
