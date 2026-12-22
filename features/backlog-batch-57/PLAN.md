@@ -72,7 +72,7 @@ Owners, with the lines on the base and the lines expected after the change. No f
 | `.hooks/gate_runner.py` | 977 | 983 | Declares `--stop-look` beside `--base`; `run_gates` notes the state; `check_command` calls `hide`; `run` ends with `exit_code` |
 | `.hooks/agent_hooks.py` | 999 | 977 | `checked_changes` asks for the second look; `run_check` adds the option; `dirty_files` and `untracked` use `left_out` |
 | `.hooks/turn_text.py` | 116 | 165 | Takes `passed_notice`, `completion_notice` and `show_decisions` from `agent_hooks.py`. This module owns the words at the end of a turn, these three make such words, and each Stop loads it already |
-| `.hooks/pbt_guards.py` | 993 | 978 | `_js_candidate_paths` goes: it is a copy of `whole_project.listed_names`. Its caller asks that owner. The walk for a folder without Git goes too: a check always runs in Git, and its 84 tests pass with the walk refused. The check has loaded that owner by then, and both lists have the same files |
+| `.hooks/pbt_guards.py` | 993 | 978 | `_js_candidate_paths` goes: it is a copy of `whole_project.listed_names`. Its caller asks that owner. The walk for a folder without Git goes too: a check always runs in Git, and its 84 tests pass with the walk refused. The load costs nothing: on the base, the check of the pre-push hook had loaded that owner through `rule_files.py` in 12 of 12 runs for each of three changes (a weak test helper with a user, one with no user, a plain edit). That load takes 3 to 7 ms on both sides. Both lists have the same files |
 | `.hooks/requirement_registry.py`, `.hooks/gate_config.py`, `.hooks/comments.py` | 519, 985, 983 | not more | The two scans, `_changed` and `diff_lines` use `left_out`, each in place |
 | `.hooks/turn_rules.py`, `.hooks/text_walls.py`, `.hooks/generated_marks.py` | 625, 664, 744 | not more than 1 each | `own_since`, `old_names`, `listed_with_blobs` and `tracked_index` use `left_out` |
 | `.hooks/update.py`, `.hooks/update_gates.py`, `.hooks/update_pr.py`, `.hooks/whole_project.py` | 967, 958, 971, 922 | not more than 1 each | `update_in_diff`, `changed_gate_keys`, `project_setup_edit` and `listed_names` use `left_out`. The first and the third count are from the newer base `baa5f22ff`. #1718 adds 23 lines to the last file |
@@ -206,7 +206,7 @@ Decision: the second look is one more call of the same functions with `LEFT_OUT`
 - [ ] no changed file ends above 985 lines and no test is removed → N/A — a line count of each changed file and the diff show it
 - [ ] no hook file gets a new pattern at import or inside a function → N/A — the regex count of `hook_work.py` and the security gate show it
 
-Commit order, in two parts by the coordinator's start decision of 22 Dec 2026. The brief's limit of 16 is enough for the build. A review finding needs a red test and a fix, so each one adds 2.
+Commit order, in two parts by the coordinator's start decision of 22 Dec 2026. The limit is 20 commits, by the coordinator's answer of the same day. A review finding needs a red test and a fix, so each one adds 2.
 
 Part 1, on the present base, changes no file of part 2:
 
