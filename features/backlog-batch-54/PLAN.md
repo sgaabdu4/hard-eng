@@ -17,7 +17,7 @@ Deliverables: None
 - #1703, "In the other case print the steps that keep the person's commits on a branch in the clone and build the update again": In scope — the printed steps for an older release keep each commit on a branch in the clone and build the update again
 - #1703, "The same push happens when the first release never landed on the base": In scope — each combination of the release table has its stated result
 - #1704, "Compare the files of the update branch with the base before the "ready" line. When they are equal, say that nothing waits.": In scope — `update` does not say ready for an update branch that changes no file on the base, and it says that no newer release exists
-- #1704, "The two commands do not agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table, except rows 17d to 20d and a failed Git read
+- #1704, "The two commands do not agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table, except row 19d and a failed Git read
 - #1720, suggestion 1, "prints for a repair pull request the step that the debt check accepts": In scope — the fix steps of a repair name a step that the debt check accepts
 - #1720, "A test must follow each printed step in each state, so that no printed step is refused by the next check": In scope — the fix steps of a repair name a step that the debt check accepts
 - #1720, suggestion 2, "The debt check accepts the same change for a repair pull request": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "The debt check does not become weaker."
@@ -25,7 +25,7 @@ Deliverables: None
 - Brief, first clause, "A run that the base handles correctly [...] behaves exactly as on the base": In scope — a run that the base handles correctly pushes, calls, prints and starts what it did before
 - Brief, E1, "Each reproduction of the three issues is a failing test on the base first", which the three `Regression:` lines hold: In scope — an update branch that is found to be older than the release on the base is not published
 - Brief, E2, "The table of #1703 has one test row for each combination": In scope — each combination of the release table has its stated result
-- Brief, E3, "One test walks every state of the table and checks that `update` and `update-pr` agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table, except rows 17d to 20d and a failed Git read
+- Brief, E3, "One test walks every state of the table and checks that `update` and `update-pr` agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table, except row 19d and a failed Git read
 - Brief, E4, "A test follows each printed step in each state where it prints", texts A and B: In scope — the printed steps for an older release keep each commit on a branch in the clone and build the update again
 - Brief, E4, text C: In scope — a run with no answer from the Hard Eng repository changes nothing
 - Brief, E4, a linked checkout, and choice 7: In scope — the steps of a linked checkout and of the main checkout work
@@ -86,9 +86,10 @@ Words of the table. "Order" is the release of the update branch against the rele
 | 13, 14 | no release on the update branch | no | no, yes | builds the next release, or says "No newer" | as row 1 | equal |
 | 15, 16 | no release on the update branch | yes | no, yes | "No update was prepared." and text B | as row 3 | the base names `update-pr`, which publishes nothing |
 | 17, 18 | the base holds no source file | no | no, yes | "Hard Eng updates start after the Hard Eng install is on the base branch of a remote." | prints the same, then "Nothing was published: the lines above give the reason." | equal |
-| 19, 20 | the base holds no source file | yes | no, yes | as row 17 | as row 17 | the base publishes the branch (choice 2) |
+| 19, 20 | the base holds no source file | yes | no, yes | as row 17 | as row 17 | the base publishes the branch (landed: no; choice 2) or publishes nothing (landed: yes) |
 | 17d, 18d | the source file on the base is damaged, or its `revision` is no text | no | no, yes | as on the base: the words of row 17 | as on the base: as row 17 | equal |
-| 19d, 20d | the same | yes | no, yes | as on the base: the words of row 17 | as on the base: publishes the branch | equal |
+| 19d | the same | yes | no | as on the base: the words of row 17 | as on the base: publishes the branch | equal |
+| 20d | the same | yes | yes | as on the base: the words of row 17 | as on the base: as row 17 | equal; the build showed that the base publishes nothing here |
 | 21, 22 | the base took another release, and the Hard Eng repository gives no answer | no | no, yes | the order is not asked: as row 1 | as row 1 | equal |
 | 23, 24 | the same | yes | no, yes | "Hard Eng update failed: " and text C, exit 1 | text C, exit 1, nothing pushed | not equal, X1: the base publishes the branch (landed: no) or publishes nothing (landed: yes) |
 
@@ -114,7 +115,7 @@ The states in which `source_reader` gives no release for the base, read in the c
 | The ref is missing | not reachable: `fetch_base` gives a commit or raises before the read | - | as on the base |
 | The Git read failed | the same line; the same publish | not known | as on the base |
 
-The first state is known when `git ls-tree` on the base tip passes and lists no source file; a failed `git ls-tree` is no proof, so the result stays as on the base. Only `update-pr` starts it, for an unfinished branch and a base with no release (rows 19, 20, 19d and 20d). In the other states the two commands do not agree, as on the base; Risks state this limit.
+The first state is known when `git ls-tree` on the base tip passes and lists no source file; a failed `git ls-tree` is no proof, so the result stays as on the base. Only `update-pr` starts it, for an unfinished branch and a base with no release (rows 19, 20, 19d and 20d). In row 19d and after a failed read the two commands do not agree, as on the base; Risks state this limit.
 
 "Landed" alone never decides: a release that landed and was reverted is newer than the base.
 
@@ -124,7 +125,7 @@ Owner and place of the change:
 
 - `outdated` moves from `.hooks/update_pr.py` to `.hooks/update_checkout.py`, beside `merged_update`. For an unfinished branch with an older release it answers "may be replaced", so `existing_update`, the one owner of "may this branch be replaced", decides and prints. `rebuilt` treats a branch that is still older as a branch with nothing to publish.
 - `held_releases` moves from `.hooks/update_runner.py` to `.hooks/update_checkout.py` and also gives the release before the update. `existing_update` and `unfinished_note` get it as one more optional argument, so each existing call stays.
-- `unfinished_update` reads the commits with one `git log` in place of one `git rev-list --count`, so that a single commit of a person counts (row 12). A single record commit of Hard Eng does not count, as today.
+- `unfinished_update` reads the commits with one `git log` in place of one `git rev-list --count`, so that a single commit of a person counts (row 12). It does not count on a base with no readable release, so row 20d stays as on the base. A single record commit of Hard Eng does not count, as today.
 
 First failing test: `tests/test_update_release_order.py::test_an_older_update_with_a_commit_of_a_person_is_not_published`.
 
@@ -193,7 +194,7 @@ Plan edit in a landed plan, allowed by the coordinator in a message of 22 Dec 20
 - [ ] Logic: a base with no source file stops the publish, and after the install is on the base an update builds; a damaged source file stays as on the base (item Choice 2) → `tests/test_update_release_order.py::test_a_base_with_no_readable_release`
 - [ ] Logic: a newer branch is known without a question to the Hard Eng repository while the base keeps its release (brief, first clause) → `tests/test_update_release_order.py::test_a_branch_built_from_the_release_of_the_base_asks_nothing`
 - [ ] Regression: `update` does not say ready for an update branch that changes no file on the base, and it says that no newer release exists (#1704, Reproduction) → `tests/test_update_release_order.py::test_an_update_branch_that_changes_nothing_is_not_ready`; fix in `.hooks/update_runner.py`
-- [ ] Logic: `update` and `update-pr` agree in every state of the release table and of the ready table, except rows 17d to 20d and a failed Git read (brief, E3) → `tests/test_update_release_order.py::test_update_and_update_pr_agree_in_every_state`
+- [ ] Logic: `update` and `update-pr` agree in every state of the release table and of the ready table, except row 19d and a failed Git read (brief, E3) → `tests/test_update_release_order.py::test_update_and_update_pr_agree_in_every_state`
 - [ ] Regression: the fix steps of a repair name a step that the debt check accepts, for each of the five records, for a refused push and a failing pull request, on GitHub and on GitLab; the test runs the printed setup command (#1720, Problem) → `tests/test_printed_steps.py::test_the_printed_steps_of_a_failing_repair_let_it_publish`; fix in `.hooks/update_notices.py`
 - [ ] Logic: the words of the fix steps of a repair on each host, also from `next_step` (#1720, Suggestion 1; the two tests of choice 6 under new names) → `tests/test_printed_steps.py::test_the_fix_steps_of_a_repair_name_a_fix_on_the_base_alone` and `tests/test_printed_steps.py::test_the_next_step_of_a_failing_repair_pull_request_names_a_fix_on_the_base`
 - [ ] Logic: the fix steps of a revision update keep their words and still work (brief, first clause) → `tests/test_printed_steps.py::test_the_printed_fix_on_the_base_lets_the_next_update_publish`
