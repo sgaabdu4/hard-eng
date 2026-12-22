@@ -9,6 +9,8 @@ use std::path::Path;
 type Fine = Result<(), Box<dyn Error>>;
 const ALL: &str = "6 passed here, 0 failed, 0 owed";
 const APP: &str = "packages/app-one";
+const USER: &str = "packages/app-two";
+const NAME: &str = "@fixture/shared";
 const JSON: &str = "Fix the JSON in the settings file.";
 const PATH: &str =
     "Name a path inside the project and outside .git, with / and with .. only at the start.";
@@ -276,8 +278,12 @@ fn break_it(repo: &ws::Repo, name: &str) -> Fine {
 }
 
 fn tool_passes(repo: &ws::Repo, tool: Tool) -> Result<bool, Box<dyn Error>> {
+    tool_passes_in(repo, APP, tool)
+}
+
+fn tool_passes_in(repo: &ws::Repo, dir: &str, tool: Tool) -> Result<bool, Box<dyn Error>> {
     let bun = hard_eng::work::absolute(&ws::command::bun_dir()?.join("1.5.0/bun"))?;
-    let app = repo.root.join(APP);
+    let app = repo.root.join(dir);
     let args: &[&str] = if tool == Tool::Test {
         &["--config=/dev/null", "test"]
     } else {
@@ -865,6 +871,65 @@ fn a_change_behind_an_alias_or_a_root_field_runs_the_tests_of_the_user() -> Fine
     in_groups(&rows, |(name, dependency, field)| {
         (*name, run_route(name, dependency, *field))
     })
+}
+
+fn run_reached(name: &str) -> Fine {
+    let mut repo = ws::ready(&format!("settled-reached-{name}"))?;
+    let modules = repo.root.join("node_modules");
+    let from = if name == "root" { NAME } else { "ext" };
+    fs::create_dir_all(modules.join("@fixture"))?;
+    std::os::unix::fs::symlink("../../packages/shared", modules.join(NAME))?;
+    if name == "root" {
+        repo.edit("package.json", |text| {
+            let entry = format!("\"devDependencies\": {{\n    \"{NAME}\": \"workspace:*\",");
+            text.replacen("\"devDependencies\": {", &entry, 1)
+        })?;
+    } else {
+        let info = format!(r#"{{ "dependencies": {{ "{NAME}": "^1.0.0" }} }}"#);
+        let entry = format!(r#""ext": ["ext@1.0.0", "", {info}, "sha512-x"],"#);
+        repo.edit("bun.lock", |text| {
+            text.replacen(
+                "\"packages\": {",
+                &format!("\"packages\": {{\n    {entry}\n"),
+                1,
+            )
+        })?;
+        put(
+            &modules.join("ext/package.json"),
+            r#"{"name":"ext","version":"1.0.0","main":"index.js"}"#,
+        )?;
+        let text = format!("export {{ tag }} from \"{NAME}\";\n");
+        put(&modules.join("ext/index.js"), &text)?;
+        repo.edit(&format!("{USER}/package.json"), |text| {
+            text.replacen('{', "{\n  \"dependencies\": { \"ext\": \"1.0.0\" },", 1)
+        })?;
+    }
+    put(
+        &repo.root.join(USER).join("src/tag.test.ts"),
+        &format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ tag }} from \"{from}\";\n\ntest(\"the tag is 1\", () => {{\n  expect(tag).toBe(1);\n}});\n"
+        ),
+    )?;
+    let shared = "packages/shared/src/index.ts";
+    repo.append(shared, "\nexport const tag: number = 1;\n")?;
+    commit_all(&mut repo)?;
+    if !tool_passes_in(&repo, USER, Tool::Test)? {
+        return Err("the test fails before the change".into());
+    }
+    repo.edit(shared, |text| text.replace("number = 1", "number = 2"))?;
+    if tool_passes_in(&repo, USER, Tool::Test)? {
+        return Err("the test passes after the change".into());
+    }
+    let said = said(&repo.run("verify")?);
+    if !said.contains(&format!("failed: {}", jobs::TEST)) {
+        return Err(format!("the failed test counts as passed: {said}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_behind_an_installed_package_or_the_root_runs_the_tests_of_the_user() -> Fine {
+    in_groups(&["root", "installed"], |name| (*name, run_reached(name)))
 }
 
 #[test]

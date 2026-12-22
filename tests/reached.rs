@@ -1,0 +1,410 @@
+mod scratch;
+mod support;
+
+use hard_eng::graph::{pick, with_dependencies};
+use scratch::scratch;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use support::write;
+
+type Fine = Result<(), Box<dyn Error>>;
+
+const APP: &str = "packages/app";
+const SHARED: &str = "packages/shared";
+const LONE: &str = "packages/lone";
+const NAME: &str = "@f/shared";
+const ALIAS: &str = "npm:@f/shared@1.0.0";
+const PACKAGES: [(&str, &str); 4] = [
+    (APP, "app"),
+    (SHARED, NAME),
+    ("packages/plain", "plain"),
+    (LONE, "lone"),
+];
+const SECTIONS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Reach {
+    Nothing,
+    Shared,
+    Every,
+}
+use Reach::{Every, Nothing, Shared};
+
+struct Row {
+    name: String,
+    root: Value,
+    lock: Option<String>,
+    reach: Reach,
+}
+
+fn sides(name: &str) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+    let top = scratch(name)?;
+    write(&top, "there/package.json", "{}")?;
+    let (base, head) = (top.join("base"), top.join("head"));
+    for side in [&base, &head] {
+        for (dir, name) in PACKAGES {
+            let text = json!({"name": name, "version": "1.0.0"}).to_string();
+            write(side, &format!("{dir}/package.json"), &text)?;
+        }
+        for dir in ["vendor/v", "packages/shared/vendor/v"] {
+            write(side, &format!("{dir}/package.json"), r#"{"name":"v"}"#)?;
+        }
+        std::os::unix::fs::symlink("../there", side.join("leaves"))?;
+    }
+    Ok((base, head))
+}
+
+fn reach(base: &Path, head: &Path) -> Result<Reach, String> {
+    let every = BTreeSet::from(PACKAGES.map(|(dir, _)| dir));
+    let picks = [SHARED, LONE].map(|dir| pick(base, head, &[], &[format!("{dir}/index.js")]));
+    if picks.iter().any(|pick| pick.is_all()) {
+        return Err(format!(
+            "a refusal: {:?}",
+            picks.map(|pick| pick.causes().to_vec())
+        ));
+    }
+    let [shared, lone] = [0, 1].map(|at: usize| picks[at].packages());
+    let found = match (shared == every, lone == every) {
+        (true, true) => Every,
+        (true, false) if lone == BTreeSet::from([LONE]) => Shared,
+        (false, false) if shared == BTreeSet::from([SHARED]) && lone == BTreeSet::from([LONE]) => {
+            Nothing
+        }
+        _ => return Err(format!("{shared:?} and {lone:?}")),
+    };
+    let closure = with_dependencies(head, &BTreeSet::from([APP.to_owned()]))
+        .map_err(|cause| format!("no closure: {cause:?}"))?;
+    let expected = match found {
+        Nothing => BTreeSet::from([APP]),
+        Shared => BTreeSet::from([APP, SHARED]),
+        Every => every,
+    };
+    if closure != expected.into_iter().map(str::to_owned).collect() {
+        return Err(format!("{found:?} with the closure {closure:?}"));
+    }
+    Ok(found)
+}
+
+fn judge(table: &str, rows: &[Row]) -> Fine {
+    let (base, head) = sides(&format!("reached-{table}"))?;
+    let here = hard_eng::git::shown(&head.canonicalize()?);
+    let mut wrong = Vec::new();
+    for row in rows {
+        let mut root = json!({"name": "r", "private": true, "workspaces": ["packages/*"]});
+        for (key, value) in row.root.as_object().into_iter().flatten() {
+            root[key] = value.clone();
+        }
+        for side in [&base, &head] {
+            write(
+                side,
+                "package.json",
+                &root.to_string().replace("ROOT", &here),
+            )?;
+        }
+        match &row.lock {
+            Some(text) => write(&head, "bun.lock", text)?,
+            None => drop(std::fs::remove_file(head.join("bun.lock"))),
+        }
+        let found = reach(&base, &head);
+        if found != Ok(row.reach) {
+            wrong.push(format!(
+                "{}: expected {:?}, found {found:?}",
+                row.name, row.reach
+            ));
+        }
+    }
+    let (count, all) = (wrong.len(), rows.len());
+    assert!(
+        wrong.is_empty(),
+        "{count} of {all} rows:\n{}",
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+const ROOT_VALUES: [(&str, &str, Reach); 48] = [
+    (NAME, "workspace:*", Shared),
+    (NAME, " workspace:^", Shared),
+    (NAME, "*", Shared),
+    (NAME, "2.0.0", Shared),
+    ("left", ALIAS, Shared),
+    ("left", " npm:@f/shared", Shared),
+    ("left", "workspace:@f/shared@*", Shared),
+    ("left", "./packages/shared", Shared),
+    ("left", " ./packages/shared ", Shared),
+    ("left", ".\\packages\\shared", Shared),
+    ("left", "file:./packages/shared", Shared),
+    ("left", "file:packages/shared", Shared),
+    ("left", "link:./packages/shared", Shared),
+    ("left", "workspace:./packages/shared", Shared),
+    ("left", "workspace:packages/shared", Shared),
+    ("left", "file:ROOT/packages/shared", Shared),
+    ("left", "file:../head/packages/shared", Shared),
+    ("left", "file:./packages/shared/vendor/v", Shared),
+    ("left", "file:../head/packages/shared/vendor/v", Every),
+    ("left", "file:./packages", Every),
+    ("left", "file:./vendor/v", Every),
+    ("left", "link:./vendor/v", Every),
+    ("left", "./vendor/v", Every),
+    ("left", "workspace:vendor/v", Every),
+    ("plain", "file:./vendor/v", Every),
+    ("left", "./archive.tgz", Every),
+    ("left", "file:./gone", Every),
+    ("left", "file:./leaves", Nothing),
+    ("left", "workspace:*", Every),
+    ("left", "workspace:gone@*", Every),
+    ("left", "file:", Every),
+    ("left", "file:.", Every),
+    ("left", "file:ROOT", Every),
+    ("left", "file:../head", Every),
+    ("left", "file:..", Every),
+    ("left", "/", Every),
+    ("left", "1.0.0", Nothing),
+    ("left", "latest", Nothing),
+    ("left", "", Nothing),
+    ("left", "npm:other@1.0.0", Nothing),
+    ("left", "npm:@f/shared-two@1.0.0", Nothing),
+    ("@f/shared-two", "1.0.0", Nothing),
+    ("left", "github:owner/name", Nothing),
+    ("left", "https://example.invalid/a.tgz", Nothing),
+    ("left", "file:../there", Nothing),
+    ("left", "file:../gone", Nothing),
+    ("left", "file:/gone/x", Nothing),
+    ("left", "~/x", Nothing),
+];
+
+#[test]
+fn a_dependency_of_the_root_links_each_package() -> Fine {
+    let mut rows = Vec::new();
+    let mut add = |name: String, root: Value, reach| {
+        rows.push(Row {
+            name,
+            root,
+            lock: None,
+            reach,
+        });
+    };
+    for section in SECTIONS {
+        for (name, value, reach) in ROOT_VALUES {
+            let root = json!({section: {name: value}});
+            add(format!("{section} {name} {value:?}"), root, reach);
+            for (spec, place) in [
+                (
+                    "catalog:",
+                    json!({"catalog": {"left": value, "other": ALIAS}}),
+                ),
+                ("catalog:x", json!({"catalogs": {"x": {"left": value}}})),
+            ] {
+                let mut root = place;
+                root[section] = json!({"left": spec});
+                if name == "left" {
+                    add(format!("{section} {spec} {value:?}"), root, reach);
+                }
+            }
+        }
+        let root = json!({section: {"left": "1.0.0", "right": ALIAS}});
+        add(format!("{section} second entry"), root, Shared);
+        let root = json!({section: {"left": "catalog:"}, "catalog": {"other": ALIAS}});
+        add(format!("{section} catalog: with no entry"), root, Nothing);
+        for (name, value) in [("a number", json!({"left": 1})), ("a list", json!([NAME]))] {
+            add(format!("{section} {name}"), json!({section: value}), Every);
+        }
+    }
+    judge("root", &rows)
+}
+
+const REGISTRY: &str = "http://example.invalid/ext.tgz";
+
+fn lock_of(packages: &Value) -> String {
+    json!({"lockfileVersion": 2, "configVersion": 1, "workspaces": {}, "packages": packages})
+        .to_string()
+}
+
+fn entry(info: &Value) -> Value {
+    json!(["ext@1.0.0", REGISTRY, info, "sha512-x"])
+}
+
+fn lock_row(name: impl Into<String>, lock: String, reach: Reach) -> Row {
+    Row {
+        name: name.into(),
+        root: json!({}),
+        lock: Some(lock),
+        reach,
+    }
+}
+
+const WRITTEN: &str = r#"{
+  "lockfileVersion": 3,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "r",
+    },
+    "packages/app": {
+      "name": "app",
+      "dependencies": {
+        "ext": "1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@f/shared": ["@f/shared@workspace:packages/shared"],
+
+    "app": ["app@workspace:packages/app"],
+
+    "ext": ["ext@1.0.0", "http://example.invalid/ext.tgz", { "peerDependencies": { "@f/shared": "*" }, "optionalPeers": ["@f/shared"] }, "sha512-x"],
+  }
+}
+"#;
+
+#[test]
+fn a_dependency_of_an_installed_package_links_each_package() -> Fine {
+    let mut rows = vec![lock_row("the text that Bun writes", WRITTEN.into(), Shared)];
+    let mut add = |name: String, packages: Value, reach| {
+        rows.push(lock_row(name, lock_of(&packages), reach));
+    };
+    for section in SECTIONS {
+        for (name, value, reach) in [
+            (NAME, "^1.0.0", Shared),
+            (NAME, "^2.0.0", Shared),
+            (NAME, "latest", Shared),
+            (NAME, "workspace:*", Shared),
+            ("deep", ALIAS, Shared),
+            ("deep", "npm:@f/shared", Shared),
+            ("deep", "npm:other@1.0.0", Nothing),
+            ("deep", "^1.0.0", Nothing),
+            ("@f/shared-two", "^1.0.0", Nothing),
+        ] {
+            let info = json!({"os": "linux", section: {"first": "1.0.0", name: value}});
+            let name = format!("{section} {name} {value}");
+            add(name.clone(), json!({"ext": entry(&info)}), reach);
+            let two = json!({"a": ["a@1.0.0", "", {}, ""], "a/ext": entry(&info)});
+            add(format!("{name} below another"), two, reach);
+        }
+    }
+    let info = json!({"dependencies": {NAME: "^1.0.0"}});
+    for (name, held) in [
+        ("a folder", json!(["ext@file:vendor/v", info])),
+        ("an archive", json!(["ext@./a.tgz", info, "sha512-x"])),
+        (
+            "Git",
+            json!(["ext@github:owner/name#1", info, "owner-name-1"]),
+        ),
+        ("a name with a scope", json!(["@s/ext@1.0.0", "", info, ""])),
+    ] {
+        add(name.into(), json!({"ext": held}), Shared);
+    }
+    for (name, held) in [
+        ("a link", json!(["ext@link:./vendor/v", {}])),
+        ("the root", json!(["r@root:", {}])),
+        (
+            "a workspace package",
+            json!(["app@workspace:packages/app", info]),
+        ),
+        (
+            "one with a scope",
+            json!(["@s/app@workspace:packages/app", info]),
+        ),
+    ] {
+        add(name.into(), json!({"ext": held}), Nothing);
+    }
+    add("no installed package".into(), json!({}), Nothing);
+    judge("installed", &rows)
+}
+
+#[test]
+fn a_lock_that_cannot_be_read_links_every_package() -> Fine {
+    let plain = entry(&json!({"dependencies": {"left": "1.0.0"}}));
+    let sound = lock_of(&json!({"ext": plain}));
+    let mut rows = vec![lock_row("sound", sound.clone(), Nothing)];
+    for version in ["1", "3"] {
+        let text = sound.replace(
+            "\"lockfileVersion\":2",
+            &format!("\"lockfileVersion\":{version}"),
+        );
+        rows.push(lock_row(format!("version {version}"), text, Nothing));
+    }
+    for version in ["0", "4", "2.5", "-1", "\"2\"", "null"] {
+        let text = sound.replace(
+            "\"lockfileVersion\":2",
+            &format!("\"lockfileVersion\":{version}"),
+        );
+        rows.push(lock_row(format!("version {version}"), text, Every));
+    }
+    for (name, text) in [
+        ("no version", sound.replace("lockfileVersion", "other")),
+        ("no packages", sound.replace("\"packages\"", "\"other\"")),
+        ("empty", String::new()),
+        ("cut", sound.trim_end_matches('}').to_owned()),
+        ("a conflict", format!("<<<<<<< a\n{sound}")),
+        ("a list", "[]".to_owned()),
+        (
+            "a name two times",
+            sound.replacen('{', "{\"packages\":{},", 1),
+        ),
+    ] {
+        rows.push(lock_row(name, text, Every));
+    }
+    for (name, packages) in [
+        ("packages is a list", json!([])),
+        ("an entry is a text", json!({"ext": "ext@1.0.0"})),
+        ("an entry is empty", json!({"ext": []})),
+        ("an entry starts with an object", json!({"ext": [{}]})),
+        ("a name with no source", json!({"ext": ["ext"]})),
+        ("a part is a list", json!({"ext": ["ext@1.0.0", []]})),
+        ("a part is a number", json!({"ext": ["ext@1.0.0", 1]})),
+        (
+            "a section is a list",
+            json!({"ext": entry(&json!({"dependencies": [NAME]}))}),
+        ),
+        (
+            "a value is a number",
+            json!({"ext": entry(&json!({"dependencies": {"a": 1}}))}),
+        ),
+        ("the second entry", json!({"ext": plain, "last": 1})),
+    ] {
+        rows.push(lock_row(name, lock_of(&packages), Every));
+    }
+    judge("unread", &rows)
+}
+
+#[test]
+fn a_lock_that_is_no_plain_file_links_every_package() -> Fine {
+    let sound = lock_of(&json!({}));
+    for (name, expected) in [
+        ("binary", Every),
+        ("both", Nothing),
+        ("folder", Every),
+        ("link", Every),
+    ] {
+        let (base, head) = sides(&format!("reached-file-{name}"))?;
+        for side in [&base, &head] {
+            write(
+                side,
+                "package.json",
+                r#"{"name":"r","workspaces":["packages/*"]}"#,
+            )?;
+        }
+        match name {
+            "binary" => write(&head, "bun.lockb", "\0")?,
+            "both" => {
+                write(&head, "bun.lockb", "\0")?;
+                write(&head, "bun.lock", &sound)?;
+            }
+            "folder" => std::fs::create_dir(head.join("bun.lock"))?,
+            _ => {
+                write(&head, "kept.lock", &sound)?;
+                std::os::unix::fs::symlink("kept.lock", head.join("bun.lock"))?;
+            }
+        }
+        assert_eq!(reach(&base, &head), Ok(expected), "{name}");
+    }
+    Ok(())
+}
