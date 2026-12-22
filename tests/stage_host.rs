@@ -1251,6 +1251,18 @@ fn fact_rows() -> Vec<FactRow> {
             }),
         },
         FactRow {
+            fact: "the run is listed twice with one attempt",
+            edit: |w, _| {
+                doubled_first(&mut w.runs, "workflow_runs");
+                Ok(())
+            },
+            then: Then::Both(None, "runs.workflow_runs[].id: named twice", |p| {
+                p.witness.head_holds_base = false;
+                p.witness.inputs = None;
+                p.witness.scope = None;
+            }),
+        },
+        FactRow {
             fact: "an older run of the commit came first in the list",
             edit: |w, _| {
                 let mut older = w.runs["workflow_runs"][0].clone();
@@ -1524,7 +1536,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             wrong.push(format!("{}: calls {stray:?}", row.fact));
         }
     }
-    assert_eq!(rows.len(), 16);
+    assert_eq!(rows.len(), 17);
     assert_eq!(
         covered,
         vec![
