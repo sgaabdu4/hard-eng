@@ -137,9 +137,9 @@ def shots(root: Path, stem: str, page: str, fields: Fields) -> None:
         record.write_text(json.dumps(json.loads(record.read_text()) | fields))
 
 
-def pages(root: Path, fields: Fields) -> None:
+def pages(root: Path) -> None:
     for page in OLD:
-        shots(root, page, page, fields)
+        shots(root, page, page, {})
 
 
 WORDS = re.compile(
@@ -151,7 +151,7 @@ WORDS = re.compile(
 )
 
 
-def follow(root: Path, step: str, fields: Fields) -> None:
+def follow(root: Path, step: str) -> None:
     """Do the words of the printed step in the order of the text."""
     here = git(root, "branch", "--show-current").strip()
     saved = False
@@ -162,23 +162,30 @@ def follow(root: Path, step: str, fields: Fields) -> None:
         elif word["target"]:
             git(root, "switch", "-q", "--detach", word["target"])
         elif word["page"]:
-            shots(root, f"{word['page']}-base", word["page"], fields)
+            shots(root, f"{word['page']}-base", word["page"], {})
         elif word["back"]:
             git(root, "switch", "-q", "-" if "`" in word["back"] else here)
         elif word["again"] and saved:
-            pages(root, fields)
+            pages(root)
     assert git(root, "branch", "--show-current").strip() == here
+
+
+def assert_no_step(shown: str) -> None:
+    """The line after the last drift line is the one that the base prints there."""
+    assert step_in(shown) == []
+    lines = shown.splitlines()
+    last = max(n for n, line in enumerate(lines) if SAME_PART in line)
+    assert lines[last + 1].startswith("Hard Eng: look: sent 0 of 6 pictures")
 
 
 def steps_followed(
     root: Path,
     images: list[Path],
     capsys: pytest.CaptureFixture[str],
-    fields: Fields | None = None,
     late: Files | None = None,
 ) -> int:
     """Block one `look`, do each printed step, and prove that `look` then passes; the count of steps. `late` is work that is open after the captures."""
-    pages(root, fields or {})
+    pages(root)
     write(root, late or {})
     capsys.readouterr()
     assert run_look(root, "codex", images)["outcome"] == "findings"
@@ -190,7 +197,7 @@ def steps_followed(
     assert "Hard Eng: look: sent 0 of 6 pictures" in lines[last + 1 + len(steps)]
     for step in steps:
         assert "no clean base capture: /a, /b. Use" in step
-        follow(root, step, fields or {})
+        follow(root, step)
         assert run_look(root, "codex", images)["outcome"] == "clean"
         assert step_in(capsys.readouterr().out) == []
     return len(steps)
@@ -257,25 +264,49 @@ def test_look_prints_no_step_for_any_other_problem_of_the_update(
     assert steps_followed(root, images, capsys) == 0
 
 
-FORMS: dict[str, Fields] = {
-    "a states file": {
-        "steps": ["click"],
-        "replay": {"steps": [["click", "#open"]], "opening": "fresh"},
+BY_HAND: Fields = {"replay": None}
+OTHER_FORMS: dict[str, dict[str, Fields]] = {
+    "six captures at another window height": dict.fromkeys(
+        OLD, BY_HAND | {"viewport_height": 844}
+    ),
+    "one page at another window height": {"b": BY_HAND | {"viewport_height": 844}},
+    "steps by hand": {"b": BY_HAND | {"steps": ["click"], "step_targets": ["0f"]}},
+    "a sign-in page at another window height": {
+        "b": BY_HAND | {"viewport_height": 844, "manual_start": "/login"}
     },
-    "its own window height": {"viewport_height": 844},
-    "steps by hand": {"steps": ["click"], "step_targets": ["0f"]},
-    "start scripts": {"start_scripts": ["0f"]},
+    "a page measured by hand at the usual size": {"b": BY_HAND},
+    "a states file": {
+        "b": {
+            "steps": ["click"],
+            "replay": {"steps": [["click", "#open"]], "opening": "fresh"},
+        }
+    },
+    "start scripts": {"b": {"start_scripts": ["0f"]}},
+    "a page address that the record hides": {
+        "b": {"replay": {"steps": [], "opening": "plain-batch"}}
+    },
+    "a landing address that the record hides": {"b": {"route_redacted": True}},
 }
 
 
-@pytest.mark.parametrize("fields", FORMS.values(), ids=FORMS)
-def test_look_passes_after_the_printed_step_for_each_form_of_a_capture(
+@pytest.mark.parametrize("based", [False, True], ids=["no base", "base of that page"])
+@pytest.mark.parametrize("fields", OTHER_FORMS.values(), ids=OTHER_FORMS)
+def test_look_prints_no_step_for_a_pair_with_a_page_of_another_form(
     tmp_path: Path,
     project: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    fields: Fields,
+    fields: dict[str, Fields],
+    based: bool,
 ) -> None:
     root, images = redrawn(tmp_path, monkeypatch, NONE, OLD)
-    install_agent(tmp_path, "claude", len(images), good_answer(len(images)))
-    assert steps_followed(root, images, capsys, fields) == 1
+    if based:
+        here = git(root, "branch", "--show-current").strip()
+        git(root, "switch", "-q", "--detach", "origin/main")
+        shots(root, "b-base", "b", fields["b"])
+        git(root, "switch", "-q", here)
+    for page, form in fields.items():
+        shots(root, page, page, form)
+    capsys.readouterr()
+    assert run_look(root, "codex", images)["outcome"] == "findings"
+    assert_no_step(capsys.readouterr().out)

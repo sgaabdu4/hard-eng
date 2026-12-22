@@ -41,16 +41,18 @@ OLD: Pages = {"a": [button(22)], "b": [button(12)]}
 def capture(
     root: Path, page: str, name: str, parts: list[Part], width: int, commit: str = ""
 ) -> Path:
-    """One capture of the route of `page`; `commit` makes it a clean capture of that commit."""
+    """One plain `browser capture` of the route of `page`; `commit` makes it a clean capture of that commit."""
     image = root / f".hard-eng/browser/{name}-{width}.png"
     image.parent.mkdir(parents=True, exist_ok=True)
     image.write_bytes(b"\x89PNG\r\n\x1a\n" + f"{name}-{width}".encode())
     path = ui_measure.write_record(
         root, image, width, [], f"/{page}", measured={"parts": parts, "view": WHOLE}
     )
+    replay: Part = {"url": f"http://x/{page}", "steps": [], "opening": "plain-batch"}
+    data = json.loads(path.read_text()) | {"viewport_height": 900, "replay": replay}
     if commit:
-        data = json.loads(path.read_text()) | {"commit": commit, "dirty": False}
-        path.write_text(json.dumps(data))
+        data |= {"commit": commit, "dirty": False}
+    path.write_text(json.dumps(data))
     return image
 
 
