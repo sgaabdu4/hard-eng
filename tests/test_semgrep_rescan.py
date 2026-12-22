@@ -668,6 +668,46 @@ def test_a_stopped_gate_names_only_what_its_facts_allow(
     assert (line in printed) if line else (STOPPED not in printed)
 
 
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param([Scan(None, log=STATUS, at_limit=True)], id="no-times"),
+        pytest.param(
+            [
+                Scan(timed_report(), log=STATUS + "Scan Summary\n"),
+                Scan(None, log=STATUS, at_limit=True),
+            ],
+            id="slow-names",
+        ),
+    ],
+)
+def test_the_debt_judge_does_not_count_the_lines_of_a_stopped_scan(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    script: list[Scan],
+) -> None:
+    from debt import judge
+
+    recorded = {"version": 1, "gates": {"./security": {"a.py:N an old finding": 1}}}
+    (runner.ROOT / "hard-eng.debt.json").write_text(json.dumps(recorded))
+    runner.OUTPUTS.pop("./security", None)
+    failed, _ = gate_run(runner, monkeypatch, script)
+    assert STOPPED in capsys.readouterr().out
+    gate: Gate = {
+        "name": "security",
+        "role": "security",
+        "command": SCAN,
+        "report": {"type": "semgrep", "path": "coverage/semgrep.json"},
+    }
+    group: Group = {"path": ".", "checks": [gate]}
+    assert judge(runner.ROOT, group, gate, failed, runner.OUTPUTS["./security"])
+    judged = capsys.readouterr().out
+    assert "findings beyond hard-eng.debt.json" in judged
+    assert "Scanning 1500 files" in judged
+    assert STOPPED not in judged
+
+
 def test_a_fault_behind_the_limit_still_names_it_and_another_gate_prints_nothing(
     tmp_path: Path,
 ) -> None:
