@@ -410,9 +410,7 @@ CONSTANT = f'TOOL = "owner/tool@{COMMIT} # v{CURRENT}"\n'
             [("owner/tool", CURRENT, MAJOR)],
             id="one-major-behind",
         ),
-        pytest.param(
-            uses(), "", {CURRENT: 30.0, PATCH: 1.0}, None, [], id="too-young"
-        ),
+        pytest.param(uses(), "", {CURRENT: 30.0, PATCH: 1.0}, None, [], id="too-young"),
         pytest.param(uses(), "", PATCHED, PATCH, [], id="held"),
         pytest.param(uses(), "", PATCHED, MAJOR, BEHIND, id="another-release-held"),
         pytest.param(
