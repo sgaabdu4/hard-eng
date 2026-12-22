@@ -15,7 +15,6 @@ from update_runner import (
     installed_revision,
     last_result,
     revision_at,
-    update_blocker,
     update_running,
 )
 
@@ -33,40 +32,6 @@ OTHER_CODE = (
     "of this project, which installs the hook as a file: `{setup}`. Then run "
     f"`{UPDATE_COMMAND}` again."
 )
-
-
-def base_note(root: Path) -> str:
-    """The step that makes the shipping base of the current commit and of the default branch equal, when the update is built on another branch than the current commit names; empty else. It reads this clone alone."""
-    from debt_change import committed_base, default_branch
-
-    if update_blocker(root) is not None:
-        return ""
-    default, named = default_branch(root)
-    mine, built = committed_base(root, "HEAD"), named or default
-    if not (default and mine) or mine == built:
-        return ""
-    held = f"`{named}`" if named else f"not set, which means `{default}`"
-    note = (
-        f"`shipping.base` in hard-eng.gates.json is `{mine}` on this branch, but on "
-        f"origin/{default} it is {held}. An update follows origin/{default}: it is built "
-        f"on `{built}`, and its pull request goes into `{built}`. If an update is ready, "
-        f"publish it now with `{UPDATE_COMMAND}`; it does not wait for the steps below. "
-        f"If `{built}` is the correct base, set `shipping.base` to `{built}` on this "
-        "branch and commit the change."
-    )
-    fetch = "`git fetch origin` and `python3 .hooks/hard-eng.py update`"
-    if revision_at(root, f"origin/{mine}") is None:
-        return (
-            f"{note} If `{mine}` is the correct base, first merge `{built}` into `{mine}` "
-            f"on origin, or create `{mine}` there from `{built}` when it does not exist, "
-            f"because origin/{mine}, as this clone last fetched it, holds no Hard Eng "
-            f"install. Then run {fetch}, which prints the next step."
-        )
-    return (
-        f"{note} If `{mine}` is the correct base, first get the setting `{mine}` onto "
-        f"{default} with a release of this project, not of Hard Eng. Then run {fetch}. "
-        f"From then on, an update is built on `{mine}`."
-    )
 
 
 def other_code_note(root: Path, hook: Path | None) -> str:

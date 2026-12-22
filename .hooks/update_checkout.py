@@ -4,7 +4,7 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from gate_config import DEBT_FILE, SOURCE_FILE
+from gate_config import DEBT_FILE
 from project_files import UPDATE_BRANCH, UPDATE_REF, git_folder, update_branch_tip
 from submodules import MovedPin, query
 from update_runner import (
@@ -13,10 +13,13 @@ from update_runner import (
     UP_TO_DATE,
     UPDATE_COMMAND,
     current_head,
+    fetch_base,
+    landed,
     last_result,
     ready_message,
     revision_at,
     update_base,
+    update_bases,
 )
 
 UNFINISHED = (
@@ -25,8 +28,6 @@ UNFINISHED = (
     f"with `git branch <name> {UPDATE_BRANCH}`, "
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
 )
-HELD_RELEASE = "a release that the base branch already holds"
-OLDER_RELEASE = "an older release than the base branch holds"
 OLD_REPAIR = (
     f"Nothing was published. {UPDATE_BRANCH} holds a repair for an older {{base}}, and no "
     "pull request is open for it. Run setup again in the root folder of this project: "
@@ -39,7 +40,7 @@ HELD_TWICE = (
 )
 LEFT_OVER = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
-    f"on top of {HELD_RELEASE}. First rename that branch, "
+    "on top of a release that the base branch already holds. First rename that branch, "
     f"which keeps its commits: `git branch -m {UPDATE_BRANCH} <name>`.{{origin}} Then run "
     "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
     "commits stay in this clone, on each branch that you named."
@@ -115,24 +116,11 @@ def registered_update_checkout(root: Path, folder: Path) -> bool:
     ]
 
 
-def holds_changes(root: Path, base: str, branch: str) -> bool:
-    """Whether `base` holds each file that `branch` changed since they parted, byte for byte."""
-    changed = query(None, root, "diff", "--name-only", "-z", f"{base}...{branch}")
-    if changed is None:
-        return False
-    names = changed.split("\0")[:-1]
-    return (
-        not names
-        or query(None, root, "diff", "--quiet", base, branch, "--", *names) is not None
-    )
-
-
-def left_over_note(root: Path, older: bool = False) -> str:
+def left_over_note(root: Path) -> str:
     """The steps for a person's commits on the update branch. A push to another branch name is judged as ordinary work, so a hook can refuse it; a deletion on origin is not judged."""
     from update_pr import fetch_update_branch
 
-    text = LEFT_OVER.replace(HELD_RELEASE, OLDER_RELEASE) if older else LEFT_OVER
-    return text.format(origin=KEEP_ORIGIN if fetch_update_branch(root) else "")
+    return LEFT_OVER.format(origin=KEEP_ORIGIN if fetch_update_branch(root) else "")
 
 
 def repair_waits(root: Path, tip: str) -> bool:
@@ -145,17 +133,11 @@ def repair_waits(root: Path, tip: str) -> bool:
         return True
 
 
-def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
-    """The refusal for an update branch that has not landed: `update-pr` finishes a branch that brings a release or a repair to the base at `tip`, not one with a release that the base holds or held before."""
-    held, release = revision_at(root, tip), revision_at(root, UPDATE_REF)
-    if held is None or release is None:
+def unfinished_note(root: Path, tip: str, subjects: list[str], same: bool) -> str:
+    """The refusal for an update branch that has not landed: `update-pr` finishes a branch that brings a release or a repair to the base at `tip`, not one with the `same` release as the base."""
+    if not same or (REPAIR_SUBJECT in subjects and repair_waits(root, tip)):
         return UNFINISHED
-    if REPAIR_SUBJECT in subjects and repair_waits(root, tip):
-        return UNFINISHED
-    past = ("log", "-1", "--format=%h", f"-S{release}", tip, "--", SOURCE_FILE)
-    if held != release and not query(None, root, *past):
-        return UNFINISHED
-    return f"No update was prepared. {left_over_note(root, held != release)}"
+    return f"No update was prepared. {left_over_note(root)}"
 
 
 def kept_subjects(
@@ -170,18 +152,17 @@ def kept_subjects(
         if not line.startswith("=")
         and (subject == REPAIR_SUBJECT or not generated(subject, files))
     ]
-    return kept if kept and not holds_changes(root, tip, UPDATE_REF) else []
+    return kept if kept and not landed(root, tip, UPDATE_REF) else []
 
 
 def held_alone(root: Path, tip: str, kept: list[str]) -> bool:
-    """The update branch alone holds a person's commits, so an update refuses to replace it."""
+    """The update branch alone holds a person's commits, so an update refuses to replace it; the base lacks the `kept` ones."""
     from update_pr import generated_update, local_update_commits
-    from update_runner import landed
 
     return (
         bool(kept)
         and not generated_update(local_update_commits(root, tip))
-        and not landed(root, tip, UPDATE_REF)
+        and not landed_on_default(root, update_bases(root)[1])
     )
 
 
@@ -203,7 +184,7 @@ def nothing_note(
 
 
 def merged_update(root: Path, tip: str) -> bool:
-    """The update branch holds nothing the base lacks, so it is left over from a merged update; what the default branch alone holds is not in the base of the PR."""
+    """The update branch holds nothing the base lacks, so it is left over from a merged update."""
     from update_pr import git_lines
 
     branch = f"refs/heads/{UPDATE_BRANCH}"
@@ -215,21 +196,17 @@ def merged_update(root: Path, tip: str) -> bool:
         "--cherry-pick",
         f"{tip}...{branch}",
     )
-    return ahead == ["0"] or holds_changes(root, tip, branch)
+    return ahead == ["0"] or landed(root, tip, branch)
 
 
-def other_default(root: Path) -> str | None:
-    """The tip of the default branch on origin when the project ships to another branch; None when it is the shipping base or cannot be fetched."""
-    from debt_change import default_branch
-    from update_runner import fetch_base
-
-    default, base = default_branch(root)
-    if not base or base == default:
-        return None
+def landed_on_default(
+    root: Path, default: str, branch: str = f"refs/heads/{UPDATE_BRANCH}"
+) -> bool:
+    """Whether the default branch on origin holds each file that `branch` changed, for a project that ships to another branch. It fetches, so only a run that is about to refuse asks; an empty `default` or a failed fetch says no."""
     try:
-        return fetch_base(root, default)
+        return bool(default) and landed(root, fetch_base(root, default), branch)
     except subprocess.SubprocessError:
-        return None
+        return False
 
 
 def branch_worktree(root: Path) -> Path | None:

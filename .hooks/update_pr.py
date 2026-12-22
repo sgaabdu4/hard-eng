@@ -28,6 +28,7 @@ from update_runner import (
     locked_update,
     revision_at,
     update_base,
+    update_bases,
     update_branch_tip,
     update_running,
 )
@@ -613,6 +614,10 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
             return tip[0]
         strays = on_no_other_branch(root, strays)
     if strays:
+        from update_checkout import landed_on_default
+
+        if landed_on_default(root, update_bases(root)[1], remote):
+            return tip[0]
         print(refusal(strays))
         return None
     theirs = revision_at(root, remote)
@@ -778,13 +783,16 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool, str]:
     environment = snapshot_environment(root)
     with candidate_worktree(root, UPDATE_REF, hooks=False) as tree:
         prepare_checkout(root, tree, environment)
-        own, mine = pre_push_hook(tree), pre_push_hook(root)
-        caller = [] if own or not mine else ["-c", f"core.hooksPath={mine.parent}"]
+        own = pre_push_hook(tree)
+        mine = None if own else pre_push_hook(root)
+        caller = [] if mine is None else ["-c", f"core.hooksPath={mine.parent}"]
         passed, stopped = pushed_from(tree, expected, environment, caller)
+        if passed:
+            return passed, stopped, ""
         # A hook in the temporary tree is the pushed one and is gone after the push.
-        same = own and mine and hook_identity(own) == hook_identity(mine)
-        ran = mine if same or own is None else None
-        return passed, stopped, "" if passed else other_code_note(root, ran)
+        if own and (mine := pre_push_hook(root)):
+            mine = mine if hook_identity(own) == hook_identity(mine) else None
+        return passed, stopped, other_code_note(root, mine)
 
 
 def pre_push_hook(checkout: Path) -> Path | None:
