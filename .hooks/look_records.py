@@ -110,7 +110,7 @@ def carried_record(
     evidence: Path | None = None,
     design_rev: str = "",
 ) -> dict[str, object] | None:
-    """A clean or findings record of another head, with its disputes, set to this head, when each image has the same key now; a findings record also needs each image's captures to count at this head, since a dispute does not check them. The browser records come from `evidence`, the design documents from `design_rev` or the disk."""
+    """A clean or findings record of another head, with its disputes, set to this head, when each dispute holds (see `look_passes.dispute_holds`) and each image has the same key now; a findings record also needs each image's captures to count at this head, since a dispute does not check them. The browser records come from `evidence`, the design documents from `design_rev` or the disk."""
     images = record.get("images")
     outcome = record.get("outcome")
     if (
@@ -120,9 +120,13 @@ def carried_record(
     ):
         return None
     import look
-    import look_dispute
+    from look_dispute import carries
+    from look_passes import dispute_holds
 
-    if not look_dispute.carries(root, head, record):
+    disputes = cast(list[dict[str, object]], record.get("disputes", []))
+    if not all(
+        dispute_holds(root, head, record, dispute) for dispute in disputes
+    ) or not carries(root, head, {**record, "disputes": []}):
         return None
     entries = look.listed_images(record)
     digests = [str(item["sha256"]) for item in entries]

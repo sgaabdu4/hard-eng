@@ -179,21 +179,19 @@ def entry_disputes(record: Record, item: Record) -> list[Record]:
     return [*named, *explaining({"images": [item], "disputes": framed}, {digest})]
 
 
-def disputes_hold(root: Path, head: str, record: Record, item: Record) -> bool:
-    """Whether each dispute that clears an item on this entry still holds at `head` (see `look_dispute.cites_hold`), judged with the Decision lines of the record that it is from."""
-    disputes = entry_disputes(record, item)
-    if not disputes:
-        return True
+def dispute_holds(root: Path, head: str, record: Record, dispute: Record) -> bool:
+    """The one answer to whether a dispute of this record still holds at `head`: `look_dispute.cites_hold`, asked with the Decision lines stored on the dispute, or those of the record when it stores none."""
     from look_dispute import cites_hold
 
-    own = record.get("decisions", [])
+    decisions = dispute.get("decisions", record.get("decisions", []))
+    return cites_hold(root, head, {"disputes": [dispute], "decisions": decisions})
+
+
+def disputes_hold(root: Path, head: str, record: Record, item: Record) -> bool:
+    """Whether each dispute that clears an item on this entry still holds at `head` (see `dispute_holds`)."""
     return all(
-        cites_hold(
-            root,
-            head,
-            {"disputes": [entry], "decisions": entry.get("decisions", own)},
-        )
-        for entry in disputes
+        dispute_holds(root, head, record, dispute)
+        for dispute in entry_disputes(record, item)
     )
 
 
