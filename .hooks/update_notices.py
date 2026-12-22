@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     import debt
     from gate_config import Gate
 
-HOOK_CODE = re.compile(r"(/[^\s'\"$]+)/\.hooks/hard-eng\.py")
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
     f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
@@ -34,28 +33,53 @@ UNFINISHED = (
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
 )
 LEFT_OVER = (
-    f"No update was prepared. Hard Eng update branch {UPDATE_BRANCH} holds commits that "
-    "the base branch lacks, on top of a release that the base branch already holds. First "
-    f"save those commits on a new branch: `git branch <name> {UPDATE_BRANCH}`. Then run "
-    f"`python3 .hooks/hard-eng.py update`: it replaces {UPDATE_BRANCH} with the newer "
-    "update. The new branch is yours to merge or to delete."
+    f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
+    "on top of a release that the base branch already holds. First rename that branch, "
+    f"which keeps its commits: `git branch -m {UPDATE_BRANCH} <name>`.{{push}} Then run "
+    "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
+    "commits stay on the renamed branch."
 )
+PUSH_KEPT = f" origin/{UPDATE_BRANCH} holds commits too, so push the renamed branch: `git push origin <name>`."
 OTHER_CODE = (
-    f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} runs the Hard Eng "
-    "code of {checkout}, which is release {held}. The pushed release is {pushed}. So a "
-    "check that failed above did not judge the pushed release: do not fix that check "
-    "yet. First replace the hook: copy any other command out of it, delete it, then "
-    "write an executable file at the same path that runs `python3 "
-    '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
-    f"commands, and stops at the first failure. Then run `{UPDATE_COMMAND}` again."
+    f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} is a link to the "
+    "Hard Eng code of {checkout}, which is release {held}. The pushed release is "
+    "{pushed}. So a check that failed above did not judge the pushed release: do not fix "
+    "that check yet. First delete the link: `rm {hook}`. Then run setup again, which "
+    f"installs the hook as a file: `{{setup}}`. Then run `{UPDATE_COMMAND}` again."
 )
+
+
+def left_over_note(root: Path) -> str:
+    """The steps for a person's commits on the update branch; origin replaces its own update branch only when another branch there holds them."""
+    from update_pr import git_lines
+
+    remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
+    pushed = git_lines(root, "rev-parse", "--verify", "--quiet", remote) is not None
+    return LEFT_OVER.format(push=PUSH_KEPT if pushed else "")
 
 
 def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
     """The refusal for an update branch that has not landed: `update-pr` publishes nothing for a release that the base at `tip` holds, except a repair."""
     held = revision_at(root, tip)
     left_over = held is not None and held == revision_at(root, UPDATE_REF)
-    return LEFT_OVER if left_over and REPAIR_SUBJECT not in subjects else UNFINISHED
+    if left_over and REPAIR_SUBJECT not in subjects:
+        return f"No update was prepared. {left_over_note(root)}"
+    return UNFINISHED
+
+
+def nothing_note(root: Path, base: str, tip: str, subjects: list[str] | None) -> str:
+    """Why `update-pr` publishes nothing: the update branch, when it holds commits with `subjects`, has a person's commits that the base at `tip` lacks, or Hard Eng is current; a repair is no such commit."""
+    from update_checkout import holds_changes
+    from update_pr import generated_update, local_update_commits
+
+    if (
+        subjects is not None
+        and REPAIR_SUBJECT not in subjects
+        and not generated_update(local_update_commits(root, tip))
+        and not holds_changes(root, tip, UPDATE_REF)
+    ):
+        return f"Nothing was published. {left_over_note(root)}"
+    return f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
 
 
 def base_note(root: Path) -> str:
@@ -69,29 +93,45 @@ def base_note(root: Path) -> str:
     if not (default and mine) or mine == built:
         return ""
     held = f"`{named}`" if named else f"not set, which means `{default}`"
-    return (
+    note = (
         f"`shipping.base` in hard-eng.gates.json is `{mine}` on this branch, but on "
         f"origin/{default} it is {held}. An update follows origin/{default}: it is built "
         f"on `{built}`, and its pull request goes into `{built}`. If an update is ready, "
-        f"publish it into `{built}` now; it does not wait for the steps below. If "
-        f"`{built}` is the correct base, set `shipping.base` to `{built}` on this branch. "
-        f"If `{mine}` is the correct base, first get the setting `{mine}` onto {default} "
-        "with a release of this project, then run `git fetch origin` and `python3 "
-        f".hooks/hard-eng.py update`. From then on, an update is built on `{mine}`."
+        f"publish it now with `{UPDATE_COMMAND}`; it does not wait for the steps below. "
+        f"If `{built}` is the correct base, set `shipping.base` to `{built}` on this "
+        "branch and commit the change."
+    )
+    if revision_at(root, f"origin/{mine}") is None:
+        return (
+            f"{note} An update cannot be built on `{mine}`: origin/{mine}, as this clone "
+            "last fetched it, holds no Hard Eng install."
+        )
+    return (
+        f"{note} If `{mine}` is the correct base, first get the setting `{mine}` onto "
+        f"{default} with a release of this project, then run `git fetch origin` and "
+        "`python3 .hooks/hard-eng.py update`. From then on, an update is built on "
+        f"`{mine}`."
     )
 
 
 def other_code_note(root: Path, hook: Path | None) -> str:
-    """The text for a refused push when the pre-push hook links to, or names by its full path, the Hard Eng code of a checkout with another release than the pushed one; empty else."""
-    if hook is None:
+    """The text for a push that `hook` refused, when the hook is the linked form of the Hard Eng launcher and starts the code of a checkout with another release than the pushed one; empty else. A launcher file starts the code of the pushed checkout, and a project's own hook is not judged here."""
+    from hook_chain import SETUP_COMMAND
+    from hook_launchers import is_own
+
+    if hook is None or not hook.is_symlink():
         return ""
-    code = HOOK_CODE.search(f"{hook.resolve()}\n{hook.read_text(errors='replace')}")
-    held = installed_revision(Path(code[1])) if code else None
+    checkout = hook.resolve().parent.parent
+    held = installed_revision(checkout) if is_own(checkout, hook) else None
     pushed = revision_at(root, UPDATE_REF)
-    if code is None or not isinstance(held, str) or not pushed or held == pushed:
+    if not isinstance(held, str) or not pushed or held == pushed:
         return ""
     return OTHER_CODE.format(
-        hook=hook, checkout=code[1], held=held[:12], pushed=pushed[:12]
+        hook=shlex.quote(str(hook)),
+        checkout=checkout,
+        held=held[:12],
+        pushed=pushed[:12],
+        setup=SETUP_COMMAND,
     )
 
 
