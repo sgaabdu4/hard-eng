@@ -271,8 +271,11 @@ def _hotfix_plans(root: Path, head: str) -> list[tuple[str, str]]:
     from plan_texts import batch_git_texts
 
     held = batch_git_texts(root, [f"{head}:{name}" for name in names])
-    texts = ((name, held.get(f"{head}:{name}", "")) for name in names)
-    return [(name, text) for name, text in texts if is_hotfix_text(text)]
+    return [
+        (name, judged_text(root, name, head))
+        for name in names
+        if is_hotfix_text(held.get(f"{head}:{name}", ""))
+    ]
 
 
 def hotfix_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
