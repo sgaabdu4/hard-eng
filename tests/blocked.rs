@@ -1356,6 +1356,53 @@ fn a_record_that_names_what_the_base_no_longer_lists_still_saves_work() -> Outco
     Ok(())
 }
 
+#[test]
+fn a_dropped_provider_strands_no_job() -> Outcome {
+    for kind in KINDS {
+        let alone = model_facts(kind);
+        let mut with_free = alone.clone();
+        with_free.left.push(left("docs", false));
+        for (shape, free) in [(alone, &[][..]), (with_free, &["docs"][..])] {
+            let mut case = case(&shape)?;
+            case.lists.approved = vec!["provider-b".into()];
+            assert_eq!(
+                resumed(&case),
+                runs(&both_done(), &["review"], &[], free, &[Next::DoLeftWork]),
+                "{kind:?} {free:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_dropped_job_asks_for_no_provider_and_gives_no_action() -> Outcome {
+    let mut shapes = vec![runner_facts()];
+    shapes.extend(KINDS.map(model_facts));
+    for shape in shapes {
+        for approved in [&[][..], &["provider-a"], &["provider-b"]] {
+            for provider in [None, Some("provider-a"), Some("provider-b")] {
+                for (jobs, kept) in [
+                    (&["lint", "types"][..], &both_done()[..]),
+                    (&["lint"], &both_done()[..1]),
+                    (&[], &[]),
+                ] {
+                    let mut case = case(&shape)?;
+                    case.lists.approved = approved.iter().map(|name| (*name).into()).collect();
+                    case.lists.jobs = jobs.iter().map(|name| (*name).into()).collect();
+                    case.provider = provider.map(Into::into);
+                    assert_eq!(
+                        resumed(&case),
+                        runs(kept, &[], &[], &[], &[]),
+                        "{shape:?} {approved:?} {provider:?} {jobs:?}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Place {
     Listed,
