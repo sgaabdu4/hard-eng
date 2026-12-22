@@ -567,6 +567,7 @@ fn judged(
             tool_lock: TOOL_LOCK,
             base_branch: push.base_branch(),
             release_branch: "",
+            pushed: push.after(),
             candidates: &candidates,
             jobs: &specs,
         },

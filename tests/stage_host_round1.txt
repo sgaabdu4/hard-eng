@@ -1,4 +1,5 @@
 # Made by running comparison() of tests/stage_host.rs in a scratch clone whose src/host.rs and src/stage_host.rs are those of c0e417638 (round 1); c covered, r run, f refused, for the sides alone, clean, doubled artifact, two records and doubled job (table rows: each side over the six inputs).
+# The request moved from runs.workflow_runs[].pull_requests to the commit pulls reply: its 34 keys are renamed to pulls[] with their round one codes, and the 3 lines of the list itself are removed: an empty list is a fact row, and an absent or null list is a reply that cannot be read.
 field runs.total_count another value: rcccc
 field runs.total_count absent: rcccc
 field runs.total_count null: rcccc
@@ -49,39 +50,36 @@ field runs.workflow_runs[].head_commit.tree_id another value: rcccc
 field runs.workflow_runs[].head_commit.tree_id absent: rcccc
 field runs.workflow_runs[].head_commit.tree_id null: rcccc
 field runs.workflow_runs[].head_commit.tree_id empty: rcccc
-field runs.workflow_runs[].pull_requests another value: rcccc
-field runs.workflow_runs[].pull_requests absent: rcccc
-field runs.workflow_runs[].pull_requests null: rcccc
-field runs.workflow_runs[].pull_requests[].head another value: rcccc
-field runs.workflow_runs[].pull_requests[].head absent: rcccc
-field runs.workflow_runs[].pull_requests[].head null: rcccc
-field runs.workflow_runs[].pull_requests[].head.sha another value: rcccc
-field runs.workflow_runs[].pull_requests[].head.sha absent: rcccc
-field runs.workflow_runs[].pull_requests[].head.sha null: rcccc
-field runs.workflow_runs[].pull_requests[].head.sha empty: rcccc
-field runs.workflow_runs[].pull_requests[].head.repo another value: ccrrc
-field runs.workflow_runs[].pull_requests[].head.repo absent: ccrrc
-field runs.workflow_runs[].pull_requests[].head.repo null: ccrrc
-field runs.workflow_runs[].pull_requests[].head.repo.id another value: ccrrc
-field runs.workflow_runs[].pull_requests[].head.repo.id absent: ccrrc
-field runs.workflow_runs[].pull_requests[].head.repo.id null: ccrrc
-field runs.workflow_runs[].pull_requests[].base another value: rcccc
-field runs.workflow_runs[].pull_requests[].base absent: rcccc
-field runs.workflow_runs[].pull_requests[].base null: rcccc
-field runs.workflow_runs[].pull_requests[].base.ref another value: rcccc
-field runs.workflow_runs[].pull_requests[].base.ref absent: rcccc
-field runs.workflow_runs[].pull_requests[].base.ref null: rcccc
-field runs.workflow_runs[].pull_requests[].base.ref empty: rcccc
-field runs.workflow_runs[].pull_requests[].base.sha another value: rcrrc
-field runs.workflow_runs[].pull_requests[].base.sha absent: rcccc
-field runs.workflow_runs[].pull_requests[].base.sha null: rcccc
-field runs.workflow_runs[].pull_requests[].base.sha empty: rcrrc
-field runs.workflow_runs[].pull_requests[].base.repo another value: ccrrc
-field runs.workflow_runs[].pull_requests[].base.repo absent: ccrrc
-field runs.workflow_runs[].pull_requests[].base.repo null: ccrrc
-field runs.workflow_runs[].pull_requests[].base.repo.id another value: ccrrc
-field runs.workflow_runs[].pull_requests[].base.repo.id absent: ccrrc
-field runs.workflow_runs[].pull_requests[].base.repo.id null: ccrrc
+field pulls[].head another value: rcccc
+field pulls[].head absent: rcccc
+field pulls[].head null: rcccc
+field pulls[].head.sha another value: rcccc
+field pulls[].head.sha absent: rcccc
+field pulls[].head.sha null: rcccc
+field pulls[].head.sha empty: rcccc
+field pulls[].head.repo another value: ccrrc
+field pulls[].head.repo absent: ccrrc
+field pulls[].head.repo null: ccrrc
+field pulls[].head.repo.id another value: ccrrc
+field pulls[].head.repo.id absent: ccrrc
+field pulls[].head.repo.id null: ccrrc
+field pulls[].base another value: rcccc
+field pulls[].base absent: rcccc
+field pulls[].base null: rcccc
+field pulls[].base.ref another value: rcccc
+field pulls[].base.ref absent: rcccc
+field pulls[].base.ref null: rcccc
+field pulls[].base.ref empty: rcccc
+field pulls[].base.sha another value: rcrrc
+field pulls[].base.sha absent: rcccc
+field pulls[].base.sha null: rcccc
+field pulls[].base.sha empty: rcrrc
+field pulls[].base.repo another value: ccrrc
+field pulls[].base.repo absent: ccrrc
+field pulls[].base.repo null: ccrrc
+field pulls[].base.repo.id another value: ccrrc
+field pulls[].base.repo.id absent: ccrrc
+field pulls[].base.repo.id null: ccrrc
 field runs.workflow_runs[].repository another value: ccrrc
 field runs.workflow_runs[].repository absent: ccrrc
 field runs.workflow_runs[].repository null: ccrrc
@@ -96,10 +94,10 @@ field runs.workflow_runs[].head_branch another value: ccrrc
 field runs.workflow_runs[].head_branch absent: ccrrc
 field runs.workflow_runs[].head_branch null: ccrrc
 field runs.workflow_runs[].head_branch empty: ccrrc
-field runs.workflow_runs[].pull_requests[].head.ref another value: ccrrc
-field runs.workflow_runs[].pull_requests[].head.ref absent: rcccc
-field runs.workflow_runs[].pull_requests[].head.ref null: rcccc
-field runs.workflow_runs[].pull_requests[].head.ref empty: ccrrc
+field pulls[].head.ref another value: ccrrc
+field pulls[].head.ref absent: rcccc
+field pulls[].head.ref null: rcccc
+field pulls[].head.ref empty: ccrrc
 field runs.workflow_runs[].head_repository.id another value: ccrrc
 field runs.workflow_runs[].head_repository.id absent: ccrrc
 field runs.workflow_runs[].head_repository.id null: ccrrc

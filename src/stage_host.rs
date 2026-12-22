@@ -1,11 +1,12 @@
 use crate::decision::Found;
 use crate::forms::is_object_id;
 use crate::git::{self, GitError};
-use crate::host::{Artifact, ArtifactRun, Host, Job, Run, RunPull, Step};
+use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, PAGE, Run, Step};
 use crate::jobs;
 use crate::record::{Kind, Outcome, Record};
 use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
 use crate::tools::sha256_hex;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -19,6 +20,7 @@ pub struct Ask<'a> {
     pub tool_lock: &'a str,
     pub base_branch: &'a str,
     pub release_branch: &'a str,
+    pub pushed: &'a str,
     pub candidates: &'a [String],
     pub jobs: &'a [JobSpec],
 }
@@ -66,6 +68,8 @@ const RUNS_UNREAD: &str = "runs: the reply is missing, unreadable or cut short";
 const JOBS_UNREAD: &str = "jobs: the reply is missing, unreadable or cut short";
 const COMPARE_UNREAD: &str = "compare: the reply is missing or unreadable";
 const ARTIFACTS_UNREAD: &str = "artifacts: the reply is missing, unreadable or cut short";
+const PULLS_UNREAD: &str = "pulls: the reply is missing, unreadable or cut short";
+const REQUEST_TWICE: &str = "pulls[].head.sha: named twice";
 const NO_RUN: &str = "runs.workflow_runs[]: no request run of the workflow";
 const RUN_TWICE: &str = "runs.workflow_runs[].id: named twice";
 const JOB_TWICE: &str = "jobs.jobs[].name: named twice";
@@ -126,10 +130,25 @@ pub fn gather(ask: &Ask, host: &Host) -> Gathered {
     let mut heads: Vec<&String> = ask.candidates.iter().collect();
     heads.sort_unstable();
     heads.dedup();
+    let pulls = OnceCell::new();
     for head in heads {
-        gather_one(ask, host, head, &mut gathered);
+        gather_one(ask, host, head, &pulls, &mut gathered);
     }
     gathered
+}
+
+fn pulls_of<'a>(
+    ask: &Ask,
+    host: &Host,
+    pulls: &'a OnceCell<Option<Vec<CommitPull>>>,
+) -> Option<&'a [CommitPull]> {
+    pulls
+        .get_or_init(|| {
+            host.commit_pulls(ask.repo, ask.pushed)
+                .ok()
+                .filter(|pulls| (pulls.len() as u64) < PAGE)
+        })
+        .as_deref()
 }
 
 fn holds(holds: bool, fact: &'static str) -> Result<(), &'static str> {
@@ -141,7 +160,13 @@ fn records_attempt(name: &str) -> Option<u32> {
     attempt.parse().ok()
 }
 
-fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
+fn gather_one(
+    ask: &Ask,
+    host: &Host,
+    head: &str,
+    pulls: &OnceCell<Option<Vec<CommitPull>>>,
+    gathered: &mut Gathered,
+) {
     let gap = |job: Option<&JobSpec>, fact| Gap {
         head: head.to_owned(),
         job: job.map(|spec| spec.name.clone()),
@@ -166,7 +191,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
         entries += 1;
         newest.see(Some(entry.run_attempt));
     }
-    let request = match request_of(ask, run, head, entries) {
+    let request = match request_of(ask, run, head, entries, pulls_of(ask, host, pulls)) {
         Ok(request) => request,
         Err(fact) => return gathered.gaps.push(gap(None, fact)),
     };
@@ -327,7 +352,13 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
     }
 }
 
-fn request_of(ask: &Ask, run: &Run, head: &str, entries: usize) -> Result<Request, &'static str> {
+fn request_of(
+    ask: &Ask,
+    run: &Run,
+    head: &str,
+    entries: usize,
+    pulls: Option<&[CommitPull]>,
+) -> Result<Request, &'static str> {
     holds(run.head_sha == head, "runs.workflow_runs[].head_sha")?;
     let head_repository = run
         .head_repository
@@ -338,19 +369,21 @@ fn request_of(ask: &Ask, run: &Run, head: &str, entries: usize) -> Result<Reques
         "runs.workflow_runs[].head_repository.full_name",
     )?;
     holds(run.status == "completed", "runs.workflow_runs[].status")?;
-    let Some([pull]) = run.pull_requests.as_deref() else {
-        return Err("runs.workflow_runs[].pull_requests");
+    let mut named = pulls
+        .ok_or(PULLS_UNREAD)?
+        .iter()
+        .filter(|pull| pull.head.sha == head);
+    let pull = match (named.next(), named.next()) {
+        (Some(pull), None) => pull,
+        (None, _) => return Err("pulls[].head.sha"),
+        (Some(_), Some(_)) => return Err(REQUEST_TWICE),
     };
-    holds(
-        pull.head.sha == head,
-        "runs.workflow_runs[].pull_requests[].head.sha",
-    )?;
     let stage = if pull.base.git_ref == ask.base_branch {
         Stage::TaskRequest
     } else if pull.base.git_ref == ask.release_branch {
         Stage::ReleaseRequest
     } else {
-        return Err("runs.workflow_runs[].pull_requests[].base.ref");
+        return Err("pulls[].base.ref");
     };
     let commit = run
         .head_commit
@@ -374,7 +407,7 @@ fn request_of(ask: &Ask, run: &Run, head: &str, entries: usize) -> Result<Reques
 fn run_fault(
     ask: &Ask,
     run: &Run,
-    pull: &RunPull,
+    pull: &CommitPull,
     head: &str,
     entries: usize,
 ) -> Result<(), &'static str> {
@@ -407,10 +440,7 @@ fn run_fault(
         .as_deref()
         .filter(|branch| !branch.is_empty())
         .ok_or("runs.workflow_runs[].head_branch")?;
-    holds(
-        pull.head.git_ref == branch,
-        "runs.workflow_runs[].pull_requests[].head.ref",
-    )?;
+    holds(pull.head.git_ref == branch, "pulls[].head.ref")?;
     for called in run.referenced_workflows.iter().flatten() {
         let path = called
             .path
@@ -438,28 +468,11 @@ fn run_fault(
             .is_some_and(|commit| commit.id.as_deref() == Some(head)),
         "runs.workflow_runs[].head_commit.id",
     )?;
-    let head_end = pull
-        .head
-        .repo
-        .as_ref()
-        .ok_or("runs.workflow_runs[].pull_requests[].head.repo")?;
-    holds(
-        head_end.id == Some(repo_id),
-        "runs.workflow_runs[].pull_requests[].head.repo.id",
-    )?;
-    let base_end = pull
-        .base
-        .repo
-        .as_ref()
-        .ok_or("runs.workflow_runs[].pull_requests[].base.repo")?;
-    holds(
-        base_end.id == Some(repo_id),
-        "runs.workflow_runs[].pull_requests[].base.repo.id",
-    )?;
-    holds(
-        is_object_id(&pull.base.sha),
-        "runs.workflow_runs[].pull_requests[].base.sha",
-    )
+    let head_end = pull.head.repo.as_ref().ok_or("pulls[].head.repo")?;
+    holds(head_end.id == Some(repo_id), "pulls[].head.repo.id")?;
+    let base_end = pull.base.repo.as_ref().ok_or("pulls[].base.repo")?;
+    holds(base_end.id == Some(repo_id), "pulls[].base.repo.id")?;
+    holds(is_object_id(&pull.base.sha), "pulls[].base.sha")
 }
 
 fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'static str> {
