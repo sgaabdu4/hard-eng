@@ -491,28 +491,43 @@ fn alphabet(count: usize) -> Vec<Seen> {
     all
 }
 
-fn wanted(count: usize, list: &[Seen]) -> Answer {
-    let last_kind = |provider: usize| {
-        list.iter().rev().find_map(|seen| match seen {
-            Seen::Model(named, kind) if *named == provider => Some(*kind),
-            _ => None,
-        })
+fn obeys_the_rule(count: usize, list: &[Seen], found: &Answer) -> bool {
+    let last = list.last();
+    let tried = |provider: &usize| {
+        list.iter()
+            .any(|seen| matches!(seen, Seen::Model(named, _) if named == provider))
     };
-    let next_or_blocked = || {
-        let mut causes = Vec::new();
-        for (provider, name) in PROVIDERS.iter().enumerate().take(count) {
-            match last_kind(provider) {
-                None => return Answer::TryNext((*name).into()),
-                Some(kind) => causes.push(model(name, kind)),
-            }
+    match found {
+        Answer::Done => last == Some(&Seen::Finished),
+        Answer::Running => last == Some(&Seen::Running),
+        Answer::TryNext(name) => {
+            let place = PROVIDERS[..count].iter().position(|known| known == name);
+            matches!(last, None | Some(Seen::Model(..)))
+                && place.is_some_and(|place| !tried(&place) && (0..place).all(|p| tried(&p)))
         }
-        Answer::Blocked(causes)
-    };
-    match list.last() {
-        Some(Seen::Finished) => Answer::Done,
-        Some(Seen::Running) => Answer::Running,
-        Some(Seen::Runner) => Answer::Blocked(vec![runner("review")]),
-        Some(Seen::Model(..)) | None => next_or_blocked(),
+        Answer::Blocked(causes) => {
+            let by_runner = causes.first() == Some(&runner("review"));
+            let models = &causes[usize::from(by_runner)..];
+            let expected: Vec<usize> = (0..count).filter(tried).collect();
+            let shown = models.len() == expected.len()
+                && models.iter().zip(&expected).all(|(cause, provider)| {
+                    let kinds: Vec<Kind> = list
+                        .iter()
+                        .filter_map(|seen| match seen {
+                            Seen::Model(named, kind) if named == provider => Some(*kind),
+                            _ => None,
+                        })
+                        .collect();
+                    kinds.last().map(|kind| model(PROVIDERS[*provider], *kind))
+                        == Some(cause.clone())
+                });
+            let stopped = match last {
+                Some(Seen::Runner) => by_runner,
+                Some(Seen::Model(..)) => !by_runner && expected.len() == count,
+                Some(Seen::Finished | Seen::Running) | None => false,
+            };
+            shown && stopped
+        }
     }
 }
 
@@ -526,10 +541,12 @@ fn every_attempt_list_up_to_four_long_gets_the_answer_of_the_rule() {
         for length in 0..=4 {
             for seen in &lists {
                 let attempts: Vec<Attempt> = seen.iter().copied().map(attempt).collect();
-                assert_eq!(
-                    answer(&Uses::Model { approved: &list }, &attempts),
-                    Ok(wanted(providers, seen)),
-                    "{providers} approved, {seen:?}"
+                let found = answer(&Uses::Model { approved: &list }, &attempts);
+                assert!(
+                    found
+                        .as_ref()
+                        .is_ok_and(|found| obeys_the_rule(providers, seen, found)),
+                    "{providers} approved, {seen:?}: {found:?}"
                 );
                 count += 1;
             }
@@ -571,6 +588,44 @@ fn a_used_up_provider_gives_the_next_approved_one_and_the_last_gives_blocked() {
     assert_eq!(
         answer(&uses, &[first, second, Attempt::Finished]),
         Ok(Answer::Done)
+    );
+}
+
+#[test]
+fn a_stopped_runner_keeps_the_last_model_cause_of_each_approved_provider() {
+    let list = approved(3);
+    let stop = |name: &str, kind| Attempt::Stopped(model(name, kind));
+    assert_eq!(
+        answer(
+            &Uses::Model { approved: &list },
+            &[
+                stop("provider-b", Kind::Quota),
+                stop("provider-z", Kind::Quota),
+                stop("provider-a", Kind::Connection),
+                stop("provider-a", Kind::SignIn),
+                Attempt::Stopped(runner("review")),
+            ]
+        ),
+        Ok(Answer::Blocked(vec![
+            runner("review"),
+            model("provider-a", Kind::SignIn),
+            model("provider-b", Kind::Quota),
+        ]))
+    );
+}
+
+#[test]
+fn the_approved_order_picks_the_next_provider_and_the_name_orders_the_causes() {
+    let list = vec!["provider-b".to_owned(), "provider-a".to_owned()];
+    let uses = Uses::Model { approved: &list };
+    assert_eq!(answer(&uses, &[]), Ok(Answer::TryNext("provider-b".into())));
+    let stops = ["provider-b", "provider-a"].map(|name| Attempt::Stopped(model(name, Kind::Quota)));
+    assert_eq!(
+        answer(&uses, &stops),
+        Ok(Answer::Blocked(vec![
+            model("provider-a", Kind::Quota),
+            model("provider-b", Kind::Quota),
+        ]))
     );
 }
 
@@ -656,7 +711,11 @@ fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
         (vec![], Err(Fault::NoAttempt)),
         (vec![model_stop.clone()], Err(Fault::ModelStopWithNoModel)),
         (
-            vec![model_stop, Attempt::Finished],
+            vec![model_stop.clone(), Attempt::Finished],
+            Err(Fault::ModelStopWithNoModel),
+        ),
+        (
+            vec![Attempt::Running, model_stop, Attempt::Finished],
             Err(Fault::ModelStopWithNoModel),
         ),
     ] {
