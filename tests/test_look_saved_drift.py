@@ -1,6 +1,7 @@
 """A saved look record of a drift gives way when the base captures change, and a saved clean record leaves the drift to the UI proof."""
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -206,3 +207,89 @@ def test_a_saved_record_with_no_drift_asks_for_no_drift(
     assert first["outcome"] == outcome
     monkeypatch.setattr(ui_drift, "drift_problem", refuse)
     assert run_look(root, "codex", images) == first
+
+
+def step_in(shown: str) -> list[str]:
+    return [line for line in shown.splitlines() if "take the missing base" in line]
+
+
+def test_the_printed_step_lets_an_old_difference_pass(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, images = redrawn(tmp_path, monkeypatch, NONE, OLD)
+    install_agent(tmp_path, "claude", len(images), good_answer(len(images)))
+    assert run_look(root, "codex", images)["outcome"] == "findings"
+    shown = capsys.readouterr().out
+    [step] = step_in(shown)
+    lines = shown.splitlines()
+    assert SAME_PART in lines[lines.index(step) - 1]
+    assert "base capture of /a and /b," in step
+    [point] = re.findall(r"`git switch --detach (\w+)`", step)
+    takes = re.findall(
+        r"`python3 \.hooks/hard-eng\.py browser capture '<url>/(\w+)' "
+        r"--session <fresh-name> --name ([\w-]+)`",
+        step,
+    )
+    assert len(takes) == 2
+    for page, name in takes:
+        for width in WIDTHS:
+            taken = git(root, "rev-parse", point).strip()
+            capture(root, page, name, OLD[page], width, taken)
+    assert "run `look` again" in step
+    assert run_look(root, "codex", images)["outcome"] == "clean"
+    assert step_in(capsys.readouterr().out) == []
+
+
+LACKING: dict[str, tuple[Pages, Pages, list[str]]] = {
+    "one page has none": ({"a": OLD["a"]}, OLD, ["/b"]),
+    "both pages have one": (OLD, OLD | {"a": [button(30)]}, []),
+    "the old pair is not named": (OLD, OLD | {"c": [button(22)]}, ["/c"]),
+    "each failing pair is named": (
+        NONE,
+        {
+            "a": [button(22)],
+            "b": [button(12), button(22, lines=2)],
+            "c": [button(12, lines=2)],
+        },
+        ["/a and /b and /c"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", LACKING.values(), ids=LACKING)
+def test_the_step_names_the_pages_with_no_clean_base_capture(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[Pages, Pages, list[str]],
+) -> None:
+    base, head, pages = case
+    root, images = redrawn(tmp_path, monkeypatch, base, head)
+    assert run_look(root, "codex", images)["outcome"] == "findings"
+    steps = step_in(capsys.readouterr().out)
+    assert [
+        named[1]
+        for step in steps
+        if (named := re.search(r"base capture of (.+?), then", step))
+    ] == pages
+    assert len(steps) == len(pages)
+
+
+def test_no_step_is_printed_with_no_branch_point_or_by_the_ui_proof(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, images = redrawn(tmp_path, monkeypatch, NONE, OLD)
+    assert (
+        step_in(local_ui_proof.local_ui_proof_problem(root, "origin/main") or "") == []
+    )
+    hide_base(root)
+    run_look(root, "codex", images)
+    shown = capsys.readouterr().out
+    assert SAME_PART in shown and step_in(shown) == []
