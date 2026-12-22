@@ -21,6 +21,9 @@ from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep, left_ou
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
+PLANNING_PASS = (
+    "Hard Eng: planning checks passed — ready for build within the authorized scope."
+)
 QUICK_PASS = (
     "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
 )
@@ -145,14 +148,12 @@ def report_stage(
         where = recap(gates, others)
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
         return
-    if ran == 0:
+    if STOP_LOOK == ["passed"]:
+        print(f"Hard Eng: gates run in this look: {ran}; plan stage: {stage}.")
+    elif ran == 0:
         print(f"{NO_GATES}; no gate verified this change.")
-    elif STOP_LOOK == ["passed"]:
-        print(f"Hard Eng: gates run in this look: {ran}.")
     elif stage == "Ready":
-        print(
-            "Hard Eng: planning checks passed — ready for build within the authorized scope."
-        )
+        print(PLANNING_PASS)
     elif stage == "Complete" and not owed:
         from plan_runs import complete_line
 
