@@ -156,7 +156,7 @@ Authority: Autonomous — the coordinator's builder brief of 21 Dec 2026 authori
 - [x] Logic: a repair PR or merge request ships ahead of a failing verified update, as on the base (#1224; #1484, point 1) → `tests/test_base_blocked.py::test_gitlab_repair_mr_ships_ahead_of_failing_verified_update_mr` and `tests/test_base_blocked.py`
 - [x] Logic: the judge of an update prints the lines of the base in every state of the table → `tests/test_debt_fix_place.py::test_the_judge_of_an_update_prints_the_lines_of_the_release_before_this_change`
 - [x] Logic: the fix steps ask for no fix of a recorded line that is gone → `tests/test_printed_steps.py::test_the_fix_steps_ask_for_no_fix_of_a_recorded_line_that_is_gone`
-- [x] Logic: the next step of a failing repair pull request that only origin holds keeps the words of the base → `tests/test_printed_steps.py::test_the_next_step_of_a_failing_repair_pull_request_keeps_the_older_words`
+- [x] Logic: the next step of a failing repair pull request that only origin holds keeps the words of the base → `tests/test_printed_steps.py::test_the_next_step_of_a_failing_repair_pull_request_names_a_fix_on_the_base`
 - [x] Logic: a tracked hook of the pushed tree is never named → `tests/test_update_pr_hygiene.py::test_a_tracked_linked_hook_of_the_pushed_tree_is_not_named`
 - [x] Logic: each printed text has a test of its words, and one existing expectation changes, by the coordinator's ruling → N/A — the tests of the rows above hold the words; `tests/test_update_pr_hygiene.py` expected the push that the hook refuses, and it now expects the branch step
 - [x] Logic: each combination of the refusal table has its stated text → `tests/test_update_base.py::test_the_refusal_of_an_update_branch_follows_the_release_on_the_base`
