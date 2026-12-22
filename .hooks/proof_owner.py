@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -562,26 +562,32 @@ def _ci_proofs(
     tally: run_recap.Tally,
     since: float | None,
     proved: list[RegressionCandidate] | None = None,
+    head_only: Collection[RegressionCandidate] = (),
 ) -> list[str]:
-    """`proved` gets each candidate whose proof passed."""
+    """`proved` gets each candidate whose proof passed; `head_only` holds those whose proof before the fix is kept."""
     gates = _tests_gates(root)
     timeout = gate_budget(root)
     targets: list[Target] = []
     judged: list[RegressionCandidate] = []
     problems: list[str] = []
+    again: list[RegressionCandidate] = []
     heads = Heads(root, known_store(root))
     for cand in dict.fromkeys(candidates):
         result = _ci_target(root, gates, cand, timeout, tally, since, heads)
         if isinstance(result, str):
             print(f"FAIL {result}", flush=True)
             problems.append(result)
+        elif result is not None and cand in head_only:
+            again.append(cand)
         elif result is not None:
             targets.append(result)
             judged.append(cand)
     heads.save()
-    tally.ran = len(targets) + len(problems)
+    tally.ran = len(targets) + len(problems) + len(again)
+    tally.kept += len(again)
     failed = run_targets(root, targets, partial(_kept_proof, root, tally))
     if proved is not None:
+        proved += again
         starts = tuple(f"`{cand.path}::{cand.leaf}`" for cand in judged)
         if all(problem.startswith(starts) for problem in failed):
             text = "\n".join(failed)
@@ -610,7 +616,7 @@ def _fixed_rows(plans: list[Path], changed: set[str]) -> list[OrderedRow]:
 
 
 class FixedRow(NamedTuple):
-    """A row with its fix; an open fix has no commit yet. `code` holds the blob ids before the fix, and `heads` those of its files at the last commit when the fix is open."""
+    """A row with its fix; an open fix has no commit yet. `code` holds the blob ids before the fix, and `heads` those of its files at the last commit."""
 
     cand: RegressionCandidate
     code: dict[str, str]
@@ -662,19 +668,25 @@ def _open_rows(
         if tests[(row[0], row[2])] is not None
         and row_first_change(branch, row[0], row[3], tests) is None
     ]
-    names = sorted({name for row in waiting for name in row[3]})
+    return [
+        FixedRow(
+            RegressionCandidate(*row, ""), _code_before(row, commits, len(commits)), {}
+        )
+        for row in waiting
+    ]
+
+
+def _with_heads(root: Path, found: list[FixedRow]) -> list[FixedRow]:
+    """The rows with the blob id of each of their files at the last commit."""
+    names = sorted({name for row in found for name in row.cand.files})
     if not names:
-        return []
+        return found
     listed = _git(root, "ls-tree", "-r", "-z", "HEAD", "--", *names).stdout
     pairs = (entry.partition("\t") for entry in listed.split("\0") if entry)
     held = {name: facts.split()[2] for facts, _, name in pairs}
     return [
-        FixedRow(
-            RegressionCandidate(*row, ""),
-            _code_before(row, commits, len(commits)),
-            {name: held.get(name, "") for name in row[3]},
-        )
-        for row in waiting
+        row._replace(heads={name: held.get(name, "") for name in row.cand.files})
+        for row in found
     ]
 
 
@@ -701,7 +713,7 @@ def _searched(root: Path, point: str, rows: list[OrderedRow]) -> Search:
         for row in waiting
     ]
     kept = [fault for fault in faults if not any(text in fault for text in early)]
-    return kept, fixed + waiting
+    return kept, _with_heads(root, fixed + waiting)
 
 
 def _kept_search(root: Path, folder: Path | None, rows: list[OrderedRow]) -> Search:
@@ -766,12 +778,19 @@ def _row_key(root: Path, row: FixedRow, changed: set[str]) -> str:
     """The content of a row: its tests as they are now and the code before its fix, so an edit or the commit of an open fix changes nothing."""
     cand = row.cand
     tests = sorted({cand.path, *(n for n in changed if _in_tests(cand, n))})
-    code = {n: blob for n, blob in row.heads.items() if n in changed} | row.code
     return digest(
         "row",
         (cand.path, cand.leaf, cand.node, sorted(cand.files)),
         [(name, file_entry(root / name)) for name in tests],
-        code,
+        row.heads | row.code,
+    )
+
+
+def _head_moved(row: FixedRow, present: dict[str, str], proved: object) -> bool:
+    """A file of the row with no open edit has other content than when its test last passed at the head."""
+    held = cast(dict[str, str], proved)
+    return any(
+        present[name] == blob != held.get(name) for name, blob in row.heads.items()
     )
 
 
@@ -785,6 +804,33 @@ def _row_inputs(
         return digest(_inputs(root, owners, partial(row_packages, read)))
     except UNREADABLE:
         return None
+
+
+class Judged(NamedTuple):
+    """A row with its key, its inputs and the blob ids of its files before its proof runs."""
+
+    row: FixedRow
+    key: str
+    inputs: str | None
+    present: dict[str, str]
+
+
+def _keep_proofs(
+    root: Path,
+    folder: Path,
+    gates: list[Check],
+    changed: set[str],
+    point: str,
+    passed: list[Judged],
+) -> None:
+    """Record each proved row whose content and inputs are still those that its proof ran on."""
+    for row, key, inputs, present in passed:
+        same = _row_key(root, row, changed) == key and all(
+            _blob_id(root / name, point) == blob for name, blob in present.items()
+        )
+        if inputs and same and _row_inputs(root, gates, row.cand, _packages) == inputs:
+            record: dict[str, object] = {"key": key, "inputs": inputs, "heads": present}
+            write_entry(folder / f"row-{key}.json", record)
 
 
 def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
@@ -805,27 +851,29 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
         print(f"FAIL {fault}", flush=True)
     tally = run_recap.Tally(quick=True, building=stage == "Ready")
     gates = _tests_gates(root)
-    facts: dict[RegressionCandidate, tuple[FixedRow, str, str | None]] = {}
+    facts: dict[RegressionCandidate, Judged] = {}
+    moved: set[RegressionCandidate] = set()
     kept = 0
     for row in found:
         if not _changed_now(root, row, changed):
             continue
         key = _row_key(root, row, changed)
         inputs = _row_inputs(root, gates, row.cand, _held_packages)
+        present = {n: _blob_id(root / n, point) for n in row.cand.files}
         entry = read_entry(folder / f"row-{key}.json", key) if folder else None
         if entry and inputs and entry.get("inputs") == inputs:
-            kept += 1
-        else:
-            facts[row.cand] = row, key, inputs
+            if not _head_moved(row, present, entry["heads"]):
+                kept += 1
+                continue
+            moved.add(row.cand)
+        facts[row.cand] = Judged(row, key, inputs, present)
     proved: list[RegressionCandidate] = []
-    problems = _ci_proofs(root, list(facts), tally, since, proved) if facts else []
+    problems = (
+        _ci_proofs(root, list(facts), tally, since, proved, moved) if facts else []
+    )
     if folder is not None and not STOPPED.is_set():
-        for cand in proved:
-            row, key, inputs = facts[cand]
-            same = _row_key(root, row, changed) == key
-            if inputs and same and _row_inputs(root, gates, cand, _packages) == inputs:
-                record: dict[str, object] = {"key": key, "inputs": inputs}
-                write_entry(folder / f"row-{key}.json", record)
+        passed = [facts[cand] for cand in proved]
+        _keep_proofs(root, folder, gates, changed, point, passed)
     tally.ran += kept
     tally.kept += kept
     tally.report(len(problems))
