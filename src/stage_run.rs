@@ -186,18 +186,31 @@ fn shown_commit(text: &str) -> &str {
     }
 }
 
-fn walk(top: &Path, after: &str, before: &str) -> (usize, bool) {
+fn walk(top: &Path, after: &str, before: &str) -> (String, bool) {
     let mut at = after.to_owned();
     for count in 0..=WALK {
         if at == before {
-            return (count, true);
+            return (count.to_string(), true);
         }
         match git::resolve(top, &format!("{at}^1")) {
             Ok(parent) => at = parent,
-            Err(_) => return (count + 1, false),
+            Err(_) => return ((count + 1).to_string(), false),
         }
     }
-    (WALK, false)
+    (format!("more than {WALK}"), false)
+}
+
+fn merged(pull: &CommitPull) -> bool {
+    pull.merged_at
+        .as_deref()
+        .is_some_and(|time| !time.is_empty())
+}
+
+fn repository_id(side: &RunRef) -> String {
+    side.repo
+        .as_ref()
+        .and_then(|repo| repo.id)
+        .map_or_else(|| "none".to_owned(), |id| id.to_string())
 }
 
 fn status_word(status: Option<&str>) -> &'static str {
@@ -240,23 +253,19 @@ fn conclusion_word(conclusion: Option<&str>) -> &'static str {
 }
 
 fn request_line(pull: &CommitPull, base_branch: &str) -> String {
-    let head_repo = pull
-        .head
-        .repo
-        .as_ref()
-        .and_then(|repo| repo.id)
-        .map_or_else(|| "none".to_owned(), |id| id.to_string());
     let branch = if pull.base.git_ref == base_branch {
         "asked"
     } else {
         "other"
     };
     format!(
-        "request {}: head {}, merged {}, base branch {branch}, base {}, head repository {head_repo}",
+        "request {}: head {}, merged {}, base branch {branch}, base {}, head repository {}, base repository {}",
         pull.number,
         shown_commit(&pull.head.sha),
-        yes(pull.merged_at.is_some()),
+        yes(merged(pull)),
         shown_commit(&pull.base.sha),
+        repository_id(&pull.head),
+        repository_id(&pull.base),
     )
 }
 
@@ -426,7 +435,7 @@ fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<Str
     let fitting: Vec<&CommitPull> = pulls
         .iter()
         .filter(|pull| {
-            pull.merged_at.is_some()
+            merged(pull)
                 && pull.base.git_ref == base_branch
                 && is_object_id(&pull.head.sha)
                 && same_repository(pull)
