@@ -326,16 +326,16 @@ def join_edits(
 
 
 def join_lines(
-    name: str, joins: dict[object, list[list[str]]], unproven: Mapping[object, str]
+    name: str, joins: dict[object, list[list[str]]], reasons: Mapping[object, str]
 ) -> list[str]:
-    """One line for each join that no complete set of rest jobs makes safe; `unproven` holds the reason for a join that the host can still make safe."""
+    """One line for each join that no complete set of rest jobs makes safe; `reasons` holds the words of a forge that needs other ones."""
     lines = []
     shortest = {job: min(choices, key=len) for job, choices in joins.items()}
     for job, edits in shortest.items():
         if len(edits) > 1:
             edits = [f"({place}) {edit}" for place, edit in enumerate(edits, 1)]
         if edits:
-            reason = unproven.get(
+            reason = reasons.get(
                 job,
                 "can end green without a successful `check --shard rest` of the same run",
             )
@@ -510,7 +510,7 @@ def pipeline_lines(
     parts: list[object] = [job for job, fact in facts.items() if "part" in fact[0]]
     rests = [job for job, fact in facts.items() if fact[0] & {"", "rest"}]
     joins: dict[object, list[list[str]]] = {}
-    unproven: dict[object, str] = {}
+    reasons: dict[object, str] = {}
     for job, (scopes, needs, late) in facts.items():
         if "merge" not in scopes:
             continue
@@ -536,13 +536,19 @@ def pipeline_lines(
             )
             for rest in rests
         ]
-        if not late:
+        if late:
+            reasons[job] = (
+                "can end green without a successful `check --shard rest` of the same pipeline"
+            )
+            if len(min(joins[job], key=len)) > 1:
+                reasons[job] += ", so make each of these changes"
+        else:
             rest = rests[0]
             check = "check --shard rest" if "rest" in facts[rest][0] else "check"
-            unproven[job] = (
+            reasons[job] = (
                 f"does not name job `{rest}` of the same pipeline in `needs`, so Hard Eng cannot prove that job `{job}` ends green only after a successful `{check}` in job `{rest}`"
             )
-    lines = join_lines(name, joins, unproven)
+    lines = join_lines(name, joins, reasons)
     return lines if lines and (config is None or has_shards(config)) else []
 
 
