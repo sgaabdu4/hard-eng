@@ -298,19 +298,17 @@ def test_landed_fetches_the_default_branch_only_when_the_base_differs(
     assert sum("fetch" in command for command in commands) == fetches
 
 
-@pytest.mark.parametrize(
-    "pushed", ["", "same", "ahead"], ids=["local", "same", "ahead"]
-)
-@pytest.mark.parametrize("newer", [False, True], ids=["no-newer", "newer"])
-def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_works(
-    feature: tuple[Path, Path, Path],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    newer: bool,
-    pushed: str,
-) -> None:
+def left_over_branch(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, pushed: str
+) -> tuple[str, str]:
+    """An update branch with a commit that the base changed later, in a project whose hook judges each push; its tip here and on origin."""
     source, target, remote = feature
     use_fake_gh(monkeypatch)
+    gates = target / "hard-eng.gates.json"
+    shipped = {**json.loads(gates.read_text()), "shipping": default_policy()}
+    gates.write_text(json.dumps(shipped))
+    commit(target, "Ship to main")
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
     push_a_fixed_update(source, target, monkeypatch)
     if not pushed:
         git(target, "push", "-q", "--no-verify", "origin", "--delete", BRANCH)
@@ -321,47 +319,68 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
         commit(landing, "Change the fix")
 
     land(target, squash_and_move_on)
-    if newer:
-        second = newer_release(source, monkeypatch, "second update")
-    else:
-        second = ""
-        monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     kept = late = git(target, "rev-parse", BRANCH)
+    if pushed == "gone":
+        git(remote, "update-ref", "-d", f"refs/heads/{BRANCH}")
     if pushed == "ahead":
         other = other_checkout(target, remote)
         git(other, "switch", "-q", BRANCH)
         (other / "late.txt").write_text("late\n")
         late = commit(other, "A fix that only origin holds")
         git(other, "push", "-q", "--no-verify", "origin", BRANCH)
+    return kept, late
+
+
+@pytest.mark.parametrize(
+    "pushed", ["", "gone", "same", "ahead"], ids=["local", "gone", "same", "ahead"]
+)
+@pytest.mark.parametrize("newer", [False, True], ids=["no-newer", "newer"])
+def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_works(
+    feature: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    newer: bool,
+    pushed: str,
+) -> None:
+    source, target, remote = feature
+    kept, late = left_over_branch(feature, monkeypatch, pushed)
+    on_origin = pushed in {"same", "ahead"}
+    if newer:
+        second = newer_release(source, monkeypatch, "second update")
+    else:
+        second = ""
+        monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     capsys.readouterr()
     assert publish(target, monkeypatch) == 0
-    push = (
-        " origin/hard-eng/update holds commits too. Keep them on origin: `git fetch "
-        "origin`, then `git push origin origin/hard-eng/update:refs/heads/<name>`."
+    delete = (
+        " origin/hard-eng/update holds commits too. Keep them on a new branch in this "
+        "clone: `git fetch origin`, then `git branch <name>-origin "
+        "origin/hard-eng/update`. Then delete hard-eng/update on origin, which closes its "
+        "open pull request: `git push --force-with-lease=hard-eng/update origin --delete "
+        "hard-eng/update`."
     )
     left_over = (
         "Hard Eng update branch hard-eng/update holds commits that the base branch "
         "lacks, on top of a release that the base branch already holds. First rename "
         "that branch, which keeps its commits: `git branch -m hard-eng/update <name>`."
-        f"{push if pushed else ''} Then run `python3 .hooks/hard-eng.py update`: it prepares the next release when "
-        "one is available. Your commits stay on the renamed branch."
+        f"{delete if on_origin else ''} Then run `python3 .hooks/hard-eng.py update`: it prepares the next release when "
+        "one is available. Your commits stay in this clone, on each branch that you named."
     )
     assert f"Nothing was published. {left_over}\n" in capsys.readouterr().out
     assert update_runner.apply_update(target) == 0
     shown = update_result(target).partition(": ")[2].strip()
     assert shown == f"No update was prepared. {left_over}"
     steps = re.findall(r"`(git [^`]+)`", shown)
-    assert len(steps) == (3 if pushed else 1)
+    assert len(steps) == (4 if on_origin else 1)
     for step in steps:
-        words = step.replace("<name>", "kept").split()[1:]
-        git(target, "-c", "core.hooksPath=/dev/null", *words)
+        git(target, *step.replace("<name>", "kept").split()[1:])
     for _ in range(2):
         assert update_runner.apply_update(target) == 0
         assert ("No newer" in update_result(target)) is not newer
         assert "holds commits" not in update_result(target)
     assert git(target, "rev-parse", "kept") == kept
-    if pushed:
-        assert git(remote, "rev-parse", "kept") == late
+    if on_origin:
+        assert git(target, "rev-parse", "kept-origin") == late
     capsys.readouterr()
     assert publish(target, monkeypatch) == 0
     if newer:
@@ -409,6 +428,8 @@ def two_shipping_bases(tmp_path: Path, default: str | None, current: str) -> Pat
     root = tmp_path / "project"
     init(root)
     gates, note = root / "hard-eng.gates.json", root / "note.txt"
+    note.write_text("no Hard Eng yet\n")
+    commit(root, "The project before Hard Eng")
     (root / update.SOURCE_FILE).parent.mkdir(parents=True)
     (root / update.SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
     write(default)
@@ -436,8 +457,9 @@ INSTALLED = (
     ".hooks/hard-eng.py update`. From then on, an update is built on `{2}`."
 )
 NO_INSTALL = (
-    " If `{2}` is the correct base, first merge `{1}` into `{2}` on origin, because origin/{2}, "
-    "as this clone last fetched it, holds no Hard Eng install. Then run `git fetch "
+    " If `{2}` is the correct base, first merge `{1}` into `{2}` on origin, or create `{2}` "
+    "there from `{1}` when it does not exist, because origin/{2}, as this clone last "
+    "fetched it, holds no Hard Eng install. Then run `git fetch "
     "origin` and `python3 .hooks/hard-eng.py update`, which prints the next step."
 )
 DEVELOP, UNSET = ("`develop`", "develop"), ("not set, which means `main`", "main")
@@ -492,37 +514,58 @@ def test_update_prints_the_two_shipping_bases_and_the_step_that_makes_them_equal
     assert update_runner.update_base(root) == base == (default or "main")
 
 
-@pytest.mark.parametrize("default", ["develop", None])
 @pytest.mark.parametrize("keeps", [False, True], ids=["move", "keep"])
+@pytest.mark.parametrize(
+    ("default", "mine", "held"),
+    [
+        ("develop", "work", "no branch"),
+        ("develop", "work", "no install"),
+        ("develop", "work", "install"),
+        ("develop", "main", "install"),
+        (None, "develop", "no branch"),
+        (None, "develop", "no install"),
+        (None, "develop", "install"),
+    ],
+)
 def test_the_printed_step_builds_the_update_on_the_base_that_the_branch_names(
-    tmp_path: Path, default: str | None, keeps: bool
+    tmp_path: Path, default: str | None, mine: str, held: str, keeps: bool
 ) -> None:
-    root = two_shipping_bases(tmp_path, default, "work" if default else "develop")
-    built, mine = default or "main", "work" if default else "develop"
-    assert "holds no Hard Eng install" in update_notices.base_note(root)
-    if not default:
+    root = two_shipping_bases(tmp_path, default, mine)
+    built, landing = default or "main", tmp_path / "landing"
+
+    def push(source: str, branch: str) -> None:
         git(
-            root,
-            "push",
-            "-q",
-            "--no-verify",
-            "origin",
-            f"origin/{built}:refs/heads/{mine}",
+            root, "push", "-q", "--no-verify", "origin", f"{source}:refs/heads/{branch}"
         )
         git(root, "fetch", "-q", "origin")
-        assert f"first get the setting `{mine}` onto main" in update_notices.base_note(
-            root
-        )
+
+    if default:
+        push("main", built)
+    if mine != "main" and held != "no branch":
+        push("main" if held == "install" else "main~1", mine)
+    values = (f"`{default}`" if default else UNSET[0], built, mine)
+    first = INSTALLED if held == "install" else NO_INSTALL
+    assert update_notices.base_note(root) == (NOTE + first).format(*values)
     if keeps:
         (root / "hard-eng.gates.json").write_text(gates_naming(built))
         assert update_notices.base_note(root)
         commit(root, "Keep the shipping base")
-    else:
-        git(root, "push", "-q", "--no-verify", "origin", "work:main")
-        git(root, "fetch", "-q", "origin")
-        built = mine
+        assert update_notices.base_note(root) == ""
+        assert update_runner.update_base(root) == built
+        return
+    git(root, "worktree", "add", "-q", "--detach", str(landing), "origin/main")
+    if held == "no branch":
+        push(f"origin/{built}", mine)
+    elif held == "no install":
+        git(landing, "switch", "-q", "--detach", f"origin/{mine}")
+        git(landing, "merge", "-q", "--no-edit", f"origin/{built}")
+        push(git(landing, "rev-parse", "HEAD"), mine)
+    assert update_notices.base_note(root) == (NOTE + INSTALLED).format(*values)
+    git(landing, "switch", "-q", "--detach", "origin/main")
+    (landing / "hard-eng.gates.json").write_text(gates_naming(mine))
+    push(commit(landing, "Release the setting"), "main")
     assert update_notices.base_note(root) == ""
-    assert update_runner.update_base(root) == built
+    assert update_runner.update_base(root) == mine
 
 
 def test_an_update_that_prints_into_its_log_does_not_read_the_two_bases(
