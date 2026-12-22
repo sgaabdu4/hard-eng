@@ -376,7 +376,7 @@ fn kinds() -> [(
     &'static str,
     &'static str,
     Option<&'static str>,
-); 9] {
+); 11] {
     let leaves = r#"{"compilerOptions":{"paths":{"x":["../../../../../outside/*"]}}}"#;
     let twice = r#"{"name":"extra","name":"extra"}"#;
     [
@@ -390,6 +390,18 @@ fn kinds() -> [(
         (
             "loose",
             "packages/app-one/src/tsconfig.json",
+            leaves,
+            Some(PATH),
+        ),
+        (
+            "loose-above-a-change",
+            "packages/shared/src/tsconfig.json",
+            leaves,
+            Some(PATH),
+        ),
+        (
+            "other-letter-case",
+            "packages/app-one/src/TSConfig.json",
             leaves,
             Some(PATH),
         ),
@@ -472,8 +484,9 @@ fn a_fault_in_the_manifest_of_a_changed_package_refuses_every_job() -> Fine {
     repo.edit("packages/app-one/package.json", |text| {
         text.replacen("\"private\"", "\"type\": \"module\",\n  \"private\"", 1)
     })?;
+    let why = "Settings refused (packages/app-one/package.json is not a plain JSON object: the name type stands two times in one object).";
     let alone = said(&repo.run("verify")?);
-    assert!(!alone.lines().any(|line| line == ALL), "{alone}");
+    assert!(alone.contains(&format!("{why} {JSON}")), "{alone}");
     repo.append(
         "packages/app-one/src/invoice.ts",
         "\nexport const touched = 1;\n",
@@ -483,7 +496,6 @@ fn a_fault_in_the_manifest_of_a_changed_package_refuses_every_job() -> Fine {
         let said = said(&repo.run(host)?);
         let end = said.lines().last().unwrap_or_default();
         assert!(end.starts_with("0 passed here, 0 failed, 6 owed"), "{said}");
-        let why = "Settings refused (packages/app-one/package.json is not a plain JSON object: the name type stands two times in one object).";
         assert!(end.ends_with(&format!("{why} {JSON}")), "{said}");
     }
     Ok(())
