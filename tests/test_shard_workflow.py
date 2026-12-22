@@ -1,6 +1,7 @@
 """The workflow template that setup writes into a project."""
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -182,6 +183,26 @@ def test_removing_shards_gives_the_one_job_workflow_back(
     assert list(yaml.safe_load(split)["jobs"]) == ["checks", "tests", "hard-eng"]
     assert split_test_shards(suite_config(None), split) == one_job
     assert split_test_shards(suite_config(None), one_job) == one_job
+    assert "CI shards" not in capsys.readouterr().err
+
+
+def test_removing_shards_joins_a_split_workflow_with_an_earlier_artifact_pin(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import shards
+
+    one_job = generated(tmp_path, SOURCE, suite_config(None))
+    steps = [
+        shards.UPLOAD_STEP,
+        shards.GATE_JOB.partition("%s")[2].partition("        with:")[0],
+    ]
+    split = split_test_shards(suite_config(3), one_job)
+    for step in steps:
+        assert split.count(step) == 1
+        earlier = re.sub(r"@[0-9a-f]{40} # v[\d.]+", f"@{'1' * 40} # v1.2.3", step)
+        assert earlier != step
+        split = split.replace(step, earlier)
+    assert split_test_shards(suite_config(None), split) == one_job
     assert "CI shards" not in capsys.readouterr().err
 
 
