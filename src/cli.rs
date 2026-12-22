@@ -34,7 +34,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
-        ["stage", rest @ ..] => crate::stage_run::command(rest, connect),
+        ["stage", rest @ ..] => crate::stage_run::command(rest, connect, &owner_keys),
         ["install"] => run_install(Path::new("."), "hard-eng install".into()),
         ["install", "--root", dir] => run_install(
             Path::new(dir),
@@ -243,15 +243,23 @@ fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
     }
 }
 
+fn installed() -> Result<Rc<Installed>, String> {
+    Ok(Rc::new(Installed {
+        lock: tools::embedded_lock().map_err(|error| error.to_string())?,
+        data: tools::data_dir_from_env().map_err(|error| error.to_string())?,
+        platform: current_platform().map_err(|error| error.to_string())?,
+    }))
+}
+
+fn owner_keys(project: &Path, base: &str) -> Result<check::Keys, String> {
+    check::keys(project, base, &bun_tools(&installed()?).bun).map_err(|error| error.to_string())
+}
+
 fn prepare_job<T>(
     args: JobArgs,
     resolve: fn(&Rc<Installed>) -> T,
 ) -> Result<work::Options<T>, String> {
-    let installed = Rc::new(Installed {
-        lock: tools::embedded_lock().map_err(|error| error.to_string())?,
-        data: tools::data_dir_from_env().map_err(|error| error.to_string())?,
-        platform: current_platform().map_err(|error| error.to_string())?,
-    });
+    let installed = installed()?;
     Ok(work::Options {
         tools: resolve(&installed),
         root: args.root,

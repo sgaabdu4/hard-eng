@@ -829,6 +829,7 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             "jobs: 2".to_owned(),
             "job js-lint: run no-prior".to_owned(),
             "job js-test: run no-prior".to_owned(),
+            "key js-lint: no record, the job of a request run is not read".to_owned(),
             format!("gap {head} js-lint jobs.jobs[].name"),
             format!("gap {head} js-test jobs.jobs[].name"),
         ]
@@ -876,6 +877,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "candidate: none, 0 fit".into(),
             "jobs: 1".into(),
             "job js-lint: run no-prior".into(),
+            "key js-lint: no record, the job of a request run is not read".into(),
         ],
     );
     check(
@@ -1006,6 +1008,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         ),
         "jobs: 1".into(),
         "job js-types: run no-prior".into(),
+        "key js-types: no record, the job of a request run is not read".into(),
         format!("gap {head} - runs: the reply is missing, unreadable or cut short"),
     ];
     check("a diverged request whose runs are not read", lines, want);
@@ -1212,6 +1215,7 @@ fn many_runs_attempts_and_archives_make_two_downloads_and_nine_calls() -> Result
     want.extend([
         "jobs: 1".to_owned(),
         "job js-lint: run no-prior".to_owned(),
+        "key js-lint: no record, the job of a request run is not read".to_owned(),
         format!("gap {head} js-lint jobs.jobs[].name"),
     ]);
     assert_eq!(lines, want);
