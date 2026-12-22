@@ -256,9 +256,30 @@ def test_the_steps_for_commits_that_origin_alone_holds_work_with_the_hook_on(
         "replaced, because commits that are not generated update commits sit on it. Keep "
         "them on their own branch in this clone: `git fetch origin`, then `git branch "
         f"<name> origin/{BRANCH}`. Then delete {BRANCH} on origin, which closes its open "
-        f"pull request: `git push --force-with-lease={BRANCH} origin --delete {BRANCH}`. "
+        f"pull request: `git push --force-with-lease={BRANCH}:<name> origin --delete {BRANCH}`. "
         f"Then run `{update_runner.UPDATE_COMMAND}` again.\n"
     ) in printed
+
+
+def test_the_deletion_spares_a_commit_that_reached_origin_after_the_backup(
+    built: tuple[Path, Path, Path], gh: FakeGh, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, target, remote = built
+    other, _ = fixes_on_origin(target, remote, 1)
+    capsys.readouterr()
+    assert update_pr.publish(target) == 1
+    steps = re.findall(r"`(git [^`]+)`", capsys.readouterr().out)
+    *keep, delete = [step.replace("<name>", "kept").split() for step in steps]
+    for step in keep:
+        git(target, *step[1:])
+    (other / "late.txt").write_text("late\n")
+    late = commit(other, "A fix after the backup")
+    git(other, "push", "-q", "--no-verify", "origin", BRANCH)
+    git(target, "fetch", "-q", "origin")
+    assert subprocess.run(
+        delete, cwd=target, capture_output=True, check=False
+    ).returncode
+    assert remote_branch(remote) == late
 
 
 def test_commits_that_a_branch_of_origin_holds_do_not_stop_the_update_before_a_fetch(

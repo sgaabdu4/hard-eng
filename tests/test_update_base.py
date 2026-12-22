@@ -356,7 +356,7 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
         " origin/hard-eng/update holds commits too. Keep them on a new branch in this "
         "clone: `git fetch origin`, then `git branch <name>-origin "
         "origin/hard-eng/update`. Then delete hard-eng/update on origin, which closes its "
-        "open pull request: `git push --force-with-lease=hard-eng/update origin --delete "
+        "open pull request: `git push --force-with-lease=hard-eng/update:<name>-origin origin --delete "
         "hard-eng/update`."
     )
     left_over = (
