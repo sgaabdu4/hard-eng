@@ -388,6 +388,17 @@ def covers(root: Path, head: str, point: str, record: Record, item: Record) -> b
     )
 
 
+def _own_read(source: Record, item: Record, head: str, file: str) -> bool:
+    """Whether a finished run at this head read the picture of this entry under this file name; only then a held entry stays a read of this head."""
+    return (
+        source.get("head") == head
+        and source.get("outcome") in VERDICTS
+        and item.get("read") is True
+        and not carried(item)
+        and item.get("file") == file
+    )
+
+
 def combined(
     images: list[Path],
     held: Held,
@@ -396,7 +407,7 @@ def combined(
     root: Path | None = None,
     head: str = "",
 ) -> Record:
-    """One record for all images: each held place keeps its earlier entry, the others come from the new review. With no review, `base` gives the verdict. An entry of another head is marked as carried; an entry of a record of this head stays what it is there, under a frame name that no other entry has."""
+    """One record for all images: each held place keeps its earlier entry, the others come from the new review. With no review, `base` gives the verdict. A held entry is marked as carried from the head of its record, but not when `_own_read` holds: then it stays a read of this head, under a frame name that no other entry has."""
     record = dict(fresh if fresh is not None else base)
     index = _LegacyIndex()
     reviewed = _images(fresh) if fresh is not None else []
@@ -410,11 +421,11 @@ def combined(
         if place in held:
             if item.get("file") != image.name:
                 entry.pop("was", None)
-            if not head or source.get("head") != head:
+            if _own_read(source, item, head, image.name):
+                entry["name"] = next(free)
+            else:
                 entry["carried_from"] = source.get("head") or item.get("carried_from")
                 entry["carried_heads"] = _carried_heads(item, source, root, index)
-            elif not carried(item):
-                entry["name"] = next(free)
         entries.append(entry)
     record["images"] = entries
     if held or any("skipped" in entry for entry in entries):
