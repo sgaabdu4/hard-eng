@@ -239,6 +239,7 @@ const UNOPENABLE: &str = "an entry that cannot be opened";
 const LARGE: &str = "an entry over 8 MiB";
 const BROKEN: &str = "an entry that does not read to its end";
 const NOT_TEXT: &str = "an entry that is not text";
+const DOUBLED: &str = "two entries with one name";
 const MAX_RECORD: usize = 8 * 1024 * 1024;
 const FIRST: &[u8] = b"{\"first\":1}";
 const SECOND: &[u8] = b"{\"second\":2}";
@@ -308,6 +309,53 @@ fn commented(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
     }
     writer.set_comment("x")?;
     Ok(writer.finish()?.into_inner())
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0_u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn unicode_paths(entries: &[(&str, Option<&str>)]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, path) in entries {
+        let mut options = zip::write::FullFileOptions::default().compression_method(Stored);
+        if let Some(path) = path {
+            let mut data = vec![1];
+            data.extend_from_slice(&crc32(name.as_bytes()).to_le_bytes());
+            data.extend_from_slice(path.as_bytes());
+            options.add_extra_field(0x7075, data, false)?;
+        }
+        writer.start_file(*name, options)?;
+        writer.write_all(FIRST)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
+fn byte_named(bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut bytes = bytes;
+    let mut at = 0;
+    while let Some(found) = bytes
+        .get(at..)
+        .and_then(|rest| rest.windows(from.len()).position(|window| window == from))
+    {
+        let start = at + found;
+        if let Some(slot) = bytes.get_mut(start..start + from.len()) {
+            slot.copy_from_slice(to);
+        }
+        at = start + from.len();
+    }
+    bytes
 }
 
 fn extended() -> Result<Vec<u8>, Box<dyn Error>> {
@@ -426,6 +474,20 @@ fn forms() -> Result<Vec<Form>, Box<dyn Error>> {
         ),
         ("not a zip archive", b"not a zip".to_vec(), Err(NOT_ZIP)),
         ("entries with an extra field", extended()?, Ok(2)),
+        (
+            "a name that is not UTF-8 beside the UTF-8 form of the same text",
+            byte_named(
+                written(&[("Q.json", FIRST, Stored), ("\u{e9}.json", SECOND, Stored)])?,
+                b"Q.json",
+                b"\x82.json",
+            ),
+            Err(DOUBLED),
+        ),
+        (
+            "an entry listed as a.json with a Unicode Path field b.json, beside b.json",
+            unicode_paths(&[("a.json", Some("b.json")), ("b.json", None)])?,
+            Err(DOUBLED),
+        ),
         (
             "an archive with a comment",
             commented(&pair)?,
