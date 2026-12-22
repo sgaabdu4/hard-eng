@@ -870,6 +870,56 @@ fn a_changed_input_gives_run_with_the_reason_that_names_it() -> Result<(), Box<d
 }
 
 #[test]
+fn a_record_written_for_a_closed_request_with_another_base_covers_only_a_tree_job()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-closed-base")?;
+    let head_tree = tree(&commits, &commits.head)?;
+    for (class, want) in [
+        (Class::Tree, format!("{LINT}: covered by {RUN} attempt 1")),
+        (Class::Diff, format!("{LINT}: run other-inputs")),
+    ] {
+        let spec = wanted(
+            &commits,
+            &commits.head,
+            LINT,
+            class,
+            vec!["src/a.txt".into()],
+        )?;
+        let now = now_for(&commits, &commits.head, &commits.base)?;
+        let mut open = world(
+            &commits,
+            &[(LINT, class)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        open.runs["workflow_runs"][0]["pull_requests"][0]["number"] = json!(11);
+        let mut closed = written_record(
+            LINT,
+            class,
+            &commits,
+            &facts_of(Earlier::Passed),
+            Outcome::Success,
+        )?;
+        closed.subject.base = commits.other_base.clone();
+        closed.inputs = earlier_identity(LINT, class, &head_tree, &commits.other_base);
+        open.blobs.insert(
+            CHECK_ARCHIVE,
+            zip_of(&[(
+                "records/js-lint.json".into(),
+                closed.to_json()?.into_bytes(),
+            )])?,
+        );
+        assert_eq!(
+            decide_through_host(&commits, open, &now, &spec)?,
+            (vec![want], Vec::new()),
+            "{class:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_failed_earlier_run_is_never_covered_even_when_its_record_says_success()
 -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-failed")?;
@@ -3127,10 +3177,10 @@ fn called_rows(head: &str, base: &str) -> Vec<(String, String, String, bool)> {
         row(format!("{REPO}/"), head, false),
         row(format!("{shared}@refs/heads/x@{base}"), base, false),
         row(format!("@{base}"), base, false),
-        row(format!("{here}@{short}"), &short, false),
-        row(format!("{here}@{head}0"), &format!("{head}0"), false),
-        row(format!("{here}@{long}"), &long, false),
-        row(format!("{here}@{upper}"), &upper, false),
+        row(format!("{shared}@{short}"), &short, false),
+        row(format!("{shared}@{head}0"), &format!("{head}0"), false),
+        row(format!("{shared}@{long}"), &long, false),
+        row(format!("{shared}@{upper}"), &upper, false),
         row(format!("{here}@{upper}"), head, false),
         row(format!("{here}@{head}"), base, false),
         row(format!("{here}@{base}"), base, false),
