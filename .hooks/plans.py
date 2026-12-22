@@ -338,22 +338,6 @@ def split_rule_line(line: str) -> tuple[str, str, str, str]:
     return label, verdict, text, problem if dash else "needs a dash after the verdict"
 
 
-def judged_plan_controls(
-    content: str, plan: Path | None, age: Callable[[], bool] | None
-) -> None:
-    """A plain `Controls: None — reason` line needs no part checks, so the Stop path loads no new module for it."""
-    lines = [x for x in content.splitlines() if x.startswith("Controls:")]
-    if (
-        len(lines) == 1
-        and lines[0].startswith("Controls: None — ")
-        and lines[0][17:18].strip()
-    ):
-        return
-    from plan_controls import judged_controls, plan_root
-
-    judged_controls(content, plan and plan_root(plan), age)
-
-
 def ux_proof(
     content: str,
     *,
