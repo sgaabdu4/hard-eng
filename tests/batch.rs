@@ -2048,6 +2048,63 @@ fn two_ways_back_that_cross_leave_every_member_of_both_as_a_source() {
             one_of(&["b", "d"], false),
         ),
         (
+            "a conflict path that only the second touches",
+            six(&["b"]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "a conflict path that only the third touches",
+            six(&["c"]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "a conflict path that only the fourth touches",
+            six(&["d"]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "a conflict path that only the fifth touches",
+            six(&["e"]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "a conflict path that only the member before both ways touches",
+            six(&["a"]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            With::Member("a".into()),
+        ),
+        (
+            "one path of the member before both ways and one of a member on them",
+            {
+                let mut members = six(&["a"]);
+                members[2].paths = vec!["second.ts".into()];
+                members
+            },
+            six_trees(conflict(&["shared.ts", "second.ts"])),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "a path of a member on both ways, on a moved base",
+            {
+                let mut members = six(&["c"]);
+                members[5] = member("f", &[]);
+                members
+            },
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], true),
+        ),
+        (
             "a conflict path that nobody touches",
             six(&[]),
             six_trees(shared.clone()),
@@ -2400,6 +2457,8 @@ enum Shape {
     NotListed,
     OneMore,
     OneOnEachSide,
+    OnlyTheFirstListsIt,
+    OnlyTheLastListsIt,
 }
 
 const SHAPES: [Shape; 8] = [
@@ -2533,6 +2592,13 @@ impl World {
             Shape::NotListed => false,
             Shape::AllChangeIt => true,
             Shape::AllChangeTheFirst if !spot.name.starts_with("shared-1") => true,
+            Shape::OnlyTheFirstListsIt => who == spot.culprit,
+            Shape::OnlyTheLastListsIt => match spot.culprit {
+                Culprit::Base => who == Culprit::Base,
+                Culprit::Member(first) => (0..self.own.len())
+                    .rfind(|place| self.remakes(*place, first))
+                    .is_some_and(|last| who == Culprit::Member(last)),
+            },
             _ => match (who, spot.culprit) {
                 (Culprit::Member(who), Culprit::Member(first)) => self.remakes(who, first),
                 (who, culprit) => who == culprit,
@@ -2745,7 +2811,7 @@ impl World {
             .map(|(place, inside, kind)| {
                 let before: Vec<usize> = kept.iter().copied().filter(|one| *one < place).collect();
                 let sources = self.sources(&before, inside);
-                self.aside(place, inside, kind, sources, facts)
+                self.aside(place, kind, sources, (inside, facts))
             })
             .collect();
         if kept.is_empty() {
@@ -2767,7 +2833,7 @@ impl World {
         }
     }
 
-    fn sources(&self, kept: &[usize], inside: u64) -> Vec<Culprit> {
+    fn sources(&self, kept: &[usize], inside: u64) -> (Vec<Culprit>, Vec<Culprit>) {
         let mut stood = vec![0];
         for place in kept {
             stood.push(self.after(stood[stood.len() - 1], *place));
@@ -2788,10 +2854,9 @@ impl World {
                 && !holds(one, other)
                 && !holds(other, one)
         };
-        let alone: Vec<_> = ways_back
+        let (crossing, alone): (Vec<_>, Vec<_>) = ways_back
             .iter()
-            .filter(|one| !ways_back.iter().any(|other| cross(one, other)))
-            .collect();
+            .partition(|one| ways_back.iter().any(|other| cross(one, other)));
         let sources: Vec<Culprit> = (1..)
             .zip(kept)
             .filter(|(join, _)| !alone.iter().any(|way| way.contains(join)))
@@ -2801,26 +2866,27 @@ impl World {
             .filter(|place| inside & (1 << place) != 0)
             .map(Culprit::Member)
             .collect();
-        assert!(
-            alone.len() < ways_back.len() || sources == whole,
-            "{self:?}"
-        );
-        sources
+        assert!(!crossing.is_empty() || sources == whole, "{self:?}");
+        let on_two_ways = (1..)
+            .zip(kept)
+            .filter(|(join, _)| crossing.iter().any(|way| way.contains(join)))
+            .map(|(_, place)| Culprit::Member(*place))
+            .collect();
+        (sources, on_two_ways)
     }
 
     fn aside(
         &self,
         place: usize,
-        inside: u64,
         kind: Pair,
-        mut sources: Vec<Culprit>,
-        facts: &Facts,
+        (mut sources, crossing): (Vec<Culprit>, Vec<Culprit>),
+        (inside, facts): (u64, &Facts),
     ) -> Aside {
         let spots = self.against(place, inside, kind);
         if self.own[place] != Own::ThisBase && !self.passed_here(place, facts) {
             sources.push(Culprit::Base);
         }
-        let (cause, touching): (_, Vec<Vec<Culprit>>) = if kind == Pair::Fails {
+        let (cause, mut touching): (_, Vec<Vec<Culprit>>) = if kind == Pair::Fails {
             let failed = self.tree(self.after(inside, place));
             (Cause::Jobs(self.jobs(&failed)), vec![sources.clone()])
         } else {
@@ -2839,6 +2905,11 @@ impl World {
             let paths = before.into_iter().chain(paths).chain(after).collect();
             (Cause::Paths(paths), touching)
         };
+        for who in &mut touching {
+            if who.len() == 1 && crossing.contains(&who[0]) {
+                who.clear();
+            }
+        }
         let proved = touching.iter().all(|who| who.len() == 1);
         let mut named = if touching.contains(&Vec::new()) {
             sources
@@ -2984,6 +3055,8 @@ fn worlds_of(count: usize) -> Vec<World> {
 }
 
 fn worlds_that_go_back_and_forth() -> Vec<World> {
+    let one_lists_it = [Shape::OnlyTheFirstListsIt, Shape::OnlyTheLastListsIt];
+    let shapes = [SHAPES.as_slice(), &one_lists_it].concat();
     let (a, b, c) = (0b1, 0b10, 0b100);
     let ways: [(usize, &[Own]); 7] = [
         (1, &[Own::BackByOne, Own::To(a)]),
@@ -3010,7 +3083,7 @@ fn worlds_that_go_back_and_forth() -> Vec<World> {
                             .zip(pairs)
                             .collect();
                         let turn = worlds.len();
-                        for shape in [SHAPES[turn % 8], SHAPES[(turn + 3) % 8]] {
+                        for shape in [shapes[turn % 10], shapes[(turn / 10 + turn + 3) % 10]] {
                             let turn = worlds.len();
                             let extra = Extra {
                                 one_own_base: (turn / 8 + turn).is_multiple_of(2),
