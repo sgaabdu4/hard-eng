@@ -9,7 +9,7 @@ Journeys: N/A — no screen and no user role; a person who keeps a workflow by h
 
 ## Sources + coverage
 
-Sources: issue #1750 (`issue-1750.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full; the shared rules for builders (`shared-rules.md`), read in full; the coordinator's rulings of 22 Dec 2026 on R1 to R12 (`coordinator-rulings-1.md`), read in full
+Sources: issue #1750 (`issue-1750.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full; the shared rules for builders (`shared-rules.md`), read in full; the coordinator's rulings of 22 Dec 2026 on R1 to R12 with their addendum (`coordinator-rulings-1.md`), read in full
 Reviewer: One second reader read only the first three sources and a copy of the first form of this plan; the rulings came later. Lacking: a second edit in the refusal of a form with two faults, the GitLab `rest` job with a condition, a script test that can be skipped, the condition that leaves the join out, the files that other branches change, the list of tests, the size of the two calling files, and a ruling on the departures. Wrong: the words of the J1 and J3 lines, `R4` open for `ci` too, a guard example that is not safe, reading B of R2, R5 and R7 without the words of the source, and a cost line that hid one file read. Each one is repaired below. Kept: the shared rules are how to work, so they have no coverage rows; the Swift fault below is reported and not put off by this plan.
 Deliverables: None
 
@@ -32,6 +32,7 @@ Deliverables: None
 - Rulings, "no cell goes from refused to accepted. Keep that count in a test": In scope — no cell goes from refused to accepted
 - Rulings R7 and R9, a whole check beside the join, and `rest` split by language: In scope — the join must name each job that runs the gates of `rest`, also a whole check and each language part
 - Rulings R10, "Name the three in the plan, each with a row, and one near-miss row for each": In scope — each cell of table H has its result for both forges and both policies
+- Rulings, addendum, "The printed line for a GitLab join whose `needs` does not name the `rest` job says what Hard Eng can prove, not what GitLab does.": In scope — a GitLab join that does not name the `rest` job gets the sentence on the proof, and `when: always` keeps the first sentence
 - Rulings, "Run `actionlint` on each printed GitHub edit": In scope — `actionlint` and `zizmor` report nothing on the printed edits
 - Rulings R8, a workflow of another name with `local`: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026, R8: "no change, as a stated limit in the plan and in the pull request text."
 
@@ -130,6 +131,7 @@ Changed cells: GitHub 138 with `ci` and 282 with `local`; GitLab 108 with each p
 - A `rest` job in a called workflow does not count as a `rest` job (R9). The refusal then asks for a job in the same file.
 - When a project has two complete workflows for pull requests, the policy check accepts it when one of them is safe, as `develop` does for a whole check.
 - A run that a person or a newer push cancels: the generated join has `!cancelled()`, so it does not run then. What GitHub reports for it is not checked. The rule accepts the generated form.
+- A GitLab join that waits only by its stage, or through another job, is refused although GitLab's default order can make it safe. The repair is one line.
 - The GitLab rule needs the project setting that a failed pipeline stops the merge. The check cannot read that setting.
 
 ## Decisions + authorization
@@ -150,6 +152,7 @@ The rulings of 22 Dec 2026 on the open points:
 - R4, refuse: no complete `rest` job. The refusal names that job first.
 - R5, accept `optional: true` only where the present check proves that the `rest` job is in each merge request pipeline.
 - R6, refuse: a shell line of the project is an open form.
+- R6, addendum: the rule stays, and the line for a join whose `needs` does not name the `rest` job says that Hard Eng cannot prove the wait. A join that also runs after a failed job keeps the first sentence, because it is true there.
 - R7: a job with the whole check counts as the `rest` job, so the join must wait for it.
 - R8, no change: a stated limit.
 - R9: the join waits for each language part; a called workflow does not count.
@@ -162,6 +165,10 @@ The rulings of 22 Dec 2026 on the open points:
 The file check puts `<file>:1 ` before the line. The policy check puts its usual sentence before it and names the file in the same way. For a workflow that it refuses today, its first sentence stays. `join`, `checks` and `parts` stand for the job names of the project. The line starts with these words, then lists the edits, with a number when there is more than one. The Reader changed the first words of this plan; the edits are the same:
 
 `` job `join` can end green without a successful `check --shard rest` of the same run: (1) <edit>, (2) <edit> ``
+
+A GitLab join that runs only after success, and whose `needs` does not name the `rest` job, gets this start in its place. When that job runs the whole check, the line says `check` and not `check --shard rest`:
+
+`` job `join` does not name job `checks` of the same pipeline in `needs`, so Hard Eng cannot prove that job `join` ends green only after a successful `check --shard rest` in job `checks`: <edit> ``
 
 | Fault | Edit |
 |---|---|
@@ -188,6 +195,7 @@ The edits come in the order of this table. The `needs` line keeps the jobs that 
 - [x] Regression: the row of R1 keeps its claim with a safe join, and its old join is a refused row; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py` and `.hooks/ci_default.py` → `tests/test_shipping_policy.py::test_a_workflow_that_does_not_run_the_whole_check_on_every_pull_request_is_refused`
 - [x] Logic: no cell goes from refused to accepted → `tests/test_join_needs_rest.py::test_no_cell_goes_from_refused_to_accepted`
 - [x] Regression: the join must name each job that runs the gates of `rest`, also a whole check and each language part; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_join_must_name_each_job_that_runs_the_rest_gates`
+- [x] Regression: a GitLab join that does not name the `rest` job gets the sentence on the proof, and `when: always` keeps the first sentence; the fix changes `.hooks/workflow_blocking.py` → `tests/test_join_needs_rest.py::test_each_form_of_the_issue_is_refused_with_its_line_word_for_word`
 - [x] `actionlint` and `zizmor` report nothing on the printed edits → N/A — a run of two tools on the edited texts; the result goes in Verification
 - [x] one function in `.hooks/workflow_blocking.py` judges the facts of both forges, and `FORBIDDEN_WHEN` does not change → N/A — a place in the code; the table test proves its result
 - [x] each changed hook file stays under 1,000 lines, and no code moves only to make room → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits` (exists, no change)
@@ -218,7 +226,7 @@ Passing rows read before the tables, each with a join in its text (recorded from
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
 - Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The time of the hook entries is not measured here; the coordinator runs `hook_work.py`.
 - Boundary: no path outside the project folder.
-- Size: `.hooks/ci_jobs.py` 993 lines, `.hooks/gitlab_ci.py` 990, `.hooks/workflow_blocking.py` 653, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
+- Size: `.hooks/ci_jobs.py` 993 lines, `.hooks/gitlab_ci.py` 990, `.hooks/workflow_blocking.py` 664, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
 
 ## ux_reference
 
@@ -227,10 +235,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files pass, 158 tests. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They run again after the rebase onto the new `develop`; the hand-in gives that result. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
+Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files passed, 158 tests. The new GitLab sentence: 10 failed, 58 passed without its fix, and 68 passed with it. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They passed again after the rebase onto `56a211d87`. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
 The count for each direction: 146 generated texts, none with a new refusal. Cells from refused to accepted: 0 for both forges and both checks. With no sharded gate each cell keeps its result.
 The printed edits: 282 refused GitHub cells give 84 different texts after the edits. `actionlint` and `zizmor` report nothing on a printed edit; what they report comes from the short test text around it. The own workflow of this repository, made unsafe and then repaired by the three edits, gives no report from either.
-The Reader read each form of the line two times, in two wordings. After its second report only the reason for the join condition changed, and nobody read that last form again but the agent case. It asked for quotes around the job names, numbers, the name of the step to change, the parts of a new `rest` job and the reason for the join condition; each is in the text now. Not changed: "replace or combine" for `if`, because `develop` refuses each other condition first; "keep the options" of `needs`, because a list with options gets the `add` edit.
+The Reader read each form of the line two times, in two wordings. After its second report only the reason for the join condition changed, and nobody read that last form again but the agent case. It read the new GitLab sentence one time; then the sentence got the name of the job in place of "it", and the job that runs the check. It asked for quotes around the job names, numbers, the name of the step to change, the parts of a new `rest` job and the reason for the join condition; each is in the text now. Not changed: "replace or combine" for `if`, because `develop` refuses each other condition first; "keep the options" of `needs`, because a list with options gets the `add` edit.
 The agent case `join-refusal-edits`: one Claude run gave the repaired job with the three edits and the right two answers. It ended "BLOCKED", because the judge family has no usage. The blind judge folder is ready.
 E2E: N/A — no user journey; the check reads a file.
 Real service: N/A — no outside service is called by the change.
