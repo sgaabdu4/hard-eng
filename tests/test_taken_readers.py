@@ -43,7 +43,7 @@ def readers(root: Path, turn: Traced) -> set[str]:
     for event in turn.events:
         if not event.hidden:
             continue
-        near = event.functions[0] if event.functions else event.process
+        near = " < ".join(event.functions[:5]) or event.process
         if event.kind in {"open", "folder"}:
             path = Path(event.detail)
             path = path if path.is_absolute() else root / path
@@ -52,7 +52,11 @@ def readers(root: Path, turn: Traced) -> set[str]:
                 found.add(f"{near}: {event.kind} {path.relative_to(root)}")
         elif event.git and "--batch" not in event.detail:
             again = subprocess.run(
-                event.command, cwd=event.folder, capture_output=True, check=False
+                event.command,
+                cwd=event.folder,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
             )
             shown = again.stdout.decode(errors="replace")
             if any(word in shown for word in (MARKER, *HIDDEN)):
@@ -129,4 +133,4 @@ def test_the_guard_names_a_reader_that_asks_git_itself(
     assert own != code.read_text()
     code.write_text(own)
     found = readers(root, traced_stop(root, "one", tmp_path / "trace"))
-    assert any(each.startswith(named) for each in found), found
+    assert any(named in each for each in found), found

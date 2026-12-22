@@ -12,6 +12,7 @@ from test_taken_plans import (
     DONE,
     EPIC,
     LINES,
+    MISSING,
     NOTES,
     OWN,
     QUICK,
@@ -189,6 +190,6 @@ def test_a_complete_plan_is_compared_with_the_tip_of_the_base(
     write(root, SMALL)
     shown = stop(root, payload)
     assert shown.verdict == verdict
-    assert (f"{TAKEN}:4 names unknown REQ-MISSING-99" in shown.words) == (
+    assert (f"{TAKEN}:4 names unknown {MISSING}" in shown.words) == (
         verdict == "blocks"
     )
