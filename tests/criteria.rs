@@ -2341,3 +2341,114 @@ fn every_character_passes_or_is_refused_in_a_row_id_by_the_closed_set() {
     assert_eq!(last, sorted(NAME_CHARACTERS));
     assert_eq!(middle, last);
 }
+
+const NO_TEXTS: [&str; 6] = ["true", "false", "null", "-1", "1.5", "1e0"];
+
+#[test]
+fn a_value_that_is_no_text_is_refused_in_each_header_text() {
+    for value in NO_TEXTS {
+        for name in ["outcome", "scope", "undo"] {
+            let mut shape = file(vec![row("test", "good")]);
+            change(&mut shape.fields, name, value);
+            let reading = read(&shape, Moment::Verify);
+            assert_eq!(reading.faults, [fault(name, Reason::NotText)], "{value}");
+            assert_eq!(reading.rows, [ready("test", "good")]);
+        }
+    }
+}
+
+#[test]
+fn a_value_that_is_no_text_is_refused_in_each_text_of_a_row() {
+    let mut cases = 0;
+    for value in NO_TEXTS {
+        for name in ["id", "text"] {
+            let mut bad = row("test", "bad");
+            change(&mut bad.outer, name, value);
+            let expected = [fault(name, Reason::NotText)];
+            assert_eq!(beside_a_good_row(bad), both_moments(&expected), "{value}");
+            cases += 1;
+        }
+        for kind in KINDS {
+            let single = |name: &&str| matches!(*name, "kind" | "file" | "test" | "rule");
+            let names = proof_fields(kind).iter().map(|(name, _)| *name);
+            for name in names.chain(["kind"]).filter(single) {
+                let mut bad = row(kind, "bad");
+                change(&mut bad.proof, name, value);
+                let expected = [fault(&format!("proof.{name}"), Reason::NotText)];
+                let result = beside_a_good_row(bad);
+                assert_eq!(result, both_moments(&expected), "{kind} {name} {value}");
+                cases += 1;
+            }
+        }
+        for name in ["fixes", "same_cause"] {
+            for index in 0..3 {
+                let mut items = [r#""src/lib.rs""#; 3];
+                items[index] = value;
+                let mut bad = row("regression", "bad");
+                change(&mut bad.proof, name, &format!("[{}]", items.join(",")));
+                let expected = [fault(&format!("proof.{name}[{index}]"), Reason::NotText)];
+                let result = beside_a_good_row(bad);
+                assert_eq!(result, both_moments(&expected), "{name} {index} {value}");
+                cases += 1;
+            }
+        }
+        let mut bad = row("regression", "bad");
+        change(&mut bad.proof, "same_cause", value);
+        let expected = [fault("proof.same_cause", Reason::NotTextOrList)];
+        assert_eq!(beside_a_good_row(bad), both_moments(&expected), "{value}");
+        cases += 1;
+    }
+    assert_eq!(cases, 6 * (2 + 14 + 6 + 1));
+}
+
+#[test]
+fn a_row_that_is_no_object_counts_in_the_index_of_a_shared_id() {
+    let text = |kind: &str, id: &str| row(kind, id).text();
+    let rows = [
+        ("no row", "true".to_string()),
+        ("own", text("test", "own")),
+        ("dup", text("test", "dup")),
+        ("dup", text("rule", "dup")),
+    ];
+    for (order, first_row) in [
+        ([0, 1, 2, 3], 2),
+        ([0, 2, 1, 3], 1),
+        ([1, 0, 2, 3], 2),
+        ([2, 0, 3, 1], 0),
+        ([1, 2, 0, 3], 1),
+        ([1, 2, 3, 0], 1),
+    ] {
+        let mut shape = file(vec![]);
+        let list = order.map(|at: usize| rows[at].1.as_str()).join(",");
+        change(&mut shape.fields, "criteria", &format!("[{list}]"));
+        let expected = order.map(|at| match rows[at].0 {
+            "own" => ready("test", "own"),
+            "dup" => faulty(vec![fault("id", Reason::SharedId { first_row })]),
+            _ => faulty(vec![Fault {
+                place: Place::Row,
+                reason: Reason::NotObject,
+            }]),
+        });
+        assert_eq!(read(&shape, Moment::Verify).rows, expected, "{order:?}");
+    }
+}
+
+#[test]
+fn each_folder_above_a_deep_file_is_a_folder() {
+    let none = BTreeSet::new;
+    for above in ["a", "a/b", "a/b/c", "a/b/c/d", "a/b/c/d/e"] {
+        let tree = || names(&[above, "a/b/c/d/e/f.rs", "z.rs"]);
+        let in_base = Facts::new(tree(), none(), none());
+        assert_eq!(in_base, Err(vec![folder(Tree::Base, above)]));
+        let in_head = Facts::new(none(), tree(), none());
+        assert_eq!(in_head, Err(vec![folder(Tree::Head, above)]));
+    }
+}
+
+#[test]
+fn the_debug_text_of_a_header_and_of_a_row_is_its_type_name() {
+    let shape = file(vec![row("test", "good")]);
+    let reading = criteria::judge(&shape.text(), Moment::Verify, &facts());
+    assert_eq!(format!("{:?}", reading.header()), "Some(Header)");
+    assert_eq!(format!("{:?}", reading.rows()), "[Ready(Row)]");
+}
