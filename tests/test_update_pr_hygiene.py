@@ -19,7 +19,8 @@ import update_notices
 import update_pr
 import update_runner
 from conftest import add_origin, commit, default_policy, git, init
-from hook_launchers import PYTHON_LAUNCHER, SHELL_LAUNCHER
+from hook_chain import SETUP_COMMAND, restore_note
+from hook_launchers import LAUNCHERS, SHELL_LAUNCHER
 from test_husky_setup import husky_project
 from test_update_pr import (
     BRANCH,
@@ -56,7 +57,7 @@ def stub_pre_push(checkout: Path, line: str, code: str) -> None:
     """A pre-push of this checkout's own Hard Eng that prints one line and exits with the code expression, so a test sees which code judged a push."""
     entry = checkout / ".hooks/hard-eng.py"
     text = entry.read_text()
-    stub = f'import os\nif sys.argv[1:2] == ["pre-push"]:\n    print({line!r}, flush=True)\n    sys.exit({code})\n'
+    stub = f'import os\nif sys.argv[1:2] == ["pre-push"]:\n    print({line!r}, "with refs", sys.stdin.read(), flush=True)\n    sys.exit({code})\n'
     entry.write_text(text.replace("import sys\n", f"import sys\n{stub}", 1))
 
 
@@ -527,64 +528,87 @@ def test_a_linked_hook_that_only_the_caller_finds_judges_the_update_push(
     assert remote_branch(remote) == ""
 
 
-@pytest.mark.parametrize("form", ["an absolute path", "a link"])
+def linked_hook(target: Path, code: Path) -> Path:
+    """The push hook of the first releases: a link to the `hard-eng.py` of a checkout."""
+    if code != target:
+        git(target, "worktree", "add", "-q", "--detach", str(code), "HEAD")
+    hook = target / ".git/hooks/pre-push"
+    hook.unlink()
+    hook.symlink_to(code / ".hooks/hard-eng.py")
+    return hook
+
+
+def called_by_a_link(checkout: Path) -> None:
+    """A stub check that also answers a call through a linked hook, as the real entry does."""
+    entry = checkout / ".hooks/hard-eng.py"
+    called = 'if "pre-push" in (sys.argv[0][-8:], *sys.argv[1:2]):'
+    text = entry.read_text()
+    entry.write_text(text.replace('if sys.argv[1:2] == ["pre-push"]:', called))
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["alone", "project-hook"])
+@pytest.mark.parametrize("linked", ["target", "older code"])
 def test_a_refusal_by_a_hook_with_older_code_does_not_blame_the_project(
     built: tuple[Path, Path, Path],
     gh: FakeGh,
     capsys: pytest.CaptureFixture[str],
-    form: str,
+    linked: str,
+    kept: bool,
 ) -> None:
-    """The shared hook names the code of the starting checkout, so the push of the new release is judged by the old one."""
+    """The printed steps give a hook file that judges the push one time with the pushed code, and they keep the project's own hook."""
     _, target, remote = built
     old = json.loads((target / update.SOURCE_FILE).read_text())["revision"]
     new = update_runner.revision_at(target, update_runner.UPDATE_REF) or ""
-    stub_pre_push(target, OLD_REFUSAL, "1")
-    entry = target / ".hooks/hard-eng.py"
-    called = 'if "pre-push" in (sys.argv[0][-8:], *sys.argv[1:2]):'
-    text = entry.read_text()
-    entry.write_text(text.replace('if sys.argv[1:2] == ["pre-push"]:', called))
-    commit(target, "Older hooks on the work branch")
-    hook = target / ".git/hooks/pre-push"
-    hook.unlink()
-    if form == "a link":
-        hook.symlink_to(entry)
-    else:
-        hook.write_text(f'#!/bin/sh\nexec python3 {entry} pre-push "$@"\n')
-        hook.chmod(0o755)
+    code, seen = target.parent / linked, target.parent / "seen.txt"
+    hook = linked_hook(target, code)
+    entry = code / ".hooks/hard-eng.py"
+    installed = entry.read_text()
+    stub_pre_push(code, OLD_REFUSAL, "1")
+    called_by_a_link(code)
+    if kept:
+        own = hook.with_name("pre-push.project")
+        own.write_text(f"#!/bin/sh\ncat >> {shlex.quote(str(seen))}\n")
+        own.chmod(0o755)
     capsys.readouterr()
     assert update_pr.publish(target) == 1
     printed = capsys.readouterr().out
     assert OLD_REFUSAL in printed
     assert "a fault in this project" not in printed
     assert (
-        f"The push of {BRANCH} failed. The pre-push hook {hook} runs the Hard Eng code "
-        f"of {target}, which is release {old[:12]}. The pushed release is {new[:12]}. So "
-        "a check that failed above did not judge the pushed release: do not fix that "
-        "check yet. First replace the hook: copy any other command out of it, delete it, "
-        "then write an executable file at the same path that runs `python3 "
-        '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
-        "commands, and stops at the first failure. Then run "
+        f"The push of {BRANCH} failed. The pre-push hook {hook} is a link to the Hard "
+        f"Eng code of {code}, which is release {old[:12]}. The pushed release is "
+        f"{new[:12]}. So a check that failed above did not judge the pushed release: do "
+        f"not fix that check yet. First delete the link: `rm {hook}`. Then run setup "
+        f"again, which installs the hook as a file: `{SETUP_COMMAND}`. Then run "
         f"`{update_runner.UPDATE_COMMAND}` again."
     ) in printed
-    [command] = re.findall(r"at the same path that runs `([^`]+)`", printed)
-    hook.unlink()
-    hook.write_text(f"#!/bin/sh\n{command}\n")
-    hook.chmod(0o755)
+    entry.write_text(installed)
+    [delete] = re.findall(r"`(rm [^`]+)`", printed)
+    subprocess.run(shlex.split(delete), cwd=target, check=True)
+    assert "installed the missing pre-push hook" in update_runner.locked_update(
+        target, repair=True
+    )
+    assert restore_note(target) == ""
+    capsys.readouterr()
     assert update_pr.publish(target) == 0
-    assert NEW_PUSH_CHECK in capsys.readouterr().out
-    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+    printed = capsys.readouterr().out
+    tip = git(target, "rev-parse", BRANCH)
+    pushed = f"refs/heads/{BRANCH} {tip} refs/heads/{BRANCH}"
+    assert printed.count(f"{NEW_PUSH_CHECK} with refs {pushed}") == 1
+    assert (seen.read_text().count(pushed) if kept else 1) == 1
+    assert remote_branch(remote) == tip
 
 
 @pytest.mark.parametrize(
     ("hook", "release", "named"),
     [
-        ("exec python3 {code} pre-push", "old", True),
-        ("exec python3 {code} pre-push", "new", False),
-        ("exec python3 {code} pre-push", "", False),
-        ("exec python3 .hooks/hard-eng.py pre-push", "old", False),
-        (SHELL_LAUNCHER, "old", False),
-        (PYTHON_LAUNCHER, "old", False),
-        ("exit 1", "old", False),
+        ("link", "old", True),
+        ("link", "new", False),
+        ("link", "", False),
+        ("#!/bin/sh\n# as {code} did\nnpm test\n", "old", False),
+        (f"{SHELL_LAUNCHER}# was {{code}} pre-push\n", "old", False),
+        ("#!/bin/sh\nexec python3 {code} pre-push\n", "old", False),
+        *((launcher, "old", False) for launcher in sorted(LAUNCHERS)),
     ],
 )
 def test_only_a_hook_that_names_the_code_of_another_release_changes_the_push_text(
@@ -596,13 +620,38 @@ def test_only_a_hook_that_names_the_code_of_another_release_changes_the_push_tex
 ) -> None:
     code = tmp_path / "older/.hooks/hard-eng.py"
     code.parent.mkdir(parents=True)
+    code.write_text("")
     if release:
         marker = tmp_path / "older" / update.SOURCE_FILE
         marker.write_text(json.dumps({"revision": release}))
     monkeypatch.setattr(update_notices, "revision_at", Mock(return_value="new"))
     path = tmp_path / "pre-push"
-    path.write_text(hook.replace("{code}", str(code)))
+    if hook == "link":
+        path.symlink_to(code)
+    else:
+        path.write_text(hook.replace("{code}", str(code)))
     assert bool(update_notices.other_code_note(tmp_path, path)) is named
+
+
+def test_a_tracked_linked_hook_of_the_pushed_tree_is_not_named(
+    built: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The push runs the hook of the temporary tree, which is the pushed code and is gone when the text prints."""
+    _, target, _ = built
+    fixing = target.parent / "fixing"
+    git(target, "worktree", "add", "-q", str(fixing), BRANCH)
+    for checkout in (fixing, target):
+        (checkout / ".githooks").mkdir()
+        (checkout / ".githooks/pre-push").symlink_to("../.hooks/hard-eng.py")
+        called_by_a_link(checkout)
+        commit(checkout, "A tracked push hook")
+    git(target, "config", "core.hooksPath", ".githooks")
+    monkeypatch.setenv(PUSH_CODE, "1")
+    capsys.readouterr()
+    assert update_pr.push_lines(target, "--force") == (False, False, "")
+    assert NEW_PUSH_CHECK in capsys.readouterr().out
 
 
 def test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook(
