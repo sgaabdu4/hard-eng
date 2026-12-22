@@ -94,7 +94,20 @@ def test_only_an_absolute_address_of_a_real_hosted_package_keeps_the_result(
 
 TAIL = "cache/hosted/pub.dev/path-1.0.0"
 RAW = {
-    "an encoded space": (f"file:///my%20{TAIL}", True),
+    "plain text": (f"file:///my.-_~!$&'()*+,;=:@{TAIL}", True),
+    "an encoded space": (f"file:///my%20{TAIL}", False),
+    "an encoded slash": ("file:///cache/hosted/pub.dev%2Fpath-1.0.0", False),
+    "an encoded slash in small letters": (
+        "file:///cache/hosted/pub.dev%2fpath-1.0.0",
+        False,
+    ),
+    "an encoded slash at the start": (f"file:///%2F{TAIL}", False),
+    "an encoded slash at the end": (f"file:///{TAIL}%2F", False),
+    "an encoded slash before the last one": (f"file:///{TAIL}%2F/", False),
+    **{
+        f"the escape {escape}": (f"file:///a{escape}b/{TAIL}", False)
+        for escape in ("%00", "%FF", "%80", "%C0%AF")
+    },
     "an encoded colon": (f"file%3A///{TAIL}", False),
     "an encoded colon in small letters": (f"file%3a///{TAIL}", False),
     "an encoded letter": (f"%66ile:///{TAIL}", False),
@@ -108,10 +121,10 @@ RAW = {
 
 
 @pytest.mark.parametrize("name", RAW)
-def test_the_address_of_a_hosted_package_is_judged_before_it_is_decoded(
+def test_the_address_of_a_hosted_package_is_read_as_the_record_holds_it(
     case: Callable[[str], Case], name: str
 ) -> None:
-    """Dart reads an encoded scheme as a relative address, and resolves the parts of the text before it follows a link."""
+    """Dart reads an encoded scheme as a relative address, refuses an encoded slash, and resolves the parts of the text before it follows a link."""
     project = case("dart")
     address, kept = RAW[name]
     write(project.repo, RECORDS, dart_records(path=address))

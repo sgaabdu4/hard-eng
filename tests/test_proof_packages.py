@@ -248,6 +248,11 @@ DISAGREE: dict[str, tuple[str, Change]] = {
                 True,
                 "../../linked/../repository/shared",
             ),
+            ("with an encoded slash", "path", True, "../..%2Fshared"),
+            ("with an encoded slash in small letters", "path", True, "../..%2fshared"),
+            ("with an encoded slash at the end", "path", True, "../../shared%2F"),
+            ("with an encoded last slash", "path", True, "../../shared%2F/"),
+            ("with an encoded letter", "path", True, "../../%73hared"),
         )
     },
 }
@@ -459,6 +464,17 @@ SDK_UNNAMED: dict[str, SdkChange] = {
     "root that the records do not name": lambda sdk: sdk.project(flutterRoot=None),
     "root that is no file address": lambda sdk: sdk.project(place=str(sdk.root)),
     "root with an encoded colon": lambda sdk: sdk.project(flutterRoot=_encoded(sdk)),
+    "package with an encoded slash": lambda sdk: sdk.project(folder="packages%2Fdep"),
+    "package with an encoded slash in small letters": lambda sdk: sdk.project(
+        folder="packages%2fdep"
+    ),
+    "package with an encoded letter": lambda sdk: sdk.project(folder="packages/%64ep"),
+    "root with an encoded letter": lambda sdk: sdk.project(
+        flutterRoot=sdk.root.as_uri().replace("flutter", "%66lutter")
+    ),
+    "root with an encoded slash": lambda sdk: sdk.project(
+        flutterRoot=sdk.root.as_uri().replace("/flutter", "%2Fflutter")
+    ),
     "root with a relative address": lambda sdk: (
         sdk.project(place="../../../flutter"),
         sdk.case.patch.chdir(sdk.case.repo / "app/.dart_tool"),
