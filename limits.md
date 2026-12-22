@@ -154,3 +154,9 @@
 - Not checked on the host: that a step time limit ends as a failed step which the job's `continue-on-error` takes, and that the upload step then runs. The GitHub documentation says that a job time limit cancels the job, and it does not say that `continue-on-error` covers a cancelled job. A cancelled run from outside is not covered.
 - The `next` column reads a `Link` header that is badly formed, or that holds a byte outside ASCII, as `next no`. So `next no` is never proof that a list is whole, and a later reader must not take it as that.
 - No test checks the `loopback` argument at the `Host::download` call on an `https` API host, because the test server has no trusted certificate. With `true` in its place, a host that is not on loopback makes a second call to a loopback `http` redirect, and `index.tsv` gets a second row.
+
+- The walk below the pushed commits starts one Git process for each commit, up to 1,001. One Git process for the whole walk needs a change in `src/git.rs`, which is not a stage file.
+- The stage reader needs a compare of `before` and the request head that is ahead and not behind, also for a tree job. So a tree job of a request head that is behind `before` runs again, though its tree is equal.
+- The pushed commit has one reply of requests. When that reply cannot be read, no candidate of the push gets a witness.
+- Only the stage step checks that a request is merged. The reader takes the request with the head of the candidate and does not read its merge time again.
+- The archive cap of 64 MiB adds the sizes that each entry states. The zip reader stops an entry at its stated size, so an entry with a false size cannot give more bytes than it states.
