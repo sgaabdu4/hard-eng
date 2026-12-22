@@ -16,7 +16,7 @@ use crate::work::{
     write_record,
 };
 pub use crate::work::{CheckError, Summary};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -697,6 +697,49 @@ fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe>
     }
 }
 
+const KEYED: [&str; 3] = [jobs::FORMAT, jobs::LINT, jobs::TYPES];
+
+struct Owner<'a> {
+    loaded: &'a work::Loaded,
+    tree: &'a str,
+    base: &'a str,
+    inside: bool,
+    disk: &'a key::Disk,
+    judged: &'a key::Judged,
+    files: &'a [String],
+}
+
+impl Owner<'_> {
+    fn switch_offs(&self) -> String {
+        switch_key(self.tree, self.base, &self.loaded.diff_identity, self.disk)
+    }
+
+    fn job_key(
+        &self,
+        hash: &Result<String, key::Unnamed>,
+        name: &str,
+    ) -> Option<Result<String, key::Unnamed>> {
+        let recipe = recipe(name, self.files.len(), &self.loaded.pick, self.inside)?;
+        Some(hash.clone().and_then(|hash| {
+            let inputs = key::Check {
+                root: &self.loaded.root,
+                tree: self.tree,
+                base: self.base,
+                bun: &hash,
+                disk: self.disk,
+                judged: self.judged,
+                files: self.files,
+            };
+            key::check(&inputs, name, &recipe.flags, &recipe.rules).map(|named| named.key)
+        }))
+    }
+}
+
+fn bun_hash(bun: &work::Tool) -> Result<String, key::Unnamed> {
+    bun.content_hash()
+        .map_err(|error| key::Repair::Tool.refuse(error.0))
+}
+
 pub(crate) fn prior(
     ledger: &mut work::RunLedger,
     loaded: &work::Loaded,
@@ -705,35 +748,79 @@ pub(crate) fn prior(
     bun: &work::Tool,
     lintable: &[String],
 ) -> Result<(), key::Unnamed> {
-    ledger.prior(
-        stamp.dir,
-        jobs::SWITCH_OFFS,
-        switch_key(stamp.tree, stamp.base, &loaded.diff_identity, disk),
-    );
-    let hash = bun
-        .content_hash()
-        .map_err(|error| key::Repair::Tool.refuse(error.0))?;
-    let inputs = key::Check {
-        root: &loaded.root,
+    let owner = Owner {
+        loaded,
         tree: stamp.tree,
         base: stamp.base,
-        bun: &hash,
+        inside: stamp.dir.starts_with(&loaded.root),
         disk,
         judged,
         files: lintable,
     };
-    for name in [jobs::FORMAT, jobs::LINT, jobs::TYPES] {
-        if let Some(recipe) = recipe(
-            name,
-            lintable.len(),
-            &loaded.pick,
-            stamp.dir.starts_with(&loaded.root),
-        ) {
-            let named = key::check(&inputs, name, &recipe.flags, &recipe.rules)?;
-            ledger.prior(stamp.dir, name, named.key);
+    ledger.prior(stamp.dir, jobs::SWITCH_OFFS, owner.switch_offs());
+    let hash = Ok(bun_hash(bun)?);
+    for name in KEYED {
+        if let Some(key) = owner.job_key(&hash, name) {
+            ledger.prior(stamp.dir, name, key?);
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keys {
+    pub tree: String,
+    pub jobs: BTreeMap<String, Result<String, String>>,
+    pub refused: Option<String>,
+}
+
+pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckError> {
+    let refused = |tree: String, cause: String| Keys {
+        tree,
+        jobs: BTreeMap::new(),
+        refused: Some(cause),
+    };
+    if crate::analyzer::app(root) {
+        return Ok(refused(
+            String::new(),
+            "the analyzer checks this project, so check keys none of these jobs".to_owned(),
+        ));
+    }
+    let loaded = work::load(root, base)?;
+    let tree = TreeHasher::new(&loaded.root).hash()?;
+    if loaded.changes.is_empty() {
+        return Ok(refused(
+            tree,
+            "no file changed, so check writes no record".to_owned(),
+        ));
+    }
+    let disk = match key::Disk::read(&loaded.root, None, &[]) {
+        Ok(disk) => disk,
+        Err(cause) => return Ok(refused(tree, cause.0)),
+    };
+    let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+    let files = work::lintable(&loaded.root, &loaded.changes);
+    let owner = Owner {
+        loaded: &loaded,
+        tree: &tree,
+        base: &loaded.base,
+        inside: false,
+        disk: &disk,
+        judged: &judged,
+        files: &files,
+    };
+    let hash = bun_hash(bun);
+    let mut jobs = BTreeMap::from([(jobs::SWITCH_OFFS.to_owned(), Ok(owner.switch_offs()))]);
+    for name in KEYED {
+        if let Some(key) = owner.job_key(&hash, name) {
+            jobs.insert(name.to_owned(), key.map_err(|cause| cause.0));
+        }
+    }
+    Ok(Keys {
+        tree,
+        jobs,
+        refused: None,
+    })
 }
 
 fn switch_key(tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
