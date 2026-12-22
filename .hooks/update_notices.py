@@ -102,23 +102,24 @@ def repair_fix_steps(base: str, request: str, counted: bool, alone: bool) -> str
     from debt import ADOPT
     from hook_chain import SETUP_COMMAND
 
-    adopt = (
-        f" After the fix, run {ADOPT} on that new branch and commit what it changes. If "
-        f"HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names."
-    )
+    adopt = f"Then run {ADOPT} on that branch and commit what it changes. "
+    refused = f"If HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names. "
     rename = (
         f"rename {UPDATE_BRANCH}, because it also holds commits that are not part of the repair; "
         f"they stay on the new name: `git branch -m {UPDATE_BRANCH} <name>`. Then "
     )
     return (
         f"{UPDATE_BRANCH} holds a repair of the Hard Eng install. Do not commit the fix there: make "
-        f"a new branch from {base}, fix the failing checks on it, and open a {request} into "
-        f"{base}.{adopt if counted else ''} After that {request} merges, {rename if alone else ''}run setup "
-        f"again in the root folder of this project: `{SETUP_COMMAND}`. If setup prints "
-        f'"ready on {UPDATE_BRANCH}", run `{UPDATE_COMMAND}` again. If setup ends with an error or '
-        "names another step, do that step, then run setup again. If setup prints "
-        f'"{NO_NEWER}" and names no step, no repair is needed: close the {request} of '
-        f"{UPDATE_BRANCH} when one is open."
+        f"a new branch from {base} and fix the failing checks on it. {adopt if counted else ''}Open a "
+        f"{request} into {base}. {refused if counted else ''}After that {request} merges, "
+        f"{rename if alone else ''}run setup again in the root folder of this project: "
+        f'`{SETUP_COMMAND}`. If setup prints "ready on {UPDATE_BRANCH}", run `{UPDATE_COMMAND}` '
+        'again. If setup prints "Installed files are not committed", this project refused the commit '
+        f"of the repair: remove the cause that the brackets name, with a {request} into {base} when a "
+        "tracked file holds it. Do not commit the files yourself: the repair is not in this folder. Then run setup again. If setup prints "
+        f'"{NO_NEWER}" and not "Installed files are not committed", no repair is needed: close the '
+        f"{request} of {UPDATE_BRANCH} if one is open. In each other case, do the step that setup "
+        "names, then run setup again."
     )
 
 

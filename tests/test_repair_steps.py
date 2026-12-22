@@ -1,6 +1,7 @@
 """The text for a failing repair of the Hard Eng install leads to its end from each state in which it prints: a reader does the printed steps and nothing else, and takes the words of setup from the text."""
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import NamedTuple
@@ -44,7 +45,7 @@ STATES = {
     "s3: a commit on origin alone": State(person="origin"),
     "s4: no repair is needed": State(person="here", meets="no need", published=False),
     "s5: setup ends with an error": State(meets="an edit"),
-    "s6: setup names a step": State("a share", meets="a commit hook"),
+    "s6: a hook refuses the commit of setup": State("a share", meets="a commit hook"),
 }
 
 
@@ -67,31 +68,56 @@ def update_pr_by_its_steps(target: Path, capsys: pytest.CaptureFixture[str]) -> 
         assert update_pr.publish(target) == 0, capsys.readouterr().out
 
 
-def meet(target: Path, what: str) -> Path | None:
-    """What setup meets after the fix merged: an edit in a checkout of the update branch, or a commit hook of the project that refuses the repair."""
+def meet(target: Path, what: str) -> None:
+    """What setup meets after the fix merged: an edit in a checkout of the update branch, or a commit hook in a tracked file of the project that refuses the repair."""
     if what == "an edit":
         linked = target.parent / "linked"
         git(target, "worktree", "add", "-q", str(linked), BRANCH)
         (linked / "project.txt").write_text("an edit\n")
-    if what != "a commit hook":
-        return None
-    hook = target / ".git/hooks/pre-commit"
-    hook.write_text("#!/bin/sh\necho 'the hook refuses this commit'\nexit 1\n")
+    if what == "a commit hook":
+        hooks = on_base(target, "hooks") / ".husky"
+        hooks.mkdir()
+        shutil.copy(target / ".git/hooks/pre-push", hooks)
+        write_the_hook(hooks, "echo 'the hook refuses this commit'\nexit 1")
+        git(target, "config", "core.hooksPath", ".husky")
+
+
+def write_the_hook(hooks: Path, body: str) -> None:
+    """The commit hook of the project on the base, by a merged commit that no hook judges."""
+    hook = hooks / "pre-commit"
+    hook.write_text(f"#!/bin/sh\n{body}\n")
     hook.chmod(0o755)
-    return hook
+    git(hooks.parent, "add", ".husky")
+    git(hooks.parent, "commit", "-q", "--no-verify", "-m", "The project hook")
+    merged(hooks.parent)
 
 
-def run_setup_by_the_text(target: Path, printed: str, hook: Path | None) -> str:
-    """Setup, and one more time after the step that it names; the last output."""
+def merge_the_fix(target: Path, state: State) -> str:
+    """The commit that repairs the checks on the base; one of them removes what the repair was for."""
+    if state.meets != "no need":
+        return fix_the_base(target, state.held)
+    fix = on_base(target, "fix")
+    git(fix, "rm", "-q", "appwrite.config.json")
+    fixed = commit(fix, "Remove the backend")
+    merged(fix)
+    return fixed
+
+
+def run_setup_by_the_text(target: Path, printed: str) -> str:
+    """Setup, and one more time after the step for what it prints; the last output. The files that setup names after a refused commit are not in this folder, so the text says not to commit them."""
     (setup,) = commands(printed, "curl")
+    ready, refused, none = QUOTED.findall(printed)
     ran = shell(target, setup)
     if ran.returncode:
         (step,) = commands(ran.stderr, "git")
         assert shell(target, step).returncode == 0
-    elif hook:
-        assert "Installed files are not committed (the hook refuses" in ran.stdout
-        hook.unlink()
+    elif refused in ran.stdout:
+        assert none in ran.stdout
+        assert f"{refused} (the hook refuses this commit)" in ran.stdout
+        assert not (target / ".agents/skills/appwrite-backend").exists()
+        write_the_hook(on_base(target, "hookfix") / ".husky", "exit 0")
     else:
+        assert (ready in ran.stdout) is not (none in ran.stdout)
         return ran.stdout
     again = shell(target, setup)
     assert again.returncode == 0, again.stderr
@@ -131,16 +157,11 @@ def test_the_text_of_a_failing_repair_leads_to_its_end_from_each_state(
     monkeypatch.delenv(PUSH_CODE, raising=False)
     host.checks("pending")
 
-    if state.meets == "no need":
-        fix = on_base(target, "fix")
-        git(fix, "rm", "-q", "appwrite.config.json")
-        fixed = commit(fix, "Remove the backend")
-        merged(fix)
-    else:
-        fixed = fix_the_base(target, state.held)
+    fixed = merge_the_fix(target, state)
     for step in commands(printed, "git"):
         git(target, *step.replace("<name>", "kept").split()[1:])
-    said = run_setup_by_the_text(target, printed, meet(target, state.meets))
+    meet(target, state.meets)
+    said = run_setup_by_the_text(target, printed)
 
     if state.published:
         update_pr_by_its_steps(target, capsys)
@@ -149,7 +170,9 @@ def test_the_text_of_a_failing_repair_leads_to_its_end_from_each_state(
         repair = target.parent / "repair"
         git(target, "worktree", "add", "-q", "--detach", str(repair), BRANCH)
         monkeypatch.setattr(update, "verified_revision", mock.Mock(return_value=True))
-        assert update.check_scaffold_update(repair, git(repair, "rev-parse", "HEAD^"))
+        with capsys.disabled():
+            parent = git(repair, "rev-parse", "HEAD^")
+            assert update.check_scaffold_update(repair, parent)
     else:
         gh.pulls = list[dict[str, object]]()
         before = len(gh.calls)
@@ -158,8 +181,8 @@ def test_the_text_of_a_failing_repair_leads_to_its_end_from_each_state(
     if kept:
         holders = git(target, "branch", "--contains", kept).split()
         assert set(holders) & {"kept", "kept-origin"}
-    ready, none = QUOTED.findall(printed)
-    assert (ready in said, none in said) == (state.published, not state.published)
+    found = [words in said for words in QUOTED.findall(printed)]
+    assert found == [state.published, False, not state.published]
     assert repair_words(state.held, alone=state.person == "here") in printed
 
 
