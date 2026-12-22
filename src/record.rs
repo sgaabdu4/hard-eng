@@ -104,10 +104,13 @@ impl Record {
 const MAX_RECORD: u64 = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 512;
 const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
+const END_RECORD: usize = 22;
+const LIST_HEADER: usize = 46;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unread {
     NotZip,
+    NotPlain,
     Doubled,
     Entries,
     Unpacked,
@@ -120,6 +123,7 @@ impl Unread {
     pub fn word(self) -> &'static str {
         match self {
             Unread::NotZip => "not a zip archive",
+            Unread::NotPlain => "a zip archive that is not in the plain form",
             Unread::Doubled => "two entries with one name",
             Unread::Entries => "more than 512 entries",
             Unread::Unpacked => "more than 64 MiB unpacked",
@@ -135,10 +139,59 @@ pub struct Archive {
     pub records: Vec<(String, String)>,
 }
 
+fn number(bytes: &[u8], at: usize, width: usize) -> Option<u64> {
+    let field = bytes.get(at..at.checked_add(width)?)?;
+    Some(
+        field
+            .iter()
+            .rev()
+            .fold(0, |value, byte| value << 8 | u64::from(*byte)),
+    )
+}
+
+fn walk(bytes: &[u8], mut at: usize, end: usize) -> Option<u64> {
+    let mut walked = 0;
+    while at < end {
+        if bytes.get(at..at.checked_add(4)?)? != b"PK\x01\x02" {
+            return None;
+        }
+        let names = number(bytes, at.checked_add(28)?, 2)?
+            + number(bytes, at.checked_add(30)?, 2)?
+            + number(bytes, at.checked_add(32)?, 2)?;
+        at = at
+            .checked_add(LIST_HEADER)?
+            .checked_add(usize::try_from(names).ok()?)?;
+        walked += 1;
+    }
+    (at == end).then_some(walked)
+}
+
+fn plain_count(bytes: &[u8]) -> Option<usize> {
+    let end = bytes.len().checked_sub(END_RECORD)?;
+    let field = |at: usize, width: usize| number(bytes, end + at, width);
+    let count = field(10, 2)?;
+    let size = field(12, 4)?;
+    let start = field(16, 4)?;
+    let record = bytes.get(end..end + 4) == Some(b"PK\x05\x06".as_slice())
+        && field(4, 4)? == 0
+        && field(8, 2)? == count
+        && field(20, 2)? == 0;
+    let small = count != 0xFFFF && size != 0xFFFF_FFFF && start != 0xFFFF_FFFF;
+    let abuts = start.checked_add(size) == u64::try_from(end).ok();
+    let walked = walk(bytes, usize::try_from(start).ok()?, end) == Some(count);
+    usize::try_from(count)
+        .ok()
+        .filter(|_| record && small && abuts && walked)
+}
+
 pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Unread::NotZip)?;
+    let count = plain_count(bytes).ok_or(Unread::NotPlain)?;
     if archive.has_duplicate_names() {
         return Err(Unread::Doubled);
+    }
+    if archive.len() != count {
+        return Err(Unread::NotPlain);
     }
     if archive.len() > MAX_ENTRIES {
         return Err(Unread::Entries);
@@ -158,10 +211,8 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|_| Unread::NotZip)?;
         let name = entry.name().map_err(|_| Unread::NotZip)?.into_owned();
-        if !entry.is_file() {
-            continue;
-        }
-        found.files += 1;
+        let file = entry.is_file();
+        found.files += usize::from(file);
         if !name.ends_with(".json") {
             continue;
         }
@@ -171,7 +222,9 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).map_err(|_| Unread::Broken)?;
         let text = String::from_utf8(bytes).map_err(|_| Unread::NotText)?;
-        found.records.push((name, text));
+        if file {
+            found.records.push((name, text));
+        }
     }
     Ok(found)
 }
