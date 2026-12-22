@@ -413,9 +413,8 @@ fn world(
         "head_repository": {"id": 1, "full_name": REPO},
         "repository": {"id": 1, "full_name": REPO},
         "referenced_workflows": [{
-            "path": "owner/name/.github/workflows/reuse.yml@refs/heads/task",
-            "sha": commits.head,
-            "ref": "refs/heads/task"
+            "path": format!("{REPO}/.github/workflows/reuse.yml@{}", commits.head),
+            "sha": commits.head
         }],
         "head_commit": {"id": commits.head, "tree_id": head_tree},
         "pull_requests": [{
@@ -525,6 +524,8 @@ fn second_world(commits: &Commits, jobs: &[(&str, Class)]) -> Result<World, Box<
     run["head_commit"]["id"] = json!(head);
     run["pull_requests"][0]["head"]["sha"] = json!(head);
     run["pull_requests"][0]["head"]["ref"] = json!("task-two");
+    run["referenced_workflows"][0]["path"] =
+        json!(format!("{REPO}/.github/workflows/reuse.yml@{head}"));
     run["referenced_workflows"][0]["sha"] = json!(head);
     for job in second.jobs["jobs"].as_array_mut().ok_or("jobs")? {
         job["run_id"] = json!(SECOND_RUN);
@@ -3108,6 +3109,118 @@ fn the_branch_binds_the_run_its_request_its_jobs_and_its_artifact() -> Result<()
             ));
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+fn called_rows(head: &str, base: &str) -> Vec<(String, String, String, bool)> {
+    let here = format!("{REPO}/.github/workflows/reuse.yml");
+    let shared = "someone/shared/.github/workflows/check.yml".to_owned();
+    let row = |path: String, sha: &str, covers| (path.clone(), path, sha.to_owned(), covers);
+    let short: String = head.chars().take(39).collect();
+    let long = format!("{head}{}", "a".repeat(24));
+    let upper = head.to_ascii_uppercase();
+    let mut rows = vec![
+        row(format!("{here}@main"), head, false),
+        row(format!("{here}@v1"), head, false),
+        row(format!("{here}@refs/heads/other"), head, false),
+        row(format!("{REPO}/"), head, false),
+        row(format!("{shared}@refs/heads/x@{base}"), base, false),
+        row(format!("@{base}"), base, false),
+        row(format!("{here}@{short}"), &short, false),
+        row(format!("{here}@{head}0"), &format!("{head}0"), false),
+        row(format!("{here}@{long}"), &long, false),
+        row(format!("{here}@{upper}"), &upper, false),
+        row(format!("{here}@{upper}"), head, false),
+        row(format!("{here}@{head}"), base, false),
+        row(format!("{here}@{base}"), base, false),
+        row(
+            format!("Owner/Name/.github/workflows/x.yml@{base}"),
+            base,
+            false,
+        ),
+        row(format!("{here}@@{head}"), head, false),
+        row(format!("{here}@{head}@"), head, false),
+        row(format!("{here}@{head}"), head, true),
+        row(
+            format!("Owner/Name/.github/workflows/x.yml@{head}"),
+            head,
+            true,
+        ),
+        row(format!("{shared}@{base}"), base, true),
+        row(format!("{shared}@{head}"), head, true),
+    ];
+    for text in [&here, &shared] {
+        for hex in [head, base] {
+            for ats in 0..=2 {
+                for place in 0..=ats + 1 {
+                    let path = (0..=ats)
+                        .map(|at| if at == place { hex } else { text.as_str() })
+                        .collect::<Vec<_>>()
+                        .join("@");
+                    let covers = ats == 1 && place == 1 && (text == &shared || hex == head);
+                    rows.push((
+                        format!("{ats} @, hex at {place}, {text} at {hex}"),
+                        path,
+                        hex.to_owned(),
+                        covers,
+                    ));
+                }
+            }
+        }
+    }
+    rows
+}
+
+#[test]
+fn a_called_workflow_covers_only_when_its_path_ends_in_its_own_forty_digit_commit()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-called")?;
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let rows = called_rows(&commits.head, &commits.base);
+    let mut wrong = Vec::new();
+    for (case, path, sha, covers) in &rows {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        changed.runs["workflow_runs"][0]["referenced_workflows"] =
+            json!([{"path": path, "sha": sha}]);
+        let (got, gaps) = decide_beside(&commits, changed, &now, &specs)?;
+        let held = if *covers {
+            got == [format!("{LINT}: covered by {RUN} attempt 1")] && gaps.is_empty()
+        } else {
+            got.len() == 1
+                && got
+                    .iter()
+                    .all(|word| word.starts_with(&format!("{LINT}: run ")))
+                && gaps
+                    == [gap_of(
+                        &commits.head,
+                        None,
+                        "runs.workflow_runs[].referenced_workflows[].sha",
+                    )]
+        };
+        if !held {
+            wrong.push(format!(
+                "{case} ({path} {sha}): got {got:?} {gaps:?}, covers {covers}"
+            ));
+        }
+    }
+    assert_eq!(
+        (rows.len(), rows.iter().filter(|row| row.3).count()),
+        (56, 7)
+    );
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
