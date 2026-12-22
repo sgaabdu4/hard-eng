@@ -34,13 +34,12 @@ from plans import (
     validate_plan,
 )
 from project_files import (
-    DEPENDENCY_MANIFEST_FILES,
     GIT_LISTING,
     KEPT,
-    MCP_FILES,
-    PIN_TABLE,
-    SKILL_SUBMODULES,
+    PROTECTED_DIRECTORIES,
     VERSION_READ_FILES,
+    _bump_candidate,
+    _is_dependency_file,
     git_folder,
     keep,
     keeping,
@@ -61,15 +60,6 @@ PROTECTED_NAMES = VERSION_READ_FILES | {
     "deno.jsonc",
     "deno.lock",
     ".gitlab-ci.yml",
-}
-PROTECTED_DIRECTORIES = {
-    ".github",
-    ".gitlab",
-    ".hooks",
-    ".agents",
-    ".claude",
-    "environments",
-    "migrations",
 }
 
 
@@ -331,29 +321,6 @@ def update_needs_no_plan(
         return False
     print("Plan: only files the verified Hard Eng update wrote; no plan needed.")
     return True
-
-
-def _is_dependency_file(path: PurePosixPath) -> bool:
-    if PROTECTED_DIRECTORIES.intersection(path.parts[:-1]):
-        return False
-    return path.name in DEPENDENCY_MANIFEST_FILES or (
-        path.suffix == ".txt" and path.name.startswith(("requirements", "constraints"))
-    )
-
-
-def _pin_file(name: str) -> bool:
-    """A file that holds the tool pins the bump job moves: the pin table or a workflow."""
-    return name == PIN_TABLE or (name.startswith(".github/") and name.endswith(".yml"))
-
-
-def _bump_candidate(name: str) -> bool:
-    """A first look by path alone: a dependency file, an MCP file, a pin file or a skill submodule."""
-    return (
-        _is_dependency_file(PurePosixPath(name))
-        or name in MCP_FILES
-        or _pin_file(name)
-        or name.startswith(SKILL_SUBMODULES)
-    )
 
 
 def _bump_note(name: str) -> bool:

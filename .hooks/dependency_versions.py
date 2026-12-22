@@ -7,7 +7,6 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from change_size import _is_dependency_file, _pin_file
 from project_files import (
     DEPENDENCY_LOCKS,
     FORCED,
@@ -18,6 +17,8 @@ from project_files import (
     TABLE,
     VERSION_MANIFESTS,
     VERSION_READ_FILES,
+    _is_dependency_file,
+    _pin_file,
 )
 
 REQUIREMENT = re.compile(
