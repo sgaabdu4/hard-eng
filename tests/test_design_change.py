@@ -1,0 +1,420 @@
+"""HE-UI-SOURCE (#1718): a person says yes to each library part that a branch adds."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from comments import validate_suppressions
+from conftest import commit, git, init
+
+SOURCE = Path(__file__).resolve().parents[1]
+UI = "components/ui/"
+SPINNER = f"{UI}organisms/PromoSpinner.tsx"
+CARD = f"{UI}organisms/PromoCard.tsx"
+BUTTON = f"{UI}atoms/Button.tsx"
+PAGE = "app/billing/page.tsx"
+LIBRARY = [f"{UI}*"]
+MOCKUP = "mockup ![Mockup](design/spinner.png)"
+ENTRY = f"Controls: Spinner — new `{SPINNER}` — {MOCKUP}"
+ASKED = 'Decision: add `{0}` — asked "Add the new part {0}?", the owner said "yes" 2026-12-22'
+YES = ASKED.format("PromoSpinner")
+NO_YES = "has no yes from a person"
+NO_ENTRY = "has no `new` entry"
+
+
+def part(name: str, body: str = "<i />") -> str:
+    return f"export function {name}() {{\n  return {body};\n}}\n"
+
+
+def gates(library: list[str] | None) -> str:
+    shipping: dict[str, object] = {
+        "base": "main",
+        "checks": ["hard-eng"],
+        "ui_paths": ["app/**", "components/**", "lib/**", "ios/**", "android/**"],
+        "ci_seconds": 180,
+        "pre_push_seconds": 180,
+        "delivery": [],
+    }
+    if library is not None:
+        shipping["ui_library"] = library
+    return json.dumps({"shipping": shipping})
+
+
+def plan(*lines: str, rows: str = "") -> str:
+    return (
+        f"# Plan\n\nStatus: Ready\n\n## Sources + coverage\n\n{rows}\n\n"
+        "## ux_reference\n\nResult: Passed\n" + "\n".join(lines) + "\n"
+    )
+
+
+def write(root: Path, files: dict[str, str | None]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if text is None:
+            path.unlink()
+        else:
+            path.write_text(text)
+
+
+def project(
+    tmp_path: Path,
+    files: dict[str, str | None] | None = None,
+    library: list[str] | None = LIBRARY,
+) -> Path:
+    """A small app on a task branch whose base holds a button, a page frame and a page."""
+    root = tmp_path / "repo"
+    init(root)
+    write(
+        root,
+        {
+            "README.md": "fixture\n",
+            "hard-eng.gates.json": gates(library),
+            BUTTON: part("Button"),
+            f"{UI}templates/PageFrame.tsx": part("PageFrame"),
+            PAGE: part("Page"),
+            **(files or {}),
+        },
+    )
+    commit(root, "base")
+    git(root, "branch", "-M", "main")
+    git(root, "switch", "-qc", "task")
+    return root
+
+
+def findings(root: Path, *, full: bool = True) -> list[str]:
+    """The lines of this rule that the real check refuses the branch with."""
+    try:
+        validate_suppressions(root, None, full=full)
+    except ValueError as error:
+        return [
+            line.strip()
+            for line in str(error).splitlines()
+            if ": the new part " in line or ": ui_library adds " in line
+        ]
+    return []
+
+
+def test_the_reproduction_fails_until_the_part_goes(tmp_path: Path) -> None:
+    """The issue's app: the plan names only the button, and the branch adds a spinner."""
+    root = project(tmp_path)
+    write(
+        root,
+        {
+            SPINNER: part("PromoSpinner"),
+            PAGE: part("Page", "<><Button /><PromoSpinner /></>"),
+            "PLAN.md": plan(f"Controls: Pay button — reuses `{BUTTON}`"),
+        },
+    )
+    commit(root, "add a spinner")
+    found = findings(root)
+    assert len(found) == 1, found
+    assert found[0].startswith(f"{SPINNER}: the new part PromoSpinner {NO_YES}.")
+    write(root, {SPINNER: None, PAGE: part("Page", "<Button />")})
+    assert findings(root) == []
+
+
+@pytest.mark.parametrize(
+    ("lines", "words"),
+    [
+        ([], NO_YES),
+        ([ENTRY], NO_YES),
+        ([YES], NO_ENTRY),
+        ([ENTRY.replace("new", "reuses", 1), YES], NO_ENTRY),
+        ([ENTRY.replace(SPINNER, CARD), YES], NO_ENTRY),
+        ([ENTRY, ASKED.format("PromoCard")], NO_YES),
+        ([ENTRY, YES.replace('"yes"', '"pending"')], NO_YES),
+        ([ENTRY, YES.replace('"yes"', '"no"')], NO_YES),
+        ([ENTRY, YES.removesuffix(" 2026-12-22")], NO_YES),
+        ([ENTRY, YES.replace("2026-12-22", "2026-13-41")], NO_YES),
+        (
+            [
+                ENTRY,
+                'Decision: add `PromoSpinner` — the owner said "add PromoSpinner" 2026-12-22',
+            ],
+            NO_YES,
+        ),
+        (
+            [
+                ENTRY,
+                'Decision: add `PromoSpinner` — the owner said "do not add PromoSpinner" 2026-12-22',
+            ],
+            NO_YES,
+        ),
+        (
+            [
+                ENTRY,
+                'Mock approval: Autonomous — "build PromoSpinner on your own" (chat)',
+            ],
+            NO_YES,
+        ),
+        (
+            [
+                ENTRY,
+                'Decision: add `PromoSpinner` — "build it on your own" 2026-12-22',
+            ],
+            NO_YES,
+        ),
+        ([ENTRY, YES], None),
+        ([f"Controls: Pay button — reuses `{BUTTON}`; {ENTRY[10:]}", YES], None),
+    ],
+    ids=[
+        "nothing",
+        "entry-and-mockup-only",
+        "yes-only",
+        "entry-reuses",
+        "entry-of-another-file",
+        "yes-for-another-part",
+        "answer-still-to-come",
+        "answer-is-no",
+        "no-date",
+        "date-that-does-not-exist",
+        "typed-words-with-no-question",
+        "quoted-refusal",
+        "autonomous-mock-approval",
+        "autonomous-words-in-a-decision",
+        "entry-and-asked-yes",
+        "second-entry-and-asked-yes",
+    ],
+)
+def test_a_new_part_needs_an_asked_yes(
+    tmp_path: Path, lines: list[str], words: str | None
+) -> None:
+    """The part passes only with a `new` entry for its file and a dated yes to a question that names it."""
+    root = project(tmp_path)
+    write(root, {SPINNER: part("PromoSpinner"), "PLAN.md": plan(*lines)})
+    commit(root, "add a spinner")
+    found = findings(root)
+    assert len(found) == (words is not None), found
+    assert words is None or words in found[0]
+
+
+def test_a_yes_in_a_plan_that_the_branch_did_not_change_does_not_count(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, {"PLAN.md": plan(ENTRY, YES)})
+    write(root, {SPINNER: part("PromoSpinner")})
+    assert len(findings(root)) == 1
+
+
+def test_two_parts_and_one_yes_give_one_finding(tmp_path: Path) -> None:
+    """One `new` entry covers its file, and each part of that file needs its own yes."""
+    root = project(tmp_path)
+    both = part("PromoSpinner") + part("PromoCard")
+    write(root, {SPINNER: both, "PLAN.md": plan(ENTRY, YES)})
+    found = findings(root)
+    assert len(found) == 1, found
+    assert f"{SPINNER}: the new part PromoCard {NO_YES}" in found[0]
+    write(root, {"PLAN.md": plan(ENTRY, YES, ASKED.format("PromoCard"))})
+    assert findings(root) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "new"),
+    [
+        ({BUTTON: None, f"{UI}molecules/Button.tsx": part("Button")}, []),
+        ({BUTTON: part("PushButton")}, ["PushButton"]),
+        ({BUTTON: None}, []),
+        ({BUTTON: part("Button", "<b />")}, []),
+        ({"app/parts/Promo.tsx": part("Promo")}, []),
+        (
+            {"app/parts/Old.tsx": None, f"{UI}atoms/Old.tsx": part("Old")},
+            ["Old"],
+        ),
+    ],
+    ids=[
+        "moved",
+        "renamed",
+        "removed",
+        "edited",
+        "added-outside-the-library",
+        "moved-into-the-library",
+    ],
+)
+def test_moves_renames_and_removals(
+    tmp_path: Path, change: dict[str, str | None], new: list[str]
+) -> None:
+    root = project(tmp_path, {"app/parts/Old.tsx": part("Old")})
+    write(root, change)
+    found = findings(root)
+    assert len(found) == len(new), found
+    assert all(f"the new part {name} " in line for name, line in zip(new, found))
+
+
+def test_the_same_name_in_another_language_is_new(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    write(root, {f"{UI}button.dart": "class Button extends StatelessWidget {}\n"})
+    found = findings(root)
+    assert len(found) == 1, found
+    assert f"{UI}button.dart: the new part Button " in found[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("lib/ui/promo.dart", "class PromoSpinner extends StatelessWidget {}\n"),
+        (
+            "ios/UI/Promo.swift",
+            "import SwiftUI\n\nstruct PromoSpinner: View {\n"
+            '    var body: some View { Text("x") }\n}\n',
+        ),
+        (
+            "android/ui/Promo.kt",
+            'package app.ui\n\n@Composable\nfun PromoSpinner() {\n    Text("x")\n}\n',
+        ),
+    ],
+    ids=["dart", "swift", "kotlin"],
+)
+def test_the_part_rule_in_each_language(tmp_path: Path, name: str, text: str) -> None:
+    root = project(tmp_path, library=["lib/ui/*", "ios/UI/*", "android/ui/*"])
+    write(root, {name: text})
+    found = findings(root)
+    assert len(found) == 1, found
+    assert f"{name}: the new part PromoSpinner {NO_YES}" in found[0]
+    entry = ENTRY.replace(SPINNER, name)
+    write(root, {"PLAN.md": plan(entry, YES)})
+    assert findings(root) == []
+
+
+FILE = f"{UI}atoms/names"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (f"{UI}atoms/Promo.stories.tsx", part("PromoStory")),
+        (f"{UI}atoms/Promo.test.tsx", part("PromoTest")),
+        (
+            f"{UI}preview.kt",
+            "package app.ui\n\n@Preview\n@Composable\nfun PromoPreview() {\n}\n",
+        ),
+        (f"{FILE}.tsx", "export type PromoProps = { a: string };\n"),
+        (f"{FILE}.tsx", "export interface PromoProps { a: string }\n"),
+        (f"{FILE}.tsx", "export enum Tone { Calm }\n"),
+        (f"{FILE}.tsx", "export function usePromo() {\n  return 1;\n}\n"),
+        (f"{FILE}.tsx", "export const MAX_ROWS = 3;\n"),
+        (f"{FILE}.tsx", "export const rows = 3;\n"),
+        (f"{FILE}.ts", "export const PromoContext = createContext(null);\n"),
+        (f"{FILE}.ts", "export const Sizes = { small: 1 };\nexport const MAX = 3;\n"),
+    ],
+    ids=[
+        "story",
+        "test",
+        "preview",
+        "type",
+        "interface",
+        "enum",
+        "hook",
+        "constant-with-underscore",
+        "lower-case-constant",
+        "context-in-ts",
+        "constants-in-ts",
+    ],
+)
+def test_names_that_are_no_part(tmp_path: Path, name: str, text: str) -> None:
+    root = project(tmp_path)
+    write(root, {name: text})
+    assert findings(root) == []
+
+
+def test_a_part_that_the_base_removed_later_is_not_new(tmp_path: Path) -> None:
+    """The branch is compared with the commit where it left the base, not with the tip of the base."""
+    root = project(tmp_path)
+    write(root, {BUTTON: part("Button", "<b />")})
+    commit(root, "edit the button")
+    git(root, "switch", "-q", "main")
+    write(root, {BUTTON: None})
+    commit(root, "remove the button")
+    tip = git(root, "rev-parse", "HEAD")
+    git(root, "switch", "-q", "task")
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, tip, full=True)
+    assert "the new part" not in str(error.value)
+
+
+def test_a_later_push_judges_the_whole_branch(tmp_path: Path) -> None:
+    """A push range starts at the last push, so a part that moved in an earlier push is still no new part."""
+    root = project(tmp_path)
+    moved = f"{UI}molecules/Button.tsx"
+    write(root, {BUTTON: None, moved: part("Button")})
+    pushed = commit(root, "move the button")
+    write(root, {moved: part("Button", "<b />")})
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, pushed, full=True)
+    assert "the new part" not in str(error.value)
+
+
+def test_a_moved_library_folder_adds_no_part(tmp_path: Path) -> None:
+    """The base and the head lists together decide which file is a library file."""
+    root = project(tmp_path)
+    new = "components/kit/"
+    git(root, "mv", "components/ui", "components/kit")
+    write(root, {"hard-eng.gates.json": gates([f"{new}*"])})
+    commit(root, "rename the folder")
+    assert not [line for line in findings(root) if "the new part" in line]
+    write(root, {f"{new}atoms/Promo.tsx": part("Promo")})
+    found = [line for line in findings(root) if "the new part" in line]
+    assert len(found) == 1 and "the new part Promo " in found[0], found
+
+
+@pytest.mark.parametrize("library", [None, []], ids=["no-setting", "empty"])
+def test_a_first_library_setting_is_not_judged(
+    tmp_path: Path, library: list[str] | None
+) -> None:
+    root = project(tmp_path, library=library)
+    write(
+        root,
+        {"hard-eng.gates.json": gates(LIBRARY), SPINNER: part("PromoSpinner")},
+    )
+    assert findings(root) == []
+
+
+def test_the_full_check_blocks_and_the_quick_check_does_not_load_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The full check refuses the part, also with an ignore comment beside it; the quick check, which Stop runs, never loads the rule."""
+    root = project(tmp_path)
+    write(root, {SPINNER: "// hard-eng-ignore\n" + part("PromoSpinner")})
+    assert len(findings(root)) == 1
+    monkeypatch.setitem(sys.modules, "design_change", None)
+    assert findings(root, full=False) == []
+
+
+UNRELATED: dict[str, tuple[list[str] | None, dict[str, str | None]]] = {
+    "page-only": (LIBRARY, {PAGE: part("Page", "<b />")}),
+    "no-library-setting": (None, {SPINNER: part("PromoSpinner")}),
+}
+
+
+@pytest.mark.parametrize("case", list(UNRELATED))
+def test_an_unrelated_change_loads_nothing(tmp_path: Path, case: str) -> None:
+    """No library file changed, or no library: the whole-project pass loads no module and starts no Git process for this rule."""
+    library, change = UNRELATED[case]
+    root = project(tmp_path, library=library)
+    write(root, change)
+    script = (
+        "import sys, subprocess\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
+        "import whole_project\n"
+        "whole_project.whole_kinds = lambda *_: []\n"
+        "def refuse(*_, **__): raise SystemExit('a process started')\n"
+        "subprocess.Popen = refuse\n"
+        f"print(whole_project.whole_blocks(Path({str(root)!r}), {set(change)!r}, {{}}, 'main'))\n"
+        "print('design_change' in sys.modules)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", script], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.split() == ["[]", "False"]
+
+
+def test_plans_are_read_only_for_a_new_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path)
+    write(root, {BUTTON: part("Button", "<b />"), "PLAN.md": plan()})
+    monkeypatch.setitem(sys.modules, "decision_lines", None)
+    assert findings(root) == []
