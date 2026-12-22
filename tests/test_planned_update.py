@@ -202,7 +202,7 @@ def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None
 
 UNREAD = {"deno.json": "{}\n", "setup.cfg": "[metadata]\n"}
 VERSION_ONLY = "needs a plan unless only dependency versions change"
-KEPT = "; with a plan, a change of only version updates and lock files keeps the update's exemption from debt fixes"
+KEPT = ". With a plan, only version updates and lock files stay exempt from debt fixes"
 SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
 
 
@@ -275,7 +275,9 @@ def test_the_refusal_names_the_planned_update(
     root = branched(tmp_path, files)
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root)
-    assert f"Size: big, because {reason}; a plan is needed." in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert f"Size: big, because {reason}; a plan is needed." in printed
+    assert max(len(sentence.split()) for sentence in printed.split(". ")) <= 20
 
 
 def test_a_refusal_for_a_change_with_another_path_asks_for_no_note(
