@@ -73,6 +73,12 @@ pub enum Run {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Runs {
+    pub replay: Run,
+    pub head: Run,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Replay,
     Head,
@@ -261,10 +267,10 @@ fn link_faults(row: &Row) -> Vec<Fault> {
     faults
 }
 
-pub fn prove(replay: Run, head: Run) -> State {
+pub fn prove(runs: Runs) -> State {
     let sides = [
-        (Side::Replay, replay, Run::FailedByTest),
-        (Side::Head, head, Run::Passed),
+        (Side::Replay, runs.replay, Run::FailedByTest),
+        (Side::Head, runs.head, Run::Passed),
     ];
     let mut wrong = Vec::new();
     let mut missing = Vec::new();
