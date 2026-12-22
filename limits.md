@@ -57,3 +57,8 @@
 - The same holds behind a commit with another parent or more than one parent, and for an old test of a new row, which reports `TestNotNew` first.
 - A test whose name holds a character outside printable ASCII cannot be named in a regression row. Rename the test.
 - An old test whose body is rewritten in place, with an unchanged row, is still `Settled`.
+- The `proof.test` of a criteria row keeps the told-text form until the forms slice moves it to the test name form.
+- The `Debug` text of a criteria `Proof` and the accessors of `Header` and `Row` give told text. The slice that prints decides what it shows.
+- A `%` in a path of a criteria file is not checked to be a valid `%XX`.
+- When a key of a criteria file is repeated (`proof`, `fixes`, `same_cause`, `id`), two faults can carry the same index. A printer never keys a fault by its place alone.
+- Nine rule removals in `src/criteria.rs` are caught by no test. The next criteria slice adds the rows first.
