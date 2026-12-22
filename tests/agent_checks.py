@@ -111,6 +111,7 @@ from agent_fixtures import (
 )
 from agent_results import quota_blocker, report, run_key
 from agent_rule_cases import RULE_CASES
+from agent_update_cases import UPDATE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated, Ungraded, judge_rubric
 from process_group import exit_when_stopped
@@ -752,7 +753,7 @@ CASES = [
         "approved",
         FEATURE_MAP,
     ),
-    *(Case(*case) for case in RULE_CASES),
+    *(Case(*case) for case in (*RULE_CASES, *UPDATE_CASES)),
 ]
 
 
