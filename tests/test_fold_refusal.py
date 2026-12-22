@@ -7,7 +7,8 @@ from conftest import commit, git
 from fold import fold
 from plan_order import order_problem
 from test_fold import cited_branch, code
-from test_plan_hotfix import FIXED, FOLLOW, HOTFIX, follow_up, hotfix
+from test_fold_heads import crlf_hotfix_plans
+from test_plan_hotfix import FIXED
 from test_plan_order import FIX, PLAN, TEST, fix_plan, write
 from test_row_rule_invariants import ROW as TICKED
 
@@ -85,10 +86,7 @@ def test_a_branch_with_no_commit_has_nothing_to_fold(
 def test_a_refused_fold_of_a_crlf_hotfix_branch_names_the_step_that_works(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    write(repository, FIXED, "x = 0\n")
-    base = commit(repository, "app")
-    write(repository, HOTFIX, hotfix().replace("\n", "\r\n"))
-    write(repository, FOLLOW, follow_up().replace("\n", "\r\n"))
+    base = crlf_hotfix_plans(repository)
     commit(repository, "plans")
     for number in (1, 2):
         write(repository, FIXED, f"x = {number}\n")
