@@ -1,4 +1,4 @@
-"""HE-UI-SOURCE (#1718): a person says yes to each library part that a branch adds."""
+"""HE-UI-SOURCE (#1718): a person says yes to each library part and library folder that a branch adds."""
 
 import json
 import subprocess
@@ -422,3 +422,70 @@ def test_plans_are_read_only_for_a_new_part(
     write(root, {BUTTON: part("Button", "<b />"), "PLAN.md": plan()})
     monkeypatch.setitem(sys.modules, "decision_lines", None)
     assert findings(root) == []
+
+
+def yes_row(entry: str, answer: str = "; yes — user, chat of 22 December") -> str:
+    return f"- Library: Proposal — add `{entry}` to ui_library{answer}"
+
+
+@pytest.mark.parametrize(
+    ("library", "rows", "refused"),
+    [
+        ([*LIBRARY, "app/screens/*"], "", ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], yes_row("app/screens/*", ""), ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], yes_row("app/other/*"), ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], yes_row("src/app/screens/*"), ["app/screens/*"]),
+        ([*LIBRARY, "app/screens/*"], yes_row("app/screens/*"), []),
+        (["components/*"], "", ["components/*"]),
+        (["components/kit/*"], "", ["components/kit/*"]),
+        ([*LIBRARY, "app/a/*", "app/b/*"], yes_row("app/a/*"), ["app/b/*"]),
+        ([f"{UI}atoms/*"], "", [f"{UI}atoms/*"]),
+        ([*LIBRARY, "lib/ui/*"], None, ["lib/ui/*"]),
+    ],
+    ids=[
+        "no-yes",
+        "proposal-with-no-answer",
+        "yes-for-another-folder",
+        "yes-for-a-longer-path",
+        "recorded-yes",
+        "wider-pattern",
+        "renamed-folder",
+        "two-entries-one-yes",
+        "narrower-pattern",
+        "no-plan",
+    ],
+)
+def test_a_library_entry_needs_a_recorded_yes(
+    tmp_path: Path, library: list[str], rows: str | None, refused: list[str]
+) -> None:
+    """Any entry that the branch adds to `ui_library` needs a Proposal row with a yes that names it."""
+    root = project(tmp_path)
+    write(root, {"hard-eng.gates.json": gates(library)})
+    if rows is not None:
+        write(root, {"PLAN.md": plan(rows=rows)})
+    found = findings(root)
+    assert len(found) == len(refused), found
+    for entry, line in zip(refused, found, strict=True):
+        assert line.startswith(
+            f"hard-eng.gates.json: ui_library adds {entry} with no yes"
+        )
+
+
+def test_a_removed_library_entry_needs_no_yes(tmp_path: Path) -> None:
+    root = project(tmp_path, library=[*LIBRARY, "lib/ui/*"])
+    write(root, {"hard-eng.gates.json": gates(LIBRARY)})
+    assert findings(root) == []
+
+
+def test_the_folder_bypass_fails(tmp_path: Path) -> None:
+    """A screen folder that moves into the library with its screens gives one finding, for the folder."""
+    root = project(tmp_path)
+    write(
+        root,
+        {
+            "hard-eng.gates.json": gates([*LIBRARY, "app/billing/*"]),
+            PAGE: part("Page", "<b />"),
+        },
+    )
+    found = findings(root)
+    assert len(found) == 1 and "ui_library adds app/billing/* with no yes" in found[0]
