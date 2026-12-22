@@ -97,3 +97,5 @@
 - While a provider name in the causes of a blocked record has a bad form, the order of the causes is not checked. While the approved list or the job list of now has a bad name, no name is looked up in that list.
 - `src/blocked.rs` has its own copies of the forms of an object ID, a digest and a name (`is_object`, `is_digest`, `is_name`). Its name form takes fewer texts than the owner in `src/forms.rs`. The second forms slice moves them.
 - Ten of the 100 removals of the last repair of `src/blocked.rs` are caught by no test. None of them can change a result, because the form fault already gives the same word or, in a build, the typed list can always be read.
+- The review decision counts a finding with a line in a file of `RoundLines::unknown` as base, because no code gives it that list yet.
+- `git::merge_base` and `git::added_between` check only the form of an id, so an id of a tag or a tree passes; the caller checks that it names a commit, as `round_lines` does.
