@@ -1654,7 +1654,7 @@ const PATH_CHARACTERS: &str = concat!(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     "abcdefghijklmnopqrstuvwxyz",
     "0123456789",
-    " ._-+@~#%=,()[]{}!$&'/",
+    " ._-+@~#=,()[]{}!$&'/",
 );
 
 fn passed_of_every_character(
@@ -1695,7 +1695,7 @@ fn every_character_passes_or_is_refused_in_a_path_by_the_closed_set() {
             index,
         },
     );
-    assert_eq!(passed, [81, 82, 82, 84]);
+    assert_eq!(passed, [80, 81, 81, 83]);
 }
 
 #[test]

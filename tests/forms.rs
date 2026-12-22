@@ -1,4 +1,5 @@
 use hard_eng::forms::{ToldFault, is_name, is_object_id, is_path, is_test_name, told_faults};
+use std::collections::BTreeSet;
 
 fn is_letter_or_digit(c: char) -> bool {
     matches!(c, 'A'..='Z' | 'a'..='z' | '0'..='9')
@@ -39,8 +40,8 @@ fn assert_each(takes: fn(&str) -> bool, texts: &[&str], want: bool) {
 
 fn is_path_mark(c: char) -> bool {
     [
-        '.', '_', '-', '+', '@', '~', '#', '%', '=', ',', '(', ')', '[', ']', '{', '}', '!', '$',
-        '&', '\'',
+        '.', '_', '-', '+', '@', '~', '#', '=', ',', '(', ')', '[', ']', '{', '}', '!', '$', '&',
+        '\'',
     ]
     .contains(&c)
 }
@@ -238,4 +239,123 @@ fn each_fault_of_told_text_is_named_and_the_missing_word_is_first() {
     ] {
         assert_eq!(told_faults(text), faults, "{text:?}");
     }
+}
+
+/// The one path text of a file name, from the words of the rule.
+fn written(name: &[u8]) -> String {
+    let last = name.len().saturating_sub(1);
+    let one = |(at, byte): (usize, &u8)| {
+        let c = char::from(*byte);
+        let is_edge = at == 0 || at == last;
+        let stands = match c {
+            ' ' => !is_edge,
+            _ => is_letter_or_digit(c) || is_path_mark(c),
+        };
+        if stands {
+            c.to_string()
+        } else {
+            format!("%{byte:02X}")
+        }
+    };
+    name.iter().enumerate().map(one).collect()
+}
+
+fn names_up_to(longest: usize, alphabet: &[u8]) -> Vec<Vec<u8>> {
+    let mut last = vec![vec![]];
+    let mut all = Vec::new();
+    for _ in 0..longest {
+        last = last
+            .iter()
+            .flat_map(|name: &Vec<u8>| {
+                alphabet
+                    .iter()
+                    .map(move |byte| [&name[..], &[*byte]].concat())
+            })
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all
+}
+
+#[test]
+fn each_file_name_has_its_own_path_text() {
+    let alphabet = b"aF025C3 .%#\n\\:\x01\x7f\xc3\xa9\xff";
+    let names = names_up_to(3, alphabet);
+    assert_eq!(names.len(), 19 + 19 * 19 + 19 * 19 * 19);
+    let texts: BTreeSet<String> = names.iter().map(|name| written(name)).collect();
+    assert_eq!(texts.len(), names.len());
+    for text in &texts {
+        let is_file_name = text != "." && text != "..";
+        assert_eq!(is_path(text), is_file_name, "{text:?}");
+        assert_eq!(is_path(&format!("s/{text}/t")), is_file_name, "{text:?}");
+    }
+}
+
+/// The file name that a text would come from: each `%` with two hex digits is one byte.
+fn read_back(text: &[u8]) -> Vec<u8> {
+    let digit = |at: usize| char::from(*text.get(at)?).to_digit(16);
+    let mut name = Vec::new();
+    let mut at = 0;
+    while let Some(byte) = text.get(at) {
+        match (byte, digit(at + 1), digit(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                name.extend(u8::try_from(high * 16 + low));
+                at += 3;
+            }
+            _ => {
+                name.push(*byte);
+                at += 1;
+            }
+        }
+    }
+    name
+}
+
+#[test]
+fn a_text_with_a_percent_sign_passes_only_when_a_file_name_gives_it() {
+    let (mut good, mut bad) = (0, 0);
+    for bytes in names_up_to(6, b"%025Fc ") {
+        let name = read_back(&bytes);
+        let text: String = bytes.iter().map(|byte| char::from(*byte)).collect();
+        let want = !name.contains(&0) && !name.contains(&b'/') && written(&name) == text;
+        assert_eq!(is_path(&text), want, "{text:?}");
+        *(if want { &mut good } else { &mut bad }) += 1;
+    }
+    assert!(good > 1000 && bad > 1000, "{good} {bad}");
+}
+
+#[test]
+fn a_percent_sign_needs_two_upper_case_hex_digits() {
+    let passed = |before: &str, after: &str| -> String {
+        ('\0'..=char::MAX)
+            .filter(|c| is_path(&format!("{before}{c}{after}")))
+            .collect()
+    };
+    assert_eq!(passed("b%", "3"), "0189ABCDEF");
+    assert_eq!(passed("b%", "3b"), "0189ABCDEF");
+    assert_eq!(passed("b%C", ""), "0123456789ABCDEF");
+    assert_eq!(passed("b%C", "b"), "0123456789ABCDEF");
+    assert_eq!(passed("b%", ""), "");
+    assert_eq!(passed("", "%"), "");
+    assert_each(
+        is_path,
+        &["%", "b%", "%b", "%C", "b%C", "%C/3", "%/C3"],
+        false,
+    );
+}
+
+#[test]
+fn a_percent_sign_names_a_byte_that_cannot_stand_there() {
+    let mut good = 0;
+    for byte in 0..=u8::MAX {
+        for [before, after] in [["", ""], ["", "b"], ["b", ""], ["b", "b"]] {
+            let name = [before.as_bytes(), &[byte], after.as_bytes()].concat();
+            let text = format!("{before}%{byte:02X}{after}");
+            let want = byte != 0 && byte != b'/' && written(&name) == text;
+            assert_eq!(is_path(&text), want, "{text:?}");
+            assert_eq!(is_path(&format!("s/{text}/t")), want, "{text:?}");
+            good += usize::from(want);
+        }
+    }
+    assert_eq!(good, 172 + 3 * 173);
 }

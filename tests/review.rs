@@ -539,7 +539,7 @@ fn a_good_text_is_kept_as_it_was_given() -> Result<(), Box<dyn Error>> {
 }
 
 const PATH_SET: &str =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-+@~#%=,()[]{}!$&'";
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-+@~#=,()[]{}!$&'";
 
 #[test]
 fn a_file_name_holds_only_the_characters_of_the_closed_set() {
@@ -559,7 +559,7 @@ fn a_file_name_holds_only_the_characters_of_the_closed_set() {
             assert!(names.map(bad) == [true; 4], "{c:?} is not in the set");
         }
     }
-    assert_eq!(good, 83);
+    assert_eq!(good, 82);
 }
 
 #[test]
