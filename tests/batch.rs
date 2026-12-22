@@ -3,6 +3,7 @@ use hard_eng::batch::{
     Possible, Proved, Refusal, Subject, With, next,
 };
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 fn id(label: &str) -> String {
     let hex: String = label.bytes().map(|byte| format!("{byte:02x}")).collect();
@@ -1985,7 +1986,7 @@ fn members_whose_joins_come_back_to_an_earlier_tree_are_no_source() {
                 ("+a+b", "e", tree("bad")),
             ],
             &["moved.ts"],
-            one_of(&["a", "d"], false),
+            one_of(&["a", "b", "c", "d"], false),
         ),
         (
             "back to an earlier tree, then a conflict",
@@ -1993,6 +1994,93 @@ fn members_whose_joins_come_back_to_an_earlier_tree_are_no_source() {
             back_to_a(shared),
             &["moved.ts"],
             one_of(&["a"], false),
+        ),
+    ]);
+}
+
+#[test]
+fn two_ways_back_that_cross_leave_every_member_of_both_as_a_source() {
+    let shared = conflict(&["shared.ts"]);
+    let six_trees = |last: Joined| {
+        vec![
+            ("base", "a", tree("A")),
+            ("A", "b", tree("B")),
+            ("B", "c", tree("A")),
+            ("A", "d", tree("C")),
+            ("C", "e", tree("B")),
+            ("B", "f", last),
+        ]
+    };
+    let six = |touching: &[&str]| -> Vec<Member> {
+        ["a", "b", "c", "d", "e", "f"]
+            .into_iter()
+            .map(|name| {
+                let path = if touching.contains(&name) {
+                    "shared.ts"
+                } else {
+                    "own.ts"
+                };
+                here(name, &[path])
+            })
+            .collect()
+    };
+    let there_and_back = |trees: &[&'static str], last: Joined| {
+        let names = ["a", "b", "c", "d", "e"];
+        let mut joins = vec![("base", "a", tree(trees[0]))];
+        for (place, pair) in trees.windows(2).enumerate() {
+            joins.push((pair[0], names[place + 1], tree(pair[1])));
+        }
+        joins.push((trees[trees.len() - 1], "f", last));
+        joins
+    };
+    let first = |count: usize, last: Member| {
+        let mut members = six(&["a", "b", "c", "d", "e"]);
+        members.truncate(count);
+        members.push(last);
+        members
+    };
+    names_in_each_story(vec![
+        (
+            "a conflict path that the second and the fourth touch",
+            six(&["b", "d"]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["b", "d"], false),
+        ),
+        (
+            "a conflict path that nobody touches",
+            six(&[]),
+            six_trees(shared.clone()),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "a failed check",
+            six(&[]),
+            six_trees(tree("bad")),
+            &["moved.ts"],
+            one_of(&["a", "b", "c", "d", "e"], false),
+        ),
+        (
+            "away from this base two times",
+            first(3, here("f", &[])),
+            there_and_back(&["A", "base", "A"], tree("bad")),
+            &["moved.ts"],
+            one_of(&["a", "b", "c"], false),
+        ),
+        (
+            "crossing ways inside one whole way back",
+            first(4, member("f", &[])),
+            there_and_back(&["A", "base", "A", "base"], shared.clone()),
+            &["moved.ts"],
+            one_of(&[], true),
+        ),
+        (
+            "a join that changed nothing inside crossing ways",
+            first(5, here("f", &[])),
+            there_and_back(&["A", "B", "B", "A", "B"], shared),
+            &["moved.ts"],
+            one_of(&["a", "b", "d", "e"], false),
         ),
     ]);
 }
@@ -2283,6 +2371,7 @@ enum Own {
     AlreadyIn,
     BackToBase,
     BackByOne,
+    To(u64),
 }
 
 const OWN: [Own; 7] = [
@@ -2444,8 +2533,20 @@ impl World {
             Shape::NotListed => false,
             Shape::AllChangeIt => true,
             Shape::AllChangeTheFirst if !spot.name.starts_with("shared-1") => true,
-            _ => who == spot.culprit,
+            _ => match (who, spot.culprit) {
+                (Culprit::Member(who), Culprit::Member(first)) => self.remakes(who, first),
+                (who, culprit) => who == culprit,
+            },
         }
+    }
+
+    fn remakes(&self, who: usize, first: usize) -> bool {
+        let before = (0..who).fold(0, |inside, place| self.after(inside, place));
+        (before ^ self.after(before, who)) & (1 << first) != 0
+    }
+
+    fn goes_back_and_forth(&self) -> bool {
+        self.own.iter().any(|own| matches!(own, Own::To(_)))
     }
 
     fn written(&self, who: Culprit) -> Vec<String> {
@@ -2484,7 +2585,9 @@ impl World {
         let mut paths = vec![format!("own-{place}")];
         paths.extend(self.written(Culprit::Member(place)));
         for last in 0..self.own.len() {
-            if self.own[place].stays() && last != place {
+            let no_source = !self.own[place].stays()
+                && (self.own[place] == Own::AlreadyIn || !self.goes_back_and_forth());
+            if last != place && !no_source {
                 continue;
             }
             for spot in self.against(last, u64::MAX, Pair::Conflict) {
@@ -2518,6 +2621,7 @@ impl World {
             Own::BackToBase => 0,
             Own::BackByOne if place == 0 => 0,
             Own::BackByOne => inside & !(1 << (place - 1)),
+            Own::To(earlier) => earlier,
         }
     }
 
@@ -2638,7 +2742,11 @@ impl World {
         let (kept, inside, set_aside) = self.story();
         let aside: Vec<Aside> = set_aside
             .into_iter()
-            .map(|(place, inside, kind)| self.aside(place, inside, kind, facts))
+            .map(|(place, inside, kind)| {
+                let before: Vec<usize> = kept.iter().copied().filter(|one| *one < place).collect();
+                let sources = self.sources(&before, inside);
+                self.aside(place, inside, kind, sources, facts)
+            })
             .collect();
         if kept.is_empty() {
             Answer::Nothing { aside }
@@ -2659,12 +2767,56 @@ impl World {
         }
     }
 
-    fn aside(&self, place: usize, inside: u64, kind: Pair, facts: &Facts) -> Aside {
-        let spots = self.against(place, inside, kind);
-        let mut sources: Vec<Culprit> = (0..place)
-            .filter(|other| inside & (1 << other) != 0)
+    fn sources(&self, kept: &[usize], inside: u64) -> Vec<Culprit> {
+        let mut stood = vec![0];
+        for place in kept {
+            stood.push(self.after(stood[stood.len() - 1], *place));
+        }
+        let mut ways_back = Vec::new();
+        for end in 1..stood.len() {
+            for start in 0..end {
+                if stood[start] == stood[end] {
+                    ways_back.push(start + 1..=end);
+                }
+            }
+        }
+        let holds = |one: &RangeInclusive<usize>, other: &RangeInclusive<usize>| {
+            one.contains(other.start()) && one.contains(other.end())
+        };
+        let cross = |one: &RangeInclusive<usize>, other: &RangeInclusive<usize>| {
+            one.clone().any(|join| other.contains(&join))
+                && !holds(one, other)
+                && !holds(other, one)
+        };
+        let alone: Vec<_> = ways_back
+            .iter()
+            .filter(|one| !ways_back.iter().any(|other| cross(one, other)))
+            .collect();
+        let sources: Vec<Culprit> = (1..)
+            .zip(kept)
+            .filter(|(join, _)| !alone.iter().any(|way| way.contains(join)))
+            .map(|(_, place)| Culprit::Member(*place))
+            .collect();
+        let whole: Vec<Culprit> = (0..self.own.len())
+            .filter(|place| inside & (1 << place) != 0)
             .map(Culprit::Member)
             .collect();
+        assert!(
+            alone.len() < ways_back.len() || sources == whole,
+            "{self:?}"
+        );
+        sources
+    }
+
+    fn aside(
+        &self,
+        place: usize,
+        inside: u64,
+        kind: Pair,
+        mut sources: Vec<Culprit>,
+        facts: &Facts,
+    ) -> Aside {
+        let spots = self.against(place, inside, kind);
         if self.own[place] != Own::ThisBase && !self.passed_here(place, facts) {
             sources.push(Culprit::Base);
         }
@@ -2831,6 +2983,50 @@ fn worlds_of(count: usize) -> Vec<World> {
     worlds
 }
 
+fn worlds_that_go_back_and_forth() -> Vec<World> {
+    let (a, b, c) = (0b1, 0b10, 0b100);
+    let ways: [(usize, &[Own]); 7] = [
+        (1, &[Own::BackByOne, Own::To(a)]),
+        (1, &[Own::BackToBase, Own::To(a), Own::BackToBase]),
+        (2, &[Own::BackByOne, Own::To(a | b)]),
+        (2, &[Own::AlreadyIn, Own::To(a), Own::To(a | b)]),
+        (2, &[Own::To(a), Own::To(a | b), Own::To(a)]),
+        (3, &[Own::To(a), Own::To(a | b | c), Own::To(a | b)]),
+        (3, &[Own::To(a | b), Own::To(a), Own::To(a | b | c)]),
+    ];
+    let mut worlds: Vec<World> = Vec::new();
+    for (count, way) in ways {
+        for real in every(&[Own::ThisBase, Own::OlderBase(Pair::Clear)], count) {
+            for late in [None, Some(Own::ThisBase)] {
+                for last in &OWN[..4] {
+                    let own = [real.as_slice(), way, late.as_slice(), &[*last]].concat();
+                    let end = own.len() - 1;
+                    let changes: Vec<usize> =
+                        (0..end).filter(|place| own[*place].stays()).collect();
+                    for pairs in every(&PAIRS, changes.len()) {
+                        let pairs: BTreeMap<_, _> = changes
+                            .iter()
+                            .map(|first| (*first, end))
+                            .zip(pairs)
+                            .collect();
+                        let turn = worlds.len();
+                        for shape in [SHAPES[turn % 8], SHAPES[(turn + 3) % 8]] {
+                            let turn = worlds.len();
+                            let extra = Extra {
+                                one_own_base: (turn / 8 + turn).is_multiple_of(2),
+                                long_ids: turn.is_multiple_of(3),
+                                base_fails: false,
+                            };
+                            worlds.push(World::new(own.clone(), pairs.clone(), shape, extra));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    worlds
+}
+
 fn judge(world: &World, known: Known) -> Vec<Answer> {
     let (answers, facts) = world.play(known);
     for (index, answer) in answers.iter().enumerate() {
@@ -2878,6 +3074,13 @@ fn every_world_of_up_to_three_members_ends_with_the_whole_answer_of_its_story() 
 fn worlds_of_four_members_with_mixed_bases_end_with_the_whole_answer_of_their_story() {
     let worlds = worlds_of(4);
     assert_eq!(counts(&worlds), [10_806, 35, 972, 5_403, 3_602]);
+    judge_all(&worlds);
+}
+
+#[test]
+fn worlds_whose_joins_go_back_and_forth_end_with_the_whole_answer_of_their_story() {
+    let worlds = worlds_that_go_back_and_forth();
+    assert_eq!(counts(&worlds), [17_664, 0, 0, 8_832, 5_888]);
     judge_all(&worlds);
 }
 
