@@ -203,9 +203,37 @@ NEAR: dict[str, tuple[Change, bool]] = {
         ),
         False,
     ),
+    "a store that is a link to a package folder": (
+        lambda case: (
+            (case.repo / "node_modules/.bun").rename(case.repo / "node_modules/kept"),
+            _link("node_modules/.bun", "node_modules/kept")(case),
+        ),
+        False,
+    ),
     "a folder of programs": (
         _then(_made("app/node_modules/.bin"), _link("app/node_modules/.bin/z", ZOD)),
         True,
+    ),
+    "a program of a member's own package": (
+        _then(
+            _made("app/node_modules/dep"),
+            _link("app/node_modules/.bin/z", "app/node_modules/dep"),
+        ),
+        True,
+    ),
+    "a link to a package of a sibling member": (
+        _then(
+            _made("libs/shared/node_modules/dep"),
+            _link("app/node_modules/dep", "libs/shared/node_modules/dep"),
+        ),
+        True,
+    ),
+    "a link to a dot folder next to the store": (
+        _then(
+            _made("node_modules/.cache/dep"),
+            _link("app/node_modules/dep", "node_modules/.cache/dep"),
+        ),
+        False,
     ),
     "a folder of programs that is a link": (
         _link("app/node_modules/.bin", "../outside"),
@@ -326,18 +354,19 @@ def test_a_near_form_of_an_install_keeps_the_result_only_when_the_key_names_it(
     assert [case.check(), case.check()] == [True, not kept]
 
 
+@pytest.mark.parametrize("entry", ["dep", ".made"])
 @pytest.mark.parametrize("place", ["app", "libs/shared", "site"])
 @pytest.mark.parametrize("at", GATES)
 def test_an_install_in_each_workspace_and_project_runs_the_proof_again(
-    case: Case, at: str, place: str
+    case: Case, at: str, place: str, entry: str
 ) -> None:
     case.folder = GATES[at]
     if place == "site":
         _project(case)
         shutil.rmtree(case.repo / "site/node_modules")
-    _folder(place, "dep", case)
+    _folder(place, entry, case)
     assert [case.check(), case.check()] == [True, False]
-    os.utime(case.repo / place / "node_modules/dep", (1, 1))
+    os.utime(case.repo / place / "node_modules" / entry, (1, 1))
     assert [case.check(), case.check()] == [True, False]
 
 

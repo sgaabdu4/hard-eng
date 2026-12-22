@@ -385,6 +385,7 @@ INSTALLS: dict[str, tuple[str, Change, bool]] = {
         for name, step, place, kept in (
             ("folder", KINDS["registry, pinned"]["python"], ".venv", True),
             ("link", _moved(VENV, "../other/.venv"), ".venv", False),
+            ("link to inside", _moved(VENV, "vendor/.venv"), ".venv", False),
             (
                 "link by its full path",
                 _moved(VENV, "../other/.venv"),
