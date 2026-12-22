@@ -1,3 +1,4 @@
+use crate::forms;
 use crate::git::{self, Between, GitError, MergeBaseError};
 use crate::review::{Changed, FileState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -160,7 +161,7 @@ fn merge_bases(root: &Path, base: &str, heads: &[&str]) -> Result<Vec<String>, V
         faults.push(Fault::NoHead);
     }
     let fault_of = |commit: Commit, id: &str| {
-        if !git::is_object_id(id) {
+        if !forms::is_object_id(id) {
             Some(Fault::BadName(commit))
         } else if repository && git::resolve(root, id).ok().as_deref() != Some(id) {
             Some(Fault::NotLocal(commit))

@@ -1,4 +1,5 @@
 use crate::booking::Hashing;
+use crate::forms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -1301,13 +1302,6 @@ pub fn changed_between(
     split_nul(&out)
 }
 
-pub(crate) fn is_object_id(text: &str) -> bool {
-    matches!(text.len(), 40 | 64)
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeBaseError {
     BadCommit,
@@ -1317,7 +1311,7 @@ pub enum MergeBaseError {
 }
 
 pub fn merge_base(root: &Path, a: &str, b: &str) -> Result<String, MergeBaseError> {
-    if !is_object_id(a) || !is_object_id(b) {
+    if !forms::is_object_id(a) || !forms::is_object_id(b) {
         return Err(MergeBaseError::BadCommit);
     }
     let args = ["merge-base", "--all", a, b];
@@ -1398,7 +1392,7 @@ pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<Str
 }
 
 fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, String)>, GitError> {
-    if !is_object_id(from) || !is_object_id(to) {
+    if !forms::is_object_id(from) || !forms::is_object_id(to) {
         return Err(GitError(
             "a commit is named by 40 or 64 lower-case hex digits".into(),
         ));
