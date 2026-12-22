@@ -299,7 +299,7 @@ fn list_faults() -> Vec<(String, String)> {
     .collect()
 }
 
-const TEXTS: [(&str, &str, bool); 16] = [
+const TEXTS: [(&str, &str, bool); 22] = [
     ("nothing", "", false),
     ("spaces", "  ", false),
     ("a line feed and a tab", "\n\t", false),
@@ -313,8 +313,14 @@ const TEXTS: [(&str, &str, bool); 16] = [
     ("a word with a null in it", "wo\0rd", false),
     ("a word with a carriage return", "word\r\n", false),
     ("a word with a late control character", "wo\u{85}rd", false),
+    ("a Hangul filler", "\u{3164}", false),
+    ("a halfwidth Hangul filler", "\u{ffa0}", false),
+    ("a Hangul first consonant filler", "\u{115f}", false),
+    ("a Hangul vowel filler", "\u{1160}", false),
+    ("a blank Braille pattern", "\u{2800}", false),
+    ("one non-Latin letter", "\u{436}", false),
+    ("a word in another script", "\u{7406}\u{7531}", false),
     ("one digit", "7", true),
-    ("one non-Latin letter", "\u{436}", true),
     (
         "a line feed, a tab, a non-Latin letter and a digit",
         "one:\n\t\u{65e5} 7",
@@ -396,7 +402,7 @@ fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
 #[test]
 fn each_text_and_each_path_of_a_reply_follows_its_rule() {
     let rows = value_rows();
-    assert_eq!(rows.len(), 16 * 3 + 24 * 2);
+    assert_eq!(rows.len(), 22 * 3 + 24 * 2);
     let mut wrong = vec![];
     for (name, text, fault) in rows {
         let said = said(Reply::from_json(&text));
@@ -423,7 +429,7 @@ fn a_reply_reads_the_same_through_each_door() {
         );
         rows += 1;
     }
-    assert_eq!(rows, 11 + 8 + 5 + 96);
+    assert_eq!(rows, 11 + 8 + 5 + 114);
 }
 
 #[test]
@@ -467,6 +473,24 @@ fn each_text_follows_its_rule_when_a_program_builds_the_value() {
             assert!(said.contains(&wanted), "{name}: {said}");
         }
     }
+}
+
+#[test]
+fn a_decline_settles_an_open_must_fix_only_with_a_readable_reason() {
+    let mut wrong = vec![];
+    for (name, reason, good) in TEXTS {
+        let history = [read(&[must("a.rs", 3, "c")]), decline(1, reason)];
+        let wanted = if good {
+            Ok(Step::Clean)
+        } else {
+            Err(Fault::BadText("reason"))
+        };
+        let result = step(&history);
+        if result != wanted {
+            wrong.push(format!("{name}: {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
