@@ -382,18 +382,29 @@ pub enum Fault {
 
 impl fmt::Display for Fault {
     fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Fault::BadText(field) => write!(
-                out,
-                "the {field} needs an ASCII letter or digit, and no control character but a line feed or a tab"
-            ),
-            Fault::BadPath(path) => write!(
-                out,
-                "the file name {path:?} is not a plain path from the repository root"
-            ),
-            Fault::HistoryDamaged => out.write_str("the history is damaged"),
-            other => write!(out, "{other:?}"),
-        }
+        let sentence = match self {
+            Fault::BadText(field) => {
+                return write!(
+                    out,
+                    "the {field} needs an ASCII letter or digit, and no control character but a tab or a line end"
+                );
+            }
+            Fault::BadPath(_) => "a file name is not a plain ASCII path from the repository root",
+            Fault::NoRound => "no review round is recorded",
+            Fault::CarriedAfterOpen => {
+                "a carried result follows a round with an open must-fix point"
+            }
+            Fault::LaterStateInFirstRound => {
+                "the first round has repair lines or a file that left the change"
+            }
+            Fault::UnknownPoint(_) => "a finding names a point that does not exist",
+            Fault::DeclinedPoint(_) => "the named point is already declined",
+            Fault::ClosedPoint(_) => "the named point is already closed",
+            Fault::PointNamedTwice(_) => "two findings of one reply name the same point",
+            Fault::DeclineOfUnknownPoint(_) => "a decline names a point that does not exist",
+            Fault::HistoryDamaged => "the history is damaged",
+        };
+        out.write_str(sentence)
     }
 }
 
