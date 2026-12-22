@@ -637,7 +637,8 @@ def test_a_picture_held_at_its_own_head_names_each_head_that_read_or_carried_it(
     at, record, read = rerun
     held, _ = cast(list[Record], record["images"])
     digest, heads = str(held["sha256"]), list(dict.fromkeys([read, at.head]))
-    earlier = [head for head in heads if head != at.head]
+    earlier = [head for head in heads if read != at.head]
+    assert held.get("carried_from") == (None if read == at.head else at.head)
     hop = (at.head, digest, held["read_at"])
     assert look_records.legacy_carried_heads(at.project, [hop]) == earlier
     origins = native_ui._record_origins(at.project, record, {digest})

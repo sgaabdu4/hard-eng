@@ -206,6 +206,50 @@ def test_a_not_done_run_keeps_the_pictures_that_no_problem_names(
     )
 
 
+@pytest.mark.parametrize("rerun", [False, True], ids=["no-rerun", "rerun"])
+@pytest.mark.parametrize(
+    ("not_done", "renamed"),
+    [(True, False), (True, True), (False, True)],
+    ids=["not-done", "not-done-renamed", "disproved-renamed"],
+)
+def test_a_rerun_that_holds_a_picture_changes_no_later_verdict(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    not_done: bool,
+    renamed: bool,
+    rerun: bool,
+) -> None:
+    """Invariant R of the plan of batch 45: develop at `aa1445486` counts the later Fail in each of these histories."""
+    from conftest import commit
+    from test_look import PNG, good_answer, install_agent, run_look
+    from test_look_dispute import FIRST, two_images, two_images_one_disproved
+    from test_look_findings_cover import answer
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    if not_done:
+        images = two_images(project, monkeypatch)
+        refused = "image-1.png: Bad key [align] not centred"
+        install_agent(tmp_path, "claude", 2, answer(2, refused))
+        assert run_look(project, "codex", images)["kept"] == ["image-2.png"]
+    else:
+        images = two_images_one_disproved(tmp_path, project, monkeypatch, FIRST)
+    if renamed:
+        images[1] = images[1].rename(images[1].with_name("moved.png"))
+    if rerun:
+        install_agent(tmp_path, "claude", 1, good_answer(1))
+        assert run_look(project, "codex", images)["outcome"] == "clean"
+    images[1].write_bytes(PNG + b"drawn again")
+    (project / "README.md").write_text("another note\n")
+    commit(project, "notes")
+    sent = 1 if rerun else 2
+    fail = f"image-{sent}.png: the footer card is cramped [judgement]"
+    install_agent(tmp_path, "claude", sent, answer(sent, fail))
+    later = run_look(project, "codex", images)
+    assert (later["outcome"], later.get("not_counted")) == ("findings", None)
+
+
 def test_a_rerun_after_a_not_done_run_reads_a_picture_carried_from_an_older_head(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
