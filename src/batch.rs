@@ -488,11 +488,20 @@ fn is_object(text: &str) -> bool {
 
 fn is_name(text: &str) -> bool {
     text.bytes().any(|byte| byte.is_ascii_alphanumeric())
+        && !text
+            .replace("\r\n", "\n")
+            .contains(|letter: char| letter.is_control() && !matches!(letter, '\n' | '\t'))
 }
 
 fn all_paths(list: &[String]) -> bool {
-    list.iter().all(|path| {
-        !path.contains(|letter: char| matches!(letter, '\\' | ':') || letter.is_control())
-            && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
-    })
+    list.iter().all(|path| path.split('/').all(is_segment))
+}
+
+fn is_segment(text: &str) -> bool {
+    !matches!(text, "" | "." | "..")
+        && !text.starts_with(' ')
+        && !text.ends_with(' ')
+        && text.chars().all(|letter| {
+            letter.is_ascii_alphanumeric() || " ._-+@~#%=,()[]{}!$&'".contains(letter)
+        })
 }
