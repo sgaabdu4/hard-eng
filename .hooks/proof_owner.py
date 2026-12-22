@@ -37,7 +37,7 @@ from gate_times import gate_budget, gate_key, known_store
 from generated_marks import held_listing, listing_pairs
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, STOPPED, install_key
-from project_files import KEPT, is_ci_env, keep, read_project_file
+from project_files import KEPT, git_folder, is_ci_env, keep, read_project_file
 from project_setup import project_scripts
 from regression_commands import (
     PY_JUNIT_FILE,
@@ -87,6 +87,7 @@ SYSTEM_PACKAGES = re.compile(r"(?m)^include-system-site-packages\s*=\s*true")
 NAMED_VARIABLE = re.compile(r"\$\{?(\w+)")
 PINNED = re.compile(r"\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")
 BUN_HASH = re.compile(r"sha\d+-[A-Za-z0-9+/]+=*")
+COMMIT = re.compile(r"[0-9a-f]{40}")
 HEX_HASH = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
 BUN_LOCK_KEYS = frozenset(
     {"lockfileVersion", "configVersion", "workspaces", "packages", "overrides"}
@@ -164,6 +165,7 @@ def _full_order_candidates(
 
 
 type PackageReader = Callable[[Path, Group, Gate, str], list[object]]
+type SdkReader = Callable[[Path], list[str]]
 
 
 class Unnamed(ValueError):
@@ -365,32 +367,6 @@ def _patches(home: Path) -> list[object]:
     return sorted(patched.values()) if isinstance(patched, dict) else []
 
 
-def _dart_packages(root: Path, group: Group, gate: Gate) -> list[object]:
-    """Each entry of the lock is a pinned hosted package or a path package, and each installed record agrees with the lock."""
-    home, command = root / group["path"], " ".join(gate["command"])
-    covered = Covered(root)
-    base = covered.above(home, ".dart_tool/package_config.json")
-    lock = _pub_lock(base / "pubspec.lock")
-    config = json.loads((base / ".dart_tool/package_config.json").read_text())
-    records = {r["name"]: unquote(r["rootUri"]) for r in config["packages"]}
-    _need("chrome" not in command and lock.keys() <= records.keys())
-    for name, uri in records.items():
-        entry = lock.get(name)
-        if entry is not None and entry["source"] == "hosted":
-            _need(PINNED.fullmatch(entry["version"]))
-            _need(HEX_HASH.fullmatch(entry["description"]["sha256"]))
-            *_, hosted, _, installed = uri.rstrip("/").split("/")
-            _need((hosted, installed) == ("hosted", f"{name}-{entry['version']}"))
-            continue
-        folder = covered.folder(base / ".dart_tool", uri, "pubspec.yaml")
-        if entry is not None:
-            place = entry["description"]
-            _need(entry["source"] == "path" and place["relative"] is True)
-            _need((base / place["path"]).resolve() == folder)
-    tool = "flutter" if "flutter" in command else "dart"
-    return [_program(managed_command([tool], home)[0])]
-
-
 class DartSource(TypedDict):
     path: str
     relative: bool
@@ -401,6 +377,76 @@ class DartEntry(TypedDict):
     source: str
     version: str
     description: DartSource
+
+
+def _dart_packages(
+    root: Path, group: Group, gate: Gate, sdk: SdkReader
+) -> list[object]:
+    """Each entry of the lock is a pinned hosted package, a path package or a package of a named Flutter SDK, and each installed record agrees with the lock."""
+    home, command = root / group["path"], " ".join(gate["command"])
+    covered = Covered(root)
+    base = covered.above(home, ".dart_tool/package_config.json")
+    lock = _pub_lock(base / "pubspec.lock")
+    config = json.loads((base / ".dart_tool/package_config.json").read_text())
+    records = {r["name"]: unquote(r["rootUri"]) for r in config["packages"]}
+    _need("chrome" not in command and lock.keys() <= records.keys())
+    of_sdk = {name for name, entry in lock.items() if entry["source"] == "sdk"}
+    for name in records.keys() - of_sdk:
+        _dart_record(covered, base, name, records[name], lock.get(name))
+    facts: list[str] = []
+    if of_sdk:
+        place = unquote(config["flutterRoot"])
+        for name in of_sdk:
+            _need(lock[name]["description"] == "flutter")
+            folders = (f"{place}/packages/{name}", f"{place}/bin/cache/pkg/{name}")
+            _need(records[name] in folders)
+        _need(place.startswith("file:///"))
+        facts = sdk(Path(place.removeprefix("file://")))
+    tool = "flutter" if "flutter" in command else "dart"
+    return [_program(managed_command([tool], home)[0]), facts]
+
+
+def _dart_record(
+    covered: Covered, base: Path, name: str, uri: str, entry: DartEntry | None
+) -> None:
+    if entry is not None and entry["source"] == "hosted":
+        _need(PINNED.fullmatch(entry["version"]))
+        _need(HEX_HASH.fullmatch(entry["description"]["sha256"]))
+        *_, hosted, _, installed = uri.rstrip("/").split("/")
+        _need((hosted, installed) == ("hosted", f"{name}-{entry['version']}"))
+        return
+    folder = covered.folder(base / ".dart_tool", uri, "pubspec.yaml")
+    if entry is not None:
+        place = entry["description"]
+        _need(entry["source"] == "path" and place["relative"] is True)
+        _need((base / place["path"]).resolve() == folder)
+
+
+def _flutter_sdk(root: Path) -> list[str]:
+    """The version and revision in the file that Flutter's own tool reads; Flutter renews that file only at its next start, so the revision must also be the commit of the SDK's checkout."""
+    facts = json.loads((root / "bin/cache/flutter.version.json").read_text())
+    version, revision = facts["frameworkVersion"], facts["frameworkRevision"]
+    _need(PINNED.fullmatch(version) and COMMIT.fullmatch(revision))
+    _need(_checked_out(root) == revision)
+    return [version, revision]
+
+
+def _checked_out(root: Path) -> str:
+    """The commit of a checkout, read from Git's own files."""
+    from forge import common_folder
+
+    head = (git_folder(root) / "HEAD").read_text().strip()
+    if not head.startswith("ref: "):
+        return head
+    branch, common = head.removeprefix("ref: "), common_folder(root)
+    if (common / branch).is_file():
+        return (common / branch).read_text().strip()
+    packed = map(str.split, (common / "packed-refs").read_text().splitlines())
+    return {words[1]: words[0] for words in packed if len(words) == 2}[branch]
+
+
+def _held_sdk(root: Path) -> list[str]:
+    return keep("references", ("flutter sdk", str(root)), partial(_flutter_sdk, root))
 
 
 def _pub_lock(path: Path) -> dict[str, DartEntry]:
@@ -414,7 +460,9 @@ def _pub_lock(path: Path) -> dict[str, DartEntry]:
         raise Unnamed from None
 
 
-def _packages(root: Path, group: Group, gate: Gate, path: str) -> list[object]:
+def _packages(
+    root: Path, group: Group, gate: Gate, path: str, sdk: SdkReader = _flutter_sdk
+) -> list[object]:
     """What the test run takes from the installed tools and packages; `Unnamed` when a part of it is not of a known form."""
     language = group.get("language")
     if language == "python":
@@ -422,14 +470,15 @@ def _packages(root: Path, group: Group, gate: Gate, path: str) -> list[object]:
     if language == "javascript":
         return _bun_packages(root, group, gate)
     _need(language == "dart")
-    return _dart_packages(root, group, gate)
+    return _dart_packages(root, group, gate, sdk)
 
 
 def _held_packages(root: Path, group: Group, gate: Gate, path: str) -> list[object]:
     """The packages as this check first read them, for every key but the one that proves that a run changed nothing."""
     test = path if group.get("language") == "python" else ""
     key = ("packages", str(root), group["path"], json.dumps(gate), test)
-    return keep("references", key, partial(_packages, root, group, gate, path))
+    read = partial(_packages, root, group, gate, path, _held_sdk)
+    return keep("references", key, read)
 
 
 def _dart_files(root: Path) -> Iterator[Path]:
