@@ -22,7 +22,7 @@
 
 - A `paths` target with a `*` takes the text of the import. An import such as `@x/../../outside/a` can so name a file outside the repository. The type job refuses such a file when it exists. When it is added later, before another target that exists, a stored result can still be used.
 
-- The program does not judge the paths in `imports` and `exports` of a `package.json`. A test that reads a data file outside the repository through them, or through a direct `import`, gives a stored result that does not see a later change of that file. The type job refuses such a file when it is in the list of the compiler.
+- The program does not judge the paths in `imports` and `exports` of a `package.json`. When such a path leaves the repository, only the file list of the compiler shows it, and the type job then refuses the file.
 
 - Each run reads every installed `tsconfig.json` and `jsconfig.json` one time. With 1,000 of them in 50,000 installed files, a settled `check` or `verify` of a debug build took 20 to 60 ms longer.
 
