@@ -1,0 +1,539 @@
+"""A Stop leaves out the plans that a branch took unchanged from another branch: its answer is the one of the tree without them."""
+
+import fcntl
+import json
+import re
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import NamedTuple
+
+import agent_hooks
+import pytest
+from change_size import size_verdict
+from conftest import (
+    SOURCE,
+    add_origin,
+    commit,
+    draft_plan,
+    git,
+    init,
+    plan_document,
+    secrets_gates,
+)
+from gate_config import JsonObject
+from project_files import keeping
+from test_plan_parent import with_parent
+from test_planned_update import ENTRIES, GAINS, LOCK, manifest
+from test_planned_update import KEPT as OWES_NOTHING
+from test_plans import install_native_hooks
+from test_swift import write
+
+QUICK = (
+    "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
+)
+NEEDS_COMPLETE = "plan is Ready; this check requires Complete"
+TAKEN = "features/taken/PLAN.md"
+OTHER = "features/other/PLAN.md"
+OWN = "features/own/PLAN.md"
+EPIC = "features/epic/PLAN.md"
+STEP = "features/epic/step-1/PLAN.md"
+OWN_STEP = "features/epic/step-2/PLAN.md"
+SMALL = {"a.py": "value = 2\n"}
+BIG = {"b.py": "".join(f"value_{n} = {n}\n" for n in range(180))}
+NOTES = {"NOTES.md": "# Notes\n"}
+DONE = plan_document()
+type Files = dict[str, str]
+
+
+def plan(status: str, result: str = "Passed", first: str = "") -> str:
+    """A plan with this status and this Verification result; `first` is the first line of its Outcome part."""
+    text = DONE.replace("Status: Complete", f"Status: {status}")
+    text = text.replace(
+        "## Verification\nResult: Passed", f"## Verification\nResult: {result}"
+    )
+    scope = "## Outcome + scope\n"
+    return text.replace(scope, f"{scope}{first}\n" if first else scope)
+
+
+def project(root: Path, files: dict[str, str], gate: str = "") -> Path:
+    """A project with one gate, whose base origin holds."""
+    root.parent.mkdir(parents=True, exist_ok=True)
+    init(root)
+    install_native_hooks(root, gate)
+    gates = root / "hard-eng.gates.json"
+    config = json.loads(gates.read_text())
+    config["shared"][0]["role"] = "lint"
+    gates.write_text(json.dumps(config))
+    (root / ".git/info/exclude").write_text(".hard-eng/\n__pycache__/\n")
+    write(root, {"a.py": "value = 1\n"} | files)
+    commit(root, "the base")
+    add_origin(root)
+    git(root, "fetch", "-q", "origin")
+    return root
+
+
+def started(root: Path, name: str = "one") -> JsonObject:
+    payload: JsonObject = {"session_id": name}
+    assert agent_hooks.record_session(root, payload)
+    return payload
+
+
+def helper(root: Path, parent: dict[str, str]) -> JsonObject:
+    """The `helper` branch, made from a `parent` branch that holds these files, and its new session."""
+    git(root, "switch", "-qc", "parent")
+    write(root, NOTES | parent)
+    commit(root, "the parent work")
+    git(root, "switch", "-qc", "helper")
+    return started(root)
+
+
+class Answer(NamedTuple):
+    verdict: str
+    words: str
+
+
+def stop(root: Path, payload: JsonObject) -> Answer:
+    """What Stop answers; times, paths, commit IDs and the memory note are left out, because they differ from run to run."""
+    shown = agent_hooks.completion(root, payload, "claude")
+    words = str(shown.get("reason") or shown.get("systemMessage"))
+    words = re.sub(r"(?s)Gate peak memory .*?\n}\n?", "", words.replace(str(root), "R"))
+    words = re.sub(r"\d+\.\d+s|\b[0-9a-f]{7,40}\b", "X", words)
+    return Answer("blocks" if shown.get("decision") == "block" else "passes", words)
+
+
+class Tree(NamedTuple):
+    """The files of the base, those that the parent branch adds, and the work of the helper branch."""
+
+    taken: dict[str, str]
+    work: dict[str, str]
+    base: dict[str, str]
+
+
+def answers(folder: Path, tree: Tree) -> tuple[Answer, Answer]:
+    """The answer of a Stop with the taken plans, and on the same tree without them."""
+    found = []
+    sides: dict[str, dict[str, str]] = {"with": tree.taken, "without": {}}
+    for name, taken in sides.items():
+        root = project(folder / name / "project", tree.base)
+        payload = helper(root, taken)
+        write(root, tree.work)
+        found.append(stop(root, payload))
+    return found[0], found[1]
+
+
+def made(root: Path, how: str, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The branch that the row makes from `parent`, or `parent` made again."""
+    tip = git(root, "rev-parse", "parent")
+    if how == "worktree":
+        other = root.parent / "helper"
+        git(root, "worktree", "add", "-q", "-b", "helper", str(other))
+        return other
+    if how.startswith("again"):
+        git(root, "push", "-q", "origin", "parent")
+        git(root, "branch", "second")
+        git(root, "switch", "-q", "--detach")
+        git(root, "branch", "-qD", "parent")
+        start = "origin/parent" if how == "again-from-name" else tip
+        git(root, "switch", "-qc", "parent", start)
+        return root
+    if how == "own":
+        return root
+    if how != "head":
+        git(root, "switch", "-q", "main")
+    if how == "pushed-later":
+        monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-02T00:00:00Z")
+    source = {"commit": [tip], "name": ["parent"], "pushed-later": ["parent"]}
+    git(root, "switch", "-qc", "helper", *source.get(how, ["parent"][how == "head" :]))
+    monkeypatch.delenv("GIT_COMMITTER_DATE", raising=False)
+    if how == "pushed-later":
+        git(root, "push", "-q", "origin", "helper")
+    if how == "source-deleted":
+        git(root, "branch", "-qD", "parent")
+    if how == "no-record":
+        (root / ".git/logs/refs/heads/helper").unlink()
+    return root
+
+
+def branch_stop(folder: Path, how: str, monkeypatch: pytest.MonkeyPatch) -> Answer:
+    """The first Stop on that branch, after one code change and no plan change."""
+    root = project(folder / "project", {})
+    git(root, "switch", "-qc", "parent")
+    write(root, NOTES | {TAKEN: plan("Ready")})
+    commit(root, "the parent work")
+    root = made(root, how, monkeypatch)
+    payload = started(root)
+    write(root, SMALL)
+    return stop(root, payload)
+
+
+@pytest.mark.parametrize("how", ["name", "head", "commit", "worktree", "pushed-later"])
+def test_a_stop_does_not_ask_a_branch_to_complete_a_plan_that_it_took(
+    tmp_path: Path, how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert branch_stop(tmp_path, how, monkeypatch) == ("passes", QUICK)
+
+
+RULE = "Each saved record of the project keeps the date of its last change."
+REGISTRY = f"""# Requirements
+
+## REQ-ONE-01
+Status: Active
+Proof: guidance
+
+{RULE}
+
+No check because: a person reads it
+Example: a record with no date
+
+## REQ-OLD-01
+Status: Retired — use REQ-ONE-01
+"""
+HE_FILE = ".agents/skills/he/references/requirements.md"
+HE_TEXT = (SOURCE / HE_FILE).read_text()
+HE_RULE = "A pull request holds at most the commits that its host can rebase in one go."
+RULES = {
+    "docs/requirements.md": REGISTRY,
+    HE_FILE: f"{HE_TEXT}\n## HE-FIXTURE-ROW\nProof: guidance\n\n{HE_RULE}\n\nNo check because: a fixture\nExample: a long request\n",
+    "AGENTS.md": f"{(SOURCE / 'AGENTS.md').read_text()}\n- Dates: REQ-ONE-01. Commits: HE-FIXTURE-ROW.\n",
+}
+LINES = {
+    "unknown ID": "It follows REQ-MISSING-99.",
+    "retired ID": "It follows REQ-OLD-01.",
+    "copied project sentence": RULE,
+    "copied Hard Eng sentence": HE_RULE,
+}
+
+
+@pytest.mark.parametrize("work", [SMALL, SMALL | {OWN: DONE}], ids=["small", "own"])
+@pytest.mark.parametrize("status", ["Ready", "Complete"])
+@pytest.mark.parametrize("line", LINES)
+def test_the_requirement_scan_does_not_read_a_taken_plan(
+    tmp_path: Path, line: str, status: str, work: dict[str, str]
+) -> None:
+    root = project(tmp_path / "project", RULES)
+    payload = helper(root, {TAKEN: plan(status, first=LINES[line])})
+    write(root, work)
+    assert stop(root, payload) == ("passes", QUICK)
+
+
+def undrawn() -> str:
+    """A Draft plan whose picture is not made yet."""
+    head, _, rest = plan("Draft").partition("## ux_reference\n")
+    after = rest.partition("\n## ")[2]
+    waits = "Result: Pending\nEvidence: the picture is not made yet"
+    return f"{head}## ux_reference\n{waits}\n## {after}"
+
+
+CARRIED = {
+    "a passed step": {STEP: with_parent(plan("Ready"), EPIC)},
+    "a step in work": {
+        STEP: with_parent(plan("Ready", "Pending"), EPIC),
+        TAKEN: plan("Ready"),
+    },
+}
+
+
+@pytest.mark.parametrize("row", CARRIED)
+def test_a_taken_step_does_not_carry_an_own_draft_parent(
+    tmp_path: Path, row: str
+) -> None:
+    work = BIG | {EPIC: undrawn(), OTHER: DONE}
+    shown, without = answers(tmp_path, Tree(CARRIED[row], work, {}))
+    assert shown == without
+    assert shown.verdict == "blocks"
+    assert f"Planning incomplete — {EPIC}: ux_reference: " in shown.words
+
+
+ROW = "- [{}] Logic: the app gives one value → `tests/test_app.py::test_one`"
+APP_TEST = {"tests/test_app.py": "def test_one():\n    assert 1 == 1\n"}
+
+
+def rowed(text: str, rows: str) -> str:
+    head, _, rest = text.partition("## Acceptance + steps\n")
+    return f"{head}## Acceptance + steps\n\n{rows}\n\n## {rest.partition(chr(10) + '## ')[2]}"
+
+
+def open_parent(mark: str) -> str:
+    """A Ready parent with an open row and with no E2E line, which breaks a rule."""
+    rows = f"{ROW.format(mark)}\n- [ ] Logic: a second thing is open → N/A — later step"
+    return re.sub(r"(?m)^E2E:.*\n", "", rowed(plan("Ready"), rows))
+
+
+def test_a_taken_step_proves_no_tick_of_an_own_parent(tmp_path: Path) -> None:
+    done = with_parent(rowed(DONE, ROW.format("x")), EPIC)
+    taken = {STEP: done, TAKEN: plan("Ready")}
+    work = BIG | {EPIC: open_parent("x"), OWN_STEP: with_parent(DONE, EPIC)}
+    base = {EPIC: open_parent(" ")} | APP_TEST
+    shown, without = answers(tmp_path, Tree(taken, work, base))
+    assert shown == without
+    assert shown.verdict == "blocks"
+    assert f"{EPIC}: Verification: plan needs one 'E2E:' field, found 0" in shown.words
+
+
+def test_an_own_parent_closes_above_a_taken_step(tmp_path: Path) -> None:
+    root = project(tmp_path / "project", {})
+    payload = helper(
+        root, {EPIC: plan("Ready"), STEP: with_parent(plan("Ready"), EPIC)}
+    )
+    write(root, BIG | {EPIC: DONE})
+    assert stop(root, payload) == ("passes", QUICK)
+
+
+@pytest.mark.parametrize(
+    "how", ["own", "source-deleted", "no-record", "again-from-name", "again-from-id"]
+)
+def test_a_plan_that_is_not_taken_is_judged_as_before(
+    tmp_path: Path, how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown = branch_stop(tmp_path, how, monkeypatch)
+    assert shown.verdict == "blocks"
+    assert f"Hard Eng: {TAKEN}: {NEEDS_COMPLETE}" in shown.words
+
+
+@pytest.mark.parametrize("case", ["edited", "added", "renamed", "merged", "draft"])
+def test_a_plan_that_the_branch_changed_is_judged_as_before(
+    tmp_path: Path, case: str
+) -> None:
+    text = plan("Ready")
+    if case == "draft":
+        text = draft_plan(DONE, "Clarification", "Who signs off?")
+    root = project(tmp_path / "project", {})
+    payload = helper(root, {TAKEN: text})
+    write(root, BIG)
+    named = {"added": OWN, "renamed": OWN}.get(case, TAKEN)
+    if case == "edited":
+        write(root, {TAKEN: f"{text}\nA note of the helper.\n"})
+    if case == "added":
+        write(root, {OWN: text})
+    if case == "renamed":
+        (root / OWN).parent.mkdir(parents=True)
+        git(root, "mv", TAKEN, OWN)
+    if case == "merged":
+        git(root, "switch", "-q", "parent")
+        write(root, {TAKEN: f"{text}\nA later note of the parent.\n"})
+        git(root, "add", TAKEN)
+        git(root, "commit", "-qm", "the parent changes its plan")
+        git(root, "switch", "-q", "helper")
+        git(root, "merge", "-q", "--no-edit", "parent")
+    status = "Draft" if case == "draft" else "Ready"
+    shown = stop(root, payload)
+    assert shown.verdict == "blocks"
+    assert f"{named}: plan is {status}; this check requires Complete" in shown.words
+
+
+UNKNOWN = plan("Ready", first=LINES["unknown ID"])
+FOUND = {
+    "beside an unknown ID": ({EPIC: plan("Ready"), TAKEN: UNKNOWN}, DONE, QUICK),
+    "with the unknown ID": (
+        {EPIC: UNKNOWN},
+        DONE,
+        f"{EPIC}:4 names unknown REQ-MISSING-99",
+    ),
+    "below a Complete parent": (
+        {EPIC: DONE},
+        plan("Ready"),
+        f"{EPIC}: step {OWN_STEP} is Ready; a parent closes after every step is Complete",
+    ),
+}
+
+
+@pytest.mark.parametrize("row", FOUND)
+def test_a_step_finds_its_taken_parent(tmp_path: Path, row: str) -> None:
+    taken, step, words = FOUND[row]
+    root = project(tmp_path / "project", RULES)
+    payload = helper(root, taken)
+    write(root, BIG | {OWN_STEP: with_parent(step, EPIC)})
+    shown = stop(root, payload)
+    assert words in shown.words
+    assert shown.verdict == ("passes" if words == QUICK else "blocks")
+
+
+TEST_FILE = "tests/test_app.py"
+SPOKEN = {
+    "removed test": f"Removed test: {TEST_FILE} :: test_2 :: the parent says so",
+    "home path": f"See {Path('/', 'home', 'someone', 'notes.txt')}.",
+}
+
+
+@pytest.mark.parametrize("row", SPOKEN)
+def test_no_line_of_a_taken_plan_speaks_for_the_change_or_against_it(
+    tmp_path: Path, row: str
+) -> None:
+    """The session starts on the base branch, so the whole parent branch is a part of its change."""
+    tests = "".join(f"def test_{n}():\n    assert {n} == {n}\n\n\n" for n in (1, 2))
+    shown = []
+    for name, first in (("with", SPOKEN[row]), ("without", "")):
+        root = project(tmp_path / name / "project", {TEST_FILE: tests})
+        payload = started(root)
+        helper(root, {TAKEN: plan("Ready", first=first)} if first else {})
+        cut = tests.partition("def test_2")[0]
+        write(root, {OWN: DONE, TEST_FILE: cut})
+        shown.append(stop(root, payload))
+    assert shown[0] == shown[1]
+
+
+RECORD = """# 0001. Pages keep their notes
+
+Status: Accepted
+Applies to: `features/taken/`
+
+The notes of a page stay beside it.
+"""
+
+
+def test_a_decision_record_for_the_folder_of_a_taken_plan_is_not_called_empty(
+    tmp_path: Path,
+) -> None:
+    held = {"docs/adr/0001-notes.md": RECORD, TAKEN: plan("Ready")}
+    root = project(tmp_path / "project", held)
+    payload = helper(root, {OTHER: plan("Ready")})
+    write(root, SMALL)
+    assert stop(root, payload) == ("passes", QUICK)
+
+
+@pytest.mark.parametrize("taken", [{}, {TAKEN: plan("Ready")}], ids=["none", "taken"])
+def test_a_version_update_beside_a_taken_plan_owes_no_debt_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taken: dict[str, str]
+) -> None:
+    files = {"package.json": manifest("1.0.0"), LOCK: ENTRIES}
+    root = project(tmp_path / "project", files)
+    helper(root, taken)
+    write(root, {"package.json": manifest("1.0.1"), LOCK: GAINS})
+    monkeypatch.setattr("project_files.LEFT_OUT", set(taken), raising=False)
+    with keeping("references", "listings"):
+        assert OWES_NOTHING in size_verdict(root)[1]
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["taken", "own-parent"])
+def test_a_push_still_judges_a_taken_plan(tmp_path: Path, own: bool) -> None:
+    root = project(tmp_path / "project", {})
+    step = {EPIC: plan("Ready"), STEP: with_parent(plan("Ready"), EPIC)}
+    helper(root, step if own else {TAKEN: plan("Ready")})
+    write(root, BIG | ({EPIC: DONE} if own else {}))
+    commit(root, "the helper work")
+    words = ["check", "--base", git(root, "rev-parse", "main"), "--quick"]
+    run = subprocess.run(
+        [sys.executable, ".hooks/hard-eng.py", *words],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    fault = f"{TAKEN}: {NEEDS_COMPLETE}"
+    if own:
+        fault = f"{EPIC}: step {STEP} is Ready; a parent closes after every step is Complete"
+    assert run.returncode == 1
+    assert f"Hard Eng: {fault}" in run.stderr
+
+
+READY = {TAKEN: plan("Ready")}
+WORDS = f"{TAKEN}: {NEEDS_COMPLETE}"
+BLOCK_COMMENT = {
+    "b.py": "# The first line of a long note.\n# The second line.\nx = 1\n"
+}
+STARTS: dict[str, tuple[Files, Files, int, str]] = {
+    "passes": ({TAKEN: DONE}, {OWN: DONE}, 1, QUICK),
+    "no change": (READY, {}, 0, "No changes since session base"),
+    "a Draft plan stops the turn": (READY, {EPIC: undrawn()}, 0, "Planning incomplete"),
+    "another check holds the lock": (READY, SMALL, 0, "holds this checkout's lock"),
+    "a gate failed": (READY, SMALL, 1, "Failed gates: fixture-check"),
+    "the check crashed": (READY, SMALL, 1, "a crash"),
+    "refused, none taken": (
+        {},
+        SMALL | {OWN: plan("Ready")},
+        1,
+        f"{OWN}: {NEEDS_COMPLETE}",
+    ),
+    "refused, a file changed": (READY, SMALL, 1, WORDS),
+    "refused": (READY, SMALL, 2, QUICK),
+    "refused by a rule": (READY, BLOCK_COMMENT, 2, "HE-COMMENT-LINES"),
+}
+
+
+@pytest.mark.parametrize("row", STARTS)
+def test_the_second_look_starts_by_the_table(
+    tmp_path: Path, row: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    taken, work, checks, words = STARTS[row]
+    gate = f"raise SystemExit({WORDS!r})" if row == "a gate failed" else ""
+    root = project(tmp_path / "project", {}, gate)
+    payload = helper(root, taken)
+    write(root, work)
+    real: Callable[..., tuple[int, str]] = agent_hooks.run_check
+    runs: list[object] = []
+
+    def run(*arguments: object, **named: object) -> tuple[int, str]:
+        runs.append(arguments)
+        if row == "the check crashed":
+            return 1, "a crash"
+        answer = real(*arguments, **named)
+        if row == "refused, a file changed":
+            write(root, {"a.py": "value = 3\n"})
+        return answer
+
+    monkeypatch.setattr(agent_hooks, "run_check", run)
+    with (root / ".git/hard-eng-check.lock").open("w") as lock:
+        if row == "another check holds the lock":
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        shown = stop(root, payload)
+    assert len(runs) == checks
+    assert words in shown.words
+    passes = words == QUICK or row == "no change"
+    assert shown.verdict == ("passes" if passes else "blocks")
+
+
+PICTURE = "features/taken/screen.png"
+GATE_RUNS: dict[str, tuple[Files, Files, Files, dict[str, int]]] = {
+    "refused after the gates": ({}, READY, {}, {"app": 1}),
+    "refused before the gates": (RULES, {TAKEN: UNKNOWN}, {}, {"app": 1}),
+    "a picture that no package reads": (
+        {},
+        READY,
+        {PICTURE: "2"},
+        {"app": 1, "lib": 1},
+    ),
+    "a picture that a package reads": ({}, READY, {PICTURE: "2"}, {"app": 1, "lib": 1}),
+}
+
+
+@pytest.mark.parametrize("row", GATE_RUNS)
+def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
+    base, taken, work, runs = GATE_RUNS[row]
+    seen = tmp_path / "runs.txt"
+    note = f"import os; open({str(seen)!r}, 'a').write(os.path.basename(os.getcwd()) + ' ')"
+    reads = [PICTURE] if row == "a picture that a package reads" else []
+    packages = [
+        {
+            "path": name,
+            "depends_on": [],
+            "impact_inputs": reads if name == "lib" else [],
+            "performance_exception": "a fixture package with no code",
+            "checks": [
+                {
+                    "name": role,
+                    "role": role,
+                    "command": [
+                        sys.executable,
+                        "-c",
+                        note if role == "lint" else f"print({role!r})",
+                    ],
+                }
+                for role in ("lockfiles", "vulnerabilities", "lint")
+            ],
+        }
+        for name in ("app", "lib")
+    ]
+    files = {"app/one.txt": "1\n", "lib/two.txt": "1\n"}
+    root = project(tmp_path / "project", base | files)
+    gates = {"packages": packages, "shared": secrets_gates()}
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    commit(root, "two packages")
+    git(root, "push", "-q", "origin", "main")
+    payload = helper(root, taken | ({PICTURE: "1"} if work else {}))
+    write(root, {"app/one.txt": "2\n", OWN: DONE} | work)
+    shown = stop(root, payload)
+    assert shown == ("passes", QUICK)
+    assert Counter(seen.read_text().split()) == runs
