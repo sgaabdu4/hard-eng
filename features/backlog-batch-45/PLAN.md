@@ -9,7 +9,7 @@ Journeys: N/A — only the evidence choice of one command changes.
 
 ## Sources + coverage
 
-Sources: Issue #1541, read in full; issue #1519, read in full; issue #1531, read in full; issue #1582 and its comment, read in full; issue #1437, read in full; builder brief of batch 45, read in full; coordinator rulings on the report of batch 45, 21 Dec 2026, read in full.
+Sources: Issue #1541, read in full; issue #1519, read in full; issue #1531, read in full; issue #1582 and its comment, read in full; issue #1437, read in full; builder brief of batch 45, read in full; coordinator rulings on the report of batch 45, 21 Dec 2026, read in full; review record of round 1 and the coordinator ruling on it, 22 Dec 2026, read in full.
 Reviewer: A second reader read only the sources and the first version of this plan. It found 8 missing items, 5 rows with inexact words and 10 rules with no exact source. Repaired: a stale dispute that a repeated item rests on is now always kept, as the brief says, so rule 2 has one row less and its test changed; rows for the changed Decision line, the read at the third head, the run with all three groups, the proof of #1519 point 2, the owner of the new code, the `CI=true` run, hook cost and the old stops; the #1531 row names each changed test result; rule 3 names the source of each row; the limit on older records names both forms.
 Deliverables: None
 
@@ -35,6 +35,16 @@ Deliverables: None
 - Brief limits, old records: In scope — The readers of a stored record must accept a record that an older release wrote
 - Brief, flow 6 and commands: In scope — static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None`
 - Brief, flow 6, "Also run each changed test file one time with `CI=true`": In scope — each changed test file passes one time with `CI=true`
+- Coordinator ruling, 22 Dec 2026, rule E: In scope — every decision about a picture is taken for one entry of the run (its place in the run), never for a digest
+- Coordinator ruling, 22 Dec 2026, rule E, twins: In scope — Two entries with equal bytes each keep their own disputes, passes and carried state
+- Coordinator ruling, 22 Dec 2026, closed end (a): In scope — a run at a head never replaces a read entry of that head with a carried entry
+- Coordinator ruling, 22 Dec 2026, closed end (b): In scope — no entry has `carried_from` equal to the head of its own record
+- Coordinator ruling, 22 Dec 2026, closed end (c): In scope — a record of the same head covers an entry only when the capture record of that entry is unchanged; each entry whose capture record changed is sent
+- Coordinator ruling, 22 Dec 2026, carry lines: In scope — Printed carry lines: one line for each earlier commit
+- Coordinator ruling, 22 Dec 2026, rule O: In scope — one function owns that answer and every reader calls it: the send choice, `carried_record`, and each other place
+- Coordinator ruling, 22 Dec 2026, rule O, carry: In scope — A record carries as clean only when each of its disputes holds by that one function, with the decisions stored on the dispute
+- Coordinator ruling, 22 Dec 2026, proof: In scope — one generated test of runs of 1 to 3 pictures, with every equal-byte pattern, compares each entry with a table written from rules E and O
+- Coordinator ruling, 22 Dec 2026, file size: In scope — each file must be under 950 lines on a trial join with `origin/develop`
 - Brief, not in this batch, "open the test, run it and record the proof" (#1519 point 2): In scope — open the test, run it and record the proof
 - #1531 and brief part 2, all three ends ("a stored entry whose own file name was captured again keeps its stored route, also when another file holds its old bytes", "The four-run case of the issue gives the same result with and without the other file", "A renamed copy still takes the route of its bytes"), stopped because the rule changes six existing test results (Repository context, Stopped part): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026: "the stored route of a recaptured name (#1531) needs its own change; the rule as written changes six existing results (coordinator, 21 Dec)"
 - #1519 point 2, "Put the measured facts that code uses to decide claims into the picture key": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "point 2 of #1519 (measured values in the picture key). `tests/test_look_old_measured.py::test_a_clean_read_is_not_reused_when_only_hidden_facts_change` covers it: open the test, run it and record the proof"
@@ -42,10 +52,10 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/look_passes.py` (285 lines) takes all new code: which dispute an entry rests on, whether it holds, and the join of several records. `.hooks/look_records.py` (996 lines) `covering_record` keeps the choice per picture and gives up the dispute part of `combined`. `.hooks/look.py` (996 lines) gives up `announce_carry` to `look_passes.py`, which makes room for the summary line. `.hooks/look_pictures.py` (618 lines) owns `best_match` and the entry of a design-delta read. `look_dispute.cites_hold` and `look_dispute.explaining` are called, not copied.
+Owners: `.hooks/look_passes.py` (285 lines) takes all new code: which dispute an entry rests on, whether it holds, and the join of several records. `.hooks/look_records.py` (996 lines) gives up `covering_record`, `unambiguous_keys` and `combined`, and `.hooks/look.py` (996 lines) gives up `announce_carry`, `kept_verdict`, `held_from` and `sent_line`, all to `look_passes.py`. `.hooks/look_pictures.py` (618 lines) owns `best_match` and the entry of a design-delta read. `look_dispute.cites_hold` and `look_dispute.explaining` are called, not copied.
 Stopped part: With the rule of #1531 as written, six existing results change. `tests/test_look_pictures.py::test_a_recaptured_name_whose_old_bytes_another_route_holds_falls_back` gives `(False, False)`, its expected value is `(True, True)`. Five results of `tests/test_look_rename.py` change too: two of `test_a_default_name_reused_across_routes_keeps_the_develop_recheck`, one of `test_a_rename_after_route_and_byte_reuse_keeps_the_develop_recheck` and two of `test_an_unrelated_name_keeps_its_recheck_when_the_linked_copy_is_moved`. A narrower rule (keep the stored route only while the name's own capture has that route) still changes four of them. The commit ed6a47dee set the first value on purpose.
 Same cause: One cause for parts 3 and 4: the evidence of a picture is read from a whole record, not from its own entry. `git log` shows the earlier fixes ed6a47dee (one owner of the picture identity: helped) and a1a9e86b3 (#1495, one matching entry: helped for design-delta reads). Searched `.hooks` for `disputes`, `carried_from` and `held_back`: the other places are the carry beside a fresh read (`combined`), the design-delta read (`_newest_reads`) and ship ready (`carried_record`, which already asks `carries`); the first two are fixed here.
-Single source: Whether a dispute holds → `look_dispute.cites_hold`; searched `.hooks` for a second byte test of a cite, none found. The passes of an entry → `look_passes.entry_passes`. The three counts of the summary line → one print in `look.py`.
+Single source: Whether a dispute holds → `look_passes.dispute_holds`, which calls `look_dispute.cites_hold`; searched `.hooks` for a second byte test of a cite, none found. The passes of an entry → `look_passes.entry_passes`. The three counts of the summary line → one print in `look.py`.
 
 ## Decisions + authorization
 
@@ -53,7 +63,7 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — the brief authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
 
-Rule 1, does an entry that covers on the base still cover (part 3)? "Holds" is `look_dispute.cites_hold`, which reads only the verdicts `decision` and `disproved`.
+Rule 1, does an entry that covers on the base still cover (part 3)? "Holds" is `look_passes.dispute_holds` (rule O below), which reads only the verdicts `decision` and `disproved`.
 
 | Disputes that clear an item on this entry | Result |
 | --- | --- |
@@ -74,13 +84,26 @@ Rule 3, which records hold pictures back (part 4)? For each picture the newest r
 | Pictures covered together | Result |
 | --- | --- |
 | By one record of an earlier head | As on the base |
-| By a record of this head for another set of pictures | Held back too: in #1541 the third run has "no further change", so the second clean read is of this head. Only a picture with equal bytes: other bytes at the same head are read (coordinator, 21 Dec 2026) |
-| By a record of this head for the same set, when a key of another picture changed | As on the base: it covers nothing, since the new record takes its place |
+| By a record of this head for another set of pictures | Held back too: in #1541 the third run has "no further change", so the second clean read is of this head. Only an entry with equal bytes and an unchanged capture record. It stays a read entry of this head: it keeps the `carried_from` that it had, or has none (coordinator, 22 Dec 2026) |
+| By a record of this head for the same set (the same digests with the same counts, so the same record file), when a key changed | As on the base: it covers nothing, so every entry is sent, since the new record takes its place |
 | By several records, not the whole set | Each is held back; the other pictures are read |
 | By several records, the whole set, one or more of them clean | No read. Reviewer, session and rule lines come from the clean record that covers the most pictures, the newest on a tie |
 | By several records, the whole set, none of them clean | As on the base: the one record that covers the most pictures holds back, the other pictures are read. No clean record can give the verdict (`test_a_findings_record_never_covers_the_whole_set`) |
 
-Record form: a dispute that a record carries gains `images` (the digests of its pictures), `carried_from` (the head of its record) and `decisions` (the Decision lines of its record). An older release ignores these fields. A dispute without them is read by frame name, as now.
+Rule E, which stored entry speaks for an entry of the run? Only entries with its bytes are asked, one record at a time, newest first. The first record with a speaking entry under the key of this entry decides.
+
+| Stored entries with its bytes in the record | Speak for it |
+| --- | --- |
+| One or more under its own file name | These |
+| None under its own name, some under a name that no other equal-byte entry of the run has (a rename) | These |
+| Only under names of other entries of the run | None in this record. When no record of the branch has a speaking entry, it is a new copy and these speak, as on the base |
+| A speaking entry that a run of this head read under another key | The capture record changed: the entry is sent |
+
+When several entries of one record speak, nothing tells them apart, so each of them must qualify. The first entry of the run takes the state of the first, the second of the second.
+
+Rule O, does a dispute hold at a head? `look_passes.dispute_holds` answers it with `look_dispute.cites_hold` and the Decision lines stored on the dispute, or those of its record when it stores none. The send choice, the design-delta read and `carried_record` ask it.
+
+Record form: a dispute that a record carries gains `places` (the places of its pictures in the record, from 1), `carried_from` (the head of its record) and `decisions` (the Decision lines of its record). An older release ignores these fields. A dispute without them is read by frame name, as now.
 
 ## Acceptance + steps
 
@@ -106,6 +129,16 @@ Record form: a dispute that a record carries gains `images` (the digests of its 
 - [ ] Logic: Put the new choice of evidence in `look_passes.py` (brief, limits) → N/A — the diff shows the place.
 - [ ] Logic: No new check and no new process (#1437); added work runs only for a record that holds a dispute, an item that code cleared as new, or several records (brief, hook cost) → N/A — the pre-push check loads `look.py` and `look_records.py` through `local_ui_proof.py` and calls none of the changed functions; the coordinator runs the hook work measure.
 - [ ] Logic: Name the tests that prove the old stops still stop (brief, no weaker check) → `tests/test_look_findings_cover.py::test_a_findings_record_never_covers_the_whole_set`, `tests/test_look_findings_cover.py::test_an_older_record_never_covers_an_image_that_a_newer_record_did_not_read` and `tests/test_look_full_read.py::test_a_pass_at_the_branch_point_does_not_hold_an_image_back`
+- [ ] Logic: every decision about a picture is taken for one entry of the run (its place in the run), never for a digest (coordinator, 22 Dec 2026, rule E) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head` and `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_beside_a_new_picture`
+- [ ] Logic: Two entries with equal bytes each keep their own disputes, passes and carried state (coordinator, 22 Dec 2026, rule E) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head` and `tests/test_look_entries.py::test_a_redrawn_picture_does_not_take_the_dispute_of_its_equal_picture`
+- [ ] Logic: a run at a head never replaces a read entry of that head with a carried entry (coordinator, 22 Dec 2026) → `tests/test_look_entries.py::test_a_rerun_at_the_same_head_keeps_no_carried_entry_of_that_head`
+- [ ] Logic: no entry has `carried_from` equal to the head of its own record (coordinator, 22 Dec 2026) → `tests/test_look_entries.py::test_a_rerun_at_the_same_head_keeps_no_carried_entry_of_that_head` and `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_beside_a_new_picture`
+- [ ] Logic: a record of the same head covers an entry only when the capture record of that entry is unchanged; each entry whose capture record changed is sent (coordinator, 22 Dec 2026) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_beside_a_new_picture` and `tests/test_look_entries.py::test_a_capture_that_changes_back_at_the_same_head_is_sent`
+- [ ] Logic: Printed carry lines: one line for each earlier commit (coordinator, 22 Dec 2026) → `tests/test_look_entries.py::test_two_records_of_one_commit_print_one_carry_line`
+- [ ] Logic: one function owns that answer and every reader calls it: the send choice, `carried_record`, and each other place (coordinator, 22 Dec 2026, rule O) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head`
+- [ ] Logic: A record carries as clean only when each of its disputes holds by that one function, with the decisions stored on the dispute (coordinator, 22 Dec 2026, rule O) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head`
+- [ ] Logic: one generated test of runs of 1 to 3 pictures, with every equal-byte pattern, compares each entry with a table written from rules E and O (coordinator, 22 Dec 2026) → `tests/test_look_entries.py::test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head`
+- [ ] Logic: each file must be under 950 lines on a trial join with `origin/develop` (coordinator, 22 Dec 2026) → N/A — count the lines of the joined tree with `git merge-tree`.
 - [ ] Logic: open the test, run it and record the proof (#1519, point 2; brief) → `tests/test_look_old_measured.py::test_a_clean_read_is_not_reused_when_only_hidden_facts_change`
 - [ ] Logic: static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None` (brief, flow) → N/A — run each command and read its exit code.
 - [ ] Logic: each changed test file passes one time with `CI=true` (brief, flow) → N/A — one pytest run of these files with its log in the batch folder.
@@ -119,7 +152,7 @@ Execution: One builder, in this order: part 1, part 3, part 4, part 5, each with
 ## Risks + recovery
 
 A picture that is held back in error hides a fault from the reviewer. The chain comparison names each picture that the head reads less than the base, with the record that covers it. A stale dispute costs one more read of its picture. Revert the fix commit of a part to restore the base choice; records written before the revert stay readable.
-Stated limits: a record that an older release wrote holds no dispute for a picture carried beside a fresh read, nor for an item that code cleared as new, so such an entry covers as on the base. While the reviewer repeats an item whose dispute is stale, each new head reads that picture again. After a stale dispute the full read is a closing read, so a repeated `[judgement]` item is not counted there (`Ends.reason` in `look_ends.py`, which another batch owns).
+Stated limits: two pictures with one file name, equal bytes and equal keys cannot be told apart, so both are read when one of them does not qualify. A picture whose bytes occur twice gets no design-delta read, as on the base (`tests/test_look_ties.py`). A record that an older release wrote holds no dispute for a picture carried beside a fresh read, nor for an item that code cleared as new, so such an entry covers as on the base. While the reviewer repeats an item whose dispute is stale, each new head reads that picture again. After a stale dispute the full read is a closing read, so a repeated `[judgement]` item is not counted there (`Ends.reason` in `look_ends.py`, which another batch owns).
 
 ## ux_reference
 
