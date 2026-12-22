@@ -87,6 +87,10 @@ SYSTEM_PACKAGES = re.compile(r"(?m)^include-system-site-packages\s*=\s*true")
 NAMED_VARIABLE = re.compile(r"\$\{?(\w+)")
 PINNED = re.compile(r"\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")
 BUN_HASH = re.compile(r"sha\d+-[A-Za-z0-9+/]+=*")
+START_SCRIPT = re.compile(
+    r"(?:#!(?:/bin/|/usr/bin/env )(?:ba)?sh\n)?\n*"
+    r"""exec (?:"(/[^"$`\\\n]+)"|(/[A-Za-z0-9_./+@%:,=-]+)) "\$@"\n*"""
+)
 COMMIT = re.compile(r"[0-9a-f]{40}")
 HEX_HASH = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
 BUN_LOCK_KEYS = frozenset(
@@ -165,6 +169,7 @@ def _full_order_candidates(
 
 
 type PackageReader = Callable[[Path, Group, Gate, str], list[object]]
+type TestName = tuple[str, str, str]
 type SdkReader = Callable[[Path], list[str]]
 
 
@@ -393,7 +398,7 @@ def _dart_packages(
     of_sdk = {name for name, entry in lock.items() if entry["source"] == "sdk"}
     for name in records.keys() - of_sdk:
         _dart_record(covered, base, name, records[name], lock.get(name))
-    facts: list[str] = []
+    facts = [""]
     if of_sdk:
         place = unquote(config["flutterRoot"])
         for name in of_sdk:
@@ -401,9 +406,37 @@ def _dart_packages(
             folders = (f"{place}/packages/{name}", f"{place}/bin/cache/pkg/{name}")
             _need(records[name] in folders)
         _need(place.startswith("file:///"))
-        facts = sdk(Path(place.removeprefix("file://")))
-    tool = "flutter" if "flutter" in command else "dart"
-    return [_program(managed_command([tool], home)[0]), facts]
+        found = place.removeprefix("file://")
+        facts = [found, *sdk(Path(found))]
+    return [*facts]
+
+
+def _dart_program(root: Path, check: Check, test: TestName, sdk: str) -> list[object]:
+    """The program that the test run starts, from the one builder of its command; for a project with SDK packages it is proved to be the SDK of the record."""
+    built = build_run(root, root, *check, *test)
+    if built is None:
+        raise Unnamed
+    (program, *_), env, _ = built
+    folders, here = os.get_exec_path(env), str(root.resolve())
+    _need(all(map(os.path.isabs, [program, *folders])))
+    # The run in the pre-fix tree gets that tree's path in place of this one.
+    moved = folders != os.get_exec_path() and any(here in f for f in folders)
+    _need(not moved)
+    _need(not sdk or _starts_sdk(Path(program), Path(sdk).resolve()))
+    return _program(program)
+
+
+def _starts_sdk(program: Path, root: Path) -> bool:
+    """The program is the SDK's own file, or a script whose only command starts that file."""
+    if program.resolve() == root / "bin" / program.name:
+        return True
+    text = "" if program.is_symlink() else program.read_bytes().decode()
+    start = START_SCRIPT.fullmatch(text)
+    if start is None:
+        return False
+    named = Path(start[1] or start[2])
+    in_bin = named.parts[-2:] == ("bin", program.name)
+    return in_bin and named.parent.parent.resolve() == root
 
 
 def _dart_record(
@@ -521,14 +554,20 @@ def _environment(root: Path, group: Group, gate: Gate) -> list[tuple[str, str]]:
 
 
 def _inputs(
-    root: Path, checks: Sequence[tuple[Check, str]], packages: PackageReader
+    root: Path, checks: Sequence[tuple[Check, TestName]], packages: PackageReader
 ) -> list[object]:
+    installed = [packages(root, *check, test[0]) for check, test in checks]
     return [
         verdict_code(),
         platform.system(),
         platform.machine(),
-        [packages(root, *check, path) for check, path in checks],
-        _settings(root, checks),
+        installed,
+        [
+            _dart_program(root, check, test, str(found[0]))
+            for (check, test), found in zip(checks, installed, strict=True)
+            if check[0].get("language") == "dart"
+        ],
+        _settings(root, [(check, test[0]) for check, test in checks]),
         [
             (
                 group["path"],
@@ -549,7 +588,7 @@ def _proof_key(
 ) -> str | None:
     """A digest of everything that can change the result of these proofs, made with no process start of its own; None when an input has no name."""
     try:
-        checks = [((i.group, i.gate), i.path) for i in items]
+        checks = [((i.group, i.gate), (i.path, i.name, i.node)) for i in items]
         inputs = _inputs(root, checks, packages)
         return digest(
             "proof",
@@ -617,7 +656,8 @@ class Heads:
 
     def key(self, owner: Check, cand: RegressionCandidate) -> str | None:
         try:
-            inputs = _inputs(self.root, [(owner, cand.path)], _held_packages)
+            test = (cand.path, cand.leaf, cand.node)
+            inputs = _inputs(self.root, [(owner, test)], _held_packages)
             self.checkout = self.checkout or _checkout(self.root)
             if self.checkout is None:
                 return None
