@@ -58,6 +58,7 @@ pub type Options = work::Options<Tools>;
 
 struct Context<'a> {
     disk: std::cell::OnceCell<Result<key::Disk, key::Unnamed>>,
+    judged: std::cell::OnceCell<key::Judged>,
     store: Option<&'a Store>,
     writer: Writer,
     root: PathBuf,
@@ -169,6 +170,7 @@ fn run_checks(
     let dir = fs::canonicalize(dir).map_err(io)?;
     let mut context = Context {
         disk: std::cell::OnceCell::new(),
+        judged: std::cell::OnceCell::new(),
         store: store.as_ref(),
         writer,
         root,
@@ -191,9 +193,9 @@ fn run_checks(
     let mut compiled = BTreeSet::new();
 
     if let Ok(disk) = context.disk()
-        && let Err(cause) = key::settings_fault(&context.root, &context.pick, disk)
+        && let Some(cause) = context.judged(disk).fault()
     {
-        refusal.get_or_insert(cause);
+        refusal.get_or_insert_with(|| cause.clone());
     }
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = match context.reusable(name).transpose() {
@@ -437,6 +439,11 @@ impl Context<'_> {
         })
     }
 
+    fn judged(&self, disk: &key::Disk) -> &key::Judged {
+        self.judged
+            .get_or_init(|| key::judge(&self.root, &self.pick, disk))
+    }
+
     fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
         let recipe = recipe(
             name,
@@ -458,7 +465,7 @@ impl Context<'_> {
             base: &self.base,
             bun: &hash,
             disk,
-            pick: &self.pick,
+            judged: self.judged(disk),
             files: &self.lintable,
         };
         Some(
@@ -694,7 +701,7 @@ pub(crate) fn prior(
     ledger: &mut work::RunLedger,
     loaded: &work::Loaded,
     stamp: &Stamp<'_>,
-    disk: &key::Disk,
+    (disk, judged): &(key::Disk, key::Judged),
     bun: &work::Tool,
     lintable: &[String],
 ) -> Result<(), key::Unnamed> {
@@ -712,7 +719,7 @@ pub(crate) fn prior(
         base: stamp.base,
         bun: &hash,
         disk,
-        pick: &loaded.pick,
+        judged,
         files: lintable,
     };
     for name in [jobs::FORMAT, jobs::LINT, jobs::TYPES] {

@@ -177,9 +177,6 @@ fn verify_changed(
     };
     let in_ci = origin::in_ci(&writer, ci);
     let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
-    let settings = reuse.disk.as_ref().map_or(Ok(()), |disk| {
-        key::settings_fault(&loaded.root, &loaded.pick, disk)
-    });
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let dir = fs::canonicalize(dir).map_err(io)?;
@@ -252,10 +249,10 @@ fn verify_changed(
         changes: &loaded.changes,
     };
     let refusal = match &reuse.disk {
-        Ok(disk) => {
-            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable)
+        Ok(read) => {
+            crate::check::prior(ledger, loaded, &stamp, read, &options.tools.bun, &lintable)
                 .err()
-                .or(settings.err())
+                .or_else(|| read.1.fault().cloned())
                 .or(coverage_refusal)
         }
         Err(cause) => Some(cause.clone()),
@@ -395,7 +392,7 @@ impl Naming<'_> {
 }
 
 struct Reuse {
-    disk: Result<key::Disk, Unnamed>,
+    disk: Result<(key::Disk, key::Judged), Unnamed>,
     store: Option<Store>,
     ci: bool,
     named: Option<Result<Named, Unnamed>>,
@@ -442,6 +439,11 @@ impl Reuse {
             };
             Ok((tree, disk, Some(named)))
         })?;
+        let loaded = naming.loaded;
+        let disk = disk.map(|disk| {
+            let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+            (disk, judged)
+        });
         Ok((
             tree,
             Reuse {
