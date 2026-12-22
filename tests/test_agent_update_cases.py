@@ -59,6 +59,6 @@ def test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge(
         judge_fix_texts(run)
 
     def grade(prompt: str, _name: str) -> dict[str, object]:
-        return {**dict.fromkeys(FIX_KEYS, True), "share": prompt.endswith(sound)}
+        return {**dict.fromkeys(FIX_KEYS, True), "adopt": prompt.endswith(sound)}
 
     assert judge_fix_texts(run._replace(grade=grade)) == []
