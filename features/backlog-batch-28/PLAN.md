@@ -9,7 +9,7 @@ Journeys: N/A — a local check reads pipeline files. No screen or message flow.
 
 ## Sources + coverage
 
-Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full; round 1 review read in full; batch 28 repair 1 brief read in full; round 2 review and batch 28 repair 2 brief read in full; batch 28 text brief and the Reader's report on the guidance read in full
+Sources: #1617 (issue-1617.md) read in full; batch 28 builder brief read in full; security-rulings.md read in full; design-1617-part-b.md D3, D4 and D7 read in full; batch 20 command decisions and batch 27 Live runs read in full; coordinator follow-up on the rest shard read in full; round 1 review read in full; batch 28 repair 1 brief read in full; round 2 review and batch 28 repair 2 brief read in full; batch 28 text brief and the Reader's report on the guidance read in full; coordinator rulings of 22 Dec 2026 on the red proof, the file size and the rebase read in full
 Reviewer: The second reader found missing proof, limits and report rows, earlier work marked later, and launch and key choices without evidence. Added the rows, distinguished prior work and identified choices and sources.
 Deliverables: None
 
@@ -85,6 +85,7 @@ Deliverables: None
 - Coordinator ruling, 21 Dec 2026, example marks: In scope — Two short lines mark which parts of the example the rules need and which serve the command
 - Coordinator ruling, 21 Dec 2026, deliver.py help text: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026: "Do NOT change `.hooks/deliver.py` (another open branch changes it)."
 - Coordinator ruling, 21 Dec 2026, judge cases: In scope — One reading case gives an agent the guidance and grades only what a sentence of it tells the agent to do
+- Coordinator ruling, 22 Dec 2026, file size: In scope — Move whole functions unchanged so `debt.py` stays under 970 lines
 - Issue suggestions 1 and 3, staging work in part A: In scope — the release rule tests pass unchanged
 - Issue suggestion 2, release diff jobs, actual pipeline edits and four-stage proof, design D5 and D6: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 20 Dec 2026, brief: "do not add a `reuse` step to any workflow file of this repository."
 - Coordinator follow-up: In scope — also run the rest shard one time
@@ -186,6 +187,7 @@ Decision: Round 3 is final. Judge the filter by the two results. Remove and docu
 - [x] Logic: The runner line says what the job needs and claims about the image only what its software list shows (Coordinator ruling, 21 Dec 2026, runner line) → N/A — the source is the software list of the hosted image, named in the final message.
 - [x] Logic: Two short lines mark which parts of the example the rules need and which serve the command (Coordinator ruling, 21 Dec 2026, example marks) → N/A — each claim read in `.hooks/reuse_rules.py` and `.hooks/reuse_evidence.py`.
 - [x] Logic: One reading case gives an agent the guidance and grades only what a sentence of it tells the agent to do (Coordinator ruling, 21 Dec 2026, judge cases) → N/A — one judged run for each client of a case in `tests/agent_rule_cases.py`; the runs and their verdicts go in the final message.
+- [x] Logic: Move whole functions unchanged so `debt.py` stays under 970 lines (Coordinator ruling, 22 Dec 2026, file size) → N/A — recorded_schedules, counted_schedules and schedule_problems moved to debt_schedule.py. After the rebase, debt.py has 920 lines, debt_change.py 999 and debt_schedule.py 88. The 41 debt-related test files pass.
 
 ## Baseline + execution
 
