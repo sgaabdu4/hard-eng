@@ -6,7 +6,7 @@ from pathlib import Path
 
 import plans
 import pytest
-from conftest import commit, plan_document, plan_stage
+from conftest import commit, git, plan_document, plan_stage
 from test_design_change import (
     BUTTON,
     CARD,
@@ -31,6 +31,8 @@ from test_design_change import (
     plan,
     project,
 )
+from test_local_ui_proof import clear_ci
+from test_look_prepare import fake_reviewer
 from test_planned_update import write
 from test_ui_quality import REAL_UX, full_ship, ready, serve_attachments, ship_setup
 
@@ -425,7 +427,7 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
     pair = filled(two, blanks)
     write(root, {"PLAN.md": plan(f"Controls: {entries}", pair)})
     assert block(root) == []
-    three = YES_STEP.rpartition("ask: `")[2].removesuffix("`")
+    three = YES_STEP.rpartition("Example: `")[2].removesuffix("`")
     line = said(
         'add "PromoSpinner", "PromoCard", "PromoRing"',
         filled(three, {**blanks, "<part C>": "PromoRing"}),
@@ -444,6 +446,104 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
         },
     )
     assert block(root) == []
+
+
+REPLACES = "If the line is `None — <reason>`, the first entry replaces it. "
+TRACKED = "Commit each image in a folder that Git does not ignore. "
+OPENED = (
+    "Open each image: `python3 .hooks/hard-eng.py look <image in the repository>`. "
+)
+
+
+def follow(root: Path, step: str, parts: dict[str, str]) -> None:
+    """Do what the entry step says for each part and its file, and nothing that it leaves out."""
+    import look
+
+    form = step[step.index("<control>") :]
+    folder = "design" if TRACKED in step else ".hard-eng"
+    images = {name: f"{folder}/{name}.png" for name in parts}
+    write(root, {image: f"picture of {name}" for name, image in images.items()})
+    if TRACKED in step:
+        git(root, "add", *images.values())
+        git(root, "commit", "-qm", "mockups")
+    entries = "; ".join(
+        filled(
+            form,
+            {
+                "<control>": name,
+                "<file>": file,
+                "<name>": "Mockup",
+                "<image in the repository>": images[name],
+            },
+        )
+        for name, file in parts.items()
+    )
+    none = "Controls: None — the fixture changes only wording."
+    line = f"Controls: {entries}" if REPLACES in step else f"{none}; {entries}"
+    text = (root / "PLAN.md").read_text()
+    assert none in text
+    write(root, {"PLAN.md": text.replace(none, line)})
+    if OPENED in step:
+        with pytest.MonkeyPatch.context() as patch:
+            fake_reviewer(root.parent, patch, 1)
+            for image in images.values():
+                assert look.look_command(root, [image]) == 0
+
+
+@pytest.fixture
+def with_yes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A branch with two new parts, a yes for both, and a Complete plan whose line is `Controls: None — <reason>`."""
+    clear_ci(monkeypatch)
+    root = project(tmp_path, {".gitignore": ".hard-eng/\n"})
+    monkeypatch.chdir(root)
+    none = "N/A — fixture commands have no visual interface.\n"
+    pair = said('add "PromoSpinner", "PromoCard"', BOTH)
+    text = NO_SECTION.replace(none, f"{REAL_UX}\n{pair}\n")
+    write(root, {SPINNER: part("PromoSpinner"), "PLAN.md": text})
+    commit(root, "a spinner")
+    return root
+
+
+BOTH = "Add the new parts PromoSpinner and PromoCard?"
+TWO_PARTS = {"Spinner": SPINNER, "Card": CARD}
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_the_entry_step_alone_passes_this_rule_and_the_plan_check(
+    with_yes: Path, count: int
+) -> None:
+    root = with_yes
+    if count == 2:
+        write(root, {CARD: part("PromoCard")})
+    *found, step = block(root)
+    assert len(found) == count and all(NO_ENTRY in line for line in found)
+    follow(root, step, dict([*TWO_PARTS.items()][:count]))
+    assert block(root) == []
+    assert plans.validate_plan(root / "PLAN.md") == "Complete"
+
+
+@pytest.mark.parametrize(
+    ("clause", "words"),
+    [
+        (REPLACES, NO_ENTRY),
+        (TRACKED, "is ignored by Git"),
+        (OPENED, "has no `look` record"),
+    ],
+    ids=["replaces", "tracked", "look"],
+)
+def test_the_entry_step_needs_each_of_its_clauses(
+    with_yes: Path, clause: str, words: str
+) -> None:
+    from design_change import ENTRY_STEP as step
+
+    assert step.count(clause) == 1
+    follow(with_yes, step.replace(clause, ""), {"Spinner": SPINNER})
+    if clause == REPLACES:
+        assert words in block(with_yes)[0]
+        return
+    assert block(with_yes) == []
+    with pytest.raises(ValueError, match=words):
+        plans.validate_plan(with_yes / "PLAN.md")
 
 
 def test_the_rule_text_holds_each_printed_form() -> None:
