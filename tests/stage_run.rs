@@ -2560,6 +2560,49 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
+#[test]
+fn an_unread_link_header_and_a_named_next_page_print_their_own_cause_on_every_list()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-list-causes")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let mut wrong = Vec::new();
+    for (list, asked) in [
+        ("pulls", "requests of the pushed commit: "),
+        ("runs", "runs of the request head: "),
+        ("jobs", "jobs of run 200 attempt 1: "),
+        ("artifacts", "archives of run 200: "),
+    ] {
+        let mut seen = Vec::new();
+        for (link, cause) in [
+            (
+                "<http://127.0.0.1:{port}/?page=2>; rel=\"next",
+                "the Link header of the host cannot be read",
+            ),
+            (
+                "<http://127.0.0.1:{port}/?page=2>; rel=\"next\"",
+                "names a next page",
+            ),
+        ] {
+            let mut world = whole_world(&repo)?;
+            world.next = vec![(list, link)];
+            let (lines, _) = reported(&repo, world, &push, None)?;
+            let line = lines
+                .into_iter()
+                .find(|line| line.starts_with(asked))
+                .unwrap_or_default();
+            if !line.contains(cause) {
+                wrong.push(format!("{list}: {line:?} does not hold {cause:?}"));
+            }
+            seen.push(line);
+        }
+        if seen.first() == seen.get(1) {
+            wrong.push(format!("{list}: one line for both causes {seen:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
 const LINK_ROWS: [(&str, &[&str], bool); 67] = [
     (
         "next in the first header",
