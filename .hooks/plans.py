@@ -13,6 +13,7 @@ from plan_parent import (
     design_notice,
     each_stage,
     fault_entries,
+    judged_plans,
     scope_problem,
 )
 from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
@@ -108,8 +109,6 @@ def _plan_files(root: Path) -> list[Path]:
 
 
 def plan_folders(root: Path, head: str = "HEAD") -> set[Path]:
-    from plan_texts import judged_plans
-
     plans = judged_plans(root, head)
     return {path.parent.relative_to(root) for path in plans} - {Path(".")}
 

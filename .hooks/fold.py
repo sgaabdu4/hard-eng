@@ -218,7 +218,7 @@ def _remembered(moves: Moves) -> Moves:
 
 def _rules(root: Path, point: str, old: str, changes: list[Change]) -> Rules:
     from plan_order_full import _full_judged
-    from plan_texts import judged_plans
+    from plan_parent import judged_plans
     from plans import is_plan_capture, is_plan_path, plan_folders
     from project_files import keeping
 
