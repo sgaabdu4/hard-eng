@@ -75,7 +75,6 @@ NATIVE_CACHE_STEP = "      - name: Cache native check tools\n"
 SEED_STEP = "      - name: Seed mise tool installs on the base branch\n"
 STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
-ARTIFACT_PIN = r"(actions/(?:up|down)load-artifact)@[0-9a-f]{40} # v\d+\.\d+\.\d+"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
 CHECKS_HEADER = "  checks:\n    name: hard-eng-checks\n"
 UPLOAD_STEP = f"""      - name: Keep the shard reports
@@ -883,10 +882,6 @@ def _migrate_split_impact(content: str) -> str:
     return head + found + checks + sep + tests + gate_sep + gate_job
 
 
-def without_artifact_pins(text: str) -> str:
-    return re.sub(ARTIFACT_PIN, r"\1", text)
-
-
 def one_job(content: str) -> str:
     """The one-job workflow back from the generated split form; any other workflow is unchanged."""
     normalized = _migrate_split_impact(content)
@@ -894,6 +889,8 @@ def one_job(content: str) -> str:
     head, found, rest = normalized.partition(CHECKS_HEADER)
     if shards is None or not found:
         return content
+    from action_pins import without_artifact_pins
+
     body = rest.partition("\n  tests:\n")[0].replace(" --shard rest", "")
     restored = head + HEADER + body
     numbers = normalized[shards.end(1) : shards.end() - 1]
