@@ -1144,3 +1144,165 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
     );
     Ok(())
 }
+
+const PUSH_ONLY: [&str; 2] = [
+    "github.event_name == 'push'",
+    "${{ !cancelled() && github.event_name == 'push' }}",
+];
+
+type Graph = Vec<(
+    String,
+    Vec<String>,
+    Option<String>,
+    Vec<(String, Option<String>)>,
+)>;
+
+fn workflow() -> Result<Value, Box<dyn Error>> {
+    Ok(yaml_serde::from_str(include_str!(
+        "../.github/workflows/ci.yml"
+    ))?)
+}
+
+fn text_of(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_owned)
+}
+
+fn request_graph(file: &Value) -> Result<Graph, Box<dyn Error>> {
+    let jobs = file["jobs"].as_object().ok_or("no jobs")?;
+    let mut graph = Vec::new();
+    for (name, job) in jobs {
+        let condition = text_of(&job["if"]);
+        if condition
+            .as_deref()
+            .is_some_and(|text| PUSH_ONLY.contains(&text))
+        {
+            continue;
+        }
+        let needs = match &job["needs"] {
+            Value::Null => Vec::new(),
+            Value::String(one) => vec![one.clone()],
+            Value::Array(many) => many.iter().filter_map(text_of).collect(),
+            _ => return Err(format!("{name}: needs of another shape").into()),
+        };
+        let mut steps = Vec::new();
+        for step in job["steps"].as_array().ok_or("no steps")? {
+            let condition = text_of(&step["if"]);
+            if condition
+                .as_deref()
+                .is_some_and(|text| PUSH_ONLY.contains(&text))
+            {
+                continue;
+            }
+            let label = text_of(&step["name"])
+                .or_else(|| text_of(&step["uses"]))
+                .ok_or("a step with no name and no action")?;
+            steps.push((label, condition));
+        }
+        graph.push((name.clone(), needs, condition, steps));
+    }
+    Ok(graph)
+}
+
+#[test]
+fn the_jobs_steps_and_conditions_of_a_request_run_are_the_ones_before_the_stage_step()
+-> Result<(), Box<dyn Error>> {
+    let checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+    let toolchain = "Install the pinned toolchain";
+    let tools = "Install the pinned tools";
+    let plain = |label: &str| (label.to_owned(), None);
+    let want: Graph = vec![
+        (
+            "gate".into(),
+            Vec::new(),
+            None,
+            vec![
+                plain(checkout),
+                plain(toolchain),
+                plain(tools),
+                plain("Install the fixture's locked packages"),
+                plain("Gate"),
+                plain("List changed reference cases"),
+                (
+                    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9".into(),
+                    Some("steps.cases.outputs.replay == 'true'".into()),
+                ),
+            ],
+        ),
+        (
+            "project".into(),
+            Vec::new(),
+            Some("github.event_name == 'pull_request'".into()),
+            vec![
+                plain(checkout),
+                plain(toolchain),
+                plain(tools),
+                plain("Install the project's locked packages without lifecycle scripts"),
+                plain("Run the command"),
+                ("Keep the records".into(), Some("success()".into())),
+            ],
+        ),
+        (
+            "reference".into(),
+            vec!["gate".into()],
+            Some("needs.gate.outputs.replay == 'true'".into()),
+            vec![
+                plain(checkout),
+                plain("actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"),
+                plain("Check changed answers against the pinned reference"),
+            ],
+        ),
+    ];
+    assert_eq!(request_graph(&workflow()?)?, want);
+    Ok(())
+}
+
+#[test]
+fn the_stage_step_runs_only_on_a_push_after_the_gate_and_keeps_the_replies_a_short_time()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let steps = file["jobs"]["gate"]["steps"]
+        .as_array()
+        .ok_or("no gate steps")?;
+    let gate = steps
+        .iter()
+        .position(|step| step["name"] == "Gate")
+        .ok_or("no Gate step")?;
+    let tail: Vec<&Value> = steps.iter().skip(gate + 1).collect();
+    let pushed: Vec<&&Value> = tail
+        .iter()
+        .filter(|step| step["if"] == PUSH_ONLY[1])
+        .collect();
+    let [print, keep] = pushed.as_slice() else {
+        return Err(format!("{} push steps after the gate", pushed.len()).into());
+    };
+    let run = print["run"].as_str().ok_or("no run")?;
+    assert!(
+        run.starts_with("cargo run --locked --quiet -- stage ")
+            && run.contains("--base \"$BEFORE\"")
+            && run.contains("--base-branch rebuild/from-scratch")
+            && run.contains("--keep \"$RUNNER_TEMP/stage-replies\""),
+        "{run}"
+    );
+    assert_eq!(print["env"]["BEFORE"], "${{ github.event.before }}");
+    assert_eq!(print["env"]["GITHUB_TOKEN"], "${{ github.token }}");
+    assert_eq!(print["continue-on-error"], Value::Null);
+    assert_eq!(
+        keep["uses"],
+        "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    );
+    assert_eq!(keep["with"]["path"], "${{ runner.temp }}/stage-replies/");
+    assert_eq!(keep["with"]["retention-days"], 7);
+    assert_eq!(
+        file["jobs"]["gate"]["permissions"],
+        json!({"contents": "read", "actions": "read", "pull-requests": "read"})
+    );
+    assert_eq!(file["permissions"], json!({"contents": "read"}));
+    let names: Vec<&str> = file["on"]["push"]["branches"]
+        .as_array()
+        .ok_or("no push branches")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(names, vec!["rebuild/from-scratch"]);
+    Ok(())
+}
