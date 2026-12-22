@@ -27,7 +27,7 @@ impl std::error::Error for HostError {}
 
 pub fn is_repo_name(name: &str) -> bool {
     let part = |text: &str| {
-        !text.is_empty()
+        !matches!(text, "" | "." | "..")
             && text
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))

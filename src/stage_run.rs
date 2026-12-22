@@ -132,7 +132,7 @@ pub fn event(
     if run_id.is_none() {
         faults.push(Fault::RunId);
     }
-    let sha = get("GITHUB_SHA").filter(|sha| is_object_id(sha));
+    let sha = get("GITHUB_SHA").filter(|sha| is_object_id(sha) && !zero_id(sha));
     if sha.is_none() {
         faults.push(Fault::Sha);
     }
@@ -140,7 +140,7 @@ pub fn event(
     match event_ends(read, get("GITHUB_EVENT_PATH")) {
         None => faults.push(Fault::EventFile),
         Some((before, after)) => {
-            let before = if zero_id(&before) {
+            let parsed = if zero_id(&before) {
                 Some(None)
             } else if is_object_id(&before) {
                 Some(Some(before.clone()))
@@ -148,19 +148,16 @@ pub fn event(
                 faults.push(Fault::Before);
                 None
             };
-            if !is_object_id(&after) || sha.as_ref().is_some_and(|sha| *sha != after) {
+            if !is_object_id(&after)
+                || zero_id(&after)
+                || sha.as_ref().is_some_and(|sha| *sha != after)
+            {
                 faults.push(Fault::After);
             }
-            if let Some(before) = &before {
-                let given = match before {
-                    Some(before) => before == base,
-                    None => zero_id(base),
-                };
-                if !given {
-                    faults.push(Fault::BaseFlag);
-                }
+            if parsed.is_some() && before != base {
+                faults.push(Fault::BaseFlag);
             }
-            ends = before.map(|before| (before, after));
+            ends = parsed.map(|before| (before, after));
         }
     }
     match (repo, run_id, ends) {
