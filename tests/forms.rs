@@ -1,4 +1,7 @@
-use hard_eng::forms::{ToldFault, is_name, is_object_id, is_path, is_test_name, told_faults};
+use hard_eng::forms::{
+    ToldFault, is_digest, is_job_or_provider_name, is_name, is_object_id, is_path, is_test_name,
+    told_faults,
+};
 use std::collections::BTreeSet;
 
 fn is_letter_or_digit(c: char) -> bool {
@@ -136,6 +139,54 @@ fn an_object_id_takes_only_lower_case_hex_digits() {
                 .collect();
             assert_eq!(good, "0123456789abcdef", "{length} {at}");
         }
+    }
+}
+
+#[test]
+fn a_digest_holds_64_digits() {
+    for length in 0..=130 {
+        for digit in ["0", "9", "a", "f"] {
+            assert_eq!(is_digest(&digit.repeat(length)), length == 64, "{length}");
+        }
+        for other in ["A", "F", "g", "/", ":", "`"] {
+            assert!(!is_digest(&other.repeat(length)), "{length} {other}");
+        }
+    }
+    assert!(!is_digest(&"\u{e9}".repeat(32)));
+}
+
+#[test]
+fn a_digest_takes_only_lower_case_hex_digits() {
+    for at in [0, 32, 63] {
+        let [before, after] = [at, 63 - at].map(|count| "0".repeat(count));
+        let good: String = ('\0'..=char::MAX)
+            .filter(|c| is_digest(&format!("{before}{c}{after}")))
+            .collect();
+        assert_eq!(good, "0123456789abcdef", "{at}");
+    }
+}
+
+#[test]
+fn a_job_or_provider_name_takes_only_small_letters_digits_and_inner_hyphens() {
+    assert_every_character(is_job_or_provider_name, |c| {
+        let plain = matches!(c, 'a'..='z' | '0'..='9');
+        [plain, plain, plain, plain || c == '-']
+    });
+    let good = ["a", "7", "a-b", "a-b-1", "550e8400-e29b"];
+    assert_each(is_job_or_provider_name, &good, true);
+    let bad = ["", "-", "--", "a--b", "a---b", "-a-b", "a-b-", "a-B"];
+    assert_each(is_job_or_provider_name, &bad, false);
+}
+
+#[test]
+fn a_job_or_provider_name_has_1_to_64_characters() {
+    for length in 0..=130 {
+        let good = (1..=64).contains(&length);
+        assert_eq!(
+            is_job_or_provider_name(&"a".repeat(length)),
+            good,
+            "{length}"
+        );
     }
 }
 
