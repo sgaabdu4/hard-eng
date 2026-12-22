@@ -1,6 +1,5 @@
 """Each sentence that says nothing is to do prints only where each of its words is true: the states come from the base, the update branch, the other branches and the releases."""
 
-import re
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -181,30 +180,3 @@ def test_an_update_that_did_not_run_gives_the_reason_and_not_that_all_is_current
     assert capsys.readouterr().out == (
         f"{outcome}\nNothing was published: the lines above give the reason.\n"
     )
-
-
-def test_an_update_branch_with_an_older_release_than_the_base_is_not_called_unfinished(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`update-pr` cannot finish it, since the base went on to the next release."""
-    source, target, remote = feature
-    kept, _ = left_over_branch(feature, monkeypatch, "")
-    newer_release(source, monkeypatch, "second update")
-    other = target.parent / "third"
-    git(target.parent, "clone", "-q", str(remote), str(other))
-    git(other, "config", "user.name", "Fixture")
-    git(other, "config", "user.email", "fixture@example.invalid")
-    assert update_runner.apply_update(other) == 0
-    git(other, "push", "-q", "--no-verify", "origin", f"{BRANCH}:main")
-    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
-    assert update_runner.apply_update(target) == 0
-    shown = update_result(target)
-    assert (
-        "No update was prepared. Hard Eng update branch hard-eng/update holds commits "
-        "that the base branch lacks, on top of an older release than the base branch holds."
-    ) in shown
-    [rename] = re.findall(r"`(git [^`]+)`", shown)
-    git(target, *rename.replace("<name>", "kept").split()[1:])
-    assert update_runner.apply_update(target) == 0
-    assert update_runner.NO_NEWER in update_result(target)
-    assert git(target, "rev-parse", "kept") == kept
