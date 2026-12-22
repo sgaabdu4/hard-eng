@@ -1,6 +1,6 @@
 use crate::batch::{self, Answer, Base, Branch, Checked, Facts, Join, Joined, Member, Move};
 use crate::forms;
-use crate::git::{self, GitError, MergeBaseError, TreeJoin, TreeJoiner};
+use crate::git::{GitError, NotOpened, ObjectGit, TreeJoin};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
@@ -75,51 +75,74 @@ impl std::error::Error for Fault {}
 
 /// The facts of one batch. It joins trees only: no checkout, no index and no branch changes.
 pub struct Batch {
-    joiner: TreeJoiner,
+    git: ObjectGit,
     base: Base,
     members: Vec<Member>,
     facts: Facts,
 }
 
 impl Batch {
+    /// Every fault of the given commits, with those of the base first and then those of each member.
     pub fn read(root: &Path, base: &str, ready: &[Ready]) -> Result<Batch, Vec<Fault>> {
-        let own_bases = merge_bases(root, base, ready)?;
-        let unread = |commit| move |_: GitError| vec![Fault::Unread(commit)];
-        let of_base = || unread(Commit::Base);
-        let base = Base {
-            commit: base.to_owned(),
-            tree: git::tree_of(root, base).map_err(of_base())?,
-        };
-        let mut facts = Facts::default();
-        let mut members = vec![];
-        for (place, (one, merge_base)) in ready.iter().zip(own_bases).enumerate() {
-            let of_member = || unread(member(place));
-            let own_base = git::tree_of(root, &merge_base).map_err(of_member())?;
-            members.push(Member {
-                branch: Branch {
-                    name: one.name.to_owned(),
-                    head: one.head.to_owned(),
-                },
-                tree: git::tree_of(root, one.head).map_err(of_member())?,
-                paths: git::paths_between(root, &merge_base, one.head).map_err(of_member())?,
-                own_base: own_base.clone(),
-                passed_alone: one.passed_alone,
-            });
-            let moved = Move {
-                from: own_base,
-                to: base.tree.clone(),
+        let git = ObjectGit::open(root).map_err(|why| {
+            let first = match why {
+                NotOpened::NoRepository => Fault::NoRepository,
+                NotOpened::Refused => Fault::Refused,
+                NotOpened::NoFolder => Fault::Unread(Commit::Base),
             };
-            if moved.from != moved.to && !facts.moves.contains_key(&moved) {
-                let paths = git::paths_between(root, &moved.from, &moved.to);
-                facts.moves.insert(moved, paths.map_err(of_base())?);
+            let heads = ready.iter().enumerate();
+            let given = heads.map(|(place, one)| (member(place), one.head));
+            std::iter::once(first)
+                .chain(
+                    std::iter::once((Commit::Base, base))
+                        .chain(given)
+                        .filter(|(_, id)| !forms::is_object_id(id))
+                        .map(|(commit, _)| Fault::BadCommit(commit)),
+                )
+                .collect::<Vec<_>>()
+        })?;
+        let mut of_base = not_given(&git, Commit::Base, base);
+        let good_base = of_base.is_none().then_some(base);
+        let base_tree = good_base.and_then(|base| git.tree_of(base).ok());
+        let mut facts = Facts::default();
+        let (mut members, mut of_members) = (vec![], vec![]);
+        for (place, one) in ready.iter().enumerate() {
+            match read_member(&git, good_base, member(place), one) {
+                Ok(found) => members.extend(found),
+                Err(found) => of_members.extend(found),
             }
         }
-        Ok(Batch {
-            joiner: TreeJoiner::new(root, &base.tree).map_err(of_base())?,
-            base,
-            members,
-            facts,
-        })
+        if let Some(tree) = &base_tree {
+            for one in &members {
+                let moved = Move {
+                    from: one.own_base.clone(),
+                    to: tree.clone(),
+                };
+                if moved.from == moved.to || facts.moves.contains_key(&moved) {
+                    continue;
+                }
+                match git.paths_between(&moved.from, &moved.to) {
+                    Ok(paths) => {
+                        facts.moves.insert(moved, paths);
+                    }
+                    Err(_) => of_base = Some(Fault::Unread(Commit::Base)),
+                }
+            }
+        } else if good_base.is_some() {
+            of_base = Some(Fault::Unread(Commit::Base));
+        }
+        match base_tree {
+            Some(tree) if of_base.is_none() && of_members.is_empty() => Ok(Batch {
+                git,
+                base: Base {
+                    commit: base.to_owned(),
+                    tree,
+                },
+                members,
+                facts,
+            }),
+            _ => Err(of_base.into_iter().chain(of_members).collect()),
+        }
     }
 
     pub fn base(&self) -> &Base {
@@ -148,30 +171,43 @@ impl Batch {
         }
     }
 
-    /// A member in conflict also joins each tree that a member joined so far, so that the decision
-    /// proves no cause that Git contradicts.
+    /// A member in conflict also joins each tree on the walk to the tree of that conflict, so that
+    /// the decision proves no cause that Git contradicts.
     fn join(&mut self, asked: Join) -> Result<(), Fault> {
         let joined = self.made(&asked)?;
-        if matches!(joined, Joined::Conflict { .. }) {
-            let trees: BTreeSet<String> = self
-                .facts
-                .joins
-                .keys()
-                .map(|join| join.onto.clone())
-                .collect();
-            for onto in trees {
+        let conflict = matches!(joined, Joined::Conflict { .. });
+        let mut made = vec![(asked.clone(), joined)];
+        if conflict {
+            for onto in self.walk_to(&asked) {
                 let earlier = Join {
                     onto,
                     member: asked.member.clone(),
                 };
                 if earlier != asked && !self.facts.joins.contains_key(&earlier) {
                     let joined = self.made(&earlier)?;
-                    self.facts.joins.insert(earlier, joined);
+                    made.push((earlier, joined));
                 }
             }
         }
-        self.facts.joins.insert(asked, joined);
+        self.facts.joins.extend(made);
         Ok(())
+    }
+
+    /// The trees from which joins of the members before this one lead to the tree that it joins.
+    fn walk_to(&self, asked: &Join) -> BTreeSet<String> {
+        let place = |branch: &Branch| self.members.iter().position(|one| one.branch == *branch);
+        let mut found = BTreeSet::new();
+        let mut open = vec![(asked.onto.as_str(), place(&asked.member))];
+        while let Some((tree, before)) = open.pop() {
+            for (join, joined) in &self.facts.joins {
+                let own = place(&join.member);
+                let leads = matches!(joined, Joined::Tree(made) if made == tree) && own < before;
+                if leads && found.insert((join.onto.as_str(), own)) {
+                    open.push((&join.onto, own));
+                }
+            }
+        }
+        found.into_iter().map(|(tree, _)| tree.to_owned()).collect()
     }
 
     fn made(&self, join: &Join) -> Result<Joined, Fault> {
@@ -181,7 +217,7 @@ impl Batch {
             .position(|one| one.branch == join.member)
             .ok_or(Fault::NotJoined(Commit::Base))?;
         let Member { own_base, tree, .. } = &self.members[place];
-        match self.joiner.join(own_base, &join.onto, tree) {
+        match self.git.join(own_base, &join.onto, tree) {
             Ok(TreeJoin::Tree(tree)) => Ok(Joined::Tree(tree)),
             Ok(TreeJoin::Conflict(paths)) => Ok(Joined::Conflict { paths }),
             Err(_) => Err(Fault::NotJoined(member(place))),
@@ -193,42 +229,55 @@ fn member(place: usize) -> Commit {
     Commit::Member(u32::try_from(place).map_or(u32::MAX, |place| place.saturating_add(1)))
 }
 
-/// The merge base of the base commit with each head, or every fault of the given commits.
-fn merge_bases(root: &Path, base: &str, ready: &[Ready]) -> Result<Vec<String>, Vec<Fault>> {
-    let mut faults = vec![];
-    let repository = git::repository(root).is_ok();
-    if !repository {
-        faults.push(Fault::NoRepository);
-    }
-    let fault_of = |commit: Commit, id: &str| {
-        if !forms::is_object_id(id) {
-            Some(Fault::BadCommit(commit))
-        } else if repository && git::resolve(root, id).ok().as_deref() != Some(id) {
-            Some(Fault::NotLocal(commit))
-        } else {
-            None
-        }
-    };
-    let base_fault = fault_of(Commit::Base, base);
-    faults.extend(base_fault);
-    let mut found = vec![];
-    for (place, one) in ready.iter().enumerate() {
-        let commit = member(place);
-        if let Some(fault) = fault_of(commit, one.head) {
-            faults.push(fault);
-        } else if repository && base_fault.is_none() {
-            match git::merge_base(root, base, one.head) {
-                Ok(merge_base) => found.push(merge_base),
-                Err(MergeBaseError::None) => faults.push(Fault::NoMergeBase(commit)),
-                Err(MergeBaseError::Several) => faults.push(Fault::SeveralMergeBases(commit)),
-                Err(MergeBaseError::BadCommit) => faults.push(Fault::BadCommit(commit)),
-                Err(MergeBaseError::Git(_)) => faults.push(Fault::Unread(commit)),
-            }
-        }
-    }
-    if faults.is_empty() {
-        Ok(found)
+fn not_given(git: &ObjectGit, commit: Commit, id: &str) -> Option<Fault> {
+    if !forms::is_object_id(id) {
+        Some(Fault::BadCommit(commit))
+    } else if !git.has_commit(id) {
+        Some(Fault::NotLocal(commit))
     } else {
-        Err(faults)
+        None
     }
+}
+
+/// With no good base there is no member, only the faults that the head has alone.
+fn read_member(
+    git: &ObjectGit,
+    base: Option<&str>,
+    commit: Commit,
+    one: &Ready,
+) -> Result<Option<Member>, Vec<Fault>> {
+    if let Some(fault) = not_given(git, commit, one.head) {
+        return Err(vec![fault]);
+    }
+    let own_base = base.map(|base| git.merge_bases(base, one.head));
+    let change = |own_base: &str| -> Result<_, GitError> {
+        let paths = git.paths_between(own_base, one.head)?;
+        Ok((git.tree_of(own_base)?, paths))
+    };
+    let (mut faults, mut changed) = (vec![], None);
+    let mut unread = false;
+    match own_base.as_ref().map(|found| found.as_deref()) {
+        None => {}
+        Some(Err(_)) => unread = true,
+        Some(Ok([])) => faults.push(Fault::NoMergeBase(commit)),
+        Some(Ok([own_base])) => changed = change(own_base).map_err(|_| unread = true).ok(),
+        Some(Ok(_)) => faults.push(Fault::SeveralMergeBases(commit)),
+    }
+    let tree = git.tree_of(one.head).map_err(|_| unread = true).ok();
+    if unread {
+        faults.push(Fault::Unread(commit));
+    }
+    if !faults.is_empty() {
+        return Err(faults);
+    }
+    Ok(tree.zip(changed).map(|(tree, (own_base, paths))| Member {
+        branch: Branch {
+            name: one.name.to_owned(),
+            head: one.head.to_owned(),
+        },
+        tree,
+        paths,
+        own_base,
+        passed_alone: one.passed_alone,
+    }))
 }
