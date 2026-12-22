@@ -21,6 +21,10 @@ LOSES = ENTRIES.replace("leaf 1.0.0\n", "")
 BOTH = ENTRIES.replace("leaf", "twig")
 RANGE_FORM = ENTRIES.replace("  dep 1.0.0", "  dep ^1.0.0")
 PLAN = "features/bump/PLAN.md"
+OPEN_PLAN = "features/open/PLAN.md"
+DONE_PLAN = "features/done/PLAN.md"
+READY = "# Plan\n\nStatus: Ready\n"
+OTHER = "# Other work\n\nStatus: Ready\n\nIt adds a screen.\n"
 SOURCE = "src/app.py"
 
 
@@ -48,8 +52,10 @@ BASE = {
     ".github/package-lock.json": ENTRIES,
     "AGENTS.md": "# Rules\n",
     SOURCE: "VALUE = 1\n",
+    OPEN_PLAN: OTHER,
+    DONE_PLAN: OTHER.replace("Ready", "Complete"),
 }
-BUMPED = {"package.json": manifest("1.0.1"), PLAN: "# Plan\n"}
+BUMPED = {"package.json": manifest("1.0.1"), PLAN: READY}
 
 
 def write(root: Path, files: dict[str, str | None]) -> None:
@@ -79,7 +85,7 @@ def test_a_lock_that_gains_or_loses_entries_still_needs_a_plan(
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     files: dict[str, str | None] = {"package.json": manifest("1.0.1"), LOCK: lock}
     if planned:
-        files[PLAN] = "# Plan\n"
+        files[PLAN] = READY
     root, base = changed(tmp_path, files)
     assert not dependency_bump_needs_no_plan(root, base, set(files))
     if not planned:
@@ -93,7 +99,7 @@ EXEMPT: dict[str, dict[str, str | None]] = {
     "gains and loses": {**BUMPED, LOCK: BOTH},
     "changed range form": {**BUMPED, LOCK: RANGE_FORM},
     "lock of any content": {**BUMPED, LOCK: "{{{ not a lock\n"},
-    "uv": {"pyproject.toml": pyproject("1.0.1"), "uv.lock": GAINS, PLAN: "# Plan\n"},
+    "uv": {"pyproject.toml": pyproject("1.0.1"), "uv.lock": GAINS, PLAN: READY},
     "root note and debt file": {
         **BUMPED,
         LOCK: GAINS,
@@ -103,15 +109,25 @@ EXEMPT: dict[str, dict[str, str | None]] = {
     "added lock": {**BUMPED, "yarn.lock": ENTRIES},
     "removed lock": {**BUMPED, LOCK: None},
     "no plan": {"package.json": manifest("1.0.1"), LOCK: GAINS},
+    "plan of this change at the root": {
+        "package.json": manifest("1.0.1"),
+        LOCK: GAINS,
+        "PLAN.md": READY,
+    },
+    "plan that the change carries on": {
+        "package.json": manifest("1.0.1"),
+        LOCK: GAINS,
+        OPEN_PLAN: OTHER + "It also moves a version.\n",
+    },
     "lock by lines alone, no plan": {LOCK: ENTRIES.replace("1.0.0", "1.0.1")},
 }
 OWES: dict[str, dict[str, str | None]] = {
-    "lock alone beside a plan": {LOCK: GAINS, PLAN: "# Plan\n"},
+    "lock alone beside a plan": {LOCK: GAINS, PLAN: READY},
     "lock by lines alone beside a plan": {
         LOCK: ENTRIES.replace("1.0.0", "1.0.1"),
-        PLAN: "# Plan\n",
+        PLAN: READY,
     },
-    "plan alone": {PLAN: "# Plan\n"},
+    "plan alone": {PLAN: READY},
     "manifest with more than versions": {
         **BUMPED,
         "package.json": manifest("1.0.1", '"scripts": {"x": "y"}, '),
@@ -123,6 +139,27 @@ OWES: dict[str, dict[str, str | None]] = {
     "lock under a protected folder": {**BUMPED, ".github/package-lock.json": GAINS},
     "MCP file": {**BUMPED, LOCK: GAINS, ".mcp.json": mcp("1.0.1")},
     "new manifest": {**BUMPED, "tools/package.json": manifest("1.0.0")},
+    "file with only the name of a plan": {
+        **BUMPED,
+        LOCK: GAINS,
+        "features/notes/PLAN.md": "# Notes\n",
+    },
+    "plan name outside the plan folders": {
+        **BUMPED,
+        LOCK: GAINS,
+        "docs/PLAN.md": READY,
+    },
+    "finished plan of other work": {
+        **BUMPED,
+        LOCK: GAINS,
+        DONE_PLAN: OTHER.replace("Ready", "Complete") + "A new line.\n",
+    },
+    "open plan of other work, layout only": {
+        **BUMPED,
+        LOCK: GAINS,
+        OPEN_PLAN: OTHER.replace("\n\nIt adds", "\n\n\nIt adds"),
+    },
+    "removed plan of other work": {**BUMPED, LOCK: GAINS, OPEN_PLAN: None},
 }
 
 
