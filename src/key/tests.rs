@@ -71,6 +71,12 @@ impl Project {
     fn read(&self) -> Result<(), Unnamed> {
         let closure = BTreeSet::from(["start".to_owned()]);
         settings(&self.root, ["start"].into_iter(), &closure)?;
+        let linked = ["start/tsconfig.json", "start/jsconfig.json"]
+            .into_iter()
+            .filter(|file| fs::symlink_metadata(self.root.join(file)).is_ok())
+            .map(str::to_owned)
+            .collect();
+        regular_files(&self.root, &linked)?;
         let disk = Disk::tree(&self.top, Path::new("app"), None)?;
         disk.fault().cloned().map_or(Ok(()), Err)
     }
@@ -98,17 +104,7 @@ fn a_linked_setting_is_read_only_when_it_ends_in_a_repository_file() -> Fine {
             let found = project.read();
             if !reads {
                 let cause = found.err().ok_or_else(|| format!("{case}: accepted"))?;
-                let start = match (name, kind) {
-                    ("tsconfig.json" | "jsconfig.json", "link to a special file") => {
-                        "store/socket is not a regular file".to_owned()
-                    }
-                    (
-                        "tsconfig.json" | "jsconfig.json",
-                        "link to nothing" | "link out of the repository" | "link into .git",
-                    ) => format!("R2: the link app/{path} points"),
-                    _ => path,
-                };
-                assert!(cause.0.starts_with(&start), "{case}: {}", cause.0);
+                assert!(cause.0.starts_with(&path), "{case}: {}", cause.0);
                 continue;
             }
             let target = project.top.join("store").join(name);
