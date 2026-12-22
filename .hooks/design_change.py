@@ -18,20 +18,25 @@ SETTINGS = "hard-eng.gates.json"
 DESIGN_HEADER = (
     "HE-UI-SOURCE: A person says yes to each new library part and library folder. "
     "Autonomous work can use each part that UI-LIBRARY.md lists. "
-    "It cannot approve a new part or folder."
+    "It cannot approve a new part or folder. "
+    "The rules are in .agents/skills/he/references/ui-source.md."
 )
 YES_STEP = (
-    "In a web library, a name that draws nothing on the screen belongs in a `.ts` file. "
-    "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
-    "When a person can answer, show them a picture and ask. "
-    "Then write their answer in ux_reference: "
+    "In a web library, move each name that draws nothing on the screen to a `.ts` file. "
+    "With no person to answer, remove the new part and use the other parts in UI-LIBRARY.md. "
+    "List the part that you want in the plan. "
+    "When a person can answer, show them a picture of the part and ask. "
+    "Then write their answer in the ux_reference section of the plan: "
     '`Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`'
 )
-ENTRY_STEP = "Add one for each file to the `Controls:` line of the plan."
+ENTRY_STEP = (
+    "Add one for each file to the `Controls:` line of the plan: "
+    "<control> — new `<file>` — mockup ![<name>](<image in the repository>)"
+)
 FOLDER_STEP = (
-    "Remove the entry, or ask the person. "
-    "After a yes, add this row to Sources + coverage in the plan: "
-    "- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer>"
+    "Remove the entry, or show the person the folder and ask. "
+    "After a yes, add this row to the Sources + coverage section of the plan: "
+    "- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer, such as chat of 2026-12-22>"
 )
 
 
