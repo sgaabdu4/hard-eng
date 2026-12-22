@@ -47,13 +47,21 @@ pub fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The name of a branch, a member, a join, a job, a provider, a rule or a row.
+/// The name of a branch, a member, a join, a rule, a row or a job of a batch.
 pub fn is_name(text: &str) -> bool {
     text.len() <= 128
         && text.starts_with(|c: char| c.is_ascii_alphanumeric())
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || NAME_MARKS.contains(c))
+}
+
+pub fn is_digest(_: &str) -> bool {
+    false
+}
+
+pub fn is_job_or_provider_name(_: &str) -> bool {
+    false
 }
 
 pub fn is_test_name(text: &str) -> bool {
