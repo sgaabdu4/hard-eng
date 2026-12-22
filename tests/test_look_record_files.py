@@ -139,7 +139,8 @@ def test_each_record_names_the_pictures_of_its_own_run(
         path = at.path(images)
         before = path.read_bytes() if path.exists() else b""
         record = at.run(images)
+        names = [str(entry["file"]) for entry in cast(list[Record], record["images"])]
+        wanted = [image.name for image in images]
         if path.read_bytes() == before:
-            continue
-        names = [entry["file"] for entry in cast(list[Record], record["images"])]
-        assert names == [image.name for image in images]
+            names, wanted = sorted(names), sorted(wanted)
+        assert names == wanted
