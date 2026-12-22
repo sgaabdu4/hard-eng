@@ -5,7 +5,8 @@ use std::path::Path;
 pub(super) fn dependencies(root: &Path) -> Option<Vec<Dependency>> {
     let is_there = |name| fs::symlink_metadata(root.join(name)).is_ok();
     if !is_there("bun.lock") {
-        return (!is_there("bun.lockb")).then(Vec::new);
+        let is_unknown = is_there("bun.lockb") || is_there("node_modules");
+        return (!is_unknown).then(Vec::new);
     }
     let text = String::from_utf8(crate::git::read_project_file(root, "bun.lock")?).ok()?;
     let lock = crate::plain::object(&text).ok()?;
