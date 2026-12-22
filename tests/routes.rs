@@ -754,6 +754,13 @@ fn judge_apart(table: &str, rows: &[(String, Value, Value, Reach)]) -> Fine {
         if found != Some(*reach) {
             wrong.push(format!("{name}: expected {reach:?}, found {found:?}"));
         }
+        for side in [&base, &head] {
+            let closure = with_dependencies(side, &BTreeSet::from([APP.to_owned()]));
+            let is_reached = closure.is_ok_and(|dirs| dirs.contains(LONE));
+            if is_reached != (*reach == Every) {
+                wrong.push(format!("{name}: one side alone gives another result"));
+            }
+        }
     }
     assert!(
         wrong.is_empty(),
@@ -1016,6 +1023,11 @@ fn an_entry_is_free_only_in_a_form_of_the_closed_list() -> Fine {
                 Every,
             ),
             (
+                "link by value with an unread end",
+                json!({"left": "workspace:plain@file:x"}),
+                Every,
+            ),
+            (
                 "link by value and name",
                 json!({"left": "workspace:plain@^1.0.0"}),
                 Free,
@@ -1052,6 +1064,8 @@ fn a_key_that_is_an_alias_of_a_workspace_package_is_not_free() -> Fine {
             rows.push((name, root, uses("1.0.0"), reach));
         }
     }
+    let root = json!({"overrides": {"left": "2.0.0"}, "dependencies": {"a": 1, "left": ALIAS}});
+    rows.push(("unread root".to_owned(), root, uses("1.0.0"), Every));
     judge_apart("known-alias", &rows)
 }
 
