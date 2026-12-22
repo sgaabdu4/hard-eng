@@ -33,3 +33,10 @@ def other_artifact_pins(written: str, found: str) -> dict[str, str]:
     lines = zip(written.split("\n"), found.split("\n"), strict=False)
     pins = (ARTIFACT_LINE.fullmatch(line) for own, line in lines if line != own)
     return {pin[2]: pin[1] for pin in pins if pin}
+
+
+def without_step(content: str, step: str, upload: str) -> str:
+    """The workflow without the first copy of this generated step, whichever full upload pin the copy has; a copy with another change stays."""
+    start = max(content.find(step.partition("        uses:")[0]), 0)
+    pin = other_artifact_pins(step, content[start:]).get("upload", upload)
+    return content.replace(step.replace(upload, pin), "", 1)
