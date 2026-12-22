@@ -7,7 +7,7 @@ from decision_lines import answered_names, normal, owner_quotes, scan_decisions
 from gate_config import changed_files
 from generated_marks import generated_sources
 from plan_controls import new_part
-from plan_coverage import changed_plans
+from plan_coverage import changed_plans, plan_records_yes
 from plan_texts import batch_git_texts
 from plans import _is_test as is_test_path
 from plans import _parse_sections, default_branch_point
@@ -16,15 +16,20 @@ from ui_library import component_files, library_entry, parts_by_language
 
 SETTINGS = "hard-eng.gates.json"
 DESIGN_HEADER = (
-    "HE-UI-SOURCE: A person says yes to each new library part. "
+    "HE-UI-SOURCE: A person says yes to each new library part and library folder. "
     "Autonomous work can use each part that UI-LIBRARY.md lists. "
-    "It cannot approve a new part."
+    "It cannot approve a new part or folder."
 )
 YES_STEP = (
     "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
     "When a person can answer, show them a picture and ask. "
     "Then write their answer in ux_reference: "
     '`Decision: add "{part}" — asked "Add the new part {part}?", the owner said "yes" <YYYY-MM-DD>`'
+)
+FOLDER_STEP = (
+    "Remove the entry, or ask the person. "
+    "After a yes, add this row to Sources + coverage in the plan: "
+    "- Library folder: Proposal — add `{entry}` to ui_library; yes — user, <place of the answer>"
 )
 
 
@@ -119,6 +124,15 @@ def part_problems(
     return found
 
 
+def folder_problems(root: Path, names: set[str], added: list[str]) -> list[str]:
+    plans = changed_plans(root, names) if added else []
+    return [
+        f"{SETTINGS}: ui_library adds {entry} with no yes. {FOLDER_STEP.format(entry=entry)}"
+        for entry in added
+        if not plan_records_yes(plans, f"`{entry}`")
+    ]
+
+
 def design_problems(
     root: Path, changed: set[str], base: str | None, library: list[str]
 ) -> list[str]:
@@ -131,4 +145,5 @@ def design_problems(
     if not before:
         return []
     added = added_parts(root, point, names, library, before)
-    return part_problems(root, names, added) if added else []
+    found = folder_problems(root, names, [e for e in library if e not in before])
+    return [*found, *(part_problems(root, names, added) if added else [])]
