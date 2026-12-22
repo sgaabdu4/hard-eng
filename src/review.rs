@@ -137,10 +137,14 @@ impl Decline {
 }
 
 fn plain_path(file: &str) -> Result<(), Fault> {
-    let plain = file.trim() == file
-        && !file.contains(|c: char| c.is_control() || c == '\\')
-        && !file.split('/').any(|part| matches!(part, "" | "." | ".."));
-    if plain {
+    let known = |c: char| c.is_ascii_alphanumeric() || " ._-+@~#%=,()[]{}!$&'".contains(c);
+    let plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part.chars().all(known)
+            && !part.starts_with(' ')
+            && !part.ends_with(' ')
+    };
+    if file.split('/').all(plain) {
         Ok(())
     } else {
         Err(Fault::BadPath(file.into()))
