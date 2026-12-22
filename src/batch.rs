@@ -139,7 +139,7 @@ pub fn next(base: &Base, members: &[Member], facts: &Facts) -> Answer {
     loop {
         let Round { kept, aside } = match join_all(base, members, facts, &failed) {
             Ok(round) => round,
-            Err(missing) => return Answer::Join(missing),
+            Err(answer) => return answer,
         };
         let Some(whole) = kept.last() else {
             return Answer::Nothing {
@@ -174,6 +174,7 @@ struct Kept<'a> {
     index: usize,
     member: &'a Member,
     tree: &'a str,
+    changed: bool,
 }
 
 struct Round<'a> {
@@ -186,43 +187,30 @@ fn join_all<'a>(
     members: &'a [Member],
     facts: &'a Facts,
     failed: &BTreeMap<usize, Aside>,
-) -> Result<Round<'a>, Join> {
+) -> Result<Round<'a>, Answer> {
     let mut kept: Vec<Kept> = Vec::new();
     let mut aside = failed.clone();
     for (index, member) in members.iter().enumerate() {
         if failed.contains_key(&index) {
             continue;
         }
+        let onto = tip(base, &kept);
         let join = Join {
-            onto: kept
-                .last()
-                .map_or(base.tree.as_str(), |one| one.tree)
-                .into(),
+            onto: onto.into(),
             member: member.branch.clone(),
         };
         match facts.joins.get(&join) {
-            None => return Err(join),
+            None => return Err(Answer::Join(join)),
             Some(Joined::Tree(tree)) => kept.push(Kept {
                 index,
                 member,
                 tree,
+                changed: tree != onto,
             }),
             Some(Joined::Conflict { paths }) => {
-                let changes = |list: &[String]| paths.iter().any(|path| list.contains(path));
-                let changers = kept.iter().filter(|one| changes(&one.member.paths));
-                let base_changes =
-                    base_move(base, member, facts).is_some_and(|moved| changes(moved));
-                aside.insert(
-                    index,
-                    Aside {
-                        member: member.branch.clone(),
-                        cause: Cause::Paths(paths.clone()),
-                        with: with(changers, base_changes, |members, base| With::Each {
-                            members,
-                            base,
-                        }),
-                    },
-                );
+                let cause = Cause::Paths(paths.clone());
+                let found = set_aside(base, members, facts, &kept, index, cause)?;
+                aside.insert(index, found);
             }
         }
     }
@@ -255,30 +243,89 @@ fn first_bad(
     {
         return Err(Answer::BaseFails { jobs: jobs.clone() });
     }
-    let bad = &kept[failing - 1];
-    let aside = Aside {
-        member: bad.member.branch.clone(),
-        cause: Cause::Jobs(jobs.to_vec()),
-        with: with(
-            kept[..failing - 1].iter(),
-            bad.member.own_base != base.tree,
-            |members, base| With::OneOf { members, base },
-        ),
-    };
-    Ok((bad.index, aside))
+    let index = kept[failing - 1].index;
+    let cause = Cause::Jobs(jobs.to_vec());
+    set_aside(base, members, facts, &kept[..failing - 1], index, cause).map(|aside| (index, aside))
 }
 
-fn with<'a>(
-    kept: impl Iterator<Item = &'a Kept<'a>>,
-    base: bool,
-    many: fn(Vec<String>, bool) -> With,
-) -> With {
-    let names: Vec<String> = kept.map(|one| one.member.branch.name.clone()).collect();
-    match (names.as_slice(), base) {
-        ([], _) => With::Base,
-        ([one], false) => With::Member(one.clone()),
-        _ => many(names, base),
+fn set_aside(
+    base: &Base,
+    members: &[Member],
+    facts: &Facts,
+    kept: &[Kept],
+    index: usize,
+    cause: Cause,
+) -> Result<Aside, Answer> {
+    let member = &members[index];
+    let built_here = member.own_base == base.tree;
+    if built_here && tip(base, kept) == base.tree {
+        return Err(Answer::Refused(refuse(
+            &subject(index, member),
+            [(true, Fault::AgainstOwnBase)],
+        )));
     }
+    let can_cause = |changed: &[String]| match &cause {
+        Cause::Jobs(_) => true,
+        Cause::Paths(paths) => changed
+            .iter()
+            .any(|one| paths.iter().any(|path| touch(one, path))),
+    };
+    let possible = names(
+        kept.iter()
+            .filter(|one| one.changed && can_cause(&one.member.paths)),
+    );
+    let base_possible = !passes_here(base, members, facts, member)
+        && base_move(base, member, facts).is_some_and(|moved| can_cause(moved));
+    let with = match (possible.as_slice(), base_possible) {
+        ([], true) => With::Base,
+        ([one], false) => With::Member(one.clone()),
+        ([], false) => With::OneOf {
+            members: names(kept.iter()),
+            base: !built_here,
+        },
+        ([_, ..], base) => match &cause {
+            Cause::Paths(_) => With::Each {
+                members: possible,
+                base,
+            },
+            Cause::Jobs(_) => With::OneOf {
+                members: possible,
+                base,
+            },
+        },
+    };
+    Ok(Aside {
+        member: member.branch.clone(),
+        cause,
+        with,
+    })
+}
+
+fn names<'a>(kept: impl Iterator<Item = &'a Kept<'a>>) -> Vec<String> {
+    kept.map(|one| one.member.branch.name.clone()).collect()
+}
+
+fn tip<'a>(base: &'a Base, kept: &[Kept<'a>]) -> &'a str {
+    kept.last().map_or(base.tree.as_str(), |one| one.tree)
+}
+
+fn touch(one: &str, other: &str) -> bool {
+    let holds = |folder: &str, path: &str| {
+        path.strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    one == other || holds(one, other) || holds(other, one)
+}
+
+fn passes_here(base: &Base, members: &[Member], facts: &Facts, member: &Member) -> bool {
+    let alone = Join {
+        onto: base.tree.clone(),
+        member: member.branch.clone(),
+    };
+    matches!(
+        facts.joins.get(&alone),
+        Some(Joined::Tree(tree)) if result(tree, members, facts) == Some(&Checked::Passed)
+    )
 }
 
 fn base_move<'a>(base: &Base, member: &Member, facts: &'a Facts) -> Option<&'a Vec<String>> {
@@ -307,7 +354,7 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
         ],
     ));
     for (index, member) in members.iter().enumerate() {
-        found.extend(member_faults(index + 1, member, base, members, facts));
+        found.extend(member_faults(index, member, base, members, facts));
     }
     for (moved, paths) in &facts.moves {
         found.extend(refuse(
@@ -343,8 +390,15 @@ fn refuse(subject: &Subject, faults: impl IntoIterator<Item = (bool, Fault)>) ->
         .collect()
 }
 
+fn subject(index: usize, member: &Member) -> Subject {
+    Subject::Member {
+        place: index + 1,
+        branch: member.branch.clone(),
+    }
+}
+
 fn member_faults(
-    place: usize,
+    index: usize,
     member: &Member,
     base: &Base,
     members: &[Member],
@@ -357,10 +411,7 @@ fn member_faults(
     let own_base_is_tree = is_object(&member.own_base);
     let built_elsewhere = own_base_is_tree && is_object(&base.tree) && member.own_base != base.tree;
     refuse(
-        &Subject::Member {
-            place,
-            branch: member.branch.clone(),
-        },
+        &subject(index, member),
         [
             (!is_name(name), Fault::BadName),
             (!is_object(head), Fault::BadCommit),
