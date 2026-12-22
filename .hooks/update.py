@@ -639,11 +639,13 @@ def repair_installation(root: Path, previous: str) -> str:
         name: link for name, link in links.items() if link is not None
     }
     status = NO_NEWER
+    created = not (root / hook[0]).exists()
     if install_planned_hook(root, hook):
         status += "; installed the missing pre-push hook"
     status += hook_chain.install_worktree_hook(root)
     names = sorted({*missing, *added})
-    dirty = local_state(root, names) if names else []
+    own = {f"?? {hook[0]}", f"!! {hook[0]}"} if created else set()
+    dirty = [e for e in local_state(root, names) if e not in own] if names else []
     retire_local_generation(root)
     if not names:
         return status + "."
