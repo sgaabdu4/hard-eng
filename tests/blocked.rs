@@ -367,6 +367,7 @@ fn a_value_of_another_shape_is_refused_by_name() -> Outcome {
         "/causes/0",
         "/causes/0/type",
         "/causes/0/job",
+        "/causes/1/job",
         "/causes/1/provider",
         "/causes/1/kind",
         "/tree",
@@ -670,6 +671,9 @@ fn every_ascii_character_and_length_is_held_to_the_form_of_its_field() {
         let mut digests = runner_facts();
         digests.settings.clone_from(&text);
         assert_eq!(build(&digests).is_ok(), length == 64);
+        let mut inputs = runner_facts();
+        inputs.done[1].inputs.clone_from(&text);
+        assert_eq!(build(&inputs).is_ok(), length == 64);
         assert_eq!(holds_as_names(&text), (1..=64).contains(&length));
     }
     for (text, holds) in [
@@ -708,6 +712,74 @@ fn holds_as_names(text: &str) -> bool {
     });
     assert_eq!(held, [(held[0].0, held[0].0); 4], "{text:?}");
     held[0].0
+}
+
+#[test]
+fn every_char_value_is_held_to_the_form_of_a_name_at_each_place() {
+    let holds = |name: String| {
+        let found = answer(&Uses::Model { approved: &[name] }, &[]);
+        found != Err(Fault::ProviderName)
+    };
+    for mark in '\0'..=char::MAX {
+        let is_plain = matches!(mark, 'a'..='z' | '0'..='9');
+        assert_eq!(holds(mark.into()), is_plain, "alone {mark:?}");
+        assert_eq!(holds(format!("{mark}a")), is_plain, "first {mark:?}");
+        assert_eq!(holds(format!("a{mark}")), is_plain, "last {mark:?}");
+        let is_inner = is_plain || mark == '-';
+        assert_eq!(holds(format!("a{mark}a")), is_inner, "middle {mark:?}");
+    }
+}
+
+#[test]
+fn every_char_value_is_held_to_the_form_of_a_digest() {
+    let known = lists();
+    let mut shape = runner_facts();
+    for mark in '\0'..=char::MAX {
+        let rest = 64 - mark.len_utf8();
+        let before = u32::from(mark) as usize % (rest + 1);
+        let text = format!("{}{mark}{}", "a".repeat(before), "a".repeat(rest - before));
+        shape.settings = text;
+        let is_hex = matches!(mark, 'a'..='f' | '0'..='9');
+        match Blocked::new(shape, &known.known()) {
+            Ok(record) => {
+                assert!(is_hex, "{mark:?}");
+                shape = record.facts().clone();
+            }
+            Err(problem) => {
+                assert!(!is_hex, "{mark:?}");
+                assert_eq!(problem, Problem::Value("settings"), "{mark:?}");
+                shape = runner_facts();
+            }
+        }
+    }
+}
+
+#[test]
+fn each_problem_has_its_sentence() {
+    for (problem, text) in [
+        (
+            Problem::NotObject,
+            "the blocked record is not one JSON object",
+        ),
+        (
+            Problem::UnknownField,
+            "the blocked record has an unknown field",
+        ),
+        (
+            Problem::Missing("left.job"),
+            "the blocked record lacks `left.job`",
+        ),
+        (
+            Problem::Repeated("done.job"),
+            "the blocked record repeats `done.job`",
+        ),
+        (
+            Problem::Value("tree"),
+            "the blocked record has a refused value in `tree`",
+        ),
+    ] {
+        assert_eq!(problem.to_string(), text);
+    }
 }
 
 #[test]
@@ -891,25 +963,28 @@ fn a_used_up_provider_gives_the_next_approved_one_and_the_last_gives_blocked() {
 
 #[test]
 fn a_stopped_runner_keeps_the_last_model_cause_of_each_approved_provider() {
-    let list = approved(3);
     let stop = |name: &str, kind| Attempt::Stopped(model(name, kind));
-    assert_eq!(
-        answer(
-            &Uses::Model { approved: &list },
-            &[
-                stop("provider-b", Kind::Quota),
-                stop("provider-z", Kind::Quota),
-                stop("provider-a", Kind::Connection),
-                stop("provider-a", Kind::SignIn),
-                Attempt::Stopped(runner("review")),
-            ]
-        ),
-        Ok(Answer::Blocked(vec![
-            runner("review"),
-            model("provider-a", Kind::SignIn),
-            model("provider-b", Kind::Quota),
-        ]))
-    );
+    for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2]] {
+        let list = order.map(|place| approved(3)[place].clone());
+        assert_eq!(
+            answer(
+                &Uses::Model { approved: &list },
+                &[
+                    stop("provider-b", Kind::Quota),
+                    stop("provider-z", Kind::Quota),
+                    stop("provider-a", Kind::Connection),
+                    stop("provider-a", Kind::SignIn),
+                    Attempt::Stopped(runner("review")),
+                ]
+            ),
+            Ok(Answer::Blocked(vec![
+                runner("review"),
+                model("provider-a", Kind::SignIn),
+                model("provider-b", Kind::Quota),
+            ])),
+            "{list:?}"
+        );
+    }
 }
 
 #[test]
@@ -1956,6 +2031,56 @@ fn a_record_that_cannot_be_read_is_refused_before_all_else() -> Outcome {
         case.settings = digest('9');
         case.provider = None;
         assert_eq!(resumed(&case), Handoff::Refused(Refusal::Unreadable));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bad_entry_on_the_approved_list_is_refused_with_no_provider_too() -> Outcome {
+    for shape in [runner_facts(), several_facts()] {
+        for place in [0, 1, 2] {
+            let mut case = case(&shape)?;
+            case.lists.approved.insert(place, "Bad Name".into());
+            case.provider = None;
+            assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_first_refusal_in_the_fixed_order_is_the_answer() -> Outcome {
+    let order = [
+        Refusal::Unreadable,
+        Refusal::Object,
+        Refusal::Settings,
+        Refusal::Job,
+        Refusal::Provider,
+    ];
+    for faults in 0..32_usize {
+        let has = |place: usize| faults & (1 << place) != 0;
+        let mut case = case(&model_facts(Kind::Quota))?;
+        if has(0) {
+            case.record.push('x');
+        }
+        if has(1) {
+            case.tree = "x".into();
+        }
+        if has(2) {
+            case.settings = digest('9');
+        }
+        if has(3) {
+            case.lists.jobs.push("Bad Name".into());
+        }
+        if has(4) {
+            case.provider = None;
+        }
+        let wanted = (0..5).find(|place| has(*place)).map(|place| order[place]);
+        let found = match resumed(&case) {
+            Handoff::Refused(why) => Some(why),
+            Handoff::Resume(_) => None,
+        };
+        assert_eq!(found, wanted, "{faults:05b}");
     }
     Ok(())
 }
