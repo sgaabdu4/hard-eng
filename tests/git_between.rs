@@ -301,6 +301,10 @@ fn decoded(name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(found)
 }
 
+/// The plain path set without the percent sign, which starts an encoded byte.
+const KEPT: &str =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-+@~#=,()[]{}!$&'";
+
 #[test]
 fn each_byte_of_a_file_name_has_one_plain_form_that_reads_back() -> Result<(), Box<dyn Error>> {
     let mut names = vec![b"a%20b".to_vec(), b"a b".to_vec(), b"  ".to_vec()];
@@ -338,6 +342,15 @@ fn each_byte_of_a_file_name_has_one_plain_form_that_reads_back() -> Result<(), B
     names.sort();
     assert_eq!(read, names);
     assert_eq!(names.len(), 254 * 5 - 2 + 3);
+    for byte in (1..=u8::MAX).filter(|byte| *byte != b'/') {
+        let kept = KEPT.as_bytes().contains(&byte);
+        let plain = if kept {
+            format!("mid{}dle", char::from(byte))
+        } else {
+            format!("mid%{byte:02X}dle")
+        };
+        assert!(found.contains_key(&plain), "{plain}");
+    }
     for (plain, kept) in [
         ("mid%2Edle", false),
         ("mid%dle", false),
