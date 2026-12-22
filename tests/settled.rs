@@ -587,6 +587,14 @@ fn each_value_of_a_settings_file_ends_inside_unless_its_name_is_free() -> Fine {
         let text = format!(r#"{{"extends":"../../base.json","compilerOptions":{{{options}}}}}"#);
         assert_eq!(read(text)?.is_ok(), is_inside, "{base} {options}");
     }
+    for (target, is_inside) in [("../../lib/*", true), ("../../../lib/*", false)] {
+        read(format!(
+            r#"{{"compilerOptions":{{"paths":{{"x":["{target}"]}}}}}}"#
+        ))?
+        .ok();
+        let below = hard_eng::tsc::settings(&repo.root.join("packages"), "app-one/tsconfig.json");
+        assert_eq!(below.is_ok(), is_inside, "{target}: {below:?}");
+    }
     Ok(())
 }
 
