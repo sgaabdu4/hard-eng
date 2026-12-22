@@ -920,7 +920,8 @@ fn only_the_known_jobs_are_named() {
 }
 
 #[test]
-fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_for_both_parts() {
+fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_for_both_parts()
+-> Result<(), Box<dyn Error>> {
     let calls = Cell::new(0);
     let connect = || {
         calls.set(calls.get() + 1);
@@ -955,11 +956,28 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
             0
         )
     );
+    let repo = repo("stage-run-no-host")?;
+    let root = repo.root.to_str().ok_or("scratch path")?;
+    let in_repo = ["--root", root, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&words, &get, &read, &connect),
+        run(&in_repo, &get, &read, &connect),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
+                "parts: check run, verify run".to_owned()
+            ],
+            0
+        )
+    );
+    assert_eq!(calls.get(), 1);
+    let missing = repo.root.join("missing");
+    let missing = missing.to_str().ok_or("scratch path")?;
+    let nowhere = ["--root", missing, "--base", B40, "--base-branch", BRANCH];
+    assert_eq!(
+        run(&nowhere, &get, &read, &connect),
+        (
+            vec![
+                "stage: refused, the project is not in a repository".to_owned(),
                 "parts: check run, verify run".to_owned()
             ],
             0
@@ -994,6 +1012,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
         assert_eq!((lines.len(), code), (1, 2), "{bad:?}");
     }
     assert_eq!(calls.get(), 1);
+    Ok(())
 }
 
 #[test]
@@ -1410,31 +1429,41 @@ fn a_base_branch_name_is_refused_for_each_character_outside_the_closed_set_at_ea
 }
 
 #[test]
-fn the_stage_command_outside_actions_says_none_and_writes_run_for_both_parts()
+fn the_stage_command_with_keep_outside_actions_says_none_and_writes_no_step_output()
 -> Result<(), Box<dyn Error>> {
     let dir = scratch::scratch("stage-run-command")?;
     let output = dir.join("output");
-    let out =
-        hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), Path::new("."))
-            .args([
-                "stage",
-                "--root",
-                ".",
-                "--base",
-                B40,
-                "--base-branch",
-                BRANCH,
-            ])
-            .env("GITHUB_OUTPUT", &output)
-            .output()?;
+    let out = hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), &dir)
+        .args(["stage", "--root", "proj", "--base", B40, "--base-branch"])
+        .args([BRANCH, "--keep", "replies"])
+        .env("GITHUB_OUTPUT", &output)
+        .output()?;
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(out.stdout)?,
         "stage: none, not-actions\nparts: check run, verify run\n"
     );
+    assert_eq!(String::from_utf8(out.stderr)?, "");
+    assert!(!output.exists());
+    assert!(!dir.join("replies").exists());
+    Ok(())
+}
+
+#[test]
+fn a_wrong_flag_gives_the_usage_on_stderr_alone_and_exit_2() -> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch("stage-run-usage")?;
+    let output = dir.join("output");
+    let out = hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), &dir)
+        .args(["stage", "--root", "proj", "--base", B40, "--base-branch"])
+        .args([BRANCH, "--bogus", "x"])
+        .env("GITHUB_OUTPUT", &output)
+        .output()?;
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(String::from_utf8(out.stdout)?, "");
     assert_eq!(
-        std::fs::read_to_string(&output)?,
-        hard_eng::stage_run::OUTPUTS
+        String::from_utf8(out.stderr)?,
+        "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]\n"
     );
+    assert!(!output.exists());
     Ok(())
 }
