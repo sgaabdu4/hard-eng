@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -31,6 +32,7 @@ pub struct Reply {
     pub pause: Duration,
     pub stall: Duration,
     pub short: bool,
+    pub release: Option<Receiver<()>>,
 }
 
 impl Reply {
@@ -43,6 +45,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            release: None,
         }
     }
 
@@ -55,6 +58,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            release: None,
         }
     }
 
@@ -67,6 +71,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            release: None,
         }
     }
 
@@ -79,6 +84,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            release: None,
         }
     }
 }
@@ -189,5 +195,8 @@ fn answer(
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.flush();
     std::thread::sleep(reply.stall);
+    if let Some(release) = &reply.release {
+        let _ = release.recv();
+    }
     let _ = stream.write_all(&reply.body);
 }
