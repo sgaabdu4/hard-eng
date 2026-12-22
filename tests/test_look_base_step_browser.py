@@ -1,7 +1,8 @@
-"""The step that `look` prints for two plain captures, run word for word in a shell with a real browser."""
+"""The step that `look` prints for two plain captures, run word for word with a real browser."""
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,10 +25,9 @@ STYLE = (
 LIST = "<main><h1>Orders</h1><ul><li>First order</li><li>Second order</li><li>Third order</li></ul></main>"
 
 
-def shell(root: Path, command: str) -> None:
+def run_printed(root: Path, command: str) -> None:
     done = subprocess.run(
-        command,
-        shell=True,
+        shlex.split(command),
         cwd=root,
         env=os.environ | {"PATH": PATH},
         capture_output=True,
@@ -71,7 +71,7 @@ def test_the_printed_commands_of_two_plain_pages_lead_to_a_passing_look(
 
     try:
         for name in ("a", "b"):
-            shell(
+            run_printed(
                 root,
                 f"python3 .hooks/hard-eng.py browser capture '{site}/{name}.html' --session {session()} --name {name}",
             )
@@ -91,7 +91,7 @@ def test_the_printed_commands_of_two_plain_pages_lead_to_a_passing_look(
         ]
         for number, command in enumerate(commands):
             fresh = command.replace("<fresh-name>", f"step-{number}")
-            shell(root, fresh.replace("<url>", site))
+            run_printed(root, fresh.replace("<url>", site))
             assert held() == others
         git(root, "switch", "-q", branch)
         monkeypatch.setenv("PATH", fakes)
