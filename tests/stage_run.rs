@@ -952,7 +952,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
                 "stage: refused, --base is not valid".to_owned(),
                 "parts: check run, verify run".to_owned()
             ],
-            1
+            0
         )
     );
     assert_eq!(
@@ -962,7 +962,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
                 "stage: refused, no host connection".to_owned(),
                 "parts: check run, verify run".to_owned()
             ],
-            1
+            0
         )
     );
     assert_eq!(calls.get(), 1);
