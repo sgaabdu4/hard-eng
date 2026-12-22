@@ -109,8 +109,8 @@ window.fetch = (input, init) => {
   log.push(entry);
   return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
-      (reply) => { markFirst(entry); entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
-      (error) => { markFirst(entry); entry.end = performance.now(); reject(error); },
+      (reply) => { markFirst(entry); entry.failed = reply.status >= 400; entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
+      (error) => { markFirst(entry); entry.failed = true; entry.end = performance.now(); reject(error); },
     );
   }));
 };
@@ -130,7 +130,7 @@ const emptyXhr = (xhr) => {
 proto.open = function (method, url, async = true, ...rest) {
   const state = { sync: async === false, headers: new Headers(), entry: null, method, url };
   states.set(this, state);
-  this.addEventListener("readystatechange", () => { if (this.readyState === 4 && state.entry) { markFirst(state.entry); state.entry.end = performance.now(); } });
+  this.addEventListener("readystatechange", () => { if (this.readyState === 4 && state.entry) { markFirst(state.entry); state.entry.failed ??= !this.status || this.status >= 400; state.entry.end = performance.now(); } });
   return realOpen.call(this, method, url, async, ...rest);
 };
 proto.setRequestHeader = function (name, value) {
@@ -248,7 +248,7 @@ def settle_script(storage: bool = False) -> str:
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are marked, with the words of each heading of the first screen (`__heFirst`)."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged, with a mark on one that failed; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are marked, with the words of each heading of the first screen (`__heFirst`)."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )
