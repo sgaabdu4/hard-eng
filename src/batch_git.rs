@@ -267,20 +267,16 @@ impl Batch {
         }
     }
 
-    /// As in the decision: the base moved under the member, and no check of the two alone passed.
+    /// As in the decision: not when the member and the base passed together. On the base that it
+    /// started from, that is the tree of the member.
     fn base_is_possible(&self, last: &Member) -> bool {
-        let moved = Move {
-            from: last.own_base.clone(),
-            to: self.base.tree.clone(),
-        };
-        let passed = match self.facts.joins.get(&self.on_base(last)) {
+        match self.facts.joins.get(&self.on_base(last)) {
             Some(Joined::Tree(tree)) => {
-                self.members.iter().any(|one| one.tree == *tree)
-                    || self.facts.checks.get(tree) == Some(&Checked::Passed)
+                self.members.iter().all(|one| one.tree != *tree)
+                    && self.facts.checks.get(tree) != Some(&Checked::Passed)
             }
-            _ => false,
-        };
-        self.facts.moves.contains_key(&moved) && !passed
+            _ => true,
+        }
     }
 
     fn pair(&mut self, join: Join) -> Result<Joined, Fault> {
