@@ -151,6 +151,8 @@ pub enum Reason {
     SharedId {
         first_row: usize,
     },
+    NotName,
+    NotTestName,
     NotRuleId,
     UnknownRule(String),
     NotPlainPath,
