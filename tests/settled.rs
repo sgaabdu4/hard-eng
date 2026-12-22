@@ -574,7 +574,7 @@ type Manifest = (&'static str, &'static str, bool, Option<&'static str>);
 
 fn run_manifest(&(name, package, is_committed, changed): &Manifest) -> Fine {
     let mut repo = ws::ready(&format!("settled-manifest-{name}"))?;
-    let file = format!("{package}/package.json");
+    let file = format!("{package}/package.json").replace("./", "");
     repo.edit(&file, |text| {
         text.replacen("\"private\"", "\"type\": \"module\",\n  \"private\"", 1)
     })?;
@@ -604,11 +604,12 @@ fn run_manifest(&(name, package, is_committed, changed): &Manifest) -> Fine {
 
 #[test]
 fn a_fault_in_the_manifest_of_a_picked_package_or_its_dependency_refuses_every_job() -> Fine {
-    let rows: [Manifest; 4] = [
+    let rows: [Manifest; 5] = [
         ("own", APP, false, Some(INVOICE)),
         ("alone", APP, false, None),
         ("dependent", APP, true, Some(MONEY)),
         ("dependency", "packages/shared", true, Some(INVOICE)),
+        ("root", ".", true, Some(INVOICE)),
     ];
     in_groups(&rows, |row| (row.0, run_manifest(row)))
 }
