@@ -74,7 +74,7 @@ pub struct Known<'a> {
     pub jobs: &'a [String],
 }
 
-/// Each text is a field of the schema, never a part of the input.
+/// Each text is a field of the schema or of `Known`, never a part of the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
     NotObject,
@@ -82,6 +82,7 @@ pub enum Problem {
     Missing(&'static str),
     Repeated(&'static str),
     Value(&'static str),
+    List(&'static str),
 }
 
 impl fmt::Display for Problem {
@@ -94,6 +95,7 @@ impl fmt::Display for Problem {
             Problem::Value(field) => {
                 write!(out, "the blocked record has a refused value in `{field}`")
             }
+            Problem::List(field) => write!(out, "the list `{field}` of now has a refused name"),
         }
     }
 }
@@ -456,10 +458,11 @@ impl<'a> Draft<'a> {
 
     /// The lists bind a record that is built. A record that is read may be older than the lists.
     fn check(&self, lists: Option<&Known<'_>>, found: &mut Problems) {
-        let is_job =
-            |name: &str| is_name(name) && lists.is_none_or(|known| holds(known.jobs, name));
-        let is_provider =
-            |name: &str| is_name(name) && lists.is_none_or(|known| holds(known.approved, name));
+        let is_on = |names: Option<&[String]>, name: &str| {
+            is_name(name) && names.is_none_or(|names| holds(names, name) || !are_names(names))
+        };
+        let is_job = |name: &str| is_on(lists.map(|known| known.jobs), name);
+        let is_provider = |name: &str| is_on(lists.map(|known| known.approved), name);
         let mut stopped = BTreeSet::new();
         let mut order = Vec::new();
         let mut is_runner_first = true;
@@ -511,6 +514,34 @@ impl<'a> Draft<'a> {
         }
         found.holds(can_hold && stopped.len() <= unnamed, Problem::Value("left"));
     }
+}
+
+fn are_names(names: &[String]) -> bool {
+    names.iter().all(|name| is_name(name))
+}
+
+/// The one door of the lists of now.
+fn list_faults(known: &Known<'_>) -> impl Iterator<Item = (Refusal, Problem)> {
+    let approved = Refusal::ProviderName("approved");
+    let jobs = Refusal::Job("jobs");
+    [
+        (known.approved, approved, Problem::List("approved")),
+        (known.jobs, jobs, Problem::List("jobs")),
+    ]
+    .into_iter()
+    .filter(|(names, _, _)| !are_names(names))
+    .map(|(_, refusal, problem)| (refusal, problem))
+}
+
+fn faults_now(known: &Known<'_>, inputs: &BTreeMap<String, String>) -> BTreeSet<Refusal> {
+    let mut why: BTreeSet<Refusal> = list_faults(known).map(|(refusal, _)| refusal).collect();
+    if !inputs.keys().all(|name| is_name(name)) {
+        why.insert(Refusal::Job("inputs"));
+    }
+    if !inputs.values().all(|inputs| is_digest(inputs)) {
+        why.insert(Refusal::Inputs);
+    }
+    why
 }
 
 fn holds(names: &[String], name: &str) -> bool {
@@ -569,21 +600,36 @@ impl Saved {
     }
 
     /// What to do while no provider is chosen. It is empty only when each listed job is kept.
-    pub fn next(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> Vec<Next> {
-        let work = self.work(now, inputs);
+    pub fn next(
+        &self,
+        now: &Known<'_>,
+        inputs: &BTreeMap<String, String>,
+    ) -> Result<Vec<Next>, Refused> {
         let is_model = |cause: &Cause| matches!(cause, Cause::Model { .. });
-        if !self.asks(now) || self.active_causes(now).any(is_model) {
-            return work.next;
-        }
-        let [_, _, approve, _, wait_or_choose] = ACTIONS;
-        let choose = if now.approved.is_empty() {
-            approve
+        let needs_provider = self.asks(now) && !self.active_causes(now).any(is_model);
+        let why = faults_now(now, inputs);
+        if why.is_empty() {
+            Ok(self.plan(now, needs_provider, self.can_start(now, inputs)))
         } else {
-            wait_or_choose
-        };
-        let free = !work.left_free.is_empty() || !work.again.iter().all(|job| self.waits(job));
-        let more = [can_run(free), &[choose]].concat();
-        actions(self.steps(now), &more)
+            let next = self.plan(now, needs_provider, false);
+            Err(Refused { why, next })
+        }
+    }
+
+    fn plan(&self, now: &Known<'_>, needs_provider: bool, can_start: bool) -> Vec<Next> {
+        let [_, _, approve, _, wait_or_choose] = ACTIONS;
+        let mut found = self.steps(now);
+        if needs_provider {
+            let can_choose = now.approved.iter().any(|name| is_name(name));
+            found.push(if can_choose { wait_or_choose } else { approve });
+        }
+        actions(found, can_run(can_start))
+    }
+
+    fn can_start(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> bool {
+        let work = self.work(now, inputs);
+        let is_held = |job: &String| self.asks(now) && self.waits(job);
+        !work.left_free.is_empty() || !work.again.iter().all(is_held)
     }
 
     fn active_causes(&self, now: &Known<'_>) -> impl Iterator<Item = &Cause> {
@@ -645,7 +691,7 @@ impl Saved {
 
 impl Blocked {
     pub fn new(facts: Facts, known: &Known<'_>) -> Result<Blocked, Problems> {
-        let mut found = Problems(BTreeSet::new());
+        let mut found = Problems(list_faults(known).map(|(_, problem)| problem).collect());
         let draft = Draft::of(&facts);
         draft.check(Some(known), &mut found);
         match draft.next() {
@@ -871,34 +917,45 @@ pub struct Work {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
     Resume(Work),
-    Refused(Refusal),
+    Refused(Refused),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `next` holds the steps that are true for the record and the lists of now.
+/// It has the left work only when a provider that is not approved is the one fault.
+/// It is empty when nothing is to do but the repair of `why`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub why: BTreeSet<Refusal>,
+    pub next: Vec<Next>,
+}
+
+/// Each text is a field of `Now` or of `Known`, never a part of the input.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Refusal {
-    Unreadable,
-    Object,
+    Unreadable(Problems),
+    Object(&'static str),
     Settings,
-    Job,
+    Job(&'static str),
+    Inputs,
+    ProviderName(&'static str),
     Provider,
 }
 
 impl Refusal {
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
-            Refusal::Unreadable => "unreadable-record",
-            Refusal::Object => "bad-object-id",
+            Refusal::Unreadable(_) => "unreadable-record",
+            Refusal::Object(_) => "bad-object-id",
             Refusal::Settings => "settings-not-approved",
-            Refusal::Job => "bad-job-name",
+            Refusal::Job(_) => "bad-job-name",
+            Refusal::Inputs => "bad-input-digest",
+            Refusal::ProviderName(_) => "bad-provider-name",
             Refusal::Provider => "provider-not-approved",
         }
     }
 }
 
 pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
-    let Ok(saved) = Blocked::from_json(record) else {
-        return Handoff::Refused(Refusal::Unreadable);
-    };
     let Now {
         tree,
         base,
@@ -908,20 +965,42 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         known,
         provider,
     } = now;
-    if !is_object(tree) || !is_object(base) || tree.len() != base.len() {
-        return Handoff::Refused(Refusal::Object);
+    let mut why = faults_now(known, inputs);
+    let saved = Blocked::from_json(record)
+        .map_err(|problems| why.insert(Refusal::Unreadable(problems)))
+        .ok();
+    if !is_object(tree) {
+        why.insert(Refusal::Object("tree"));
+    }
+    if !is_object(base) || (is_object(tree) && tree.len() != base.len()) {
+        why.insert(Refusal::Object("base"));
     }
     if !is_digest(settings) || settings != base_settings {
-        return Handoff::Refused(Refusal::Settings);
+        why.insert(Refusal::Settings);
     }
-    if !known.jobs.iter().all(|name| is_name(name)) {
-        return Handoff::Refused(Refusal::Job);
+    let needs_provider = saved.as_ref().is_some_and(|saved| saved.asks(known))
+        && !provider.is_some_and(|name| holds(known.approved, name));
+    match provider {
+        Some(name) if !is_name(name) => {
+            why.insert(Refusal::ProviderName("provider"));
+        }
+        Some(_) if !are_names(known.approved) => {}
+        Some(_) | None if needs_provider => {
+            why.insert(Refusal::Provider);
+        }
+        Some(_) | None => {}
     }
-    let approved = known.approved;
-    let is_approved = |name: &str| approved.iter().any(|listed| listed == name);
-    let is_unproven = saved.asks(known) && !provider.is_some_and(is_approved);
-    if !approved.iter().all(|name| is_name(name)) || is_unproven {
-        return Handoff::Refused(Refusal::Provider);
+    match saved {
+        Some(saved) if why.is_empty() => Handoff::Resume(saved.work(known, inputs)),
+        Some(saved) => {
+            let is_provider = why.iter().all(|fault| *fault == Refusal::Provider);
+            let can_start = is_provider && saved.can_start(known, inputs);
+            let next = saved.plan(known, needs_provider, can_start);
+            Handoff::Refused(Refused { why, next })
+        }
+        None => Handoff::Refused(Refused {
+            why,
+            next: Vec::new(),
+        }),
     }
-    Handoff::Resume(saved.work(known, inputs))
 }
