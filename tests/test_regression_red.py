@@ -757,8 +757,17 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             "`tests/test_a.py::test_x` passes on the code before the fix at `abc123456789`; it does not reproduce the bug."
         ]
 
+    quick_calls: list[tuple[Path, str, float | None]] = []
+
+    def fake_quick(root: Path, stage: str, since: float | None) -> list[str]:
+        quick_calls.append((root, stage, since))
+        return ["a wrong row"]
+
     repro_refused: list[object] = []
     monkeypatch.setattr("proof_owner.regression_red_problems", fake_red)
+    monkeypatch.setattr("proof_owner._quick_proofs", fake_quick, raising=False)
+    noted: dict[object, object] = {("regression rows", str(repository)): ([], None)}
+    monkeypatch.setitem(project_files.KEPT, "references", noted)
     _stub_finish_check(monkeypatch, repro_refused)
 
     lock_file = (repository / ".git/hard-eng-test-lock").open("w+")
@@ -791,6 +800,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             )
             process_group.clean_start(lock_file, repository, base, "Complete", partial)
             calls.clear()
+            quick_calls.clear()
             failed = process_group.finish_check(
                 lock_file,
                 repository,
@@ -800,7 +810,8 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 (quick, static, shard, gate, groups),
             )
             assert calls == ([(repository, base, shard)] if late else [])
-            assert failed is bool(late)
+            assert quick_calls == ([(repository, "Complete", 0.0)] if quick else [])
+            assert failed is (quick or bool(late))
 
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
