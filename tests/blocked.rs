@@ -43,7 +43,7 @@ impl Lists {
 fn lists() -> Lists {
     Lists {
         approved: approved(2),
-        jobs: ["lint", "types", "test", "review", "docs"]
+        jobs: ["lint", "types", "test", "review", "docs", "build"]
             .map(String::from)
             .into(),
     }
@@ -1467,6 +1467,50 @@ fn a_dropped_provider_strands_no_job() -> Outcome {
 }
 
 #[test]
+fn a_stopped_runner_holds_all_the_work_that_needs_the_blocked_part() -> Outcome {
+    let waiting = vec![left("test", true), left("review", true)];
+    let mut case = case(&facts(vec![runner("test")], waiting))?;
+    assert_eq!(
+        resumed(&case),
+        runs(&both_done(), &[], &["test", "review"], &[], &[START_RUNNER])
+    );
+    case.lists.jobs.retain(|job| job != "test");
+    assert_eq!(
+        resumed(&case),
+        runs(&both_done(), &[], &["review"], &[], &[START_RUNNER])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_model_cause_of_a_dropped_job_holds_the_other_waiting_work_and_asks_for_no_provider() -> Outcome
+{
+    for kind in KINDS {
+        let action = if kind == Kind::SignIn {
+            SIGN_IN
+        } else {
+            WAIT_OR_CHOOSE
+        };
+        let waiting = vec![left("review", true), left("test", true)];
+        let mut case = case(&facts(vec![model("provider-a", kind)], waiting))?;
+        case.lists.jobs.retain(|job| job != "review");
+        case.provider = None;
+        assert_eq!(
+            resumed(&case),
+            runs(&both_done(), &[], &["test"], &[], &[action]),
+            "{kind:?}"
+        );
+        case.lists.approved = vec!["provider-b".into()];
+        assert_eq!(
+            resumed(&case),
+            runs(&both_done(), &["test"], &[], &[], &[Next::DoLeftWork]),
+            "{kind:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_dropped_job_asks_for_no_provider_and_gives_no_action() -> Outcome {
     let mut shapes = vec![runner_facts()];
     shapes.extend(KINDS.map(model_facts));
@@ -1566,7 +1610,7 @@ fn stop_shapes() -> Vec<Vec<Stop>> {
     shapes
 }
 
-fn stopped_facts(stops: &[Stop], free_at: Option<usize>) -> Facts {
+fn stopped_facts(stops: &[Stop], free_at: Option<usize>, has_third: bool) -> Facts {
     let causes = stops
         .iter()
         .map(|stop| match stop.model {
@@ -1575,6 +1619,9 @@ fn stopped_facts(stops: &[Stop], free_at: Option<usize>) -> Facts {
         })
         .collect();
     let mut work = vec![left("test", true), left("review", true)];
+    if has_third {
+        work.push(left("build", true));
+    }
     if let Some(place) = free_at {
         work.insert(place, left("docs", false));
     }
@@ -1597,23 +1644,27 @@ impl Row<'_> {
         self.lists.approved.iter().any(|listed| listed == provider)
     }
 
+    fn waiting(&self) -> BTreeSet<&'static str> {
+        ["test", "review", "build"]
+            .into_iter()
+            .filter(|job| self.is_listed(job))
+            .collect()
+    }
+
     fn blocks(&self, stop: &Stop) -> bool {
-        self.is_listed(stop.job)
+        !self.waiting().is_empty()
             && stop
                 .model
                 .is_none_or(|(provider, _)| self.is_approved(provider))
     }
 
     fn part_of(&self, job: &str) -> &'static str {
-        let is_blocked = self
-            .stops
-            .iter()
-            .any(|stop| stop.job == job && self.blocks(stop));
+        let is_blocked = self.waiting().contains(job);
         match job {
             "lint" => "kept",
             "types" if self.types_kept => "kept",
             "docs" if self.has_free => "left_free",
-            _ if is_blocked => "left_blocked",
+            _ if is_blocked && self.stops.iter().any(|stop| self.blocks(stop)) => "left_blocked",
             _ => "again",
         }
     }
@@ -1666,17 +1717,14 @@ impl Row<'_> {
             let is_there = work.next.contains(&action);
             assert_eq!(is_there, self.waits_for(action), "{action:?} {work:?}");
         }
-        for job in &work.left_blocked {
-            let is_served = self.stops.iter().any(|stop| {
-                stop.job == job
-                    && match stop.model {
-                        None => work.next.contains(&START_RUNNER),
-                        Some((_, Kind::SignIn)) => work.next.contains(&SIGN_IN),
-                        Some(_) => work.next.contains(&WAIT_OR_CHOOSE),
-                    }
-            });
-            assert!(is_served, "{job} {work:?}");
-        }
+        let held: BTreeSet<&str> = work.left_blocked.iter().map(String::as_str).collect();
+        let has_step = work.next.iter().any(|action| *action != Next::DoLeftWork);
+        let wanted = if has_step {
+            self.waiting()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(held, wanted, "{work:?}");
     }
 
     fn hold_saved(&self, found: &[Next]) {
@@ -1689,10 +1737,9 @@ impl Row<'_> {
         let runs = |job: &String| {
             let part = self.part_of(job);
             let is_free = part == "left_free" || part == "again";
-            is_free && !(unserved && job == "review")
+            is_free && !(unserved && self.waiting().contains(job.as_str()))
         };
-        let has_waiting = self.is_listed("test") || self.is_listed("review");
-        assert!(!has_waiting || !found.is_empty());
+        assert!(self.waiting().is_empty() || !found.is_empty());
         for action in [START_RUNNER, SIGN_IN] {
             assert_eq!(found.contains(&action), self.waits_for(action), "{found:?}");
         }
@@ -1726,9 +1773,13 @@ fn in_order(found: &[Next]) -> bool {
 fn every_answer_follows_the_present_lists() -> Outcome {
     let mut count = 0;
     let mut refused = 0;
-    for stops in stop_shapes() {
-        for free_at in [None, Some(0), Some(1), Some(2)] {
-            let shape = stopped_facts(&stops, free_at);
+    let places = [None, Some(0), Some(1), Some(2)];
+    let shapes = stop_shapes()
+        .into_iter()
+        .flat_map(|stops| [false, true].map(|third| (stops.clone(), third)));
+    for (stops, has_third) in shapes {
+        for free_at in places {
+            let shape = stopped_facts(&stops, free_at, has_third);
             let mut case = case(&shape)?;
             for approved in [
                 &[][..],
@@ -1745,6 +1796,7 @@ fn every_answer_follows_the_present_lists() -> Outcome {
                         ("review", off & 1 == 0),
                         ("joined", off & 2 == 0),
                         ("docs", off & 4 == 0),
+                        ("build", has_third),
                         ("lint", true),
                         ("test", off & 8 == 0),
                     ]
@@ -1800,7 +1852,7 @@ fn every_answer_follows_the_present_lists() -> Outcome {
             }
         }
     }
-    assert_eq!((count, refused), (41_600, 14_400));
+    assert_eq!((count, refused), (83_200, 28_800));
     Ok(())
 }
 
@@ -1808,7 +1860,7 @@ fn every_answer_follows_the_present_lists() -> Outcome {
 fn an_empty_job_list_gives_no_work_no_action_and_asks_for_no_provider() -> Outcome {
     for stops in stop_shapes() {
         for free_at in [None, Some(0), Some(1), Some(2)] {
-            let mut case = case(&stopped_facts(&stops, free_at))?;
+            let mut case = case(&stopped_facts(&stops, free_at, true))?;
             case.lists.jobs.clear();
             for approved in [&[][..], &["provider-a"], &["provider-c", "provider-b"]] {
                 case.lists.approved = approved.iter().map(|name| (*name).into()).collect();
@@ -1934,22 +1986,23 @@ fn a_changed_base_never_makes_a_good_record_unreadable_and_decides_the_work() ->
                     .map(|(job, mark, _)| done(job, mark))
                     .collect();
                 assert_eq!(work.kept, kept, "{places:?}");
-                let waiting: Vec<&str> = [("review", a || b), ("test", has_runner)]
-                    .into_iter()
-                    .filter(|(job, is_blocked)| *is_blocked && listed(job))
-                    .map(|(job, _)| job)
-                    .collect();
+                let mut waiting = vec!["review", "test"];
+                waiting.retain(|job| listed(job));
+                let has_waiting = !waiting.is_empty();
+                if !(has_runner || a || b) {
+                    waiting.clear();
+                }
                 assert_eq!(work.left_blocked, waiting, "{places:?}");
                 let free: Vec<&str> = ["docs"].into_iter().filter(|job| listed(job)).collect();
                 assert_eq!(work.left_free, free, "{places:?}");
                 let next: Vec<Next> = [
-                    (has_runner && listed("test"), START_RUNNER),
-                    (a && listed("review"), SIGN_IN),
+                    (has_runner && has_waiting, START_RUNNER),
+                    (a && has_waiting, SIGN_IN),
                     (
                         case.lists.jobs.len() > kept.len() + waiting.len(),
                         Next::DoLeftWork,
                     ),
-                    (b && listed("review"), WAIT_OR_CHOOSE),
+                    (b && has_waiting, WAIT_OR_CHOOSE),
                 ]
                 .into_iter()
                 .filter_map(|(holds, action)| holds.then_some(action))
@@ -2167,20 +2220,24 @@ fn a_refused_resume_still_shows_what_to_do_by_the_lists_now() -> Outcome {
             &["docs", "review", "test"][..],
             &all[..],
         ),
-        (
-            &["provider-a", "provider-b"],
-            &["docs", "test"],
-            &[START_RUNNER, Next::DoLeftWork],
-        ),
+        (&["provider-a", "provider-b"], &["docs", "test"], &all),
         (&["provider-b"], &["docs"], &[Next::DoLeftWork]),
-        (&["provider-a"], &["review"], &[SIGN_IN]),
-        (&["provider-b"], &["review"], &[WAIT_OR_CHOOSE]),
+        (&["provider-a"], &["review"], &[START_RUNNER, SIGN_IN]),
+        (
+            &["provider-b"],
+            &["review"],
+            &[START_RUNNER, WAIT_OR_CHOOSE],
+        ),
         (&["provider-c"], &["test"], &[START_RUNNER]),
-        (&["provider-c"], &["review"], &[WAIT_OR_CHOOSE]),
+        (
+            &["provider-c"],
+            &["review"],
+            &[START_RUNNER, WAIT_OR_CHOOSE],
+        ),
         (
             &[],
             &["docs", "review"],
-            &[APPROVE_PROVIDER, Next::DoLeftWork],
+            &[START_RUNNER, APPROVE_PROVIDER, Next::DoLeftWork],
         ),
         (&["provider-a"], &["lint", "types"], &[]),
     ] {
