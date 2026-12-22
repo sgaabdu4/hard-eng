@@ -1505,7 +1505,7 @@ impl TreeJoiner {
             "--write-tree",
             "-z",
             "--name-only",
-            "--no-messages",
+            "--messages",
             &merge_base,
             onto,
             head,
@@ -1519,10 +1519,7 @@ impl TreeJoiner {
             .output()
             .map_err(cannot_start)?;
         let conflict = output.status.code() == Some(1);
-        let mut words = output
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|word| !word.is_empty());
+        let mut words = output.stdout.split(|byte| *byte == 0);
         let tree = words.next().map(utf8).transpose()?;
         let (true, Some(tree)) = (conflict || output.status.success(), tree) else {
             return Err(git_failed(&args, &output));
@@ -1537,9 +1534,35 @@ impl TreeJoiner {
             let own = labels.iter().find_map(|label| path.strip_suffix(label));
             own.map(str::to_owned).unwrap_or(path)
         };
-        let paths: BTreeSet<String> = words.map(own_name).collect();
+        let mut paths: BTreeSet<String> = words
+            .by_ref()
+            .take_while(|word| !word.is_empty())
+            .map(own_name)
+            .collect();
+        if paths.is_empty() {
+            paths.extend(conflict_message_paths(words)?);
+        }
         Ok(TreeJoin::Conflict(paths.into_iter().collect()))
     }
+}
+
+/// Each message of a join is a count, that many paths, a kind and a text.
+fn conflict_message_paths<'a>(
+    mut words: impl Iterator<Item = &'a [u8]>,
+) -> Result<Vec<String>, GitError> {
+    let mut found = vec![];
+    while let Some(count) = words.next().filter(|word| !word.is_empty()) {
+        let count: usize = utf8(count)?
+            .parse()
+            .map_err(|_| GitError("git merge-tree printed a message that cannot be read".into()))?;
+        let paths: Vec<&[u8]> = words.by_ref().take(count).collect();
+        let kind = words.next().unwrap_or_default();
+        if kind.starts_with(b"CONFLICT") {
+            found.extend(paths.into_iter().map(plain_path));
+        }
+        words.next();
+    }
+    Ok(found)
 }
 
 pub struct DetachedCheckout {
