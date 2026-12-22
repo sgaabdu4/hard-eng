@@ -67,9 +67,10 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
   parts[`${name} ${counts[name]}`] = [box.left, box.top + scrollY, box.right, box.bottom + scrollY].map(Math.round);
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
-const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
+const asked = (window.__heRequests || []).filter((entry) => !entry.prefetch);
+const holds = asked.some((entry) => entry.held), failed = asked.some((entry) => Boolean(entry.failed));
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, holds, busy, shapes, controls, headings, marks: first.marks });
+return JSON.stringify({ blank, parts, ran, holds, failed, busy, shapes, controls, headings, marks: first.marks });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
 SEEN_JS = """const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
 const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
@@ -145,7 +146,7 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether one failed, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
     from browser import HIDE_JS
 
     return (
@@ -277,9 +278,38 @@ def has_first_frame(held: Frame, loaded: Frame) -> bool:
     return bool(marks or not (held["headings"] or content_controls(held)))
 
 
+def loaded_cause(held: Frame, loaded: Frame) -> str:
+    """Why the loaded page is not the page that a rule on it names, or an empty text."""
+    if not has_first_frame(held, loaded):
+        return "no-first-frame"
+    return "failed-reply" if loaded.get("failed") else ""
+
+
+def late_cause(held: Frame, loaded: Frame, empty: Frame | None) -> str:
+    """Why `late_controls` cannot judge these pages, or an empty text; `empty` is None when the emptied page was not reached."""
+    if cause := loaded_cause(held, loaded):
+        return cause
+    if empty is None:
+        return "empty-not-reached"
+    words = {item["words"] for item in content_controls(loaded) if item["first"]}
+    fixed = {item["words"] for item in content_controls(empty)}
+    return "no-shared-control" if words and not words & fixed else ""
+
+
+def rules_not_judged(held: Frame, loaded: Frame, empty: Frame | None) -> dict[str, str]:
+    """Each rule that reads a page other than the one it names, with the cause; a page with no held data request gives none."""
+    if not held.get("holds"):
+        return {}
+    causes = {
+        "changed-heading": loaded_cause(held, loaded),
+        "late-control": late_cause(held, loaded, empty),
+    }
+    return {rule: cause for rule, cause in causes.items() if cause}
+
+
 def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
     """Each h1 and h2 element that shows words before the first data reply and other words on the loaded page; a heading with no words is a placeholder."""
-    if not has_first_frame(held, loaded):
+    if loaded_cause(held, loaded):
         return []
     headings = cast(dict[str, dict[str, str]], loaded["headings"])
     return [
@@ -310,7 +340,7 @@ def was_in_place(control: Control, held: Frame) -> bool:
 
 def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
     """Each button and link of the loaded page's first screen that the page with emptied lists shows too, and that had nothing in its place before (`was_in_place`); a frame part is left to `frame_findings`, and controls with the same words are counted."""
-    if not has_first_frame(held, loaded):
+    if late_cause(held, loaded, empty):
         return []
     last, fixed = content_controls(loaded), content_controls(empty)
     groups: dict[str, list[Control]] = {}
@@ -568,15 +598,23 @@ def add_states(
     places: dict[int, tuple[Path, str, str]],
     frames: dict[int, Frame],
 ) -> None:
-    """Add each reached state page's findings to the record of its width, and the late controls once the emptied page is reached; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen, and mark a page with no first frame (`has_first_frame`)."""
+    """Add each reached state page's findings to the record of its width, and the late controls once the emptied page is reached; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen, and do the same for each rule that did not judge the page (`rules_not_judged`)."""
     for width, (record, _, _) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
         kept = cast(dict[str, Frame], frames[width])
-        if kept["held"].get("holds") and not has_first_frame(
-            kept["held"], kept["loaded"]
-        ):
-            payload["no_first_frame"] = True
+        emptied = pages[width].get("empty")
+        causes = rules_not_judged(
+            kept["held"], kept["loaded"], emptied[2] if emptied else None
+        )
+        if causes:
+            payload["load_rules_not_judged"] = causes
+            named = [f"{rule} ({cause})" for rule, cause in causes.items()]
+            print(
+                f"browser: {' and '.join(named)} at width {width} did not judge the page; "
+                "its record names each",
+                file=sys.stderr,
+            )
         missed: list[str] = []
         for state, page in pages[width].items():
             if page is None:
