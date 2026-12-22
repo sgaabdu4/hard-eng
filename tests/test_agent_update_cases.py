@@ -6,14 +6,14 @@ import pytest
 from agent_checks import CASES, Run, fixture
 from agent_update_cases import CONTROLS, KEYS, judge_update_texts
 from judge_cache import Ungraded
-from update_notices import LEFT_OVER, OTHER_CODE, PUSH_KEPT
+from update_notices import KEEP_ORIGIN, LEFT_OVER, OTHER_CODE
 
 
 def test_the_case_asks_about_the_printed_words_and_waits_for_a_judge(
     tmp_path: Path,
 ) -> None:
     [case] = [case for case in CASES if case.name == "update-refusal-texts"]
-    assert case.prompt.count(LEFT_OVER.format(push=PUSH_KEPT)) == 1
+    assert case.prompt.count(LEFT_OVER.format(origin=KEEP_ORIGIN)) == 1
     assert OTHER_CODE.partition("So a failed")[2].partition("`rm")[0] in case.prompt
     root = tmp_path / "project"
     run = Run(root, fixture(root, case), CONTROLS["sound"][0], [], [])
