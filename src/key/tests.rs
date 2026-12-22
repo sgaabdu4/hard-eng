@@ -1,5 +1,4 @@
-use super::{BTreeSet, Disk, Path, PathBuf, Unnamed, ends_in_a_file, fs, regular_files, settings};
-use crate::tsc;
+use super::{BTreeSet, Disk, Path, PathBuf, Unnamed, fs, linked_fault, regular_files, settings};
 use crate::work::{TempFolder, tool_command};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -72,20 +71,7 @@ impl Project {
     fn read(&self) -> Result<(), Unnamed> {
         let closure = BTreeSet::from(["start".to_owned()]);
         settings(&self.root, ["start"].into_iter(), &closure)?;
-        let place = tsc::Place {
-            root: &self.root,
-            prefix: "app",
-        };
-        for file in ["start/tsconfig.json", "start/jsconfig.json"] {
-            if fs::symlink_metadata(self.root.join(file)).is_ok() {
-                tsc::chain(&place, file, ends_in_a_file, &mut |file| {
-                    let bytes = fs::read(self.root.join(file))
-                        .map_err(|why| super::unnamed(why.to_string()))?;
-                    tsc::layer(file, bytes)
-                })?;
-            }
-        }
-        Ok(())
+        linked_fault(&self.root, &closure, |_| false).map_or(Ok(()), Err)
     }
 
     fn digest(&self) -> Result<String, String> {

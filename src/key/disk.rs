@@ -258,6 +258,10 @@ impl Disk {
         Ok(disk)
     }
 
+    pub(super) fn knows(&self, file: &str) -> bool {
+        self.verdicts.contains_key(&join(&self.prefix, file))
+    }
+
     pub(super) fn fault(&self) -> Option<&Unnamed> {
         self.verdicts.values().flatten().next()
     }

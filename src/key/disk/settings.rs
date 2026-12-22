@@ -28,7 +28,7 @@ const ONLY_TESTS_READ: [(Kind, &str); 4] = [
 
 fn kind(prefix: &str, path: &str, has: impl Fn(&str) -> bool) -> Kind {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-    match name.to_ascii_lowercase().as_str() {
+    match name {
         _ if has_modules_folder(path) => Kind::Installed,
         "package.json" => Kind::Manifest,
         "jsconfig.json" => Kind::Jsconfig,
@@ -92,10 +92,9 @@ pub(super) fn verdicts(top: &Path, prefix: &str, entries: &[Entry]) -> Result<Ve
     for entry in entries {
         let path = entry.path.as_str();
         let name = path.rsplit('/').next().unwrap_or(path);
-        let is = |wanted: &str| name.eq_ignore_ascii_case(wanted);
-        let is_manifest = is("package.json");
+        let is_manifest = name == "package.json";
         let is_installed = has_modules_folder(path);
-        if !(is_manifest || is("tsconfig.json") || is("jsconfig.json"))
+        if !is_manifest && name != "tsconfig.json" && name != "jsconfig.json"
             || is_installed && (is_manifest || entry.value == "folder")
         {
             continue;
