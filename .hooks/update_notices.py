@@ -35,13 +35,15 @@ UNFINISHED = (
 LEFT_OVER = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
     "on top of a release that the base branch already holds. First rename that branch, "
-    f"which keeps its commits: `git branch -m {UPDATE_BRANCH} <name>`.{{push}} Then run "
+    f"which keeps its commits: `git branch -m {UPDATE_BRANCH} <name>`.{{origin}} Then run "
     "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
-    "commits stay on the renamed branch."
+    "commits stay in this clone, on each branch that you named."
 )
-PUSH_KEPT = (
-    f" origin/{UPDATE_BRANCH} holds commits too. Keep them on origin: `git fetch origin`, "
-    f"then `git push origin origin/{UPDATE_BRANCH}:refs/heads/<name>`."
+KEEP_ORIGIN = (
+    f" origin/{UPDATE_BRANCH} holds commits too. Keep them on a new branch in this clone: "
+    f"`git fetch origin`, then `git branch <name>-origin origin/{UPDATE_BRANCH}`. Then "
+    f"delete {UPDATE_BRANCH} on origin, which closes its open pull request: `git push "
+    f"--force-with-lease={UPDATE_BRANCH} origin --delete {UPDATE_BRANCH}`."
 )
 OTHER_CODE = (
     f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} is a link to the "
@@ -54,12 +56,10 @@ OTHER_CODE = (
 
 
 def left_over_note(root: Path) -> str:
-    """The steps for a person's commits on the update branch; origin replaces its own update branch only when another branch there holds them."""
-    from update_pr import git_lines
+    """The steps for a person's commits on the update branch. A push to another branch name is judged as ordinary work, so a hook can refuse it; a deletion on origin is not judged."""
+    from update_pr import fetch_update_branch
 
-    remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
-    pushed = git_lines(root, "rev-parse", "--verify", "--quiet", remote) is not None
-    return LEFT_OVER.format(push=PUSH_KEPT if pushed else "")
+    return LEFT_OVER.format(origin=KEEP_ORIGIN if fetch_update_branch(root) else "")
 
 
 def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
@@ -109,8 +109,9 @@ def base_note(root: Path) -> str:
     if revision_at(root, f"origin/{mine}") is None:
         return (
             f"{note} If `{mine}` is the correct base, first merge `{built}` into `{mine}` "
-            f"on origin, because origin/{mine}, as this clone last fetched it, holds no "
-            f"Hard Eng install. Then run {fetch}, which prints the next step."
+            f"on origin, or create `{mine}` there from `{built}` when it does not exist, "
+            f"because origin/{mine}, as this clone last fetched it, holds no Hard Eng "
+            f"install. Then run {fetch}, which prints the next step."
         )
     return (
         f"{note} If `{mine}` is the correct base, first get the setting `{mine}` onto "
