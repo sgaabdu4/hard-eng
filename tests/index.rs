@@ -100,7 +100,7 @@ fn a_locked_index_from_another_pid_namespace_survives_cleanup() -> Result<(), Bo
         index.exists() && pending.exists() && guard.exists(),
         "removed a locked copy"
     );
-    drop(owner);
+    owner.unlock()?;
     assert!(run.output()?.status.success());
     assert!(!index.exists() && !pending.exists() && !guard.exists());
     Ok(())
