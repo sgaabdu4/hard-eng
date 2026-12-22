@@ -8,6 +8,7 @@ import shlex
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote
 
 from forge import (
@@ -27,6 +28,9 @@ from forge import (
 )
 from gate_config import JsonValue
 from shipping import ShippingError, ShippingPolicy, _sha, git
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 GITLAB_FAILED = frozenset(("failed", "canceled"))
 GITLAB_SKIPPED = frozenset(("skipped", "manual"))
@@ -492,7 +496,7 @@ def gitlab_publish_mr(
     title: str,
     body: str,
     merge: bool,
-    fix_steps: str,
+    fix_steps: Callable[[], str],
     update_command: str,
 ) -> int:
     from shipping import load_policy
@@ -507,7 +511,8 @@ def gitlab_publish_mr(
     )
     if mr is not None and str(mr.get("sha") or "").lower() != head.lower():
         state = "pending"
-    return gitlab_settle_mr(root, url, head, state, merge, fix_steps, update_command)
+    steps = fix_steps() if state == "failing" else ""
+    return gitlab_settle_mr(root, url, head, state, merge, steps, update_command)
 
 
 def _collect_gitlab_usage(

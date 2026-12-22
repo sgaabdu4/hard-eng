@@ -25,7 +25,7 @@ from gate_config import (
 )
 from project_files import git_file
 
-UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
+RECORD_AGAIN = f"run {ADOPT[:-1]} --update` on this branch and commit {DEBT_FILE}, then run `python3 .hooks/hard-eng.py update-pr` to push it"
 
 
 def updated_debt(root: Path, changes: dict[str, str]) -> None:
@@ -385,17 +385,54 @@ def _join_diff(
     return extra, missing
 
 
-def fix_place(root: Path, base: str, join: bool) -> str:
-    """The branch where a fix commit is accepted. A join with a commit of its own is no join any more; an installed base with no record that its own PRs count against refuses most fixes beside its first record."""
+def landed_on(root: Path) -> str:
+    """The shipping base, when CI judges a push to it, so the judged change is there already; else empty."""
+    from debt_change import _is_push_ci, committed_base
+    from ship_record import ci_target_branch
+
+    pushed = ci_target_branch() if _is_push_ci() else ""
+    return pushed if pushed == committed_base(root, "HEAD") else ""
+
+
+def base_fix(root: Path, base: str, branch: str = "the base branch") -> str:
+    """The place of a fix on the shipping base, and what its pull request owes there: a base with a record that its own pull requests count against asks each of them for its share and for `adopt`."""
     from debt_change import own_record
 
-    if join:
-        return "in a separate pull request into the base branch, or into the default branch when only that branch has the fault; then merge the default branch into the base branch again"
-    first = own_record(root, base) is None
-    installed = git_file(root, base, SOURCE_FILE) is not None
-    if first and installed:
-        return "in a separate pull request into the base branch; after it merges, run `python3 .hooks/hard-eng.py update-pr` again"
-    return "on the branch that this check ran on, then commit and push them there"
+    place = f"in a separate pull request into {branch}"
+    record = own_record(root, base)
+    if record is None:
+        return place
+    allowed = Record({}, {}, record.counted()).allowed()
+    cut = 0 if record.pending else max(0, record.lines() - allowed)
+    share = f"fix {cut} of the findings that {DEBT_FILE} records, then " if cut else ""
+    return (
+        f"{place}. In that pull request, also {share}run {ADOPT} and commit its changes"
+    )
+
+
+def join_commit(root: Path) -> str:
+    """The steps that put a change into the merge commit of a join: with a commit of its own, a join counts as an ordinary pull request."""
+    from debt_change import _merge_head
+
+    if _merge_head(root):
+        return "`git add` each changed file and run `git commit --no-edit`"
+    return "`git add` each changed file, run `git commit --amend --no-edit`, then `git push --force-with-lease origin HEAD`"
+
+
+def fix_place(root: Path, base: str, join: bool) -> str:
+    """The place that takes a fix, with each step until the debt rule passes there."""
+    from debt_change import committed_base, direct_join
+    from forge import release_branch
+    from ship_record import ci_target_branch
+
+    if branch := landed_on(root):
+        return base_fix(root, "HEAD", branch)
+    if not join:
+        return f"{base_fix(root, base)}. After it merges, run `python3 .hooks/hard-eng.py update-pr` again"
+    if direct_join(root, base):
+        target = ci_target_branch() or committed_base(root, base)
+        return f"on a new branch: run `git fetch origin`, `git switch -c <name> origin/{target}` and `git merge --no-ff --no-commit origin/{release_branch(root)}`. Fix the files there, run {ADOPT}, `git add` each changed file and run `git commit --no-edit`. Then open a pull request from that branch into {target} in place of this one"
+    return f"in the merge commit on the branch that this check ran on: after the fix, run {ADOPT}, {join_commit(root)}"
 
 
 def _derive_for_judge(
@@ -468,8 +505,11 @@ def _judge_join_or_merged(
                 f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files {fix_place(root, base, True)}"
             )
         elif extra and not direct_join(root, base):
+            step = f"run {ADOPT}, {join_commit(root)}"
+            if branch := landed_on(root):
+                step = f"drop them {base_fix(root, 'HEAD', branch)}"
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} holds {extra} recorded line{'s' * (extra != 1)} already fixed on this branch; run {ADOPT}"
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} holds {extra} recorded line{'s' * (extra != 1)} already fixed on this branch; {step}"
             )
         if problems:
             from run_recap import Failures
@@ -491,7 +531,7 @@ def _pending_judge_problems(
         start.schedules,
     ):
         return [
-            f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
+            f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; {RECORD_AGAIN}"
         ]
     from project_files import is_ci_env
     from update_gates import changed_gate_keys
@@ -570,7 +610,7 @@ def judge_update(
         missing = (flat(fresh) - flat(current)).total()
         if extra or missing:
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
+                f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; {RECORD_AGAIN}"
             )
         elif not cleared_record(
             actual,
@@ -581,7 +621,7 @@ def judge_update(
             current, fresh, start, None if kind == "env" else hop
         ):
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; run {UPDATE_ADOPT} on this branch"
+                f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; {RECORD_AGAIN}"
             )
         if kind == "env":
             problems += env_update_problems(root, base, current, before, not only)
