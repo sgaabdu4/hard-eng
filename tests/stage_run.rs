@@ -1213,6 +1213,86 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
 }
 
 #[test]
+fn the_kept_line_counts_each_reply_that_could_not_be_kept() -> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-keep-faults")?;
+    let root = repo.root.to_str().ok_or("scratch path")?;
+    let keep = repo.root.join("keep");
+    std::os::unix::fs::symlink(repo.root.join("no-such-folder"), &keep)?;
+    let keep_text = keep.to_str().ok_or("scratch path")?;
+    let mut world = whole_world(&repo)?;
+    world.pulls = None;
+    let fake = serve_world(world)?;
+    let connect = || Ok::<Host, String>(Host::new(fake.address(), true, TOKEN.into()));
+    let vars = push_vars(&repo.pushed);
+    let file = ends(&repo.before, &repo.pushed);
+    let get = |name: &str| vars.get(name).cloned();
+    let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
+    let words = [
+        "--root",
+        root,
+        "--base",
+        &repo.before,
+        "--base-branch",
+        BRANCH,
+        "--keep",
+        keep_text,
+    ];
+    let (lines, code) = run(&words, &get, &read, &connect);
+    assert_eq!(code, 0);
+    assert_eq!(
+        lines.iter().rev().take(2).collect::<Vec<_>>(),
+        vec![
+            "parts: check run, verify run",
+            "kept: 1 replies, 1 not kept"
+        ],
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_archive_print_says_not_read_for_a_failed_download_and_counts_json_records_of_files()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-archive-rows")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let archive_lines = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .into_iter()
+            .filter(|line| line.starts_with("archive "))
+            .collect()
+    };
+    let mut world = whole_world(&repo)?;
+    world.blob = None;
+    let (lines, _) = reported(&repo, world, &push, None)?;
+    assert_eq!(
+        archive_lines(lines),
+        vec![
+            "archive check attempt 1: not read",
+            "archive verify attempt 1: expired"
+        ]
+    );
+    let record = earlier_record(&repo, "js-lint", Class::Tree, &RECORDS_PATHS)?.to_json()?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.add_directory("records/", options)?;
+    writer.start_file("records/js-lint.json", options)?;
+    writer.write_all(record.as_bytes())?;
+    writer.start_file("records/js-lint.txt", options)?;
+    writer.write_all(record.as_bytes())?;
+    let mut world = whole_world(&repo)?;
+    world.blob = Some(writer.finish()?.into_inner());
+    let (lines, _) = reported(&repo, world, &push, None)?;
+    assert_eq!(
+        archive_lines(lines),
+        vec![
+            "archive check attempt 1: read, 2 files, 1 records",
+            "archive verify attempt 1: expired"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_push_of_more_than_1000_commits_says_more_than_1000() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-walk")?;
     let mut tip = repo.before.clone();
