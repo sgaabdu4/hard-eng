@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
-    REPAIR_SUBJECT,
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
@@ -26,28 +25,6 @@ if TYPE_CHECKING:
     import debt
     from gate_config import Gate
 
-UNFINISHED = (
-    f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
-    f"with `git branch <name> {UPDATE_BRANCH}`, "
-    "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
-)
-LEFT_OVER = (
-    f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
-    "on top of a release that the base branch already holds. First rename that branch, "
-    f"which keeps its commits: `git branch -m {UPDATE_BRANCH} <name>`.{{origin}} Then run "
-    "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
-    "commits stay in this clone, on each branch that you named."
-)
-KEEP_STEPS = (
-    f"in this clone: `git fetch origin`, then `git branch {{name}} origin/{UPDATE_BRANCH}`. "
-    f"Then delete {UPDATE_BRANCH} on origin, which closes its open pull request: `git push "
-    f"--force-with-lease={UPDATE_BRANCH}:{{name}} origin --delete {UPDATE_BRANCH}`."
-)
-KEEP_ORIGIN = (
-    f" origin/{UPDATE_BRANCH} holds commits too. Keep them on a new branch "
-    f"{KEEP_STEPS.format(name='<name>-origin')}"
-)
 OTHER_CODE = (
     f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} is a link to the "
     "Hard Eng code in {checkout}. That code is release {held}, and this push is release "
@@ -56,37 +33,6 @@ OTHER_CODE = (
     "of this project, which installs the hook as a file: `{setup}`. Then run "
     f"`{UPDATE_COMMAND}` again."
 )
-
-
-def left_over_note(root: Path) -> str:
-    """The steps for a person's commits on the update branch. A push to another branch name is judged as ordinary work, so a hook can refuse it; a deletion on origin is not judged."""
-    from update_pr import fetch_update_branch
-
-    return LEFT_OVER.format(origin=KEEP_ORIGIN if fetch_update_branch(root) else "")
-
-
-def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
-    """The refusal for an update branch that has not landed: `update-pr` publishes nothing for a release that the base at `tip` holds, except a repair."""
-    held = revision_at(root, tip)
-    left_over = held is not None and held == revision_at(root, UPDATE_REF)
-    if left_over and REPAIR_SUBJECT not in subjects:
-        return f"No update was prepared. {left_over_note(root)}"
-    return UNFINISHED
-
-
-def nothing_note(root: Path, base: str, tip: str, subjects: list[str] | None) -> str:
-    """Why `update-pr` publishes nothing: the update branch, when it holds commits with `subjects`, has a person's commits that the base at `tip` lacks, or Hard Eng is current; a repair is no such commit."""
-    from update_checkout import holds_changes
-    from update_pr import generated_update, local_update_commits
-
-    if (
-        subjects is not None
-        and REPAIR_SUBJECT not in subjects
-        and not generated_update(local_update_commits(root, tip))
-        and not holds_changes(root, tip, UPDATE_REF)
-    ):
-        return f"Nothing was published. {left_over_note(root)}"
-    return f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
 
 
 def base_note(root: Path) -> str:

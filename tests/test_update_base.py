@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 import update
+import update_checkout
 import update_notices
 import update_runner
 from conftest import add_origin, commit, default_policy, git, init
@@ -411,8 +412,8 @@ def test_the_refusal_of_an_update_branch_follows_the_release_on_the_base(
     def revision(_root: Path, ref: str) -> str | None:
         return held[ref]
 
-    monkeypatch.setattr(update_notices, "revision_at", revision)
-    note = update_notices.unfinished_note(tmp_path, "tip", subjects)
+    monkeypatch.setattr(update_checkout, "revision_at", revision)
+    note = update_checkout.unfinished_note(tmp_path, "tip", subjects)
     assert ("`python3 .hooks/hard-eng.py update-pr`" not in note) is left_over
     assert ("holds unfinished work" not in note) is left_over
 
