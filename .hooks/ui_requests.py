@@ -11,8 +11,29 @@ PREFETCH_SIGNS = {
     "sec-purpose": "prefetch",
 }
 HOLD_KEY = "__heHoldAll"
+CONTROLS = (
+    "a[href],button,[role=button],[role=link],input:is([type=button],[type=submit])"
+)
+VISIBLE = "{ checkOpacity: true, checkVisibilityCSS: true }"
+CLEAR_JS = "const CLEAR = /^(transparent|rgba\\(.*, 0\\))$/;"
+WORDS_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE_OPTIONS); };
+const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
+const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+const wordsOf = (el) => [el, ...el.querySelectorAll("*")].some((n) => seen(n) && readable(n, getComputedStyle(n))) ? el.innerText.replace(/\\s+/g, " ").trim() : "";""".replace(
+    "VISIBLE_OPTIONS", VISIBLE
+)
 HOLD_SCRIPT = """(() => {
 if (window.__heHold) return;
+const firstFrame = { marks: null, words: new WeakMap() };
+Object.defineProperty(window, "__heFirst", { value: firstFrame });
+const markFirst = (entry) => {
+  if (firstFrame.marks !== null || entry.prefetch) return;
+  CLEAR_JS
+  WORDS_JS
+  const there = [...document.querySelectorAll("h1,h2," + CONTROLS_JSON)].filter(seen);
+  for (const el of there) firstFrame.words.set(el, el.matches("h1,h2") && inFirst(el) ? wordsOf(el) : "");
+  firstFrame.marks = there.length;
+};
 const HOLD = HOLD_MS;
 const SIGNS = SIGNS_JSON;
 const log = [];
@@ -88,8 +109,8 @@ window.fetch = (input, init) => {
   log.push(entry);
   return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
-      (reply) => { entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
-      (error) => { entry.end = performance.now(); reject(error); },
+      (reply) => { markFirst(entry); entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
+      (error) => { markFirst(entry); entry.end = performance.now(); reject(error); },
     );
   }));
 };
@@ -109,7 +130,7 @@ const emptyXhr = (xhr) => {
 proto.open = function (method, url, async = true, ...rest) {
   const state = { sync: async === false, headers: new Headers(), entry: null, method, url };
   states.set(this, state);
-  this.addEventListener("readystatechange", () => { if (this.readyState === 4 && state.entry) state.entry.end = performance.now(); });
+  this.addEventListener("readystatechange", () => { if (this.readyState === 4 && state.entry) { markFirst(state.entry); state.entry.end = performance.now(); } });
   return realOpen.call(this, method, url, async, ...rest);
 };
 proto.setRequestHeader = function (name, value) {
@@ -177,13 +198,15 @@ if (window.IDBFactory && window.IDBDatabase) {
 }
 })()"""
 BLANK_JS = """const body = document.body;
-const CLEAR = /^(transparent|rgba\\(.*, 0\\))$/;
+CLEAR_JS
 const inked = (s) => s.visibility !== "hidden" && (s.backgroundImage !== "none" || s.boxShadow !== "none" || !CLEAR.test(s.backgroundColor));
 const painted = (el) => {
   const box = el.getBoundingClientRect();
   return box.width > 0 && box.height > 0 && inked(getComputedStyle(el));
 };
-const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));"""
+const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));""".replace(
+    "CLEAR_JS", CLEAR_JS
+)
 
 PLACE_JS = 'location.origin + location.pathname + (/^#!?\\//.test(location.hash) ? location.hash : "")'
 SETTLE_SCRIPT = """(async () => {
@@ -225,12 +248,17 @@ def settle_script(storage: bool = False) -> str:
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are marked, with the words of each heading of the first screen (`__heFirst`)."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )
     from ui_flash import frame_log
 
+    script = (
+        script.replace("CLEAR_JS", CLEAR_JS)
+        .replace("WORDS_JS", WORDS_JS)
+        .replace("CONTROLS_JSON", json.dumps(CONTROLS))
+    )
     script = script.replace(
         "FRAME_LOG_JS",
         frame_log(LIMITS["remount_window_ms"], LIMITS["revisit_text_share"]),
