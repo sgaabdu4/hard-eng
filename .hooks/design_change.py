@@ -5,12 +5,13 @@ import re
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 
-from change_size import judged_plans, unedited_plans
+from change_size import judged_plans
 from decision_lines import AGREED, has_real_day, owner_quotes, scan_decisions
 from gate_config import changed_files
 from generated_marks import generated_sources
 from plan_controls import control_entries, new_part
-from plan_parent import may_ride_along, status_problem, step_parent
+from plan_parent import status_problem, step_parent
+from plan_tests import plan_text_unchanged
 from plan_texts import batch_git_texts
 from plans import (
     NOT_APPLICABLE_WITH_REASON,
@@ -141,36 +142,30 @@ def added_parts(
 
 
 def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
-    """The text, by name, of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship, with no fenced code block. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count. A plan fault that stops the plan check gives none here."""
-    try:
-        judged = judged_plans(root, point, names)[2]
-    except ValueError:
-        return {}
+    """The text, by name, of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship, with no fenced code block. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count."""
     texts = {
-        name: path.read_text(errors="replace")
-        for path in judged
+        name: path.read_text()
+        for path in judged_plans(root, point, names)[2]
         if (name := path.relative_to(root).as_posix()) in names
     }
-    riding = {
-        name
+    drafts = {name for name, text in texts.items() if plan_status(text) == "Draft"}
+    riding = drafts if len(drafts) < len(texts) else set()
+    before = batch_git_texts(root, [f"{point}:{name}" for name in texts])
+    return {
+        name: FENCED.sub("", text)
         for name, text in texts.items()
-        if may_ride_along(root, root / name, plan_status(text) or "", {}, "Complete")
+        if name not in riding
+        and not plan_text_unchanged(before.get(f"{point}:{name}"), text)
     }
-    skipped = unedited_plans(root, point, set(texts))
-    if len(riding) < len(texts):
-        skipped |= riding
-    return {name: FENCED.sub("", texts[name]) for name in texts.keys() - skipped}
 
 
 def landed_parents(root: Path, point: str, steps: Iterable[str]) -> list[str]:
-    """The text at `point` of the parent plan of each of these plans: a yes that landed there was judged and proved, so it stays when the branch edits the parent. A parent that was no Ready or Complete plan, or whose section was `N/A`, gives none, and so does a faulty Parent line, which the plan check refuses."""
-    parents: set[str] = set()
-    for step in steps:
-        try:
-            if parent := step_parent(root, root / step):
-                parents.add(parent.relative_to(root).as_posix())
-        except ValueError:
-            continue
+    """The text at `point` of the parent plan of each of these plans: a yes that landed there was judged and proved, so it stays when the branch edits the parent. A parent that was no Ready or Complete plan, or whose section was `N/A`, gives none."""
+    parents = {
+        parent.relative_to(root).as_posix()
+        for step in steps
+        if (parent := step_parent(root, root / step))
+    }
     found: list[str] = []
     specs = [f"{point}:{name}" for name in sorted(parents)]
     for spec, text in batch_git_texts(root, specs).items():
@@ -243,6 +238,24 @@ def folder_problems(agreed: set[str], added: list[str]) -> list[str]:
     return with_step(found, FOLDER_STEP)
 
 
+def agreed_and_entered(
+    root: Path, point: str, names: set[str], folders: set[str], parts: set[str]
+) -> tuple[set[str], set[str], set[str]] | None:
+    """The folders and the parts with a yes and the files with a `new` entry; None when a plan cannot be read, which the plan check reports."""
+    try:
+        plans = changed_plans(root, point, names)
+        texts = list(plans.values())
+        folders_agreed = asked_names(texts, folder_question)
+        parts_agreed = asked_names(texts, part_question)
+        if folders - folders_agreed or parts - parts_agreed:
+            landed = landed_parents(root, point, plans)
+            folders_agreed |= asked_names(landed, folder_question)
+            parts_agreed |= asked_names(landed, part_question)
+    except ValueError:
+        return None
+    return folders_agreed, parts_agreed, new_entry_files(texts)
+
+
 def design_problems(
     root: Path, changed: set[str], base: str | None, library: list[str]
 ) -> list[str]:
@@ -258,15 +271,12 @@ def design_problems(
     folders = [entry for entry in library if entry not in before]
     if not parts and not folders:
         return []
-    plans = changed_plans(root, point, names)
-    texts = list(plans.values())
-    folders_agreed = asked_names(texts, folder_question)
-    parts_agreed = asked_names(texts, part_question)
-    if set(folders) - folders_agreed or {name for _, name in parts} - parts_agreed:
-        landed = landed_parents(root, point, plans)
-        folders_agreed |= asked_names(landed, folder_question)
-        parts_agreed |= asked_names(landed, part_question)
+    wanted = {part for _, part in parts}
+    held = agreed_and_entered(root, point, names, set(folders), wanted)
+    if held is None:
+        return []
+    folders_agreed, parts_agreed, entered = held
     return [
         *folder_problems(folders_agreed, folders),
-        *part_problems(parts_agreed, new_entry_files(texts), parts),
+        *part_problems(parts_agreed, entered, parts),
     ]
