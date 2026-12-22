@@ -172,16 +172,44 @@ def test_a_local_run_shows_a_same_model_result_one_time(
         assert record_of(branch)["reviewer"] == reviewer
 
 
+@pytest.mark.parametrize("once", [True, False])
+def test_a_rebase_onto_a_changed_base_ends_a_same_model_result_for_each_reader(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, completed_plan: str, once: bool
+) -> None:
+    session(monkeypatch, ASKER)
+    write_parts(branch, {"features/x/PLAN.md": completed_plan})
+    big(branch)
+    saved(branch, once=once)
+    git(branch, "checkout", "-q", "main")
+    write_parts(branch, {"src/unrelated.py": "x = 1\n"})
+    commit(branch, "unrelated")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "rebase", "-q", "main")
+    start = records(branch)
+    for reader in ("plain", "push", "ship"):
+        restored(branch, start)
+        assert (reader, answers(branch, reader)) == (reader, not once)
+
+
 def test_a_plain_command_outside_an_agent_session_reviews_only_without_a_record(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     session(monkeypatch, {"CLAUDECODE": "1"})
     big(branch)
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     saved(branch, once=True, via="")
+    before = records(branch)
+    capsys.readouterr()
+    shown = []
     for _ in range(2):
         assert challenge_host.host_review(branch, None, None, PLAIN) == 0
         assert not log.exists()
+        assert records(branch) == before
+        shown.append(capsys.readouterr().out)
+    assert shown[0] == shown[1] != ""
     moved_to(branch, "code", "")
     assert challenge_host.host_review(branch, None, None, PLAIN) == 0
     assert log.exists()
