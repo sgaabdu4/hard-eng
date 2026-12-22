@@ -69,8 +69,10 @@ pub enum Fault {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
+    /// The report says that this test ran and its own check failed; never a crash or a setup error.
     FailedByTest,
     Passed,
+    /// Also a crash, an import error or a setup error.
     DidNotStart,
     NotListed,
     Skipped,
