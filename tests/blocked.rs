@@ -1609,6 +1609,27 @@ fn a_bad_name_on_the_approved_list_is_a_fault() {
 }
 
 #[test]
+fn a_provider_name_that_only_the_wider_name_form_takes_is_a_fault_in_an_attempt() {
+    let list = approved(2);
+    let long = "a".repeat(65);
+    for bad in [
+        "Provider",
+        "provider_a",
+        "a-",
+        "a--b",
+        "person@example.invalid",
+        &long,
+    ] {
+        let stopped = Attempt::Stopped(model(bad, Kind::Quota));
+        for attempts in [vec![stopped.clone()], vec![stopped, Attempt::Finished]] {
+            let found = answer(&Uses::Model { approved: &list }, &attempts);
+            let wanted = [Fault::ProviderName("attempts")].into();
+            assert_eq!(found, Err(wanted), "{attempts:?}");
+        }
+    }
+}
+
+#[test]
 fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
     let stopped = Attempt::Stopped(runner("test"));
     let model_stop = Attempt::Stopped(model("provider-a", Kind::Quota));
