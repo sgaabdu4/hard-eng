@@ -44,3 +44,12 @@
 - LCOV has a terminator per source and no whole-stream footer. A caller without an expected source list cannot detect removal of an entire final record from LCOV alone. Changed-line cover treats an unlisted changed source as unloaded. A build can prove it has no code only for the ordinary rule. Files with a lone CR, U+2028 or U+2029 always need line data.
 - A run that calls a workflow by a branch or a tag does not cover; the job runs again.
 - For a job that depends on the tree alone, a run on the same tree can cover when a matching open request is present and both scopes hold the job scope, also when it ran for a closed request with another base branch or base commit. A job that depends on the diff refuses.
+- A whole older review history that carries its own digest reads as valid, because the stored form does not name the commit that it belongs to; the code that stores a history must bind it to its head.
+- The digest of a stored review history shows damage but does not prove who wrote it, so a writer can store another valid history with a new digest.
+- A direct `serde_json::from_str` of a review value returns the library's error type, and for text after the JSON value it gives the library's own message, so a reader must use `from_json`.
+- `BadShape`, `BadPath`, `BadText` and `HistoryDamaged` each mean that a stored review history cannot be used, so a reader that handles only `HistoryDamaged` misses the other three.
+- `BadShape` does not name the field that is wrong, and `BadPath` does not name the file.
+- The stored review history has no version, so a later change of a stored field makes each older stored history unreadable.
+- A review file name with a character outside the closed path set is refused, and one such name among the changed files stops the whole decision, until a reader encodes the name; no code does that yet.
+- A claim, a trigger, a remedy or a reason with no ASCII letter or digit is refused, so a finding written only in another script cannot be recorded.
+- The review decision trusts the file states and the changed lines that its caller gives; a file wrongly marked as left is not counted as a repeated file, and its findings with a line count as base.
