@@ -1416,6 +1416,52 @@ fn a_dropped_job_asks_for_no_provider_and_gives_no_action() -> Outcome {
     Ok(())
 }
 
+const BAD_NAMES: [&str; 6] = ["", "Bad Name", "/srv/secret", "job\nline", "a--b", "TEST"];
+
+#[test]
+fn a_bad_name_on_the_job_list_now_is_refused_and_not_shown() -> Outcome {
+    for shape in [runner_facts(), several_facts()] {
+        for bad in BAD_NAMES {
+            for place in [0, 1, 3] {
+                let mut case = case(&shape)?;
+                case.lists.jobs.insert(place, bad.into());
+                let found = resumed(&case);
+                assert_eq!(found, Handoff::Refused(Refusal::Job), "{bad:?} {place}");
+            }
+        }
+    }
+    assert_eq!(Refusal::Job.word(), "bad-job-name");
+    Ok(())
+}
+
+#[test]
+fn a_bad_job_name_in_an_attempt_is_a_fault() {
+    let list = approved(2);
+    for bad in BAD_NAMES {
+        let by_runner = Attempt::Stopped(runner(bad));
+        let by_model = Attempt::Stopped(Cause::Model {
+            job: bad.into(),
+            provider: "provider-a".into(),
+            kind: Kind::Quota,
+        });
+        let good = Attempt::Stopped(runner("test"));
+        for (uses, attempts) in [
+            (Uses::Runner, vec![by_runner.clone()]),
+            (Uses::Runner, vec![good, by_runner.clone()]),
+            (Uses::Runner, vec![by_runner, Attempt::Finished]),
+            (Uses::Model { approved: &list }, vec![by_model.clone()]),
+            (
+                Uses::Model { approved: &list },
+                vec![Attempt::Running, by_model, Attempt::Finished],
+            ),
+        ] {
+            let found = answer(&uses, &attempts);
+            assert_eq!(found, Err(Fault::JobName), "{attempts:?}");
+        }
+    }
+    assert_eq!(Fault::JobName.word(), "bad-job-name");
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Stop {
     job: &'static str,
