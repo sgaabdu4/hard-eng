@@ -421,14 +421,27 @@ def document(
     )
 
 
+SPINNER_FILES = {
+    ".gitignore": ".hard-eng/\n",
+    "design/spinner.png": "picture",
+    "tests/test_spinner.py": "def test_spinner():\n    pass\n",
+}
+
+
+def look_at_the_picture(root: Path) -> None:
+    looks = root / ".git/hard-eng/look"
+    looks.mkdir(parents=True)
+    digest = hashlib.sha256(b"picture").hexdigest()
+    record = {"images": [{"sha256": digest, "read": True}]}
+    (looks / "mockup.json").write_text(json.dumps(record))
+
+
 def step_branch(
     tmp_path: Path, landed: str, plans_now: dict[str, str | None], grand: str = ""
 ) -> Path:
     """A branch that adds the spinner in a step plan; the text `landed` of the parent plan is on the base."""
     held = {
-        ".gitignore": ".hard-eng/\n",
-        "design/spinner.png": "picture",
-        "tests/test_spinner.py": "def test_spinner():\n    pass\n",
+        **SPINNER_FILES,
         PARENT: landed,
         **({"PLAN.md": grand} if grand else {}),
     }
@@ -450,11 +463,7 @@ def test_a_yes_that_landed_in_the_parent_plan_counts_for_its_step(
     clear_ci(monkeypatch)
     now: dict[str, str | None] = {PARENT: document(YES, tick="x"), STEP: step()}
     root = step_branch(tmp_path, document(YES), now)
-    looks = root / ".git/hard-eng/look"
-    looks.mkdir(parents=True)
-    digest = hashlib.sha256(b"picture").hexdigest()
-    record = {"images": [{"sha256": digest, "read": True}]}
-    (looks / "mockup.json").write_text(json.dumps(record))
+    look_at_the_picture(root)
     assert required_ticks_only(root, "main", {PARENT}) == {PARENT}
     assert plans.validate_plans(root, "main", "Complete") == "Complete"
     assert block(root) == []
@@ -493,12 +502,12 @@ OTHER = "features/other/PLAN.md"
         (
             document(YES),
             {STEP: step().replace("Parent: ", f"Parent: {PARENT}\nParent: ")},
-            NO_SPINNER_YES,
+            [],
         ),
         (
             document(YES),
             {STEP: step(), PARENT: document().replace("Status: Ready\n", "")},
-            NO_SPINNER_YES,
+            [],
         ),
     ],
     ids=[
@@ -519,7 +528,7 @@ OTHER = "features/other/PLAN.md"
 def test_which_line_of_a_parent_plan_is_a_yes(
     tmp_path: Path, landed: str, now: dict[str, str | None], expected: list[str]
 ) -> None:
-    """The parent is read as it was where the branch started, and gives only the yes."""
+    """The parent is read as it was where the branch started, and gives only the yes. A plan that the plan check cannot read gives no finding here."""
     assert findings(step_branch(tmp_path, landed, now)) == expected
 
 
