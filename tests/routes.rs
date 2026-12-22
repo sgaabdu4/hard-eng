@@ -514,7 +514,17 @@ fn override_keys(field: &str) -> Vec<Row> {
     ] {
         add(key, json!({"root": {field: {key: "workspace:*"}}}), Every);
     }
-    for value in ["workspace:^", "*", "3.0.0", "1.0.0", "catalog:", "$x"] {
+    for value in [
+        "workspace:*",
+        "workspace:^",
+        "workspace:~",
+        "workspace:^1.0.0",
+        "*",
+        "3.0.0",
+        "1.0.0",
+        "catalog:",
+        "$x",
+    ] {
         add(
             &format!("own key, {value}"),
             json!({"root": {field: {NAME: value}}}),
@@ -1065,11 +1075,76 @@ fn an_entry_is_free_only_in_a_form_of_the_closed_list() -> Fine {
             (
                 "workspace:* beside a name",
                 json!({"plain": "workspace:*"}),
-                Every,
+                Free,
             ),
             (
                 "workspace:^ beside a name",
                 json!({"plain": "workspace:^"}),
+                Free,
+            ),
+            (
+                "workspace:~ beside a name",
+                json!({"plain": "workspace:~"}),
+                Free,
+            ),
+            (
+                "a range beside a name",
+                json!({"plain": "workspace:^1.0.0"}),
+                Free,
+            ),
+            (
+                "a scope beside workspace:*",
+                json!({NAME: "workspace:*"}),
+                Free,
+            ),
+            (
+                "a scope beside workspace:^",
+                json!({NAME: "workspace:^"}),
+                Free,
+            ),
+            (
+                "a scope beside workspace:~",
+                json!({NAME: "workspace:~"}),
+                Free,
+            ),
+            (
+                "a scope beside a range",
+                json!({NAME: "workspace:^1.0.0"}),
+                Free,
+            ),
+            (
+                "a parent before the name",
+                json!({"ext>plain": "workspace:*"}),
+                Free,
+            ),
+            (
+                "no name beside workspace:*",
+                json!({"left": "workspace:*"}),
+                Every,
+            ),
+            (
+                "no name beside workspace:^",
+                json!({"left": "workspace:^"}),
+                Every,
+            ),
+            (
+                "no name beside workspace:~",
+                json!({"left": "workspace:~"}),
+                Every,
+            ),
+            (
+                "no name beside a range",
+                json!({"left": "workspace:^1.0.0"}),
+                Every,
+            ),
+            (
+                "no range beside a name",
+                json!({"plain": "workspace:^^1.0.0"}),
+                Every,
+            ),
+            (
+                "nothing beside a name",
+                json!({"plain": "workspace:"}),
                 Every,
             ),
             (
@@ -1136,6 +1211,34 @@ fn a_workspace_value_names_one_package_only_when_its_place_exists() -> Fine {
         wrong.len(),
         wrong.join("\n")
     );
+    Ok(())
+}
+
+#[test]
+fn a_range_after_workspace_that_is_also_a_folder_names_the_package_in_it() -> Fine {
+    let (base, head) = sides("routes-range-folder")?;
+    let deep = "2.x";
+    let all = BTreeSet::from([APP, SHARED, PLAIN, LONE, deep]);
+    for field in ["overrides", "resolutions"] {
+        for (key, changed, expected) in [
+            (NAME, SHARED, &all),
+            (NAME, deep, &all),
+            (NAME, LONE, &BTreeSet::from([LONE])),
+            ("left", SHARED, &BTreeSet::from([SHARED])),
+            ("left", deep, &all),
+            ("left", LONE, &BTreeSet::from([LONE])),
+        ] {
+            let root = json!({field: {key: "workspace:2.x"}, "workspaces": ["packages/*", deep]});
+            for side in [&base, &head] {
+                put(side, &root, &uses("1.0.0"))?;
+                let text = json!({"name": "deep", "version": "1.0.0"}).to_string();
+                write(side, "2.x/package.json", &text)?;
+            }
+            let found = change(&base, &head, changed);
+            assert!(!found.is_all(), "{field} {key} {changed}");
+            assert_eq!(found.packages(), *expected, "{field} {key} {changed}");
+        }
+    }
     Ok(())
 }
 
