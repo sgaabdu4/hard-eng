@@ -19,19 +19,27 @@ CLEAR_JS = "const CLEAR = /^(transparent|rgba\\(.*, 0\\))$/;"
 WORDS_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE_OPTIONS); };
 const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
 const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
-const wordsOf = (el) => [el, ...el.querySelectorAll("*")].some((n) => seen(n) && readable(n, getComputedStyle(n))) ? el.innerText.replace(/\\s+/g, " ").trim() : "";""".replace(
-    "VISIBLE_OPTIONS", VISIBLE
-)
+const wordsOf = (el) => [el, ...el.querySelectorAll("*")].some((n) => seen(n) && readable(n, getComputedStyle(n))) ? el.innerText.replace(/\\s+/g, " ").trim() : "";
+const shownOf = (el) => {
+  const shows = (n) => seen(n) && (n === el || shows(n.parentElement));
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let shown = "";
+  while (texts.nextNode()) {
+    const { nodeValue, parentElement } = texts.currentNode;
+    if (readable(parentElement, getComputedStyle(parentElement)) && shows(parentElement)) shown += nodeValue;
+  }
+  return shown.replace(/\\s+/g, "");
+};""".replace("VISIBLE_OPTIONS", VISIBLE)
 HOLD_SCRIPT = """(() => {
 if (window.__heHold) return;
-const firstFrame = { marks: null, words: new WeakMap() };
+const firstFrame = { marks: null, words: new WeakMap(), shown: new WeakMap() };
 Object.defineProperty(window, "__heFirst", { value: firstFrame });
 const markFirst = (entry) => {
   if (firstFrame.marks !== null || entry.prefetch) return;
   CLEAR_JS
   WORDS_JS
   const there = [...document.querySelectorAll("h1,h2," + CONTROLS_JSON)].filter(seen);
-  for (const el of there) if (el.matches("h1,h2") && inFirst(el)) firstFrame.words.set(el, wordsOf(el));
+  for (const el of there) if (el.matches("h1,h2") && inFirst(el)) { firstFrame.words.set(el, wordsOf(el)); firstFrame.shown.set(el, shownOf(el)); }
   firstFrame.marks = there.length;
 };
 const HOLD = HOLD_MS;
@@ -248,7 +256,7 @@ def settle_script(storage: bool = False) -> str:
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged, with a mark on one that failed; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are counted, and the words of each heading of the first screen are kept (`__heFirst`)."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged, with a mark on one that failed; IndexedDB opens and transactions in flight are counted apart from that log, so request findings never see them; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied; the headings and controls that show before the first reply are counted, and the words of each heading of the first screen are kept, with the words that a person can see (`__heFirst`)."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )

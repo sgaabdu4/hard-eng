@@ -70,7 +70,7 @@ const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType
 const asked = (window.__heRequests || []).filter((entry) => !entry.prefetch);
 const holds = asked.some((entry) => entry.held), failed = asked.some((entry) => Boolean(entry.failed));
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, holds, failed, busy, controls, headings, marks: first.marks });
+return JSON.stringify({ blank, parts, ran, holds, failed, busy, controls, headings, changed, marks: first.marks });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
 SEEN_JS = """const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
 const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
@@ -107,12 +107,14 @@ for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(see
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
   if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || unknown(el);
 }
-const first = window.__heFirst || { marks: null, words: new WeakMap() };
-const headings = {}, headingCounts = {};
+const first = window.__heFirst || { marks: null, words: new WeakMap(), shown: new WeakMap() };
+const headings = {}, headingCounts = {}, changed = [];
 for (const el of [...document.querySelectorAll("h1,h2")].filter(seen)) {
   const count = (headingCounts[el.localName] = (headingCounts[el.localName] || 0) + 1);
   const words = wordsOf(el), was = first.words.get(el) || "";
   if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words), was, was_shown: hide(was) };
+  const shown = shownOf(el), before = first.shown.get(el);
+  if (shown && before && shown !== before) changed.push(`${el.localName} ${count}`);
 }
 const controls = [...document.querySelectorAll(CONTROLS_JSON)].some((el) => seen(el) && !framed.has(el));"""
 
@@ -149,7 +151,7 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether one failed, whether each busy region of the first screen shows anything, whether a button or link shows that is no frame part, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether one failed, whether each busy region of the first screen shows anything, whether a button or link shows that is no frame part, the words of each h1 and h2 of the first screen, now and before the first data reply, and which of them changed the words that a person can see."""
     from browser import HIDE_JS
 
     return (
@@ -282,10 +284,11 @@ def loaded_cause(held: Frame, loaded: Frame) -> str:
 
 
 def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
-    """Each h1 and h2 element that shows words before the first data reply and other words on the loaded page; a heading with no words is a placeholder."""
+    """Each h1 and h2 element that shows words before the first data reply and other words on the loaded page, when the words that a person can see changed too; a heading with no words is a placeholder."""
     if loaded_cause(held, loaded):
         return []
     headings = cast(dict[str, dict[str, str]], loaded["headings"])
+    changed = cast(list[str], loaded["changed"])
     return [
         {
             "rule": "changed-heading",
@@ -294,7 +297,9 @@ def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
             "loaded": heading["shown"][:30],
         }
         for at, heading in headings.items()
-        if heading["was"] and heading["words"] not in ("", heading["was"])
+        if heading["was"]
+        and heading["words"] not in ("", heading["was"])
+        and at in changed
     ]
 
 
