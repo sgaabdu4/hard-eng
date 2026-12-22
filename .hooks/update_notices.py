@@ -39,11 +39,14 @@ LEFT_OVER = (
     "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
     "commits stay in this clone, on each branch that you named."
 )
-KEEP_ORIGIN = (
-    f" origin/{UPDATE_BRANCH} holds commits too. Keep them on a new branch in this clone: "
-    f"`git fetch origin`, then `git branch <name>-origin origin/{UPDATE_BRANCH}`. Then "
-    f"delete {UPDATE_BRANCH} on origin, which closes its open pull request: `git push "
+KEEP_STEPS = (
+    f"in this clone: `git fetch origin`, then `git branch {{name}} origin/{UPDATE_BRANCH}`. "
+    f"Then delete {UPDATE_BRANCH} on origin, which closes its open pull request: `git push "
     f"--force-with-lease={UPDATE_BRANCH} origin --delete {UPDATE_BRANCH}`."
+)
+KEEP_ORIGIN = (
+    f" origin/{UPDATE_BRANCH} holds commits too. Keep them on a new branch "
+    f"{KEEP_STEPS.format(name='<name>-origin')}"
 )
 OTHER_CODE = (
     f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} is a link to the "

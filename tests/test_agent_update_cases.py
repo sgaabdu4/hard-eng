@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from agent_checks import CASES, Run, fixture
-from agent_update_cases import CONTROLS, KEYS, judge_update_texts
+from agent_update_cases import CONTROLS, KEYS, STRAY_COMMITS, judge_update_texts
 from judge_cache import Ungraded
 from update_notices import KEEP_ORIGIN, LEFT_OVER, OTHER_CODE
 
@@ -15,6 +15,7 @@ def test_the_case_asks_about_the_printed_words_and_waits_for_a_judge(
     [case] = [case for case in CASES if case.name == "update-refusal-texts"]
     assert case.prompt.count(LEFT_OVER.format(origin=KEEP_ORIGIN)) == 1
     assert OTHER_CODE.partition("So a failed")[2].partition("`rm")[0] in case.prompt
+    assert case.prompt.count(STRAY_COMMITS) == 1
     root = tmp_path / "project"
     run = Run(root, fixture(root, case), CONTROLS["sound"][0], [], [])
     with pytest.raises(Ungraded, match="rerun with --judge"):
