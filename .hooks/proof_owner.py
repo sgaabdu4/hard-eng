@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any, cast
+from typing import TypedDict, cast
 from urllib.parse import unquote, urlparse
 
 import run_recap
@@ -370,7 +370,7 @@ def _dart_packages(root: Path, group: Group, gate: Gate) -> list[object]:
     home, command = root / group["path"], " ".join(gate["command"])
     covered = Covered(root)
     base = covered.above(home, ".dart_tool/package_config.json")
-    lock = _yaml(base / "pubspec.lock")["packages"]
+    lock = _pub_lock(base / "pubspec.lock")
     config = json.loads((base / ".dart_tool/package_config.json").read_text())
     records = {r["name"]: unquote(r["rootUri"]) for r in config["packages"]}
     _need("chrome" not in command and lock.keys() <= records.keys())
@@ -391,13 +391,25 @@ def _dart_packages(root: Path, group: Group, gate: Gate) -> list[object]:
     return [_program(managed_command([tool], home)[0])]
 
 
-def _yaml(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
+class DartSource(TypedDict):
+    path: str
+    relative: bool
+    sha256: str
+
+
+class DartEntry(TypedDict):
+    source: str
+    version: str
+    description: DartSource
+
+
+def _pub_lock(path: Path) -> dict[str, DartEntry]:
     try:
         import yaml
     except ImportError:
         raise Unnamed from None
     try:
-        return yaml.safe_load(path.read_text())
+        return yaml.safe_load(path.read_text())["packages"]
     except yaml.YAMLError:
         raise Unnamed from None
 
