@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read};
+use zip::CompressionMethod::{Deflated, Stored};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +116,7 @@ pub enum Unread {
     Entries,
     Unpacked,
     Large,
+    Unopenable,
     Broken,
     NotText,
 }
@@ -128,6 +130,7 @@ impl Unread {
             Unread::Entries => "more than 512 entries",
             Unread::Unpacked => "more than 64 MiB unpacked",
             Unread::Large => "an entry over 8 MiB",
+            Unread::Unopenable => "an entry that cannot be opened",
             Unread::Broken => "an entry that does not read to its end",
             Unread::NotText => "an entry that is not text",
         }
@@ -199,6 +202,9 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     let mut unpacked: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive.by_index_data(index).map_err(|_| Unread::Unpacked)?;
+        if !matches!(entry.compression(), Stored | Deflated) {
+            return Err(Unread::Unopenable);
+        }
         unpacked = unpacked.saturating_add(entry.size());
     }
     if unpacked > MAX_UNPACKED {
@@ -209,8 +215,8 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
         records: Vec::new(),
     };
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|_| Unread::NotZip)?;
-        let name = entry.name().map_err(|_| Unread::NotZip)?.into_owned();
+        let mut entry = archive.by_index(index).map_err(|_| Unread::Unopenable)?;
+        let name = entry.name().map_err(|_| Unread::Unopenable)?.into_owned();
         let file = entry.is_file();
         found.files += usize::from(file);
         if !name.ends_with(".json") {
