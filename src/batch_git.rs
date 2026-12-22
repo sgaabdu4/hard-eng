@@ -209,12 +209,12 @@ impl Batch {
     }
 
     /// The paths of a conflict do not prove its cause when another member changes how Git joins
-    /// them. Each member in a proved cause must alone have a conflict with the member set aside.
-    /// The decision proves the base only by its own join with that member.
+    /// them. Each reported path must also be in conflict when the member set aside joins one of the
+    /// causes alone. The decision proves the base only by such a join, so only members are asked.
     fn proved(&mut self, kept: &[Branch], mut one: Aside) -> Result<Aside, Fault> {
-        let causes = match (&one.cause, &one.with) {
-            (Cause::Paths(_), With::Member(name)) => vec![name.clone()],
-            (Cause::Paths(_), With::Each(causes)) => causes.members().to_vec(),
+        let (reported, causes) = match (&one.cause, &one.with) {
+            (Cause::Paths(paths), With::Member(name)) => (paths, vec![name.clone()]),
+            (Cause::Paths(paths), With::Each(causes)) => (paths, causes.members().to_vec()),
             _ => return Ok(one),
         };
         let place = |branch: &Branch| self.members.iter().position(|one| one.branch == *branch);
@@ -223,40 +223,38 @@ impl Batch {
         };
         let earlier = kept.iter().filter(|kept| place(kept) < place(&one.member));
         let earlier = earlier.map(|kept| kept.name.clone()).collect();
+        let mut alone = match self.facts.joins.get(&self.on_base(&last)) {
+            Some(Joined::Conflict { paths }) => paths.clone(),
+            _ => vec![],
+        };
         for cause in causes {
-            if !self.conflict_alone(&cause, &last)? {
-                if let Some(possible) = Possible::new(earlier, self.base_is_possible(&last)) {
-                    one.with = With::OneOf(possible);
-                }
-                break;
-            }
+            alone.extend(self.conflict_alone(&cause, &last)?);
+        }
+        if !reported.iter().all(|path| alone.contains(path))
+            && let Some(possible) = Possible::new(earlier, self.base_is_possible(&last))
+        {
+            one.with = With::OneOf(possible);
         }
         Ok(one)
     }
 
-    /// The conflict of the pair must have a path that is not already in conflict with the base.
-    fn conflict_alone(&mut self, cause: &str, last: &Member) -> Result<bool, Fault> {
+    fn conflict_alone(&mut self, cause: &str, last: &Member) -> Result<Vec<String>, Fault> {
         let causes = self.members.iter().find(|one| one.branch.name == cause);
         let Some(cause) = causes.cloned() else {
-            return Ok(false);
+            return Ok(vec![]);
         };
         let onto = if cause.own_base == self.base.tree {
             cause.tree
         } else {
             match self.pair(self.on_base(&cause))? {
                 Joined::Tree(tree) => tree,
-                Joined::Conflict { .. } => return Ok(false),
+                Joined::Conflict { .. } => return Ok(vec![]),
             }
         };
         let member = last.branch.clone();
-        let Joined::Conflict { paths } = self.pair(Join { onto, member })? else {
-            return Ok(false);
-        };
-        Ok(match self.facts.joins.get(&self.on_base(last)) {
-            Some(Joined::Conflict { paths: of_base }) => {
-                paths.iter().any(|path| !of_base.contains(path))
-            }
-            _ => true,
+        Ok(match self.pair(Join { onto, member })? {
+            Joined::Conflict { paths } => paths,
+            Joined::Tree(_) => vec![],
         })
     }
 
