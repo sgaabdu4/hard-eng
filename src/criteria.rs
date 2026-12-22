@@ -119,6 +119,7 @@ pub enum Reason {
     MissingField,
     RepeatedField,
     Empty,
+    StrayControl,
     NotText,
     NotList,
     NotTextOrList,

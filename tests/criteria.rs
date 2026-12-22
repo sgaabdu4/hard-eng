@@ -540,7 +540,13 @@ fn the_search_that_found_no_other_place_is_a_same_cause() {
     assert_eq!(reading.rows()[0].result, RowResult::Ready(expected));
 }
 
-const BAD_PATHS: [&str; 18] = [
+const BAD_PATHS: [&str; 24] = [
+    " src/lib.rs",
+    "src/lib.rs ",
+    "src /lib.rs",
+    "src/ lib.rs",
+    "src/\u{e9}.rs",
+    "src/a\u{200b}.rs",
     "C:/src/lib.rs",
     "src/a:b.rs",
     "src/a\0b.rs",
@@ -793,7 +799,7 @@ fn a_path_that_is_not_plain_is_a_fault_at_both_moments_in_each_path_field() {
             }
         }
     }
-    assert_eq!(cases, 180);
+    assert_eq!(cases, 240);
 }
 
 #[test]
@@ -1472,56 +1478,140 @@ const NO_WORD: [&str; 10] = [
 ];
 const WORDS: [&str; 6] = ["a", "Z", "0", " a ", "\u{e9}1", "-9-"];
 
+fn faults_of_each_text_field(text: &str) -> Vec<(&'static str, Vec<Fault>)> {
+    let mut found = Vec::new();
+    for name in ["outcome", "scope", "undo"] {
+        let mut shape = file(vec![row("test", "good")]);
+        change(&mut shape.fields, name, &quoted(text));
+        found.push((name, read(&shape, Moment::Verify).faults().to_vec()));
+    }
+    for (field, how) in [
+        ("id", quoted(text)),
+        ("text", quoted(text)),
+        ("proof.test", quoted(text)),
+        ("proof.same_cause", quoted(text)),
+        ("proof.same_cause[0]", format!("[{}]", quoted(text))),
+    ] {
+        let mut shape = row("regression", "row");
+        match field.trim_end_matches("[0]").strip_prefix("proof.") {
+            Some(name) => change(&mut shape.proof, name, &how),
+            None => change(&mut shape.outer, field, &how),
+        }
+        let (result, _) = only_row(shape, Moment::Verify);
+        found.push((field, parts(&result).0));
+    }
+    found
+}
+
+fn check_each_text_field(text: &str, reasons: &[Reason]) -> usize {
+    let found = faults_of_each_text_field(text);
+    for (field, faults) in &found {
+        let expected: Vec<Fault> = reasons
+            .iter()
+            .map(|why| fault(field, why.clone()))
+            .collect();
+        assert_eq!(*faults, expected, "{field} {text:?}");
+    }
+    found.len()
+}
+
 #[test]
 fn a_text_needs_an_ascii_letter_or_digit_in_each_text_field() {
     let mut cases = 0;
-    for (text, reason) in NO_WORD
-        .iter()
-        .map(|text| (text, Some(Reason::Empty)))
-        .chain(WORDS.iter().map(|text| (text, None)))
-    {
-        for name in ["outcome", "scope", "undo"] {
-            let mut shape = file(vec![row("test", "good")]);
-            change(&mut shape.fields, name, &quoted(text));
-            let expected: Vec<Fault> = reason.iter().map(|why| fault(name, why.clone())).collect();
-            assert_eq!(
-                read(&shape, Moment::Verify).faults(),
-                expected,
-                "{name} {text:?}"
-            );
-            cases += 1;
-        }
-        for (field, how) in [
-            ("id", quoted(text)),
-            ("text", quoted(text)),
-            ("proof.test", quoted(text)),
-            ("proof.same_cause", quoted(text)),
-            ("proof.same_cause[0]", format!("[{}]", quoted(text))),
-        ] {
-            let mut shape = row("regression", "row");
-            match field.trim_end_matches("[0]").strip_prefix("proof.") {
-                Some(name) => change(&mut shape.proof, name, &how),
-                None => change(&mut shape.outer, field, &how),
-            }
-            let expected: Vec<Fault> = reason.iter().map(|why| fault(field, why.clone())).collect();
-            let (result, _) = only_row(shape, Moment::Verify);
-            assert_eq!(parts(&result).0, expected, "{field} {text:?}");
-            assert_eq!(matches!(result, RowResult::Ready(_)), reason.is_none());
-            cases += 1;
-        }
+    for text in NO_WORD {
+        cases += check_each_text_field(text, &[Reason::Empty]);
+    }
+    for text in WORDS {
+        cases += check_each_text_field(text, &[]);
     }
     assert_eq!(cases, 16 * 8);
 }
 
 #[test]
-fn a_plain_path_may_hold_dots_spaces_and_letters_of_any_language() {
+fn a_text_holds_no_control_character_but_a_tab_and_a_line_end() {
+    let mut cases = 0;
+    for control in ('\0'..='\u{1f}').chain('\u{7f}'..='\u{9f}') {
+        let reasons = match control {
+            '\n' | '\t' => vec![],
+            _ => vec![Reason::StrayControl],
+        };
+        for text in [
+            format!("{control}ab"),
+            format!("a{control}b"),
+            format!("ab{control}"),
+        ] {
+            cases += check_each_text_field(&text, &reasons);
+        }
+    }
+    assert_eq!(cases, 65 * 3 * 8);
+    for text in ["a\r\nb", "a\r\n", "\r\na\r\n\r\nb"] {
+        check_each_text_field(text, &[]);
+    }
+    for text in ["a\n\rb", "a\r\r\nb", "a\r\nb\r", "a\r \nb"] {
+        check_each_text_field(text, &[Reason::StrayControl]);
+    }
+    check_each_text_field("\0", &[Reason::Empty, Reason::StrayControl]);
+}
+
+#[test]
+fn a_text_may_hold_each_character_that_is_no_control_character() {
+    let all: String = ('\0'..=char::MAX)
+        .filter(|c| !matches!(c, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}'))
+        .collect();
+    assert_eq!(all.chars().count(), 0x11_0000 - 0x800 - 65);
+    let mut shape = file(vec![row("test", "good")]);
+    change(&mut shape.fields, "outcome", &quoted(&all));
+    let reading = read(&shape, Moment::Verify);
+    assert_eq!(reading.outcome(), Some(all.as_str()));
+}
+
+const PATH_CHARACTERS: &str = concat!(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+    "0123456789",
+    " ._-+@~#%=,()[]{}!$&'",
+);
+
+#[test]
+fn every_character_passes_or_is_refused_in_a_path_by_the_closed_set() {
+    let mut passed = Vec::new();
+    for (position, before, after, never) in [
+        ("only", "", "", " ./"),
+        ("start", "", "b", " /"),
+        ("end", "a", "", " /"),
+        ("middle", "a", "b", ""),
+    ] {
+        let may_pass = |c: char| (PATH_CHARACTERS.contains(c) || c == '/') && !never.contains(c);
+        let (good, bad): (Vec<char>, Vec<char>) = ('\0'..=char::MAX).partition(|c| may_pass(*c));
+        let tree = |list: &[char]| -> BTreeSet<String> {
+            list.iter().map(|c| format!("{before}{c}{after}")).collect()
+        };
+        let refused: Vec<BadFact> = tree(&bad).into_iter().map(BadFact::NotPlainPath).collect();
+        assert_eq!(good.len() + refused.len(), 0x11_0000 - 0x800);
+        let found = Facts::new(tree(&bad), BTreeSet::new(), BTreeSet::new());
+        assert!(
+            found == Err(refused),
+            "{position}: a character passed that may not"
+        );
+        let found = Facts::new(tree(&good), BTreeSet::new(), BTreeSet::new());
+        assert!(found.is_ok(), "{position}: {found:?}");
+        passed.push((position, good.len()));
+    }
+    let expected = [("only", 81), ("start", 82), ("end", 82), ("middle", 84)];
+    assert_eq!(passed, expected);
+}
+
+#[test]
+fn a_plain_path_may_hold_dots_inner_spaces_and_the_listed_marks() {
     for path in [
         ".github/workflows/ci.yml",
         "src/.hidden",
         "src/a..b.rs",
         "...",
         "tests/my test.rs",
-        "tests/\u{e9}t\u{e9}.rs",
+        "app/(group)/[id]/{x}/a,b.ts",
+        "src/$a & b's!.rs",
+        "src/a+b@c~d#e%C3%A9=f_g-h.rs",
         "a",
         "-",
     ] {
