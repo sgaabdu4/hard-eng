@@ -370,3 +370,330 @@ fn no_reviewed_settings_input_settles_a_job_wrongly() -> Fine {
     );
     Ok(())
 }
+
+fn kinds() -> [(
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+); 9] {
+    let leaves = r#"{"compilerOptions":{"paths":{"x":["../../../../../outside/*"]}}}"#;
+    let twice = r#"{"name":"extra","name":"extra"}"#;
+    [
+        (
+            "jsconfig",
+            "packages/app-one/jsconfig.json",
+            leaves,
+            Some(PATH),
+        ),
+        ("root", "tsconfig.json", leaves, Some(PATH)),
+        (
+            "loose",
+            "packages/app-one/src/tsconfig.json",
+            leaves,
+            Some(PATH),
+        ),
+        (
+            "ignored",
+            "node_modules/../extra/tsconfig.json",
+            leaves,
+            Some(PATH),
+        ),
+        (
+            "installed",
+            "node_modules/dep/tsconfig.json",
+            leaves,
+            Some(PATH),
+        ),
+        (
+            "installed-base",
+            "node_modules/dep/jsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":"../../.."}}"#,
+            Some(PATH),
+        ),
+        (
+            "installed-text",
+            "node_modules/dep/tsconfig.json",
+            r#"{"compilerOptions":{},"compilerOptions":{}}"#,
+            Some(JSON),
+        ),
+        (
+            "installed-extends",
+            "node_modules/dep/tsconfig.json",
+            r#"{"extends":"@other/config","include":["../../../outside"],"compilerOptions":{"paths":{"x":["./lib/*"]}}}"#,
+            None,
+        ),
+        (
+            "manifest",
+            "packages/app-one/src/package.json",
+            twice,
+            Some(JSON),
+        ),
+    ]
+}
+
+#[test]
+fn a_fault_in_a_file_kind_that_only_tests_read_keeps_their_results_out_of_the_store() -> Fine {
+    for (name, file, text, step) in kinds() {
+        let repo = ws::ready(&format!("settled-kind-{name}"))?;
+        put(&repo.root.join(file), text)?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        let shown = file.trim_start_matches("node_modules/../");
+        repo.run("check")?;
+        for round in ["first", "second"] {
+            let said = said(&repo.run("verify")?);
+            assert!(said.lines().any(|line| line == ALL), "{name}: {said}");
+            let told = said.lines().any(|line| {
+                step.is_some_and(|step| {
+                    line.contains("result store: not used (")
+                        && line.contains(shown)
+                        && line.contains(step)
+                })
+            });
+            assert_eq!(told, step.is_some(), "{name} {round}: {said}");
+            let test = &repo.records(&[jobs::TEST])?[jobs::TEST];
+            let is_hit = matches!(test.evidence, Evidence::StoreHit { .. });
+            assert_eq!(
+                is_hit,
+                step.is_none() && round == "second",
+                "{name} {round}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_fault_in_the_manifest_of_a_changed_package_refuses_every_job() -> Fine {
+    let repo = ws::ready("settled-kind-package")?;
+    repo.edit("packages/app-one/package.json", |text| {
+        text.replacen("\"private\"", "\"type\": \"module\",\n  \"private\"", 1)
+    })?;
+    let alone = said(&repo.run("verify")?);
+    assert!(!alone.lines().any(|line| line == ALL), "{alone}");
+    repo.append(
+        "packages/app-one/src/invoice.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::remove_dir_all(&repo.records)?;
+    for host in ["check", "verify", "check"] {
+        let said = said(&repo.run(host)?);
+        let end = said.lines().last().unwrap_or_default();
+        assert!(end.starts_with("0 passed here, 0 failed, 6 owed"), "{said}");
+        let why = "Settings refused (packages/app-one/package.json is not a plain JSON object: the name type stands two times in one object).";
+        assert!(end.ends_with(&format!("{why} {JSON}")), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn each_value_of_a_settings_file_ends_inside_unless_its_name_is_free() -> Fine {
+    let repo = ws::repo("settled-values", false)?;
+    let file = "packages/app-one/tsconfig.json";
+    let read = |text: String| -> Result<Result<String, String>, Box<dyn Error>> {
+        put(&repo.root.join(file), &text)?;
+        Ok(hard_eng::tsc::settings(&repo.root, file))
+    };
+    let away = "../../../outside";
+    for name in [
+        "$schema",
+        "display",
+        "exclude",
+        "watchOptions",
+        "typeAcquisition",
+        "compilerOptions.outDir",
+        "compilerOptions.outFile",
+        "compilerOptions.declarationDir",
+        "compilerOptions.tsBuildInfoFile",
+        "compilerOptions.rootDir",
+        "compilerOptions.mapRoot",
+        "compilerOptions.sourceRoot",
+        "compilerOptions.plugins",
+    ] {
+        let text = one_value(name, away);
+        assert!(read(text)?.is_ok(), "{name}");
+    }
+    for name in [
+        "include",
+        "files",
+        "later",
+        "outDir",
+        "Exclude",
+        "compilerOptions.baseUrl",
+        "compilerOptions.paths",
+        "compilerOptions.rootDirs",
+        "compilerOptions.typeRoots",
+        "compilerOptions.types",
+        "compilerOptions.later",
+        "compilerOptions.exclude",
+        "compilerOptions.OutDir",
+    ] {
+        let why = read(one_value(name, away))?.err().ok_or(name)?;
+        let wanted = format!("{file} sets {name} to {away}, which leaves the project. {PATH}");
+        assert_eq!(why, wanted);
+        for inner in [r#"["src","AWAY"]"#, r#"{"a":[{"b":"AWAY"}]}"#] {
+            let text = one_value(name, "HERE").replace("\"HERE\"", &inner.replace("AWAY", away));
+            assert_eq!(read(text)?, Err(wanted.clone()), "{name} {inner}");
+        }
+    }
+    for (base, options, is_inside) in [
+        ("{}", r#""paths":{"x":["../../lib/*"]}"#, true),
+        ("{}", r#""paths":{"x":["../../../lib/*"]}"#, false),
+        (
+            "{}",
+            r#""baseUrl":"./src","paths":{"x":["../../../lib/*"]}"#,
+            true,
+        ),
+        (
+            "{}",
+            r#""baseUrl":"./src","paths":{"x":["../../../../lib/*"]}"#,
+            false,
+        ),
+        (
+            "{}",
+            r#""baseUrl":"../..","paths":{"x":["../lib/*"]}"#,
+            false,
+        ),
+        (
+            "{}",
+            r#""baseUrl":null,"paths":{"x":["../../../lib/*"]}"#,
+            false,
+        ),
+        (
+            r#"{"compilerOptions":{"baseUrl":"."}}"#,
+            r#""paths":{"x":["../lib/*"]}"#,
+            false,
+        ),
+        (
+            r#"{"compilerOptions":{"baseUrl":"./a/b/c"}}"#,
+            r#""baseUrl":null,"paths":{"x":["../../../lib/*"]}"#,
+            false,
+        ),
+        (
+            r#"{"compilerOptions":{"paths":{"x":["./lib/*"]}}}"#,
+            r#""baseUrl":"./src""#,
+            true,
+        ),
+        (
+            r#"{"compilerOptions":{"paths":{"x":["../lib/*"]}}}"#,
+            r#""strict":true"#,
+            false,
+        ),
+    ] {
+        put(&repo.root.join("base.json"), base)?;
+        let text = format!(r#"{{"extends":"../../base.json","compilerOptions":{{{options}}}}}"#);
+        assert_eq!(read(text)?.is_ok(), is_inside, "{base} {options}");
+    }
+    Ok(())
+}
+
+fn one_value(name: &str, value: &str) -> String {
+    match name.strip_prefix("compilerOptions.") {
+        Some(option) => format!(r#"{{"compilerOptions":{{"{option}":"{value}"}}}}"#),
+        None => format!(r#"{{"{name}":"{value}"}}"#),
+    }
+}
+
+#[test]
+fn an_edit_of_a_settings_file_during_the_test_job_gives_no_result() -> Fine {
+    for (name, text) in [
+        ("sound", "{}"),
+        ("fault", r#"{"include":["../../outside"]}"#),
+    ] {
+        let repo = ws::ready(&format!("settled-edit-{name}"))?;
+        repo.append(".gitignore", "\nextra/\n")?;
+        put(&repo.root.join("extra/tsconfig.json"), text)?;
+        put(
+            &repo.root.join("packages/app-one/src/edit.test.ts"),
+            "import { appendFileSync } from \"node:fs\";\nimport { expect, test } from \"bun:test\";\n\ntest(\"edits a settings file\", () => {\n  appendFileSync(\"extra/tsconfig.json\", \"\\n\");\n  expect(1).toBe(1);\n});\n",
+        )?;
+        let out = repo.run("verify")?;
+        let said = said(&out);
+        assert_eq!(out.status.code(), Some(1), "{name}: {said}");
+        let why = "a file that verify reads changed during the run, so nothing was stored";
+        assert!(said.contains(why), "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_settled_repeat_opens_each_settings_file_one_time() -> Fine {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+    let mut repo = ws::ready("settled-opens")?;
+    put(
+        &repo.root.join("node_modules/dep/tsconfig.json"),
+        r#"{"compilerOptions":{"paths":{"x":["./lib/*"]}}}"#,
+    )?;
+    put(
+        &repo.root.join("packages/app-one/src/jsconfig.json"),
+        r#"{"extends":"../base.json"}"#,
+    )?;
+    put(
+        &repo.root.join("packages/app-one/base.json"),
+        r#"{"extends":"../../tsconfig.base.json"}"#,
+    )?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ws::git(&repo.root, &["add", "--", "packages"])?;
+    ws::git(&repo.root, &["commit", "-qm", "settings"])?;
+    ws::git(&repo.root, &["update-index", "--really-refresh"])?;
+    repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let files = [
+        "tsconfig.base.json",
+        "packages/app-one/tsconfig.json",
+        "packages/app-two/tsconfig.json",
+        "packages/consumer/tsconfig.json",
+        "packages/shared/tsconfig.json",
+        "packages/app-one/src/jsconfig.json",
+        "packages/app-one/base.json",
+        "node_modules/dep/tsconfig.json",
+    ];
+    for host in ["check", "verify"] {
+        repo.run(host)?;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    for host in ["check", "verify"] {
+        repo.run(host)?;
+    }
+    for host in ["check", "verify"] {
+        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+        let mut watched = std::collections::BTreeMap::new();
+        for file in files {
+            let id = watch.add_watch(
+                &repo.root.join(file),
+                AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE,
+            )?;
+            watched.insert(id, (file, 0));
+        }
+        let out = said(&repo.run(host)?);
+        assert!(!out.contains(" failed:"), "{host}: {out}");
+        loop {
+            match watch.read_events() {
+                Ok(events) => {
+                    for event in events {
+                        if event.mask.contains(AddWatchFlags::IN_OPEN)
+                            && let Some((_, opens)) = watched.get_mut(&event.wd)
+                        {
+                            *opens += 1;
+                        }
+                    }
+                }
+                Err(nix::errno::Errno::EAGAIN) => break,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let found: Vec<_> = watched.into_values().collect();
+        assert!(
+            found.iter().all(|(_, opens)| *opens == 1),
+            "{host}: {found:?}"
+        );
+    }
+    Ok(())
+}
