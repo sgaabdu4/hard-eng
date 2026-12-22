@@ -646,9 +646,10 @@ def measure_verdict(
     digests: list[str],
     old: Collection[str] = (),
     same: Collection[str] = (),
+    point: str = "",
 ) -> tuple[str, str]:
-    """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record. Findings of an image in `old` (`look_skipped.old_findings`) fail nothing, and the Pass text counts them; only an image in `same` leaves the drift check."""
-    from look_skipped import drift_lines
+    """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record. Findings of an image in `old` (`look_skipped.old_findings`) fail nothing, and the Pass text counts them; an image in `same` leaves the drift check, and a pair that is old at `point` fails nothing there."""
+    from look_skipped import drift_fail, drift_lines
     from ui_proof import finding_rules, measure_found, sha256
 
     found = measure_found(root, head, digests)
@@ -660,8 +661,8 @@ def measure_verdict(
             f"{record['image']} has findings ({finding_rules(record)})"
             for record in failed
         ) + "; fix the screen and capture it again"
-    if drift := drift_lines(root, head, same):
-        return "Fail", "; ".join(drift) + "; fix the screens and capture them again"
+    if drift := drift_lines(root, head, same, point):
+        return "Fail", drift_fail(drift)
     widths = sorted({int(str(record["width"])) for _, record in found})
     seen = ", ".join(map(str, widths[:-1]))
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
@@ -690,11 +691,12 @@ def owner_lines(
     plan: dict[str, tuple[str, str]] | None,
     old: Collection[str] = (),
     same: Collection[str] = (),
+    point: str = "",
 ) -> dict[str, str]:
     """One line for each rule that code decides, from its owner check: a measured rule from the browser records, a test rule from the plan's Rules line, which a finding of a rule that owns it fails. A finding in a record fails a measured rule always; a measured rule with an unmeasured image keeps the reviewer's line unless a record fails. A rule with the judgement kind gets a line only for a code Fail, which the reviewer cannot overrule."""
     from ui_measure import PROOF_KINDS
 
-    measure = measure_verdict(root, head, digests, old, same)
+    measure = measure_verdict(root, head, digests, old, same, point)
     reviewed = lacks_record(root, digests)
     fails = code_fails(root, head, digests, old)
     lines: dict[str, str] = {}
@@ -727,11 +729,12 @@ def with_owner_lines(
     digests: list[str],
     plan: dict[str, tuple[str, str]] | None,
     pages: tuple[Collection[str], Collection[str]] = ((), ()),
+    point: str = "",
 ) -> None:
-    """Give the record one line for each Usability rule, in rule order: the reviewer's line for a judged rule, the owner's line for the others. An owner Fail makes the run findings, and the reviewer's own Fail that it replaces stays under `reviewer_fails`, so the next run still rechecks it. `pages` are the old and the same-byte pages of `look_skipped.old_findings`."""
+    """Give the record one line for each Usability rule, in rule order: the reviewer's line for a judged rule, the owner's line for the others. An owner Fail makes the run findings, and the reviewer's own Fail that it replaces stays under `reviewer_fails`, so the next run still rechecks it. `pages` are the old and the same-byte pages of `look_skipped.old_findings`, judged at `point`."""
     if record["outcome"] not in ("clean", "findings"):
         return
-    owned = owner_lines(root, head, digests, plan, *pages)
+    owned = owner_lines(root, head, digests, plan, *pages, point)
     own = {split_rule_line(line)[0]: line for line in cast(list[str], record["rules"])}
     if replaced := [
         own[name]
