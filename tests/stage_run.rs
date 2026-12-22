@@ -1269,7 +1269,7 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
     for (link, cause) in [
         (
             "<http://127.0.0.1:{port}/?page=2>; rel=\"next\"",
-            "the host gave 1 items and names a next page, so the answer is not read in full. Next step: ask for a program that reads more than one page.",
+            "the host gave 1 item and names a next page, so the answer is not read in full. Next step: ask for a program that reads more than one page.",
         ),
         (
             "<http://127.0.0.1:{port}/?page=2>; rel=\"next",
@@ -3451,38 +3451,42 @@ fn a_list_reply_tells_an_unread_link_header_apart_from_a_named_next_page()
 #[test]
 fn a_list_that_states_more_items_than_it_gives_names_both_counts_and_both_next_steps()
 -> Result<(), Box<dyn Error>> {
-    let fake = serve(|seen, _| {
-        let body = if seen.target.contains("/jobs") {
-            json!({"total_count": 3, "jobs": []})
-        } else if seen.target.contains("/artifacts") {
-            json!({"total_count": 3, "artifacts": []})
-        } else {
-            json!({"total_count": 3, "workflow_runs": []})
-        };
-        Reply::json(&body)
-    })?;
-    let host = Host::new(fake.address(), true, TOKEN.into());
     let mut wrong = Vec::new();
-    for (path, error) in [
-        (
-            format!("/repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"),
-            host.runs(REPO, HEAD).err(),
-        ),
-        (
-            format!("/repos/{REPO}/actions/runs/1/attempts/1/jobs?per_page=100"),
-            host.jobs(REPO, 1, 1).err(),
-        ),
-        (
-            format!("/repos/{REPO}/actions/runs/1/artifacts?per_page=100"),
-            host.artifacts(REPO, 1).err(),
-        ),
-    ] {
-        let want = format!(
-            "GET {path}: the host lists 3 items, gave 0, so the answer is not read in full. Next step: reduce the items of the run, or ask for a program that reads more than one page."
-        );
-        let text = error.map(|error| error.0).unwrap_or_default();
-        if text != want {
-            wrong.push(format!("{text:?} is not {want:?}"));
+    for (total, lists) in [(3, "3 items"), (1, "1 item")] {
+        let fake = serve(move |seen, _| {
+            let body = if seen.target.contains("/jobs") {
+                json!({"total_count": total, "jobs": []})
+            } else if seen.target.contains("/artifacts") {
+                json!({"total_count": total, "artifacts": []})
+            } else {
+                json!({"total_count": total, "workflow_runs": []})
+            };
+            Reply::json(&body)
+        })?;
+        let host = Host::new(fake.address(), true, TOKEN.into());
+        for (path, error) in [
+            (
+                format!(
+                    "/repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
+                ),
+                host.runs(REPO, HEAD).err(),
+            ),
+            (
+                format!("/repos/{REPO}/actions/runs/1/attempts/1/jobs?per_page=100"),
+                host.jobs(REPO, 1, 1).err(),
+            ),
+            (
+                format!("/repos/{REPO}/actions/runs/1/artifacts?per_page=100"),
+                host.artifacts(REPO, 1).err(),
+            ),
+        ] {
+            let want = format!(
+                "GET {path}: the host lists {lists}, gave 0, so the answer is not read in full. Next step: reduce the items of the run, or ask for a program that reads more than one page."
+            );
+            let text = error.map(|error| error.0).unwrap_or_default();
+            if text != want {
+                wrong.push(format!("{text:?} is not {want:?}"));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
