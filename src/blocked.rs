@@ -452,6 +452,7 @@ pub enum Answer {
 pub enum Fault {
     NoApprovedProvider,
     ProviderName,
+    OtherJob,
     NoAttempt,
     ModelStopWithNoModel,
 }
@@ -461,6 +462,7 @@ impl Fault {
         match self {
             Fault::NoApprovedProvider => "no-approved-provider",
             Fault::ProviderName => "bad-provider-name",
+            Fault::OtherJob => "attempts-of-two-jobs",
             Fault::NoAttempt => "no-attempt",
             Fault::ModelStopWithNoModel => "model-stop-with-no-model",
         }
@@ -480,6 +482,10 @@ pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
         Uses::Runner if attempts.is_empty() => return Err(Fault::NoAttempt),
         Uses::Runner => &[],
     };
+    let jobs: BTreeSet<&String> = attempts.iter().filter_map(stopped_job).collect();
+    if jobs.len() > 1 {
+        return Err(Fault::OtherJob);
+    }
     Ok(match attempts.last() {
         Some(Attempt::Finished) => Answer::Done,
         Some(Attempt::Running) => Answer::Running,
@@ -496,6 +502,13 @@ pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
             }
         }
     })
+}
+
+fn stopped_job(attempt: &Attempt) -> Option<&String> {
+    match attempt {
+        Attempt::Stopped(Cause::RunnerStopped { job } | Cause::Model { job, .. }) => Some(job),
+        Attempt::Finished | Attempt::Running => None,
+    }
 }
 
 fn is_model_stop(attempt: &Attempt) -> bool {
