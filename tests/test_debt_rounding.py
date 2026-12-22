@@ -5,6 +5,8 @@ from collections import Counter
 import debt
 import pytest
 
+import debt_schedule
+
 
 def allowed_per_pr(total: int) -> list[int]:
     return [debt.Record({}, {}, [(total, prs)]).allowed() for prs in range(1, 11)]
@@ -56,7 +58,7 @@ def test_the_shrink_message_says_the_count_is_rounded_up() -> None:
     gates = {"lint": Counter({"a.py": 10})}
     before = debt.Record(gates, {}, [(10, 0)])
     current = debt.Record(gates, {}, [(10, 1)])
-    problems = debt.schedule_problems(current, before)
+    problems = debt_schedule.schedule_problems(current, before)
     assert len(problems) == 1
     assert "at most 9 lines" in problems[0]
     assert "rounded up" in problems[0]

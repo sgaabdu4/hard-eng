@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
@@ -562,6 +563,52 @@ def shared_for(
         )
     ]
     return [*installs, groups[-1]]
+
+
+def gate_entries(text: str | None) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Each setting and each package entry of a gates file, as text that ignores key order."""
+    from gate_config import parse_config
+
+    config = parse_config(text or "", require_impact_review=False)
+    settings = {
+        key: json.dumps(value, sort_keys=True)
+        for key, value in config.items()
+        if key != "packages"
+    }
+    return settings, [
+        (f"{group['path']}", json.dumps(group, sort_keys=True))
+        for group in config["packages"]
+    ]
+
+
+def changed_entries(root: Path, base: str) -> set[str] | str:
+    """The packages whose own gates file entries changed, or why every package must be checked."""
+    from gate_config import GateConfig
+    from project_files import git_file, kept_text
+
+    name = "hard-eng.gates.json"
+    unreadable = (KeyError, OSError, TypeError, ValueError)
+    try:
+        settings_before, before = gate_entries(git_file(root, base, name))
+    except unreadable:
+        return f"{name} cannot be read at the base."
+    try:
+        settings, after = gate_entries(kept_text(root / name))
+    except unreadable:
+        return f"{name} cannot be read."
+    keys = settings_before.keys() | settings.keys()
+    if moved := [k for k in keys if settings_before.get(k) != settings.get(k)]:
+        return f"{name} changes a setting of every package: {', '.join(sorted(moved))}."
+    if unknown := keys - GateConfig.__annotations__.keys():
+        return f"{name} holds a setting with no package scope: {', '.join(sorted(unknown))}."
+    old, new = dict(before), dict(after)
+    if gone := old.keys() - new.keys():
+        return f"{name} no longer lists {', '.join(sorted(gone))}."
+    changed = {path for path, entry in after if old.get(path) != entry}
+    same_order = [path for path, _ in after if path in old] == [p for p, _ in before]
+    if not changed or not same_order or len(new) != len(after):
+        return f"{name} changes how every package is checked."
+    return changed
 
 
 def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str]:

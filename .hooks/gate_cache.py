@@ -130,7 +130,18 @@ def file_entry(path: Path) -> tuple[str, int] | None:
     return None
 
 
-def listed_files(directory: Path) -> tuple[dict[str, tuple[str, int]], bool]:
+def environment_values(*prefixes: str) -> list[tuple[str, str]]:
+    """The variables that a stored result depends on: those of its tools, by the start of their names."""
+    return sorted(
+        (name, value)
+        for name, value in os.environ.items()
+        if name.startswith(prefixes) and name != "UV_CACHE_DIR"
+    )
+
+
+def listed_files(
+    directory: Path, names: list[str] | None = None
+) -> tuple[dict[str, tuple[str, int]], bool]:
     """The content hash and size of every file that Git lists in the folder, and whether each listed name is a file or a link; a link counts by its target text and the bytes of the file it reaches."""
     from gate_config import listed_names
     from project_files import parallel_map
@@ -138,7 +149,7 @@ def listed_files(directory: Path) -> tuple[dict[str, tuple[str, int]], bool]:
     def one(name: str) -> tuple[str, tuple[str, int] | None]:
         return name, file_entry(directory / name)
 
-    found = parallel_map(one, listed_names(directory))
+    found = parallel_map(one, listed_names(directory) if names is None else names)
     files = {name: entry for name, entry in found if entry is not None}
     return files, len(files) == len(found)
 
@@ -493,11 +504,7 @@ def semgrep_plan(
     tool = semgrep_tool(launcher, directory)
     if tool is None:
         return None
-    environment = sorted(
-        (name, value)
-        for name, value in os.environ.items()
-        if name.startswith("SEMGREP_")
-    )
+    environment = environment_values("SEMGREP_")
     files, complete = listed_files(directory)
     if reads_unlisted(directory, list(files), command):
         return None
@@ -641,11 +648,7 @@ def freshness_plan(
     settings = {
         str(path): file_digest(path) for path in uv_user_settings() if path.is_file()
     }
-    environment = sorted(
-        (name, value)
-        for name, value in os.environ.items()
-        if name.startswith("UV_") and name != "UV_CACHE_DIR"
-    )
+    environment = environment_values("UV_")
     key = digest(
         FORMAT,
         "freshness",

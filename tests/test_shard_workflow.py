@@ -353,7 +353,7 @@ def test_a_workflow_that_does_not_end_with_the_check_step_is_left_alone() -> Non
     assert shards.add_fallow_report(template, old) == old
 
 
-def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
+def test_shard_weights_balance_by_committed_times_and_weigh_unknown_files(
     tmp_path: Path,
 ) -> None:
     import shards
@@ -371,16 +371,15 @@ def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
     weighted = shards.shard_weights(tmp_path, group, tmp_path, sizes)
     assert weighted["tests/test_small_slow.py"] == 9500
     assert weighted["tests/test_big_fast.py"] == 500
-    # Scaled linearly by total_ms / total_bytes = 10000 / 10100 -> 1980 ms
-    assert weighted["tests/test_new.py"] == (2000 * 10000) // 10100
+    assert weighted["tests/test_new.py"] == 9500
     parts = shards.split(weighted, 2)
     assert parts == [
-        ["tests/test_small_slow.py"],
         ["tests/test_big_fast.py", "tests/test_new.py"],
+        ["tests/test_small_slow.py"],
     ]
 
 
-def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
+def test_shard_times_writes_the_mean_of_the_runs_and_names_a_file_no_run_has(
     tmp_path: Path,
 ) -> None:
     import shards
@@ -406,9 +405,7 @@ def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
         runs.append(run.parent)
     assert shards.shard_times_command(tmp_path, runs) == 0
     assert json.loads((tmp_path / shards.SHARD_TIMES_FILE).read_text()) == {
-        "tests/test_a.py": 5000,
-        "tests/test_b.py": 5000,
-        "tests/test_c.py": 15000,
+        "tests/test_a.py": 5000
     }
 
 

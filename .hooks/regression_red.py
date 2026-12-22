@@ -14,10 +14,11 @@ from change_size import judged_point
 from dart_test_report import dart_event_lines
 from dependency_graph import failed_locks, gate_failed, setup_block
 from gate_config import TEST_FOLDERS, Gate, Group
+from gate_schedule import Check
 from gate_times import gate_budget
 from plan_order import RegressionCandidate
 from process_group import install_key, run_in_group
-from project_files import KEPT
+from project_files import KEPT, keep
 from py_test_splice import splice_python_tests
 from regression_commands import (
     PY_JUNIT_FILE,
@@ -71,6 +72,9 @@ class Target:
     gate: Gate
     fix_sha: str = ""
     on_missing: Callable[[str], None] | None = None
+
+
+type Kept = Callable[[str, list[Target], Callable[[], list[str]]], list[str]]
 
 
 def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
@@ -179,8 +183,12 @@ def _gate_path_score(root: Path, group: Group, gate: Gate, rel: PurePosixPath) -
 
 
 def _ranked_owners(
-    test_path: str, test_groups: list[tuple[Group, Gate]], root: Path
+    test_path: str,
+    test_groups: list[tuple[Group, Gate]],
+    root: Path,
+    scores: dict[tuple[str, int], int] | None = None,
 ) -> list[tuple[Group, Gate]]:
+    scores = {} if scores is None else scores
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
     scored: list[tuple[tuple[int, int], int, Group, Gate]] = []
@@ -191,7 +199,10 @@ def _ranked_owners(
         depth = 0 if pkg == PurePosixPath(".") else len(pkg.parts)
         if depth != 0 and not rel.is_relative_to(pkg):
             continue
-        p_score = _gate_path_score(root, group, gate, rel)
+        key = (group["path"], id(gate))
+        if key not in scores:
+            scores[key] = _gate_path_score(root, group, gate, rel)
+        p_score = scores[key]
         if p_score < 0:
             continue
         scored.append(((depth, p_score), -idx, group, gate))
@@ -267,14 +278,15 @@ def _targets(
     found: list[Target] = []
     for cand in cands:
         path, leaf, node, files, fix_sha = cand
+        scores: dict[tuple[str, int], int] = {}
         if (
             locks
-            and (ranked := _ranked_owners(path, executed, root))
+            and (ranked := _ranked_owners(path, executed, root, scores))
             and install_key(ranked[0][0]) in locks
         ):
             tally.owe(run_recap.LOCKFILE, cand)
             continue
-        owners = _ranked_owners(path, eligible, root)
+        owners = _ranked_owners(path, eligible, root, scores)
         if owners and swift_lock(owners[0][0], files):
             tally.owe(run_recap.SWIFT_LOCK, cand)
             continue
@@ -282,7 +294,8 @@ def _targets(
             not owners
             or (chosen := _pick_owner(root, owners, path, node, since)) is None
         ):
-            _no_owner(root, cand, (executed, blocks, owners), shard, tally)
+            ranked = _ranked_owners(path, executed, root, scores)
+            _no_owner(root, cand, (executed, blocks, owners, ranked), shard, tally)
             continue
         if (pre_fix := _parent_commit(root, fix_sha)) is None:
             tally.owe(run_recap.no_parent(fix_sha), cand)
@@ -307,14 +320,14 @@ def _targets(
 def _no_owner(
     root: Path,
     cand: RegressionCandidate,
-    gates: tuple[list[tuple[Group, Gate]], list[str | None], list[tuple[Group, Gate]]],
+    gates: tuple[list[Check], list[str | None], list[Check], list[Check]],
     shard: str | None,
     tally: run_recap.Tally,
 ) -> None:
-    executed, blocks, owners = gates
+    executed, blocks, owners, ranked = gates
     if not executed:
         tally.owe(run_recap.no_gate(), cand)
-    elif not (ranked := _ranked_owners(cand.path, executed, root)):
+    elif not ranked:
         tally.owe(run_recap.NO_OWNER, cand)
     elif not (why := blocks[executed.index(ranked[0])]):
         tally.missing(root, owners, cand, shard)
@@ -590,41 +603,39 @@ def _sync_xcode_for_items(
         sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pbxs)
 
 
-def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
-    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
+def overlay_paths(
+    root: Path, pre_fix: str, items: list[Target]
+) -> list[tuple[str, str]]:
+    """Each path that the pre-fix tree takes from the checkout, with its diff status; `D` means that the tree loses it."""
     all_fixed = {f for item in items for f in item.files}
     explicit = {item.path for item in items}
     for item in items:
         explicit |= setup_overlay_paths(root, item.group, item.gate)
-    root_resolved, tree_resolved = root.resolve(), tree.resolve()
-    done = _git(
-        root,
-        "-c",
-        "core.quotepath=off",
-        "diff",
-        "--name-status",
-        "--no-renames",
-        "-z",
-        pre_fix,
-    )
+    diff = ("-c", "core.quotepath=off", "diff", "--name-status", "--no-renames", "-z")
+    ask = partial(_git, root, *diff, pre_fix)
+    done = keep("references", ("overlay diff", str(root), pre_fix), ask)
     parts: list[str] = done.stdout.split("\0") if done.returncode == 0 else []
+    chosen = [
+        (status, rel)
+        for status, rel in zip(parts[::2], parts[1::2], strict=False)
+        if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel))
+    ]
+    names = sorted(explicit)
+    files = ("-c", "core.quotepath=off", "ls-files", "-z", "--", *names)
+    ask = partial(_git, root, *files)
+    listed = keep("references", ("overlay files", str(root), *names), ask)
+    tracked = explicit.intersection(listed.stdout.split("\0"))
+    return chosen + [("", rel) for rel in sorted(tracked - all_fixed)]
+
+
+def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
+    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
+    all_fixed = {f for item in items for f in item.files}
+    root_resolved, tree_resolved = root.resolve(), tree.resolve()
     overlaid: set[str] = set()
-    for index in range(0, len(parts) - 1, 2):
-        status, rel = parts[index], parts[index + 1]
-        if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel)):
-            _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
-            if status != "D":
-                overlaid.add(rel)
-    tracked: set[str] = set()
-    if explicit:
-        ls = _git(
-            root, "-c", "core.quotepath=off", "ls-files", "-z", "--", *sorted(explicit)
-        )
-        if ls.returncode == 0:
-            tracked = {p for p in ls.stdout.split("\0") if p}
-    for rel in sorted(explicit & tracked):
-        if rel not in all_fixed:
-            overlay_entry(root, root_resolved, tree_resolved, rel)
+    for status, rel in overlay_paths(root, pre_fix, items):
+        _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
+        if status != "D":
             overlaid.add(rel)
     _sync_xcode_for_items(root, tree, overlaid, all_fixed, items)
     _splice_inline_targets(root, root_resolved, tree_resolved, items)
@@ -933,6 +944,7 @@ def regression_red_problems(
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
     tally: run_recap.Tally | None = None,
+    kept: Kept | None = None,
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
@@ -949,10 +961,12 @@ def regression_red_problems(
         since=since,
         tally=tally,
     )
-    return run_targets(root, targets)
+    return run_targets(root, targets, kept)
 
 
-def run_targets(root: Path, targets: list[Target]) -> list[str]:
+def run_targets(
+    root: Path, targets: list[Target], kept: Kept | None = None
+) -> list[str]:
     by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
     for target in targets:
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
@@ -961,5 +975,6 @@ def run_targets(root: Path, targets: list[Target]) -> list[str]:
     timeout = gate_budget(root)
     problems: list[str] = []
     for (pre_fix, _), items in by_env.items():
-        problems += _run_group(root, pre_fix, items, timeout)
+        run = partial(_run_group, root, pre_fix, items, timeout)
+        problems += kept(pre_fix, items, run) if kept else run()
     return problems

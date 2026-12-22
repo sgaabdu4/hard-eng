@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, real-service, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 import sys
 import time
@@ -11,6 +11,7 @@ DELIVER_COMMANDS = frozenset(
         "adopt",
         "bloat-audit",
         "bug-audit",
+        "candidate",
         "challenge",
         "env-config",
         "local-stack",
@@ -59,6 +60,19 @@ def add_nightly_command(add_parser: Callable[..., ArgumentParser]) -> None:
     nightly.add_argument("--url", help="Target URL for cors-check")
     nightly.add_argument("--origin", help="Request Origin header for cors-check")
     nightly.add_argument("--out", type=Path, help="Write JSON findings report here")
+
+
+def add_candidate_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] not in (["candidate"], ["-h"], ["--help"]):
+        return
+    joining = add_parser(
+        "candidate",
+        help="Join the members onto the base tip on origin in landing order, with no checkout; name each member that does not join the base, or that does not join after the members before it, with the files",
+    )
+    joining.add_argument("--base", required=True, help="The base branch on origin")
+    joining.add_argument(
+        "members", nargs="+", help="Branch or commit names, in landing order"
+    )
 
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
@@ -183,6 +197,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
             help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
         )
         reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
+    add_candidate_command(add_parser)
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
@@ -265,6 +280,10 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from reuse_evidence import reuse_command
 
         return reuse_command(root, args.job)
+    if args.command == "candidate":
+        from candidate import candidate_command
+
+        return candidate_command(root, args.base, args.members)
     if args.command == "nightly-e2e":
         from nightly_e2e_workflow import run_nightly_command
 

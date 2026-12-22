@@ -268,14 +268,148 @@ def _compared_tree(comparison: dict[str, JsonValue], side: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _single_request(
+    root: Path,
+    repository: str,
+    pull: dict[str, JsonValue],
+    opened: float,
+    revision: str,
+) -> bool:
+    from urllib.parse import quote
+
+    from shipping import _api_items, _object, _run_identity, _text, _timestamp
+
+    source = _object(pull.get("head"), "head")
+    label = quote(_text(source, "label", "head"), safe="")
+    endpoint = f"repos/{repository}/pulls?state=all&head={label}&per_page=100"
+    candidates = _api_items(root, endpoint, "pulls", "head requests")
+    numbers = [
+        _run_identity(item, "number")
+        for item in candidates
+        if item.get("closed_at") is None
+        or _timestamp(item.get("closed_at"), "request") >= opened
+    ]
+    number = _run_identity(pull, "number")
+    if numbers != [number]:
+        return False
+    endpoint = f"repos/{repository}/issues/{number}/events?per_page=100"
+    events = _api_items(root, endpoint, "events", "request events")
+    return not any(
+        event.get("event") == "base_ref_changed" for event in events
+    ) and any(
+        event.get("event") == "merged" and event.get("commit_id") == revision
+        for event in events
+    )
+
+
+def _base_stayed(
+    root: Path,
+    repository: str,
+    pull: dict[str, JsonValue],
+    revision: str,
+    base: str,
+) -> bool:
+    """Whether the merge push is the one base change since the request opened."""
+    from urllib.parse import quote
+
+    from shipping import _json, _object, _text, _timestamp, gh
+
+    ref = f"refs/heads/{_text(_object(pull.get('base'), 'base'), 'ref', 'base')}"
+    endpoint = f"repos/{repository}/activity?ref={quote(ref, safe='')}&per_page=100"
+    activity = _json(gh(root, "api", endpoint), "branch activity")
+    if not isinstance(activity, list) or len(activity) < 2:
+        return False
+    changes = [_object(item, "branch activity") for item in activity]
+    merge, earlier = changes[:2]
+    opened = _timestamp(pull.get("created_at"), "PR")
+    return (
+        all(change.get("ref") == ref for change in changes)
+        and (merge.get("before"), merge.get("after")) == (base, revision)
+        and earlier.get("after") == base
+        and _timestamp(earlier.get("timestamp"), "base change") < opened
+        and _timestamp(merge.get("timestamp"), "base change") >= opened
+    )
+
+
+def _request_suites(
+    root: Path, repository: str, pull: dict[str, JsonValue]
+) -> set[int]:
+    """The check suites of the request's own runs that started while it was open."""
+    from shipping import _api_items, _object, _repo, _run_identity, _text, _timestamp
+
+    source = _object(pull.get("head"), "head")
+    head = _text(source, "sha", "head")
+    wanted = ("pull_request", head, _text(source, "ref", "head"))
+    home = _repo(_object(source.get("repo"), "PR head").get("full_name"), "PR head")
+    opened = _timestamp(pull.get("created_at"), "PR")
+    merged = _timestamp(pull.get("merged_at"), "PR")
+    endpoint = f"repos/{repository}/actions/runs?head_sha={head}&per_page=100"
+    suites = set()
+    for run in _api_items(root, endpoint, "workflow_runs", "workflow runs"):
+        fork = run.get("head_repository")
+        if (
+            (run.get("event"), run.get("head_sha"), run.get("head_branch")) == wanted
+            and isinstance(fork, dict)
+            and _repo(fork.get("full_name"), "run head") == home
+            and opened <= _timestamp(run.get("created_at"), "workflow run") < merged
+            and _timestamp(run.get("run_started_at"), "workflow run") < merged
+        ):
+            suites.add(_run_identity(run, "check_suite_id"))
+    return suites
+
+
+def _equal_base_suites(
+    root: Path,
+    repository: str,
+    pulls: list[dict[str, JsonValue]],
+    revision: str,
+    base: str,
+) -> set[int]:
+    """The check suites that tested the head on this base; empty when the base moved while the one request was open."""
+    from shipping import _timestamp
+
+    if len(pulls) != 1:
+        return set()
+    pull = pulls[0]
+    opened = _timestamp(pull.get("created_at"), "PR")
+    if _base_stayed(root, repository, pull, revision, base) and _single_request(
+        root, repository, pull, opened, revision
+    ):
+        return _request_suites(root, repository, pull)
+    return set()
+
+
+def own_then_newest(
+    by_name: dict[str, list[dict[str, JsonValue]]], allowed_suites: set[int]
+) -> list[tuple[str, list[dict[str, JsonValue]]]]:
+    """Each required check's runs in the request's own suites; when all of those passed, also its runs in any suite, so a newer failure still stops the proof."""
+    from shipping import ShippingError, newest_run
+
+    own = {
+        name: [
+            run
+            for run in runs
+            if isinstance(suite := run.get("check_suite"), dict)
+            and suite.get("id") in allowed_suites
+        ]
+        for name, runs in by_name.items()
+    }
+    if not all(own.values()):
+        raise ShippingError("PR checks do not prove the previous base tree")
+    passed = all(
+        newest_run(runs).get("conclusion") == "success" for runs in own.values()
+    )
+    return [*own.items(), *(by_name.items() if passed else ())]
+
+
 def _pull_request_head(
     root: Path,
     repository: str,
     base: str | None,
     branch: str,
     revision: str = "HEAD",
-) -> tuple[str, str]:
-    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; a base of None takes the head whatever its base."""
+) -> tuple[str, str, set[int] | None]:
+    """The head and tree of the one PR merged into the push of `revision`, whatever the merge method; a base of None takes the head whatever its base. The set names the only check suites that count, when the head does not contain the base."""
     from shipping import ShippingError, _compare, _json, _object, _sha, _text, gh, git
 
     revision = git(root, "rev-parse", revision).strip()
@@ -283,28 +417,35 @@ def _pull_request_head(
     value = _json(gh(root, "api", endpoint), "commit PRs")
     if not isinstance(value, list):
         raise ShippingError("commit PRs response is invalid")
-    heads = set()
-    for item in value:
-        pull = _object(item, "PR")
-        if (
-            pull.get("merged_at")
-            and _object(pull.get("base"), "PR base").get("ref") == branch
-        ):
-            heads.add(_sha(_object(pull.get("head"), "PR head").get("sha"), "PR head"))
+    pulls = [
+        pull
+        for pull in (_object(item, "PR") for item in value)
+        if pull.get("merged_at")
+        and _object(pull.get("base"), "PR base").get("ref") == branch
+    ]
+    heads = {
+        _sha(_object(pull.get("head"), "PR head").get("sha"), "PR head")
+        for pull in pulls
+    }
     if len(heads) != 1:
         raise ShippingError("push merges no single PR")
     head = heads.pop()
-    comparison = None if base is None else _compare(root, repository, base, head)
-    if comparison is not None and comparison.get("status") not in {
-        "ahead",
-        "identical",
-    }:
+    suites = None
+    if base is not None and (comparison := _compare(root, repository, base, head)).get(
+        "status"
+    ) not in {"ahead", "identical"}:
         tree = _compared_tree(comparison, "base_commit")
-        if tree is None or tree != _compared_tree(comparison, "merge_base_commit"):
+        if (
+            comparison.get("status") != "diverged"
+            or not tree
+            or tree != _compared_tree(comparison, "merge_base_commit")
+        ):
             raise ShippingError("PR head does not contain the previous base")
+        suites = _equal_base_suites(root, repository, pulls, revision, base)
     endpoint = f"repos/{repository}/git/commits/{head}"
     commit = _object(_json(gh(root, "api", endpoint), "PR commit"), "PR commit")
-    return head, _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
+    tree = _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
+    return head, tree, suites
 
 
 def _event() -> dict[str, JsonValue]:
@@ -342,14 +483,17 @@ def covering_revision(
     ref: str,
     release: str,
     revision: str = "HEAD",
+    *,
+    policy: "ShippingPolicy | None" = None,
 ) -> str:
     """The merged PR head of a branch push, or the release PR head, when its tree is this checkout's; a base of None takes the merged head whatever its base; a ShippingError says why none is."""
-    from shipping import ShippingError, _repo, _sha, git
+    from shipping import ShippingError, _checks, _repo, _sha, git
 
     if git(root, "status", "--porcelain"):
         raise ShippingError("the checkout has uncommitted changes")
+    suites = None
     if not release:
-        head, tree = _pull_request_head(
+        head, tree, suites = _pull_request_head(
             root,
             _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow"),
             None if base is None else _sha(base, "push base"),
@@ -361,6 +505,17 @@ def covering_revision(
         tree = git(root, "rev-parse", f"{head}^{{tree}}").strip()
     if tree != git(root, "rev-parse", "HEAD^{tree}").strip():
         raise ShippingError("the covering PR tested a different tree")
+    if policy is not None:
+        repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
+        _checks(
+            root,
+            repository,
+            head,
+            policy,
+            False,
+            completed_only=bool(release),
+            allowed_suites=suites,
+        )
     return head
 
 
@@ -368,12 +523,63 @@ def _covering_head(
     root: Path, base: str, policy: "ShippingPolicy", ref: str, release: str
 ) -> str:
     """The commit whose passed checks cover this tree; a ShippingError says why none does."""
-    from shipping import _checks, _repo
+    head = covering_revision(root, base, ref, release, policy=policy)
+    if release:
+        from project_files import KEPT
 
-    head = covering_revision(root, base, ref, release)
-    repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
-    _checks(root, repository, head, policy, False, completed_only=bool(release))
+        _release_pushes(root, base, head, policy["base"])
+        if "references" in KEPT:
+            KEPT["references"][("release", str(root))] = head
     return head
+
+
+def _passed_push(root: Path, repository: str, branch: str, head: str) -> str:
+    """The commit before the push of `head`, when each run of this workflow file on that push passed."""
+    from shipping import (
+        ShippingError,
+        _json,
+        _object,
+        _push_runs,
+        _run_identity,
+        _sha,
+        gh,
+        newest_run,
+    )
+
+    wanted = ("push", head, _workflow_path())
+    runs = [
+        run
+        for run in _push_runs(root, repository, head, branch)
+        if (run.get("event"), run.get("head_sha"), run.get("path")) == wanted
+    ]
+    if not runs or any(run.get("status") != "completed" for run in runs):
+        raise ShippingError("base push history is incomplete")
+    for run in runs:
+        if run.get("conclusion") != "success":
+            raise ShippingError(
+                f"push run {_run_identity(run, 'id')} ended {run.get('conclusion')}"
+            )
+    suite = _run_identity(newest_run(runs), "check_suite_id")
+    endpoint = f"repos/{repository}/check-suites/{suite}"
+    push = _object(_json(gh(root, "api", endpoint), "push suite"), "push suite")
+    if push.get("after") != head or push.get("head_branch") != branch:
+        raise ShippingError("base push history is incomplete")
+    return _sha(push.get("before"), "push suite")
+
+
+def _release_pushes(root: Path, base: str, head: str, branch: str) -> None:
+    from shipping import ShippingError, _repo, _sha, git
+
+    span = f"{_sha(base, 'release base')}..{head}"
+    unproven = set(git(root, "rev-list", span).split())
+    repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
+    while head in unproven:
+        unproven.remove(head)
+        head = _passed_push(root, repository, branch, head)
+    try:
+        git(root, "merge-base", "--is-ancestor", head, base)
+    except ShippingError as error:
+        raise ShippingError("base push history is incomplete") from error
 
 
 def _delivery_plan(diff: str) -> str | None:
@@ -613,15 +819,21 @@ def carry_proven_cache(root: Path) -> bool:
 def reused_check(root: Path, base: str) -> bool:
     """A commit whose required checks passed covers this change, so the check says so and stops."""
     if head := reused_pull_request(root, base):
+        from project_files import KEPT
+
+        if KEPT.get("references", {}).get(("release", str(root))) == head:
+            print(
+                f"Commit {head} passed the tree checks. Checking release history.",
+                flush=True,
+            )
+            return True
         if (
             os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_REF", "").startswith("refs/heads/")
+            and "references" in KEPT
         ):
-            from project_files import KEPT
-
-            if "references" in KEPT:
-                KEPT["references"][("proven_head", str(root))] = head
+            KEPT["references"][("proven_head", str(root))] = head
         print(
             f"Commit {head} passed the required checks and covers this change; "
             "not repeating them.",

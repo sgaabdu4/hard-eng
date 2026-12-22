@@ -629,6 +629,7 @@ def _checks(
     completed_only: bool = False,
     push_only: bool = False,
     branch: str | None = None,
+    allowed_suites: set[int] | None = None,
 ) -> None:
     endpoint = (
         f"repos/{repository}/commits/{revision}/check-runs?per_page=100&filter=all"
@@ -656,10 +657,13 @@ def _checks(
     waiting: PendingCheck | None = None
     failed: FailedCheck | None = None
     running: PendingCheck | None = None
-    for name, candidates in by_name.items():
-        run: dict[str, JsonValue] = (
-            newest_run(_from_push(candidates, suites)) if candidates else {}
-        )
+    judged = list(by_name.items())
+    if allowed_suites is not None:
+        from ci_usage import own_then_newest
+
+        judged = own_then_newest(by_name, allowed_suites)
+    for name, candidates in judged:
+        run = newest_run(_from_push(candidates, suites)) if candidates else {}
         stopped = push_only and run.get("conclusion") == "cancelled"
         if not candidates or stopped:
             from delivered_wait import held

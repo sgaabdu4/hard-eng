@@ -1,6 +1,9 @@
 """Cross-check failure handling against validation and the faults planted in plans."""
 
 import json
+import re
+import subprocess
+import sys
 from itertools import combinations
 from pathlib import Path
 from types import ModuleType
@@ -18,15 +21,29 @@ import project_files
 import pytest
 import regression_red
 import run_recap
-from conftest import commit, git, init
+from conftest import commit, default_policy, git, init
 from gate_config import Gate, GateConfig, Group
 from gate_times import gate_key
-from plan_order import RegressionCandidate
+from plan_order import RegressionCandidate, order_problem
+from plan_parent import fault_entries
 from test_debt import ruff_lint
 from test_failure_recap import BLOCK, TWO, _checked
 from test_plan_order import FIX, PLAN, REGRESSION, ROW, TEST, fix_plan, plan
 from test_regression_red import _python_group, _write_py_report
 from test_regression_red_round10 import _bun_group
+from test_single_gate_coverage import (
+    MAP,
+    OTHER,
+    SCAN,
+    SCAN_RUN,
+    TESTS,
+    ci_owned,
+    entry_point,
+    fallow_runs,
+    old_map,
+    project,
+    verdict,
+)
 from test_swift import app_config, flutter_app, monorepo_app, write
 
 import proof_owner
@@ -499,3 +516,447 @@ def test_each_fault_has_one_entry(
     for fault in expected:
         assert sum(fault in entry for entry in entries) == 1, entries
     assert TWO in lines[-1]
+
+
+def _api(text: str) -> str:
+    return text.replace(TEST, f"api/{TEST}").replace(FIX, f"api/{FIX}")
+
+
+def test_one_default_check_reports_three_unrelated_faults(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(process_group, "leaves_full_check_to_ci", ci_owned)
+    web = project(tmp_path, monkeypatch, runner, [*OTHER, TESTS, SCAN])
+    monkeypatch.setattr(gate_config, "require_roles", Mock())
+    (web / "calls.txt").write_text("0")
+    old_map(web)
+    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    api = _python_group("api")
+    config["packages"].append(
+        {**api, "depends_on": [], "performance_exception": "fixture"}
+    )
+    write(
+        tmp_path,
+        {
+            "hard-eng.gates.json": json.dumps(config),
+            ".gitignore": "coverage/\n__pycache__/\n",
+            f"api/{FIX}": "def total(x: int) -> int:\n    return x\n",
+            "api/pyproject.toml": '[project]\nname="api"\n',
+        },
+    )
+    git(tmp_path, "config", "user.name", "Fixture")
+    git(tmp_path, "config", "user.email", "fixture@example.invalid")
+    base = commit(tmp_path, "the project before the change")
+    other = _api(plan()).replace("## Risks + recovery", "", 1)
+    write(tmp_path, {PLAN: _api(fix_plan()), "features/other/PLAN.md": other})
+    commit(tmp_path, "two plans")
+    body = "def test_works():\n    assert True\n\ndef test_tax():\n    assert True\n"
+    write(tmp_path, {f"api/{TEST}": body})
+    before = commit(tmp_path, "a regression test that passes before the fix")
+    write(
+        tmp_path,
+        {
+            f"api/{FIX}": "def total(x: int) -> int:\n    return x + 1\n",
+            "web/src/grade.ts": "export function grade(score: number): string {\n"
+            "  return score > 6 ? 'A' : 'F';\n}\n",
+        },
+    )
+    commit(tmp_path, "fix")
+    capsys.readouterr()
+    check = [".hooks/hard-eng.py", "check", "--base", base]
+    assert entry_point(runner, monkeypatch, check) == 1
+    out = capsys.readouterr().out.splitlines()
+    proof = (
+        f"`api/{TEST}::test_tax` passes on the code before the fix at "
+        f"`{before[:12]}`; it does not reproduce the bug."
+    )
+    assert (
+        "Hard Eng: the full check is left to CI. These gates did not run here: "
+        "tests, dead-code-duplicates. CI runs them on the PR. Use --full to run "
+        "them here."
+    ) in out
+    assert out[-4:] == [
+        f"{BLOCK} (2):",
+        (
+            "  plan fault: features/other/PLAN.md: plan needs one filled "
+            "'## Risks + recovery' section"
+        ),
+        f"  regression proof failed: {proof}",
+        f"Hard Eng: verification failed; {TWO}; the next stage is blocked.",
+    ]
+    assert f"FAIL {proof}" in out
+    assert "Hard Eng: regression proofs: 0 proved, 1 failed, 0 owed." in out
+    assert "CHECK web/tests" not in out
+    assert (fallow_runs(tmp_path), (web / MAP).stat().st_mtime) == ([], 1)
+    assert entry_point(runner, monkeypatch, [*check[:2], "--full", *check[2:]]) == 1
+    assert verdict(capsys.readouterr().out)[-1] == "FAIL dead-code-duplicates"
+    assert SCAN_RUN in fallow_runs(tmp_path)
+
+
+TAX_TEST = "def test_tax():\n    assert True\n"
+WORDS = {
+    "changed": [FIX],
+    "name": ["total"],
+    "mixed": [FIX, "total"],
+    "unchanged": ["src/old.py"],
+    "new": ["src/new.py"],
+}
+
+
+def _word_case(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: str,
+    test: str,
+    mark: str,
+    mode: str,
+) -> list[str]:
+    write(
+        root,
+        {"src/old.py": "x = 0\n", FIX: "x = 0\n"}
+        | ({TEST: TAX_TEST} if test == "base" else {}),
+    )
+    base = commit(root, "base")
+    named = ", ".join(f"`{word}`" for word in WORDS[words])
+    write(
+        root,
+        {
+            PLAN: fix_plan(
+                f"- [{'x' if mark == 'done' else ' '}] Regression: the total skips "
+                f"tax; {named} → `{TEST}::test_tax`"
+            )
+        },
+    )
+    commit(root, "plan")
+    fix = {FIX: "x = 1\n", "src/new.py": "y = 1\n"}
+    steps = {"late": [fix, {TEST: TAX_TEST}], "pending": [{TEST: TAX_TEST}]}
+    for files in steps.get(test, [{TEST: TAX_TEST}, fix]):
+        if not (TEST in files and test == "base"):
+            write(root, files)
+            commit(root, ", ".join(files))
+    if mode == "push":
+        monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
+    else:
+        monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    return _faults(root, base)
+
+
+def _faults(root: Path, base: str) -> list[str]:
+    try:
+        order_problem(root, base)
+    except ValueError as error:
+        return sorted(
+            re.sub(r"commit [0-9a-f]{12}", "commit <sha>", e)
+            for e in fault_entries(error)
+        )
+    return []
+
+
+NO_FILE = (
+    f"{PLAN}: the ticked Regression row of `{TEST}::test_tax` names no file that a "
+    "commit of this branch changes; name each fixed file by its path"
+)
+
+
+def test_a_regression_word_that_no_commit_changes_is_a_plan_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _word_case(repository, monkeypatch, "name", "before", "done", "full") == [
+        NO_FILE
+    ]
+
+
+def test_a_ticked_row_with_a_changed_file_keeps_its_verdict(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _word_case(repository, monkeypatch, "mixed", "before", "done", "full") == []
+
+
+WORD_FAMILIES = [
+    f"{words}-{test}-{mark}-{mode}"
+    for words in WORDS
+    for test in ("before", "late", "base", "pending")
+    for mark in ("open", "done")
+    for mode in ("full", "push")
+]
+
+
+LATE = (
+    f"{PLAN}: regression first — `{TEST}::test_tax` was added in commit <sha>, with "
+    "or after the fix in commit <sha>; commit the failing test first: rebuild the "
+    "branch so that this commit comes first, then push it again"
+)
+BASE_WORDS = {family: list[str]() for family in WORD_FAMILIES} | {
+    f"{words}-late-{mark}-{mode}": [LATE]
+    for words in ("changed", "mixed", "new")
+    for mark in ("open", "done")
+    for mode in ("full", "push")
+}
+NEW_WORDS = {
+    f"{words}-{test}-done-full": [NO_FILE]
+    for words, tests in (
+        ("name", ("before", "late", "pending")),
+        ("unchanged", ("before", "late", "pending")),
+        ("mixed", ("pending",)),
+        ("changed", ("pending",)),
+        ("new", ("pending",)),
+    )
+    for test in tests
+}
+
+
+def test_the_word_rule_keeps_every_base_result_without_a_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for family in WORD_FAMILIES:
+        root = tmp_path / family
+        init(root)
+        wanted = sorted(BASE_WORDS[family] + NEW_WORDS.get(family, []))
+        assert _word_case(root, monkeypatch, *family.split("-")) == wanted, family
+
+
+def _rows_and_test(root: Path, monkeypatch: pytest.MonkeyPatch, *rows: str) -> str:
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    base = git(root, "rev-parse", "HEAD")
+    write(root, {PLAN: fix_plan("\n".join(rows))})
+    commit(root, "plan")
+    write(root, {TEST: TAX_TEST})
+    commit(root, "failing test")
+    return base
+
+
+@pytest.mark.parametrize("ticked_first", [True, False])
+def test_an_open_row_beside_a_ticked_row_of_one_test_gets_no_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, ticked_first: bool
+) -> None:
+    done = f"- [x] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+    pending = f"- [ ] Regression: the sum skips tax; `src/b.py` → `{TEST}::test_tax`"
+    rows = (done, pending) if ticked_first else (pending, done)
+    base = _rows_and_test(repository, monkeypatch, *rows)
+    write(repository, {FIX: "x = 1\n"})
+    commit(repository, "fix")
+    assert _faults(repository, base) == []
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        "-  [x] Regression:",
+        "- [x]  Regression:",
+        "- [x]\tRegression:",
+        "1. [x] Regression:",
+    ],
+)
+def test_a_ticked_row_in_each_form_of_the_row_reader_is_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, box: str
+) -> None:
+    row = f"{box} the total skips tax; `total` → `{TEST}::test_tax`"
+    base = _rows_and_test(repository, monkeypatch, row)
+    assert _faults(repository, base) == [NO_FILE]
+
+
+GATES = json.dumps({"shipping": {**default_policy(), "base": "develop"}})
+
+
+def _ci_request(root: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> None:
+    git(root, "remote", "add", "origin", "https://github.com/o/n.git")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", target)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/n")
+
+
+@pytest.mark.parametrize("shipped", [True, False], ids=["shipped", "unshipped"])
+def test_a_row_that_the_shipping_base_holds_gets_no_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, shipped: bool
+) -> None:
+    row = f"- [x] Regression: the total skips tax; `total` → `{TEST}::test_tax`"
+    write(repository, {"hard-eng.gates.json": GATES})
+    base = commit(repository, "policy")
+    git(repository, "update-ref", "refs/remotes/origin/main", base)
+    if shipped:
+        _rows_and_test(repository, monkeypatch, row)
+        tip = git(repository, "rev-parse", "HEAD")
+    else:
+        write(repository, {"src/old.py": "x = 0\n"})
+        tip = commit(repository, "shipped")
+        _rows_and_test(repository, monkeypatch, row)
+    write(repository, {"src/other.py": "y = 1\n"})
+    commit(repository, "after the shipping base")
+    git(repository, "update-ref", "refs/remotes/origin/develop", tip)
+    _ci_request(repository, monkeypatch, "main")
+    assert _faults(repository, base) == []
+
+
+def _merged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool, mark: str = "x"
+) -> str:
+    write(repository, {"src/old.py": "x = 0\n"})
+    base = commit(repository, "base")
+    git(repository, "checkout", "-q", "-b", "work")
+    row = f"- [{mark}] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+    _rows_and_test(repository, monkeypatch, row)
+    if conflict:
+        write(repository, {"src/old.py": "x = 1\n"})
+        commit(repository, "branch side")
+    git(repository, "checkout", "-q", "-b", "upstream", base)
+    write(repository, {"src/old.py": "x = 2\n"} if conflict else {"src/side.py": ""})
+    commit(repository, "base side")
+    git(repository, "checkout", "-q", "work")
+    merged = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-commit", "upstream"],
+        cwd=repository,
+        capture_output=True,
+        check=False,
+    )
+    assert merged.returncode == int(conflict)
+    write(repository, {"src/old.py": "x = 3\n", FIX: "x = 1\n"})
+    commit(repository, "merge the base with the fix")
+    return base
+
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["edit", "conflict"])
+def test_a_fix_that_only_a_merge_commit_holds_counts(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    base = _merged(repository, monkeypatch, conflict)
+    assert _faults(repository, base) == []
+
+
+def _git_starts(root: Path, base: str) -> tuple[list[str], int]:
+    real = subprocess.Popen.__init__
+    with patch.object(
+        subprocess.Popen, "__init__", autospec=True, side_effect=real
+    ) as spy:
+        faults = _faults(root, base)
+    return faults, sum(list(c.args[1])[:1] == ["git"] for c in spy.call_args_list)
+
+
+@pytest.mark.parametrize("shape", ["no file", "merge"])
+def test_the_row_rule_adds_at_most_one_git_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    found: dict[str, tuple[list[str], int]] = {}
+    for mark in (" ", "x"):
+        root = tmp_path / ("ticked" if mark == "x" else "open")
+        init(root)
+        git(root, "commit", "--allow-empty", "-qm", "baseline")
+        if shape == "merge":
+            base = _merged(root, monkeypatch, False, mark)
+        else:
+            row = f"- [{mark}] Regression: the total skips tax; `total` → `{TEST}::test_tax`"
+            base = _rows_and_test(root, monkeypatch, row)
+        found[mark] = _git_starts(root, base)
+    wanted = list[str]() if shape == "merge" else [NO_FILE]
+    assert found["x"] == (wanted, found[" "][1] + 1)
+
+
+PROSE = ["/api/v1/tax", "../secret"]
+
+
+@pytest.mark.parametrize("word", PROSE)
+def test_a_row_with_only_a_prose_path_word_gets_the_row_problem(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    row = f"- [x] Regression: the total skips tax; `{word}` → `{TEST}::test_tax`"
+    base = _rows_and_test(repository, monkeypatch, row)
+    assert _faults(repository, base) == [NO_FILE]
+
+
+@pytest.mark.parametrize("late", [True, False], ids=["late", "first"])
+@pytest.mark.parametrize("word", PROSE)
+def test_a_prose_path_word_beside_a_fixed_file_keeps_the_order_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, word: str, late: bool
+) -> None:
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    base = git(repository, "rev-parse", "HEAD")
+    row = f"- [x] Regression: the total skips tax; `{word}` and `{FIX}` → `{TEST}::test_tax`"
+    write(repository, {PLAN: fix_plan(row)})
+    commit(repository, "plan")
+    steps = [{FIX: "x = 1\n"}, {TEST: TAX_TEST}]
+    shas: list[str] = []
+    for files in steps if late else steps[::-1]:
+        write(repository, files)
+        shas.append(commit(repository, ", ".join(files)))
+    key = ("regression_targets", str(repository), base)
+    with project_files.keeping("references"):
+        assert _faults(repository, base) == ([LATE] if late else [])
+        wanted = [
+            RegressionCandidate(TEST, "test_tax", "test_tax", frozenset({FIX}), shas[1])
+        ]
+        assert project_files.KEPT["references"][key] == ([] if late else wanted)
+
+
+@pytest.mark.parametrize("word", PROSE)
+def test_a_prose_path_word_beside_a_fixed_file_keeps_the_push_order_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    row = f"- [x] Regression: the total skips tax; `{word}` and `{FIX}` → `{TEST}::test_tax`"
+    write(repository, {PLAN: fix_plan(row)})
+    commit(repository, "plan")
+    for files in ({FIX: "x = 1\n"}, {TEST: TAX_TEST}):
+        write(repository, files)
+        commit(repository, ", ".join(files))
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/tax")
+    assert _faults(repository, base) == [LATE]
+
+
+PATH_WORDS = {
+    "/api/v1/tax": (None, frozenset[str]()),
+    "src/../x.py": (None, frozenset[str]()),
+    "src//x.py": (frozenset({"src/x.py"}), frozenset({"src/x.py"})),
+    "src/": (None, frozenset({"src"})),
+    "src/x.py": (frozenset({"src/x.py"}), frozenset({"src/x.py"})),
+}
+
+
+@pytest.mark.parametrize("word", list(PATH_WORDS))
+def test_a_row_word_is_a_path_unless_git_would_refuse_it(
+    tmp_path: Path, word: str
+) -> None:
+    import plan_order_full
+
+    write(tmp_path, {"src/x.py": "x = 1\n"})
+    rest = f"`{word}` → `{TEST}::test_tax`"
+    pin = {"Acceptance + steps": f"- [ ] Pin: keep {rest}"}
+    fix = {"Acceptance + steps": f"- [ ] Regression: tax; {rest}"}
+    pin_files, fix_files = PATH_WORDS[word]
+    node = (TEST, "test_tax", "test_tax")
+    assert plan_order_full.pins(pin, tmp_path, {"src/x.py"}) == (
+        ([], True) if pin_files is None else ([(*node, pin_files)], False)
+    )
+    assert plan_order_full.full_ordered_rows(fix, "Regression:") == (
+        [(*node, fix_files)],
+        False,
+    )
+
+
+@pytest.mark.parametrize("argv", ["check", "stop"])
+def test_blockers_text_and_bad_coverage_rows_give_both_reports_in_one_run(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: str,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", argv])
+    base = git(repository, "rev-parse", "HEAD")
+    rows = "\n".join(f"- item {n}: In scope — words of no line {n}" for n in range(30))
+    sources = (
+        "Sources: one issue, read in full; one note, read in full\n"
+        f"Reviewer: found nothing\nDeliverables: None\n{rows}"
+    )
+    text = plan().replace("Sources: N/A — the request is the only source.", sources)
+    write(repository, {PLAN: text.replace("Blockers: None", "Blockers: wait")})
+    commit(repository, "a Ready plan with Blockers text and bad coverage rows")
+    failed, lines, _ = _checked(repository, base, [], capsys)
+    entries = [line for line in lines if line.startswith("  plan fault: ")]
+    shown = "\n".join(entries)
+    assert failed
+    assert "ready/complete plan has unresolved Blockers" in entries[0]
+    assert len(entries) == (31 if argv == "check" else 1)
+    for n in range(30):
+        assert f"row 'item {n}: In scope — words of no line {n}' points to" in shown

@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from challenge import PLACE_PATH, store
+from challenge import PLACE_PATH, finding_lines, store, undotted
 from ship_record import _is_ancestor, tree_of
 
 EQUAL_TREE = "equal-tree"
@@ -232,7 +232,13 @@ def start_moved(root: Path, last: str, cover: str | None) -> bool:
 
 
 def new_lines(
-    root: Path, last: str, revision: str, cover: str | None, moved: bool | None = None
+    root: Path,
+    last: str,
+    revision: str,
+    cover: str | None,
+    moved: bool | None = None,
+    *,
+    left_files: set[str] | None = None,
 ) -> list[str] | None:
     """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None, for an open round, when Git cannot give a diff or a file that the branch changed and that changed since the reviewed head has a name that no finding line can cite; no other file is checked."""
     since = _changed_lines(root, last, revision)
@@ -254,6 +260,8 @@ def new_lines(
     after = _changed_lines(root, cover or "", revision)
     if before is None or after is None or _uncitable(after.keys() & since.keys()):
         return None
+    if left_files is not None:
+        left_files.update(before.keys() - after.keys())
     places: list[str] = []
     for name, change in after.items():
         since_review = since.get(name, NO_CHANGE)
@@ -265,6 +273,68 @@ def new_lines(
             if number in fresh or _reviewed_line(number, since_review) not in reviewed
         )
     return places
+
+
+def finding_origins(
+    root: Path, reviewed: tuple[str, str | None], last: str, text: str
+) -> dict[str, int] | None:
+    revision, cover = reviewed
+    base = review_tree(cover) or cover
+    counts = {"repair": 0, "join": 0} if last else {}
+    counts.update(first_change=0, base=0)
+    places = [
+        undotted(root, place) for place, _, blocks in finding_lines(text) if blocks
+    ]
+    if not places:
+        return counts
+    if not base:
+        return None
+    deleted: dict[str, str] = {}
+    repaired: dict[str, str] = {}
+    based: dict[str, str] = {}
+    born: set[str] = set()
+    branch = _changed_lines(root, base, revision, deleted)
+    repairs = _changed_lines(root, last, revision, repaired) if last else {}
+    joins = _base_changes(root, last, base, (based, born)) if last else {}
+    if branch is None or repairs is None or joins is None:
+        return None
+    for place in places:
+        name, _, line = place.rpartition(":")
+        if (name in repaired and name not in based) or (
+            name in deleted and name in born
+        ):
+            kind = "repair"
+        elif name in deleted:
+            kind = "first_change"
+        else:
+            kind = _line_origin(name, int(line), branch, (repairs, joins))
+        counts[kind] += 1
+    return counts
+
+
+def _line_origin(
+    name: str,
+    number: int,
+    branch: dict[str, Change],
+    later: tuple[dict[str, Change], dict[str, Change]],
+) -> str:
+    repairs, joins = later
+    change = branch.get(name, NO_CHANGE)
+    if number in change[0]:
+        return "repair" if number in repairs.get(name, NO_CHANGE)[0] else "first_change"
+    joined = joins.get(name, NO_CHANGE)[0]
+    return "join" if joined and _reviewed_line(number, change) in joined else "base"
+
+
+def _base_changes(
+    root: Path, last: str, base: str, paths: tuple[dict[str, str], set[str]]
+) -> dict[str, Change] | None:
+    record = json.loads(store(root, last).with_suffix(".json").read_text())
+    cover = record.get("covers")
+    previous = review_tree(cover) or cover
+    if not previous:
+        return None
+    return _changed_lines(root, previous, base, *paths) if previous != base else {}
 
 
 def _uncitable(names: Iterable[str]) -> bool:
@@ -287,8 +357,14 @@ def _reviewed_line(number: int, since: Change) -> int:
     return line
 
 
-def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] | None:
-    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff."""
+def _changed_lines(
+    root: Path,
+    start: str,
+    revision: str,
+    gone: dict[str, str] | None = None,
+    born: set[str] | None = None,
+) -> dict[str, Change] | None:
+    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff. `gone` gets each path that the diff deletes, and `born` each path that it adds."""
     from challenge_carry import SUBMODULES
     from comments import changed_lines
 
@@ -304,7 +380,7 @@ def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] |
         return None
     beside: dict[str, list[int]] = {}
     names: set[str] = set()
-    added, removed = changed_lines(listed.stdout, beside, names)
+    added, removed = changed_lines(listed.stdout, beside, names, gone, born)
     names |= {*added, *removed, *beside}
     return {
         name: (

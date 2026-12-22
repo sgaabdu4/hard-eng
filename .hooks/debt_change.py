@@ -565,7 +565,7 @@ def update_record_problems(
     root: Path, base: str, current: Record, before: Record, full: bool
 ) -> list[str]:
     """Enforce schedules, unchanged-gate growth, waiting marks, and companion env fixes on an existing-debt update branch."""
-    from debt import schedule_problems
+    from debt_schedule import schedule_problems
 
     added = sum(growth(current, before).values())
     kind = first_record_kind(root, base)
@@ -592,7 +592,8 @@ def record_problems(
     full: bool,
 ) -> list[str]:
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
-    from debt import no_change, schedule_problems
+    from debt import no_change
+    from debt_schedule import schedule_problems
 
     if before is None or base is None:
         if (
@@ -621,12 +622,6 @@ def record_problems(
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
         ]
     return schedule_problems(current, before, base=base)
-
-
-def keeps_schedules(root: Path, base: str) -> bool:
-    """A dependency bump or pure default-branch join keeps each schedule and counts no PR."""
-    target = join_target(root, base) or base
-    return dependency_bump(root, target) or join_source(root, target) is not None
 
 
 def keeps_fixed_rules(root: Path, base: str | None) -> bool:

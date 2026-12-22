@@ -6,9 +6,15 @@ import subprocess
 from collections.abc import Collection, Iterator
 from pathlib import Path, PurePosixPath
 
-from comments import IMPORT, assertion_lines
+from comments import (
+    IMPORT,
+    assertion_balance,
+    assertion_lines,
+    diff_lines,
+    scoped_names,
+)
 from gate_config import regular_file
-from generated_marks import listing_names
+from generated_marks import generated_sources, listing_names
 from plans import _is_test as is_test_path
 from plans import default_branch_point
 from project_files import GIT_LISTING, PACKAGE_MANIFESTS
@@ -801,3 +807,28 @@ def name_changes(root: Path, base: str, point: str) -> tuple[list[str], dict[str
             deleted += [fields[index + 1]] if fields[index] == "D" else []
             index += 2
     return deleted, moves
+
+
+def is_ancestor(root: Path, older: str, newer: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", older, newer],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def whole_branch_balance(
+    root: Path, point: str
+) -> tuple[str, dict[str, str | None], int] | None:
+    """The assertion balance from the branch point, when it lies before the judged range."""
+    whole = default_branch_point(root)
+    if not whole or whole == point or not is_ancestor(root, whole, point):
+        return None
+    gone: dict[str, str] = {}
+    added, removed = diff_lines(root, whole, gone=gone)
+    skipped = generated_sources(root, scoped_names(added, removed))
+    return whole, *assertion_balance(root, added, removed, skipped, whole, gone)

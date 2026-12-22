@@ -4,6 +4,7 @@ import builtins
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -937,6 +938,22 @@ def test_quick_check_skips_debt_update_import_without_env_debt(
     debt.require_shrink(project, main, full=False)
     imported = {call.args[0] for call in spy.call_args_list if call.args}
     assert not ({"debt_update", "debt_rules"} & imported)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_project_with_no_debt_file_does_not_load_the_schedule_module(
+    tmp_path: Path, full: bool
+) -> None:
+    hooks = Path(debt.__file__).resolve().parent
+    script = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(hooks)!r}); "
+        "import debt; "
+        f"assert debt.shrink_problems(Path({str(tmp_path)!r}), None, {full}) == []; "
+        "assert 'debt_change' in sys.modules; "
+        "assert 'debt_schedule' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_companion_env_waiting_hop_refuses_split_schedule(project: Path) -> None:

@@ -640,6 +640,19 @@ def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list
     return kinds
 
 
+def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
+    hits: list[str] = []
+    for name, text in pipelines.items():
+        if "reuse" not in text or "hard-eng.py" not in text:
+            continue
+        if name != ".gitlab-ci.yml" and "jobs" not in text:
+            continue
+        from reuse_rules import reuse_hits
+
+        hits.extend(reuse_hits(name, text))
+    return hits
+
+
 def workflow_kinds(
     root: Path, texts: dict[str, str], skipped: set[str]
 ) -> list[tuple[str, list[str]]]:
@@ -663,6 +676,10 @@ def workflow_kinds(
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
+    if reuse_hits := workflow_reuse_hits(pipelines):
+        from reuse_rules import REUSE_HEADER
+
+        kinds.append((REUSE_HEADER, reuse_hits))
     kinds += e2e_project_kinds(root, texts)
     ci = {
         name: text.lower()

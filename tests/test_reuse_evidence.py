@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import gate_runner
 import pytest
@@ -16,7 +17,8 @@ import shipping
 import yaml
 from ci_usage import reused_pull_request
 from test_ci_reuse_delivery import _promoted_pr
-from test_shipping import _fixture, _merged_push, _native
+from test_ci_usage import _checked_base
+from test_shipping import MergedPush, _check, _fixture, _merged_push, _native
 
 JOB = "db-tests"
 WORKFLOW = ".github/workflows/ci.yml"
@@ -268,10 +270,147 @@ def test_a_base_push_is_covered_by_its_merged_request_head(
         ),
     ]
     assert len(asked.calls) == 4
+    assert reused_pull_request(push.root, push.base) is None
+    assert "Running the checks again" in capsys.readouterr().out
+    _checked_base(push, push.base)
     assert reused_pull_request(push.root, push.base) == push.head
     push.pulls[0]["merged_at"] = None
     _code, lines = _reuse(monkeypatch, capsys, asked)
     assert lines[1] == "Reason: no covering commit: push merges no single PR."
+
+
+NOT_PROVEN = "PR checks do not prove the previous base tree"
+CHECK_STATES: dict[str, tuple[dict[str, object], str]] = {
+    "passed": ({}, ""),
+    "failed": (
+        {"conclusion": "failure"},
+        "required check is not successful: build",
+    ),
+    "cancelled": (
+        {"conclusion": "cancelled"},
+        "required check is not successful: build",
+    ),
+    "skipped": (
+        {"conclusion": "skipped"},
+        "required check was skipped; gate its steps, not the job: build",
+    ),
+    "truncated": ({"output": {"truncated": True}}, "required check truncated: build"),
+    "running": (
+        {"status": "in_progress", "conclusion": None},
+        "required check has not completed: build",
+    ),
+}
+OWN_SUITE, PUSH_SUITE = 11, 12
+
+
+def _two_question_rows() -> list[tuple[str, str, bool, str]]:
+    """The state of the request's own run and of the push run, whether the push run is the newer one, and the words of a refusal."""
+    rows = [("", other, True, NOT_PROVEN) for other in ["", *CHECK_STATES]]
+    for own, (_, own_words) in CHECK_STATES.items():
+        rows.append((own, "", True, own_words))
+        for other, (_, other_words) in CHECK_STATES.items():
+            rows.append((own, other, True, own_words or other_words))
+            rows.append((own, other, False, own_words))
+    return rows
+
+
+def _equal_tree_reason(
+    push: MergedPush,
+    capsys: pytest.CaptureFixture[str],
+    runs: list[dict[str, object]],
+) -> str:
+    """The words of the refusal; empty when the push has the proof."""
+    _checked_base(push, push.base)
+    push.responses[f"commits/{push.head}/check-runs?per_page=100&filter=all"] = [
+        {"total_count": len(runs), "check_runs": runs}
+    ]
+    answer = reused_pull_request(push.root, push.base)
+    printed = capsys.readouterr().out
+    assert (answer == push.head) is (printed == "")
+    return printed.partition("do not cover this push: ")[2].strip()
+
+
+@pytest.mark.parametrize(
+    ("own", "other", "newer", "reason"),
+    _two_question_rows(),
+    ids=lambda value: str(value) if value != "" else "none",
+)
+def test_the_equal_tree_arm_asks_two_questions_for_each_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    own: str,
+    other: str,
+    newer: bool,
+    reason: str,
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    runs = []
+    if own:
+        changes = CHECK_STATES[own][0] | {"check_suite": {"id": OWN_SUITE}}
+        runs.append(_check(push.head, id=5, **changes))
+    if other:
+        changes = CHECK_STATES[other][0] | {"check_suite": {"id": PUSH_SUITE}}
+        runs.append(_check(push.head, id=6 if newer else 4, **changes))
+    assert _equal_tree_reason(push, capsys, runs) == reason
+
+
+FAILED_WORDS = CHECK_STATES["failed"][1]
+
+
+@pytest.mark.parametrize(
+    ("runs", "reason"),
+    [
+        ([(OWN_SUITE, "failed"), (OWN_SUITE, "passed")], ""),
+        ([(OWN_SUITE, "passed"), (OWN_SUITE, "failed")], FAILED_WORDS),
+        (
+            [(OWN_SUITE, "failed"), (OWN_SUITE, "passed"), (PUSH_SUITE, "failed")],
+            FAILED_WORDS,
+        ),
+        ([(None, "passed")], NOT_PROVEN),
+    ],
+)
+def test_the_newest_own_run_of_a_check_decides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    runs: list[tuple[int | None, str]],
+    reason: str,
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    checks = [
+        _check(push.head, id=number, **CHECK_STATES[state][0])
+        | {"check_suite": suite and {"id": suite}}
+        for number, (suite, state) in enumerate(runs, 1)
+    ]
+    assert _equal_tree_reason(push, capsys, checks) == reason
+
+
+@pytest.mark.parametrize(
+    ("suite", "reason"), [(OWN_SUITE, ""), (PUSH_SUITE, NOT_PROVEN)]
+)
+def test_the_equal_tree_arm_needs_every_required_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    suite: int,
+    reason: str,
+) -> None:
+    push = _merged_push(tmp_path, monkeypatch)
+    policy = shipping.load_policy(push.root)
+    assert policy is not None
+    policy["checks"] = ["build", "scan"]
+    monkeypatch.setattr(shipping, "load_policy", Mock(return_value=policy))
+    runs = [
+        _check(push.head, id=number, name=name, check_suite={"id": place})
+        for number, name, place in [
+            (5, "build", OWN_SUITE),
+            (6, "scan", suite),
+            (7, "build", PUSH_SUITE),
+            (8, "scan", PUSH_SUITE),
+        ]
+    ]
+    assert _equal_tree_reason(push, capsys, runs) == reason
 
 
 def _another_tree(asked: Asked) -> None:

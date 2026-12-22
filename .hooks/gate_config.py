@@ -5,9 +5,10 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import NotRequired, Required, TypedDict
 
 from dependency_graph import (
+    changed_entries,
     cycle_members,
     dependency_review_guidance,
     expand_dependents,
@@ -100,15 +101,18 @@ Group = TypedDict(
 GateConfig = TypedDict(
     "GateConfig",
     {
-        "packages": list[Group],
-        "shared": list[Gate],
-        "version": NotRequired[int],
-        "scan_git_history": NotRequired[bool],
-        "shipping": NotRequired[JsonObject],
-        "browser": NotRequired[JsonObject],
-        "e2e": NotRequired[JsonObject],
-        "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
+        "packages": Required[list[Group]],
+        "shared": Required[list[Gate]],
+        "version": int,
+        "scan_git_history": bool,
+        "shipping": JsonObject,
+        "browser": JsonObject,
+        "e2e": JsonObject,
+        "nightly_e2e": JsonObject,
+        "text_walls": JsonObject,
+        "file_size_exceptions": dict[str, dict[str, str]],
     },
+    total=False,
 )
 
 LANGUAGES = {
@@ -458,17 +462,18 @@ def changed_packages(
 ) -> set[str] | str:
     """Selected package paths, or why every package must be checked."""
     selected = packages_for(root, base, names, by_path)
-    if isinstance(selected, set) or not prove_update:
+    if isinstance(selected, set) or not prove_update or SOURCE_FILE not in names:
         return selected
     from update import installed_update_paths, maybe_installed
 
     other = {name for name in names if not maybe_installed(name)}
-    narrowed = (
-        packages_for(root, base, other, by_path) if SOURCE_FILE in names else selected
-    )
+    first: list[str] = []
+    narrowed = packages_for(root, base, other, by_path, first)
     if isinstance(narrowed, str):
         return narrowed
-    if narrowed == set(by_path) or (names - other) - installed_update_paths(root, base):
+    if narrowed == set(by_path):
+        return f"the project's own changes reach every package, {first[0]} among them."
+    if (names - other) - installed_update_paths(root, base):
         return selected
     print(
         "Hard Eng update in this change matches its verified release; checking the "
@@ -479,10 +484,8 @@ def changed_packages(
 
 
 def runs_checks(root: Path, base: str, name: str) -> bool:
-    """Hard Eng's runner, rules and gate list, or CI that runs or ran them."""
-    if name == "hard-eng.gates.json" or name.startswith(
-        (".hooks/", ".agents/skills/he/")
-    ):
+    """Hard Eng's runner and rules, or CI that runs or ran them."""
+    if name.startswith((".hooks/", ".agents/skills/he/")):
         return True
     if not name.startswith((".github/", ".gitlab/")) and name != ".gitlab-ci.yml":
         return False
@@ -501,14 +504,21 @@ def runs_checks(root: Path, base: str, name: str) -> bool:
 
 
 def packages_for(
-    root: Path, base: str, names: set[str], by_path: dict[str, Group]
+    root: Path,
+    base: str,
+    names: set[str],
+    by_path: dict[str, Group],
+    first: list[str] | None = None,
 ) -> set[str] | str:
+    """The packages that these names select, or why it is every package; `first` receives the first name that selects one."""
     from plans import is_documentation, is_plan_capture, plan_folders
 
     inputs = {path: impact_inputs(group) for path, group in by_path.items()}
     folders = plan_folders(root)
     selected: set[str] = set()
     for name in sorted(names):
+        if first is not None and not selected:
+            first[:] = [name]
         if runs_checks(root, base, name):
             return f"{name} changes how every package is checked."
         if name == DEBT_FILE:
@@ -524,7 +534,13 @@ def packages_for(
             if any(Path(name).is_relative_to(prefix) for prefix in prefixes)
         }
         matches = [path for path in by_path if Path(name).is_relative_to(path)]
-        language = by_path[max(matches, key=len)].get("language") if matches else None
+        nearest = [max(matches, key=len)] if matches else []
+        if name == "hard-eng.gates.json":
+            if isinstance(entries := changed_entries(root, base), str):
+                return entries
+            selected.update(entries, consumers, nearest)
+            continue
+        language = by_path[nearest[0]].get("language") if nearest else None
         if not consumers and (
             is_documentation(Path(name), language)
             or is_plan_capture(name, folders)
@@ -533,12 +549,10 @@ def packages_for(
             or name in {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md"}
         ):
             continue
-        if not matches and not consumers:
+        if not nearest and not consumers:
             return f"no package owns {name}."
-        selected.update(consumers)
-        if matches:
-            selected.add(max(matches, key=len))
-            selected.update(readers_above(by_path, name, max(matches, key=len)))
+        above = (readers_above(by_path, name, path) for path in nearest)
+        selected.update(consumers, nearest, *above)
     return selected
 
 

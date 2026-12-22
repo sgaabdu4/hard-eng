@@ -2,22 +2,53 @@
 
 import json
 import os
+import platform
+import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 import run_recap
 from change_size import judged_point
+from gate_cache import (
+    UNNAMED as UNREADABLE,
+)
+from gate_cache import (
+    digest,
+    environment_values,
+    file_entry,
+    listed_files,
+    read_entry,
+    verdict_code,
+    write_entry,
+)
 from gate_config import Gate, Group, config_groups, parse_config
 from gate_schedule import CI_LEAVES, Check
-from gate_times import gate_budget, gate_key
+from gate_times import gate_budget, gate_key, known_store
+from generated_marks import held_listing, listing_pairs
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, STOPPED, install_key
 from project_files import KEPT, is_ci_env
-from regression_commands import PY_JUNIT_FILE, build_run
-from regression_js_dart import BUN_JUNIT_FILE
+from project_setup import project_scripts
+from proof_packages import (
+    BUN_LOCKS,
+    PackageReader,
+    Unnamed,
+    _held_packages,
+    _need,
+    _packages,
+    _program,
+)
+from regression_commands import (
+    PY_JUNIT_FILE,
+    build_run,
+    setup_overlay_paths,
+)
+from regression_js_dart import BUN_JUNIT_FILE, bun_parts
 from regression_red import (
     SUPPORTED_LANGUAGES,
     NoResult,
@@ -25,6 +56,7 @@ from regression_red import (
     _all_test_groups,
     _parent_commit,
     _test_language,
+    overlay_paths,
     regression_candidates,
     regression_red_problems,
     run_proof,
@@ -40,6 +72,21 @@ from regression_reports import (
     resolve_head_node,
 )
 from regression_swift import XCODE_RESULT_BUNDLE
+from retry_forms import PYTEST_FILES
+
+SETTINGS = frozenset(
+    {*PYTEST_FILES, *BUN_LOCKS, "uv.lock", "uv.toml", "poetry.lock", "package.json"}
+    | {"bunfig.toml", "pubspec.yaml", "pubspec.lock", "build.yaml", "l10n.yaml"}
+)
+DART_RECORDS = ("package_config.json", "package_graph.json", "build/asset_graph.json")
+NAMED_VARIABLE = re.compile(r"\$\{?(\w+)")
+START_SCRIPT = re.compile(
+    r"(?:#!(?:/bin/|/usr/bin/env )(?:ba)?sh\n)?\n*"
+    r"""exec (?:"(/[^"$`\\\n]+)"|(/[A-Za-z0-9_./+@%:,=-]+)) "\$@"\n*"""
+)
+TOOL_VARIABLES = tuple(
+    f"{tool}_" for tool in ("UV", "PYTEST", "BUN", "NODE", "DART", "FLUTTER", "PUB")
+)
 
 NARROW_FLAGS = (
     "--without-dependents",
@@ -106,6 +153,214 @@ def _full_order_candidates(
     return [], None
 
 
+type TestName = tuple[str, str, str]
+
+
+def _entry(path: Path) -> list[object] | None:
+    found = file_entry(path)
+    return [*found, path.lstat().st_mode] if found else None
+
+
+def _dart_program(root: Path, check: Check, test: TestName, sdk: str) -> list[object]:
+    """The program that the test run starts, from the one builder of its command; for a project with SDK packages it is proved to be the SDK of the record."""
+    built = build_run(root, root, *check, *test)
+    if built is None:
+        raise Unnamed
+    (program, *_), env, _ = built
+    folders, here = os.get_exec_path(env), str(root.resolve())
+    _need(all(map(os.path.isabs, [program, *folders])))
+    # The run in the pre-fix tree gets that tree's path in place of this one.
+    moved = folders != os.get_exec_path() and any(here in f for f in folders)
+    _need(not moved)
+    _need(not sdk or _starts_sdk(Path(program), Path(sdk).resolve()))
+    return _program(program)
+
+
+def _starts_sdk(program: Path, root: Path) -> bool:
+    """The program is the SDK's own file, or a script whose only command starts that file."""
+    if program.resolve() == root / "bin" / program.name:
+        return True
+    text = "" if program.is_symlink() else program.read_bytes().decode()
+    start = START_SCRIPT.fullmatch(text)
+    if start is None:
+        return False
+    named = Path(start[1] or start[2])
+    in_bin = named.parts[-2:] == ("bin", program.name)
+    return in_bin and named.parent.parent.resolve() == root
+
+
+def _dart_files(root: Path) -> Iterator[Path]:
+    """Each file that the generator rules compare with the pre-fix tree, also when Git ignores it."""
+    for folder, folders, names in os.walk(root):
+        folders[:] = [n for n in folders if n != "node_modules" and n[0] != "."]
+        for name in names:
+            if name in SETTINGS or name.endswith((".dart", ".arb")):
+                yield Path(folder, name)
+        if "pubspec.yaml" in names:
+            yield from (Path(folder, ".dart_tool", record) for record in DART_RECORDS)
+
+
+def _settings(root: Path, checks: Sequence[tuple[Check, str]]) -> list[object]:
+    """Each settings, lock and generator file that a proof reads outside its own tree: in the folders from its test and its package up to the top of the disk."""
+    paths: set[Path] = set()
+    for (group, gate), test in checks:
+        for start in ((root / test).parent, root / group["path"]):
+            folders = (start.resolve(), *start.resolve().parents)
+            paths.update(folder / name for folder in folders for name in SETTINGS)
+        paths.update(root / name for name in setup_overlay_paths(root, group, gate))
+        if group.get("language") == "dart":
+            paths.update(_dart_files(root.resolve()))
+    top = root.resolve()
+    return [
+        (os.path.relpath(path, top), entry)
+        for path in sorted(paths)
+        if (entry := file_entry(path)) is not None
+    ]
+
+
+def _environment(root: Path, group: Group, gate: Gate) -> list[tuple[str, str]]:
+    """The variables of the test tools and those that the gate's own command names."""
+    homes = {root / group["path"]}
+    if group.get("language") == "javascript":
+        homes.add(bun_parts(gate["command"], root / group["path"])[2])
+    scripts = [text for home in homes for text in project_scripts(home).values()]
+    text = " ".join([*gate["command"], *map(str, scripts)])
+    return environment_values("PYTHON", *TOOL_VARIABLES, *NAMED_VARIABLE.findall(text))
+
+
+def _inputs(
+    root: Path, checks: Sequence[tuple[Check, TestName]], packages: PackageReader
+) -> list[object]:
+    installed = [packages(root, *check) for check, _ in checks]
+    return [
+        verdict_code(),
+        platform.system(),
+        platform.machine(),
+        installed,
+        [
+            _dart_program(root, check, test, str(found[0]))
+            for (check, test), found in zip(checks, installed, strict=True)
+            if check[0].get("language") == "dart"
+        ],
+        _settings(root, [(check, test[0]) for check, test in checks]),
+        [
+            (
+                group["path"],
+                group.get("language"),
+                gate,
+                _environment(root, group, gate),
+            )
+            for (group, gate), _ in checks
+        ],
+    ]
+
+
+def _proof_key(
+    root: Path,
+    pre_fix: str,
+    items: list[Target],
+    packages: PackageReader = _held_packages,
+) -> str | None:
+    """A digest of everything that can change the result of these proofs, made with no process start of its own; None when an input has no name."""
+    try:
+        checks = [((i.group, i.gate), (i.path, i.name, i.node)) for i in items]
+        inputs = _inputs(root, checks, packages)
+        return digest(
+            "proof",
+            inputs,
+            pre_fix,
+            [
+                (status, rel, None if status == "D" else _entry(root / rel))
+                for status, rel in overlay_paths(root, pre_fix, items)
+            ],
+            [
+                (i.path, i.name, i.node, sorted(i.files), i.on_missing is None)
+                for i in items
+            ],
+            [(_entry(root / i.path), i.fix_sha) for i in items if i.path in i.files],
+        )
+    except UNREADABLE:
+        return None
+
+
+def _kept_proof(
+    root: Path,
+    tally: run_recap.Tally,
+    pre_fix: str,
+    items: list[Target],
+    run: Callable[[], list[str]],
+) -> list[str]:
+    """Run the proofs of one tree, or take their result from an earlier check with the same inputs; only proofs that all passed are kept."""
+    folder = known_store(root)
+    if folder is None or (key := _proof_key(root, pre_fix, items)) is None:
+        return run()
+    path = folder / f"proof-{key}.json"
+    if read_entry(path, key) is not None:
+        tally.kept += len(items)
+        return []
+    ran = tally.ran
+    problems = run()
+    proved = not problems and tally.ran == ran and not STOPPED.is_set()
+    if proved and _proof_key(root, pre_fix, items, _packages) == key:
+        write_entry(path, {"key": key})
+    return problems
+
+
+def _checkout(root: Path) -> str | None:
+    """Every file that Git lists but the plans, with the commit of each submodule, from the listing that this check already holds; None when it holds none."""
+    from plans import is_plan_path
+
+    held = held_listing(root)
+    if held is None:
+        return None
+    listed = [(facts, name) for facts, name in listing_pairs(held) if name]
+    names = {name for _, name in listed if not is_plan_path(Path(name))}
+    files, _ = listed_files(root, sorted(names))
+    links = sorted({pair for pair in listed if " 160000 " in pair[0]})
+    return digest(sorted(files.items()), links)
+
+
+@dataclass
+class Heads:
+    """The tests that passed at the head, kept while the whole checkout is the same."""
+
+    root: Path
+    folder: Path | None
+    checkout: str | None = None
+    fresh: dict[str, str] = field(default_factory=dict)
+
+    def key(self, owner: Check, cand: RegressionCandidate) -> str | None:
+        try:
+            test = (cand.path, cand.leaf, cand.node)
+            inputs = _inputs(self.root, [(owner, test)], _held_packages)
+            self.checkout = self.checkout or _checkout(self.root)
+            if self.checkout is None:
+                return None
+            return digest(
+                "head", inputs, self.checkout, cand.path, cand.leaf, cand.node
+            )
+        except UNREADABLE:
+            return None
+
+    def node(
+        self, owner: Check, cand: RegressionCandidate, run: Callable[[], str | None]
+    ) -> str | None:
+        if self.folder is None or (key := self.key(owner, cand)) is None:
+            return run()
+        entry = read_entry(self.folder / f"head-{key}.json", key) or {}
+        if isinstance(node := entry.get("node"), str):
+            return node
+        if node := run():
+            self.fresh[key] = node
+        return node
+
+    def save(self) -> None:
+        if self.folder and self.fresh and _checkout(self.root) == self.checkout:
+            for key, node in self.fresh.items():
+                entry: dict[str, object] = {"key": key, "node": node}
+                write_entry(self.folder / f"head-{key}.json", entry)
+
+
 class NeedsXcode(Exception):
     """Only macOS can run an Xcode test."""
 
@@ -163,6 +418,7 @@ def _head_target(
     cand: RegressionCandidate,
     timeout: float,
     tally: run_recap.Tally,
+    heads: Heads,
 ) -> Target | str:
     group, gate = owner
     name = f"`{cand.path}::{cand.node}`"
@@ -170,7 +426,9 @@ def _head_target(
         return f"{name}: {run_recap.SWIFT_LOCK}."
     try:
         with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
-            node = _head_node(root, group, gate, cand, Path(directory), timeout)
+            scratch = Path(directory)
+            run = partial(_head_node, root, group, gate, cand, scratch, timeout)
+            node = heads.node(owner, cand, run)
     except (subprocess.TimeoutExpired, OSError):
         node = None
     if node is None:
@@ -236,6 +494,7 @@ def _ci_target(
     timeout: float,
     tally: run_recap.Tally,
     since: float | None,
+    heads: Heads,
 ) -> Target | str | None:
     owners = _ci_owners(root, gates, cand.path, since)
     name = f"`{cand.path}::{cand.node}`"
@@ -256,7 +515,7 @@ def _ci_target(
         return f"{name}: {run_recap.blocked('install', group, gate)}."
     key = gate_key(group, gate, None)
     try:
-        return _head_target(root, owners[0], cand, timeout, tally)
+        return _head_target(root, owners[0], cand, timeout, tally, heads)
     except NeedsXcode:
         tally.owe(f"its tests gate {key} needs Xcode on macOS", cand)
     except UnnamedTest:
@@ -277,15 +536,17 @@ def _ci_proofs(
     timeout = gate_budget(root)
     targets: list[Target] = []
     problems: list[str] = []
+    heads = Heads(root, known_store(root))
     for cand in dict.fromkeys(candidates):
-        result = _ci_target(root, gates, cand, timeout, tally, since)
+        result = _ci_target(root, gates, cand, timeout, tally, since, heads)
         if isinstance(result, str):
             print(f"FAIL {result}", flush=True)
             problems.append(result)
         elif result is not None:
             targets.append(result)
+    heads.save()
     tally.ran = len(targets) + len(problems)
-    return problems + run_targets(root, targets)
+    return problems + run_targets(root, targets, partial(_kept_proof, root, tally))
 
 
 def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
@@ -338,6 +599,7 @@ def check_regressions(
             candidates=cands,
             since=since,
             tally=tally,
+            kept=partial(_kept_proof, root, tally),
         )
     tally.report(len(problems))
     return [*faults, *problems] if faults else problems

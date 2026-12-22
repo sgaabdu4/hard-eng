@@ -91,35 +91,6 @@ NOT_COUNTED = "Not counted, new and on no changed line: "
 UNPLACED_MUST_FIX = "a `must fix` that names no file and line"
 CUT_READ = "CUT FILES: all read"
 CUT_RULE = f"When the bundle is cut, follow the cut notice to read each affected file. Then write `{CUT_READ}` just before the VERDICT line. A clean review of a cut bundle requires that line."
-FIX_RULES = (
-    "Verify each finding against source first: a real one is a fault that the source "
-    "shows and real use can reach, a project rule that the source breaks, or a part "
-    "that the source shows the intended outcome does not need. `must fix` needs a fix or a "
-    "decline; a `worth fixing` point does not block, so record it as a follow-up after "
-    "the merge. Name the mistake and fix every place in the change that has it, in this "
-    "round: each place, or once in the code they share. Fix a fault in a part that "
-    "the intended outcome needs with the smallest correct change: a check in the "
-    "faulty code and a test are fine, and a new mode, option, fallback or stored "
-    "state is not. When the smallest correct fix would need one of those, or the "
-    "intended outcome does not need the part that holds the fault, remove the part "
-    "that holds the fault or ask the user. When you cannot tell whether the outcome "
-    "needs a part, keep it and ask the user. After a fix, trace the failing case and "
-    "the normal path through each changed function and its callers, and remove what "
-    "the fix left unused. For a finding that is disproved, outside a heuristic's "
-    "documented scope, or that the user chose not to repair, add `Review declined: "
-    "<file:line> <finding> :: <reason>` to a plan this branch changes, with every "
-    "file:line of the finding before the `::`. For an owner's product choice, add one "
-    "`Decision: <choice> — <the owner's words and a date>` line to the plan's "
-    "ux_reference section instead; a finding that cites that line (`<plan>:<line>`) "
-    "is answered by it."
-)
-ROUNDS = (
-    "This change has had {count} review rounds with findings. Before one more fix "
-    "round, ask of each real finding: does the intended outcome need the part that "
-    "holds the fault? Yes: fix the fault as usual. No: remove the part or ask the "
-    "user, and add no more code to it."
-)
-ROUNDS_FROM = 2
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
@@ -539,6 +510,7 @@ def prompt_for(
             (point, revision),
             reviews[0],
             declined,
+            scope=closing,
             patches=patches,
             inherited=inherited,
             listed=listed,
@@ -789,7 +761,7 @@ def save(
     *,
     closing: list[str],
 ) -> int:
-    from challenge_tree import join_verdict, review_cover, tree_field
+    from challenge_tree import finding_origins, join_verdict, review_cover, tree_field
 
     revision, covers = reviewed
     outcome, output = result
@@ -800,22 +772,20 @@ def save(
     path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
-        record = json.loads(path.with_suffix(".json").read_text())
-        earlier = record["outcome"]
+        saved = json.loads(path.with_suffix(".json").read_text())
+        earlier = saved["outcome"]
         point = review_cover(root, revision, default_branch_point(root))
         if not earlier.startswith("not done") and (
-            point is None or record.get("covers") == point
+            point is None or saved.get("covers") == point
         ):
             from challenge_label import fresh_review
 
-            kept = fresh_review(record["reviewer"]) if record.get("fresh") else "review"
+            kept = fresh_review(saved["reviewer"]) if saved.get("fresh") else "review"
             print(f"Independent review by {reviewer} at {revision}: {outcome}")
             print(f"Kept the earlier completed {kept} for this revision: {earlier}")
-            if earlier == "findings":
-                return say_fix(root, revision, earlier, record.get("covers"))
-            return 0
+            return say_fix(root, revision, saved) if earlier == "findings" else 0
     path.with_suffix(".txt").write_text(output)
-    record = {
+    record: dict[str, object] = {
         "reviewer": reviewer,
         "revision": revision,
         "outcome": outcome,
@@ -839,6 +809,11 @@ def save(
         record["via"] = via
     if closing:
         record["closing"] = "yes"
+    history = None
+    if outcome == "findings":
+        history = fix_history(root, revision, covers)
+        last = history[0][0] if history else ""
+        record["origins"] = finding_origins(root, reviewed, last, result[1])
     path.with_suffix(".json").write_text(json.dumps(record))
     from challenge_label import announce
 
@@ -847,11 +822,17 @@ def save(
     )
     if via:
         return 1 if outcome.startswith("not done") else 0
-    return say_fix(root, revision, outcome, covers)
+    return say_fix(root, revision, record, history)
 
 
-def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> int:
+def say_fix(
+    root: Path,
+    revision: str,
+    record: dict[str, object] | dict[str, str],
+    earlier: list[tuple[str, str, str]] | None = None,
+) -> int:
     """Show the working session what blocks and return its exit code."""
+    outcome = record["outcome"]
     output = store(root, revision).with_suffix(".txt")
     text = output.read_text(errors="replace") if output.is_file() else ""
     lines = finding_lines(text)
@@ -867,19 +848,38 @@ def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> int:
         print("\n".join([NOT_BLOCKING, *worth]))
     if outcome != "findings":
         return 0 if outcome == "clean" else 1
+    from challenge_label import OLD_RECORD, repair_advice
+
+    if earlier is None:
+        earlier = fix_history(root, revision, str(record.get("covers") or ""))
+    count = 1 + sum(
+        past.rstrip().endswith("VERDICT: findings") for _, _, past in earlier
+    )
+    previous = earlier[0][2] if earlier else ""
+    repeated: set[str] = set()
+    if previous.rstrip().endswith("VERDICT: findings"):
+        repeated = blocking_files(root, lines) & blocking_files(
+            root, finding_lines(previous)
+        )
+    repair_advice(count, repeated, record.get("origins", OLD_RECORD))
+    return 1
+
+
+def blocking_files(root: Path, lines: list[tuple[str, str, bool]]) -> set[str]:
+    return {
+        undotted(root, place).rpartition(":")[0] for place, _, blocks in lines if blocks
+    }
+
+
+def fix_history(
+    root: Path, revision: str, covers: str | None
+) -> list[tuple[str, str, str]]:
     from challenge_tree import conflicted_join, review_tree
 
-    print(FIX_RULES)
     join = (covers or "") if review_tree(covers) else ""
-    earlier = earlier_reviews(
+    return earlier_reviews(
         root, revision, join=join, include_once=conflicted_join(covers)
     )
-    count = 1 + sum(
-        text.rstrip().endswith("VERDICT: findings") for _, _, text in earlier
-    )
-    if count >= ROUNDS_FROM:
-        print(ROUNDS.format(count=count))
-    return 1
 
 
 def undotted(root: Path, place: str) -> str:

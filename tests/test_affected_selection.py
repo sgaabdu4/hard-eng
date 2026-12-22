@@ -4,13 +4,15 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import Mock
 
 import gate_config
 import pytest
 import shipping
 import update
 from conftest import commit, git, plan_document
-from gate_config import Gate, Group, affected_groups, parse_config
+from gate_config import Gate, GateConfig, Group, affected_groups, parse_config
+from test_updates import select_release
 
 
 @pytest.mark.parametrize(
@@ -745,3 +747,240 @@ def test_the_debt_file_beside_an_ordinary_file_selects_what_that_file_selects(
     with_debt = affected_groups(repository, debt_groups("a"), "HEAD")
     assert with_debt == affected_groups(alone, debt_groups("a"), "HEAD")
     assert [group["path"] for group in with_debt] == expected
+
+
+RULE_FILE_REASON = (
+    ".agents/skills/he/references/workflow.md changes how every package is checked."
+)
+OWN_REASON = (
+    "the project's own changes reach every package, apps/api/page.txt among them."
+)
+ROOT_REASON = "no package owns settings.txt."
+BOTH_APPS = ("README.md", "apps/web/page.txt", "apps/api/page.txt")
+
+
+def updated_branch(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    changed: dict[str, str],
+    proven: bool,
+) -> tuple[Path, str, Mock]:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    for name, text in changed.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text(text)
+    commit(target, "project change on the updated branch")
+    proof = Mock(return_value=proven)
+    monkeypatch.setattr(update, "verified_revision", proof)
+    return target, base, proof
+
+
+@pytest.mark.parametrize(
+    ("changed", "proven", "reason", "proof_runs"),
+    [
+        (BOTH_APPS, True, OWN_REASON, False),
+        (BOTH_APPS, False, OWN_REASON, False),
+        (("settings.txt",), True, ROOT_REASON, False),
+        (("apps/web/page.txt",), False, RULE_FILE_REASON, True),
+    ],
+)
+def test_the_reason_after_an_update_names_the_change_that_reaches_every_package(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    changed: tuple[str, ...],
+    proven: bool,
+    reason: str,
+    proof_runs: bool,
+) -> None:
+    target, base, proof = updated_branch(
+        release, monkeypatch, dict.fromkeys(changed, "project change\n"), proven
+    )
+    groups: list[Group] = [
+        {"path": path, "checks": [], "depends_on": []}
+        for path in ("apps/web", "apps/api")
+    ]
+    groups.append({"path": ".", "checks": []})
+    capfd.readouterr()
+    assert affected_groups(target, groups, base, prove_update=True) == groups
+    assert capfd.readouterr().out == f"Checking every package: {reason}\n"
+    assert proof.called is proof_runs
+
+
+def entry(path: str, *depends_on: str, word: str = "x", reads: str = "") -> Group:
+    check: Gate = {"name": "lint", "role": "lint", "command": [word]}
+    group: Group = {"path": path, "checks": [check], "depends_on": list(depends_on)}
+    return {**group, "impact_inputs": [reads]} if reads else group
+
+
+GATES = "hard-eng.gates.json"
+ENTRIES = [entry("a"), entry("b", "a"), entry("c")]
+READER = entry("r", reads=GATES)
+AS_ON_THE_BASE = f"{GATES} changes how every package is checked."
+
+
+def gates_text(packages: list[Group], **settings: object) -> str:
+    return json.dumps({"packages": packages, "shared": [DEBT_SECRETS], **settings})
+
+
+def gates_change(
+    repository: Path, before: str | None, after: str, packages: list[Group]
+) -> list[Group]:
+    if before is not None:
+        (repository / GATES).write_text(before)
+        commit(repository, "gates file")
+    (repository / GATES).write_text(after)
+    return [*packages, {"path": ".", "checks": [DEBT_SECRETS]}]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (ENTRIES, [*ENTRIES[:2], entry("c", word="y")], ["c"]),
+        (ENTRIES, [*ENTRIES[:2], {**ENTRIES[2], "name": "new"}], ["c"]),
+        (ENTRIES, [entry("a", word="y"), *ENTRIES[1:]], ["a", "b"]),
+        (ENTRIES, [*ENTRIES[:2], entry("c", "b")], ["c"]),
+        (ENTRIES, [ENTRIES[0], entry("b"), ENTRIES[2]], ["b"]),
+        (ENTRIES, [entry("d"), *ENTRIES], ["d"]),
+        (
+            [entry("."), *ENTRIES],
+            [entry("."), *ENTRIES[:2], entry("c", word="y")],
+            [".", "c"],
+        ),
+        (
+            [*ENTRIES, READER],
+            [*ENTRIES[:2], entry("c", word="y"), READER],
+            ["c", "r"],
+        ),
+    ],
+)
+@pytest.mark.parametrize("reordered", [False, True])
+def test_a_gates_file_change_selects_the_packages_whose_own_entries_changed(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    before: list[Group],
+    after: list[Group],
+    expected: list[str],
+    reordered: bool,
+) -> None:
+    text = gates_text(after)
+    if reordered:
+        text = json.dumps(json.loads(text), indent=4, sort_keys=True)
+    groups = gates_change(repository, gates_text(before), text, after)
+    selected = affected_groups(repository, groups, "HEAD")
+    assert [group["path"] for group in selected] == [*expected, "."]
+    assert (
+        capsys.readouterr().out
+        == f"Affected packages and dependents: {', '.join(expected)}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        (gates_text(ENTRIES), gates_text(ENTRIES[:2]), f"{GATES} no longer lists c."),
+        (
+            gates_text(ENTRIES),
+            gates_text([ENTRIES[0], entry("d"), entry("e")]),
+            f"{GATES} no longer lists b, c.",
+        ),
+        (
+            gates_text(ENTRIES),
+            gates_text([ENTRIES[0], ENTRIES[0], ENTRIES[1]]),
+            f"{GATES} no longer lists c.",
+        ),
+        (
+            gates_text(ENTRIES, unlisted={"x": 1}),
+            gates_text([*ENTRIES, entry("d")], unlisted={"x": 1}),
+            f"{GATES} holds a setting with no package scope: unlisted.",
+        ),
+        (
+            gates_text(ENTRIES),
+            gates_text(ENTRIES, nightly_e2e={"enabled": False}, e2e=None),
+            f"{GATES} changes a setting of every package: e2e, nightly_e2e.",
+        ),
+        (None, gates_text(ENTRIES), f"{GATES} cannot be read at the base."),
+        ("{", gates_text(ENTRIES), f"{GATES} cannot be read at the base."),
+        (
+            '{"families": []}',
+            gates_text(ENTRIES),
+            f"{GATES} cannot be read at the base.",
+        ),
+        (
+            '{"packages": [{"checks": []}], "shared": []}',
+            gates_text(ENTRIES),
+            f"{GATES} cannot be read at the base.",
+        ),
+        (gates_text(ENTRIES), "{", f"{GATES} cannot be read."),
+        (
+            gates_text([ENTRIES[0], *ENTRIES]),
+            gates_text([*ENTRIES, entry("d")]),
+            AS_ON_THE_BASE,
+        ),
+        (gates_text(ENTRIES), gates_text(ENTRIES[::-1]), AS_ON_THE_BASE),
+        (gates_text(ENTRIES), gates_text(ENTRIES) + "\n", AS_ON_THE_BASE),
+    ],
+)
+def test_a_gates_file_change_that_can_reach_every_package_says_what_changed(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    before: str | None,
+    after: str,
+    reason: str,
+) -> None:
+    groups = gates_change(repository, before, after, ENTRIES)
+    assert affected_groups(repository, groups, "HEAD") == groups
+    assert capsys.readouterr().out == f"Checking every package: {reason}\n"
+
+
+SETTING_CLASSES = {
+    "packages": "one package",
+    "shared": "all",
+    "version": "all",
+    "scan_git_history": "all",
+    "shipping": "all",
+    "browser": "all",
+    "e2e": "all",
+    "file_size_exceptions": "all",
+    "nightly_e2e": "all",
+    "text_walls": "all",
+}
+
+
+@pytest.mark.parametrize(
+    "setting", sorted(GateConfig.__annotations__.keys() | SETTING_CLASSES.keys())
+)
+def test_each_setting_of_the_gates_file_has_a_class(
+    repository: Path, capsys: pytest.CaptureFixture[str], setting: str
+) -> None:
+    changed = [*ENTRIES[:2], entry("c", word="y")]
+    values: dict[str, object] = {"packages": changed, "shared": []}
+    after = json.loads(gates_text(ENTRIES)) | {setting: values.get(setting, {"x": 1})}
+    groups = gates_change(
+        repository, gates_text(ENTRIES), json.dumps(after), after["packages"]
+    )
+    selected = affected_groups(repository, groups, "HEAD")
+    if SETTING_CLASSES[setting] == "one package":
+        assert [group["path"] for group in selected] == ["c", "."]
+        return
+    assert selected == groups
+    assert capsys.readouterr().out == (
+        f"Checking every package: {GATES} changes a setting of every package: {setting}.\n"
+    )
+
+
+@pytest.mark.parametrize("setting", sorted(SETTING_CLASSES.keys() - {"packages"}))
+def test_an_unchanged_setting_does_not_stop_the_selection_by_entry(
+    repository: Path, setting: str
+) -> None:
+    changed = [*ENTRIES[:2], entry("c", word="y")]
+    before, after = (
+        gates_text(entries, **{setting: [] if setting == "shared" else {"x": 1}})
+        for entries in (ENTRIES, changed)
+    )
+    groups = gates_change(repository, before, after, changed)
+    selected = affected_groups(repository, groups, "HEAD")
+    assert [group["path"] for group in selected] == ["c", "."]

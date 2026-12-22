@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
-from plans import _parse_sections
+from plans import _parse_sections, plain_path
 from py_test_boundaries import has_py_test, py_case_unresolvable
 from test_boundaries import (
     TEMPLATE_SUFFIXES,
@@ -25,6 +26,7 @@ PIN_FORM = (
     f"that starts `{PIN_ROW}` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the refactor changes"
 )
+FIXED_PATH = "name each fixed file by its path"
 OrderedRow = tuple[str, str, str, frozenset[str]]
 OrderedRows = tuple[list[OrderedRow], bool]
 
@@ -35,6 +37,7 @@ class FullJudged(NamedTuple):
     causes: dict[str, str]
     pins: dict[str, OrderedRows]
     hotfixes: dict[str, str]
+    ticked: Ticked | None
 
 
 def _norm_path(raw: str) -> str:
@@ -42,7 +45,7 @@ def _norm_path(raw: str) -> str:
 
 
 def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
-    if not raw or raw.startswith("/") or ".." in PurePosixPath(raw).parts:
+    if not plain_path(raw):
         return None
     norm = _norm_path(raw)
     return norm if (norm in changed or (root / norm).is_file()) else None
@@ -70,26 +73,31 @@ def full_ordered_rows(
     sections: dict[str, str],
     label: str,
     keep_file: Callable[[str], str | None] | None = None,
+    marks: list[bool] | None = None,
 ) -> OrderedRows:
-    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized paths."""
+    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized plain paths; a row whose words are all prose keeps no file. `marks` gets whether each row is ticked."""
     found: list[OrderedRow] = []
     bad = False
-    keep = keep_file or (lambda w: _norm_path(w) if w and not w.isspace() else None)
-    for rest in plan_order.CHECKBOX_REST.findall(
+    keep = keep_file or (
+        lambda w: _norm_path(w) if plain_path(w) and not w.isspace() else None
+    )
+    for match in plan_order.CHECKBOX_REST.finditer(
         sections.get("Acceptance + steps", "")
     ):
+        rest = match[1]
         if not rest.strip().startswith(label):
             continue
         tests = row_references(rest)
-        files = frozenset(
-            norm
-            for word in rest.split("`")[1::2]
-            if "::" not in word and (norm := keep(word)) is not None
-        )
-        if not tests or not files:
+        words = [word for word in rest.split("`")[1::2] if "::" not in word]
+        files = frozenset(norm for word in words if (norm := keep(word)) is not None)
+        prose = keep_file is None and any(w and not w.isspace() for w in words)
+        if not tests or not (files or prose):
             bad = True
             continue
         found += [(path, leaf, node, files) for path, leaf, node in tests]
+        if marks is not None:
+            box = match[0][: match.start(1) - match.start()]
+            marks += [box[box.index("[") + 1 : -1] in ("x", "X")] * len(tests)
     return found, bad
 
 
@@ -214,16 +222,80 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
     return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
 
 
+class Ticked:
+    """The tick mark of each Regression row by plan, and which files of the ticked rows the branch's own change holds, read at most once in a run."""
+
+    def __init__(self) -> None:
+        self.marks: dict[str, list[bool]] = {}
+        self.files: set[str] = set()
+        self.changed: frozenset[str] | None = None
+
+    def add(self, plan: str, rows: list[OrderedRow], marks: list[bool]) -> None:
+        self.marks[plan] = marks
+        self.files.update(f for row, mark in zip(rows, marks) if mark for f in row[3])
+
+    def marked(self, plan: str, at: int) -> bool:
+        marks = self.marks.get(plan, [])
+        return at < len(marks) and marks[at]
+
+    def differs(self, branch: Branch, files: frozenset[str]) -> bool:
+        """Whether a file differs between the merge-base of the point and the head, the branch's own change: a merge commit lists no files in the history read."""
+        if not files:
+            return False
+        if self.changed is None:
+            self.changed = _differing(branch, frozenset(self.files))
+        return not files.isdisjoint(self.changed)
+
+
+def _differing(branch: Branch, files: frozenset[str]) -> frozenset[str]:
+    span = f"{branch.point}...HEAD"
+    specs = [f":(literal){name}" for name in sorted(files)]
+    done = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", span, "--", *specs],
+        cwd=branch.root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return frozenset(done.stdout.split("\0")) if done.returncode == 0 else frozenset()
+
+
+def unfixed_row(
+    branch: Branch,
+    plan: str,
+    row: OrderedRow,
+    added: int | None,
+    ticked: Ticked,
+) -> list[str]:
+    """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611)."""
+    path, _, node, files = row
+    if added is None:
+        return []
+    fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
+    if fixed or ticked.differs(branch, files):
+        return []
+    fault = "names no file that a commit of this branch changes"
+    return [
+        f"{plan}: the ticked Regression row of `{path}::{node}` {fault}; {FIXED_PATH}"
+    ]
+
+
 def row_order_problems(
-    branch: Branch, plan: str, rows: list[OrderedRow], kind: str
+    branch: Branch,
+    plan: str,
+    rows: list[OrderedRow],
+    kind: str,
+    ticked: Ticked | None = None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate."""
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. `ticked` holds one mark for each Regression row."""
     added = _added(branch, rows)
     again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
-    for row in rows:
+    for at, row in enumerate(rows):
         judged = branch
+        if ticked is not None and ticked.marked(plan, at):
+            problems += unfixed_row(branch, plan, row, added[(row[0], row[2])], ticked)
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
         late = problem is not None and added[(row[0], row[2])] is not None
         if late and (fresh := branch.unshipped()) is not branch:
@@ -243,7 +315,10 @@ def row_order_problems(
 
 
 def full_regression_first(
-    branch: Branch, fixes: dict[str, OrderedRows], causes: dict[str, str]
+    branch: Branch,
+    fixes: dict[str, OrderedRows],
+    causes: dict[str, str],
+    ticked: Ticked | None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
@@ -256,7 +331,7 @@ def full_regression_first(
                 f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
                 "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
             )
-        found, ready = row_order_problems(branch, plan, rows, "regression")
+        found, ready = row_order_problems(branch, plan, rows, "regression", ticked)
         problems += found
         candidates += ready
     return problems, candidates
@@ -281,6 +356,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
     causes: dict[str, str] = {}
     pin_rows: dict[str, OrderedRows] = {}
     hotfixes: dict[str, str] = {}
+    ticked = Ticked()
     for path in plan_order.plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
@@ -295,13 +371,34 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
         ]
         if not (cause := plan_order.same_cause(sections)).startswith("N/A"):
             causes[name] = cause
-            fixes[name] = full_ordered_rows(sections, "Regression:")
+            marks: list[bool] = []
+            fixes[name] = full_ordered_rows(sections, "Regression:", marks=marks)
+            ticked.add(name, fixes[name][0], marks)
         if (
             "Pin:" in sections.get("Acceptance + steps", "")
             and (pinned := pins(sections, root, changed)) is not None
         ):
             pin_rows[name] = pinned
-    return FullJudged(found, fixes, causes, pin_rows, hotfixes)
+    judged = ticked if _judges_rows(root) else None
+    return FullJudged(found, fixes, causes, pin_rows, hotfixes, judged)
+
+
+def _judges_rows(root: Path) -> bool:
+    """The local check judges each ticked row; CI judges them only in a task request, whose target is the shipping base that the head's own gates file names (#1611)."""
+    from project_files import is_ci_env
+
+    if not is_ci_env():
+        return True
+    from ship_record import ci_request_target
+    from shipping import ShippingError, load_policy
+
+    if not (target := ci_request_target()):
+        return False
+    try:
+        policy = load_policy(root, required=False, nightly=False)
+    except ShippingError:
+        return False
+    return policy is not None and policy["base"] == target
 
 
 def _full_order_problems(
@@ -312,7 +409,9 @@ def _full_order_problems(
     screens: set[str],
 ) -> tuple[list[str], list[RegressionCandidate]]:
     plan_issues = full_plan_first(branch, found.plans)
-    fix_issues, candidates = full_regression_first(branch, found.fixes, found.causes)
+    fix_issues, candidates = full_regression_first(
+        branch, found.fixes, found.causes, found.ticked
+    )
     pin_issues: list[str] = pin_first(branch, found.pins) if found.pins else []
     mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
@@ -333,7 +432,9 @@ def _full_order_problems(
         for k, (rows, bad) in found.fixes.items()
         if k not in landed or rows
     }
-    fix_issues, candidates = full_regression_first(extra, judged_fixes, found.causes)
+    fix_issues, candidates = full_regression_first(
+        extra, judged_fixes, found.causes, found.ticked
+    )
     if pin_issues:
         pin_issues = pin_first(extra, found.pins)
     if landed and mock_issues:
@@ -377,7 +478,7 @@ def full_order_problem(root: Path, point: str) -> None:
         for path, _, _, files in rows
         for name in (path, *files)
     }
-    paths = mocks | tests | screens | features | ordered
+    paths = {p for p in mocks | tests | screens | features | ordered if plain_path(p)}
     branch = plan_order.Branch(root, point, plan_order.read_history(root, point, paths))
     problems, candidates = _full_order_problems(
         branch, found, sorted(mocks), patterns, screens

@@ -20,6 +20,18 @@ Plan-only edits after a matching passed baseline → use the same stage command 
 
 The check validates structure + declarations, not evidence truth, approval, relevance or delivery chronology. A passing Draft/Ready run is not implementation completion. Baseline Exception is rejected. If the Ready or Complete command fails, return the same plan to Draft with the actual blocker; do not replace failure with N/A or leave a false Ready/Complete claim. Starting failures follow [baseline repair](#baseline-repair); build regressions stay in their current effort. Neither route may weaken checks to bypass actual findings.
 
+## Affected selection
+
+The check compares `hard-eng.gates.json` with its version at the base.
+
+- Changed entries: when no rule below selects every package, the check selects each package whose own entry is new or changed, the root package `.`, and each package with an `impact_inputs` path that is or contains the file.
+- Dependents: CI also selects the packages that depend on a selected package. Before push, the check leaves them to CI.
+- Every package that the changed file still lists, in CI and before push: an entry was removed or its path changed, the existing entries have another order, a top-level key other than `packages` changed, one of the two versions cannot be read, or spaces or key order changed and nothing else did.
+- Unknown key: when the file has a top-level key that Hard Eng does not know, each change of the file selects every package, even when that key did not change. The known keys are the fields of `GateConfig` in `.hooks/gate_config.py`.
+- Hard Eng update: these rules also apply when the update changed this file. An installed file selects no package while it equals the verified release; the shared checks run as for any other changed file. After a hand edit, a file in `.hooks/` or `.agents/skills/he/` selects every package, also when it is a Markdown file.
+- Cause: when one of these rules selects every package, the check prints `Checking every package:` with the cause.
+- Tests that stay full: before push, the related-tests rule does not narrow Python and Dart tests, a test command that chains scripts, or `bun test` with a coverage threshold in `bunfig.toml`. When a selected package has a Fallow gate that reads coverage, the rule narrows no JavaScript tests.
+
 ## Cited CI run
 
 The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked from this machine: Hard Eng asks GitHub about the run with the call that `ship ready` makes, so `gh` must be signed in. Write the run URL as `https://github.com/<owner>/<repo>/actions/runs/<id>`, with no `/attempts` or `/job` ending. The cite passes only when all of these hold:

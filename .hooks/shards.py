@@ -27,6 +27,7 @@ from shard_discovery import (
 )
 
 SHARD_TIMES_FILE = "hard-eng.shard-times.json"
+SLOW_PERCENTILE = 90
 DART_TEST_USAGE = re.compile(
     r"\b(?:from\s+dart_coverage\b|import\s+dart_coverage\b"
     r"|text_readers\.read\(\s*['\"]dart['\"]"
@@ -154,10 +155,47 @@ def _load_shard_times(root: Path, group: Group, base: Path) -> dict[str, int]:
 
 
 def shard_weights(
-    root: Path, group: Group, base: Path, sizes: dict[str, int]
+    root: Path,
+    group: Group,
+    base: Path,
+    sizes: dict[str, int],
+    repeated: frozenset[str] = frozenset(),
 ) -> dict[str, int]:
-    """Use committed deterministic millisecond weights when present, scaling size for new files."""
-    return scaled_weights(_load_shard_times(root, group, base), sizes)
+    """Use committed deterministic millisecond weights when present; a file with no time weighs the 90th percentile of them, and a file that CI runs a second time counts twice."""
+    weights = scaled_weights(_load_shard_times(root, group, base), sizes)
+    return {
+        name: weight * 2 if name in repeated else weight
+        for name, weight in weights.items()
+    }
+
+
+def second_run_files(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    command: list[str],
+    base: Path,
+    sizes: dict[str, int],
+) -> frozenset[str]:
+    """The files of the split that CI runs again in the job of their shard: the ones `rerun_behind_utc` picks, when it can narrow the command."""
+    from project_files import keep
+    from zone_rerun import changed_test_files, narrowed_command
+
+    against = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
+    if not against:
+        return frozenset()
+    directory = root / group["path"]
+    kind = gate.get("report", {}).get("type", "")
+    again = changed_test_files(root, group, against, directory, kind)
+    if (
+        not again
+        or narrowed_command(kind, command, again, directory, Path(os.devnull)) is None
+    ):
+        return frozenset()
+    start, folder = base.resolve(), directory.resolve()
+    return frozenset(
+        name for name in sizes if os.path.relpath(start / name, folder) in again
+    )
 
 
 def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, int]:
@@ -170,12 +208,9 @@ def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, in
     }
     if not known:
         return sizes
-    total_ms = sum(known.values())
-    total_bytes = max(sum(sizes[name] for name in known), 1)
-    return {
-        name: known[name] if name in known else max(1, (size * total_ms) // total_bytes)
-        for name, size in sizes.items()
-    }
+    ordered = sorted(known.values())
+    slow = ordered[(SLOW_PERCENTILE * len(ordered) + 99) // 100 - 1]
+    return {name: known.get(name, slow) for name in sizes}
 
 
 def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float]:
@@ -193,7 +228,7 @@ def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float
 
 
 def shard_times_command(root: Path, runs: list[Path]) -> int:
-    """Rewrite the committed weights from the mean time of each file over the given runs; a file in no run keeps its weight, else scales by size."""
+    """Rewrite the committed weights from the mean time of each file over the given runs; a file in no run keeps its weight, else it has none and is named."""
     from gate_config import parse_config
 
     config = parse_config(
@@ -220,17 +255,24 @@ def shard_times_command(root: Path, runs: list[Path]) -> int:
             times[name] = max(1, round(1000 * sum(seen) / len(seen)))
         elif name in previous:
             times[name] = previous[name]
-    weights = scaled_weights(times, sizes)
     (root / group["path"] / SHARD_TIMES_FILE).write_text(
-        json.dumps(dict(sorted(weights.items())), indent=2) + "\n"
+        json.dumps(dict(sorted(times.items())), indent=2) + "\n"
     )
+    fresh = sum(any(name in run for run in taken) for name in times)
     print(
-        f"Wrote {len(weights)} weights to {SHARD_TIMES_FILE}: "
-        f"{sum(name in times for name in weights)} from times, "
-        f"{sum(name not in times for name in weights)} scaled by size, "
-        f"{len(set(previous) - set(weights))} removed.",
+        f"Wrote {len(times)} weights to {SHARD_TIMES_FILE}: "
+        f"{fresh} from the runs, {len(times) - fresh} kept, "
+        f"{len(set(previous) - set(times))} removed.",
         flush=True,
     )
+    if missing := sorted(set(sizes) - set(times)):
+        print(
+            f"{len(missing)} test file(s) have no recorded time; "
+            "give shard-times a CI run that ran them:",
+            flush=True,
+        )
+        for name in missing:
+            print(f"  {name}", flush=True)
     return 0
 
 
@@ -270,9 +312,13 @@ def _code_uses_dart(path: Path) -> bool:
 
 
 def shard_needs_dart(
-    root: Path, group: Group, gate: Gate, every: list[Group] | None = None
+    root: Path,
+    group: Group,
+    gate: Gate,
+    every: list[Group] | None = None,
+    against: str = "",
 ) -> bool:
-    """True when this shard's pytest files invoke Hard Eng's Dart helpers or mark `dart`."""
+    """True when this shard's pytest files invoke Hard Eng's Dart helpers or mark `dart`; `against` is the base that the second run compares with."""
     if (
         gate.get("role") != "tests"
         or "pytest" not in gate["command"]
@@ -290,7 +336,15 @@ def shard_needs_dart(
         and part.isdecimal()
         and isinstance(count, int)
     ):
-        names = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
+        from project_files import KEPT, keeping
+
+        with keeping("references"):
+            if against:
+                KEPT["references"][("freshness base",)] = (root, against)
+            again = second_run_files(root, group, gate, gate["command"], base, sizes)
+        names = split(shard_weights(root, group, base, sizes, again), count)[
+            int(part) - 1
+        ]
     else:
         names = sorted(sizes)
     return any(_code_uses_dart(base / name) for name in names)
@@ -534,7 +588,8 @@ def part_command(
     base, sizes = discovered_files(root, group, command) or collected(
         root, group, gate, command, timeout
     )
-    parts = split(shard_weights(root, group, base, sizes), gate["shards"])
+    repeated = second_run_files(root, group, gate, command, base, sizes)
+    parts = split(shard_weights(root, group, base, sizes, repeated), gate["shards"])
     ASSIGNED[(str(root), group["path"], gate["name"])] = (
         base,
         {name: str(number) for number, part in enumerate(parts, 1) for name in part},

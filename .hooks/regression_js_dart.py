@@ -494,6 +494,15 @@ def _pick_dart_seg(
     return best
 
 
+def started_program(name: str, env: Mapping[str, str], cwd: Path) -> str:
+    """The path that a start of this name in this environment runs: the first executable file on its `PATH`; the name itself when there is none."""
+    for folder in os.get_exec_path(env):
+        path = os.path.join(cwd, folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return name
+
+
 def dart_command(
     root_pkg: Path,
     work_pkg: Path,
@@ -550,4 +559,5 @@ def dart_command(
         if uses_flutter
         else [*managed_command(["dart"], root_pkg), "test"]
     )
+    runner[0] = started_program(runner[0], env, work_pkg)
     return [*runner, *setup, "--reporter=json", rel, "--name", pattern], env, work_pkg

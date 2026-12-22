@@ -1,5 +1,6 @@
 """A round after a review with findings checks its points again and hunts openly only in the lines changed since that review (#1533)."""
 
+import itertools
 import json
 import re
 import shlex
@@ -9,17 +10,31 @@ from pathlib import Path
 import challenge
 import challenge_bundle
 import challenge_carry
+import challenge_host
+import challenge_tree
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
 from test_challenge_carry import carries, carries_as_a_same_change_rebase
 from test_challenge_delta import review_now
+from test_gate_speed import counted_git
 
 FIRST = "src/a.py:3 `must fix` the list is read while it is empty\nVERDICT: findings"
 LINES = "".join(f"line_{number} = {number}\n" for number in range(1, 7))
 DELTA = "This is a delta round"
 WHOLE = "Read the whole change"
 NO_NEW_LINE = "No branch line is new since the last review"
+ORIGINS = (
+    "Each count is of `must fix` lines that cite a file and a line. Each such line counts "
+    "once, at its first cited place, sorted by where that cited line came from. The counts "
+    "also hold lines that this round marks as not counted, and no `must fix` line without "
+    "a place. Made by a repair: the branch changed the "
+    "line after the last reviewed head. First change: the branch changed the line, but "
+    "not after the last reviewed head. Made by a join: the branch did not change the "
+    "line, and the base changed it after the last review. Base: the branch did not "
+    "change the line, and the base did not change it after the last review. In a review "
+    "with no earlier review record, each place is first change or base."
+)
 
 
 def reviewed(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -317,6 +332,299 @@ def clean_review_of_shared(
     edit(branch, "shared.py", 5, "shared_5 = 'branch'\n")
     run(branch, tmp_path, "the change", output)
     return git(branch, "rev-parse", "HEAD")
+
+
+def test_placed_findings_by_origin(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = (
+        "shared.py:2 must fix the first edit\n"
+        "shared.py:5 must fix the second edit\n"
+        "shared.py:9 must fix a base line\n"
+        "shared.py:4 worth fixing the name\nVERDICT: findings"
+    )
+    clean_review_of_shared(branch, tmp_path, monkeypatch, first)
+    shown = capsys.readouterr().out
+    assert f"Placed must fix: 2 first change, 1 base.\n{ORIGINS}\n" in shown
+    assert "made by a repair" not in shown
+    assert record_of(branch)["origins"] == {"first_change": 2, "base": 1}
+    edit(branch, "shared.py", 5, "shared_5 = 'repair'\n")
+    commit(branch, "change one line")
+    edit(branch, "shared.py", 7, "shared_7 = 'repair'\n")
+    later = (
+        "./shared.py:7 must fix the new line\n"
+        "shared.py:3 must fix an unchanged line\n"
+        "must fix the missing file\n" + first
+    )
+    run(branch, tmp_path, "repair another line", later)
+    counts = (
+        "Placed must fix: 2 made by a repair, 0 made by a join, 1 first change, 2 base."
+    )
+    shown = capsys.readouterr().out
+    assert shown.splitlines().count(counts) == 1
+    assert f"{counts}\n{ORIGINS}\n" in shown
+    assert record_of(branch)["origins"] == {
+        "repair": 2,
+        "join": 0,
+        "first_change": 1,
+        "base": 2,
+    }
+    assert f"{challenge.NOT_COUNTED}shared.py:3" in counted(branch)[2]
+    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD")) == 1
+    assert capsys.readouterr().out.splitlines().count(counts) == 1
+
+
+def test_closing_points_after_the_base_moves(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    output = (
+        "gone.py:1 must fix the old value\n"
+        "./app.py:1 must fix the read on the unchanged line\nVERDICT: findings"
+    )
+    (branch / "gone.py").write_text("old = 1\n")
+    (branch / "app.py").write_text("value = 1\nadded = 2\n")
+    run(branch, tmp_path, "change two files", output)
+    on_main(branch, "gone.py", "old = 1\n")
+    git(branch, "rebase", "-q", "main")
+    capsys.readouterr()
+    prompt = review_now(branch, tmp_path, output)
+    outcome, points, text = counted(branch)
+    assert points == ["app.py:1"]
+    assert outcome == "findings"
+    assert f"{challenge.NOT_COUNTED}gone.py:1" in text
+    assert "gone.py" not in prompt
+    assert "./app.py:1 must fix the read" in prompt
+    assert "--- app.py (lines" in prompt
+    assert (
+        "Delta round: 1 lines of the last review are checked again"
+        in capsys.readouterr().out
+    )
+
+
+def test_join_origins_after_rebase(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clean_review_of_shared(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "shared.py:2 must fix the first edit\nVERDICT: findings",
+    )
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    shared = branch / "shared.py"
+    shared.write_text("extra = 1\n" + shared.read_text())
+    capsys.readouterr()
+    output = (
+        "shared.py:1 must fix the inserted line\n"
+        "shared.py:10 must fix the new base line used by shared.py:1\n"
+        "shared.py:9 must fix the old base line used by shared.py:1\n"
+        "shared.py:3 must fix the branch line used by shared.py:1\nVERDICT: findings"
+    )
+    run(branch, tmp_path, "insert a line", output)
+    assert (
+        "Placed must fix: 1 made by a repair, 1 made by a join, 1 first change, 1 base."
+        in capsys.readouterr().out
+    )
+    assert record_of(branch)["origins"] == {
+        "repair": 1,
+        "join": 1,
+        "first_change": 1,
+        "base": 1,
+    }
+    assert len(counted(branch)[1]) == 4
+    assert record_of(branch)["covers"] == git(branch, "rev-parse", "main")
+
+
+def test_unreadable_diff_does_not_invent_origins(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    head = reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    commit(branch, "repair")
+    lose_tree(branch, head)
+    capsys.readouterr()
+    review_now(branch, tmp_path, FIRST)
+    assert (
+        "Placed must fix: Git could not determine origins." in capsys.readouterr().out
+    )
+    assert counted(branch)[1] == ["src/a.py:3"]
+
+
+OLD_FILE = "".join(f"old_{number} = {number}\n" for number in range(1, 6))
+PATH_STATES = (
+    "edited",
+    "deleted",
+    "old path of a rename",
+    "new path of a rename",
+    "untouched",
+)
+CHANGE_TIMES = {
+    "before the last reviewed head": "before",
+    "in a repair": "repair",
+    "none": "none",
+}
+
+
+def test_a_finding_on_a_file_deleted_in_round_one_is_a_first_change(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    on_main(branch, "old.py", OLD_FILE)
+    git(branch, "rebase", "-q", "main")
+    (branch / "old.py").unlink()
+    run(
+        branch,
+        tmp_path,
+        "delete old.py",
+        "old.py:2 must fix: a caller still reads it\nVERDICT: findings",
+    )
+    assert record_of(branch)["origins"] == {"first_change": 1, "base": 0}
+
+
+def test_a_finding_on_a_file_a_repair_deleted_is_made_by_a_repair(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    on_main(branch, "old.py", OLD_FILE)
+    git(branch, "rebase", "-q", "main")
+    edit(branch, "old.py", 2, "old_2 = 'branch'\n")
+    finding = "old.py:2 must fix: a caller still reads it\nVERDICT: findings"
+    run(branch, tmp_path, "change old.py", finding)
+    (branch / "old.py").unlink()
+    run(branch, tmp_path, "delete old.py", finding)
+    assert record_of(branch)["origins"] == {
+        "repair": 1,
+        "join": 0,
+        "first_change": 0,
+        "base": 0,
+    }
+
+
+def path_of(state: str, time: str) -> str:
+    stem = state if state in {"edited", "deleted", "untouched"} else "renamed"
+    new = "_new" if state == "new path of a rename" else ""
+    return f"{stem}_{CHANGE_TIMES[time]}{new}.py"
+
+
+def change_paths(branch: Path, short: str) -> None:
+    edit(branch, f"edited_{short}.py", 2, "line_2 = 'changed'\n")
+    (branch / f"deleted_{short}.py").unlink()
+    git(branch, "mv", f"renamed_{short}.py", f"renamed_{short}_new.py")
+
+
+AT_P, NOT_AT_P = "at the previous base", "not at the previous base"
+AT_L, NOT_AT_L = "at the last reviewed head", "not at the last reviewed head"
+DELETED_PATH_ROWS = {
+    (AT_P, AT_L, "deleted"): ("deleted_repair.py", "repair"),
+    (AT_P, AT_L, "old path of a rename"): ("renamed_repair.py", "repair"),
+    (AT_P, NOT_AT_L, "deleted"): ("deleted_before.py", "first_change"),
+    (AT_P, NOT_AT_L, "old path of a rename"): ("renamed_before.py", "first_change"),
+    (NOT_AT_P, AT_L, "deleted"): ("both_deleted.py", "repair"),
+    (NOT_AT_P, AT_L, "old path of a rename"): ("both_renamed.py", "repair"),
+    (NOT_AT_P, NOT_AT_L, "deleted"): ("joined_deleted.py", "repair"),
+    (NOT_AT_P, NOT_AT_L, "old path of a rename"): ("joined_renamed.py", "repair"),
+    ("branch added", "a repair removed", "deleted"): ("branch_deleted.py", "repair"),
+    ("branch added", "a repair removed", "old path of a rename"): (
+        "branch_renamed.py",
+        "repair",
+    ),
+    ("on the old base", "the base move removed", "deleted"): ("dropped.py", "base"),
+}
+FINDING_ON_DELETED = "deleted_before.py:2 must fix: x\nVERDICT: findings"
+NO_JOIN_ROW = {
+    (
+        "only on the moved base",
+        "the branch took neither a rebase nor a merge",
+        "added",
+    ): (
+        "joined_deleted.py",
+        "base",
+    ),
+}
+
+
+def drop_paths(branch: Path, stem: str) -> None:
+    (branch / f"{stem}_deleted.py").unlink()
+    git(branch, "mv", f"{stem}_renamed.py", f"{stem}_renamed_new.py")
+
+
+@pytest.mark.parametrize("join", ["rebase", "merge", "neither"])
+def test_origin_of_each_path_state_and_change_time(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, join: str
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    git(branch, "checkout", "-q", "main")
+    for short in CHANGE_TIMES.values():
+        for stem in ("edited", "deleted", "renamed", "untouched"):
+            (branch / f"{stem}_{short}.py").write_text(LINES)
+    (branch / "dropped.py").write_text(LINES)
+    commit(branch, "main adds the files")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "rebase", "-q", "main")
+    change_paths(branch, "before")
+    for name in ("both_deleted", "both_renamed", "branch_deleted", "branch_renamed"):
+        (branch / f"{name}.py").write_text(LINES)
+    run(
+        branch,
+        tmp_path,
+        "change before the review",
+        "edited_before.py:2 must fix: x\nVERDICT: findings",
+    )
+    last = git(branch, "rev-parse", "HEAD")
+    git(branch, "checkout", "-q", "main")
+    for name in ("joined_deleted", "joined_renamed", "both_deleted", "both_renamed"):
+        (branch / f"{name}.py").write_text(LINES)
+    (branch / "dropped.py").unlink()
+    commit(branch, "the base move adds and removes files")
+    git(branch, "checkout", "-q", "feature")
+    if join != "neither":
+        git(branch, join, "-q", "main")
+    change_paths(branch, "repair")
+    for stem in (
+        ("both", "branch") if join == "neither" else ("joined", "both", "branch")
+    ):
+        drop_paths(branch, stem)
+    table = NO_JOIN_ROW if join == "neither" else DELETED_PATH_ROWS
+    head = commit(branch, "repair")
+    point = git(branch, "merge-base", "HEAD", "main")
+    rows = list(itertools.product(PATH_STATES, CHANGE_TIMES))
+    found = {}
+    for key, cited in [
+        *((row, path_of(*row)) for row in rows),
+        *((row, path) for row, (path, _) in table.items()),
+    ]:
+        text = f"{cited}:2 must fix: x\nVERDICT: findings"
+        with counted_git() as starts:
+            counts = challenge_tree.finding_origins(branch, (head, point), last, text)
+        assert counts is not None
+        assert len(starts) == (2 if join == "neither" else 3), starts
+        found[key] = [kind for kind, number in counts.items() if number]
+    with counted_git() as starts:
+        challenge_tree.finding_origins(branch, (head, point), "", FINDING_ON_DELETED)
+    assert len(starts) == 1, starts
+    assert found == {row: [kind] for row, (_, kind) in table.items()} | {
+        (state, time): [
+            "base"
+            if state == "untouched" or time == "none"
+            else "repair"
+            if time == "in a repair"
+            else "first_change"
+        ]
+        for state, time in rows
+    }
 
 
 def rebased_onto(branch: Path, number: int, text: str) -> None:

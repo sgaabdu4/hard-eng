@@ -384,6 +384,7 @@ def playwright_version(root: Path, suite: Suite) -> str:
 
 NAME_LINES = """#!/bin/sh
 set -eu
+unset CDPATH
 cd "$(dirname "$0")/.."
 mkdir -p .local-stack
 [ -n "${{LOCAL_STACK_NAME:-}}" ] || LOCAL_STACK_NAME=$(cat .local-stack/name 2>/dev/null || echo "ls$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')")

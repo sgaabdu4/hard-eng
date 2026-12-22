@@ -509,9 +509,13 @@ def _diff_header_paths(line: str) -> tuple[str, ...]:
     return (rest[:half],) if same and rest[:half] == rest[half + 3 :] else ()
 
 
-def _note_gone(line: str, header: tuple[str, ...], gone: dict[str, str]) -> None:
+def _note_gone(
+    line: str, header: tuple[str, ...], gone: dict[str, str], born: set[str] | None
+) -> None:
     if line.startswith("deleted file mode ") and header:
         gone[header[0]] = ""
+    elif line.startswith("new file mode ") and header and born is not None:
+        born.add(header[-1])
     elif line.startswith("rename from "):
         gone[_unquote_path(line[12:])] = ""
     elif line.startswith("rename to ") and gone:
@@ -523,8 +527,9 @@ def changed_lines(
     joins: dict[str, list[int]] | None = None,
     files: set[str] | None = None,
     gone: dict[str, str] | None = None,
+    born: set[str] | None = None,
 ) -> ChangedLines:
-    """Added and removed (line number, text) pairs per file of a zero-context diff; `gone` maps each path the diff deletes to "" and each path it renames to its new path."""
+    """Added and removed (line number, text) pairs per file of a zero-context diff; `gone` maps each path the diff deletes to "" and each path it renames to its new path, and `born` gets each path the diff adds."""
     added: dict[str, list[tuple[int, str]]] = {}
     removed: dict[str, list[tuple[int, str]]] = {}
     name, old, new, in_hunk = "", 0, 0, False
@@ -551,7 +556,7 @@ def changed_lines(
         ):
             name = header_path(line[4:])
         elif not in_hunk and gone is not None:
-            _note_gone(line, header, gone)
+            _note_gone(line, header, gone, born)
         if files is not None and not in_hunk:
             files.update(_diff_header_paths(line))
     return added, removed
@@ -805,31 +810,6 @@ def assertion_balance(
     return lost, gained
 
 
-def is_ancestor(root: Path, older: str, newer: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", older, newer],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
-
-
-def whole_branch_balance(
-    root: Path, point: str
-) -> tuple[str, dict[str, str | None], int] | None:
-    """The assertion balance from the branch point, when it lies before the judged range."""
-    whole = default_branch_point(root)
-    if not whole or whole == point or not is_ancestor(root, whole, point):
-        return None
-    gone: dict[str, str] = {}
-    added, removed = diff_lines(root, whole, gone=gone)
-    skipped = generated_sources(root, scoped_names(added, removed))
-    return whole, *assertion_balance(root, added, removed, skipped, whole, gone)
-
-
 def flutter_changed(root: Path, names: list[str]) -> bool:
     if not any(name.endswith((".dart", ".arb")) for name in names):
         return False
@@ -930,8 +910,11 @@ def validate_suppressions(
     found = (
         [] if full else added_switch_offs(root, added, names, skipped, removed, point)
     )
-    if len(lost) > gained and base and (whole := whole_branch_balance(root, point)):
-        point, lost, gained = whole
+    if len(lost) > gained and base:
+        from removed_tests import whole_branch_balance
+
+        if whole := whole_branch_balance(root, point):
+            point, lost, gained = whole
     if len(lost) > gained:
         tests = "; ".join(dict.fromkeys(filter(None, lost.values())))
         found.append(
