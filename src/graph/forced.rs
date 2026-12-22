@@ -67,7 +67,7 @@ impl Reader<'_> {
         }
         let found: Option<Vec<_>> = entries
             .into_iter()
-            .map(|(key, value)| self.entry(&known, key, value))
+            .map(|(key, value)| self.entry(&known, &key, value))
             .collect();
         match found.filter(|_| is_read && is_own_read) {
             Some(links) => links.into_iter().flatten().collect(),
@@ -95,12 +95,17 @@ impl Reader<'_> {
                 None => values.push(spec),
                 Some(_) if spec.contains(char::is_whitespace) => return None,
                 Some(tables) => {
-                    for (_, held) in tables
+                    let mut is_own = false;
+                    for (entry, held) in tables
                         .into_iter()
                         .flat_map(texts)
-                        .filter(|(name, _)| is_key_of(key, name))
+                        .filter(|(entry, _)| is_key_of(key, entry))
                     {
+                        is_own |= entry == name;
                         values.push(held?);
+                    }
+                    if !is_own {
+                        return None;
                     }
                 }
             }
@@ -172,12 +177,16 @@ impl Reader<'_> {
     }
 }
 
-fn entries_of<'a>(parent: &'a str, table: &'a Value, found: &mut Vec<(&'a str, &'a str)>) -> bool {
+fn entries_of<'a>(parent: &str, table: &'a Value, found: &mut Vec<(String, &'a str)>) -> bool {
     let Some(table) = table.as_object() else {
         return false;
     };
     table.iter().all(|(key, value)| {
-        let key = if key == "." { parent } else { key };
+        let key = match (parent, key.as_str()) {
+            ("", key) => key.to_owned(),
+            (_, ".") => parent.to_owned(),
+            (_, key) => format!("{parent}>{key}"),
+        };
         match value {
             Value::String(text) => {
                 found.push((key, text));
@@ -185,7 +194,7 @@ fn entries_of<'a>(parent: &'a str, table: &'a Value, found: &mut Vec<(&'a str, &
             }
             _ => {
                 let is_filled = value.as_object().is_some_and(|held| !held.is_empty());
-                is_filled && name_in_key(key).is_some() && entries_of(key, value, found)
+                is_filled && name_in_key(&key).is_some() && entries_of(&key, value, found)
             }
         }
     })
