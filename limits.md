@@ -59,4 +59,6 @@
 - An old test whose body is rewritten in place, with an unchanged row, is still `Settled`.
 - The `Debug` text of a criteria `Proof` and the accessors of `Header` and `Row` give told text. The slice that prints decides what it shows.
 - When a key of a criteria file is repeated (`proof`, `fixes`, `same_cause`, `id`), two faults can carry the same index. A printer never keys a fault by its place alone.
-- Eight rule removals in `src/criteria.rs` are caught by no test. The next criteria slice adds the rows first.
+- Eight rule removals in `src/criteria.rs` are caught by no test. One of them is the return guard of `Walk::text`, which is uncaught for `StrayControl` too, not only for `NoWord`. The test `a_text_with_a_stray_control_character_gives_no_value` now proves that a refused `id` (`NotName`) skips the shared-id check. The next criteria slice first renames that test and adds the missing rows.
+- The reverse property test of `%` in `tests/forms.rs` does not mix `%` with `.` or `/` in one text. Separate tests cover them.
+- `src/stage_host.rs` and `src/origin.rs` keep their own object id rule, which takes the same texts as the owner in `src/forms.rs`. A later slice moves these two to the owner. `src/git.rs` and `src/tools.rs` check tool output and the tool lock with forms of their own, which are not the same.
