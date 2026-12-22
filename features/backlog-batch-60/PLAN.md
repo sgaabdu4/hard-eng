@@ -9,7 +9,7 @@ Journeys: N/A — no person uses a screen or a message here; agents run a comman
 
 ## Sources + coverage
 
-Sources: issue #1772 with its comment (`issue-1772.md`), read in full; the coordinator's builder brief of 22 Dec 2026 (`builder-brief.md`), read in full; the shared builder rules (`shared.md`), read in full; the coordinator's rulings of 22 Dec 2026 (`coordinator-rulings-1.md`), read in full
+Sources: issue #1772 with its comment (`issue-1772.md`), read in full; the coordinator's builder brief of 22 Dec 2026 (`builder-brief.md`), read in full; the shared builder rules (`shared.md`), read in full; the coordinator's rulings of 22 Dec 2026 (`coordinator-rulings-1.md`), read in full; the coordinator's second message of 22 Dec 2026 (`coordinator-rulings-2.md`), read in full
 Reviewer: a second reader read only the sources and this plan. It found 16 points, all repaired below: the second case that sets `seen` (it is a review run, so it stays) and the squash limit were not in the table text; no row for the other readers of `once`, two tests that must stay, the line counts and the outputs of the report; acceptance lines narrower than the rulings for I4, narrowed I2 and the probe; missing marks and counts in the `develop` table; a wrong status for suggestion 1; the clean-only rule of the sentence with no mark as an inference; and smaller gaps.
 Deliverables: None
 
@@ -35,6 +35,8 @@ Deliverables: None
 - Rulings, I4, "One sentence under a same-model result of a big change, on the plain path and where the label prints today.": In scope — a clean same-model result of a big change prints one sentence at its result label: it is a same-model result, it counts for this commit and for later commits that change only plan or docs files, and a code change needs a new review
 - Rulings, I4, "It says only what is true in every cell": In scope — a result with findings, of a small change, of a join or by another agent prints no such sentence
 - Rulings, I4, "Do not print a "run `--local` to replace it" step.": In scope — a clean same-model result of a big change prints one sentence at its result label: it is a same-model result, it counts for this commit and for later commits that change only plan or docs files, and a code change needs a new review
+- Rulings 2, point 1, two plain reads outside a session: In scope — a plain `challenge` outside an agent session shows a stored record on each read and starts a review only without one
+- Rulings 2, point 3, a rebase onto a changed base: In scope — after a rebase onto a base with a changed file, a same-model result of a big change is not reviewed for the plain command, the push gate and the ship stage
 - Brief, I3, "such a record is no source for a carry where the code refuses it today", and it does not narrow the next round: In scope — a same-model record of a big change still carries over no code change and still does not narrow the next round
 - Brief, I3, "the other readers of `once`" give the results of `develop`: In scope — the tests that exist for the other readers of `once` pass with no change
 - Rulings, two tests that must stay, the plan-only carry test "stays unchanged" and the later-run test "stays green": In scope — the plan-only carry test and the later-run test pass with no change
@@ -105,6 +107,7 @@ On `develop` 2 of 36 cells differ. With no record at all, each reader says not r
 - [ ] Logic: no plain read, gate read or carry lookup changes a record file that existed before it, or the answer of a later read at the same commit (rulings, ruling 3) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
 - [ ] Logic: each `--local` row of the closed table gives the result of `develop` (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
 - [ ] Logic: a plain `challenge` outside an agent session shows a stored record on each read and starts a review only without one (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_plain_command_outside_an_agent_session_reviews_only_without_a_record`
+- [ ] Logic: after a rebase onto a base with a changed file, a same-model result of a big change is not reviewed for the plain command, the push gate and the ship stage (rulings 2, point 3) → `tests/test_challenge_one_answer.py::test_a_rebase_onto_a_changed_base_ends_a_same_model_result_for_each_reader`
 - [ ] Logic: a plain read between two `--local` runs changes no result of the `--local` runs (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
 - [ ] Logic: a second `--local` run tries the other agents first, and the result of another agent replaces the same-model one (rulings, ruling 1) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
 - [ ] Logic: `finished` gives the plain reader the record that a `--local` run made (rulings, ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only`
@@ -142,6 +145,7 @@ Execution: One builder. Order: this plan, the red tests, the fix, the record of 
 - Cost: no import, file read, process start or regex compile is added. A plain read of a same-model result writes one file less.
 - Boundary: the change reads and writes only the review records in the Git folder of the project, as before.
 - Limit: a reviewed commit, then a plan-only commit, then a squash of both. A same-model review of a big change carries to the squashed commit only when no carry lookup ran at the plan-only commit. The wrong answer is the strict one: one more review. By ruling 3 it is a separate issue.
+- Limit: after a plain read, a same-model host record is shown by the first `--local` run, and the second `--local` run starts the review by another agent.
 - Limit: the first read at a new plan-only commit writes the carried copy of the record for that commit, for each agent and also from a gate. It changes no record that existed.
 - Known cost: a second `--local` run at one commit starts a new same-model session when no other agent can run. This is as on `develop`; the coordinator holds it as a separate item.
 - Recovery: revert the fix commit. The stored records need no change, because no field is new.
