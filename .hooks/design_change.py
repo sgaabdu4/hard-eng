@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-from decision_lines import AGREED, owner_quotes, scan_decisions
+from decision_lines import AGREED, has_real_day, owner_quotes, scan_decisions
 from gate_config import changed_files
 from generated_marks import generated_sources
 from plan_controls import control_entries, new_part
@@ -42,7 +42,7 @@ FOLDER_STEP = (
 )
 YES_FORM = re.compile(
     r'Decision: add (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
-    r'the owner said "[^"]+" \d{4}-\d{2}-\d{2}(?: \(session [^()\s]+\))?'
+    r'the owner said "[^"]+" (?P<day>\d{4}-\d{2}-\d{2})(?: \(session [^()\s]+\))?'
 )
 FENCED = re.compile(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)")
 
@@ -116,12 +116,14 @@ def asked_names(texts: list[str]) -> set[str]:
     for text in texts:
         for _, line, decision in scan_decisions(text):
             form = YES_FORM.fullmatch(line)
-            if form is None or decision is None or not decision.dated:
+            if form is None or decision is None or not has_real_day(form["day"]):
                 continue
             names = form["names"][1:-1].split('", "')
-            (answer,), _ = owner_quotes(decision.approval)
-            if AGREED.fullmatch(answer) and all(
-                held(name, form["question"]) for name in names
+            answers, questions = owner_quotes(decision.approval)
+            if (
+                len(answers) == len(questions) == 1
+                and AGREED.fullmatch(answers[0])
+                and all(held(name, form["question"]) for name in names)
             ):
                 agreed.update(names)
     return agreed
