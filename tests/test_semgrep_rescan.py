@@ -116,6 +116,8 @@ def gate_run(
     }
     group: Group = {"path": ".", "checks": [gate]}
     monkeypatch.setattr(runner, "run_projects", scan)
+    monkeypatch.setattr(runner.gate_times, "STOPPED_AT_LIMIT", set())
+    monkeypatch.setitem(runner.OUTPUTS, "./security", "")
     return runner.run_limited_gate(group, gate, 60, nullcontext(), [group]), seen
 
 
@@ -687,11 +689,11 @@ def test_the_debt_judge_does_not_count_the_lines_of_a_stopped_scan(
     capsys: pytest.CaptureFixture[str],
     script: list[Scan],
 ) -> None:
-    from debt import judge
+    import debt
 
     recorded = {"version": 1, "gates": {"./security": {"a.py:N an old finding": 1}}}
     (runner.ROOT / "hard-eng.debt.json").write_text(json.dumps(recorded))
-    runner.OUTPUTS.pop("./security", None)
+    monkeypatch.setattr(debt, "RAN", {})
     failed, _ = gate_run(runner, monkeypatch, script)
     assert STOPPED in capsys.readouterr().out
     gate: Gate = {
@@ -701,7 +703,7 @@ def test_the_debt_judge_does_not_count_the_lines_of_a_stopped_scan(
         "report": {"type": "semgrep", "path": "coverage/semgrep.json"},
     }
     group: Group = {"path": ".", "checks": [gate]}
-    assert judge(runner.ROOT, group, gate, failed, runner.OUTPUTS["./security"])
+    assert debt.judge(runner.ROOT, group, gate, failed, runner.OUTPUTS["./security"])
     judged = capsys.readouterr().out
     assert "findings beyond hard-eng.debt.json" in judged
     assert "Scanning 1500 files" in judged
