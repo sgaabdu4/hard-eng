@@ -1,12 +1,13 @@
-"""The regression proofs that a check owes, and the recap of every failure of a failed check (#1634)."""
+"""The tests gate and the language of a test, the regression proofs that a check owes, and the recap of every failure of a failed check (#1634)."""
 
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from gate_config import Gate, Group
+from gate_config import TEST_FOLDERS, Gate, Group
 from gate_schedule import CI_LEAVES
 from gate_times import gate_key
 
+JS_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
 NO_OWNER = "no tests gate of this check runs tests at its path in its language"
 SWIFT_LOCK = (
     "its fix changes Podfile.lock or Package.resolved, and Hard Eng does not run "
@@ -30,6 +31,41 @@ GATE, FAULT, RULE, PROOF, SKIP, JUDGE = LABELS = (
     "update judgement failed: ",
 )
 EDITS = "a gate changed pushed files"
+
+
+def _test_language(test_path: str) -> str | None:
+    suffix = PurePosixPath(test_path).suffix.lower()
+    if suffix == ".py":
+        return "python"
+    if suffix in JS_SUFFIXES:
+        return "javascript"
+    if suffix == ".dart":
+        return "dart"
+    if suffix == ".swift":
+        return "swift"
+    return None
+
+
+def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
+    return [
+        (group, gate)
+        for group in groups
+        for gate in group["checks"]
+        if gate.get("role") == "tests"
+    ]
+
+
+def _is_test_input(rel: str) -> bool:
+    path = PurePosixPath(rel)
+    if {"vendor", "node_modules"} & set(path.parts):
+        return False
+    return (
+        any(p.lower() in TEST_FOLDERS or p.endswith("Tests") for p in path.parts[:-1])
+        or path.name == "conftest.py"
+        or path.name.startswith("test_")
+        or path.name.endswith("Tests.swift")
+        or path.stem.endswith(("_test", ".test", ".spec"))
+    )
 
 
 @dataclass

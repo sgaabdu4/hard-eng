@@ -152,6 +152,15 @@ DEPENDENCY_MANIFEST_FILES = (
         "composer.json",
     }
 )
+PYTEST_FILES = (
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+)
 PROTECTED_DIRECTORIES = {
     ".github",
     ".gitlab",

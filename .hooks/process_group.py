@@ -400,6 +400,25 @@ def _package_prereq(
     )
 
 
+def _row_faults(
+    root: Path,
+    base: str | None,
+    groups: "list[Group]",
+    failed_gates: list[str],
+    run: tuple[str | None, float, str | None],
+) -> list[str]:
+    """The faults of the `Regression:` rows; a quick run whose records still prove each row loads none of the proof modules."""
+    shard, started, stage = run
+    if stage is not None:
+        from proof_packages import rows_hold
+
+        if rows_hold(root):
+            return []
+    from proof_owner import check_regressions
+
+    return check_regressions(root, base, groups, failed_gates, shard, started, stage)
+
+
 def finish_check(
     lock: IO[str],
     root: Path,
@@ -417,14 +436,12 @@ def finish_check(
     quick, static, shard, gate, groups = scope
     save_installed(lock, installed, root, allow_new=not gate)
     skipped, red = list[str](), list[str]()
+    stage = plan_stage or "" if quick else None
     if verify_plan:
         skipped = change_size.plan_skips(root, base, groups, int(started), bool(late))
         rows = ("regression rows", str(root)) in KEPT.get("references", {}) or not quick
         if rows and not (static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
-            from proof_owner import check_regressions as _red
-
-            stage = plan_stage or "" if quick else None
-            red = _red(root, base, groups, failed_gates, shard, started, stage)
+            red = _row_faults(root, base, groups, failed_gates, (shard, started, stage))
     others = (late, rules, red, skipped, not quick and ci_duties(root, base))
     failed |= any(others[2:])
     if failed:

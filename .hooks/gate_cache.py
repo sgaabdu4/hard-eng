@@ -112,9 +112,12 @@ def write_entry(path: Path, entry: dict[str, object]) -> None:
 def verdict_code() -> str:
     """Every hook module, as any of them may judge a verdict: a pass under one Hard Eng release is never reused by another."""
     if HOOKS not in VERDICTS:
-        VERDICTS[HOOKS] = digest(
-            *((path.name, file_digest(path)) for path in sorted(HOOKS.glob("*.py")))
-        )
+        found: list[tuple[str, str]] = []
+        for name in sorted(os.listdir(HOOKS)):
+            if name.endswith(".py"):
+                with open(f"{HOOKS}/{name}", "rb") as code:
+                    found.append((name, hashlib.sha256(code.read()).hexdigest()))
+        VERDICTS[HOOKS] = digest(*found)
     return VERDICTS[HOOKS]
 
 
