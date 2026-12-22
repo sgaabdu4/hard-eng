@@ -1197,9 +1197,59 @@ fn a_settled_repeat_opens_each_settings_file_one_time() -> Fine {
 }
 
 #[cfg(target_os = "linux")]
+fn opens(host: &str, repo: &ws::Repo, file: &str) -> Result<usize, Box<dyn Error>> {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, InotifyEvent};
+    let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    watch.add_watch(
+        &repo.root.join(file),
+        AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE,
+    )?;
+    let out = said(&repo.run(host)?);
+    assert!(
+        !out.contains(" failed:") && !out.contains("result store: hit"),
+        "{host}: {out}"
+    );
+    let mut found = 0;
+    loop {
+        match watch.read_events() {
+            Ok(events) => {
+                let opened = |event: &&InotifyEvent| event.mask.contains(AddWatchFlags::IN_OPEN);
+                found += events.iter().filter(opened).count();
+            }
+            Err(nix::errno::Errno::EAGAIN) => return Ok(found),
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_reads_the_lock_one_time_for_each_graph() -> Fine {
+    let mut repo = ws::ready("settled-lock-reads")?;
+    put(&repo.root.join("plain.lock"), "{}")?;
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    ws::git(&repo.root, &["add", "--", "plain.lock"])?;
+    commit_all(&mut repo)?;
+    ws::git(&repo.root, &["update-index", "--really-refresh"])?;
+    let mut line = 0;
+    let mut touched = |repo: &ws::Repo| {
+        line += 1;
+        repo.append(INVOICE, &format!("\nexport const touched{line} = 1;\n"))
+    };
+    for (host, graphs) in [("check", 2), ("verify", 3)] {
+        touched(&repo)?;
+        repo.run(host)?;
+        touched(&repo)?;
+        let plain = opens(host, &repo, "plain.lock")?;
+        touched(&repo)?;
+        assert_eq!(opens(host, &repo, "bun.lock")?, plain + graphs, "{host}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_command_judges_its_settings_one_time() -> Fine {
-    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, InotifyEvent};
     let prepared = |host: &'static str, fault: bool| -> Result<ws::Repo, Box<dyn Error>> {
         let repo = ws::ready(&format!("settled-judge-{host}-{fault}"))?;
         let text = if fault { LEAVES } else { "{}" };
@@ -1223,33 +1273,13 @@ fn a_command_judges_its_settings_one_time() -> Fine {
             repo.run(host)?;
         }
     }
-    let opens = |host: &str, repo: &ws::Repo| -> Result<usize, Box<dyn Error>> {
-        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
-        watch.add_watch(
-            &repo.root.join("packages/app-two/package.json"),
-            AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE,
-        )?;
-        let out = said(&repo.run(host)?);
-        assert!(
-            !out.contains(" failed:") && !out.contains("result store: hit"),
-            "{host}: {out}"
-        );
-        let mut found = 0;
-        loop {
-            match watch.read_events() {
-                Ok(events) => {
-                    let opened =
-                        |event: &&InotifyEvent| event.mask.contains(AddWatchFlags::IN_OPEN);
-                    found += events.iter().filter(opened).count();
-                }
-                Err(nix::errno::Errno::EAGAIN) => return Ok(found),
-                Err(error) => return Err(error.into()),
-            }
-        }
-    };
+    let manifest = "packages/app-two/package.json";
     let mut wrong = Vec::new();
     for (host, [sound, faulty]) in &repos {
-        let (sound, faulty) = (opens(host, sound)?, opens(host, faulty)?);
+        let (sound, faulty) = (
+            opens(host, sound, manifest)?,
+            opens(host, faulty, manifest)?,
+        );
         if faulty != sound + 1 {
             wrong.push(format!(
                 "{host}: {sound} opens with no fault, {faulty} with a fault"
