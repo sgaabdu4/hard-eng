@@ -200,6 +200,7 @@ def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None
         debt.require_shrink(project, main)
 
 
+UNREAD = {"deno.json": "{}\n", "setup.cfg": "[metadata]\n"}
 VERSION_ONLY = "needs a plan unless only dependency versions change"
 KEPT = "; with a plan, a change of only version updates and lock files keeps the update's exemption from debt fixes"
 SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
@@ -227,11 +228,11 @@ SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
             f"it changes uv.lock, which {VERSION_ONLY}",
         ),
         (
-            {"deno.json": "{}\n", "bun.lock": GAINS},
+            {"deno.json": "{ }\n", "bun.lock": GAINS},
             f"it changes bun.lock, which {VERSION_ONLY}",
         ),
         (
-            {"setup.cfg": "[metadata]\n", "uv.lock": GAINS},
+            {"setup.cfg": "[options]\n", "uv.lock": GAINS},
             f"it changes uv.lock, which {VERSION_ONLY}",
         ),
         (
@@ -261,7 +262,8 @@ def test_the_refusal_names_the_planned_update(
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     root = tmp_path / "repo"
     init(root)
-    write(root, {**BASE, "pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES})
+    held = {"pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES, **UNREAD}
+    write(root, {**BASE, **held})
     commit(root, "base")
     git(root, "switch", "-qc", "update")
     write(root, files)
