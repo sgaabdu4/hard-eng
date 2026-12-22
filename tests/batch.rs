@@ -605,7 +605,9 @@ fn one_refusal_names_every_member_and_every_fault() {
     );
 }
 
-fn faults(answer: &Answer) -> Vec<(Option<usize>, Fault)> {
+type Found = (Option<usize>, Fault);
+
+fn faults(answer: &Answer) -> Vec<Found> {
     let Answer::Refused(found) = answer else {
         return Vec::new();
     };
@@ -713,7 +715,7 @@ fn a_fact_against_a_members_own_pass_is_refused_for_every_member_and_never_hides
 #[test]
 fn each_bad_field_has_its_own_fault_and_no_fault_comes_from_a_bad_field() {
     type Change = fn(&mut Vec<Member>, &mut Facts);
-    let rows: [(&str, Change, &[(Option<usize>, Fault)]); 9] = [
+    let rows: [(&str, Change, &[Found]); 9] = [
         (
             "both trees of a member",
             |members, _| {
