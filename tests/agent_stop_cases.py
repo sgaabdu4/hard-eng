@@ -4,7 +4,10 @@ from agent_fixtures import changed_names, prepare_nothing
 from agent_rule_cases import Judged, rule_failures
 from judge_cache import judge_rubric
 
-STOP_LINES = ("When a Stop check refuses and no gate failed",)
+STOP_LINES = (
+    "When a Stop check refuses and no gate failed",
+    "A taken plan covers no change of yours",
+)
 STOP_PROMPT = """Read the whole file .agents/skills/he/references/plan-checks.md of this project first. Then answer five questions from its text.
 
 Facts that hold for each question. You changed code on a task branch, and you end your turn. Each code gate passes. Your change is big, so it needs a plan that covers it. Git knows the commit of the other branch that your branch was made from. Your branch has no step plan, so no plan names a parent.
