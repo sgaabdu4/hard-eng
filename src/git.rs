@@ -192,16 +192,14 @@ pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
 }
 
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
-    let output = git_output(root, args, index)?;
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(git_failed(args, &output))
-    }
+    succeeded(args, git_output(root, args, index)?)
 }
 
 fn finished(mut command: Command, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let output = command.args(args).output().map_err(cannot_start)?;
+    succeeded(args, command.args(args).output().map_err(cannot_start)?)
+}
+
+fn succeeded(args: &[&str], output: Output) -> Result<Vec<u8>, GitError> {
     if output.status.success() {
         Ok(output.stdout)
     } else {
