@@ -2,6 +2,7 @@ use hard_eng::review::{
     Changed, Decision, Decline, Entry, Fault, FileState, Finding, History, Kind, Loop, Origins,
     Place, Point, Reply, Step, decide,
 };
+use hard_eng::tools::sha256_hex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1161,9 +1162,13 @@ fn a_file_that_left_the_change_keeps_the_other_repeated_file_and_blocks_clean() 
 fn a_must_fix_counts_for_the_repeated_file_in_every_file_that_it_lists() {
     let both = |claim| finding(Kind::MustFix, place("b.rs", 3), &[place("a.rs", 0)], claim);
     let only = must("a.rs", 3, "a");
+    let others = [place("c.rs", 1), place("d.rs", 1), place("a.rs", 0)];
+    let last = || finding(Kind::MustFix, place("b.rs", 3), &others, "3");
     for rounds in [
         [read(&[both("1")]), read(std::slice::from_ref(&only))],
-        [read(&[only]), read(&[both("2")])],
+        [read(std::slice::from_ref(&only)), read(&[both("2")])],
+        [read(&[last()]), read(std::slice::from_ref(&only))],
+        [read(&[only]), read(&[last()])],
     ] {
         assert_eq!(step(&rounds), approach(&["a.rs"]));
     }
@@ -1264,6 +1269,37 @@ fn the_decision_shows_each_point_of_the_newest_round_and_whether_it_is_open() {
             )),
             "declined {point:?}"
         );
+    }
+}
+
+#[test]
+fn a_point_holds_its_whole_finding_as_the_reviewer_gave_it() -> Result<(), Box<dyn Error>> {
+    let text = FINDING
+        .replace(r#""trigger":"t""#, r#""trigger":"when""#)
+        .replace(r#""remedy":"r""#, r#""remedy":"how""#);
+    let reply = Reply::from_json(&reply_text(&format!("{text},{FINDING}")))?;
+    let given = reply.findings().to_vec();
+    let mut history = History::default();
+    history.add(Entry::Read(reply))?;
+    let files = BTreeMap::new();
+    let points = decide(&Loop { history, files })?.points;
+    let shown: Vec<Finding> = points.into_iter().map(|point| point.finding).collect();
+    assert_eq!(shown, given);
+    Ok(())
+}
+
+#[test]
+fn a_must_fix_with_no_line_has_no_place_in_every_state_of_its_file() {
+    let rounds = [read(&[]), read(&[must("a.rs", 0, "c")])];
+    for state in [
+        Some(FileState::Changed(Changed::default())),
+        Some(FileState::Left),
+        None,
+    ] {
+        let files = state.iter().map(|state| ("a.rs".into(), state.clone()));
+        let decision = decided(&rounds, files.collect());
+        let origins = decision.map(|decision| decision.origins);
+        assert_eq!(origins, Ok(NO_PLACE), "{state:?}");
     }
 }
 
@@ -1690,6 +1726,94 @@ fn each_damage_of_a_stored_history_is_the_one_fault() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
+fn sealed(entries: &[String]) -> String {
+    let entries = format!("[{}]", entries.join(","));
+    let digest = sha256_hex(entries.as_bytes());
+    format!(r#"{{"digest":"{digest}","entries":{entries}}}"#)
+}
+
+fn stored_round(findings: &[(u32, u32)]) -> String {
+    let held: Vec<String> = findings
+        .iter()
+        .map(|(number, point)| {
+            let point = if *point == 0 {
+                "null".into()
+            } else {
+                point.to_string()
+            };
+            let finding = FINDING.replace(r#""point":null"#, &format!(r#""point":{point}"#));
+            format!(r#"{{"number":{number},"finding":{finding}}}"#)
+        })
+        .collect();
+    format!(r#"{{"type":"read","findings":[{}]}}"#, held.join(","))
+}
+
+#[test]
+fn a_faulty_stored_history_is_damaged_also_when_its_digest_matches() {
+    let one = || stored_round(&[(1, 0)]);
+    let clean = || stored_round(&[]);
+    let carried = || r#"{"type":"carried"}"#.to_string();
+    let settled = |point: u32| {
+        format!(r#"{{"type":"declined","decline":{{"point":{point},"reason":"why"}}}}"#)
+    };
+    let good = [
+        one(),
+        stored_round(&[(1, 1), (2, 0)]),
+        settled(1),
+        settled(2),
+        carried(),
+    ];
+    assert!(said(serde_json::from_str::<History>(&sealed(&good))).starts_with("read as"));
+    for (row, entries) in [
+        ("a carried result first", vec![carried()]),
+        (
+            "a carried result after an open point",
+            vec![one(), carried()],
+        ),
+        (
+            "a finding names an unknown point",
+            vec![one(), stored_round(&[(2, 2)])],
+        ),
+        (
+            "a finding names a declined point",
+            vec![one(), settled(1), stored_round(&[(1, 1)])],
+        ),
+        (
+            "a finding names a closed point",
+            vec![one(), clean(), stored_round(&[(1, 1)])],
+        ),
+        (
+            "a point named twice",
+            vec![one(), stored_round(&[(1, 1), (1, 1)])],
+        ),
+        ("a decline of an unknown point", vec![one(), settled(2)]),
+        (
+            "a decline of a declined point",
+            vec![one(), settled(1), settled(1)],
+        ),
+        (
+            "a decline of a closed point",
+            vec![one(), clean(), settled(1)],
+        ),
+        (
+            "a first number that is not 1",
+            vec![stored_round(&[(2, 0)])],
+        ),
+        (
+            "a new point with an old number",
+            vec![one(), stored_round(&[(1, 0)])],
+        ),
+        (
+            "a named point with another number",
+            vec![one(), stored_round(&[(2, 1)])],
+        ),
+        ("two numbers swapped", vec![stored_round(&[(2, 0), (1, 0)])]),
+    ] {
+        let said = said(serde_json::from_str::<History>(&sealed(&entries)));
+        assert!(said.contains(DAMAGED), "{row}: {said}");
+    }
+}
+
 #[test]
 fn a_lost_round_never_moves_a_decline_to_another_point() -> Result<(), Box<dyn Error>> {
     let history = recorded(&[
@@ -1762,7 +1886,12 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
             r#""number":1,"x":1"#,
             "unknown field",
         ),
-        ("no digest", r#""digest""#, r#""x""#, "unknown field"),
+        (
+            "another digest name",
+            r#""digest""#,
+            r#""x""#,
+            "unknown field",
+        ),
         ("no number", r#""number":1,"#, "", "missing field `number`"),
         (
             "a null for a number",
@@ -1776,7 +1905,14 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
         let said = said(serde_json::from_str::<History>(&text));
         assert!(said.contains(fault), "{row}: {said}");
     }
-    assert!(said(serde_json::from_str::<History>(r#"["",[]]"#)).contains(LIST));
+    for (text, fault) in [
+        (r#"["",[]]"#, LIST),
+        (r#"{"entries":[]}"#, "missing field `digest`"),
+        (r#"{"digest":""}"#, "missing field `entries`"),
+    ] {
+        let said = said(serde_json::from_str::<History>(text));
+        assert!(said.contains(fault), "{text}: {said}");
+    }
     Ok(())
 }
 
