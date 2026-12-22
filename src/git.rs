@@ -2,7 +2,7 @@ use crate::booking::Hashing;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::{Mutex, OnceLock};
 
 const DIFF_OPTIONS: [&str; 4] = [
@@ -184,6 +184,24 @@ pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
 }
 
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
+    let output = git_output(root, args, index)?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(git_failed(args, &output))
+    }
+}
+
+fn git_failed(args: &[&str], output: &Output) -> GitError {
+    let reason = escaped(&output.stderr);
+    GitError(format!(
+        "git {} failed: {}",
+        args.first().copied().unwrap_or(""),
+        reason.trim()
+    ))
+}
+
+fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, GitError> {
     let program = trusted_git(root)?;
     let top = accepted(&program, root)?.top;
     let mut command = Command::new(&program);
@@ -215,23 +233,13 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
             command.env(name, value);
         }
     }
-    let output = if let Some(file) = index {
+    if let Some(file) = index {
         command.env("GIT_INDEX_FILE", file);
         Hashing::output(command)
     } else {
         command.output()
     }
-    .map_err(|error| GitError(format!("git cannot start: {error}. Install git.")))?;
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        let reason = escaped(&output.stderr);
-        Err(GitError(format!(
-            "git {} failed: {}",
-            args.first().copied().unwrap_or(""),
-            reason.trim()
-        )))
-    }
+    .map_err(|error| GitError(format!("git cannot start: {error}. Install git.")))
 }
 
 fn escaped(bytes: &[u8]) -> String {
@@ -1269,6 +1277,43 @@ pub fn changed_between(
         None,
     )?;
     split_nul(&out)
+}
+
+pub(crate) fn is_object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64)
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeBaseError {
+    BadCommit,
+    None,
+    Several,
+    Git(GitError),
+}
+
+pub fn merge_base(root: &Path, a: &str, b: &str) -> Result<String, MergeBaseError> {
+    if !is_object_id(a) || !is_object_id(b) {
+        return Err(MergeBaseError::BadCommit);
+    }
+    let args = ["merge-base", "--all", a, b];
+    let output = git_output(root, &args, None).map_err(MergeBaseError::Git)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Err(MergeBaseError::None);
+    }
+    if !output.status.success() {
+        return Err(MergeBaseError::Git(git_failed(&args, &output)));
+    }
+    let mut found = utf8(&output.stdout).map_err(MergeBaseError::Git)?.lines();
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one.to_owned()),
+        (Some(_), Some(_)) => Err(MergeBaseError::Several),
+        (None, _) => Err(MergeBaseError::Git(GitError(
+            "git merge-base printed no commit".into(),
+        ))),
+    }
 }
 
 pub struct DetachedCheckout {
