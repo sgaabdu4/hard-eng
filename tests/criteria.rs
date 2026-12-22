@@ -2079,6 +2079,9 @@ fn a_fault_in_one_header_text_takes_the_whole_header_away() {
         let mut shape = file(vec![row("test", "good")]);
         change(&mut shape.fields, name, "5");
         let shown = shown(&shape.text(), Moment::Verify);
+        for text in ["The outcome.", "The scope.", "Revert the change."] {
+            assert!(!shown.contains(text), "{name}: {shown}");
+        }
         assert!(shown.contains("header: None"), "{name}: {shown}");
     }
 }
@@ -2194,4 +2197,12 @@ fn a_shared_id_names_the_first_row_that_holds_it() {
     let [a, b] = [1, 2].map(shared);
     let expected = [ready("test", "own"), a.clone(), b.clone(), a.clone(), b, a];
     assert_eq!(reading.rows, expected);
+}
+
+#[test]
+fn a_text_that_equals_the_id_of_another_row_is_not_shared() {
+    let mut told = row("test", "told");
+    change(&mut told.outer, "text", &quoted("first"));
+    let shape = file(vec![row("test", "first"), told, row("rule", "first claim")]);
+    assert_eq!(read(&shape, Moment::Verify).verdict, Verdict::Ready);
 }
