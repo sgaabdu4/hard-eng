@@ -244,6 +244,84 @@ fn a_changed_base_row_does_not_settle_an_old_test() {
     assert_eq!(choose(&other_file), not_new);
 }
 
+#[test]
+fn a_move_in_the_commit_of_the_fix_replays_in_the_file_before_the_move() {
+    let row = row(
+        SECOND,
+        &[],
+        &[(&[FIRST], &[FIRST]), (&[FIRST, SECOND, FIX], &[SECOND])],
+    );
+    assert_eq!(choose(&row), replay(1, FIRST, SECOND));
+}
+
+#[test]
+fn the_first_change_of_any_fix_path_is_the_fix() {
+    for (first, then) in [(EARLY, FIX), (FIX, EARLY)] {
+        let mut row = row(
+            FIRST,
+            &[],
+            &[
+                (&[FIRST], &[FIRST]),
+                (&[first], &[FIRST]),
+                (&[then], &[FIRST]),
+            ],
+        );
+        row.fixes = set(&[EARLY, FIX]);
+        assert_eq!(choose(&row), replay(1, FIRST, FIRST), "{first} first");
+    }
+}
+
+fn with_parents(parents: &[&[&str]]) -> Choice {
+    let mut commits: Vec<(&[&str], &[&str])> = vec![(&["README.md"], &[]); parents.len()];
+    commits.extend([(&[FIRST][..], &[FIRST][..]), (&[FIX], &[FIRST])]);
+    let mut row = row(FIRST, &[], &commits);
+    for (commit, parents) in row.commits.iter_mut().zip(parents) {
+        commit.parents = texts(parents);
+    }
+    choose(&row)
+}
+
+#[test]
+fn two_parents_that_are_both_wrong_are_not_one_parent() {
+    assert_eq!(
+        with_parents(&[&["side", "elsewhere"]]),
+        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
+    );
+}
+
+#[test]
+fn every_commit_with_a_bad_link_is_named() {
+    let named = |choice| match choice {
+        Choice::Faulty(faults) => faults
+            .into_iter()
+            .map(|fault| match fault {
+                Fault::NotOneParent(ids) => ("not one", ids.into_iter().collect()),
+                Fault::OtherParent(ids) => ("other", ids.into_iter().collect()),
+                _ => ("more", BTreeSet::new()),
+            })
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    assert_eq!(
+        named(with_parents(&[&[], &["side"], &["side"], &[]])),
+        BTreeMap::from([
+            ("not one", BTreeSet::from([id(1), id(4)])),
+            ("other", BTreeSet::from([id(2), id(3)])),
+        ])
+    );
+}
+
+#[test]
+fn commits_with_a_bad_link_are_in_the_order_of_the_branch() {
+    assert_eq!(
+        with_parents(&[&[], &["side"], &["side"], &[]]),
+        Choice::Faulty(vec![
+            Fault::NotOneParent(vec![id(1), id(4)]),
+            Fault::OtherParent(vec![id(2), id(3)]),
+        ])
+    );
+}
+
 const JOINED: &str = "tests/joined.rs";
 
 #[test]
