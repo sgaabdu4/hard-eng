@@ -816,28 +816,32 @@ fn a_file_that_only_the_base_changed_starts_no_read_of_its_text() -> Result<(), 
         let (base, heads) = ids.split_first().ok_or("no base")?;
         let found = round_lines(std::path::Path::new(&root), base, heads);
         let files = found.map_err(|faults| format!("{faults:?}"))?.files().len();
-        assert_eq!(files, 2);
+        assert_eq!(files, 3);
         return Ok(());
     }
     let dir = scratch("review-lines-starts")?;
     let root = dir.join("repo");
     let mut commits = Commits::new(&root, "sha1")?;
     let names: Vec<String> = (0..30).map(|place| format!("base{place}")).collect();
-    let mut add = |parents: &[usize], ours: [&'static [u8]; 2], theirs: &'static [u8]| {
+    let mut add = |parents: &[usize], ours: [&'static [u8]; 3], theirs: &'static [u8]| {
         let others = names.iter().map(|name| (PLAIN, name.as_bytes(), theirs));
-        let ours = [(PLAIN, &b"a"[..], ours[0]), (PLAIN, &b"b"[..], ours[1])];
+        let ours = [
+            (PLAIN, &b"a"[..], ours[0]),
+            (PLAIN, &b"b"[..], ours[1]),
+            (PLAIN, &b"cut"[..], ours[2]),
+        ];
         commits.add(parents, &others.chain(ours).collect::<Vec<_>>())
     };
-    let old = add(&[], [OLD, OLD], OLD);
-    let base = add(&[old], [OLD, OLD], b"moved\n");
-    let first = add(&[old], [b"1\n", b"1\n"], OLD);
-    let second = add(&[first], [b"2\n", b"1\n"], OLD);
-    let newest = add(&[base], [b"2\n", b"3\n"], b"moved\n");
+    let old = add(&[], [OLD, OLD, OLD], OLD);
+    let base = add(&[old], [OLD, OLD, OLD], b"moved\n");
+    let first = add(&[old], [b"1\n", b"1\n", b"1\n"], OLD);
+    let second = add(&[first], [b"2\n", b"1\n", b"1\n"], OLD);
+    let newest = add(&[base], [b"2\n", b"3\n", b"one\n"], b"moved\n");
     let ids = commits.ids()?;
     for (heads, blobs) in [
-        (vec![newest], 4),
-        (vec![first, newest], 8),
-        (vec![first, second, newest], 8),
+        (vec![newest], 6),
+        (vec![first, newest], 10),
+        (vec![first, second, newest], 10),
     ] {
         let rounds = heads.len();
         let given: Vec<&str> = [base]
