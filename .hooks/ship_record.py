@@ -118,17 +118,29 @@ def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     )
 
 
-def ci_target_branch() -> str:
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        event = os.environ.get("GITHUB_EVENT_NAME", "")
-        if event == "pull_request":
-            return os.environ.get("GITHUB_BASE_REF", "")
-        if event == "push":
-            return os.environ.get("GITHUB_REF_NAME") or os.environ.get(
-                "GITHUB_REF", ""
-            ).removeprefix("refs/heads/")
-    if os.environ.get("CI_MERGE_REQUEST_IID"):
+def _github_event() -> str:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return ""
+    return os.environ.get("GITHUB_EVENT_NAME", "")
+
+
+def ci_request_target() -> str | None:
+    """The target branch of the pull or merge request that this CI run checks; None when the run checks no request."""
+    event = _github_event()
+    if event == "pull_request":
+        return os.environ.get("GITHUB_BASE_REF", "")
+    if event != "push" and os.environ.get("CI_MERGE_REQUEST_IID"):
         return os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "")
+    return None
+
+
+def ci_target_branch() -> str:
+    if (target := ci_request_target()) is not None:
+        return target
+    if _github_event() == "push":
+        return os.environ.get("GITHUB_REF_NAME") or os.environ.get(
+            "GITHUB_REF", ""
+        ).removeprefix("refs/heads/")
     if os.environ.get("GITLAB_CI") == "true":
         return os.environ.get("CI_COMMIT_BRANCH", "")
     return ""
