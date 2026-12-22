@@ -26,7 +26,7 @@ The check compares `hard-eng.gates.json` with its version at the base.
 
 - Changed entries: when no rule below selects every package, the check selects each package whose own entry is new or changed, the root package `.`, and each package with an `impact_inputs` path that is or contains the file.
 - Dependents: CI also selects the packages that depend on a selected package. Before push, the check leaves them to CI.
-- Every package, in CI and before push: an entry was removed or renamed, the existing entries have another order, a top-level key other than `packages` changed, one of the two versions cannot be read, or spaces or key order changed and nothing else did.
+- Every package that the changed file still lists, in CI and before push: an entry was removed or renamed, the existing entries have another order, a top-level key other than `packages` changed, one of the two versions cannot be read, or spaces or key order changed and nothing else did.
 - Unknown key: when the file has a top-level key that Hard Eng does not know, each change of the file selects every package, even when that key did not change. The known keys are the fields of `GateConfig` in `.hooks/gate_config.py`.
 - Hard Eng update: these rules also apply when the update changed this file. An installed file selects no package while it equals the verified release. After a hand edit, a file in `.hooks/` or `.agents/skills/he/` selects every package, also when it is a Markdown file.
 - Cause: when one of these rules selects every package, the check prints `Checking every package:` with the cause.
