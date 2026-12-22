@@ -1,3 +1,4 @@
+mod archives;
 mod fake_host;
 mod scratch;
 
@@ -1446,32 +1447,54 @@ fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<
             .len() as u64;
     }
     let cap = 64 * 1024 * 1024;
-    let rows = [
+    let mut good = Vec::new();
+    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
+        let record = earlier_record(&repo, job, class, &RECORDS_PATHS)?;
+        good.push((
+            format!("records/{job}.json"),
+            record.to_json()?.into_bytes(),
+        ));
+    }
+    let failed = Record {
+        result: Outcome::Failure,
+        ..earlier_record(&repo, "js-lint", Class::Tree, &RECORDS_PATHS)?
+    }
+    .to_json()?;
+    let mut rows = vec![
         (
             "512 entries",
             padded_archive(&repo, 510, 0)?,
-            "read, 512 files, 2 records",
+            "read, 512 files, 2 records".to_owned(),
             true,
         ),
         (
             "513 entries",
             padded_archive(&repo, 511, 0)?,
-            "not read, more than 512 entries",
+            "not read, more than 512 entries".to_owned(),
             false,
         ),
         (
             "64 MiB unpacked",
             padded_archive(&repo, 0, cap - records)?,
-            "read, 3 files, 2 records",
+            "read, 3 files, 2 records".to_owned(),
             true,
         ),
         (
             "one byte over 64 MiB unpacked",
             padded_archive(&repo, 0, cap - records + 1)?,
-            "not read, more than 64 MiB unpacked",
+            "not read, more than 64 MiB unpacked".to_owned(),
             false,
         ),
+        (
+            "a stored record of exactly 8 MiB",
+            archives::at_limit(&good)?,
+            "read, 2 files, 2 records".to_owned(),
+            true,
+        ),
     ];
+    for (case, blob, word) in archives::broken(&good, failed.as_bytes())? {
+        rows.push((case, blob, format!("not read, {word}"), false));
+    }
     let mut wrong = Vec::new();
     for (case, blob, state, covers) in rows {
         let mut world = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;

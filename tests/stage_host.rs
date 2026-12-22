@@ -1,3 +1,4 @@
+mod archives;
 mod fake_host;
 mod scratch;
 
@@ -1641,6 +1642,79 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             "the archive holds a report beside the record"
         ]
     );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-archives")?;
+    let state = Arc::new(Mutex::new(World::default()));
+    let fake = stand_in(Arc::clone(&state))?;
+    let host = host_at(fake.address());
+    let candidates = vec![commits.head.clone()];
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let passed = facts_of(Earlier::Passed);
+    let record = written_record(LINT, Class::Tree, &commits, &passed, Outcome::Success)?;
+    let failed = written_record(LINT, Class::Tree, &commits, &passed, Outcome::Failure)?;
+    let good = vec![(
+        "records/js-lint.json".to_owned(),
+        record.to_json()?.into_bytes(),
+    )];
+    let verdict = |found: Option<Found>| -> Result<Vec<String>, Box<dyn Error>> {
+        let mut prior = oracle_prior(&commits, LINT, Class::Tree, Earlier::Passed)?;
+        if let Some(found) = found {
+            no_record(&mut prior, found);
+        }
+        Ok(words(&plan(
+            &now,
+            &specs,
+            &BTreeMap::from([(LINT.to_owned(), vec![prior])]),
+        )))
+    };
+    let mut rows = vec![(
+        "a stored record of exactly 8 MiB",
+        archives::at_limit(&good)?,
+        verdict(None)?,
+    )];
+    for (fact, blob, word) in archives::broken(&good, failed.to_json()?.as_bytes())? {
+        assert!(!word.is_empty());
+        rows.push((fact, blob, verdict(Some(Found::Unreadable(String::new())))?));
+    }
+    let mut wrong = Vec::new();
+    for (fact, blob, want) in rows {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        changed.blobs.insert(CHECK_ARCHIVE, blob);
+        if let Ok(mut current) = state.lock() {
+            *current = changed;
+        }
+        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let got = words(&plan(&now, &specs, &gathered.priors));
+        if got != want || !gathered.gaps.is_empty() {
+            wrong.push(format!(
+                "{fact}: got {got:?} {:?}, want {want:?}",
+                gathered.gaps
+            ));
+        }
+    }
+    assert_eq!(
+        verdict(None)?,
+        vec![format!("{LINT}: covered by {RUN} attempt 1")]
+    );
+    assert_eq!(strays(&state), Vec::<String>::new());
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
