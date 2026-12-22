@@ -133,7 +133,7 @@ Decision: inside CI, `--shard merge` skips `checked_rules`, as a numbered shard 
 |---|---|
 | `checks` ran on this commit | `--shard rest`, with the screen rules on; the join has them off today, so `rest` judges more |
 | `checks` failed, was cancelled or was skipped | nobody new: the join step stops before the check, as today |
-| `checks` was proven by an earlier run | the earlier run judged this tree |
+| `checks` was proven by an earlier run | the earlier run judged this tree. The join skips the rules there today too: in `develop` run 51019131037 it printed "Shard 1 proved this tree in its own job" |
 | only documents changed | `checks` runs `--shard rest` in its docs step |
 | GitLab | `hard-eng-checks`; the join job `needs` it |
 | a person runs `--shard merge` alone on a machine | that run, as today: the skip holds only in CI |
@@ -175,9 +175,9 @@ Decision: the required checks of `develop` are `hard-eng` and `canary`; those of
 - [ ] Logic: each test runs in exactly one shard, and no test file is lost or doubled, for the real test list of the repository (E1) → `tests/test_shard_split_safe.py::test_every_test_file_of_this_repository_is_in_one_shard` (new)
 - [ ] Logic: a new test file with no stored time lands in a shard by a stated rule and never fails the split (E2) → `tests/test_shard_split_safe.py::test_a_file_with_no_recorded_time_weighs_the_90th_percentile` (exists, no change)
 - [ ] Logic: the count has one owner, `hard-eng.gates.json`, the committed workflow is the generated one → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form` and `tests/test_ci_speed.py::test_hard_eng_ci_uses_the_worksteal_shards_of_its_gates_file`
-- [ ] Logic: the split, the stored times, `impact`, the generated job list, the join of the tests and the join of the coverage work for 12, 14 and 16 (each number gets its files, and the join takes all reports and stops when the last one is missing) → `tests/test_shard_counts.py::test_each_count_works_at_every_reader` and `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard`
+- [ ] Logic: the split, the stored times, `impact`, the generated job list, the join of the tests and the join of the coverage work for 12, 14 and 16 (each number gets its files, and the join takes all reports and stops when the last one is missing) → `tests/test_shard_counts.py::test_each_count_works_at_every_reader` and `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard` and `tests/test_shard_counts.py::test_the_stored_times_read_the_report_of_each_shard`
 - [ ] Logic: the largest predicted load stays under 1.1 of the mean → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` (exists, no change)
-- [ ] Regression: the join in CI does not run `checked_rules`; `--shard rest`, a check with no shard, and a join outside CI still stop on a rule finding → `tests/test_shard_join_rules.py::test_only_the_rest_job_judges_the_rules_in_ci`; the fix changes `.hooks/gate_runner.py`
+- [ ] Regression: the join in CI does not run `checked_rules`; `--shard rest`, a check with no shard, and a join outside CI still stop on a rule finding; the join in CI still judges the plan records → `tests/test_shard_join_rules.py::test_only_the_rest_job_judges_the_rules_in_ci` and `tests/test_shard_join_rules.py::test_the_join_in_ci_still_judges_the_records_of_the_plans`; the fix changes `.hooks/gate_runner.py`
 - [ ] Logic: the join job has the same name and the same result for each shard outcome: pass, fail, cancelled, missing report (E5) → `tests/test_shard_workflow.py::test_the_gate_job_runs_after_a_failed_job_and_merges_only_after_two_successes` and `tests/test_shards.py::test_the_gate_job_refuses_missing_shard_reports` (both exist, no change)
 - [ ] Logic: the shard count, the job list and the local check of an installed project do not change, and it needs no new file (E4) → `tests/test_shard_local.py::test_a_numeric_shard_skips_rule_and_settings_checks_while_rest_runs_them` (the rows with no shard and the join outside CI), `tests/test_shard_workflow.py::test_a_project_without_shards_gets_the_one_job_workflow`, `tests/test_shard_workflow.py::test_a_changed_shard_count_rewrites_the_shard_list` and `tests/test_shard_counts.py::test_no_installed_file_sets_a_shard_count`
 - [ ] `shards.py` stays under 1,000 lines with no squeezed line (E7) → N/A — the line count check of the static run proves it
@@ -213,7 +213,7 @@ Execution: One builder. Order: the plan, the join test, the join fix, the tests 
 
 ## Risks + recovery
 
-- Stale weights (E3): 17 of 615 test files have no stored time. The split gives them 953 s; the 13 that have a measured time take 127 s in total. The even-split test cannot see this, because it judges the predicted loads by the same weights. The split still works without the times. Fresh weights close the gap today; it opens again with new files.
+- Stale weights (E3): before this change, 17 of 615 test files had no stored time. After it, only the two new test files have none. The old split gave the 17 files 953 s; the 13 that had a measured time took 127 s in total. The even-split test cannot see this, because it judges the predicted loads by the same weights. The split still works without the times. Fresh weights close the gap today; it opens again with new files.
 - More jobs than the account may run at the same time → the pull request run shows the wait. Recovery: the keep rule, 14 and then 12, by one number in `hard-eng.gates.json` and the generated workflow.
 - A job at the 10-minute limit: run 50884391572 lost shard 5 that way.
 - Existing tests: `shards.shard_times_command` and the weights are called in `tests/test_shard_split_safe.py`, `tests/test_shard_workflow.py` and `tests/test_shard_local.py`. Their code does not change. One expected value changes: 12 becomes the count of the owner, in `tests/test_ci_speed.py` and `tests/test_shard_workflow.py` (ruling 1). For the join, 39 test files call `gate_runner.check`; the join itself runs in `tests/test_shards.py`, `tests/test_shard_local.py`, `tests/test_ci_usage.py` and `tests/test_shard_workflow.py`.
@@ -233,7 +233,7 @@ E2E: N/A — no user journey; the pull request run is the proof of the jobs.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
 
-Retro: Pending
+Retro: One fault from the base: the join in CI judged the rules a second time. The regression test `tests/test_shard_join_rules.py::test_only_the_rest_job_judges_the_rules_in_ci` is the prevention. No new rule text and no new check.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run with the shard times, the test count and the verdict.
