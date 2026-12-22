@@ -148,7 +148,7 @@ fn rows() -> Vec<Row> {
         ),
         (
             "link-to-file",
-            Some((LINK, b"a")),
+            Some((LINK, b"a\n")),
             Some((PLAIN, b"a\n")),
             lines(&[(1, "a")]),
         ),
