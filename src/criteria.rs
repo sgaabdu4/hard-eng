@@ -1,5 +1,5 @@
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 const FILE_FIELDS: [&str; 5] = ["schema_version", "outcome", "scope", "undo", "criteria"];
@@ -22,11 +22,12 @@ pub struct Facts {
     rules: BTreeSet<String>,
 }
 
+/// `index` counts from 0 in the order of the set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BadFact {
-    NotPlainPath { tree: Tree, path: String },
+    NotPlainPath { tree: Tree, index: usize },
     Folder { tree: Tree, path: String },
-    NotRuleId(String),
+    NotRuleId { index: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,20 +40,14 @@ pub enum Tree {
 pub struct Reading {
     header: Option<Header>,
     faults: Vec<Fault>,
-    rows: Vec<Judged>,
+    rows: Vec<RowResult>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     outcome: String,
     scope: String,
     undo: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Judged {
-    id: Option<String>,
-    result: RowResult,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +60,7 @@ pub enum RowResult {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     id: String,
     text: String,
@@ -139,7 +134,10 @@ pub struct Field {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reason {
-    NotJson(String),
+    NotJson {
+        line: usize,
+        column: usize,
+    },
     NotObject,
     UnknownVersion,
     UnknownField,
@@ -150,11 +148,14 @@ pub enum Reason {
     NotText,
     NotList,
     NotTextOrList,
-    UnsupportedKind(String),
-    SharedId(String),
-    NotRuleId(String),
+    UnsupportedKind,
+    /// `first_row` is the index (from 0) of the first row that holds the ID.
+    SharedId {
+        first_row: usize,
+    },
+    NotRuleId,
     UnknownRule(String),
-    NotPlainPath(String),
+    NotPlainPath,
     NotInBase(String),
     NotInHead(String),
     NotInEitherTree(String),
@@ -190,22 +191,24 @@ fn is_name(text: &str) -> bool {
 }
 
 fn bad_paths(tree: Tree, paths: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
-    let (plain, odd): (Vec<&String>, Vec<&String>) = paths.iter().partition(|path| is_plain(path));
+    let (plain, odd): (Vec<_>, Vec<_>) = paths
+        .iter()
+        .enumerate()
+        .partition(|(_, path)| is_plain(path));
     let folders: BTreeSet<&str> = plain
         .iter()
-        .flat_map(|path| {
+        .flat_map(|(_, path)| {
             path.match_indices('/')
                 .filter_map(|(end, _)| path.get(..end))
         })
         .collect();
-    let odd = odd.into_iter().map(move |path| BadFact::NotPlainPath {
-        tree,
-        path: path.clone(),
-    });
+    let odd = odd
+        .into_iter()
+        .map(move |(index, _)| BadFact::NotPlainPath { tree, index });
     let folder = plain
         .into_iter()
-        .filter(move |path| folders.contains(path.as_str()))
-        .map(move |path| BadFact::Folder {
+        .filter(move |(_, path)| folders.contains(path.as_str()))
+        .map(move |(_, path)| BadFact::Folder {
             tree,
             path: path.clone(),
         });
@@ -218,16 +221,28 @@ impl Facts {
         head: BTreeSet<String>,
         rules: BTreeSet<String>,
     ) -> Result<Facts, Vec<BadFact>> {
-        let bad_rules = rules.iter().filter(|rule| !is_name(rule));
+        let bad_rules = rules.iter().enumerate().filter(|(_, rule)| !is_name(rule));
         let bad: Vec<BadFact> = bad_paths(Tree::Base, &base)
             .chain(bad_paths(Tree::Head, &head))
-            .chain(bad_rules.map(|rule| BadFact::NotRuleId(rule.clone())))
+            .chain(bad_rules.map(|(index, _)| BadFact::NotRuleId { index }))
             .collect();
         if bad.is_empty() {
             Ok(Facts { base, head, rules })
         } else {
             Err(bad)
         }
+    }
+}
+
+impl fmt::Debug for Header {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("Header")
+    }
+}
+
+impl fmt::Debug for Row {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("Row")
     }
 }
 
@@ -242,16 +257,6 @@ impl Header {
 
     pub fn undo(&self) -> &str {
         &self.undo
-    }
-}
-
-impl Judged {
-    pub fn id(&self) -> Option<&str> {
-        self.id.as_deref()
-    }
-
-    pub fn result(&self) -> &RowResult {
-        &self.result
     }
 }
 
@@ -278,7 +283,7 @@ impl Reading {
         &self.faults
     }
 
-    pub fn rows(&self) -> &[Judged] {
+    pub fn rows(&self) -> &[RowResult] {
         &self.rows
     }
 
@@ -286,7 +291,7 @@ impl Reading {
         if !self.faults.is_empty() {
             return Verdict::Blocked;
         }
-        let of_row = |row: &Judged| match row.result {
+        let of_row = |row: &RowResult| match row {
             RowResult::Ready(_) => Verdict::Ready,
             RowResult::Waiting(_) => Verdict::Waiting,
             RowResult::Faulty { .. } => Verdict::Blocked,
@@ -392,7 +397,7 @@ impl Kind {
             "rule" => Ok(Kind::Rule),
             "pin" => Ok(Kind::Pin),
             "" => Err(Reason::Empty),
-            _ => Err(Reason::UnsupportedKind(word.clone())),
+            _ => Err(Reason::UnsupportedKind),
         }
     }
 
@@ -414,13 +419,13 @@ impl Kind {
 struct Walk<'a> {
     moment: Moment,
     facts: &'a Facts,
-    shared: &'a BTreeSet<String>,
+    shared: &'a BTreeMap<&'a str, usize>,
     faults: Vec<Fault>,
     missing: Vec<Missing>,
 }
 
 impl<'a> Walk<'a> {
-    fn new(moment: Moment, facts: &'a Facts, shared: &'a BTreeSet<String>) -> Walk<'a> {
+    fn new(moment: Moment, facts: &'a Facts, shared: &'a BTreeMap<&'a str, usize>) -> Walk<'a> {
         Walk {
             moment,
             facts,
@@ -528,7 +533,7 @@ impl<'a> Walk<'a> {
         texts
     }
 
-    fn row(mut self, json: &Json) -> Judged {
+    fn row(mut self, json: &Json) -> RowResult {
         let (mut id, mut text, mut proof) = (None, None, None);
         if let Some(entries) = self.entries(Place::Row, json) {
             self.fields(
@@ -537,38 +542,30 @@ impl<'a> Walk<'a> {
                 &ROW_FIELDS,
                 entries.iter(),
                 |walk, field, value| match field.name {
-                    "id" => {
-                        let found = walk.id(field, value);
-                        id = id.take().or(found);
-                    }
+                    "id" => id = walk.id(field, value),
                     "text" => text = walk.text(field, value),
                     _ => proof = walk.proof(field, value),
                 },
             );
         }
-        let row = match (&id, text, proof) {
-            (Some(id), Some(text), Some(proof)) => Some(Row {
-                id: id.clone(),
-                text,
-                proof,
-            }),
+        let row = match (id, text, proof) {
+            (Some(id), Some(text), Some(proof)) => Some(Row { id, text, proof }),
             _ => None,
         };
-        let result = match row {
+        match row {
             Some(row) if self.faults.is_empty() && self.missing.is_empty() => RowResult::Ready(row),
             Some(_) if self.faults.is_empty() => RowResult::Waiting(self.missing),
             _ => RowResult::Faulty {
                 faults: self.faults,
                 missing: self.missing,
             },
-        };
-        Judged { id, result }
+        }
     }
 
     fn id(&mut self, field: Field, json: &Json) -> Option<String> {
         let id = self.text(field, json)?;
-        if self.shared.contains(id.as_str()) {
-            self.fault(field, Reason::SharedId(id.clone()));
+        if let Some(&first_row) = self.shared.get(id.as_str()) {
+            self.fault(field, Reason::SharedId { first_row });
         }
         Some(id)
     }
@@ -642,7 +639,7 @@ impl<'a> Walk<'a> {
     fn rule(&mut self, field: Field, json: &Json) -> Option<String> {
         let rule = self.filled_text(field, json)?;
         if !is_name(&rule) {
-            self.fault(field, Reason::NotRuleId(rule));
+            self.fault(field, Reason::NotRuleId);
             return None;
         }
         if !self.facts.rules.contains(&rule) {
@@ -654,7 +651,7 @@ impl<'a> Walk<'a> {
     fn path(&mut self, field: Field, json: &Json) -> Option<String> {
         let path = self.filled_text(field, json)?;
         if !is_plain(&path) {
-            self.fault(field, Reason::NotPlainPath(path));
+            self.fault(field, Reason::NotPlainPath);
             return None;
         }
         Some(path)
@@ -694,26 +691,25 @@ impl<'a> Walk<'a> {
     }
 }
 
-fn shared_ids(rows: &[&Json]) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
-    let mut shared = BTreeSet::new();
-    for row in rows {
+fn shared_ids<'j>(rows: &[&'j Json]) -> BTreeMap<&'j str, usize> {
+    let mut seen = BTreeMap::new();
+    let mut shared = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
         let Json::Object(entries) = row else {
             continue;
         };
-        let ids: BTreeSet<&str> = entries
-            .iter()
-            .filter_map(|(name, value)| match value {
-                Json::Text(id) if name == "id" => Some(id.as_str()),
-                _ => None,
-            })
-            .collect();
-        shared.extend(
-            ids.iter()
-                .filter(|id| seen.contains(*id))
-                .map(|id| id.to_string()),
-        );
-        seen.extend(ids);
+        for (name, value) in entries {
+            let Json::Text(id) = value else {
+                continue;
+            };
+            if name != "id" {
+                continue;
+            }
+            let first_row = *seen.entry(id.as_str()).or_insert(index);
+            if first_row != index {
+                shared.insert(id.as_str(), first_row);
+            }
+        }
     }
     shared
 }
@@ -722,7 +718,10 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let entries = match serde_json::from_str(text) {
         Ok(Json::Object(entries)) => entries,
         Ok(_) => return Reading::ended_by(Place::File, Reason::NotObject),
-        Err(error) => return Reading::ended_by(Place::File, Reason::NotJson(error.to_string())),
+        Err(error) => {
+            let (line, column) = (error.line(), error.column());
+            return Reading::ended_by(Place::File, Reason::NotJson { line, column });
+        }
     };
     if entries
         .iter()
@@ -736,7 +735,7 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
             Reason::UnknownVersion,
         );
     }
-    let no_id = BTreeSet::new();
+    let no_id = BTreeMap::new();
     let mut walk = Walk::new(moment, facts, &no_id);
     let mut rows: Vec<&Json> = Vec::new();
     let (mut outcome, mut scope, mut undo) = (None, None, None);
