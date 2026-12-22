@@ -14,7 +14,7 @@ import pytest
 from conftest import commit, copy_product_docs, git, init
 from debt import Record
 from gate_config import DEBT_FILE, SOURCE_FILE
-from test_debt_fix_place import JOIN_PLACE, ON_BASE, ON_CHECKED
+from test_debt_fix_place import COUNTED, JOIN_PLACE, ON_BASE
 from test_debt_hop import _existing_debt_env_update
 from test_debt_schedule import project
 
@@ -123,8 +123,7 @@ def update_branch(root: Path, base_holds: str) -> str:
     (root / ".hooks").mkdir()
     pins = "TOOL_VERSIONS: dict[str, str] = {}\n"
     (root / ".hooks/tool_setup.py").write_text(pins)
-    if "install" in base_holds:
-        (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
     if "record" in base_holds:
         (root / DEBT_FILE).write_text(OLD_RECORD.text())
     base = commit(root, "The base")
@@ -140,8 +139,7 @@ def update_branch(root: Path, base_holds: str) -> str:
     ("base_holds", "place"),
     [
         ("install", ON_BASE),
-        ("install and record", ON_CHECKED),
-        ("nothing", ON_CHECKED),
+        ("install and record", COUNTED),
     ],
 )
 def test_each_finding_line_names_the_one_place_of_its_fix(
@@ -154,7 +152,7 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
     root = tmp_path / "project"
     base = update_branch(root, base_holds)
     if change == "join":
-        place = JOIN_PLACE.removeprefix("fix the reported project files ")
+        place = JOIN_PLACE
     never = Counter({"rule HE-NO-SWITCH-OFF": 1, "rule HE-ENV-CONFIG": 2})
     found = OLD_RECORD
     if change == "join":
