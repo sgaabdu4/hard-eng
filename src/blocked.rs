@@ -804,10 +804,11 @@ pub enum Answer {
     Blocked(Vec<Cause>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A text names the list that holds the bad name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
     NoApprovedProvider,
-    ProviderName,
+    ProviderName(&'static str),
     JobName,
     OtherJob,
     NoAttempt,
@@ -818,7 +819,7 @@ impl Fault {
     pub fn word(self) -> &'static str {
         match self {
             Fault::NoApprovedProvider => "no-approved-provider",
-            Fault::ProviderName => "bad-provider-name",
+            Fault::ProviderName(_) => "bad-provider-name",
             Fault::JobName => "bad-job-name",
             Fault::OtherJob => "attempts-of-two-jobs",
             Fault::NoAttempt => "no-attempt",
@@ -827,25 +828,46 @@ impl Fault {
     }
 }
 
-pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
-    let approved = match uses {
-        Uses::Model { approved: [] } => return Err(Fault::NoApprovedProvider),
-        Uses::Model { approved } if !approved.iter().all(|name| is_name(name)) => {
-            return Err(Fault::ProviderName);
-        }
-        Uses::Model { approved } => *approved,
-        Uses::Runner if attempts.iter().any(is_model_stop) => {
-            return Err(Fault::ModelStopWithNoModel);
-        }
-        Uses::Runner if attempts.is_empty() => return Err(Fault::NoAttempt),
-        Uses::Runner => &[],
+pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, BTreeSet<Fault>> {
+    let (approved, is_runner) = match uses {
+        Uses::Runner => (&[][..], true),
+        Uses::Model { approved } => (*approved, false),
     };
-    let jobs: BTreeSet<&String> = attempts.iter().filter_map(stopped_job).collect();
-    if !jobs.iter().all(|name| is_name(name)) {
-        return Err(Fault::JobName);
+    let mut jobs = BTreeSet::new();
+    let mut providers = Vec::new();
+    for attempt in attempts {
+        match attempt {
+            Attempt::Stopped(Cause::RunnerStopped { job }) => {
+                jobs.insert(job);
+            }
+            Attempt::Stopped(Cause::Model { job, provider, .. }) => {
+                jobs.insert(job);
+                providers.push(provider);
+            }
+            Attempt::Finished | Attempt::Running => {}
+        }
     }
-    if jobs.len() > 1 {
-        return Err(Fault::OtherJob);
+    let good_jobs = jobs.iter().filter(|name| is_name(name)).count();
+    let faults: BTreeSet<Fault> = [
+        (!is_runner && approved.is_empty(), Fault::NoApprovedProvider),
+        (!are_names(approved), Fault::ProviderName("approved")),
+        (
+            !providers.iter().all(|name| is_name(name)),
+            Fault::ProviderName("attempts"),
+        ),
+        (good_jobs < jobs.len(), Fault::JobName),
+        (good_jobs > 1, Fault::OtherJob),
+        (is_runner && attempts.is_empty(), Fault::NoAttempt),
+        (
+            is_runner && !providers.is_empty(),
+            Fault::ModelStopWithNoModel,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_there, fault)| is_there.then_some(fault))
+    .collect();
+    if !faults.is_empty() {
+        return Err(faults);
     }
     Ok(match attempts.last() {
         Some(Attempt::Finished) => Answer::Done,
@@ -863,17 +885,6 @@ pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
             }
         }
     })
-}
-
-fn stopped_job(attempt: &Attempt) -> Option<&String> {
-    match attempt {
-        Attempt::Stopped(Cause::RunnerStopped { job } | Cause::Model { job, .. }) => Some(job),
-        Attempt::Finished | Attempt::Running => None,
-    }
-}
-
-fn is_model_stop(attempt: &Attempt) -> bool {
-    matches!(attempt, Attempt::Stopped(Cause::Model { .. }))
 }
 
 fn last_stop<'a>(name: &str, attempts: &'a [Attempt]) -> Option<&'a Cause> {
