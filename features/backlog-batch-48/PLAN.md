@@ -9,7 +9,7 @@ Journeys: N/A — no person uses a screen or a message here; a daily job reads p
 
 ## Sources + coverage
 
-Sources: issue #1708 (`issue-1708.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full; the coordinator's three messages of 22 Dec 2026 (the `mise` move, the pause, the rulings on the skill and the join), read in full
+Sources: issue #1708 (`issue-1708.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full; the coordinator's four messages of 22 Dec 2026 (the `mise` move, the pause, the rulings on the skill and the join, the ruling after review round 1), read in full; the report of review round 1 (`report-review-r1.md`), read in full
 Reviewer: One second reader read only the two sources and a copy of this plan. It gave three lists. Lacking: the proof by importers, the rule for existing expectations, a closed table for the join, the list of places where a pin moved, the yes or no answers and the issue words of the report, and three smaller rules. Wrong or loose: the row of the Windows installer workflow quoted words that put nothing off and conflicted with the row of the pin moves, and the rows for the release reader, the closed list, the same words and the join did not match their acceptance lines. No source: the width of the join rule, the bump job, the skill repositories, one pin for many lines, the failed lookup and the action with no releases. Each one is repaired below.
 Deliverables: None
 
@@ -38,6 +38,10 @@ Deliverables: None
 - Brief, ends, "Every line that a fix prints has a test of its words.": In scope — the finding, the hold line, the failed lookup line, the advice line and the count line have tested words
 - Coordinator ruling, 22 Dec 2026, the join of a split workflow with other artifact pins "is accepted as part of this batch: it is a fault that this pin move would cause. It needs its red test first in the history and a plan row.": In scope — a split workflow with an earlier artifact pin joins back into one job
 - Coordinator ruling, 22 Dec 2026, "The daily check will report mise until the mise pin moves. That is not a fault of this batch": In scope — the daily check command runs on the head with the real host
+- Coordinator ruling after review round 1, rule P, "Every other line of the workflow is compared word for word, as on the base."; "A missing pin, a tag, a branch name, a short commit, another owner, a missing version comment: refused, as on the base.": In scope — the join refuses each other difference
+- Coordinator ruling after review round 1, "the head joins and the result is byte-equal to the join of the same workflow with the present pins.": In scope — the result of the join is byte-equal to the join of the same workflow with the present pins
+- Coordinator ruling after review round 1, "No pattern runs over the whole workflow text. The owner of the two places is the code that writes them; do not add a second list of step names.": In scope — the writer of the two places takes their pins
+- Coordinator ruling after review round 1, "In an installed project it must load nothing new": In scope — the command loads no action pin module in an installed project
 - Brief, ends, "An existing test expectation never changes to fit new code.": In scope — no existing test expectation changes
 - Brief, ends, "A new blocking rule (a finding that can stop work in an installed project) needs a comparison on real projects before it lands.": In scope — only the `tool-pins` command in Hard Eng itself reads action pins
 - Brief, ends, "No project, client or person name and no local path in a test, the plan, a commit message or a fixture."; "Remove dead old code only in the functions you touch": In scope — the diff stays at the owners
@@ -66,15 +70,16 @@ Decision: the closed table for one pin of a listed file. A pin is a whole line o
 
 The results for a failed lookup, a release that is too young, a hold and an action with no releases are those of a tool today, because the same code gives them.
 
-Decision: the closed table for the join of a split workflow when the project has no shards. A pin here is `@<40 hex> # vX.Y.Z` of `actions/upload-artifact` or `actions/download-artifact`.
+Decision: the closed table for the join of a split workflow when the project has no shards (rule P of the coordinator's ruling after review round 1, 22 Dec 2026). The two places are the `uses:` line of the generated upload step and the `uses:` line of the generated download step. A pin of a place is the whole value `actions/upload-artifact@<40 hex> # v<number>.<number>.<number>`, or the same with `download-artifact` in the download step, with the indent and the key of the generated line.
 
-| The text is the generated split form | The only differences are artifact pins | Result |
+| Every line outside the two places is word for word the generated split form | Each of the two places holds the present pin or a pin of that place | Result |
 | --- | --- | --- |
-| yes | no difference | one job, as on the base |
-| no | yes | one job |
-| no | no | no change and the note, as on the base |
+| yes | yes, both hold the present pin | one job, as on the base |
+| yes | yes, one or both hold another pin | one job, the one named difference from the base |
+| yes | no | no change and the note, as on the base |
+| no | any | no change and the note, as on the base |
 
-The rule takes each pin of those two actions, not a list of old pins, because each later move would bring the fault back ("fix root causes", AGENTS.md). The joined workflow has no shard steps, so no pin of the project is lost there.
+`split_job` writes the two places, so it also takes the pins for them. `one_job` writes the split form again with the pins of the project and compares the whole text word for word. The joined workflow has no shard steps, so no pin of the project is lost.
 
 Decision: one action at one version is one pin, also when several lines or paths hold it; one action at two versions is two pins. A version that has two different commits is one pin, because the commit is not compared (see the left-out row above).
 Decision: `ACTION_PIN_FILES` holds `.github/hard-eng.yml`, the four workflow files with a pin (`canary.yml`, `hard-eng.yml`, `pr-text.yml`, `tool-pins.yml`) and the three modules that write workflow text with a pin (`.hooks/shards.py`, `.hooks/local_stack_setup.py`, `.hooks/nightly_e2e_workflow.py`). `release-source.yml` holds no pin.
@@ -83,6 +88,10 @@ Decision: the bump job does not move an action pin, because a move needs the com
 ## Acceptance + steps
 
 - [ ] Regression: a split workflow with an earlier artifact pin joins back into one job when the project removes its shards, as it does on the base before a pin move; every other difference still stops the join (brief, ends, "all else exactly as on the base"; coordinator ruling, 22 Dec 2026; the second closed table; the fix changes `.hooks/shards.py`) → `tests/test_shard_workflow.py::test_removing_shards_joins_a_split_workflow_with_an_earlier_artifact_pin` + `tests/test_shard_workflow.py::test_removing_shards_leaves_a_workflow_that_is_not_the_generated_form`
+- [ ] Logic: the join refuses each other difference: the four families of review round 1 (a missing pin, another owner, text that is no `uses:` line, another artifact step), a pin that is not of the form of its place, and each other changed line (rule P1 to P3; the second closed table) → `tests/test_shard_join.py::test_a_shared_step_that_differs_in_the_tests_job_stops_the_join` + `tests/test_shard_join.py::test_a_value_that_is_no_pin_of_its_place_stops_the_join` + `tests/test_shard_join.py::test_a_difference_outside_the_two_generated_pins_stops_the_join`
+- [ ] Logic: the result of the join is byte-equal to the join of the same workflow with the present pins (rule P, the oracle rows) → `tests/test_shard_join.py::test_other_pins_in_the_two_generated_lines_join_to_the_same_workflow`
+- [ ] Logic: the writer of the two places takes their pins, and no pattern runs over the whole workflow text (rule P4) → N/A — read from the diff of `split_job` and `one_job`
+- [ ] Logic: the command loads no action pin module in an installed project (coordinator ruling after review round 1) → `tests/test_tool_pins.py::test_the_command_loads_no_action_pin_module_in_an_installed_project`
 - [ ] Logic: an action pin gets the result of the closed table: current; one patch behind; one major behind; a release younger than the age rule; a held pin; a pin with a path; a pin text inside a Python pattern or a test string; two pins of one action at two versions; an unreadable release list. The replies are saved, so no network call is made (#1708, suggestion 2; brief, part 2) → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table`
 - [ ] Logic: `github_newest` and its `fetch` give the newest release of an action, so there is no new way to call the host (brief, part 2) → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table`
 - [ ] Logic: the finding and the hold line have the words of a tool, from the same hold table (brief, part 2) → `tests/test_tool_pins.py::test_an_action_pin_prints_the_words_of_a_tool_pin`
