@@ -193,8 +193,8 @@ def _python_packages(root: Path, group: Group, gate: Gate, path: str) -> list[ob
     covered = Covered(root)
     if chosen.name:
         # The lookup follows the links of a named environment.
-        _need(chosen.is_absolute() or venv.is_relative_to(covered.top))
-        covered.real(chosen if chosen.is_absolute() else venv)
+        for folder in {cwd / chosen, home / chosen, root / chosen}:
+            _need(not folder.is_dir() or covered.real(folder))
     config = (venv / "pyvenv.cfg").read_text()
     python = _program(str(venv / "bin/python"))
     _need(not SYSTEM_PACKAGES.search(config))
@@ -234,7 +234,15 @@ def _bun_lock(covered: Covered, base: Path) -> set[Path]:
     }
 
 
-def _installed(modules: str, store: Path, paths: Collection[Path]) -> Iterator[object]:
+def _in_store(reached: Path, stores: Collection[Path]) -> bool:
+    """The path lies in a part of a `node_modules` folder that the key names."""
+    inside = [reached.relative_to(s).parts for s in stores if reached.is_relative_to(s)]
+    return any(parts and (parts[0] == ".bun" or parts[0][0] != ".") for parts in inside)
+
+
+def _installed(
+    modules: str, stores: Collection[Path], paths: Collection[Path]
+) -> Iterator[object]:
     """Each package in a real `node_modules` folder with the time of its install; a link must reach a part of a path package that the key names, or an installed package."""
     _need(not os.path.islink(modules))
     if not os.path.exists(modules):
@@ -244,7 +252,7 @@ def _installed(modules: str, store: Path, paths: Collection[Path]) -> Iterator[o
             if entry.is_symlink():
                 reached = Path(entry.path).resolve()
                 _need(entry.name[0] != ".")
-                _need(reached in paths or reached.is_relative_to(store))
+                _need(reached in paths or _in_store(reached, stores))
                 yield entry.name, os.readlink(entry.path)
                 continue
             _need(entry.is_dir())
@@ -254,15 +262,15 @@ def _installed(modules: str, store: Path, paths: Collection[Path]) -> Iterator[o
                     yield kept
                     place = os.path.join(entry.path, kept)
                     _need(not os.path.islink(place))
-                    yield from _installed(os.path.join(place, shared), store, ())
+                    yield from _installed(os.path.join(place, shared), stores, ())
             elif entry.name == ".bin":
-                yield from _installed(entry.path, store, ())
+                yield from _installed(entry.path, stores, ())
             elif entry.name[0] == "@":
-                yield from _installed(entry.path, store, paths)
-            elif entry.name[0] != ".":
+                yield from _installed(entry.path, stores, paths)
+            else:
                 yield entry.name, entry.stat().st_mtime_ns
                 nested = os.path.join(entry.path, "node_modules")
-                yield from _installed(nested, store, ())
+                yield from _installed(nested, stores, ())
 
 
 def _bun_install(root: Path, base: Path) -> BunInstall:
@@ -271,11 +279,10 @@ def _bun_install(root: Path, base: Path) -> BunInstall:
     spaces = _bun_lock(covered, base)
     for _ in covered.walk(base):
         pass
-    store, found = base / "node_modules", list[object]()
-    for space in sorted(spaces):
-        found.append(os.path.relpath(space, base))
-        modules = str(space / "node_modules")
-        found.extend(_installed(modules, store, covered.packages))
+    stores, found = [space / "node_modules" for space in sorted(spaces)], list[object]()
+    for modules in stores:
+        found.append(os.path.relpath(modules, base))
+        found.extend(_installed(str(modules), stores, covered.packages))
     for other in sorted(covered.modules - spaces):
         if other not in spaces:
             more, inner = _bun_install(root, other)
