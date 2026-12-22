@@ -2802,6 +2802,80 @@ fn every_fault_of_the_inputs_is_in_the_one_refusal() -> Outcome {
 }
 
 #[test]
+fn the_faults_of_one_result_stand_in_one_fixed_order() -> Outcome {
+    let mut case = case(&several_facts())?;
+    case.tree = "x".into();
+    case.base = "x".into();
+    case.settings = digest('9');
+    case.lists.jobs.push(BAD.into());
+    case.lists.approved.push(BAD.into());
+    case.inputs.insert(BAD.into(), "x".into());
+    case.provider = None;
+    let shown = |case: &Case| match resumed(case) {
+        Handoff::Refused(Refused { why, .. }) => why.iter().map(Refusal::word).collect(),
+        Handoff::Resume(_) => Vec::new(),
+    };
+    let words = [
+        "unreadable-record",
+        "bad-object-id",
+        "bad-object-id",
+        "settings-not-approved",
+        "bad-job-name",
+        "bad-job-name",
+        "bad-input-digest",
+        "bad-provider-name",
+        "provider-not-approved",
+    ];
+    assert_eq!(shown(&case), words[1..]);
+    case.record.push('x');
+    assert_eq!(shown(&case), words[..8]);
+
+    let stop = |job: &str| {
+        Attempt::Stopped(Cause::Model {
+            job: job.into(),
+            provider: BAD.into(),
+            kind: Kind::Quota,
+        })
+    };
+    let attempts = [stop("review"), stop(BAD), stop("test")];
+    let shared = ["bad-provider-name", "bad-job-name", "attempts-of-two-jobs"];
+    let found = self::words(answer(&Uses::Model { approved: &[] }, &attempts));
+    let first = ["no-approved-provider"];
+    assert_eq!(found, Err([&first[..], &shared].concat()));
+    let found = self::words(answer(&Uses::Runner, &attempts));
+    let last = ["model-stop-with-no-model"];
+    assert_eq!(found, Err([&shared[..], &last].concat()));
+
+    let mut value = value_of(&several_facts())?;
+    value["tree"] = json!(1);
+    value["settings"] = json!(1);
+    value["done"][1]["job"] = json!("lint");
+    value["more"] = json!(1);
+    value.as_object_mut().ok_or("not an object")?.remove("base");
+    assert_eq!(
+        read(&value).map_err(named),
+        Err(vec![
+            ("unknown", ""),
+            ("missing", "base"),
+            ("repeated", "done.job"),
+            ("value", "settings"),
+            ("value", "tree"),
+        ])
+    );
+    let mut shape = several_facts();
+    shape.tree = "x".into();
+    assert_eq!(
+        Blocked::new(shape, &case.lists.known()).map_err(named),
+        Err(vec![
+            ("value", "tree"),
+            ("list", "approved"),
+            ("list", "jobs")
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn settings_with_no_digest_are_never_approved() -> Outcome {
     for text in [
         String::new(),
