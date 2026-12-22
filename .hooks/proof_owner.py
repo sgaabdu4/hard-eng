@@ -305,28 +305,31 @@ def _bun_lock(covered: Covered, base: Path) -> tuple[set[Path], set[Path]]:
 
 
 def _installed(
-    modules: Path, stores: Sequence[Path], paths: Collection[Path]
+    modules: str, stores: Sequence[Path], paths: Collection[Path]
 ) -> Iterator[object]:
-    """Each package in a `node_modules` folder with its manifest; a link must reach a path package of the lock or an installed package."""
-    for entry in sorted(modules.iterdir()) if modules.is_dir() else ():
-        if entry.name == ".bun":
-            for kept in sorted(entry.iterdir()):
-                shared = kept.name == "node_modules"
-                yield kept.name
-                yield from _installed(
-                    kept if shared else kept / "node_modules", stores, ()
-                )
-        elif entry.name == ".bin":
-            yield from _installed(entry, stores, ())
-        elif entry.name[0] == "@" and not entry.is_symlink():
-            yield from _installed(entry, stores, paths)
-        elif entry.is_symlink():
-            reached = entry.resolve()
-            _need(reached in paths or any(map(reached.is_relative_to, stores)))
-            yield entry.name, os.readlink(entry)
-        elif entry.is_dir() and entry.name[0] != ".":
-            yield entry.name, file_entry(entry / "package.json")
-            yield from _installed(entry / "node_modules", stores, ())
+    """Each package in a `node_modules` folder with the time of its install; a link must reach a path package of the lock or an installed package."""
+    if not os.path.isdir(modules):
+        return
+    with os.scandir(modules) as entries:
+        for entry in sorted(entries, key=lambda found: found.name):
+            if entry.name == ".bun":
+                for kept in sorted(os.listdir(entry.path)):
+                    shared = "" if kept == "node_modules" else "node_modules"
+                    yield kept
+                    place = os.path.join(entry.path, kept, shared)
+                    yield from _installed(place, stores, ())
+            elif entry.name == ".bin":
+                yield from _installed(entry.path, stores, ())
+            elif entry.is_symlink():
+                reached = Path(entry.path).resolve()
+                _need(reached in paths or any(map(reached.is_relative_to, stores)))
+                yield entry.name, os.readlink(entry.path)
+            elif entry.name[0] == "@":
+                yield from _installed(entry.path, stores, paths)
+            elif entry.name[0] != "." and entry.is_dir():
+                yield entry.name, entry.stat().st_mtime_ns
+                nested = os.path.join(entry.path, "node_modules")
+                yield from _installed(nested, stores, ())
 
 
 def _bun_packages(root: Path, group: Group, gate: Gate) -> list[object]:
@@ -351,7 +354,7 @@ def _bun_packages(root: Path, group: Group, gate: Gate) -> list[object]:
 
         bun = str(pinned_bun()[1] / "bun")
     patches = [file_entry(h / str(patch)) for h in homes for patch in _patches(h)]
-    found = [entry for m in modules for entry in _installed(m, stores, paths)]
+    found = [entry for m in modules for entry in _installed(str(m), stores, paths)]
     return [_program(bun), patches, found]
 
 
