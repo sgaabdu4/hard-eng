@@ -717,60 +717,65 @@ fn another_parent_or_a_second_parent_proves_nothing_more() {
 
 const LONG_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-fn put(facts: &mut Facts, place: Place, text: &str) {
-    let text = text.to_string();
-    let mut unused = (BTreeSet::new(), String::new(), String::new());
-    let old = facts
-        .base_row
-        .as_mut()
-        .map_or((&mut unused.0, &mut unused.1, &mut unused.2), |old| {
-            (&mut old.fixes, &mut old.test.file, &mut old.test.name)
-        });
+/// Puts the text into the field of the place and gives the place with its real position.
+fn put(facts: &mut Facts, place: Place, text: &str) -> Place {
+    let into = |set: &mut BTreeSet<String>| {
+        set.insert(text.into());
+        set.iter().take_while(|held| held.as_str() < text).count()
+    };
+    let mut no_row = BaseRowFacts {
+        test: facts.test.clone(),
+        fixes: BTreeSet::new(),
+    };
+    let old = facts.base_row.as_mut().unwrap_or(&mut no_row);
     match place {
-        Place::RowId => facts.id = text,
-        Place::TestFile => facts.test.file = text,
-        Place::TestName => facts.test.name = text,
-        Place::Fix => {
-            facts.fixes.insert(text);
+        Place::RowId => facts.id = text.into(),
+        Place::TestFile => facts.test.file = text.into(),
+        Place::TestName => facts.test.name = text.into(),
+        Place::Fix(_) => return Place::Fix(into(&mut facts.fixes)),
+        Place::BaseRowFile => old.test.file = text.into(),
+        Place::BaseRowName => old.test.name = text.into(),
+        Place::BaseRowFix(_) => return Place::BaseRowFix(into(&mut old.fixes)),
+        Place::BaseId => facts.base.id = text.into(),
+        Place::BaseHolder(_) => return Place::BaseHolder(into(&mut facts.base.holders)),
+        Place::CommitId(commit) => facts.commits[commit].id = text.into(),
+        Place::Parent { commit, .. } => {
+            let parents = &mut facts.commits[commit].parents;
+            parents.push(text.into());
+            let at = parents.len() - 1;
+            return Place::Parent { commit, at };
         }
-        Place::BaseRowFile => *old.1 = text,
-        Place::BaseRowName => *old.2 = text,
-        Place::BaseRowFix => {
-            old.0.insert(text);
+        Place::Change { commit, .. } => {
+            let at = into(&mut facts.commits[commit].changes);
+            return Place::Change { commit, at };
         }
-        Place::BaseId => facts.base.id = text,
-        Place::BaseHolder => {
-            facts.base.holders.insert(text);
-        }
-        Place::CommitId(at) => facts.commits[at].id = text,
-        Place::Parent(at) => facts.commits[at].parents.push(text),
-        Place::Change(at) => {
-            facts.commits[at].changes.insert(text);
-        }
-        Place::Holder(at) => {
-            facts.commits[at].holders.insert(text);
+        Place::Holder { commit, .. } => {
+            let at = into(&mut facts.commits[commit].holders);
+            return Place::Holder { commit, at };
         }
     }
+    place
 }
 
 fn places(commits: usize) -> Vec<Place> {
+    let at = 0;
     let mut places = vec![
         Place::RowId,
         Place::TestFile,
         Place::TestName,
-        Place::Fix,
+        Place::Fix(at),
         Place::BaseRowFile,
         Place::BaseRowName,
-        Place::BaseRowFix,
+        Place::BaseRowFix(at),
         Place::BaseId,
-        Place::BaseHolder,
+        Place::BaseHolder(at),
     ];
-    for at in 0..commits {
+    for commit in 0..commits {
         places.extend([
-            Place::CommitId(at),
-            Place::Parent(at),
-            Place::Change(at),
-            Place::Holder(at),
+            Place::CommitId(commit),
+            Place::Parent { commit, at },
+            Place::Change { commit, at },
+            Place::Holder { commit, at },
         ]);
     }
     places
@@ -780,7 +785,7 @@ fn ill_formed(place: Place) -> Vec<String> {
     match place {
         Place::RowId | Place::TestName => texts(&["", "\n", "a\tb", "a\0", "a\u{7f}", "\u{85}a"]),
         Place::BaseRowName => ill_formed(Place::TestName),
-        Place::BaseId | Place::CommitId(_) | Place::Parent(_) => {
+        Place::BaseId | Place::CommitId(_) | Place::Parent { .. } => {
             let mut ids: Vec<String> = [0, 1, 39, 41, 63, 65]
                 .map(|length| "a".repeat(length))
                 .into();
@@ -809,12 +814,8 @@ fn faulty_facts() -> Facts {
     facts
 }
 
-fn refusal(place: Place, text: &str, why: Why) -> Refused {
-    Refused {
-        place,
-        text: text.into(),
-        why,
-    }
+fn refusal(place: Place, why: Why) -> Refused {
+    Refused { place, why }
 }
 
 #[test]
@@ -833,11 +834,11 @@ fn an_ill_formed_text_of_any_field_builds_no_row() {
         for place in places(facts.commits.len()) {
             for text in ill_formed(place) {
                 let mut facts = facts.clone();
-                put(&mut facts, place, &text);
+                let place = put(&mut facts, place, &text);
                 size += 1;
                 assert_eq!(
                     Row::new(&facts),
-                    Err(vec![refusal(place, &text, Why::Form)]),
+                    Err(vec![refusal(place, Why::Form)]),
                     "{place:?} {text:?}"
                 );
             }
@@ -851,8 +852,7 @@ fn every_refused_field_is_in_one_fault() {
     let mut facts = faulty_facts();
     let mut want = Vec::new();
     for place in places(facts.commits.len()) {
-        put(&mut facts, place, "\n");
-        want.push(refusal(place, "\n", Why::Form));
+        want.push(refusal(put(&mut facts, place, "\n"), Why::Form));
     }
     assert_eq!(choose(&facts), Choice::Faulty(vec![Fault::Refused(want)]));
 }
@@ -869,11 +869,7 @@ fn two_commits_or_the_base_with_one_id_are_refused() {
         facts.commits[to - 1].id = id(from);
         assert_eq!(
             Row::new(&facts),
-            Err(vec![refusal(
-                Place::CommitId(to - 1),
-                &id(from),
-                Why::SameId
-            )])
+            Err(vec![refusal(Place::CommitId(to - 1), Why::SameId)])
         );
     }
     let mut facts = good;
@@ -883,7 +879,7 @@ fn two_commits_or_the_base_with_one_id_are_refused() {
     assert_eq!(
         Row::new(&facts),
         Err((0..3)
-            .map(|at| refusal(Place::CommitId(at), &id(0), Why::SameId))
+            .map(|at| refusal(Place::CommitId(at), Why::SameId))
             .collect())
     );
 }
@@ -893,14 +889,15 @@ fn a_refused_row_has_its_line_beside_a_good_row() {
     let good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
     let mut bad = good.clone();
     bad.id = "\n".into();
-    let refused = refusal(Place::RowId, "\n", Why::Form);
-    let good_line = line(&good.id, replay(1, FIRST, FIRST));
+    let refused = refusal(Place::RowId, Why::Form);
+    let good_id = good.id.clone();
+    let good_line = |row| line(row, Some(&good_id), replay(1, FIRST, FIRST));
     assert_eq!(
         lines(&[good.clone(), bad, good]),
         vec![
-            good_line.clone(),
-            line("\n", Choice::Faulty(vec![Fault::Refused(vec![refused])])),
-            good_line,
+            good_line(0),
+            line(1, None, Choice::Faulty(vec![Fault::Refused(vec![refused])])),
+            good_line(2),
         ]
     );
 }
@@ -911,7 +908,7 @@ const MARK: &str = "cafe0123";
 fn marked(place: Place, well_formed: bool) -> String {
     match (place, well_formed) {
         (_, false) => format!("{MARK}\n"),
-        (Place::BaseId | Place::CommitId(_) | Place::Parent(_), true) => MARK.repeat(5),
+        (Place::BaseId | Place::CommitId(_) | Place::Parent { .. }, true) => MARK.repeat(5),
         (_, true) => MARK.into(),
     }
 }
@@ -1001,7 +998,7 @@ fn each_checked_text_takes_its_own_form() {
         ),
         (Place::RowId, |text| RowId::new(text).is_some()),
         (Place::BaseId, |text| CommitId::new(text).is_some()),
-        (Place::Fix, |text| PlainPath::new(text).is_some()),
+        (Place::Fix(0), |text| PlainPath::new(text).is_some()),
     ] {
         for text in ill_formed(place) {
             assert!(!new(&text), "{place:?} {text:?}");
@@ -1811,9 +1808,10 @@ fn a_test_that_did_not_start_before_the_fix_is_no_proof() {
     );
 }
 
-fn line(id: &str, choice: Choice) -> Line {
+fn line(row: usize, id: Option<&str>, choice: Choice) -> Line {
     Line {
-        id: id.into(),
+        row,
+        id: id.and_then(RowId::new),
         choice,
     }
 }
@@ -1828,27 +1826,22 @@ fn a_bad_row_leaves_the_line_of_the_good_row_unchanged_issue_1634() {
     let mut old = row(FIRST, &[FIRST], &[]);
     old.id = "old".into();
     old.base_row = base_row(FIRST);
-    let good_line = line("good", replay(1, FIRST, FIRST));
-    let bad_line = line(
-        "bad",
-        Choice::Faulty(vec![
+    let good_line = |row| line(row, Some("good"), replay(1, FIRST, FIRST));
+    let bad_line = |row| {
+        let faults = vec![
             Fault::FixNeverChanged(texts(&["add_total"])),
             Fault::NoFixAfterStart,
-        ]),
-    );
-    let old_line = line("old", Choice::Settled);
+        ];
+        line(row, Some("bad"), Choice::Faulty(faults))
+    };
+    let old_line = |row| line(row, Some("old"), Choice::Settled);
     assert_eq!(lines(&[]), vec![]);
     assert_eq!(
         lines(&[bad.clone(), good.clone(), old.clone(), bad.clone()]),
-        vec![
-            bad_line.clone(),
-            good_line.clone(),
-            old_line.clone(),
-            bad_line.clone()
-        ]
+        vec![bad_line(0), good_line(1), old_line(2), bad_line(3)]
     );
     assert_eq!(
         lines(&[old, good, bad]),
-        vec![old_line, good_line, bad_line]
+        vec![old_line(0), good_line(1), bad_line(2)]
     );
 }

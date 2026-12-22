@@ -46,6 +46,10 @@ impl RowId {
     pub fn new(text: &str) -> Option<Self> {
         is_name(text).then(|| Self(text.into()))
     }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,6 +59,10 @@ impl TestName {
     pub fn new(text: &str) -> Option<Self> {
         is_name(text).then(|| Self(text.into()))
     }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,6 +71,10 @@ pub struct CommitId(String);
 impl CommitId {
     pub fn new(text: &str) -> Option<Self> {
         is_commit_id(text).then(|| Self(text.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -74,6 +86,10 @@ impl PlainPath {
         text.split('/')
             .all(is_plain_segment)
             .then(|| Self(text.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -96,7 +112,6 @@ fn is_plain_segment(segment: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    id: RowId,
     test: Test,
     fixes: BTreeSet<PlainPath>,
     base_row: Option<BaseRow>,
@@ -133,7 +148,6 @@ struct Commit {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Refused {
     pub place: Place,
-    pub text: String,
     pub why: Why,
 }
 
@@ -142,16 +156,16 @@ pub enum Place {
     RowId,
     TestFile,
     TestName,
-    Fix,
+    Fix(usize),
     BaseRowFile,
     BaseRowName,
-    BaseRowFix,
+    BaseRowFix(usize),
     BaseId,
-    BaseHolder,
+    BaseHolder(usize),
     CommitId(usize),
-    Parent(usize),
-    Change(usize),
-    Holder(usize),
+    Parent { commit: usize, at: usize },
+    Change { commit: usize, at: usize },
+    Holder { commit: usize, at: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -163,7 +177,7 @@ pub enum Why {
 impl Row {
     pub fn new(facts: &Facts) -> Result<Row, Vec<Refused>> {
         let mut door = Door::default();
-        let id = door.one(Place::RowId, &facts.id, RowId::new);
+        door.one(Place::RowId, &facts.id, RowId::new);
         let test = door.test(Place::TestFile, Place::TestName, &facts.test);
         let fixes = door.paths(Place::Fix, &facts.fixes);
         let base_row = facts.base_row.as_ref().and_then(|old| {
@@ -175,18 +189,19 @@ impl Row {
         let holders = door.paths(Place::BaseHolder, &facts.base.holders);
         let mut ids: BTreeSet<CommitId> = base_id.iter().cloned().collect();
         let mut commits = Vec::new();
-        for (at, commit) in facts.commits.iter().enumerate() {
-            let id = door.one(Place::CommitId(at), &commit.id, CommitId::new);
+        for (commit, facts) in facts.commits.iter().enumerate() {
+            let id = door.one(Place::CommitId(commit), &facts.id, CommitId::new);
             if id.as_ref().is_some_and(|id| !ids.insert(id.clone())) {
-                door.refuse(Place::CommitId(at), &commit.id, Why::SameId);
+                door.refuse(Place::CommitId(commit), Why::SameId);
             }
-            let parents = commit
+            let parents = facts
                 .parents
                 .iter()
-                .filter_map(|parent| door.one(Place::Parent(at), parent, CommitId::new))
+                .enumerate()
+                .filter_map(|(at, id)| door.one(Place::Parent { commit, at }, id, CommitId::new))
                 .collect();
-            let changes = door.paths(Place::Change(at), &commit.changes);
-            let holders = door.paths(Place::Holder(at), &commit.holders);
+            let changes = door.paths(|at| Place::Change { commit, at }, &facts.changes);
+            let holders = door.paths(|at| Place::Holder { commit, at }, &facts.holders);
             commits.extend(id.map(|id| Commit {
                 id,
                 parents,
@@ -194,9 +209,8 @@ impl Row {
                 holders,
             }));
         }
-        match (id, test, base_id) {
-            (Some(id), Some(test), Some(base_id)) if door.refused.is_empty() => Ok(Row {
-                id,
+        match (test, base_id) {
+            (Some(test), Some(base_id)) if door.refused.is_empty() => Ok(Row {
                 test,
                 fixes,
                 base_row,
@@ -220,17 +234,13 @@ impl Door {
     fn one<T>(&mut self, place: Place, text: &str, new: fn(&str) -> Option<T>) -> Option<T> {
         let value = new(text);
         if value.is_none() {
-            self.refuse(place, text, Why::Form);
+            self.refuse(place, Why::Form);
         }
         value
     }
 
-    fn refuse(&mut self, place: Place, text: &str, why: Why) {
-        self.refused.push(Refused {
-            place,
-            text: text.into(),
-            why,
-        });
+    fn refuse(&mut self, place: Place, why: Why) {
+        self.refused.push(Refused { place, why });
     }
 
     fn test(&mut self, file: Place, name: Place, facts: &TestFacts) -> Option<Test> {
@@ -239,17 +249,23 @@ impl Door {
         file.zip(name).map(|(file, name)| Test { file, name })
     }
 
-    fn paths(&mut self, place: Place, texts: &BTreeSet<String>) -> BTreeSet<PlainPath> {
+    fn paths(
+        &mut self,
+        place: impl Fn(usize) -> Place,
+        texts: &BTreeSet<String>,
+    ) -> BTreeSet<PlainPath> {
         texts
             .iter()
-            .filter_map(|text| self.one(place, text, PlainPath::new))
+            .enumerate()
+            .filter_map(|(at, text)| self.one(place(at), text, PlainPath::new))
             .collect()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
-    pub id: String,
+    pub row: usize,
+    pub id: Option<RowId>,
     pub choice: Choice,
 }
 
@@ -312,15 +328,14 @@ pub enum State {
 
 pub fn lines(rows: &[Facts]) -> Vec<Line> {
     rows.iter()
-        .map(|facts| match Row::new(facts) {
-            Ok(row) => Line {
-                choice: choose(&row),
-                id: row.id.0,
-            },
-            Err(refused) => Line {
-                id: facts.id.clone(),
-                choice: Choice::Faulty(vec![Fault::Refused(refused)]),
-            },
+        .enumerate()
+        .map(|(row, facts)| Line {
+            row,
+            id: RowId::new(&facts.id),
+            choice: Row::new(facts).map_or_else(
+                |refused| Choice::Faulty(vec![Fault::Refused(refused)]),
+                |row| choose(&row),
+            ),
         })
         .collect()
 }
