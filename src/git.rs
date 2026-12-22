@@ -929,6 +929,8 @@ fn persistent_guard_losses_stop_and_release_only_our_guards()
         let index = folder.path().join(case);
         let first = index.with_added_extension("guard");
         let mut holder = None;
+        // A child that another test thread starts holds such a copy until its exec.
+        let mut copies = vec![];
         let mut attempts = 0;
         let result = IndexCopy::acquire(index, |guard| {
             attempts += 1;
@@ -937,6 +939,7 @@ fn persistent_guard_losses_stop_and_release_only_our_guards()
                 let file = fs::File::create_new(guard)?;
                 let other = fs::File::open(guard)?;
                 other.lock()?;
+                copies.push(other.try_clone()?);
                 holder = Some(other);
                 return Ok(file);
             }
