@@ -1213,6 +1213,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
         pulls: Some(json!([pull(7, head, true, BRANCH, &repo.before)])),
         compare: Some(json!({
             "status": "ahead",
+            "behind_by": 0,
             "base_commit": {"sha": repo.before},
             "merge_base_commit": {"sha": repo.before}
         })),
@@ -1244,7 +1245,7 @@ fn judged_lines(lines: Vec<String>) -> Vec<String> {
 }
 
 #[test]
-fn a_merged_request_of_the_pushed_commit_covers_its_jobs_when_the_run_lists_no_request()
+fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tree()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-covered")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
@@ -1252,15 +1253,72 @@ fn a_merged_request_of_the_pushed_commit_covers_its_jobs_when_the_run_lists_no_r
         "job js-lint: covered by run 200 attempt 1".to_owned(),
         "job js-test: covered by run 200 attempt 1".to_owned(),
     ];
-    let world = covering_world(&repo, &repo.head, &["proj/a.txt"])?;
-    let (lines, _) = reported_in(
-        &repo,
-        world,
-        &push,
-        Some(vec!["js-lint", "js-test"]),
-        &repo.root,
-    )?;
-    assert_eq!(judged_lines(lines), covered, "the run lists no request");
+    let judge = |world: World| -> Result<Vec<String>, Box<dyn Error>> {
+        let (lines, _) = reported_in(
+            &repo,
+            world,
+            &push,
+            Some(vec!["js-lint", "js-test"]),
+            &repo.root,
+        )?;
+        Ok(judged_lines(lines))
+    };
+    let mut wrong = Vec::new();
+    let mut check = |case: &str, got: Vec<String>, want: &[String]| {
+        if got != want {
+            wrong.push(format!("{case}: got {got:#?}, want {want:#?}"));
+        }
+    };
+    let paths = ["proj/a.txt"];
+    check(
+        "the run lists no request",
+        judge(covering_world(&repo, &repo.head, &paths)?)?,
+        &covered,
+    );
+
+    let absent = "9".repeat(40);
+    check(
+        "the request head commit is not in the local store",
+        judge(covering_world(&repo, &absent, &paths)?)?,
+        &covered,
+    );
+
+    let mut world = covering_world(&repo, &repo.head, &paths)?;
+    world.pulls = Some(json!([pull(7, &repo.head, true, BRANCH, A40)]));
+    check(
+        "the request names an older base than before",
+        judge(world)?,
+        &covered,
+    );
+
+    let mut world = covering_world(&repo, &absent, &paths)?;
+    if let Some(runs) = world.runs.as_mut() {
+        runs["workflow_runs"][0]["head_commit"]["tree_id"] = json!("c".repeat(40));
+    }
+    check(
+        "the run tree is not in the local store",
+        judge(world)?,
+        &[
+            "job js-lint: run no-prior".to_owned(),
+            "job js-test: run no-prior".to_owned(),
+            format!("gap {absent} - the run tree is not in the local store"),
+        ],
+    );
+
+    let mut world = covering_world(&repo, &repo.head, &paths)?;
+    if let Some(compare) = world.compare.as_mut() {
+        compare["behind_by"] = json!(1);
+    }
+    check(
+        "the compare says the request head is one commit behind before",
+        judge(world)?,
+        &[
+            "job js-lint: run head-lacks-base".to_owned(),
+            "job js-test: run head-lacks-base".to_owned(),
+            format!("gap {} - compare.behind_by", repo.head),
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
 
