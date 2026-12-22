@@ -948,8 +948,10 @@ fn persistent_guard_losses_stop_and_release_only_our_guards()
                     fs::remove_file(&first)?;
                     fs::write(&first, "replacement")?;
                 }
-                if case != "busy" {
-                    holder = None;
+                if case != "busy"
+                    && let Some(held) = holder.take()
+                {
+                    held.unlock()?;
                 }
             }
             if attempts == 10_000 && case == "busy" {
