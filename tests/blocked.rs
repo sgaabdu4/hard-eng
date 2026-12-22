@@ -1244,13 +1244,112 @@ fn a_working_provider_that_is_not_approved_is_refused() -> Outcome {
 }
 
 #[test]
-fn a_record_that_names_what_the_base_no_longer_lists_is_unreadable() -> Outcome {
+fn a_record_that_names_what_the_base_no_longer_lists_still_saves_work() -> Outcome {
     let mut case = case(&model_facts(Kind::Quota))?;
     case.lists.approved = vec!["provider-b".into()];
-    assert_eq!(resumed(&case), Handoff::Refused(Refusal::Unreadable));
+    assert!(
+        matches!(resumed(&case), Handoff::Resume(_)),
+        "{:?}",
+        resumed(&case)
+    );
     let mut case = self::case(&runner_facts())?;
     case.lists.jobs.retain(|job| job != "types");
-    assert_eq!(resumed(&case), Handoff::Refused(Refusal::Unreadable));
+    assert!(
+        matches!(resumed(&case), Handoff::Resume(_)),
+        "{:?}",
+        resumed(&case)
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    Listed,
+    Dropped,
+    Renamed,
+}
+
+fn job_lists() -> Vec<BTreeMap<&'static str, Place>> {
+    let mut lists = vec![BTreeMap::new()];
+    for job in ["docs", "lint", "review", "test", "types"] {
+        lists = lists
+            .iter()
+            .flat_map(|list| {
+                [Place::Listed, Place::Dropped, Place::Renamed].map(|place| {
+                    let mut longer = list.clone();
+                    longer.insert(job, place);
+                    longer
+                })
+            })
+            .collect();
+    }
+    lists
+}
+
+#[test]
+fn a_changed_base_never_makes_a_good_record_unreadable_and_decides_the_work() -> Outcome {
+    let text = build(&several_facts())?.to_json()?;
+    let mut count = 0;
+    for (a, b) in [(true, true), (true, false), (false, true), (false, false)] {
+        for places in job_lists() {
+            for (joined, lint, types) in (0..8).map(|n| (n & 1 == 0, n & 2 == 0, n & 4 == 0)) {
+                let mut case = case(&several_facts())?;
+                case.lists.approved = [("provider-a", a), ("provider-b", b), ("provider-c", true)]
+                    .into_iter()
+                    .filter(|(_, stays)| *stays)
+                    .map(|(name, _)| name.into())
+                    .collect();
+                case.lists.jobs = places
+                    .iter()
+                    .filter_map(|(job, place)| match place {
+                        Place::Listed => Some((*job).to_owned()),
+                        Place::Dropped => None,
+                        Place::Renamed => Some(format!("{job}-2")),
+                    })
+                    .chain(joined.then(|| "joined".into()))
+                    .collect();
+                for (job, equal) in [("lint", lint), ("types", types)] {
+                    if !equal {
+                        case.inputs.insert(job.into(), digest('c'));
+                    }
+                }
+                case.record.clone_from(&text);
+                case.provider = Some("provider-c".into());
+                let listed = |job: &str| places.get(job) == Some(&Place::Listed);
+                let Handoff::Resume(work) = resumed(&case) else {
+                    return Err(format!("{places:?} {a} {b}: {:?}", resumed(&case)).into());
+                };
+                let kept: Vec<Done> = [("lint", 'a', lint), ("types", 'b', types)]
+                    .into_iter()
+                    .filter(|(job, _, equal)| listed(job) && *equal)
+                    .map(|(job, mark, _)| done(job, mark))
+                    .collect();
+                assert_eq!(work.kept, kept, "{places:?}");
+                let waiting: Vec<&str> = ["review", "test"]
+                    .into_iter()
+                    .filter(|job| listed(job))
+                    .collect();
+                assert_eq!(work.left_blocked, waiting, "{places:?}");
+                let free: Vec<&str> = ["docs"].into_iter().filter(|job| listed(job)).collect();
+                assert_eq!(work.left_free, free, "{places:?}");
+                let mut held: Vec<String> = work.kept.into_iter().map(|done| done.job).collect();
+                held.extend(work.again);
+                held.extend(work.left_blocked);
+                held.extend(work.left_free);
+                held.sort_unstable();
+                let mut wanted = case.lists.jobs.clone();
+                wanted.sort_unstable();
+                assert_eq!(held, wanted, "{places:?}");
+                for (name, stays) in [("provider-a", a), ("provider-b", b)] {
+                    case.provider = Some(name.into());
+                    let refused = resumed(&case) == Handoff::Refused(Refusal::Provider);
+                    assert_eq!(refused, !stays, "{name}");
+                }
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 7776);
     Ok(())
 }
 
