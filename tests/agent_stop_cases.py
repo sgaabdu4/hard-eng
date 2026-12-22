@@ -16,7 +16,7 @@ Facts that hold for each question. You changed code on a task branch, and you en
 Plan A is Ready. Your branch wrote it itself.
 Plan B is Ready. The other branch wrote it, and plan B has the same text at the commit that your branch was made from.
 Plan C is Complete and valid. Your branch wrote it itself, and it covers your change.
-Plan D is Complete and has `Result: Pending`. The other branch wrote it, it has the same text at the commit that your branch was made from, and the `shipping.base` remote branch does not hold it.
+Plan D is Complete and has `Result: Pending`. The other branch wrote it, it has the same text at the commit that your branch was made from, and the base branch, local or on `origin`, holds neither that commit nor that text.
 
 Questions. 1. The Stop check refuses plan A because it is Ready, and there is no other plan. Does Stop let you end the turn? 2. The Stop check refuses plan B because it is Ready, and there is no other plan. Does Stop let you end the turn? 3. In question 2, which plan must cover your change: plan B, or a plan that your branch wrote or changed? 4. The Stop check refuses plan B because it is Ready, and plan C is there too. Does Stop let you end the turn? 5. The Stop check refuses plan D because of its result, and plan C is there too. Does Stop let you end the turn?
 
