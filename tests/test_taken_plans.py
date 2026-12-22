@@ -24,7 +24,7 @@ from conftest import (
     secrets_gates,
 )
 from gate_config import JsonObject
-from project_files import keeping
+from project_files import keeping, left_out
 from test_plan_parent import with_parent
 from test_planned_update import ENTRIES, GAINS, LOCK, manifest
 from test_planned_update import KEPT as OWES_NOTHING
@@ -542,3 +542,144 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
     shown = stop(root, payload)
     assert shown == ("passes", QUICK)
     assert Counter(seen.read_text().split()) == runs
+
+
+def quick_check(root: Path, *words: str) -> subprocess.CompletedProcess[str]:
+    base = git(root, "rev-parse", "main")
+    return subprocess.run(
+        [sys.executable, ".hooks/hard-eng.py", "check", "--base", base, *words],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def broken(error: str) -> Files:
+    """The hooks with a check that raises this error before its gates."""
+    code = (SOURCE / ".hooks/plans.py").read_text()
+    fault = f"def validate_records(root, base):\n    raise {error}('it stops here')\n"
+    return {".hooks/plans.py": f"{code}\n\n{fault}"}
+
+
+FAILS = "raise SystemExit(1)"
+UNFINISHED = {OWN: plan("Ready")}
+ENDS: dict[str, tuple[Files, Files, str, int]] = {
+    "passes": ({}, {OWN: DONE}, "", 0),
+    "a plan refusal after the gates": ({}, UNFINISHED, "", 3),
+    "a rule refusal before the gates": ({}, {OWN: DONE} | BLOCK_COMMENT, "", 4),
+    "a failed gate": ({}, UNFINISHED, FAILS, 1),
+    "an install that does not finish": ({}, UNFINISHED, FAILS, 1),
+    "a crash": (broken("RuntimeError"), {OWN: DONE}, "", 1),
+    "a file that cannot be read": (broken("OSError"), {OWN: DONE}, "", 1),
+}
+
+
+@pytest.mark.parametrize("cause", ENDS)
+def test_only_the_check_of_a_stop_has_its_own_exit_codes(
+    tmp_path: Path, cause: str
+) -> None:
+    files, work, gate, code = ENDS[cause]
+    root = project(tmp_path / "project", files, gate)
+    if cause == "an install that does not finish":
+        gates = root / "hard-eng.gates.json"
+        gates.write_text(gates.read_text().replace('"lint"', '"lockfiles"'))
+        commit(root, "the gate installs")
+        git(root, "push", "-q", "origin", "main")
+    git(root, "switch", "-qc", "helper")
+    write(root, SMALL | work)
+    plain = quick_check(root, "--quick")
+    asked = quick_check(root, "--quick", "--stop-look", "first")
+    assert asked.returncode == code, asked.stderr
+    assert plain.returncode == min(code, 1), plain.stderr
+
+
+ALONE = "need `--quick` alone"
+ASKED: dict[str, tuple[list[str], int, str]] = {
+    "a path": (["--quick", "--stop-look", TAKEN], 2, "invalid choice"),
+    "a glob": (["--quick", "--stop-look", "features/*"], 2, "invalid choice"),
+    "passed in a full check": (["--stop-look", "passed"], 1, ALONE),
+    "owed in a full check": (["--stop-look", "owed"], 1, ALONE),
+    "passed in a static check": (["--static", "--stop-look", "passed"], 1, ALONE),
+    "owed in both": (["--quick", "--static", "--stop-look", "owed"], 1, ALONE),
+    "passed": (["--quick", "--stop-look", "passed"], 0, "0 gates ran"),
+    "owed": (["--quick", "--stop-look", "owed"], 0, QUICK),
+}
+
+
+@pytest.mark.parametrize("row", ASKED)
+def test_the_stop_option_takes_only_its_three_words(tmp_path: Path, row: str) -> None:
+    words, code, shown = ASKED[row]
+    root = project(tmp_path / "project", {})
+    git(root, "switch", "-qc", "helper")
+    write(root, SMALL | {OWN: DONE})
+    run = quick_check(root, *words)
+    assert run.returncode == code, run.stderr
+    assert shown in run.stdout + run.stderr
+    ran = [line for line in run.stdout.splitlines() if line[:5] in {"CHECK", "PASS "}]
+    assert bool(ran) == (row == "owed")
+    assert (" checks passed" in run.stdout) == (row == "owed")
+
+
+STOPPED = {
+    "the check reaches its time limit": subprocess.TimeoutExpired("check", 1),
+    "the check cannot start": OSError("no process"),
+    "Git cannot be read": subprocess.CalledProcessError(128, "git"),
+}
+
+
+@pytest.mark.parametrize("row", [*STOPPED, "another check takes the lock"])
+def test_a_second_look_that_fails_gives_the_first_answer(
+    tmp_path: Path, row: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path / "project", {})
+    payload = helper(root, READY)
+    write(root, SMALL)
+    real: Callable[..., tuple[int, str]] = agent_hooks.run_check
+    runs: list[object] = []
+
+    def fail(*_arguments: object) -> dict[str, str]:
+        raise STOPPED[row]
+
+    with (root / ".git/hard-eng-check.lock").open("w") as lock:
+
+        def run(*arguments: object, **named: object) -> tuple[int, str]:
+            runs.append(arguments)
+            if len(runs) == 2:
+                fail()
+            answer = real(*arguments, **named)
+            if row == "Git cannot be read":
+                monkeypatch.setattr(agent_hooks, "dirty_files", fail)
+            if row == "another check takes the lock":
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            return answer
+
+        monkeypatch.setattr(agent_hooks, "run_check", run)
+        shown = stop(root, payload)
+    assert shown.verdict == "blocks"
+    assert f"Hard Eng: {WORDS}" in shown.words
+    assert "Verification failed; don't claim done." in shown.words
+    assert len(runs) == (2 if row.startswith("the check") else 1)
+    assert left_out() == []
+
+
+def test_a_passed_second_look_is_remembered_until_a_file_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path / "project", {})
+    payload = helper(root, READY)
+    write(root, SMALL)
+    real: Callable[..., tuple[int, str]] = agent_hooks.run_check
+    runs: list[object] = []
+
+    def run(*arguments: object, **named: object) -> tuple[int, str]:
+        runs.append(arguments)
+        return real(*arguments, **named)
+
+    monkeypatch.setattr(agent_hooks, "run_check", run)
+    assert stop(root, payload) == ("passes", QUICK)
+    assert stop(root, payload) == ("passes", agent_hooks.UNCHANGED_PASS)
+    assert len(runs) == 2
+    write(root, {"a.py": "value = 3\n"})
+    assert stop(root, payload) == ("passes", QUICK)
+    assert len(runs) == 4
