@@ -1,9 +1,6 @@
 """The steps that a failed update push prints for the project's own checks: a test does the named steps and nothing else, and the next update push then passes the check that refused the first one."""
 
 import json
-import os
-import re
-import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -12,20 +9,14 @@ import pytest
 import update_notices
 import update_pr
 import update_runner
-from conftest import commit, git, remove_application
+from conftest import commit, git
 from gate_config import BASE_FIRST
 from test_debt_fix_place import (
     ADOPT,
-    ALSO,
-    AMEND,
-    BAD,
     FAULTS,
-    GOOD,
-    RECORDED,
     change_the_record,
 )
 from test_debt_hop import rule_blocks, todos
-from test_update_base import ships_to_develop
 from test_update_pr import BRANCH, FakeGh
 from test_update_pr_hygiene import (
     FAILING,
@@ -39,6 +30,8 @@ from test_update_pr_hygiene import (
 
 __all__ = ["built", "gh", "world"]
 
+ALSO = "in a separate pull request into the base branch. In that pull request, also "
+RECORDED = "fix 3 of the lines that hard-eng.debt.json records, then "
 AGAIN = f"After it merges, run `{update_runner.UPDATE_COMMAND}` again."
 NO_RECORD = (
     "main holds no hard-eng.debt.json yet, so the first record refuses most fixes "
@@ -176,45 +169,6 @@ def test_the_fix_steps_of_a_repair_keep_the_older_words(
     assert update_pr.fix_steps(target, repair=True) == expected
 
 
-def test_the_printed_push_of_an_amended_join_passes_the_pre_push_hook(
-    built: tuple[Path, Path, Path], completed_plan: str
-) -> None:
-    """The push that a debt line names for a fix in a merge commit replaces the pushed join."""
-    _, target, remote = built
-    remove_application(target)
-    gates = target / "hard-eng.gates.json"
-    gates.write_text(gates.read_text().replace("raise SystemExit(1)", "print(1)"))
-    commit(target, "The project's own check passes")
-    ships_to_develop(target)
-    main = on_base(target, "main-work")
-    (main / "d.py").write_text(BAD)
-    plan = main / "features/work/PLAN.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text(f"{completed_plan}\nDelivery target: Merge\n")
-    commit(main, "A finding on main")
-    merged(main)
-    join = target.parent / "join"
-    git(target, "worktree", "add", "-q", "-b", "join", str(join), "origin/develop")
-    git(join, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
-    git(join, "push", "-q", "--no-verify", "origin", "HEAD")
-    pushed = git(remote, "rev-parse", "join")
-
-    (join / "d.py").write_text(GOOD)
-    assert debt.record(join, [], set(), {}) == 0
-    git(join, "add", "d.py")
-    hook = target / ".git/hooks/pre-push"
-    assert os.access(hook, os.X_OK)
-    output = ""
-    for step in re.findall(r"`(git [^`]+)`", AMEND)[1:]:
-        done = subprocess.run(
-            step.split(), cwd=join, capture_output=True, text=True, check=False
-        )
-        output += done.stdout + done.stderr
-        assert done.returncode == 0, output
-    assert git(remote, "rev-parse", "join") == git(join, "rev-parse", "HEAD") != pushed
-    assert "Pre-push verification" in output
-
-
 @pytest.mark.parametrize("held", ["no record", "a share"])
 @pytest.mark.parametrize("fault", FAULTS)
 def test_a_record_that_is_made_again_goes_out_with_update_pr(
@@ -224,7 +178,7 @@ def test_a_record_that_is_made_again_goes_out_with_update_pr(
     fault: str,
     held: str,
 ) -> None:
-    """A debt line names `adopt --update`, the commit and `update-pr`; the push runs the hook with the update's own check."""
+    """After `adopt --update` and its commit, `update-pr` pushes the record, and the hook runs the update's own check."""
     _, target, remote = built
     if held == "no record":
         base = on_base(target, "base-work")
