@@ -138,36 +138,6 @@ pub enum Verdict {
     Blocked,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Class {
-    Form,
-    Path,
-    Name,
-}
-
-impl Reason {
-    fn class(&self) -> Class {
-        match self {
-            Reason::NotPlainPath(_)
-            | Reason::NotInBase(_)
-            | Reason::NotInHead(_)
-            | Reason::NotInEitherTree(_) => Class::Path,
-            Reason::SharedId(_) | Reason::UnknownRule(_) => Class::Name,
-            Reason::NotJson(_)
-            | Reason::NotObject
-            | Reason::UnknownVersion
-            | Reason::UnknownField
-            | Reason::MissingField
-            | Reason::RepeatedField
-            | Reason::Empty
-            | Reason::NotText
-            | Reason::NotList
-            | Reason::NotTextOrList
-            | Reason::UnsupportedKind(_) => Class::Form,
-        }
-    }
-}
-
 impl Facts {
     pub fn new(
         base: BTreeSet<String>,
@@ -387,7 +357,7 @@ impl<'a> Walk<'a> {
         None
     }
 
-    fn text(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn filled_text(&mut self, field: &str, json: &Json) -> Option<String> {
         let text = self.any_text(field, json)?;
         if text.is_empty() {
             self.fault(field, Reason::Empty);
@@ -429,18 +399,10 @@ impl<'a> Walk<'a> {
                 entries.iter(),
                 |walk, name, field, value| match name {
                     "id" => id = walk.id(field, value),
-                    "text" => text = walk.text(field, value),
+                    "text" => text = walk.filled_text(field, value),
                     _ => proof = walk.proof(field, value),
                 },
             );
-        }
-        if self
-            .faults
-            .iter()
-            .any(|fault| fault.reason.class() == Class::Form)
-        {
-            self.faults
-                .retain(|fault| fault.reason.class() != Class::Path);
         }
         let row = match (&id, text, proof) {
             (Some(id), Some(text), Some(proof)) => Some(Row {
@@ -451,22 +413,18 @@ impl<'a> Walk<'a> {
             _ => None,
         };
         let result = match row {
-            _ if !self.faults.is_empty() => RowResult::Faulty {
+            Some(row) if self.faults.is_empty() && self.missing.is_empty() => RowResult::Ready(row),
+            Some(_) if self.faults.is_empty() => RowResult::Waiting(self.missing),
+            _ => RowResult::Faulty {
                 faults: self.faults,
-                missing: Vec::new(),
-            },
-            _ if !self.missing.is_empty() => RowResult::Waiting(self.missing),
-            Some(row) => RowResult::Ready(row),
-            None => RowResult::Faulty {
-                faults: self.faults,
-                missing: Vec::new(),
+                missing: self.missing,
             },
         };
         Judged { id, result }
     }
 
     fn id(&mut self, field: &str, json: &Json) -> Option<String> {
-        let id = self.text(field, json)?;
+        let id = self.filled_text(field, json)?;
         if self.shared.contains(id.as_str()) {
             self.fault(field, Reason::SharedId(id.clone()));
         }
@@ -477,10 +435,12 @@ impl<'a> Walk<'a> {
         let entries = self.entries(Place::Field(field.into()), json)?;
         let prefix = format!("{field}.");
         let is_kind = |entry: &&(String, Json)| entry.0 == "kind";
-        let kind = entries
+        let mut kinds = entries
             .iter()
-            .find(is_kind)
-            .and_then(|(_, value)| Kind::of(value).ok());
+            .filter(is_kind)
+            .map(|(_, value)| Kind::of(value).ok());
+        let first = kinds.next().flatten();
+        let kind = first.filter(|_| kinds.all(|other| other == first));
         let Some(kind) = kind else {
             self.fields(
                 &prefix,
@@ -499,7 +459,7 @@ impl<'a> Walk<'a> {
             |walk, key, field, value| match key {
                 "kind" => walk.kind(key, field, value),
                 "file" => file = walk.test_file(field, value, kind),
-                "test" => name = walk.text(field, value),
+                "test" => name = walk.filled_text(field, value),
                 "rule" => rule = walk.rule(field, value),
                 "fixes" => fixes = walk.items(field, value, Self::fix),
                 _ => same_cause = walk.same_cause(field, value),
@@ -527,13 +487,17 @@ impl<'a> Walk<'a> {
 
     fn same_cause(&mut self, field: &str, json: &Json) -> Option<SameCause> {
         if matches!(json, Json::Text(_)) {
-            return self.text(field, json).map(SameCause::Search);
+            return self.filled_text(field, json).map(SameCause::Search);
         }
-        Some(SameCause::Places(self.items(field, json, Self::text)))
+        Some(SameCause::Places(self.items(
+            field,
+            json,
+            Self::filled_text,
+        )))
     }
 
     fn rule(&mut self, field: &str, json: &Json) -> Option<String> {
-        let rule = self.text(field, json)?;
+        let rule = self.filled_text(field, json)?;
         if !self.facts.rules.contains(&rule) {
             self.fault(field, Reason::UnknownRule(rule.clone()));
         }
@@ -541,7 +505,7 @@ impl<'a> Walk<'a> {
     }
 
     fn path(&mut self, field: &str, json: &Json) -> Option<String> {
-        let path = self.any_text(field, json)?;
+        let path = self.filled_text(field, json)?;
         let plain = !path.contains('\\')
             && path
                 .split('/')
@@ -634,7 +598,7 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
             "schema_version" => {}
             "criteria" => rows.extend(walk.list(field, value)),
             _ => {
-                walk.text(field, value);
+                walk.filled_text(field, value);
             }
         },
     );
