@@ -3,7 +3,7 @@ mod fake_host;
 mod scratch;
 
 use fake_host::{Reply, serve};
-use hard_eng::host::{Host, Limits, Stop};
+use hard_eng::host::{Host, Limits, Next, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, identity};
 use hard_eng::stage_host::job_spec;
@@ -3042,7 +3042,7 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
     })?;
     let host = Host::new(fake.address(), true, "token".into());
     let (pulls, next) = host.commit_pulls(REPO, HEAD)?;
-    assert!(!next);
+    assert_eq!(next, Next::No);
     let read: Vec<_> = pulls
         .iter()
         .map(|pull| {

@@ -1,6 +1,6 @@
 use crate::forms::{is_name, is_object_id};
 use crate::git;
-use crate::host::{CommitPull, Host, Limits, Run, RunRef, whole};
+use crate::host::{CommitPull, Host, Limits, Next, Run, RunRef, whole};
 use crate::jobs;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
@@ -409,7 +409,11 @@ fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<Str
     lines.push(format!(
         "requests of the pushed commit: {}{}",
         pulls.len(),
-        if cut { ", cut" } else { "" }
+        match (next, cut) {
+            (Next::Unread, _) => ", Link header not read",
+            (_, true) => ", cut",
+            (_, false) => "",
+        }
     ));
     lines.extend(pulls.iter().map(|pull| request_line(pull, base_branch)));
     if cut {
