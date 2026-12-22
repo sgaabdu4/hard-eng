@@ -28,6 +28,10 @@ FIX_HEAD = "make it pass at the head first"
 HEAD_ENDS = {
     FAILED: ("fails at the head", FIX_HEAD),
     ERROR: ("ends with an error at the head", FIX_HEAD),
+    SKIPPED: (
+        "is skipped at the head",
+        "remove the skip, or run this check where the test runs",
+    ),
     EXPECTED: (
         "is marked as an expected failure at the head",
         f"remove the mark and {FIX_HEAD}",
