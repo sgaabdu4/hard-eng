@@ -8,7 +8,6 @@ from collections.abc import Callable, Collection, Iterator
 from functools import partial
 from pathlib import Path
 from typing import TypedDict, cast
-from urllib.parse import unquote
 
 from gate_cache import file_entry
 from gate_config import Gate, Group
@@ -35,9 +34,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 HEX_HASH = re.compile(r"[0-9a-f]{64}")
 
 
-ADDRESS = re.compile(
-    r"(?:file://|\.\.)(?:/(?:[\w.~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+)*/?", re.ASCII
-)
+ADDRESS = re.compile(r"(?:file://|\.\.)(?:/[\w.~!$&'()*+,;=:@-]+)*/?", re.ASCII)
 
 
 BUN_LOCK_KEYS = frozenset(
@@ -264,9 +261,9 @@ class DartEntry(TypedDict):
 
 
 def _address(raw: str) -> str:
-    """The path that an address of the package records names, absolute or from the folder of the records. Its raw text is judged before it is decoded, and a `..` stands only at its start."""
+    """The path that an address of the package records names, absolute or from the folder of the records. An address with an escape is refused, so the text of the file is the path; a `..` stands only at its start."""
     _need(ADDRESS.fullmatch(raw))
-    path = unquote(raw.removeprefix("file://"))
+    path = raw.removeprefix("file://")
     _need(os.path.normpath(path) == path.rstrip("/"))
     return path
 
