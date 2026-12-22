@@ -5,18 +5,19 @@ use crate::work::{TempFolder, tool_command};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 6] = [
     "package.json",
     "tsconfig.json",
     "jsconfig.json",
     "bunfig.toml",
     ".env",
+    ".env.local",
 ];
 
 fn body(name: &str) -> &'static str {
     match name {
         "bunfig.toml" => "# settings\n",
-        ".env" => "TAG=1\n",
+        ".env" | ".env.local" => "TAG=1\n",
         _ => "{}\n",
     }
 }
