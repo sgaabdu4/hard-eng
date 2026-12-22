@@ -87,6 +87,8 @@ fn a_locked_index_from_another_pid_namespace_survives_cleanup() -> Result<(), Bo
     let guard = index.with_added_extension("guard");
     let owner = fs::File::create_new(&guard)?;
     owner.try_lock()?;
+    // A child that another test thread starts holds such a copy until its exec.
+    let _copy = owner.try_clone()?;
     fs::write(&index, "index")?;
     fs::write(&pending, "pending")?;
     let mut run = std::process::Command::new(std::env::current_exe()?);
