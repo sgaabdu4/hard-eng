@@ -1882,6 +1882,32 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         vec![format!("{LINT}: run no-prior")]
     );
     assert_eq!(gathered.gaps, vec![gap_of(&missing, None, NOT_LOCAL)]);
+    git(
+        &commits.root,
+        &["tag", "-a", "stage-tag", "-m", "tag", &commits.base],
+    )?;
+    let tag = git(&commits.root, &["rev-parse", "stage-tag"])?;
+    assert_ne!(tag, commits.base);
+    let mut wrong = Vec::new();
+    for (named, id) in [
+        ("a local commit", commits.base.clone()),
+        ("a local tag", tag),
+    ] {
+        if let Ok(mut current) = state.lock() {
+            current.runs["workflow_runs"][0]["head_commit"]["tree_id"] = json!(id);
+        }
+        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let got = (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps);
+        if got
+            != (
+                vec![format!("{LINT}: run no-prior")],
+                vec![gap_of(&missing, None, NOT_LOCAL)],
+            )
+        {
+            wrong.push(format!("{named}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     let absent_before = "2".repeat(40);
     if let Ok(mut current) = state.lock() {
         *current = world(
