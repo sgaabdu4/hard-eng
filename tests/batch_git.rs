@@ -3215,6 +3215,9 @@ fn the_trust_rows_do_not_read_the_settings_of_the_machine() -> Tested {
     for file in ["settings", ".gitconfig", "git/config"] {
         fs::write(dir.join(file), text)?;
     }
+    let home = dir.join("home");
+    fs::create_dir(&home)?;
+    fs::write(home.join(".gitconfig"), "[init]\n\tdefaultBranch = a..b\n")?;
     fs::create_dir(dir.join("template"))?;
     fs::write(dir.join("template/config"), "[core\n")?;
     let path = std::env::var("PATH")?;
@@ -3237,17 +3240,20 @@ fn the_trust_rows_do_not_read_the_settings_of_the_machine() -> Tested {
         &format!("export GIT_TEMPLATE_DIR=\"${{GIT_TEMPLATE_DIR-{template}}}\""),
     )?;
     let mut wrong = vec![];
+    let start = "the home folder at each Git start of a test";
     for (row, name, value) in [
+        (start, "HOME", shown(&home)),
         ("the system settings", "PATH", system),
         ("the template folder", "PATH", template),
         ("the settings of the person", "GIT_CONFIG_GLOBAL", settings),
         ("the home folder", "HOME", shown(&dir)),
         ("the folder for settings", "XDG_CONFIG_HOME", shown(&dir)),
     ] {
-        let done = child("a_repository_that_no_settings_file_trusts_is_refused")?
-            .env_remove("SEALED_TEST")
-            .env(name, value)
-            .output()?;
+        let mut machine = child("a_repository_that_no_settings_file_trusts_is_refused")?;
+        if row != start {
+            machine.env_remove("SEALED_TEST");
+        }
+        let done = machine.env(name, value).output()?;
         if !String::from_utf8(done.stdout.clone())?.contains("1 passed") {
             wrong.push(format!("{row}: {done:?}"));
         }
