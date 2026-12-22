@@ -299,7 +299,7 @@ fn list_faults() -> Vec<(String, String)> {
     .collect()
 }
 
-const TEXTS: [(&str, &str, bool); 22] = [
+const TEXTS: [(&str, &str, bool); 28] = [
     ("nothing", "", false),
     ("spaces", "  ", false),
     ("a line feed and a tab", "\n\t", false),
@@ -311,7 +311,11 @@ const TEXTS: [(&str, &str, bool); 22] = [
     ("a byte order mark", "\u{feff}", false),
     ("only punctuation", "-- ...", false),
     ("a word with a null in it", "wo\0rd", false),
-    ("a word with a carriage return", "word\r\n", false),
+    ("a word and a carriage return", "word\r", false),
+    ("a carriage return in a word", "wo\rrd", false),
+    ("a line feed, then a carriage return", "word\n\r", false),
+    ("two carriage returns and a line feed", "word\r\r\n", false),
+    ("only a Windows line end", "\r\n", false),
     ("a word with a late control character", "wo\u{85}rd", false),
     ("a Hangul filler", "\u{3164}", false),
     ("a halfwidth Hangul filler", "\u{ffa0}", false),
@@ -321,6 +325,8 @@ const TEXTS: [(&str, &str, bool); 22] = [
     ("one non-Latin letter", "\u{436}", false),
     ("a word in another script", "\u{7406}\u{7531}", false),
     ("one digit", "7", true),
+    ("a Windows line end last", "word\r\n", true),
+    ("Windows lines", "It stops.\r\n\r\nCheck it first.", true),
     (
         "a line feed, a tab, a non-Latin letter and a digit",
         "one:\n\t\u{65e5} 7",
@@ -328,7 +334,7 @@ const TEXTS: [(&str, &str, bool); 22] = [
     ),
 ];
 
-const PATHS: [(&str, &str, bool); 24] = [
+const PATHS: [(&str, &str, bool); 44] = [
     ("nothing", "", false),
     ("spaces", "   ", false),
     ("a tab", "\t", false),
@@ -348,11 +354,35 @@ const PATHS: [(&str, &str, bool); 24] = [
     ("an empty part", "src//a.rs", false),
     ("an empty first part", "/src/a.rs", false),
     ("an empty last part", "src/", false),
+    ("two slashes only", "//", false),
+    ("only one dot", ".", false),
+    ("a two dot part last", "src/..", false),
+    ("a space after a part", "src /a.rs", false),
+    ("a space before a part", "src/ a.rs", false),
+    ("a part of spaces", "src/   /a.rs", false),
+    ("a space of no width", "\u{200b}", false),
+    ("a byte order mark first", "\u{feff}src/a.rs", false),
+    ("a space of no width last", "src/a.rs\u{200b}", false),
+    ("a Hangul filler", "\u{3164}", false),
+    ("a halfwidth Hangul filler", "\u{ffa0}", false),
+    ("a blank Braille pattern", "\u{2800}", false),
+    ("a line separator", "src/a\u{2028}b.rs", false),
+    ("a paragraph separator", "src/a\u{2029}b.rs", false),
+    ("a space that does not break first", "\u{a0}src/a.rs", false),
+    ("a wide space last", "src/a.rs\u{3000}", false),
+    ("a drive letter", "C:/src/a.rs", false),
+    ("a drive letter and no slash", "C:src/a.rs", false),
+    ("a non-Latin letter and a digit", "\u{65e5}/7.rs", false),
     ("a plain path", "src/a.rs", true),
+    ("one letter", "a", true),
     ("a name with a dot first", ".github/a.yml", true),
     ("a name with three dots", "src/...a", true),
     ("a space in a name", "src/a b.rs", true),
-    ("a non-Latin letter and a digit", "\u{65e5}/7.rs", true),
+    (
+        "a route with marks",
+        "app/(shop)/[...id]/@side/$x.tsx",
+        true,
+    ),
 ];
 
 fn text_fault(field: &str) -> String {
@@ -402,7 +432,7 @@ fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
 #[test]
 fn each_text_and_each_path_of_a_reply_follows_its_rule() {
     let rows = value_rows();
-    assert_eq!(rows.len(), 22 * 3 + 24 * 2);
+    assert_eq!(rows.len(), 28 * 3 + 44 * 2);
     let mut wrong = vec![];
     for (name, text, fault) in rows {
         let said = said(Reply::from_json(&text));
@@ -429,7 +459,7 @@ fn a_reply_reads_the_same_through_each_door() {
         );
         rows += 1;
     }
-    assert_eq!(rows, 11 + 8 + 5 + 114);
+    assert_eq!(rows, 11 + 8 + 5 + 172);
 }
 
 #[test]
@@ -491,6 +521,49 @@ fn a_decline_settles_an_open_must_fix_only_with_a_readable_reason() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_good_text_is_kept_as_it_was_given() -> Result<(), Box<dyn Error>> {
+    for (name, text, _) in TEXTS.iter().filter(|(_, _, good)| *good) {
+        let json = serde_json::json!(text);
+        let decline = Decline::new(number(1), text.to_string())?;
+        assert_eq!(decline.reason(), *text, "{name}");
+        let read: Decline = serde_json::from_str(&format!(r#"{{"point":1,"reason":{json}}}"#))?;
+        assert_eq!(read, decline, "{name}");
+        let reply = FINDING
+            .replace(r#""claim":"c""#, &format!(r#""claim":{json}"#))
+            .replace(r#""trigger":"t""#, &format!(r#""trigger":{json}"#))
+            .replace(r#""remedy":"r""#, &format!(r#""remedy":{json}"#));
+        let finding: Finding = serde_json::from_str(&reply)?;
+        let kept = [finding.claim(), finding.trigger(), finding.remedy()];
+        assert_eq!(kept, [*text; 3], "{name}");
+    }
+    Ok(())
+}
+
+const PATH_SET: &str =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-+@~#%=,()[]{}!$&'";
+
+#[test]
+fn a_file_name_holds_only_the_characters_of_the_closed_set() {
+    let bad = |name: String| matches!(Place::new(name, None), Err(Fault::BadPath(_)));
+    let mut good = 0;
+    for c in '\0'..=char::MAX {
+        if PATH_SET.contains(c) {
+            good += 1;
+            assert!(!bad(format!("src/a{c}b.rs")), "{c:?} is in the set");
+        } else {
+            let names = [
+                format!("{c}"),
+                format!("{c}a.rs"),
+                format!("a.rs{c}"),
+                format!("a{c} b.rs"),
+            ];
+            assert!(names.map(bad) == [true; 4], "{c:?} is not in the set");
+        }
+    }
+    assert_eq!(good, 83);
 }
 
 #[test]
