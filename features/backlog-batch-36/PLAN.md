@@ -1,6 +1,6 @@
 # Write the test shard times from three runs
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -92,27 +92,27 @@ Authority: Autonomous — the brief authorizes local checks, a plan commit, a da
 
 ## Acceptance + steps
 
-- [ ] Logic: `shard-times` takes more than one run folder and joins them by the mean (brief, step 1) → `tests/test_shard_workflow.py::test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has`
-- [ ] Logic: No stop rule of steps 1 and 2 applied (brief, steps 1 and 2) → N/A — `shard-times` takes more than one folder, and each of the three run folders holds 12 jobs (`before.log`).
-- [ ] Logic: Each run folder holds all 12 jobs, and the measures before the change are in a log (brief, steps 2 and 3) → N/A — the reports belong to hosted runs, and the repository does not hold them (`before.log`).
-- [ ] Logic: The 12 job loads before and after the change are in this plan and in logs (brief, step 4) → N/A — see the table in Repository context, `before.log` and `after.log`.
-- [ ] Logic: The data file holds, for each file, the mean of the runs that have a time for it (brief and ruling) → N/A — a data refresh has no honest failing test. `shard-times` printed `Wrote 598 weights to hard-eng.shard-times.json: 598 from times, 0 scaled by size, 0 removed.` (`shard-times.log`).
-- [ ] Logic: A run judges a weight set only when it did not help to make that set (coordinator ruling) → N/A — see the replay table.
-- [ ] Logic: On runs A and B the heaviest job list with the "other 2" weights is lower than with the committed weights (coordinator ruling of 21 Dec 2026) → N/A — the proof is the replay table, from hosted reports (`replay.log`).
-- [ ] Logic: The plan gives the heaviest list divided by the mean list for each run and weight set (coordinator ruling) → N/A — see the replay table (`ratios.log`).
-- [ ] Logic: Row C is a stated limit, because the committed weights are that run's own times (coordinator ruling) → N/A — see Risks + recovery.
-- [ ] Logic: The limit that run B used more worker time than A or C, cause not checked, is in the plan and the PR text (coordinator ruling) → N/A — see Risks + recovery and read the PR text.
-- [ ] Logic: The splitter reads the weights, and each test file that reads the weights passes with its own `--basetemp` (brief, step 7). A search of `tests/` for the file name, `shard_weights` and `SHARD_TIMES` finds two test files → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly`, `tests/test_shard_workflow.py::test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_shards`, `tests/test_shard_workflow.py::test_shard_weights_balance_by_committed_times_and_scale_unknown_files` and `tests/test_shard_local.py::test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguous`
-- [ ] Logic: Add no test only to fill a row, and weaken no check (brief, step 7) → N/A — inspect the branch diff: it holds the plan and the data file only.
-- [ ] Logic: The data commit changes only the data file, every other commit changes only the plan, and each commit message has `Refs #1494` (brief, step 6) → N/A — inspect each commit.
-- [ ] Logic: The static, quick and rest checks exit 0, the commit-order check prints `order: None` and the PR text prints PASS (brief, steps 8 and 9) → N/A — run each command and read its exit code.
-- [ ] Logic: The branch holds at most 5 commits, with no push, pull request or `challenge` run by the builder (brief and both rulings) → N/A — count the commits over `origin/develop`.
-- [ ] Logic: The builder rebases once, on the coordinator's order, and keeps a branch at the old head (coordinator note after review round 1) → N/A — see `rebase.log` and the list of branches.
-- [ ] Logic: Each number in the plan and the PR text has a line in a log or a source file (coordinator note after review round 1) → N/A — see `numbers.md` in the batch records.
-- [ ] Logic: The plan, commit messages and PR text name no project, client or person and no local path (brief, rules) → N/A — read each one; the repository is public.
-- [ ] Logic: The static, quick and rest checks take the shared lock, and a run of up to five test files takes none (brief, step 8, and second ruling) → N/A — read the commands of the run.
-- [ ] Logic: One read-only second reader reads only this plan and the four sources (second ruling) → N/A — see the `Reviewer:` line.
-- [ ] Logic: The PR text has a summary first with `Refs #1494`, two diagrams, the replay numbers, folded limits, `Undo:` and `Not checked:` (brief, step 9) → N/A — read the PR text; the `pr-text` check does not prove each part.
+- [x] Logic: `shard-times` takes more than one run folder and joins them by the mean (brief, step 1) → `tests/test_shard_workflow.py::test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has`
+- [x] Logic: No stop rule of steps 1 and 2 applied (brief, steps 1 and 2) → N/A — `shard-times` takes more than one folder, and each of the three run folders holds 12 jobs (`before.log`).
+- [x] Logic: Each run folder holds all 12 jobs, and the measures before the change are in a log (brief, steps 2 and 3) → N/A — the reports belong to hosted runs, and the repository does not hold them (`before.log`).
+- [x] Logic: The 12 job loads before and after the change are in this plan and in logs (brief, step 4) → N/A — see the table in Repository context, `before.log` and `after.log`.
+- [x] Logic: The data file holds, for each file, the mean of the runs that have a time for it (brief and ruling) → N/A — a data refresh has no honest failing test. `shard-times` printed `Wrote 598 weights to hard-eng.shard-times.json: 598 from times, 0 scaled by size, 0 removed.` (`shard-times.log`).
+- [x] Logic: A run judges a weight set only when it did not help to make that set (coordinator ruling) → N/A — see the replay table.
+- [x] Logic: On runs A and B the heaviest job list with the "other 2" weights is lower than with the committed weights (coordinator ruling of 21 Dec 2026) → N/A — the proof is the replay table, from hosted reports (`replay.log`).
+- [x] Logic: The plan gives the heaviest list divided by the mean list for each run and weight set (coordinator ruling) → N/A — see the replay table (`ratios.log`).
+- [x] Logic: Row C is a stated limit, because the committed weights are that run's own times (coordinator ruling) → N/A — see Risks + recovery.
+- [x] Logic: The limit that run B used more worker time than A or C, cause not checked, is in the plan and the PR text (coordinator ruling) → N/A — see Risks + recovery and read the PR text.
+- [x] Logic: The splitter reads the weights, and each test file that reads the weights passes with its own `--basetemp` (brief, step 7). A search of `tests/` for the file name, `shard_weights` and `SHARD_TIMES` finds two test files → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly`, `tests/test_shard_workflow.py::test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_shards`, `tests/test_shard_workflow.py::test_shard_weights_balance_by_committed_times_and_scale_unknown_files` and `tests/test_shard_local.py::test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguous`. On `3e8eed19f` the two files passed 66 and 18 tests (`final-test_shard_workflow.log`, `final-test_shard_local.log`).
+- [x] Logic: Add no test only to fill a row, and weaken no check (brief, step 7) → N/A — inspect the branch diff: it holds the plan and the data file only.
+- [x] Logic: The data commit changes only the data file, every other commit changes only the plan, and each commit message has `Refs #1494` (brief, step 6) → N/A — inspect each commit.
+- [x] Logic: The static, quick and rest checks exit 0, the commit-order check prints `order: None` and the PR text prints PASS (brief, steps 8 and 9) → N/A — each command ran on `3e8eed19f` with exit 0 (`counts.log`, `final-order.log`, `final-pr-text.log`).
+- [x] Logic: The branch holds at most 5 commits, with no push, pull request or `challenge` run by the builder (brief and both rulings) → N/A — count the commits over `origin/develop`.
+- [x] Logic: The builder rebases once, on the coordinator's order, and keeps a branch at the old head (coordinator note after review round 1) → N/A — see `rebase.log` and the list of branches.
+- [x] Logic: Each number in the plan and the PR text has a line in a log or a source file (coordinator note after review round 1) → N/A — see `numbers.md` in the batch records.
+- [x] Logic: The plan, commit messages and PR text name no project, client or person and no local path (brief, rules) → N/A — read each one; the repository is public.
+- [x] Logic: The static, quick and rest checks take the shared lock, and a run of up to five test files takes none (brief, step 8, and second ruling) → N/A — read the commands of the run.
+- [x] Logic: One read-only second reader reads only this plan and the four sources (second ruling) → N/A — see the `Reviewer:` line.
+- [x] Logic: The PR text has a summary first with `Refs #1494`, two diagrams, the replay numbers, folded limits, `Undo:` and `Not checked:` (brief, step 9) → N/A — read the PR text; the `pr-text` check does not prove each part.
 
 ## Baseline + execution
 
@@ -138,12 +138,14 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — a replay of measured file times supports the split. The tests and gates run after the data commit.
+Result: Passed
+Evidence: On `3e8eed19f`, the head before the last plan commit: `tests/test_shard_workflow.py` passed 66 tests and `tests/test_shard_local.py` passed 18; `check --static` passed 5 gates, `check --quick` 7 and `check --shard rest` 22, each with exit 0 (`counts.log`); the commit order check printed `order: None` (`final-order.log`); `pr-text` printed PASS. A replay of measured file times supports the split (Repository context).
+Review: two rounds by another model family. Round 1 on `2639ad265` had 3 `must fix` lines for two numbers with no log, and 2 `worth fixing` lines on wording (`review-2639.txt`). All were on text of this branch; none was on the data file, and the record gives no other origin. Round 2 on `3e8eed19f` is clean, with no open finding (`review-3e8e.txt`).
+Hook work: N/A — no hook code changes; the branch changes only the data file and this plan.
 E2E: N/A — no user journey changes.
 Real service: N/A — the split reads a local data file and calls no outside service.
 AI calls: N/A — no model calls.
-Retro: Pending — written before Complete.
+Retro: The rule of step 4 judged the committed weights on the run that made them, so the build stopped → None — the rule was in a one-time brief, not in this repository; the coordinator ruling replaced it. The Ready check refused the plan because no second reader had run and the brief forbade one → `tests/test_plan_coverage.py::test_a_ready_plan_fails_on_a_gap_in_its_coverage_part` (HE-SOURCE-COVERAGE). The same run refused one coverage row whose words differed in one capital letter → the same test. The second reader found 17 points in the draft → `.hooks/plan_coverage.py` requires that reader (HE-SOURCE-COVERAGE). Review round 1 found numbers that their cited logs did not hold and two claims that were too wide → `.agents/skills/code-review/references/review.md`, whose Claims line makes the review test each claim against observed results. The repair then found that the cited download logs were empty → the same review line.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
