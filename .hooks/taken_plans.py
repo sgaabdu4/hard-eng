@@ -1,12 +1,26 @@
 """The plans that a branch took unchanged from another branch. A Stop loads this module only after a check refused the turn and no gate failed."""
 
 import subprocess
+from collections.abc import Callable
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 
-from project_files import git_folder
+from dependency_graph import impact_inputs
+from gate_config import (
+    Group,
+    JsonObject,
+    affected_groups,
+    changed_files,
+    config_groups,
+    parse_config,
+)
+from project_files import KEPT, LEFT_OUT, git_folder, kept_text
 
 MADE_FROM = "branch: Created from "
+REFUSED_AFTER_GATES, REFUSED_BEFORE_GATES = 3, 4
+SECOND_LOOKS = {REFUSED_AFTER_GATES: "passed", REFUSED_BEFORE_GATES: "owed"}
 NO_POLICY = ("origin/main", "main", "origin/HEAD", "master")
 
 
@@ -146,17 +160,115 @@ def unchanged_plans(root: Path, texts: dict[str, str]) -> Unchanged:
 
 def taken_plans(root: Path) -> set[str]:
     """The names of the plans that this branch took unchanged from another branch, without each one that an own step or a Draft step names as its parent; none when Git, a log or a plan cannot be read."""
-    from plan_parent import parent_name, plan_text
+    from plan_parent import parent_name
     from plans import plan_files
 
     try:
         texts = {
-            path.relative_to(root).as_posix(): plan_text(path)
+            path.relative_to(root).as_posix(): path.read_text()
             for path in plan_files(root)
         }
         taken, same = unchanged_plans(root, texts)
-        own = [parent_name(root / name) for name in texts if taken and name not in same]
+        own = [
+            parent_name(root / name, text)
+            for name, text in texts.items()
+            if taken and name not in same
+        ]
     except (OSError, ValueError, subprocess.SubprocessError):
         return set()
     parents = {Path(name).as_posix().lower() for name in own if name}
     return {name for name in taken if name.lower() not in parents}
+
+
+def hide(root: Path) -> bool:
+    """Hide the taken plans from each later listing of this process; whether there is one."""
+    LEFT_OUT.update(taken_plans(root))
+    return bool(LEFT_OUT)
+
+
+class Again(NamedTuple):
+    """The second look of a Stop, with the taken plans hidden: the word for its check, and what the first look saw."""
+
+    word: str
+    verified: JsonObject
+    files: dict[str, str]
+
+    def require_same(self, files: dict[str, str]) -> None:
+        shown = {name: self.files[name] for name in self.files.keys() - LEFT_OUT}
+        if files != shown:
+            raise ValueError("a file changed after the first look")
+
+    def stop(self) -> NoReturn:
+        raise BlockingIOError("another check holds the lock of this checkout")
+
+    def check(
+        self,
+        root: Path,
+        files: dict[str, str],
+        run: Callable[[str], tuple[int, str]],
+    ) -> tuple[int, str]:
+        """The second check. After `passed` the first look ran the gates, so the words of a quick pass are true for the turn, and the check itself cannot print them."""
+        from plans import QUICK_PASS, planning_only
+
+        returncode, output = run(self.word)
+        if returncode or self.word != "passed" or planning_only(root, set(files)):
+            return returncode, output
+        return returncode, f"{output}\n{QUICK_PASS}"
+
+
+def unread_pictures(root: Path, base: str, groups: list[Group]) -> set[str]:
+    """The changed pictures beside a hidden plan that no package reads: the first check left them out as part of a plan."""
+    from plans import is_plan_capture
+
+    folders = {Path(name).parent for name in LEFT_OUT} - {Path(".")}
+    inputs = [prefix for group in groups for prefix in impact_inputs(group)]
+    return {
+        name
+        for name in changed_files(root, base) or ()
+        if is_plan_capture(name, folders)
+        and not any(Path(name).is_relative_to(prefix) for prefix in inputs)
+    }
+
+
+def owed_gates(root: Path, base: str | None, groups: list[Group]) -> list[Group]:
+    """The gates of `groups` that the first check of this Stop did not select. Only a picture beside a hidden plan selects more than it did, so one more selection without such pictures gives the gates that ran."""
+    every = config_groups(parse_config(kept_text(root / "hard-eng.gates.json")))
+    pictures = unread_pictures(root, base, every) if base else set()
+    if not pictures:
+        return []
+    names = (changed_files(root, base) or set()) - pictures
+    with redirect_stdout(StringIO()):
+        first = affected_groups(root, every, base, prove_update=True, names=names)
+    ran = {(group["path"], gate["name"]) for group in first for gate in group["checks"]}
+    return [
+        {
+            **group,
+            "checks": [
+                gate
+                for gate in group["checks"]
+                if (group["path"], gate["name"]) not in ran
+            ],
+        }
+        for group in groups
+    ]
+
+
+def second_look(
+    root: Path,
+    found: tuple[int, JsonObject, dict[str, str]],
+    seen: list[tuple[str, list[str], str]],
+    look: Callable[[Again], JsonObject],
+) -> JsonObject | None:
+    """The answer of the same Stop with the taken plans hidden. None, so that the first answer stays, when no plan is taken, and when the second look meets a changed file, an error of Git or a time limit."""
+    returncode, verified, files = found
+    if returncode not in SECOND_LOOKS or not hide(root):
+        return None
+    kept = KEPT.get("listings", {})
+    kept.clear()
+    try:
+        return look(Again(SECOND_LOOKS[returncode], verified, files))
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        del seen[1:]
+        kept.clear()
+        LEFT_OUT.clear()
+        return None

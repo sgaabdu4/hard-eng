@@ -67,7 +67,7 @@ def project(root: Path, files: dict[str, str], gate: str = "") -> Path:
     config = json.loads(gates.read_text())
     config["shared"][0]["role"] = "lint"
     gates.write_text(json.dumps(config))
-    (root / ".git/info/exclude").write_text(".hard-eng/\n__pycache__/\n")
+    (root / ".git/info/exclude").write_text(".hard-eng/\n__pycache__/\ncoverage/\n")
     write(root, {"a.py": "value = 1\n"} | files)
     commit(root, "the base")
     add_origin(root)
@@ -96,11 +96,12 @@ class Answer(NamedTuple):
 
 
 def stop(root: Path, payload: JsonObject) -> Answer:
-    """What Stop answers; times, paths, commit IDs and the memory note are left out, because they differ from run to run."""
+    """What Stop answers; times, paths, commit IDs and the memory note are left out, because they differ from run to run, and so are the lines of the gates that passed, which the second look does not run again."""
     shown = agent_hooks.completion(root, payload, "claude")
     words = str(shown.get("reason") or shown.get("systemMessage"))
     words = re.sub(r"(?s)Gate peak memory .*?\n}\n?", "", words.replace(str(root), "R"))
     words = re.sub(r"\d+\.\d+s|\b[0-9a-f]{7,40}\b", "X", words)
+    words = re.sub(r"(?m)^(?:CHECK|OUTPUT|PASS) .*\n", "", words)
     return Answer("blocks" if shown.get("decision") == "block" else "passes", words)
 
 
@@ -542,12 +543,18 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
     shown = stop(root, payload)
     assert shown == ("passes", QUICK)
     assert Counter(seen.read_text().split()) == runs
+    if row == "a picture that no package reads":
+        again = quick_check(root, "--quick", "--stop-look", "passed")
+        assert "Hard Eng: gates run in this look: 1." in again.stdout
+        assert " checks passed" not in again.stdout
 
 
-def quick_check(root: Path, *words: str) -> subprocess.CompletedProcess[str]:
+def quick_check(
+    root: Path, *words: str, python: str = sys.executable
+) -> subprocess.CompletedProcess[str]:
     base = git(root, "rev-parse", "main")
     return subprocess.run(
-        [sys.executable, ".hooks/hard-eng.py", "check", "--base", base, *words],
+        [python, ".hooks/hard-eng.py", "check", "--base", base, *words],
         cwd=root,
         capture_output=True,
         text=True,
@@ -594,7 +601,22 @@ def test_only_the_check_of_a_stop_has_its_own_exit_codes(
     assert plain.returncode == min(code, 1), plain.stderr
 
 
-ALONE = "need `--quick` alone"
+def test_the_exit_code_of_a_refusal_passes_through_the_restart_with_uv(
+    tmp_path: Path,
+) -> None:
+    """A new environment has no YAML reader, so the check starts itself again with uv."""
+    bare = tmp_path / "bare"
+    make = [sys.executable, "-m", "venv", "--without-pip", str(bare)]
+    subprocess.run(make, check=True)
+    root = project(tmp_path / "project", {})
+    git(root, "switch", "-qc", "helper")
+    write(root, SMALL | UNFINISHED)
+    words = ("--quick", "--stop-look", "first")
+    run = quick_check(root, *words, python=str(bare / "bin/python"))
+    assert run.returncode == 3, run.stderr
+
+
+ALONE = "needs `--quick` alone"
 ASKED: dict[str, tuple[list[str], int, str]] = {
     "a path": (["--quick", "--stop-look", TAKEN], 2, "invalid choice"),
     "a glob": (["--quick", "--stop-look", "features/*"], 2, "invalid choice"),
@@ -683,3 +705,16 @@ def test_a_passed_second_look_is_remembered_until_a_file_changes(
     write(root, {"a.py": "value = 3\n"})
     assert stop(root, payload) == ("passes", QUICK)
     assert len(runs) == 4
+
+
+def test_a_printed_rerun_command_does_not_hold_the_stop_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    root = project(tmp_path / "project", {})
+    git(root, "switch", "-qc", "helper")
+    write(root, SMALL | UNFINISHED)
+    plain = quick_check(root, "--quick").stdout
+    asked = quick_check(root, "--quick", "--stop-look", "first").stdout
+    line = next(each for each in plain.splitlines() if " CI repro: " in each)
+    assert line in asked.splitlines()

@@ -129,7 +129,7 @@ def test_the_guard_names_a_reader_that_asks_git_itself(
     root = tmp_path / "project"
     branch(root, "a Python project")
     code = root / f".hooks/{module}.py"
-    own = code.read_text().replace("*left_out()", "")
+    own = code.read_text().replace("*left_out()", "*()")
     assert own != code.read_text()
     code.write_text(own)
     found = readers(root, traced_stop(root, "one", tmp_path / "trace"))

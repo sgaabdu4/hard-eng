@@ -603,7 +603,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     finally:
         CONFIGURED.clear()
     gate_memory.report_peaks(ROOT, related)
-    return result
+    return gate_times.note_run(groups, result)
 
 
 def mark_part(
@@ -700,19 +700,23 @@ def check(
                 workflow_checked=(joining := ci_jobs.merging_in_workflow(shard)),
                 all_groups=gate is not None,
             )
-            groups = process_group.select_gate(
-                quick_groups(
-                    ROOT,
-                    ci_jobs.language_groups(every, languages, config["packages"]),
-                    quick,
-                    installed,
-                    static,
-                    ci_owned,
-                    combined,
+            groups = gate_times.owed(
+                ROOT,
+                base,
+                process_group.select_gate(
+                    quick_groups(
+                        ROOT,
+                        ci_jobs.language_groups(every, languages, config["packages"]),
+                        quick,
+                        installed,
+                        static,
+                        ci_owned,
+                        combined,
+                    ),
+                    gate,
+                    shard,
+                    config["packages"],
                 ),
-                gate,
-                shard,
-                config["packages"],
             )
             timeout = timeout or gate_times.gate_budget(ROOT)
             stage, late = change_size.deferred_stage(
@@ -875,6 +879,7 @@ def check_command(args: "Namespace") -> int:
 
         return commit_secrets_check(ROOT, args.base)
     drop_git_location()
+    gate_times.begin_look(ROOT, args)
     return check(
         base=args.base,
         plan_stage=args.plan_stage,
@@ -918,6 +923,7 @@ def main() -> int:
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
     ci_jobs.add_scope_options(checks)
+    gate_times.add_stop_look(checks)
     if sys.argv[1:2] != ["check"]:
         impacts = commands.add_parser(
             "impact",
@@ -960,7 +966,7 @@ def run() -> None:
         # ssh under `git push` shares this pipe and leaves it non-blocking.
         for stream in (sys.stdout, sys.stderr):
             os.set_blocking(stream.fileno(), True)
-        raise SystemExit(main())
+        raise SystemExit(gate_times.exit_code(main()))
     except (
         ImportError,
         OSError,
@@ -970,7 +976,7 @@ def run() -> None:
         subprocess.SubprocessError,
     ) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
-        raise SystemExit(1) from error
+        raise SystemExit(gate_times.exit_code(1, error)) from error
     finally:
         if (
             sys.argv[1:2] == ["check"]

@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import typing
@@ -13,6 +14,9 @@ from pathlib import Path
 
 from gate_config import Gate, Group, JsonValue
 from project_files import KEPT, keep
+
+if typing.TYPE_CHECKING:
+    from argparse import ArgumentParser, Namespace
 
 MIB = 1024**2
 PEAKS_FILE = "hard-eng.gate-peaks.json"
@@ -26,6 +30,59 @@ COMMON_FOLDER_LOCK = threading.Lock()
 STOPPED_AT_LIMIT: set[str] = set()
 MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
+STOP_LOOK: list[str] = []
+GATES_FAILED: list[bool | None] = []
+
+
+def add_stop_look(checks: "ArgumentParser") -> None:
+    checks.add_argument(
+        "--stop-look",
+        choices=("first", "owed", "passed"),
+        help="The Stop hook's own checks: a refusal with no failed gate has its own exit code; `owed` and `passed` leave out the plans that the branch took unchanged from another branch, and after `passed` no gate runs again",
+    )
+
+
+def begin_look(root: Path, args: "Namespace") -> None:
+    look = getattr(args, "stop_look", None)
+    if look is None:
+        return
+    if look != "first":
+        if args.static or not args.quick:
+            raise ValueError(
+                f"`--stop-look {look}` needs `--quick` alone; only the Stop hook uses it"
+            )
+        from taken_plans import hide
+
+        hide(root)
+    STOP_LOOK[:] = [look]
+    # A printed rerun command repeats these words, and a person has no use for this option.
+    if "--stop-look" in sys.argv:
+        at = sys.argv.index("--stop-look")
+        del sys.argv[at : at + 2]
+
+
+def owed(root: Path, base: str | None, groups: list[Group]) -> list[Group]:
+    """The groups with the gates that this check owes: after `passed` only those that the first check of the Stop did not select."""
+    if STOP_LOOK != ["passed"]:
+        return groups
+    from taken_plans import owed_gates
+
+    return owed_gates(root, base, groups)
+
+
+def note_run(groups: list[Group], failed: bool | None) -> bool | None:
+    GATES_FAILED[:] = [failed for group in groups if group["checks"]][:1]
+    return failed
+
+
+def exit_code(code: int, error: Exception | None = None) -> int:
+    """In the check that Stop starts, a refusal with no failed gate has one code when gates ran and passed, and another when none ran; each other fault keeps its code."""
+    refused = code and STOP_LOOK and isinstance(error, ValueError | None)
+    if not refused or GATES_FAILED not in ([], [False]):
+        return code
+    from taken_plans import REFUSED_AFTER_GATES, REFUSED_BEFORE_GATES
+
+    return REFUSED_AFTER_GATES if GATES_FAILED else REFUSED_BEFORE_GATES
 
 
 def print_covered(gate: Gate, started: float) -> None:

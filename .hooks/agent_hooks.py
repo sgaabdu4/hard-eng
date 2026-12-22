@@ -9,19 +9,25 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
 from project_files import (
     GIT_LISTING,
+    LEFT_OUT,
     NIGHTLY_UNCONFIGURED,
     PROBLEMS_HEADER,
     keeping,
     left_out,
     problem_note,
 )
+
+if TYPE_CHECKING:
+    from taken_plans import Again
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -625,7 +631,9 @@ def check_words(base: str, building: bool) -> list[str]:
     return ["check", "--quick", "--base", base, *stage]
 
 
-def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
+def run_check(
+    root: Path, base: str, building: bool, look: str = "first"
+) -> tuple[int, str]:
     import tempfile
 
     with tempfile.TemporaryFile() as log:
@@ -645,6 +653,8 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
                     sys.executable,
                     str(root) + "/.hooks/hard-eng.py",
                     *check_words(base, building),
+                    "--stop-look",
+                    look,
                 ],
                 cwd=root,
                 stdout=log,
@@ -790,8 +800,12 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
         return output
     if output is None:
         seen: list[tuple[str, list[str], str]] = []
-        output = checked_session(root, payload, agent, seen)
-        output = with_turn_problems(payload, output, root, seen[0] if seen else None)
+        try:
+            output = checked_session(root, payload, agent, seen)
+            session = seen[-1] if seen else None
+            output = with_turn_problems(payload, output, root, session)
+        finally:
+            LEFT_OUT.clear()
     if not (note := problem_note(root)):
         return output
     note, shown = note.rstrip("\n"), output.get("systemMessage")
@@ -803,6 +817,7 @@ def checked_session(
     payload: JsonObject,
     agent: str | None,
     seen: list[tuple[str, list[str], str]],
+    again: "Again | None" = None,
 ) -> JsonObject:
     from plans import planning_feedback, planning_only
     from project_files import background
@@ -823,6 +838,8 @@ def checked_session(
             ).strip()
         (base, head, point), start = session_scope(root, base, recorded), base
         current = dirty_files(root, base, others)
+        if again:
+            again.require_same(current)
         names = [name for name, digest in current.items() if before.get(name) != digest]
         if recorded and state and (siblings := live_siblings(state)):
             from shared_checkout import later_notice
@@ -846,8 +863,10 @@ def checked_session(
         tip = None if any(others()) else head
         base = compared_with(root, base, point, others())
         scope = (base, current, names, notice, tip)
-        return checked_changes(root, payload, state, agent, scope)
+        return checked_changes(root, payload, state, agent, scope, seen, again)
     except failures as error:
+        if again:
+            raise
         return {
             "decision": "block",
             "reason": f"Verification could not run: {str(error).rstrip('. ')}. Report it; repair only within the authorized task. No new authority.",
@@ -860,34 +879,46 @@ def checked_changes(
     state: Path | None,
     agent: str | None,
     scope: tuple[str, dict[str, str], list[str], str, str | None],
+    seen: list[tuple[str, list[str], str]],
+    again: "Again | None",
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
     from plans import SMALL_SIZE, build_in_progress
     from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
-    from turn_text import last_message, passed_notice, show_decisions, small_pass
+    from turn_text import (
+        held_elsewhere,
+        last_message,
+        passed_notice,
+        show_decisions,
+        small_pass,
+    )
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
     building = not SHIP_CLAIM.search(last_message(payload)) and build_in_progress(
         root, set(changed)
     )
-    verified: JsonObject = {
-        "base": base,
-        "files": dict(current),
-        "building": building,
-    }
+    verified: JsonObject = (
+        again.verified
+        if again
+        else {"base": base, "files": dict(current), "building": building}
+    )
     if (saved := last_check(state)) and (kept := kept_reply(root, saved, verified)):
         return kept
     held, passed, lock = lock_and_pass(root)
     if held:
-        step = "check --plan-stage Ready" if building else "check"
-        return {
-            "decision": "block",
-            "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
-        }
+        return again.stop() if again else held_elsewhere(building)
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
-        returncode, output = run_check(root, base, building)
+        run = partial(run_check, root, base, building)
+        returncode, output = again.check(root, current, run) if again else run()
+        look = partial(checked_session, root, payload, agent, seen)
+        if returncode > 2 and not again:
+            from taken_plans import second_look
+
+            found = (returncode, verified, current)
+            if answer := second_look(root, found, seen, look):
+                return answer
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
