@@ -202,7 +202,7 @@ def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None
 
 UNREAD = {"deno.json": "{}\n", "setup.cfg": "[metadata]\n"}
 VERSION_ONLY = "needs a plan unless only dependency versions change"
-KEPT = ". With a plan, only version updates and lock files stay exempt from debt fixes"
+KEPT = ". A pull request with only a plan, version updates and lock files owes no debt fixes"
 SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
 
 
