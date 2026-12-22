@@ -1,7 +1,6 @@
 """Images whose measure record at the head holds findings: code fails them, so the reviewer never gets them."""
 
 from collections.abc import Collection, Mapping, Sequence
-from functools import cache
 from pathlib import Path
 from typing import cast
 
@@ -67,19 +66,19 @@ def new_drift(
     from ui_regress import _base_record, clean_records
 
     items = clean_records(evidence)
-    screens = {str(record["image"]): record for record in records}
-
-    @cache
-    def base_parts(image: str) -> list[Mapping[str, object]]:
-        head = screens[image]
-        base = _base_record(commits, _stem(head), head, items, require_ancestor=True)
-        return measured_parts(base or {})
+    base_parts = {
+        str(record["image"]): measured_parts(
+            _base_record(commits, _stem(record), record, items, require_ancestor=True)
+            or {}
+        )
+        for record in records
+    }
 
     def old(
         key: object, pair: Mapping[str, Slots], drifted: set[tuple[str, int]]
     ) -> bool:
         for image, now in pair.items():
-            before = slot_values([p for p in base_parts(image) if p.get("key") == key])
+            before = slot_values([p for p in base_parts[image] if p.get("key") == key])
             if any(before.get(slot) != now[slot] for slot in drifted):
                 return False
         return True
