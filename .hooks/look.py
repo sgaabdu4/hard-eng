@@ -778,7 +778,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
-    kept = kept_verdict(root, head, run, old)
+    kept = kept_verdict(root, head, run, old, same, start)
     links = rename_links(root, head, point, list(zip(names, digests, strict=True)))
     deltas, wanted = design_deltas(
         root, head, point, run, keyed, design_digest, args.all, links
