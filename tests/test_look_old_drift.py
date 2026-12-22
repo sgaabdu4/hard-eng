@@ -60,13 +60,19 @@ def redrawn(
     base: Pages,
     head: Pages,
     wide: Pages | None = None,
+    taken: str = "",
 ) -> tuple[Path, list[Path]]:
-    """A branch whose UI change drew each head page again; the base capture of each page has the file name of another page. `wide` replaces the head parts at the largest width."""
+    """A branch whose UI change drew each head page again; the base capture of each page has the file name of another page. `wide` replaces the head parts at the largest width. `taken` puts the base captures at another commit with the files of the base: `sibling`, a commit off the base branch, or `branch`, a commit of this branch before its UI change."""
     clear_ci(monkeypatch)
     root = web_change_repo(
         tmp_path / "app", ux=surface_ux("/a, /b and /c"), design=DESIGN
     )
     point = git(root, "rev-parse", "origin/main").strip()
+    copy = ("commit-tree", "-m", "a copy", "-p")
+    if taken:
+        point = git(root, *copy, point, f"{point}^{{tree}}").strip()
+    if taken == "branch":
+        git(root, "update-ref", "HEAD", git(root, *copy, point, "HEAD^{tree}").strip())
     names = {"a": "b", "b": "c", "c": "a"}
     images = []
     for width in WIDTHS:
@@ -144,12 +150,14 @@ class Story:
     at: str = "Name"
     wide: Pages = field(default_factory=dict)
     dirty: bool = False
+    taken: str = ""
 
 
 STORIES = {
     "both pages keep their values": Story(OLD, OLD, None),
     "a new value on the first page": Story(OLD, OLD | {"a": [button(30)]}, ("a", "b")),
     "a new value on the second page": Story(OLD, OLD | {"b": [button(4)]}, ("a", "b")),
+    "a new value 1 px from its base": Story(OLD, OLD | {"a": [button(23)]}, ("a", "b")),
     "new values on both pages": Story(
         OLD, {"a": [button(30)], "b": [button(4)]}, ("a", "b")
     ),
@@ -192,6 +200,10 @@ STORIES = {
     ),
     "a base capture with no parts": Story(OLD | {"a": []}, OLD, ("a", "b")),
     "a base capture from a dirty tree": Story(OLD, OLD, ("a", "b"), dirty=True),
+    "base captures at a sibling commit": Story(OLD, OLD, ("a", "b"), taken="sibling"),
+    "base captures at a later commit of the branch": Story(
+        OLD, OLD, ("a", "b"), taken="branch"
+    ),
 }
 
 
@@ -203,7 +215,9 @@ def test_only_a_pair_with_its_base_values_is_old(
     capsys: pytest.CaptureFixture[str],
     story: Story,
 ) -> None:
-    root, images = redrawn(tmp_path, monkeypatch, story.base, story.head, story.wide)
+    root, images = redrawn(
+        tmp_path, monkeypatch, story.base, story.head, story.wide, story.taken
+    )
     if story.dirty:
         for path in (root / ".hard-eng/browser").glob("*-old-*.json"):
             path.write_text(json.dumps(json.loads(path.read_text()) | {"dirty": True}))
