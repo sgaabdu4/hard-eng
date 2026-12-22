@@ -5,6 +5,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import cast
 
 from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
@@ -95,11 +96,27 @@ const UNKNOWN = [
 ];
 const rendered = (el) => { let n = el; while (n && getComputedStyle(n).display === "contents") n = n.parentElement; return !n || n.checkVisibility(); };
 const unknown = (region) => [region, ...region.querySelectorAll("*")].some((el) => { const s = getComputedStyle(el); return rendered(el) && UNKNOWN.some((paints) => paints(el, s)); });
-const busy = {}, busyCounts = {};
+const busy = {}, busyCounts = {}, regions = (window.__heBusy = {});
 for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
-  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || unknown(el);
+  const at = `${el.localName} ${count}`;
+  if (inFirst(el)) busy[at] = filled.has(el) || unknown(el);
+  regions[at] = el;
 }"""
+HIDE_REGION = """(() => {
+const region = window.__heBusy[AT];
+window.__heStyle = region.style.cssText;
+region.style.setProperty("transition", "none", "important");
+region.style.setProperty("opacity", "0", "important");
+return true;
+})()"""
+SHOW_REGION = """(() => {
+const region = window.__heBusy[AT];
+const box = region.getBoundingClientRect();
+const hidden = region.isConnected && getComputedStyle(region).opacity === "0" && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+region.style.cssText = window.__heStyle;
+return hidden;
+})()"""
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -240,8 +257,25 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
     return found + moved + empty_busy(loading)
 
 
+def prove_empty(step: Callable[..., str], held: Frame) -> None:
+    """Keep a busy region as empty only when the picture of the held first screen stays the same, byte for byte, with that region hidden; the pictures show page data, so their folder goes at once, also after a failure."""
+    if not held.get("holds"):
+        return
+    busy = cast(dict[str, bool], held["busy"])
+    for at in [at for at, shows in busy.items() if not shows]:
+        with TemporaryDirectory() as folder:
+            shown, hidden = Path(folder) / "shown.png", Path(folder) / "hidden.png"
+            step("screenshot", str(shown))
+            step("eval", HIDE_REGION.replace("AT", json.dumps(at)))
+            step("screenshot", str(hidden))
+            was_hidden = json.loads(
+                step("eval", SHOW_REGION.replace("AT", json.dumps(at)))
+            )
+            busy[at] = not was_hidden or shown.read_bytes() != hidden.read_bytes()
+
+
 def empty_busy(held: Frame) -> list[Finding]:
-    """Each busy region of the held page's first screen that paints nothing; a thing that the script cannot judge (`UNKNOWN`) counts as painted."""
+    """Each busy region of the held page's first screen that paints nothing; a thing that the script cannot judge (`UNKNOWN`) counts as painted, and `prove_empty` checks the rest."""
     if not held.get("holds"):
         return []
     busy = cast(dict[str, bool], held["busy"])
@@ -337,7 +371,9 @@ def held_page(
             f"close session {session} and capture again"
         )
     loading, found = page_frame(step), measure()
-    return held[0], loading, found, json.loads(step("eval", PAGE_TEXT))
+    text = json.loads(step("eval", PAGE_TEXT))
+    prove_empty(step, loading)
+    return held[0], loading, found, text
 
 
 def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
