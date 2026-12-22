@@ -1,6 +1,6 @@
 # Backlog batch 60: one commit and one review record give one answer (#1772)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -106,39 +106,39 @@ On `develop` 2 of 36 cells differ. With no record at all, each reader says not r
 
 ## Acceptance + steps
 
-- [ ] Regression: the second plain `challenge` on one commit and the push gate and the ship stage give one answer, also after a plan-only commit → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`; fixed files `.hooks/challenge_host.py`, `.hooks/challenge.py` and `.hooks/challenge_label.py`
-- [ ] Logic: a second plain `challenge` on one commit prints the same text and gives the same exit code as the first (rulings, rule R) → `tests/test_challenge_host.py::test_a_host_session_of_the_same_agent_is_marked_as_a_fresh_session`
-- [ ] Logic: after a plan-only commit the first and the second plain `challenge` give one result, and the push gate and the ship stage agree with it (rulings, rule R) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
-- [ ] Logic: for each row of the closed table the plain command, the push gate and the ship stage give the answer of the table, with `closing` set and not set (rulings, rule R) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
-- [ ] Logic: no plain read, gate read or carry lookup changes a record file that existed before it, or the answer of a later read at the same commit (rulings, ruling 3) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
-- [ ] Logic: each `--local` row of the closed table gives the result of `develop` (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
-- [ ] Logic: a plain `challenge` outside an agent session shows a stored record on each read and starts a review only without one (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_plain_command_outside_an_agent_session_reviews_only_without_a_record`
-- [ ] Logic: after a rebase onto a base with a changed file, a same-model result of a big change is not reviewed for the plain command, the push gate and the ship stage (rulings 2, point 3) → `tests/test_challenge_one_answer.py::test_a_rebase_onto_a_changed_base_ends_a_same_model_result_for_each_reader`
-- [ ] Logic: a code change, its revert and then a plan-only commit give not reviewed, not reviewed and reviewed for each reader; a record by another agent stays as on `develop` (rulings 3) → `tests/test_challenge_one_answer.py::test_a_code_change_that_is_reverted_counts_again_with_a_later_plan_edit`
-- [ ] Logic: a later commit that changes a rule file, a design file, a requirements file or a text file is not reviewed for each reader; `README.md` is reviewed (rulings 3) → `tests/test_challenge_one_answer.py::test_a_later_commit_counts_only_with_plain_markdown_docs`
-- [ ] Risks states each case where the sentence says "counts" and the code asks for a new review → N/A — stated limits
-- [ ] Logic: a plain read between two `--local` runs changes no result of the `--local` runs (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
-- [ ] Logic: a second `--local` run tries the other agents first, and the result of another agent replaces the same-model one (rulings, ruling 1) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
-- [ ] Logic: `finished` gives the plain reader the record that a `--local` run made (rulings, ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only`
-- [ ] Logic: `finished` gives the `--local` path nothing after a `--local` run made or showed the record (rulings, ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only`
-- [ ] Logic: a clean same-model result of a big change prints one line at its result label: it is a same-model result, it counts for this commit and for a later commit that differs only in plan files or plain Markdown docs, and any other difference needs a new review (rulings, I4) → `tests/test_challenge_one_answer.py::test_a_clean_same_model_result_of_a_big_change_says_what_it_counts_for`
-- [ ] Logic: a result with findings, of a small change, of a join or by another agent prints no such sentence (rulings, I4) → `tests/test_challenge_one_answer.py::test_a_result_that_does_not_carry_that_way_prints_no_such_sentence` and `tests/test_join_review_workflow.py::test_a_same_model_join_review_does_not_say_that_it_carries`
-- [ ] Logic: a same-model record of a big change still carries over no code change and still does not narrow the next round (brief, I3) → `tests/test_challenge_same_model.py::test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_rebase` and `tests/test_challenge_same_model.py::test_a_same_model_review_of_a_big_change_is_not_an_earlier_review_for_the_next_run` (both exist, no change)
-- [ ] Logic: the tests that exist for the other readers of `once` pass with no change (brief, I3) → `tests/test_join_review_workflow.py::test_a_required_conflict_review_is_reusable` and `tests/test_challenge_same_model.py::test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline` (both exist, no change)
-- [ ] Logic: the plan-only carry test and the later-run test pass with no change (rulings, rule R and ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_clean_review_of_a_big_change_carries_across_plan_only_commits` and `tests/test_challenge_same_model.py::test_a_later_run_tries_the_other_agents_first_and_their_result_replaces_the_same_model_one` (both exist, no change)
-- [ ] The new sentence names no command and no step → N/A — the test of its words holds the full text
-- [ ] The report holds each output that the brief names → N/A — a report, not a behavior
-- [ ] Logic: each row of a record by another agent gives the result of `develop` (brief, I3) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
-- [ ] The code of the push gate and of the ship stage does not change → N/A — the diff to the base shows it
-- [ ] The probe has the columns command and "another agent can run", and 0 `--local` cells change, counted over `--local` runs alone; for the plain command only cells change that were "not reviewed" while the gates said "reviewed", and the second read of a record with findings (rulings, rule R) → N/A — the probe runs the real commands and stays outside the repository
-- [ ] Risks states the squash limit, and its issue text is in the batch folder → N/A — a stated limit
-- [ ] The change adds no process start, file read, import or regex compile to a hook path → N/A — the diff shows it, and the coordinator measures it with `hook_work.py`
-- [ ] Each changed hook file has at most 1,000 lines → N/A — the file size check of static
-- [ ] The branch has at most 11 commits before the closing record of this plan, in the order plan, red, fix, record → N/A — the log shows it
-- [ ] The Reader, one Claude agent run and the blind judge folder are done before the first review, with the expected results in `judge-key.json` only → N/A — model work outside the test suite
-- [ ] The tests by caller, the changed test files with `CI=true`, static, quick and the rest shard pass → N/A — the commands are the proof
-- [ ] The test files that ran in the scratch clone pass in this worktree with submodules (the ten errors were ten tests of one file) → N/A — the command is the proof
-- [ ] Each new test uses its own store folder and stand-in programs → N/A — the `branch` fixture gives both
+- [x] Regression: the second plain `challenge` on one commit and the push gate and the ship stage give one answer, also after a plan-only commit → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`; fixed files `.hooks/challenge_host.py`, `.hooks/challenge.py` and `.hooks/challenge_label.py`
+- [x] Logic: a second plain `challenge` on one commit prints the same text and gives the same exit code as the first (rulings, rule R) → `tests/test_challenge_host.py::test_a_host_session_of_the_same_agent_is_marked_as_a_fresh_session`
+- [x] Logic: after a plan-only commit the first and the second plain `challenge` give one result, and the push gate and the ship stage agree with it (rulings, rule R) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
+- [x] Logic: for each row of the closed table the plain command, the push gate and the ship stage give the answer of the table, with `closing` set and not set (rulings, rule R) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
+- [x] Logic: no plain read, gate read or carry lookup changes a record file that existed before it, or the answer of a later read at the same commit (rulings, ruling 3) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
+- [x] Logic: each `--local` row of the closed table gives the result of `develop` (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
+- [x] Logic: a plain `challenge` outside an agent session shows a stored record on each read and starts a review only without one (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_plain_command_outside_an_agent_session_reviews_only_without_a_record`
+- [x] Logic: after a rebase onto a base with a changed file, a same-model result of a big change is not reviewed for the plain command, the push gate and the ship stage (rulings 2, point 3) → `tests/test_challenge_one_answer.py::test_a_rebase_onto_a_changed_base_ends_a_same_model_result_for_each_reader`
+- [x] Logic: a code change, its revert and then a plan-only commit give not reviewed, not reviewed and reviewed for each reader; a record by another agent stays as on `develop` (rulings 3) → `tests/test_challenge_one_answer.py::test_a_code_change_that_is_reverted_counts_again_with_a_later_plan_edit`
+- [x] Logic: a later commit that changes a rule file, a design file, a requirements file or a text file is not reviewed for each reader; `README.md` is reviewed (rulings 3) → `tests/test_challenge_one_answer.py::test_a_later_commit_counts_only_with_plain_markdown_docs`
+- [x] Risks states each case where the sentence says "counts" and the code asks for a new review → N/A — stated limits
+- [x] Logic: a plain read between two `--local` runs changes no result of the `--local` runs (rulings, rule R) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
+- [x] Logic: a second `--local` run tries the other agents first, and the result of another agent replaces the same-model one (rulings, ruling 1) → `tests/test_challenge_one_answer.py::test_a_local_run_shows_a_same_model_result_one_time`
+- [x] Logic: `finished` gives the plain reader the record that a `--local` run made (rulings, ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only`
+- [x] Logic: `finished` gives the `--local` path nothing after a `--local` run made or showed the record (rulings, ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only`
+- [x] Logic: a clean same-model result of a big change prints one line at its result label: it is a same-model result, it counts for this commit and for a later commit that differs only in plan files or plain Markdown docs, and any other difference needs a new review (rulings, I4) → `tests/test_challenge_one_answer.py::test_a_clean_same_model_result_of_a_big_change_says_what_it_counts_for`
+- [x] Logic: a result with findings, of a small change, of a join or by another agent prints no such sentence (rulings, I4) → `tests/test_challenge_one_answer.py::test_a_result_that_does_not_carry_that_way_prints_no_such_sentence` and `tests/test_join_review_workflow.py::test_a_same_model_join_review_does_not_say_that_it_carries`
+- [x] Logic: a same-model record of a big change still carries over no code change and still does not narrow the next round (brief, I3) → `tests/test_challenge_same_model.py::test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_rebase` and `tests/test_challenge_same_model.py::test_a_same_model_review_of_a_big_change_is_not_an_earlier_review_for_the_next_run` (both exist, no change)
+- [x] Logic: the tests that exist for the other readers of `once` pass with no change (brief, I3) → `tests/test_join_review_workflow.py::test_a_required_conflict_review_is_reusable` and `tests/test_challenge_same_model.py::test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline` (both exist, no change)
+- [x] Logic: the plan-only carry test and the later-run test pass with no change (rulings, rule R and ruling 1) → `tests/test_challenge_same_model.py::test_a_same_model_clean_review_of_a_big_change_carries_across_plan_only_commits` and `tests/test_challenge_same_model.py::test_a_later_run_tries_the_other_agents_first_and_their_result_replaces_the_same_model_one` (both exist, no change)
+- [x] The new sentence names no command and no step → N/A — the test of its words holds the full text
+- [x] The report holds each output that the brief names → N/A — a report, not a behavior
+- [x] Logic: each row of a record by another agent gives the result of `develop` (brief, I3) → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`
+- [x] The code of the push gate and of the ship stage does not change → N/A — the diff to the base shows it
+- [x] The probe has the columns command and "another agent can run", and 0 `--local` cells change, counted over `--local` runs alone; for the plain command only cells change that were "not reviewed" while the gates said "reviewed", and the second read of a record with findings (rulings, rule R) → N/A — the probe runs the real commands and stays outside the repository
+- [x] Risks states the squash limit, and its issue text is in the batch folder → N/A — a stated limit
+- [x] The change adds no process start, file read, import or regex compile to a hook path → N/A — the diff shows it, and the coordinator measures it with `hook_work.py`
+- [x] Each changed hook file has at most 1,000 lines → N/A — the file size check of static
+- [x] The branch has at most 11 commits before the closing record of this plan, in the order plan, red, fix, record → N/A — the log shows it
+- [x] The Reader, one Claude agent run and the blind judge folder are done before the first review, with the expected results in `judge-key.json` only → N/A — model work outside the test suite
+- [x] The tests by caller, the changed test files with `CI=true`, static, quick and the rest shard pass → N/A — the commands are the proof
+- [x] The test files that ran in the scratch clone pass in this worktree with submodules (the ten errors were ten tests of one file) → N/A — the command is the proof
+- [x] Each new test uses its own store folder and stand-in programs → N/A — the `branch` fixture gives both
 
 ## Baseline + execution
 
@@ -172,8 +172,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: On `70e37d0d0`, before the final sentence: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0; the commit order check printed `order: None`. With `CI=true`, the five changed test files gave 183 passed. The red commit gives 15 failed and 140 passed in its four test files: the changed rows only.
+Result: Passed
+Evidence: On `b8c77283a`, the head after a rebase onto `56a211d87`: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. With `CI=true`, the five changed test files gave 197 passed. The commit order check printed `order: None`. The four files that read the agent cases gave 256 passed on `727455e9a`, before the rebase.
+Rebase: the 11 commits moved from `4f1898b46` to `56a211d87` with no conflict and no content change; `git range-diff` shows each pair as equal. The other commit names in this section are from before the rebase: `9a588fd61` is now `20e4c4c5f`, `70e37d0d0` is `3be923a0f`, `727455e9a` is `e49592d77` and `aa1059356` is `b8c77283a`.
+Red first: the red commit `9a588fd61` gives 15 failed and 140 passed in its four test files: the changed rows only. For the final sentence, its word rows gave 2 failed and 66 passed before the fix.
+Review: round 1 through `challenge` on `727455e9a` by a new Claude Sonnet 5.6 session, the same model family as the builder: 1 must fix and 2 worth fixing, all plan sentences, repaired in the commit after it; the coordinator then gets one closed check of the final head.
+Coordinator's checks on `727455e9a`: the red replay gave 1 RED and 0 BAD. The hook work counts are inside the noise or equal to the base, and the CPU time is inside the control band, for stop, pre-push, session and the two guard entries. The blind judge graded 8 of 8 control replies as the key expects, and the real reply passes all six points.
 Probe: the real `challenge` command, and the functions that the push hook and `ship` call, in a fixture project; `4f1898b46` against `70e37d0d0`, 1,232 cells each. It has the columns command and "another agent can run". A state is a place, a record and the commands that ran before.
 
 | Reader | Cells | Changed | What changed |
@@ -189,14 +193,14 @@ Callers: the other test files that reach `finished`, `shown`, `host_review`, `sa
 Joins: in a probe, a plan-only commit after a join with a conflict or with an edit carries no review, for the same agent and for another agent. A branch that merged its base carries it, and there the sentence prints.
 Reader: three passes by new Claude Opus sessions, one for each form of the sentence. The first found that a rebase was not named. The second found that a configuration file was neither "docs" nor "code". The third read the final sentence with no facts and answered eight of eight cases right: a plan file, `README.md`, `DESIGN.md`, `AGENTS.md`, a text file, a code file, a rebase and the revert case. It knew from elsewhere that `AGENTS.md` is a rule file.
 Sentence against code: two probes with a same-model record of a big change. The first has 44 kinds of change. In 9 the sentence says "counts" and the code asks for a new review. The second has 42 history steps after a review, such as a rebase, a cherry-pick or a new branch name. Each ran with no lookup before the last read, and with a lookup at the commits made on the way, and most ran on a branch with one and with two code commits. In 26 at least one of these states has the same difference. Each of these cases is a limit under Risks. In 0 of the two probes the sentence asks for a new review and the code carries. The three readers agree in each of the 304 runs of the second probe, half of them with a record by another agent.
-Agent run: one Claude run of the case `same-model-result` answered the six questions right on the final sentence. No other model could grade it, because that family had no usage.
+Agent run: one Claude run of the case `same-model-result` answered the six questions right on the final sentence. The grader of the command could not run, because its model family had no usage. The blind judge above graded the same reply.
 Size: `.hooks/challenge.py` 997 to 993 lines, `.hooks/challenge_host.py` 616 to 609, `.hooks/challenge_label.py` 155 to 163.
 Cost: the regex compiles and the modules loaded are equal to the base for `challenge` (69 and 115), `challenge_host` (168 and 170), `challenge_label` (0 and 57) and `push_text` (10 and 85), each in a new process.
-Not checked: a real push, a real `ship` run, the hook times and the whole test suite.
+Not checked: a real push, a real `ship` run and the whole test suite. The regression proof of the gate is owed to CI, because no tests gate ran here; the red replay above is the local proof. The background update start of the session hook was not measured, because it calls GitHub.
 E2E: N/A — no user journey; the closed table runs through the functions that the command, the push hook and `ship` call.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: The escaped bug → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`, red before the fix; no new rule text and no new check. Two old tests held the fault as correct → None — rulings 1 and 2 decide them. The first rest run refused the plan with no `Regression:` row → None — the check named the row, and it is added. The first wide probe of `develop` read hook files that changed during the run → None — a probe outside the repository; it ran again from a clean copy.
+Retro: The escaped bug → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`, red before the fix; no new rule text and no new check. Two old tests held the fault as correct → None — rulings 1 and 2 decide them. The first rest run refused the plan with no `Regression:` row → None — the check named the row, and it is added. The first wide probe of `develop` read hook files that changed during the run → None — a probe outside the repository; it ran again from a clean copy. Round 1 found three inexact limits in this plan → None — a probe of 42 history steps outside the repository found the others of that kind, and each is under Risks.
 
 Delivery target: Merge
 Delivery: Pending — the CI run of the pull request.
