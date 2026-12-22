@@ -628,7 +628,6 @@ fn reported(
     let place = Place {
         top: &repo.root,
         project: &repo.root.join("proj"),
-        base_branch: BRANCH,
     };
     let lines = report(push, &place, &host, listed);
     let targets = fake
@@ -655,7 +654,7 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
         lines,
         vec![
             "stage: base-push".to_owned(),
-            "pushed: 1 commits, the first parent below them is before: yes".to_owned(),
+            "pushed commits: 1, the first parent below them is before: yes".to_owned(),
             format!("pushed tree: {tree}"),
             "requests of the pushed commit: 1".to_owned(),
             format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
@@ -709,7 +708,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         lines,
         vec![
             "stage: base-push".into(),
-            "pushed: 2 commits, the first parent below them is before: no".into(),
+            "pushed commits: 2, the first parent below them is before: no".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 0".into(),
             "candidate: none, 0 fit".into(),
@@ -753,7 +752,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         lines,
         vec![
             "stage: base-push".into(),
-            "pushed: 1 commits, the first parent below them is before: yes".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 2".into(),
             format!(
@@ -784,7 +783,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         lines,
         vec![
             "stage: base-push".into(),
-            "pushed: 1 commits, the first parent below them is before: yes".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 3".into(),
             format!("request 7: head {head}, merged no, base branch asked, base {before}, head repository 1"),
@@ -803,7 +802,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         lines,
         vec![
             "stage: base-push".into(),
-            "pushed: 1 commits, the first parent below them is before: yes".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: not read".into(),
             "jobs: 0".into(),
@@ -820,7 +819,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
     let (lines, _) = reported(&repo, world, &push, Some(vec!["js-types"]))?;
     want = vec![
         "stage: base-push".into(),
-        "pushed: 1 commits, the first parent below them is before: yes".into(),
+        "pushed commits: 1, the first parent below them is before: yes".into(),
         format!("pushed tree: {}", repo.tree),
         "requests of the pushed commit: 1".into(),
         format!(
@@ -844,7 +843,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         lines,
         vec![
             "stage: base-push".into(),
-            "pushed: 1 commits, the first parent below them is before: yes".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 1".into(),
             format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
@@ -871,7 +870,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         lines,
         vec![
             "stage: base-push".into(),
-            "pushed: 1 commits, the first parent below them is before: yes".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
             format!("pushed tree: {}", repo.tree),
             "requests of the pushed commit: 1".into(),
             format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
