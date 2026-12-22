@@ -22,7 +22,7 @@
 
 - Each text in a `tsconfig.json` or `jsconfig.json` of the repository, and in each file of its `extends` chain, must be a path inside the repository and outside `.git`, except for the names in the table of `src/tsc.rs`. So a text that is no path but looks like one, such as a value that starts with `/`, is a fault too. In an installed settings file this rule holds only for `baseUrl` and `paths`. No path in a `package.json` is judged.
 
-- The key promises the files of the repository and the pinned tools. A file outside the repository or in `.git` is state of the machine, like the clock or the network. A stored test result, or a kept record of a test job, can still be used after such a file changed, by any route. The routes found are a `baseUrl` with a bare import that holds `..`, a `paths` target with `*` and an import that holds `..`, a path field of a `package.json` such as `main` or `module`, and code that opens a file by its path. A run in CI uses no stored test result.
+- The key promises the files of the repository and the pinned tools. A file outside the repository or in `.git` is state of the machine, like the clock or the network. A stored result of the test or type job, or a kept record of the type job, can still be used after such a file is added or changed, by any route. The routes found are a `baseUrl` with a bare import that holds `..`, a `paths` target with `*` and an import that holds `..`, a path field of a `package.json` such as `main` or `module`, and code that opens a file by its path. A run in CI uses no stored test result.
 
 - The program judges a settings file by its exact name. A disk that ignores letter case can also open `Tsconfig.json`. That is not checked, and a job on macOS must show it.
 
