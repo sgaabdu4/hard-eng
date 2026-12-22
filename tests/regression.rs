@@ -1170,7 +1170,6 @@ fn words(choice: &Choice) -> Vec<&'static str> {
                 Fault::OtherParent(_) => "other parent",
                 Fault::SourceNotKnown(_) => "source not known",
                 Fault::NoFixPath => "no fix path",
-                Fault::EmptyFact => "empty fact",
                 Fault::Refused(_) => "refused",
             }))
             .collect(),

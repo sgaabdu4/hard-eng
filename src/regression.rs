@@ -41,7 +41,7 @@ pub struct RowId(String);
 
 impl RowId {
     pub fn new(text: &str) -> Option<Self> {
-        Some(Self(text.into()))
+        is_name(text).then(|| Self(text.into()))
     }
 }
 
@@ -50,7 +50,7 @@ pub struct TestName(String);
 
 impl TestName {
     pub fn new(text: &str) -> Option<Self> {
-        Some(Self(text.into()))
+        is_name(text).then(|| Self(text.into()))
     }
 }
 
@@ -59,7 +59,7 @@ pub struct CommitId(String);
 
 impl CommitId {
     pub fn new(text: &str) -> Option<Self> {
-        Some(Self(text.into()))
+        is_commit_id(text).then(|| Self(text.into()))
     }
 }
 
@@ -68,8 +68,27 @@ pub struct PlainPath(String);
 
 impl PlainPath {
     pub fn new(text: &str) -> Option<Self> {
-        Some(Self(text.into()))
+        text.split('/')
+            .all(is_plain_segment)
+            .then(|| Self(text.into()))
     }
+}
+
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && !text.chars().any(char::is_control)
+}
+
+fn is_commit_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_plain_segment(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && !segment.starts_with(' ')
+        && !segment.ends_with(' ')
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ._-+@~#%=,()[]{}!$&'".contains(c))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,9 +170,13 @@ impl Row {
         });
         let base_id = door.one(Place::BaseId, &facts.base.id, CommitId::new);
         let holders = door.paths(Place::BaseHolder, &facts.base.holders);
+        let mut ids: BTreeSet<CommitId> = base_id.iter().cloned().collect();
         let mut commits = Vec::new();
         for (at, commit) in facts.commits.iter().enumerate() {
             let id = door.one(Place::CommitId(at), &commit.id, CommitId::new);
+            if id.as_ref().is_some_and(|id| !ids.insert(id.clone())) {
+                door.refuse(Place::CommitId(at), &commit.id, Why::SameId);
+            }
             let parents = commit
                 .parents
                 .iter()
@@ -249,7 +272,6 @@ pub enum Fault {
     OtherParent(Vec<String>),
     SourceNotKnown(Vec<String>),
     NoFixPath,
-    EmptyFact,
     Refused(Vec<Refused>),
 }
 
@@ -325,9 +347,6 @@ pub fn choose(row: &Row) -> Choice {
     if row.fixes.is_empty() {
         faults.push(Fault::NoFixPath);
     }
-    if required(row).any(str::is_empty) {
-        faults.push(Fault::EmptyFact);
-    }
     if faults.is_empty() && answer == Some(Choice::Settled) {
         return Choice::Settled;
     }
@@ -345,18 +364,6 @@ pub fn choose(row: &Row) -> Choice {
         Some(answer) if faults.is_empty() => answer,
         _ => Choice::Faulty(faults),
     }
-}
-
-fn required(row: &Row) -> impl Iterator<Item = &str> {
-    [
-        &row.id.0,
-        &row.test.file.0,
-        &row.test.name.0,
-        &row.base.id.0,
-    ]
-    .into_iter()
-    .chain(row.commits.iter().map(|commit| &commit.id.0))
-    .map(String::as_str)
 }
 
 fn is_unchanged(row: &Row, file: &PlainPath) -> bool {
