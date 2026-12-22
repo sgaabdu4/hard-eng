@@ -1156,17 +1156,9 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
     Ok(())
 }
 
-const PUSH_ONLY: [&str; 2] = [
-    "github.event_name == 'push'",
-    "${{ !cancelled() && github.event_name == 'push' }}",
-];
-
-type Graph = Vec<(
-    String,
-    Vec<String>,
-    Option<String>,
-    Vec<(String, Option<String>)>,
-)>;
+const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+const UPLOAD: &str = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
+const STAGE_LINE: &str = "cargo run --locked --quiet -- stage --root tests/fixtures/ts-workspace --base \"$BEFORE\" --base-branch rebuild/from-scratch --keep \"$RUNNER_TEMP/stage-replies\"";
 
 fn workflow() -> Result<Value, Box<dyn Error>> {
     Ok(yaml_serde::from_str(include_str!(
@@ -1174,147 +1166,206 @@ fn workflow() -> Result<Value, Box<dyn Error>> {
     ))?)
 }
 
-fn text_of(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
-fn request_graph(file: &Value) -> Result<Graph, Box<dyn Error>> {
-    let jobs = file["jobs"].as_object().ok_or("no jobs")?;
-    let mut graph = Vec::new();
-    for (name, job) in jobs {
-        let condition = text_of(&job["if"]);
-        if condition
-            .as_deref()
-            .is_some_and(|text| PUSH_ONLY.contains(&text))
-        {
-            continue;
-        }
-        let needs = match &job["needs"] {
-            Value::Null => Vec::new(),
-            Value::String(one) => vec![one.clone()],
-            Value::Array(many) => many.iter().filter_map(text_of).collect(),
-            _ => return Err(format!("{name}: needs of another shape").into()),
-        };
-        let mut steps = Vec::new();
-        for step in job["steps"].as_array().ok_or("no steps")? {
-            let condition = text_of(&step["if"]);
-            if condition
-                .as_deref()
-                .is_some_and(|text| PUSH_ONLY.contains(&text))
-            {
-                continue;
+fn base_workflow() -> Value {
+    let checkout =
+        json!({"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": false}});
+    let toolchain =
+        json!({"name": "Install the pinned toolchain", "run": "rustup toolchain install"});
+    let tools =
+        json!({"name": "Install the pinned tools", "run": "cargo run --locked -- tools install"});
+    let bun = "\"$(cargo run --locked --quiet --manifest-path \"$GITHUB_WORKSPACE/Cargo.toml\" -- tools path bun)\" install --frozen-lockfile --ignore-scripts";
+    json!({
+        "name": "ci",
+        "on": {
+            "push": {"branches": ["rebuild/from-scratch"]},
+            "pull_request": {"branches": ["rebuild/**"]},
+            "workflow_dispatch": {"inputs": {"BASE_SHA": {
+                "description": "Comparison commit before the selected revision",
+                "required": true,
+                "type": "string"
+            }}}
+        },
+        "permissions": {"contents": "read"},
+        "concurrency": {
+            "group": "ci-${{ github.event.pull_request.number || github.ref }}",
+            "cancel-in-progress": true
+        },
+        "jobs": {
+            "gate": {
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 15,
+                "outputs": {"replay": "${{ steps.cases.outputs.replay }}"},
+                "steps": [
+                    checkout.clone(),
+                    toolchain.clone(),
+                    tools.clone(),
+                    {
+                        "name": "Install the fixture's locked packages",
+                        "working-directory": "tests/fixtures/ts-workspace",
+                        "run": bun
+                    },
+                    {
+                        "name": "Gate",
+                        "env": {
+                            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
+                            "RULE_CHANGES": "${{ runner.temp }}/rule-changes"
+                        },
+                        "run": "./gate.sh"
+                    },
+                    {
+                        "name": "List changed reference cases",
+                        "id": "cases",
+                        "run": "cd \"$RUNNER_TEMP/rule-changes\"\nwc -l requests removed\ncat requests removed > replay\nif test -s replay; then echo 'replay=true' >> \"$GITHUB_OUTPUT\"; fi\n"
+                    },
+                    {
+                        "uses": UPLOAD,
+                        "if": "steps.cases.outputs.replay == 'true'",
+                        "with": {
+                            "name": "rule-cases",
+                            "path": "${{ runner.temp }}/rule-changes/",
+                            "if-no-files-found": "error",
+                            "retention-days": 1
+                        }
+                    }
+                ]
+            },
+            "reference": {
+                "needs": "gate",
+                "if": "needs.gate.outputs.replay == 'true'",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 15,
+                "steps": [
+                    checkout,
+                    {
+                        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+                        "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
+                    },
+                    {
+                        "name": "Check changed answers against the pinned reference",
+                        "run": "venv=\"$RUNNER_TEMP/reference\"\ncases=\"$RUNNER_TEMP/rule-changes\"\npython3.12 -m venv \"$venv\"\n\"$venv/bin/python\" -m pip install semgrep==1.187.0 pyyaml==6.0.5\ncore=$(find \"$venv/lib\" -name semgrep-core -type f)\n\"$venv/bin/python\" -B tests/rule_reference.py \"$cases/replay\" \"$cases/results\" \"$cases/delta\" \\\n  --semgrep \"$venv/bin/semgrep\" --semgrep-core \"$core\" --check-reference\n"
+                    }
+                ]
+            },
+            "project": {
+                "if": "github.event_name == 'pull_request'",
+                "name": "${{ matrix.command }}",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 30,
+                "strategy": {"fail-fast": false, "matrix": {"command": ["check", "verify"]}},
+                "env": {
+                    "BASE_SHA": "${{ github.event.pull_request.base.sha }}",
+                    "PROJECT": "tests/fixtures/ts-workspace"
+                },
+                "steps": [
+                    {
+                        "uses": CHECKOUT,
+                        "with": {
+                            "ref": "${{ github.event.pull_request.head.sha }}",
+                            "fetch-depth": 0,
+                            "persist-credentials": false
+                        }
+                    },
+                    toolchain,
+                    tools,
+                    {
+                        "name": "Install the project's locked packages without lifecycle scripts",
+                        "working-directory": "tests/fixtures/ts-workspace",
+                        "run": bun
+                    },
+                    {
+                        "name": "Run the command",
+                        "run": "cargo run --locked --quiet -- ${{ matrix.command }} --base \"$BASE_SHA\" --root \"$PROJECT\" --records \"$RUNNER_TEMP/records\""
+                    },
+                    {
+                        "name": "Keep the records",
+                        "if": "success()",
+                        "uses": UPLOAD,
+                        "with": {
+                            "name": "records-${{ matrix.command }}-${{ github.run_attempt }}",
+                            "path": "${{ runner.temp }}/records/**/*.json",
+                            "if-no-files-found": "ignore",
+                            "retention-days": 14
+                        }
+                    }
+                ]
             }
-            let label = text_of(&step["name"])
-                .or_else(|| text_of(&step["uses"]))
-                .ok_or("a step with no name and no action")?;
-            steps.push((label, condition));
         }
-        graph.push((name.clone(), needs, condition, steps));
-    }
-    Ok(graph)
+    })
 }
 
 #[test]
-fn the_jobs_steps_and_conditions_of_a_request_run_are_the_ones_before_the_stage_step()
--> Result<(), Box<dyn Error>> {
-    let checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
-    let toolchain = "Install the pinned toolchain";
-    let tools = "Install the pinned tools";
-    let plain = |label: &str| (label.to_owned(), None);
-    let want: Graph = vec![
-        (
-            "gate".into(),
-            Vec::new(),
-            None,
-            vec![
-                plain(checkout),
-                plain(toolchain),
-                plain(tools),
-                plain("Install the fixture's locked packages"),
-                plain("Gate"),
-                plain("List changed reference cases"),
-                (
-                    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9".into(),
-                    Some("steps.cases.outputs.replay == 'true'".into()),
-                ),
-            ],
-        ),
-        (
-            "project".into(),
-            Vec::new(),
-            Some("github.event_name == 'pull_request'".into()),
-            vec![
-                plain(checkout),
-                plain(toolchain),
-                plain(tools),
-                plain("Install the project's locked packages without lifecycle scripts"),
-                plain("Run the command"),
-                ("Keep the records".into(), Some("success()".into())),
-            ],
-        ),
-        (
-            "reference".into(),
-            vec!["gate".into()],
-            Some("needs.gate.outputs.replay == 'true'".into()),
-            vec![
-                plain(checkout),
-                plain("actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"),
-                plain("Check changed answers against the pinned reference"),
-            ],
-        ),
-    ];
-    assert_eq!(request_graph(&workflow()?)?, want);
+fn every_job_but_the_stage_job_is_the_base_job_in_every_key() -> Result<(), Box<dyn Error>> {
+    let mut file = workflow()?;
+    file["jobs"]
+        .as_object_mut()
+        .ok_or("no jobs")?
+        .remove("stage")
+        .ok_or("no stage job")?;
+    assert_eq!(file, base_workflow());
     Ok(())
 }
 
 #[test]
-fn the_stage_step_runs_only_on_a_push_after_the_gate_and_keeps_the_replies_a_short_time()
+fn the_stage_job_runs_only_on_a_base_push_with_read_rights_ten_minutes_and_no_power_to_fail()
 -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        workflow()?["jobs"]["stage"],
+        json!({
+            "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
+            "runs-on": "ubuntu-24.04",
+            "timeout-minutes": 10,
+            "continue-on-error": true,
+            "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
+            "steps": [
+                {"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": false}},
+                {"name": "Install the pinned toolchain", "run": "rustup toolchain install"},
+                {
+                    "name": "Print the stage list",
+                    "env": {
+                        "BEFORE": "${{ github.event.before }}",
+                        "GITHUB_TOKEN": "${{ github.token }}"
+                    },
+                    "run": STAGE_LINE
+                },
+                {
+                    "uses": UPLOAD,
+                    "if": "${{ !cancelled() }}",
+                    "with": {
+                        "name": "stage-replies-${{ github.run_attempt }}",
+                        "path": "${{ runner.temp }}/stage-replies/",
+                        "if-no-files-found": "ignore",
+                        "retention-days": 7
+                    }
+                }
+            ]
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn Error>> {
     let file = workflow()?;
-    let steps = file["jobs"]["gate"]["steps"]
-        .as_array()
-        .ok_or("no gate steps")?;
-    let gate = steps
+    let line = file["jobs"]["stage"]["steps"][2]["run"]
+        .as_str()
+        .ok_or("no stage line")?;
+    let words: Vec<&str> = line.split(' ').map(|word| word.trim_matches('"')).collect();
+    let start = words
         .iter()
-        .position(|step| step["name"] == "Gate")
-        .ok_or("no Gate step")?;
-    let tail: Vec<&Value> = steps.iter().skip(gate + 1).collect();
-    let pushed: Vec<&&Value> = tail
-        .iter()
-        .filter(|step| step["if"] == PUSH_ONLY[1])
-        .collect();
-    let [print, keep] = pushed.as_slice() else {
-        return Err(format!("{} push steps after the gate", pushed.len()).into());
-    };
-    let run = print["run"].as_str().ok_or("no run")?;
-    assert!(
-        run.starts_with("cargo run --locked --quiet -- stage ")
-            && run.contains("--base \"$BEFORE\"")
-            && run.contains("--base-branch rebuild/from-scratch")
-            && run.contains("--keep \"$RUNNER_TEMP/stage-replies\""),
-        "{run}"
-    );
-    assert_eq!(print["env"]["BEFORE"], "${{ github.event.before }}");
-    assert_eq!(print["env"]["GITHUB_TOKEN"], "${{ github.token }}");
-    assert_eq!(print["continue-on-error"], Value::Null);
+        .position(|word| *word == "stage")
+        .ok_or("no stage word")?;
+    let flags: Vec<&str> = words.into_iter().skip(start + 1).collect();
+    let connect = || Err::<Host, String>("no host".into());
     assert_eq!(
-        keep["uses"],
-        "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        run(&flags, &|_| None, &|_| None, &connect),
+        (
+            vec![
+                "stage: none, not-actions".to_owned(),
+                "parts: check run, verify run".to_owned()
+            ],
+            0
+        )
     );
-    assert_eq!(keep["with"]["path"], "${{ runner.temp }}/stage-replies/");
-    assert_eq!(keep["with"]["retention-days"], 7);
-    assert_eq!(
-        file["jobs"]["gate"]["permissions"],
-        json!({"contents": "read", "actions": "read", "pull-requests": "read"})
-    );
-    assert_eq!(file["permissions"], json!({"contents": "read"}));
-    let names: Vec<&str> = file["on"]["push"]["branches"]
-        .as_array()
-        .ok_or("no push branches")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(names, vec!["rebuild/from-scratch"]);
     Ok(())
 }
 
