@@ -223,7 +223,7 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
 
 
 def _differs(branch: Branch, files: frozenset[str]) -> bool:
-    """Whether a file differs between the start of the branch and its head: a merge commit lists no files in the history read."""
+    """Whether a file differs between the merge-base of the point and the head, the branch's own change: a merge commit lists no files in the history read."""
     if not files:
         return False
     done = subprocess.run(
@@ -233,8 +233,7 @@ def _differs(branch: Branch, files: frozenset[str]) -> bool:
             "--name-only",
             "--no-renames",
             "-z",
-            branch.point,
-            "HEAD",
+            f"{branch.point}...HEAD",
             "--",
             *(f":(literal){name}" for name in sorted(files)),
         ],
