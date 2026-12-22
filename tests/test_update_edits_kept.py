@@ -69,10 +69,18 @@ def tracked_hooks(target: Path, hooks: dict[str, str], place: str = ".husky") ->
     git(target, "config", "core.hooksPath", place)
 
 
+@pytest.mark.parametrize("ignored", [False, True], ids=["not ignored", "ignored"])
 def test_setup_prepares_a_repair_that_adds_the_pre_push_of_a_tracked_hook_folder(
-    repairable: tuple[Path, Path], gh: FakeGh
+    repairable: tuple[Path, Path], gh: FakeGh, ignored: bool
 ) -> None:
     target, remote = repairable
+    if ignored:
+        place = on_base(target, "ignore")
+        with (place / ".gitignore").open("a") as rules:
+            rules.write("\n.husky/pre-push\n")
+        commit(place, "Ignore the hook of setup")
+        merged(place)
+        git(target, "merge", "-q", "--ff-only", "origin/main")
     tracked_hooks(target, {"pre-commit": PASSES})
     for _ in range(2):
         assert READY in run_the_printed_setup(target, SETUP)
@@ -132,6 +140,17 @@ def test_a_hook_folder_that_setup_accepts_keeps_its_result(
         assert READY in update_runner.locked_update(target, repair=True)
     listed = git(target, "ls-tree", "--name-only", BRANCH, f"{place}/")
     assert listed.splitlines() == held
+
+
+def test_an_edit_of_another_hook_stays_out_of_the_repair(
+    repairable: tuple[Path, Path],
+) -> None:
+    target, _ = repairable
+    edits = "#!/bin/sh\necho '# mine' >> .husky/pre-commit\n"
+    tracked_hooks(target, {"pre-commit": PASSES, "post-checkout": edits})
+    assert READY in update_runner.locked_update(target, repair=True)
+    assert git(target, "show", f"{BRANCH}:.husky/pre-push").startswith("#!")
+    assert git(target, "show", f"{BRANCH}:.husky/pre-commit") == PASSES.strip()
 
 
 def test_a_pre_push_of_a_person_is_refused(repairable: tuple[Path, Path]) -> None:

@@ -109,8 +109,10 @@ def run_setup_by_the_text(target: Path, printed: str) -> str:
     ready, refused, none = QUOTED.findall(printed)
     ran = shell(target, setup)
     if ran.returncode:
-        (step,) = commands(ran.stderr, "git")
-        assert shell(target, step).returncode == 0
+        steps = commands(ran.stderr, "git")
+        assert steps
+        for step in steps:
+            assert shell(target, step.replace("<branch>", "mine")).returncode == 0, step
     elif refused in ran.stdout:
         assert none in ran.stdout
         assert f"{refused} (the hook refuses this commit)" in ran.stdout

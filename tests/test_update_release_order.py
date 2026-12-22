@@ -119,7 +119,18 @@ def set_marker(checkout: Path, revision: str, subject: str) -> str:
 
 
 def hold_release(checkout: Path, revision: str) -> str:
-    return set_marker(checkout, revision, f"{update_runner.UPDATE_SUBJECT}{revision}")
+    return set_marker(checkout, revision, f"{update_pr.UPDATE_SUBJECT}{revision}")
+
+
+def updater_commit(work: Path, revision: str) -> str:
+    """The commit of the updater itself, so it says what the updater says."""
+    marker = json.loads((work / MARKER).read_text())
+    changes: dict[str, str | None] = {
+        MARKER: json.dumps({**marker, "revision": revision}),
+        ".hooks/note.md": f"{revision}\n",
+    }
+    update_runner.commit_update(work, changes, {}, revision)
+    return git(work, "rev-parse", "HEAD")
 
 
 def build_the_branch(target: Path, row: Row, revision: str) -> str:
@@ -127,7 +138,7 @@ def build_the_branch(target: Path, row: Row, revision: str) -> str:
     git(target, "fetch", "-q", "origin")
     work = target.parent / "work"
     git(target, "worktree", "add", "-q", "-b", BRANCH, str(work), "origin/main")
-    built = hold_release(work, revision)
+    built = updater_commit(work, revision)
     if row.branch == "none":
         (work / MARKER).write_text("{")
         commit(work, "Damage the release marker")
