@@ -1,6 +1,6 @@
 use hard_eng::blocked::{
     Answer, Attempt, Blocked, Cause, Done, Facts, Fault, Handoff, Kind, Known, Left, Next, Now,
-    Owner, Problem, Refusal, Uses, answer, resume,
+    Owner, Problem, Refusal, Uses, Work, answer, resume,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1123,8 +1123,18 @@ fn resumed(case: &Case) -> Handoff {
     )
 }
 
-fn runs(jobs: &[&str]) -> Handoff {
-    Handoff::Resume(jobs.iter().map(|job| (*job).into()).collect())
+fn runs(kept: &[Done], again: &[&str], blocked: &[&str], free: &[&str]) -> Handoff {
+    let names = |list: &[&str]| list.iter().map(|job| (*job).into()).collect();
+    Handoff::Resume(Work {
+        kept: kept.to_vec(),
+        again: names(again),
+        left_blocked: names(blocked),
+        left_free: names(free),
+    })
+}
+
+fn both_done() -> [Done; 2] {
+    [done("lint", 'a'), done("types", 'b')]
 }
 
 #[test]
@@ -1170,15 +1180,14 @@ fn every_resume_input_gets_the_answer_of_the_rule() -> Outcome {
                             } else if !provider_holds {
                                 Handoff::Refused(Refusal::Provider)
                             } else {
-                                let mut jobs = Vec::new();
-                                if lint != Some('a') {
-                                    jobs.push("lint");
-                                }
-                                if types != Some('b') {
-                                    jobs.push("types");
-                                }
-                                jobs.push(waiting);
-                                runs(&jobs)
+                                let [lint_done, types_done] = both_done();
+                                let (kept, again) = match (lint, types) {
+                                    (Some('a'), Some('b')) => (vec![lint_done, types_done], vec![]),
+                                    (Some('a'), _) => (vec![lint_done], vec!["types"]),
+                                    (_, Some('b')) => (vec![types_done], vec!["lint"]),
+                                    _ => (vec![], vec!["lint", "types"]),
+                                };
+                                runs(&kept, &again, &[waiting], &[])
                             };
                             assert_eq!(
                                 resumed(&case),
@@ -1202,12 +1211,12 @@ fn a_working_provider_that_is_not_approved_is_refused() -> Outcome {
     case.provider = Some("provider-z".into());
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
     case.provider = Some("provider-b".into());
-    assert_eq!(resumed(&case), runs(&["review"]));
+    assert_eq!(resumed(&case), runs(&both_done(), &[], &["review"], &[]));
     let mut case = self::case(&runner_facts())?;
     case.lists.approved = Vec::new();
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
     case.provider = None;
-    assert_eq!(resumed(&case), runs(&["test"]));
+    assert_eq!(resumed(&case), runs(&both_done(), &[], &["test"], &[]));
     Ok(())
 }
 
@@ -1225,7 +1234,10 @@ fn a_record_that_names_what_the_base_no_longer_lists_is_unreadable() -> Outcome 
 #[test]
 fn one_model_cause_among_several_needs_a_provider() -> Outcome {
     let mut case = case(&several_facts())?;
-    assert_eq!(resumed(&case), runs(&["docs", "review", "test"]));
+    assert_eq!(
+        resumed(&case),
+        runs(&both_done(), &[], &["review", "test"], &["docs"])
+    );
     case.provider = None;
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
     Ok(())
@@ -1309,7 +1321,7 @@ fn the_settings_of_the_record_decide_nothing() -> Outcome {
     case.base_settings = digest('4');
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Settings));
     case.settings = digest('4');
-    assert_eq!(resumed(&case), runs(&["test"]));
+    assert_eq!(resumed(&case), runs(&both_done(), &[], &["test"], &[]));
     Ok(())
 }
 
@@ -1320,16 +1332,39 @@ fn a_digest_of_another_job_keeps_nothing() -> Outcome {
         .into_iter()
         .map(|(job, mark)| (job.into(), digest(mark)))
         .collect();
-    assert_eq!(resumed(&case), runs(&["lint", "types", "test"]));
+    assert_eq!(
+        resumed(&case),
+        runs(&[], &["lint", "types"], &["test"], &[])
+    );
     Ok(())
 }
 
 #[test]
-fn all_left_work_runs_on_a_resume() -> Outcome {
-    assert_eq!(
-        resumed(&case(&several_facts())?),
-        runs(&["docs", "review", "test"])
-    );
+fn a_bad_object_id_now_is_refused_and_a_changed_one_is_not() -> Outcome {
+    let forty = object('7');
+    let sixty_four = digest('7');
+    for (tree, base, holds) in [
+        (forty.as_str(), forty.as_str(), true),
+        (&sixty_four, &sixty_four, true),
+        (&forty, &sixty_four, false),
+        (&sixty_four, &forty, false),
+        ("", &forty, false),
+        (&forty, "", false),
+        ("", "", false),
+        (&"g".repeat(40), &forty, false),
+        (&forty, &"A".repeat(40), false),
+        (&"a".repeat(41), &"a".repeat(41), false),
+    ] {
+        let mut case = case(&runner_facts())?;
+        case.tree = tree.into();
+        case.base = base.into();
+        let wanted = if holds {
+            runs(&both_done(), &[], &["test"], &[])
+        } else {
+            Handoff::Refused(Refusal::Object)
+        };
+        assert_eq!(resumed(&case), wanted, "{tree} {base}");
+    }
     Ok(())
 }
 
@@ -1337,6 +1372,7 @@ fn all_left_work_runs_on_a_resume() -> Outcome {
 fn each_refusal_has_its_word() {
     for (refusal, word) in [
         (Refusal::Unreadable, "unreadable-record"),
+        (Refusal::Object, "bad-object-id"),
         (Refusal::Settings, "settings-not-approved"),
         (Refusal::Provider, "provider-not-approved"),
     ] {
