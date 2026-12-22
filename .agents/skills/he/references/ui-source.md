@@ -10,4 +10,12 @@ It also names each HTML entry of a client-rendered web app (a page that loads a 
 
 An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes. First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
 
+The full check also asks for a person's yes to each new library part and library folder. It compares the branch with the commit where it left its base. No debt record holds these findings.
+
+- New part = a part name that the library files changed by the branch did not hold in that language. A moved or removed part is not new. A renamed part is new.
+- Its yes = one `Decision:` line in `ux_reference` for each part, in a plan of the same branch: `Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`. Its file also needs a `new` entry in the `Controls:` line of [ux.md](../../he-plan/references/ux.md).
+- New folder = an entry that the branch adds to `ui_library`. Its yes = one row of Sources + coverage: ``- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer>``.
+- The task's own authorization is no yes. With no person to answer, use the parts that `UI-LIBRARY.md` lists, and list the wish in the plan.
+- A branch that writes the first `ui_library` is not judged.
+
 The quick check also fails a changed Flutter platform file (`AndroidManifest.xml`, `Info.plist`, `runner/my_application.cc` or `runner/main.cpp`) that turns the Impeller renderer off: `io.flutter.embedding.android.EnableImpeller` set to `false`, `FLTEnableImpeller` set to `<false/>`, `fl_dart_project_set_enable_impeller` called with `FALSE`, `false` or `0`, or `set_impeller_switch` called with `ImpellerSwitch::Disabled`. It reads the whole file outside comments, old lines included, and none of the exemptions above apply. Remove the setting; there is no waiver.
