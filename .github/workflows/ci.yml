@@ -68,18 +68,22 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install the pinned toolchain
+        timeout-minutes: 2
         run: rustup toolchain install
       - name: Print the stage list
+        timeout-minutes: 5
         env:
           BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: cargo run --locked --quiet -- stage --root tests/fixtures/ts-workspace --base "$BEFORE" --base-branch rebuild/from-scratch --keep "$RUNNER_TEMP/stage-replies"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
+        timeout-minutes: 1
         with:
           name: stage-replies-${{ github.run_attempt }}
           path: ${{ runner.temp }}/stage-replies/

@@ -108,3 +108,4 @@
 - `git::merge_base` reads exit 1 with no text as no merge base and does not look at the error text, because Git also writes a hint about the graft file there; a lost or damaged commit ends with another exit code.
 - On a push to the base branch, the stage step only prints. No real reply yet shows that a push run can read the record archive of the merged request. The skip stays off until one real push shows that read.
 - The stage job has `continue-on-error`, so it cannot make a push run red while it only prints. Slice 3c must remove that key when it gives the job a reader.
+- Not checked on the host: that a step time limit ends as a failed step which the job's `continue-on-error` takes, and that the upload step then runs. The GitHub documentation says that a job time limit cancels the job, and it does not say that `continue-on-error` covers a cancelled job. A cancelled run from outside is not covered.
