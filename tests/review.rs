@@ -130,7 +130,7 @@ fn reply_text(findings: &str) -> String {
     format!(r#"{{"findings":[{findings}]}}"#)
 }
 
-fn said<T: std::fmt::Debug>(read: Result<T, serde_json::Error>) -> String {
+fn said<T: std::fmt::Debug, E: std::fmt::Display>(read: Result<T, E>) -> String {
     match read {
         Ok(value) => format!("read as {value:?}"),
         Err(error) => error.to_string(),
@@ -221,64 +221,48 @@ fn a_reply_may_leave_out_the_point_the_line_and_the_other_places() -> Result<(),
     Ok(())
 }
 
-fn form_faults() -> Vec<(String, String)> {
+/// Each row is one change of a good reply.
+fn form_faults() -> Vec<String> {
     [
-        (
-            r#""kind":"must_fix""#,
-            r#""kind":"maybe""#,
-            "unknown variant `maybe`",
-        ),
-        (
-            r#""claim":"c""#,
-            r#""claim":"c","score":1"#,
-            "unknown field `score`",
-        ),
-        (
-            r#""claim":"c""#,
-            r#""claim":"c","claim":"d""#,
-            "duplicate field `claim`",
-        ),
-        (r#""line":7"#, r#""row":7"#, "unknown field `row`"),
-        (r#""trigger":"t","#, "", "missing field `trigger`"),
-        (r#""kind":"must_fix","#, "", "missing field `kind`"),
-        (r#""file":"src/a.rs","#, "", "missing field `file`"),
-        (r#""line":7"#, r#""line":0"#, "nonzero"),
-        (r#""line":7"#, r#""line":-1"#, "integer `-1`"),
-        (r#""point":null"#, r#""point":0"#, "nonzero"),
-        (r#""point":null"#, r#""point":"1""#, "invalid type: string"),
+        (r#""kind":"must_fix""#, r#""kind":"maybe""#),
+        (r#""claim":"c""#, r#""claim":"c","score":1"#),
+        (r#""claim":"c""#, r#""claim":"c","claim":"d""#),
+        (r#""line":7"#, r#""row":7"#),
+        (r#""trigger":"t","#, ""),
+        (r#""kind":"must_fix","#, ""),
+        (r#""file":"src/a.rs","#, ""),
+        (r#""line":7"#, r#""line":0"#),
+        (r#""line":7"#, r#""line":-1"#),
+        (r#""point":null"#, r#""point":0"#),
+        (r#""point":null"#, r#""point":"1""#),
     ]
     .iter()
-    .map(|(from, to, fault)| {
+    .map(|(from, to)| {
         let text = FINDING.replacen(from, to, 1);
         assert_ne!(text, FINDING, "{from}");
-        (reply_text(&text), fault.to_string())
+        reply_text(&text)
     })
     .collect()
 }
 
-fn whole_text_faults() -> Vec<(String, String)> {
+const MORE: &str = r#"{"findings":[]} and more"#;
+
+fn whole_text_faults() -> Vec<String> {
     [
-        ("", "EOF"),
-        ("{}", "missing field `findings`"),
-        ("null", "invalid type: null"),
-        ("[]", LIST),
-        (r#"{"findings":null}"#, "invalid type: null"),
-        (r#"{"findings":[]} and more"#, "trailing characters"),
-        (
-            r#"{"findings":[],"verdict":"clean"}"#,
-            "unknown field `verdict`",
-        ),
-        (
-            r#"{"findings":[],"findings":[]}"#,
-            "duplicate field `findings`",
-        ),
+        "",
+        "{}",
+        "null",
+        "[]",
+        r#"{"findings":null}"#,
+        MORE,
+        r#"{"findings":[],"verdict":"clean"}"#,
+        r#"{"findings":[],"findings":[]}"#,
     ]
-    .iter()
-    .map(|(text, fault)| (text.to_string(), fault.to_string()))
-    .collect()
+    .map(String::from)
+    .to_vec()
 }
 
-const LIST: &str = "invalid type: sequence, expected a JSON object";
+const SHAPE_FAULT: &str = "the input does not have the expected JSON shape";
 const PLACE: &str = r#"{"file":"src/a.rs","line":7}"#;
 const PLACE_LIST: &str = r#"["src/a.rs",7]"#;
 const OTHER: &str = r#"{"file":"src/b.rs","line":null}"#;
@@ -287,17 +271,14 @@ fn finding_list() -> String {
     format!(r#"[null,{PLACE},[{OTHER}],"must_fix","c","t","r"]"#)
 }
 
-fn list_faults() -> Vec<(String, String)> {
-    [
+fn list_faults() -> Vec<String> {
+    vec![
         "[[]]".to_string(),
         format!("[[{FINDING}]]"),
         reply_text(&finding_list()),
         reply_text(&FINDING.replace(PLACE, PLACE_LIST)),
         reply_text(&FINDING.replace(OTHER, r#"["src/b.rs",null]"#)),
     ]
-    .into_iter()
-    .map(|text| (text, LIST.to_string()))
-    .collect()
 }
 
 const TEXTS: [(&str, &str, bool); 28] = [
@@ -423,11 +404,19 @@ fn value_rows() -> Vec<(String, String, Option<String>)> {
 }
 
 #[test]
-fn a_reply_with_a_form_fault_is_refused_with_the_name_of_the_fault() {
-    for (text, fault) in [form_faults(), whole_text_faults(), list_faults()].concat() {
-        let said = said(Reply::from_json(&text));
-        assert!(said.contains(&fault), "{text}: {said}");
+fn a_reply_with_a_form_fault_is_refused_by_the_one_shape_fault() {
+    for text in [form_faults(), whole_text_faults(), list_faults()].concat() {
+        assert_eq!(Reply::from_json(&text), Err(Fault::BadShape), "{text}");
     }
+}
+
+#[test]
+fn a_shape_fault_is_told_before_a_bad_value_that_comes_earlier() {
+    let bad_path = FINDING.replacen("src/a.rs", "./a.rs", 1);
+    let read = |finding: &str| Reply::from_json(&reply_text(finding));
+    assert_eq!(read(&bad_path), Err(Fault::BadPath));
+    let both = bad_path.replace(r#""trigger":"t","#, "");
+    assert_eq!(read(&both), Err(Fault::BadShape));
 }
 
 #[test]
@@ -448,10 +437,16 @@ fn each_text_and_each_path_of_a_reply_follows_its_rule() {
 #[test]
 fn a_reply_reads_the_same_through_each_door() {
     let faults = [form_faults(), whole_text_faults(), list_faults()].concat();
-    let texts = faults.into_iter().map(|(text, _)| text);
     let mut rows = 0;
-    for text in texts.chain(value_rows().into_iter().map(|(_, text, _)| text)) {
-        let first = said(Reply::from_json(&text));
+    for text in faults
+        .into_iter()
+        .chain(value_rows().into_iter().map(|(_, text, _)| text))
+    {
+        let first = if text == MORE {
+            "trailing characters at line 1 column 17".into()
+        } else {
+            said(Reply::from_json(&text))
+        };
         assert_eq!(said(serde_json::from_str::<Reply>(&text)), first, "{text}");
         assert_eq!(
             said(serde_json::from_slice::<Reply>(text.as_bytes())),
@@ -548,7 +543,7 @@ const PATH_SET: &str =
 
 #[test]
 fn a_file_name_holds_only_the_characters_of_the_closed_set() {
-    let bad = |name: String| matches!(Place::new(name, None), Err(Fault::BadPath(_)));
+    let bad = |name: String| matches!(Place::new(name, None), Err(Fault::BadPath));
     let mut good = 0;
     for c in '\0'..=char::MAX {
         if PATH_SET.contains(c) {
@@ -571,11 +566,7 @@ fn a_file_name_holds_only_the_characters_of_the_closed_set() {
 fn each_path_follows_its_rule_in_a_place_and_in_the_files_of_the_change() {
     for (name, path, good) in PATHS {
         let wanted = || {
-            if good {
-                Ok(())
-            } else {
-                Err(Fault::BadPath(path.into()))
-            }
+            if good { Ok(()) } else { Err(Fault::BadPath) }
         };
         let built = Place::new(path.into(), None).map(|_| ());
         assert_eq!(built, wanted(), "{name}");
@@ -594,7 +585,7 @@ fn a_bad_file_name_is_told_after_a_missing_round_and_before_a_later_state() {
         repair: lines(&[1]),
     };
     let files = BTreeMap::from([("./a.rs".into(), FileState::Changed(repair))]);
-    let bad = Err(Fault::BadPath("./a.rs".into()));
+    let bad = Err(Fault::BadPath);
     assert_eq!(decided(&[], files.clone()), Err(Fault::NoRound));
     assert_eq!(decided(&[read(&[])], files), bad);
 }
@@ -650,9 +641,10 @@ fn sentence_and_next(fault: &Fault) -> (&'static str, Option<Fault>) {
     match fault {
         Fault::BadText(_) => (
             "the claim needs an ASCII letter or digit, and no control character but a tab or a line end",
-            Some(Fault::BadPath("./given.rs".into())),
+            Some(Fault::BadPath),
         ),
-        Fault::BadPath(_) => (PATH_FAULT, Some(Fault::NoRound)),
+        Fault::BadPath => (PATH_FAULT, Some(Fault::BadShape)),
+        Fault::BadShape => (SHAPE_FAULT, Some(Fault::NoRound)),
         Fault::NoRound => ("no review round is recorded", Some(Fault::CarriedAfterOpen)),
         Fault::CarriedAfterOpen => (
             "a carried result follows a round with an open must-fix point",
@@ -694,30 +686,25 @@ fn each_fault_prints_one_plain_sentence_that_repeats_no_input() {
         let (sentence, after) = sentence_and_next(&fault);
         let printed = fault.to_string();
         assert_eq!(printed, sentence, "{fault:?}");
-        assert!(!printed.contains("given.rs") && !printed.contains("4071"));
+        assert!(!printed.contains("4071"));
         next = after;
         rows += 1;
     }
-    assert_eq!(rows, 11);
+    assert_eq!(rows, 12);
 }
 
 #[test]
 fn a_decline_with_a_form_fault_is_refused() {
-    for (text, fault) in [
-        (r#"[1,"why"]"#, LIST),
-        (r#"{"point":0,"reason":"why"}"#, "nonzero"),
-        (r#"{"reason":"why"}"#, "missing field `point`"),
-        (r#"{"point":1}"#, "missing field `reason`"),
-        (
-            r#"{"point":1,"reason":"why","claim":"c"}"#,
-            "unknown field `claim`",
-        ),
+    for text in [
+        r#"[1,"why"]"#,
+        r#"{"point":0,"reason":"why"}"#,
+        r#"{"reason":"why"}"#,
+        r#"{"point":1}"#,
+        r#"{"point":1,"reason":"why","claim":"c"}"#,
     ] {
-        for said in [
-            said(serde_json::from_str::<Decline>(text)),
-            stored::<Decline>(text),
-        ] {
-            assert!(said.contains(fault), "{text}: {said}");
+        assert_eq!(Decline::from_json(text), Err(Fault::BadShape), "{text}");
+        for said in heard_by_serde::<Decline>(text) {
+            assert!(said.starts_with(SHAPE_FAULT), "{text}: {said}");
         }
     }
 }
@@ -738,7 +725,7 @@ fn a_list_in_place_of_an_object_is_refused_at_each_door() {
             stored::<Vec<Finding>>(&format!("[{list}]")),
         ),
     ] {
-        if !said.contains(LIST) {
+        if !said.contains(SHAPE_FAULT) {
             wrong.push(format!("{row}: {said}"));
         }
     }
@@ -1650,8 +1637,12 @@ fn the_stored_form_holds_the_number_of_each_finding() -> Result<(), Box<dyn Erro
 
 const DAMAGED: &str = "the history is damaged";
 
+/// The answer of both doors, which must be the same.
 fn read_history(form: &serde_json::Value) -> String {
-    said(serde_json::from_str::<History>(&form.to_string()))
+    let text = form.to_string();
+    let first = said(History::from_json(&text));
+    assert_eq!(said(serde_json::from_str::<History>(&text)), first);
+    first
 }
 
 #[test]
@@ -1834,6 +1825,16 @@ fn heard_by_serde<T: DeserializeOwned + std::fmt::Debug>(text: &str) -> Vec<Stri
     ]
 }
 
+/// The serde doors, and the door that gives a `Fault`.
+fn heard_at_each_door<T: DeserializeOwned + std::fmt::Debug>(
+    text: &str,
+    from_json: fn(&str) -> Result<T, Fault>,
+) -> Vec<String> {
+    let mut said = heard_by_serde::<T>(text);
+    said.push(heard(from_json(text)));
+    said
+}
+
 /// Each row puts the marker, or the marker number, in one place of a good text.
 fn marked() -> Vec<(&'static str, String)> {
     let keys = [
@@ -1891,11 +1892,17 @@ fn no_fault_repeats_a_key_a_value_or_a_number_of_its_input() {
     let carried = r#"{"type":"carried"}"#.to_string();
     let history = sealed(&[stored_round(&[(1, 0)]), settled, carried]);
     let doors: [(&str, String, Door); 5] = [
-        ("reply", reply_text(FINDING), heard_by_serde::<Reply>),
+        ("reply", reply_text(FINDING), |text| {
+            heard_at_each_door(text, Reply::from_json)
+        }),
         ("finding", FINDING.into(), heard_by_serde::<Finding>),
         ("place", PLACE.into(), heard_by_serde::<Place>),
-        ("decline", decline.into(), heard_by_serde::<Decline>),
-        ("history", history, heard_by_serde::<History>),
+        ("decline", decline.into(), |text| {
+            heard_at_each_door(text, Decline::from_json)
+        }),
+        ("history", history, |text| {
+            heard_at_each_door(text, History::from_json)
+        }),
     ];
     let mut unused: BTreeSet<String> = marked().into_iter().map(|(_, to)| to).collect();
     let mut wrong = vec![];
@@ -1969,24 +1976,25 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
     let held_list = held
         .replace(r#"{"number":1,"finding":"#, "[1,")
         .replace(r#""remedy":"r"}}"#, r#""remedy":"r"}]"#);
+    let claim_fault = text_fault("claim");
     for (row, from, to, fault) in [
         (
             "an entry as a list",
             entry.as_str(),
             entry_list.as_str(),
-            LIST,
+            SHAPE_FAULT,
         ),
         (
             "a numbered finding as a list",
             held,
             held_list.as_str(),
-            LIST,
+            SHAPE_FAULT,
         ),
         (
             "a bad text",
             r#""claim":"c""#,
             r#""claim":".""#,
-            "the claim needs",
+            claim_fault.as_str(),
         ),
         (
             "a bad path",
@@ -1998,46 +2006,38 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
             "an unknown entry",
             r#""type":"read""#,
             r#""type":"lost""#,
-            "unknown variant",
+            SHAPE_FAULT,
         ),
         (
             "an unknown field of an entry",
             r#""type":"read""#,
             r#""type":"read","x":1"#,
-            "unknown field",
+            SHAPE_FAULT,
         ),
         (
             "an unknown field",
             r#""number":1"#,
             r#""number":1,"x":1"#,
-            "unknown field",
+            SHAPE_FAULT,
         ),
-        (
-            "another digest name",
-            r#""digest""#,
-            r#""x""#,
-            "unknown field",
-        ),
-        ("no number", r#""number":1,"#, "", "missing field `number`"),
+        ("another digest name", r#""digest""#, r#""x""#, SHAPE_FAULT),
+        ("no number", r#""number":1,"#, "", SHAPE_FAULT),
         (
             "a null for a number",
             r#""number":1"#,
             r#""number":null"#,
-            "invalid type",
+            SHAPE_FAULT,
         ),
     ] {
         let text = good.replacen(from, to, 1);
         assert_ne!(text, good, "{row}");
-        let said = said(serde_json::from_str::<History>(&text));
-        assert!(said.contains(fault), "{row}: {said}");
+        assert_eq!(said(History::from_json(&text)), fault, "{row}");
+        for said in heard_by_serde::<History>(&text) {
+            assert!(said.starts_with(fault), "{row}: {said}");
+        }
     }
-    for (text, fault) in [
-        (r#"["",[]]"#, LIST),
-        (r#"{"entries":[]}"#, "missing field `digest`"),
-        (r#"{"digest":""}"#, "missing field `entries`"),
-    ] {
-        let said = said(serde_json::from_str::<History>(text));
-        assert!(said.contains(fault), "{text}: {said}");
+    for text in [r#"["",[]]"#, r#"{"entries":[]}"#, r#"{"digest":""}"#] {
+        assert_eq!(History::from_json(text), Err(Fault::BadShape), "{text}");
     }
     Ok(())
 }

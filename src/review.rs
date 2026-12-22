@@ -1,6 +1,6 @@
 use crate::tools::sha256_hex;
 use serde::de::value::MapAccessDeserializer;
-use serde::de::{Error, MapAccess, Visitor};
+use serde::de::{DeserializeOwned, Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -29,7 +29,7 @@ pub struct Place {
     line: Option<NonZeroU32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     MustFix,
@@ -45,8 +45,8 @@ impl Reply {
         &self.findings
     }
 
-    pub fn from_json(text: &str) -> Result<Reply, serde_json::Error> {
-        serde_json::from_str(text)
+    pub fn from_json(text: &str) -> Result<Reply, Fault> {
+        from_text::<RawReply, Reply>(text)
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -120,6 +120,10 @@ impl Place {
 }
 
 impl Decline {
+    pub fn from_json(text: &str) -> Result<Decline, Fault> {
+        from_text::<RawDecline, Decline>(text)
+    }
+
     pub fn new(point: NonZeroU32, reason: String) -> Result<Decline, Fault> {
         Ok(Decline {
             point,
@@ -147,7 +151,7 @@ fn plain_path(file: &str) -> Result<(), Fault> {
     if file.split('/').all(plain) {
         Ok(())
     } else {
-        Err(Fault::BadPath(file.into()))
+        Err(Fault::BadPath)
     }
 }
 
@@ -164,20 +168,28 @@ fn told(field: &'static str, text: String) -> Result<String, Fault> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawReply {
-    findings: Vec<Finding>,
+    findings: Vec<Object<RawFinding>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFinding {
     point: Option<NonZeroU32>,
-    place: Place,
+    place: Object<RawPlace>,
     #[serde(default)]
-    other_places: Vec<Place>,
+    other_places: Vec<Object<RawPlace>>,
+    #[serde(with = "RawKind")]
     kind: Kind,
     claim: String,
     trigger: String,
     remedy: String,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "Kind", rename_all = "snake_case")]
+enum RawKind {
+    MustFix,
+    WorthFixing,
 }
 
 #[derive(Deserialize)]
@@ -194,62 +206,97 @@ struct RawDecline {
     reason: String,
 }
 
+impl TryFrom<RawReply> for Reply {
+    type Error = Fault;
+
+    fn try_from(raw: RawReply) -> Result<Reply, Fault> {
+        built(raw.findings).map(Reply::new)
+    }
+}
+
+impl TryFrom<RawFinding> for Finding {
+    type Error = Fault;
+
+    fn try_from(raw: RawFinding) -> Result<Finding, Fault> {
+        Finding::new(
+            raw.point,
+            raw.place.0.try_into()?,
+            built(raw.other_places)?,
+            raw.kind,
+            raw.claim,
+            raw.trigger,
+            raw.remedy,
+        )
+    }
+}
+
+impl TryFrom<RawPlace> for Place {
+    type Error = Fault;
+
+    fn try_from(raw: RawPlace) -> Result<Place, Fault> {
+        Place::new(raw.file, raw.line)
+    }
+}
+
+impl TryFrom<RawDecline> for Decline {
+    type Error = Fault;
+
+    fn try_from(raw: RawDecline) -> Result<Decline, Fault> {
+        Decline::new(raw.point, raw.reason)
+    }
+}
+
+fn built<Raw, T: TryFrom<Raw, Error = Fault>>(list: Vec<Object<Raw>>) -> Result<Vec<T>, Fault> {
+    list.into_iter().map(|Object(raw)| raw.try_into()).collect()
+}
+
 impl<'de> Deserialize<'de> for Reply {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Reply, D::Error> {
-        checked(from, |raw: RawReply| Ok(Reply::new(raw.findings)))
+        checked::<D, RawReply, Reply>(from)
     }
 }
 
 impl<'de> Deserialize<'de> for Finding {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Finding, D::Error> {
-        checked(from, |raw: RawFinding| {
-            Finding::new(
-                raw.point,
-                raw.place,
-                raw.other_places,
-                raw.kind,
-                raw.claim,
-                raw.trigger,
-                raw.remedy,
-            )
-        })
+        checked::<D, RawFinding, Finding>(from)
     }
 }
 
 impl<'de> Deserialize<'de> for Place {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Place, D::Error> {
-        checked(from, |raw: RawPlace| Place::new(raw.file, raw.line))
+        checked::<D, RawPlace, Place>(from)
     }
 }
 
 impl<'de> Deserialize<'de> for Decline {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Decline, D::Error> {
-        checked(from, |raw: RawDecline| Decline::new(raw.point, raw.reason))
+        checked::<D, RawDecline, Decline>(from)
     }
 }
 
-/// A derived reader also takes a list of values for a struct, so `[[]]` would read as a reply with no finding.
-fn checked<'de, D, Raw, T>(
-    from: D,
-    build: impl FnOnce(Raw) -> Result<T, Fault>,
-) -> Result<T, D::Error>
+/// The error text of the JSON library repeats input, so no door passes it on.
+fn checked<'de, D, Raw, T>(from: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     Raw: Deserialize<'de>,
+    T: TryFrom<Raw, Error = Fault>,
 {
-    let Object(raw) = Object::deserialize(from)?;
-    build(raw).map_err(Error::custom)
+    let raw = Object::<Raw>::deserialize(from).map_err(|_| Fault::BadShape);
+    raw.and_then(|Object(raw)| raw.try_into())
+        .map_err(Error::custom)
 }
 
-fn objects<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
+/// Only this door gives the fault as a value; an error of serde holds a text.
+fn from_text<Raw, T>(text: &str) -> Result<T, Fault>
 where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
+    Raw: DeserializeOwned,
+    T: TryFrom<Raw, Error = Fault>,
 {
-    let list = Vec::<Object<T>>::deserialize(from)?;
-    Ok(list.into_iter().map(|Object(value)| value).collect())
+    let Object(raw) = serde_json::from_str(text).map_err(|_| Fault::BadShape)?;
+    T::try_from(raw)
 }
 
+/// A derived reader also takes a list of values for a struct, so `[[]]` would read as a reply with no finding.
 struct Object<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
@@ -284,21 +331,15 @@ pub struct History {
     entries: Vec<Recorded>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum Recorded {
-    Read {
-        #[serde(deserialize_with = "objects")]
-        findings: Vec<Numbered>,
-    },
+    Read { findings: Vec<Numbered> },
     Carried {},
-    Declined {
-        decline: Decline,
-    },
+    Declined { decline: Decline },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct Numbered {
     number: NonZeroU32,
     finding: Finding,
@@ -368,7 +409,8 @@ pub struct Origins {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
     BadText(&'static str),
-    BadPath(String),
+    BadPath,
+    BadShape,
     NoRound,
     CarriedAfterOpen,
     LaterStateInFirstRound,
@@ -389,7 +431,8 @@ impl fmt::Display for Fault {
                     "the {field} needs an ASCII letter or digit, and no control character but a tab or a line end"
                 );
             }
-            Fault::BadPath(_) => "a file name is not a plain ASCII path from the repository root",
+            Fault::BadPath => "a file name is not a plain ASCII path from the repository root",
+            Fault::BadShape => "the input does not have the expected JSON shape",
             Fault::NoRound => "no review round is recorded",
             Fault::CarriedAfterOpen => {
                 "a carried result follows a round with an open must-fix point"
@@ -411,6 +454,10 @@ impl fmt::Display for Fault {
 impl std::error::Error for Fault {}
 
 impl History {
+    pub fn from_json(text: &str) -> Result<History, Fault> {
+        from_text::<RawHistory, History>(text)
+    }
+
     pub fn add(&mut self, entry: Entry) -> Result<(), Fault> {
         let recorded = match entry {
             Entry::Read(reply) => Recorded::Read {
@@ -533,8 +580,57 @@ struct SavedHistory<'a> {
 #[serde(deny_unknown_fields)]
 struct RawHistory {
     digest: String,
-    #[serde(deserialize_with = "objects")]
-    entries: Vec<Recorded>,
+    entries: Vec<Object<RawRecorded>>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum RawRecorded {
+    Read { findings: Vec<Object<RawNumbered>> },
+    Carried {},
+    Declined { decline: Object<RawDecline> },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNumbered {
+    number: NonZeroU32,
+    finding: Object<RawFinding>,
+}
+
+impl TryFrom<RawRecorded> for Recorded {
+    type Error = Fault;
+
+    fn try_from(raw: RawRecorded) -> Result<Recorded, Fault> {
+        Ok(match raw {
+            RawRecorded::Read { findings } => Recorded::Read {
+                findings: built(findings)?,
+            },
+            RawRecorded::Carried {} => Recorded::Carried {},
+            RawRecorded::Declined { decline } => Recorded::Declined {
+                decline: decline.0.try_into()?,
+            },
+        })
+    }
+}
+
+impl TryFrom<RawNumbered> for Numbered {
+    type Error = Fault;
+
+    fn try_from(raw: RawNumbered) -> Result<Numbered, Fault> {
+        Ok(Numbered {
+            number: raw.number,
+            finding: raw.finding.0.try_into()?,
+        })
+    }
+}
+
+impl TryFrom<RawHistory> for History {
+    type Error = Fault;
+
+    fn try_from(raw: RawHistory) -> Result<History, Fault> {
+        replayed(&built(raw.entries)?, &raw.digest).ok_or(Fault::HistoryDamaged)
+    }
 }
 
 impl Serialize for History {
@@ -549,19 +645,17 @@ impl Serialize for History {
 
 impl<'de> Deserialize<'de> for History {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<History, D::Error> {
-        checked(from, |raw: RawHistory| {
-            replayed(&raw).ok_or(Fault::HistoryDamaged)
-        })
+        checked::<D, RawHistory, History>(from)
     }
 }
 
 /// `add` records no refused entry, so the compare finds one; a lost last entry or clean round shows only in the digest.
-fn replayed(raw: &RawHistory) -> Option<History> {
+fn replayed(entries: &[Recorded], digest: &str) -> Option<History> {
     let mut history = History::default();
-    for entry in &raw.entries {
+    for entry in entries {
         let _ = history.add(entry.clone().into());
     }
-    let same = history.entries == raw.entries && history.digest().ok()? == raw.digest;
+    let same = history.entries == entries && history.digest().ok()? == digest;
     same.then_some(history)
 }
 
