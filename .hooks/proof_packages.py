@@ -19,7 +19,6 @@ from project_files import git_folder, keep, read_project_file
 from regression_commands import (
     _python_shell_context,
     _rel_to,
-    _resolve_python_venv,
     test_env,
 )
 from regression_js_dart import bun_parts
@@ -39,6 +38,11 @@ PINNED = re.compile(r"\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")
 BUN_HASH = re.compile(r"sha\d+-[A-Za-z0-9+/]+=*")
 
 
+UV_RUN = re.compile(
+    r"uv run(?: --(?:no-sync|frozen|locked|offline|quiet|all-groups|all-extras"
+    r"|(?:group|extra)[ =][\w.-]+))*(?: python -m)? pytest"
+)
+UV_ELSEWHERE = ("UV_PROJECT", "UV_WORKING_DIR", "UV_ISOLATED", "UV_NO_PROJECT")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -79,6 +83,7 @@ def _need(known: object) -> None:
 
 
 def _program(command: str) -> list[object]:
+    _need(all(map(os.path.isabs, os.get_exec_path())))
     found = shutil.which(command)
     if found is None:
         raise Unnamed
@@ -91,7 +96,8 @@ class Covered:
     """The files of the checkout that a key names."""
 
     def __init__(self, root: Path) -> None:
-        self.given, self.top = Path(os.path.abspath(root)), root.resolve()
+        _need(root.is_absolute())
+        self.given, self.top = Path(os.path.normpath(root)), root.resolve()
         self.names = {name for _, name in listing_pairs(held_listing(root) or "")}
         self.packages: set[Path] = set()
         self.modules: set[Path] = set()
@@ -110,12 +116,12 @@ class Covered:
         raise Unnamed
 
     def real(self, path: Path) -> Path:
-        """A folder, when no part of its path inside the checkout is a link."""
+        """This folder of the checkout, when its path is absolute and no part of it is a link."""
         place = Path(os.path.normpath(path))
         if place.is_relative_to(self.given):
             place = self.top / place.relative_to(self.given)
-        _need(place.is_dir())
-        _need(not place.is_relative_to(self.top) or place.resolve() == place)
+        _need(place.is_relative_to(self.top) and place.is_dir())
+        _need(path.resolve() == place)
         return place
 
     def walk(self, folder: Path) -> Iterator[tuple[str, list[str], list[str]]]:
@@ -171,40 +177,42 @@ def _python_links(site: Path) -> Iterator[Path]:
     for info in site.glob("*.dist-info/direct_url.json"):
         data = json.loads(info.read_text())
         _need(data["dir_info"]["editable"] is True)
-        yield Path(unquote(urlparse(data["url"]).path)).resolve()
+        place = Path(unquote(urlparse(data["url"]).path))
+        _need(place.is_absolute())
+        yield place.resolve()
+
+
+def _default_environment(covered: Covered, home: Path, path: str, gate: Gate) -> Path:
+    """The real `.venv` folder of the package, when neither the command nor a variable names another one."""
+    shell = _python_shell_context(
+        gate["command"], home, path, test_env(), repo_root=covered.given, gate=gate
+    )
+    if shell is None:
+        raise Unnamed
+    own, _, folder, words, at, _, ran_more = shell
+    _need(UV_RUN.fullmatch(" ".join(words[: at + 1])))
+    _need(folder == home and not ran_more)
+    for env in (test_env(), own):
+        _need(not any(map(env.get, UV_ELSEWHERE)))
+        named = home / (env.get("UV_PROJECT_ENVIRONMENT") or ".venv")
+        _need(named in (home / ".venv", home.resolve() / ".venv"))
+    return covered.real(home / ".venv")
 
 
 def _python_packages(root: Path, group: Group, gate: Gate, path: str) -> list[object]:
-    home = root / group["path"]
-    rel = _rel_to(path, group["path"])
-    context = _python_shell_context(
-        gate["command"], home, rel, test_env(), repo_root=root, gate=gate
-    )
-    if context is None:
-        raise Unnamed
-    shell_env, _, cwd, tokens, at, _, _ = context
-    launcher, named = tokens[: at + 1], shell_env.get("UV_PROJECT_ENVIRONMENT")
-    _need(Path(launcher[0]).name != "poetry")
-    env = {**test_env(), **shell_env}
-    chosen = Path(env.get("UV_PROJECT_ENVIRONMENT", ""))
-    venv = _resolve_python_venv(root, home, cwd, launcher, env, named)
-    if venv is None:
-        raise Unnamed
-    covered = Covered(root)
-    if chosen.name:
-        # The lookup follows the links of a named environment.
-        for folder in {cwd / chosen, home / chosen, root / chosen}:
-            _need(not folder.is_dir() or covered.real(folder))
+    covered, home = Covered(root), root / group["path"]
+    venv = _default_environment(covered, home, _rel_to(path, group["path"]), gate)
     config = (venv / "pyvenv.cfg").read_text()
     python = _program(str(venv / "bin/python"))
     _need(not SYSTEM_PACKAGES.search(config))
-    inside = (*_uv_paths(covered, home), venv.resolve())
+    inside = (*_uv_paths(covered, home), venv)
     sites = [covered.real(s) for s in sorted(venv.glob("lib/python*/site-packages"))]
     for link in (link for site in sites for link in _python_links(site)):
         _need(any(map(link.is_relative_to, inside)))
-    entries = [entry for site in sites for entry in site.iterdir()]
-    linked = [entry.resolve() for entry in entries if entry.is_symlink()]
-    _need(all(reached.is_relative_to(venv.resolve()) for reached in linked))
+    folders = (covered.real(venv / "bin"), *sites)
+    linked = [e.resolve() for f in folders for e in f.iterdir() if e.is_symlink()]
+    interpreter = (venv / "bin/python").resolve()
+    _need(all(e == interpreter or e.is_relative_to(venv) for e in linked))
     known = [environment_identity(site, digest(config, python)) for site in sites]
     _need(known and None not in known)
     return [*known]
@@ -376,6 +384,7 @@ def _dart_record(
         _need(HEX_HASH.fullmatch(entry["description"]["sha256"]))
         *_, hosted, _, installed = uri.rstrip("/").split("/")
         _need((hosted, installed) == ("hosted", f"{name}-{entry['version']}"))
+        _need(uri.startswith("file:///"))
         _need(not os.path.islink(uri.removeprefix("file://").rstrip("/")))
         return
     folder = covered.folder(base / ".dart_tool", uri, "pubspec.yaml")
