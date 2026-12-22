@@ -9,11 +9,13 @@ const DOUBLED: &str = "two entries with one name";
 const LARGE: &str = "an entry over 8 MiB";
 const BROKEN: &str = "an entry that does not read to its end";
 const NOT_TEXT: &str = "an entry that is not text";
+const NOT_PLAIN: &str = "a zip archive that is not in the plain form";
+const UNOPENABLE: &str = "an entry that cannot be opened";
 
 pub type Row = (&'static str, Vec<u8>, &'static str);
-type Entry<'a> = (&'a str, &'a [u8], zip::CompressionMethod);
+pub type Entry<'a> = (&'a str, &'a [u8], zip::CompressionMethod);
 
-fn written(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
+pub fn written(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, body, method) in entries {
         writer.start_file(
@@ -25,7 +27,7 @@ fn written(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(writer.finish()?.into_inner())
 }
 
-fn padded(text: &[u8], length: usize, tail: &[u8]) -> Vec<u8> {
+pub fn padded(text: &[u8], length: usize, tail: &[u8]) -> Vec<u8> {
     let mut body = text.to_vec();
     body.resize(length, b' ');
     body.extend_from_slice(tail);
@@ -36,7 +38,7 @@ fn twin(name: &str) -> String {
     format!("~{}", name.get(1..).unwrap_or_default())
 }
 
-fn renamed(mut bytes: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
+pub fn renamed(mut bytes: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
     let (from, to) = (from.as_bytes(), to.as_bytes());
     let mut at = 0;
     while let Some(found) = bytes
@@ -57,7 +59,7 @@ fn word_at(bytes: &[u8], at: usize) -> Result<u32, Box<dyn Error>> {
     Ok(u32::from_le_bytes(field.try_into()?))
 }
 
-fn patched(
+pub fn patched(
     mut bytes: Vec<u8>,
     local: usize,
     central: usize,
@@ -74,6 +76,20 @@ fn patched(
             .get_mut(at..at + 4)
             .ok_or("the archive is too short")?
             .copy_from_slice(&value);
+    }
+    Ok(bytes)
+}
+
+pub fn counted(mut bytes: Vec<u8>, count: u16) -> Result<Vec<u8>, Box<dyn Error>> {
+    let end = bytes
+        .len()
+        .checked_sub(22)
+        .ok_or("the archive is too short")?;
+    for at in [end + 8, end + 10] {
+        bytes
+            .get_mut(at..at + 2)
+            .ok_or("the archive is too short")?
+            .copy_from_slice(&count.to_le_bytes());
     }
     Ok(bytes)
 }
@@ -120,6 +136,9 @@ pub fn broken(good: &[(String, Vec<u8>)], failed: &[u8]) -> Result<Vec<Row>, Box
         .iter()
         .map(|(n, b)| (n.as_str(), b.as_slice(), Stored))
         .collect();
+    let mut low: Vec<Entry> = vec![(name.as_str(), record.as_slice(), Stored)];
+    low.extend(rest.iter().copied());
+    low.push((twin.as_str(), failed, Stored));
     many.extend(pads.iter().map(|pad| (pad.as_str(), &b""[..], Stored)));
     many.push(("~ad/0.txt", &b""[..], Stored));
     let zeros = vec![0; MAX_UNPACKED + 1];
@@ -211,6 +230,19 @@ pub fn broken(good: &[(String, Vec<u8>)], failed: &[u8]) -> Result<Vec<Row>, Box
             "a doubled name hides an entry of more than 64 MiB",
             renamed(written(&hidden)?, "~ad/big.bin", "pad/big.bin"),
             DOUBLED,
+        ),
+        (
+            "a record, then a failed record with one name behind a count that leaves it out",
+            counted(
+                renamed(written(&low)?, &twin, name),
+                u16::try_from(good.len())?,
+            )?,
+            NOT_PLAIN,
+        ),
+        (
+            "an encrypted record",
+            patched(first(record, Stored)?, 6, 8, |flags| flags | 1)?,
+            UNOPENABLE,
         ),
     ])
 }
