@@ -68,3 +68,14 @@ def test_a_ticked_row_passes_after_a_fold_or_the_fold_is_refused(
     with pytest.raises(ValueError, match=said):
         fold(repository, base, 2)
     assert git(repository, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_a_branch_with_no_commit_has_nothing_to_fold(
+    repository: Path, capsys: pytest.CaptureFixture[str], limit: int
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    assert fold(repository, base, limit) == 0
+    assert capsys.readouterr().out == (
+        "Hard Eng: the branch has 0 commits; nothing to fold.\n"
+    )
