@@ -92,7 +92,9 @@ def test_only_the_closed_form_is_a_yes(
     """Only `add` and quoted names, each equal letter for letter to the part and held by the question, with an answer that is an agreement."""
     root = project(tmp_path)
     write(root, {SPINNER: part(name), "PLAN.md": plan(ENTRY, line)})
-    expected = [] if agreed else [f"{SPINNER}: the new part {name} {NO_YES}."]
+    expected: list[str] = (
+        [] if agreed else [f"{SPINNER}: the new part {name} {NO_YES}."]
+    )
     assert findings(root) == expected
 
 

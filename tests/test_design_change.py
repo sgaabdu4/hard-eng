@@ -485,7 +485,8 @@ def test_plans_are_read_only_for_a_new_part(
     """A changed part reads no plan, and the counter sees the read for a new part."""
     import design_change
 
-    kept, reads = design_change.changed_plans, []
+    kept = design_change.changed_plans
+    reads: list[set[str]] = []
 
     def counted(root: Path, names: set[str]) -> list[str]:
         reads.append(names)
