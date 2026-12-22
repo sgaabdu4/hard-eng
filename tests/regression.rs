@@ -328,6 +328,62 @@ fn commits_with_a_bad_link_are_in_the_order_of_the_branch() {
     );
 }
 
+#[test]
+fn a_base_row_with_one_more_or_one_less_fix_path_is_another_row() {
+    let other_fix = "src/other.rs";
+    let mut more = row(FIRST, &[FIRST], &[(&[FIX, other_fix], &[FIRST])]);
+    more.fixes = set(&[FIX, other_fix]);
+    more.base_row = base_row(FIRST);
+    assert_eq!(choose(&more), Choice::Faulty(vec![Fault::TestNotNew]));
+    let mut less = row(FIRST, &[FIRST], &[(&[FIX], &[FIRST])]);
+    less.base_row = more.base_row.map(|mut old| {
+        old.fixes = set(&[FIX, other_fix]);
+        old
+    });
+    assert_eq!(choose(&less), Choice::Faulty(vec![Fault::TestNotNew]));
+}
+
+#[test]
+fn another_old_test_in_the_file_of_the_base_row_does_not_settle() {
+    let mut row = row(
+        FIRST,
+        &[FIRST, SECOND],
+        &[
+            (&[FIRST], &[SECOND]),
+            (&[FIRST, SECOND], &[FIRST]),
+            (&[FIX], &[FIRST]),
+        ],
+    );
+    row.base_row = base_row(FIRST);
+    assert_eq!(choose(&row), Choice::Faulty(vec![Fault::TestNotNew]));
+}
+
+#[test]
+fn a_replay_has_the_name_of_its_own_row() {
+    let mut row = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    row.test.name = "keeps_another_total".into();
+    assert_eq!(
+        choose(&row),
+        Choice::Replay {
+            commit: id(1),
+            name: "keeps_another_total".into(),
+            replay_file: FIRST.into(),
+            head_file: FIRST.into(),
+        }
+    );
+}
+
+#[test]
+fn every_fix_path_with_no_change_is_named() {
+    let words = ["add_total", "drop_total", "keep_total", "move_total"];
+    let mut row = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    row.fixes.extend(texts(&words));
+    assert_eq!(
+        choose(&row),
+        Choice::Faulty(vec![Fault::FixNeverChanged(texts(&words))])
+    );
+}
+
 const JOINED: &str = "tests/joined.rs";
 
 #[test]
@@ -482,6 +538,29 @@ fn a_source_that_is_the_unchanged_base_row_is_not_an_old_test_of_a_new_row() {
         choose(&every),
         Choice::Faulty(vec![Fault::SourceNotKnown(texts(&[OTHER, SECOND]))])
     );
+}
+
+#[test]
+fn an_outer_base_source_does_not_hide_a_new_source_of_an_inner_join() {
+    let last = "tests/last.rs";
+    for outer in ["tests/a.rs", "tests/z.rs"] {
+        let row = row(
+            last,
+            &[FIRST, outer],
+            &[
+                (&[SECOND], &[FIRST, SECOND, outer]),
+                (&[FIRST, SECOND, JOINED], &[JOINED, outer]),
+                (&[JOINED, outer, last], &[last]),
+                (&[FIX], &[last]),
+            ],
+        );
+        let mut sources = texts(&[JOINED, outer]);
+        sources.sort();
+        assert_eq!(
+            choose(&row),
+            Choice::Faulty(vec![Fault::SourceNotKnown(sources)])
+        );
+    }
 }
 
 #[test]
