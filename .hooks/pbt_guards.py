@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 import posixpath
 import re
 import subprocess
@@ -14,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
 from generated_marks import GENERATED_KEYS, generated_sources, hidden_by_exact_marks
-from project_files import GIT_LISTING, UNOWNED
+from project_files import UNOWNED
 from source_scan import (
     JAVASCRIPT,
     NOT_LINE_BREAK,
@@ -73,10 +72,6 @@ JS_MEMBER_CALL = re.compile(
 JS_PROP_CALL = re.compile(r"\b(?:test|it)(?:\.\w+)*\.prop\s*\(")
 JS_BARE_CALL = re.compile(r"(?<![.\w$])([A-Za-z_$]\w*)\s*\(")
 JS_FC_DIRECT_NAMES = frozenset({"assert", "configureGlobal", "commands"})
-WALK_SKIP_DIRS = frozenset(
-    (".git", "node_modules", ".hooks", ".agents", ".claude", ".venv", "venv")
-    + ("dist", "build", "coverage", "__pycache__")
-)
 JS_FC_WEAK = re.compile(
     r"\bnumRuns\s*:\s*0*[0-4](?![\d.])"
     r"|\bendOnFailure\s*:\s*true\b"
@@ -873,26 +868,6 @@ def _helper_import_tokens(name: str) -> tuple[str, ...]:
     return (pure.stem,) if pure.stem else ()
 
 
-def _js_candidate_paths(root: Path) -> list[str]:
-    cmd = [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
-    listed = subprocess.run(
-        cmd, cwd=root, capture_output=True, text=True, errors="replace", check=False
-    )
-    if listed.returncode == 0:
-        return [
-            p for p in listed.stdout.split("\0") if p and Path(p).suffix in JAVASCRIPT
-        ]
-    paths: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in WALK_SKIP_DIRS)
-        paths.extend(
-            (Path(dirpath) / f).relative_to(root).as_posix()
-            for f in sorted(filenames)
-            if Path(f).suffix in JAVASCRIPT
-        )
-    return paths
-
-
 def _read_norm(path: Path) -> str:
     return path.read_text(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
@@ -900,11 +875,14 @@ def _read_norm(path: Path) -> str:
 def _walk_js_consumers(
     root: Path, tokens: tuple[str, ...], seen: set[str]
 ) -> list[tuple[str, str]]:
+    from whole_project import listed_names
+
     found: list[tuple[str, str]] = []
-    for rel in _js_candidate_paths(root):
+    for rel in listed_names(root):
         full = root / rel
         if (
-            rel in seen
+            full.suffix not in JAVASCRIPT
+            or rel in seen
             or rel.startswith(UNOWNED)
             or not full.is_file()
             or full.is_symlink()

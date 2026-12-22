@@ -916,3 +916,28 @@ def test_requirement_registry_excludes_rust_helpers_and_matches_multiline_prop(
         )
         is None
     )
+
+
+def test_the_property_scan_reads_the_script_files_of_the_project_list(
+    tmp_path: Path,
+) -> None:
+    """Every script that the project list names is read, tracked or not; an ignored file, a link and another file type are not."""
+    word = "import { fc } from 'fast-check'; import { runs } from './helper';\n"
+    names = ["app.ts", "web/deep/a.test.tsx", "web/b.mjs", "z.js"]
+    root = _repo(
+        tmp_path,
+        "listed",
+        dict.fromkeys(names, word)
+        | {".gitignore": "built/\n", "notes.md": word, "one.py": word},
+    )
+    for name in ("built/skipped.js", "new/c.jsx"):
+        (root / name).parent.mkdir()
+        (root / name).write_text(word)
+    (root / "link.js").symlink_to("app.ts")
+    read = [name for name, _ in pbt_guards._walk_js_consumers(root, ("helper",), set())]
+    listed = [
+        name
+        for name in whole_project.tracked_files(root)
+        if Path(name).suffix in pbt_guards.JAVASCRIPT
+    ]
+    assert sorted(read) == listed == sorted([*names, "new/c.jsx"])
