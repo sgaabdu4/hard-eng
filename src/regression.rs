@@ -225,26 +225,32 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
 }
 
 fn proved_by_every_source(row: &Row, joined: usize, files: &[&String]) -> Option<Fault> {
-    let at_base = files
-        .iter()
-        .filter(|file| row.base.holders.contains(**file))
-        .count();
-    let mut stops = files.iter().map(|file| walk(row, file, joined).stop);
-    if at_base == files.len() {
-        return stops
-            .all(|stop| matches!(stop, Stop::AtBase(_)))
-            .then_some(Fault::TestNotNew);
+    let mut pending: Vec<(usize, &String)> = files.iter().map(|file| (joined, *file)).collect();
+    let mut read = BTreeSet::new();
+    let mut at_base = false;
+    let mut starts = BTreeSet::new();
+    while let Some((commits, file)) = pending.pop() {
+        if !read.insert((commits, file)) {
+            continue;
+        }
+        match walk(row, file, commits).stop {
+            Stop::AtBase(_) => at_base = true,
+            Stop::Start(at) => {
+                starts.insert(at);
+            }
+            Stop::Sources(at, files) => pending.extend(files.into_iter().map(|file| (at, file))),
+            Stop::NotKnown => return None,
+        }
     }
-    let Some(Stop::Start(start)) = stops.next() else {
-        return None;
+    let Some(earliest) = starts.first() else {
+        return at_base.then_some(Fault::TestNotNew);
     };
-    let one_start = stops.all(|stop| matches!(stop, Stop::Start(at) if at == start));
     let fixed = row
         .commits
         .iter()
-        .skip(start + 1)
+        .skip(earliest + 1)
         .any(|commit| !commit.changes.is_disjoint(&row.fixes));
-    (at_base == 0 && one_start && !fixed).then_some(Fault::NoFixAfterStart)
+    (!at_base && !fixed).then_some(Fault::NoFixAfterStart)
 }
 
 struct Step<'a> {
