@@ -362,6 +362,14 @@ fn every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first() 
             vec![Unread(Base)],
         ),
         (
+            "the same folder and the files of the only head",
+            vec![format!("{}:dir", ids[base]), tree(a)],
+            None,
+            id(base),
+            &whole[..1],
+            vec![Unread(Base), Unread(Member(1))],
+        ),
+        (
             "a commit between the merge base and a head",
             vec![ids[between].clone()],
             None,
