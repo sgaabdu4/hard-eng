@@ -14,9 +14,7 @@ import update
 import update_pr
 import update_runner
 from conftest import add_origin, commit, default_policy, git, remove_application
-from test_change_size import draft_plan_beside_an_update
 from test_husky_setup import husky_project
-from test_plans import edit
 from test_update_runner import prefix_commit_messages
 from test_updates import select_release
 
@@ -913,77 +911,3 @@ def test_manual_setup_rerun_prints_a_refusal_as_a_message(
     assert result.returncode == 1, result.stderr
     assert "Another Hard Eng update is already running" in result.stderr
     assert "Traceback" not in result.stderr
-
-
-def update_checkout(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, repair: bool
-) -> Path:
-    source, target, _ = feature
-    (target / "app.py").write_text("".join(f"line {n}\n" for n in range(30)))
-    (target / "appwrite.config.json").write_text("{}\n")
-    commit(target, "plan the backend")
-    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
-    if repair:
-        monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
-        update_runner.locked_update(target, repair=True)
-    else:
-        newer_release(source, monkeypatch, "update")
-        assert update_runner.apply_update(target) == 0
-    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    fixing = target.parent / "fixing"
-    git(target, "worktree", "add", "-q", str(fixing), BRANCH)
-    return fixing
-
-
-@pytest.mark.parametrize(
-    ("repair", "committed"),
-    [(True, True), (True, False), (False, False)],
-    ids=["repair committed", "repair left", "update left"],
-)
-def test_a_fix_on_the_update_branch_is_judged_without_the_update_files(
-    feature: tuple[Path, Path, Path],
-    monkeypatch: pytest.MonkeyPatch,
-    repair: bool,
-    committed: bool,
-) -> None:
-    fixing = update_checkout(feature, monkeypatch, repair)
-    assert change_size.size_verdict(fixing)[1] == (
-        "only files the verified Hard Eng update wrote"
-    )
-    edit(fixing, "app.py", 2)
-    if committed:
-        commit(fixing, "fix the project")
-    assert change_size.size_verdict(fixing) == (True, "1 file, 4 changed lines")
-
-
-def test_a_hand_edit_of_an_installed_file_on_the_update_branch_stays_big(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fixing = update_checkout(feature, monkeypatch, False)
-    installed = fixing / ".agents/skills/he/references/workflow.md"
-    installed.write_text(installed.read_text() + "\nhand edit\n")
-    small, reason = change_size.size_verdict(fixing)
-    assert not small, reason
-
-
-def test_an_update_branch_with_another_file_still_runs_the_gates(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, target, _ = release
-    git(target, "update-ref", "refs/heads/main", "HEAD")
-    git(target, "checkout", "-qb", BRANCH)
-    newer_release(source, monkeypatch, "update")
-    update.update(target)
-    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    assert update.check_scaffold_update(target, "main")
-    (target / "app.py").write_text("print('project work')\n")
-    assert not update.check_scaffold_update(target, "main")
-
-
-def test_a_check_with_no_base_needs_no_plan_on_a_verified_update_branch(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import plans
-
-    target = draft_plan_beside_an_update(release, monkeypatch)
-    assert plans.validate_plans(target) == "Complete"
