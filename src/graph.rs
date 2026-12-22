@@ -357,24 +357,35 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
         state.packages.insert(dir.clone(), Package { dir, name });
     }
 
+    let forced = forced_targets(root, real_root, &manifest, &dependencies, &by_name);
     for (dir, deps) in dependencies {
-        let mut targets = BTreeSet::new();
+        let mut targets = forced.clone();
         for dependency in deps {
             let named = by_name.get(&dependency.name);
-            let unmapped = match path_in_spec(&dependency.spec) {
-                Some(rest) => {
-                    let is_allowed = !rest.starts_with('/')
-                        || side == Side::Head && !dependency.spec.starts_with('/');
-                    let target = is_allowed
-                        .then(|| map_path(root, real_root, &dir, rest))
-                        .flatten()
-                        .filter(|to| state.packages.contains_key(to));
-                    targets.extend(target.iter().cloned());
-                    target.is_none()
-                }
-                None => named.is_none() && dependency.spec.starts_with("workspace:"),
-            };
             targets.extend(named.cloned());
+            let is_own = |name: &str| name == dependency.name;
+            let specs = match catalog_values(&manifest, &dependency.spec, is_own) {
+                Some(values) => values.into_iter().map(|value| ("", value)).collect(),
+                None => vec![(dir.as_str(), dependency.spec.as_str())],
+            };
+            let mut unmapped = false;
+            for (from, spec) in specs {
+                let alias = alias_in_spec(spec).and_then(|name| by_name.get(name));
+                targets.extend(alias.cloned());
+                unmapped |= match path_in_spec(spec) {
+                    Some(rest) => {
+                        let is_allowed =
+                            !rest.starts_with('/') || side == Side::Head && !spec.starts_with('/');
+                        let target = is_allowed
+                            .then(|| map_path(root, real_root, from, rest))
+                            .flatten()
+                            .filter(|to| state.packages.contains_key(to));
+                        targets.extend(target.iter().cloned());
+                        target.is_none()
+                    }
+                    None => named.or(alias).is_none() && spec.starts_with("workspace:"),
+                };
+            }
             if unmapped {
                 state.problems.push(Cause::UnknownWorkspaceDependency {
                     side,
@@ -401,6 +412,134 @@ fn manifest_dependencies(root: &Path, dir: &str) -> Option<(Option<String>, Vec<
         .and_then(Value::as_str)
         .map(str::to_owned);
     collect_deps(&manifest, &mut deps).then_some((name, deps))
+}
+
+fn alias_in_spec(spec: &str) -> Option<&str> {
+    let spec = spec.trim();
+    let npm = spec.strip_prefix("npm:");
+    let text = npm.or_else(|| spec.strip_prefix("workspace:"))?;
+    match text
+        .char_indices()
+        .skip(1)
+        .find(|(_, letter)| *letter == '@')
+    {
+        Some((end, _)) => text.get(..end),
+        None => npm,
+    }
+}
+
+fn texts(table: Option<&Value>) -> impl Iterator<Item = (&str, &str)> {
+    let entries = table.and_then(Value::as_object).into_iter().flatten();
+    entries.filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+}
+
+fn catalog_values<'a>(
+    root: &'a Value,
+    spec: &str,
+    is_wanted: impl Fn(&str) -> bool,
+) -> Option<Vec<&'a str>> {
+    let name = spec.trim().strip_prefix("catalog:")?.trim();
+    let place = root
+        .get("workspaces")
+        .filter(|held| held.get("catalog").or(held.get("catalogs")).is_some())
+        .unwrap_or(root);
+    let named = |name| place.get("catalogs").and_then(|tables| tables.get(name));
+    let tables = match name {
+        "" | "default" => vec![place.get("catalog"), named(""), named("default")],
+        _ => vec![named(name)],
+    };
+    let entries = tables.into_iter().flat_map(texts);
+    Some(
+        entries
+            .filter(|(name, _)| is_wanted(name))
+            .map(|(_, value)| value.trim_start())
+            .collect(),
+    )
+}
+
+fn forced_entries<'a>(parent: &'a str, table: &'a Value, found: &mut Vec<(&'a str, &'a str)>) {
+    for (key, value) in table.as_object().into_iter().flatten() {
+        let key = if key == "." { parent } else { key };
+        match value {
+            Value::String(text) => found.push((key, text)),
+            _ => forced_entries(key, value, found),
+        }
+    }
+}
+
+fn is_key_of(key: &str, name: &str) -> bool {
+    key.match_indices(name).any(|(at, _)| {
+        let (before, rest) = key.split_at(at);
+        let before = before.trim_end();
+        let after = rest.strip_prefix(name).unwrap_or(rest);
+        let is_in_scope = before
+            .strip_suffix('/')
+            .and_then(|parents| parents.rsplit(['/', '>']).next())
+            .is_some_and(|parent| parent.starts_with('@'));
+        (before.is_empty() || before.ends_with(['/', '>']))
+            && !is_in_scope
+            && (after.is_empty() || after.starts_with('@'))
+    })
+}
+
+fn forced_targets(
+    root: &Path,
+    real_root: &Path,
+    manifest: &Value,
+    dependencies: &BTreeMap<String, Vec<Dependency>>,
+    by_name: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let mut entries = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        if let Some(table) = manifest.get(field) {
+            forced_entries("", table, &mut entries);
+        }
+    }
+    let mut own = Vec::new();
+    collect_deps(manifest, &mut own);
+    let mut found = BTreeSet::new();
+    for (key, value) in entries {
+        let keyed = by_name.iter().filter(|(name, _)| is_key_of(key, name));
+        found.extend(keyed.map(|(_, dir)| dir.clone()));
+        let specs = match value.trim().strip_prefix('$') {
+            Some(name) => own
+                .iter()
+                .chain(dependencies.values().flatten())
+                .filter(|dependency| dependency.name == name)
+                .map(|dependency| dependency.spec.as_str())
+                .collect(),
+            None => vec![value],
+        };
+        for spec in specs {
+            let is_own = |name: &str| is_key_of(key, name);
+            for value in catalog_values(manifest, spec, is_own).unwrap_or_else(|| vec![spec]) {
+                found.extend(
+                    alias_in_spec(value)
+                        .and_then(|name| by_name.get(name))
+                        .cloned(),
+                );
+                let places = root_places(root, real_root, value);
+                let is_near = |dir: &&String| {
+                    places
+                        .iter()
+                        .any(|place| place.starts_with(dir) || Path::new(dir).starts_with(place))
+                };
+                found.extend(by_name.values().filter(is_near).cloned());
+            }
+        }
+    }
+    found
+}
+
+fn root_places(root: &Path, real_root: &Path, value: &str) -> Vec<PathBuf> {
+    let text = value.trim().replace('\\', "/");
+    let Some(rest) = path_in_spec(&text) else {
+        return Vec::new();
+    };
+    let inside = Path::new(rest).strip_prefix(real_root).ok();
+    let as_text = impact::local(Path::new(""), inside.and_then(Path::to_str).unwrap_or(rest));
+    let real = map_path(root, real_root, "", rest);
+    as_text.into_iter().chain(real).map(PathBuf::from).collect()
 }
 
 fn path_in_spec(spec: &str) -> Option<&str> {
