@@ -27,7 +27,9 @@ from test_update_runner import install_hook
 __all__ = ["built", "gh", "repairable", "world"]
 
 SETUP = "`curl setup | sh`"
-RERUN = "then rerun `python3 .hooks/hard-eng.py update`."
+RERUN = (
+    "then rerun `python3 .hooks/hard-eng.py update`, which leaves that checkout alone."
+)
 WHOSE = (
     "A person or an agent made these edits, or a Git hook of the project or a stopped "
     "update left them."
@@ -204,7 +206,7 @@ def test_the_stash_step_brings_the_edits_back(
     assert (holder / "note.txt").read_text() == edit
     refusal = str(update_checkout.save_worktree_edits(holder))
     assert refusal == (
-        f"Save the edits in {holder} with `{stash(holder)}`, put them back on a new "
+        f"Save the edits in {holder} with `{stash(holder)}`, put the edits back on a new "
         f"branch of their own with `{back(holder)}`, {RERUN} {WHOSE}"
     )
     follow(refusal)
@@ -225,8 +227,8 @@ def test_the_stash_step_of_a_submodule_brings_the_edits_back(
     (nested / "mine.txt").write_text("My edits\n")
     refusal = str(update_checkout.save_worktree_edits(tree))
     assert refusal == (
-        f"Save the edits in {nested} with `{stash(nested)}`, put them back beside a new "
-        f"branch of {tree} with `git -C {tree} -c core.hooksPath=/dev/null switch -c "
+        f"Save the edits in {nested} with `{stash(nested)}`, move {tree} to a new "
+        f"branch and put the edits back with `git -C {tree} -c core.hooksPath=/dev/null switch -c "
         f"<branch> && git -C {nested} stash pop`, {RERUN} {WHOSE}"
     )
     follow(refusal)
@@ -320,8 +322,8 @@ def test_the_step_of_the_formatter_refusal_keeps_the_edits(
     assert str(refused.value) == (
         "would overwrite local changes:  M app.ts. If a person or an agent made these "
         "edits, commit them on a separate branch, then go back with `git switch -`. If "
-        "not, a Git hook or a filter of the project made them in a new checkout: change "
-        "that hook or filter on the shipping base"
+        "nobody made them, a Git hook or a filter of the project makes them in each new "
+        "checkout: change that hook or filter on the shipping base"
     )
     git(repository, "switch", "-q", "-c", "mine")
     kept = commit(repository, "My edit")
