@@ -83,7 +83,7 @@ Execution: One builder: the failing tests, then the fix. The coordinator runs th
 - Known limit: a program whose name is `semgrep` or `pysemgrep` followed by a character that is not a letter, a digit, `_` or `-`, such as `semgrep.sh` or `semgrep~`, counts as Semgrep.
 - Known limit of the base: when a number too large to add is the time of the timed-out file itself, the gate ends in an `OverflowError`, on `develop` and on this branch.
 - Known limit: a `run_time` of `-0.0` on the timed-out file prints as `0.0 s`, and `develop` prints `-0.0 s`. The scanner writes no such value.
-- Known limit: a `run_time` that is text, null or missing drops that file from the line, by the same filter as on `develop`, and the line names the other files. A `run_time` of `inf` or `nan` prints as `inf s` or `nan s`, and with `nan` the order of the files is not reliable.
+- Known limit: a `run_time` of `inf` or `nan` prints as `inf s` or `nan s`, and with `nan` the order of the files is not reliable.
 - Known limit: when a third scan is stopped, the times are those of the first scan, and the line calls it the complete scan before it.
 
 ## ux_reference
