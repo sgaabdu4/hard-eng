@@ -683,3 +683,129 @@ fn the_archive_reader_reads_only_the_plain_form_and_names_each_refusal()
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
+
+const UNPACKED: (usize, usize) = (24, 4);
+const PACKED: (usize, usize) = (20, 4);
+const OFFSET: (usize, usize) = (42, 4);
+const DISK: (usize, usize) = (34, 2);
+
+fn eight(value: usize) -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(u64::try_from(value)?.to_le_bytes().to_vec())
+}
+
+fn zip64_entry(
+    marks: &[(usize, usize)],
+    field: &[u8],
+    stated: usize,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut options = zip::write::FullFileOptions::default().compression_method(Stored);
+    options.add_extra_field(0x6666, vec![0; field.len()], true)?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer.start_file("t/a.json", options)?;
+    writer.write_all(FIRST)?;
+    writer.start_file(
+        "t/b.json",
+        SimpleFileOptions::default().compression_method(Stored),
+    )?;
+    writer.write_all(SECOND)?;
+    let mut bytes = writer.finish()?.into_inner();
+    let (start, _) = list_of(&bytes)?;
+    let extra = start + 46 + "t/a.json".len();
+    set(&mut bytes, extra, &1_u16.to_le_bytes())?;
+    set(&mut bytes, extra + 2, &u16::try_from(stated)?.to_le_bytes())?;
+    set(&mut bytes, extra + 4, field)?;
+    for (at, width) in marks {
+        set(&mut bytes, start + at, &vec![0xFF; *width])?;
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn the_zip_library_reads_the_zip64_field_of_an_entry_and_a_short_or_cut_field_is_not_a_zip()
+-> Result<(), Box<dyn Error>> {
+    let size = FIRST.len();
+    let plain = vec![
+        ("t/a.json".to_owned(), String::from_utf8(FIRST.to_vec())?),
+        ("t/b.json".to_owned(), String::from_utf8(SECOND.to_vec())?),
+    ];
+    let full = |marks: &[(usize, usize)], field: Vec<u8>| {
+        let stated = field.len();
+        zip64_entry(marks, &field, stated)
+    };
+    let rows: Vec<(&str, Vec<u8>, Result<usize, &str>)> = vec![
+        (
+            "the unpacked size marked, the field gives it",
+            full(&[UNPACKED], eight(size)?)?,
+            Ok(2),
+        ),
+        (
+            "the unpacked size marked, a field of 4 bytes",
+            full(&[UNPACKED], vec![0; 4])?,
+            Err(NOT_ZIP),
+        ),
+        (
+            "both sizes marked, a field of 8 bytes",
+            full(&[UNPACKED, PACKED], eight(size)?)?,
+            Err(NOT_ZIP),
+        ),
+        (
+            "both sizes marked, the field gives both",
+            full(&[UNPACKED, PACKED], [eight(size)?, eight(size)?].concat())?,
+            Ok(2),
+        ),
+        (
+            "the unpacked size marked, a longer field",
+            full(&[UNPACKED], [eight(size)?, eight(size)?].concat())?,
+            Ok(2),
+        ),
+        (
+            "nothing marked, a field of 8 bytes",
+            full(&[], eight(size)?)?,
+            Ok(2),
+        ),
+        (
+            "the header place marked, the field gives it",
+            full(&[OFFSET], eight(0)?)?,
+            Ok(2),
+        ),
+        (
+            "the header place marked, the field gives another place",
+            full(&[OFFSET], eight(1)?)?,
+            Err(UNOPENABLE),
+        ),
+        (
+            "the header place marked, a field of 4 bytes",
+            full(&[OFFSET], vec![0; 4])?,
+            Err(NOT_ZIP),
+        ),
+        (
+            "the disk number marked, a field of 2 bytes",
+            full(&[DISK], vec![0; 2])?,
+            Ok(2),
+        ),
+        (
+            "the unpacked size marked, a field that states 8 bytes and holds 4",
+            zip64_entry(&[UNPACKED], &[0; 4], 8)?,
+            Err(NOT_ZIP),
+        ),
+        (
+            "nothing marked, a field that states 8 bytes and holds 4",
+            zip64_entry(&[], &[0; 4], 8)?,
+            Err(NOT_ZIP),
+        ),
+    ];
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter_map(|(fact, bytes, want)| {
+            let got = read_archive(bytes).map(|archive| (archive.files, archive.records));
+            let right = match (&got, want) {
+                (Ok((files, records)), Ok(count)) => files == count && *records == plain,
+                (Err(unread), Err(word)) => Unread::word(*unread) == *word,
+                _ => false,
+            };
+            (!right).then(|| format!("{fact}: got {got:?}, want {want:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
