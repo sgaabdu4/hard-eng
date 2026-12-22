@@ -16,6 +16,7 @@ from debt import (
     parse,
     update_change,
 )
+from debt_schedule import schedule_problems
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
 from project_files import git_file, keep
 from release_history import follow_up_point, update_candidate
@@ -565,8 +566,6 @@ def update_record_problems(
     root: Path, base: str, current: Record, before: Record, full: bool
 ) -> list[str]:
     """Enforce schedules, unchanged-gate growth, waiting marks, and companion env fixes on an existing-debt update branch."""
-    from debt import schedule_problems
-
     added = sum(growth(current, before).values())
     kind = first_record_kind(root, base)
     if kind == "env":
@@ -592,7 +591,7 @@ def record_problems(
     full: bool,
 ) -> list[str]:
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
-    from debt import no_change, schedule_problems
+    from debt import no_change
 
     if before is None or base is None:
         if (
