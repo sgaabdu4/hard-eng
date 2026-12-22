@@ -584,6 +584,43 @@ def test_a_rescan_stopped_at_the_limit_names_the_slowest_rules_and_files(
     assert "gave no times" not in printed
 
 
+def two_pass_report() -> JsonObject:
+    """Semgrep lists a file one time for each pass over it; a.py takes 1.2 s in all and b.py 0.6 s."""
+    passes = [("a.py", 1.2), ("b.py", 0.5), ("a.py", 0.0001), ("b.py", 0.1)]
+    document = json.loads(json.dumps(report(BOTH, [timeout("a.py")])))
+    document["time"]["targets"] = [
+        {"path": name, "num_bytes": 10, "run_time": spent, "match_times": [spent / 2]}
+        for name, spent in passes
+    ]
+    return document
+
+
+def test_the_time_of_a_file_is_the_sum_of_its_passes(tmp_path: Path) -> None:
+    from semgrep_report import scan_times, validate_semgrep
+
+    path = tmp_path / "semgrep.json"
+    path.write_text(json.dumps(two_pass_report()))
+    assert scan_times(path) == pytest.approx({"a.py": 1.2001, "b.py": 0.6})
+    with pytest.raises(ValueError, match=r"a\.py \(1\.2 s in the first scan\)"):
+        validate_semgrep(path)
+
+
+def test_a_stopped_rescan_ranks_each_file_by_the_sum_of_its_passes(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = Scan(two_pass_report(), log=STATUS + "Scan Summary\n")
+    failed, _ = gate_run(
+        runner, monkeypatch, [first, Scan(None, log=STATUS, at_limit=True)]
+    )
+    printed = capsys.readouterr().out
+    assert failed
+    assert f"{STOPPED}; slowest files of the complete scan before it: " in printed
+    assert "before it: a.py (1.2 s), b.py (0.6 s)\n" in printed
+    assert f"{STOPPED}; slowest rules of that scan: rule (0.9 s)\n" in printed
+
+
 def untimed_report() -> JsonObject:
     return report(BOTH, [timeout("a.py")])
 
