@@ -7,7 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from conftest import commit, gate, product_docs
+from test_design_yes import filled, follow, forms
+from test_ui_quality import NO_UX, REAL_UX
 from test_ui_single_source import build
 
 
@@ -23,16 +26,29 @@ def full_check(root: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def refusal(root: Path) -> str:
+    done = full_check(root)
+    assert done.returncode != 0
+    return done.stderr
+
+
+def printed(text: str, words: str) -> str:
+    """The one line of a refusal that holds these words."""
+    (line,) = {line.strip() for line in text.splitlines() if words in line}
+    return line
+
+
 def test_raw_button_to_library_journey_end_to_end(
-    tmp_path: Path, completed_plan: str
+    tmp_path: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """HE-UI-SOURCE: in a sealed copy the real full check refuses a screen with a raw button and a hex colour, and passes once the button is a library part, the colour a token, the index written and the DESIGN.md change has a recorded yes."""
+    """HE-UI-SOURCE: in a sealed copy the real full check refuses a screen with a raw button and a hex colour, and passes once the button is a library part, the colour a token, the index written, the DESIGN.md change has a recorded yes, and the new part has the yes and the entry that the refusals print."""
     root = build(tmp_path, "web-fixed")
-    shutil.copytree(
-        Path(__file__).parents[1] / ".hooks",
-        root / ".hooks",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
+    for folder in (".hooks", ".agents/skills/he-plan/references"):
+        shutil.copytree(
+            Path(__file__).parents[1] / folder,
+            root / folder,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
     gates = json.loads((root / "hard-eng.gates.json").read_text())
     (root / "hard-eng.gates.json").write_text(
         json.dumps(
@@ -96,6 +112,22 @@ def test_raw_button_to_library_journey_end_to_end(
             "colour; yes — user, chat of 11 December\n",
         )
         + "Delivery target: Merge\n"
+    )
+    action = "src/ui/Action.tsx: the new part Action"
+    no_yes = refusal(root)
+    assert f"{action} has no yes from a person." in no_yes
+    asked = printed(no_yes, "Decision: add ")
+    assert "A ux_reference section that is `N/A` must first become" in asked
+    line = filled(forms(asked)[0], {"<part>": "Action"})
+    plan = root / "PLAN.md"
+    plan.write_text(plan.read_text().replace(NO_UX, f"{REAL_UX}\n{line}"))
+    no_entry = refusal(root)
+    assert f"{action} has no `new` entry." in no_entry
+    monkeypatch.chdir(root)
+    follow(
+        root,
+        printed(no_entry, "The form of an entry: "),
+        {"Action": "src/ui/Action.tsx"},
     )
     passed = full_check(root)
     assert passed.returncode == 0, passed.stdout + passed.stderr
