@@ -177,9 +177,42 @@ def use_own_hooks(root: Path, candidate: Path) -> None:
             return
 
 
+def pre_push_missing(root: Path) -> bool:
+    from agent_hooks import project_pre_push
+
+    hook = Path(
+        subprocess.check_output(
+            ["git", "rev-parse", "--git-path", "hooks/pre-push"],
+            cwd=root,
+            text=True,
+        ).strip()
+    )
+    hook = hook if hook.is_absolute() else root / hook
+    target = project_pre_push(root, hook)
+    return not target.exists() and not target.is_symlink()
+
+
+def install_planned_hook(root: Path, hook: tuple[str, str]) -> bool:
+    name, content = hook
+    target = root / name
+    if (
+        target.is_file()
+        and not target.is_symlink()
+        and target.read_text() == content
+        and target.stat().st_mode & 0o111
+    ):
+        return False
+    preserve(root, target)
+    if target.is_symlink():
+        target.unlink()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    target.chmod(0o755)
+    return True
+
+
 def install_worktree_hook(root: Path) -> str:
     from stale_updates import committed_bytes, hide, worktree_place
-    from update import install_planned_hook
 
     installed = False
     for name in WORKTREE_HOOKS:

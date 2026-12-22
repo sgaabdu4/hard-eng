@@ -14,6 +14,7 @@ import agent_hooks
 import hook_chain
 import source_trees
 from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
+from hook_chain import install_planned_hook, pre_push_missing
 from local_edits import (
     collect_replaced,
     exclude_block,
@@ -303,21 +304,6 @@ def install_paths(names: list[str]) -> str:
         else:
             paths.add(name)
     return " ".join(sorted(paths))
-
-
-def pre_push_missing(root: Path) -> bool:
-    from agent_hooks import project_pre_push
-
-    hook = Path(
-        subprocess.check_output(
-            ["git", "rev-parse", "--git-path", "hooks/pre-push"],
-            cwd=root,
-            text=True,
-        ).strip()
-    )
-    hook = hook if hook.is_absolute() else root / hook
-    target = project_pre_push(root, hook)
-    return not target.exists() and not target.is_symlink()
 
 
 def update_plan(
@@ -611,25 +597,6 @@ def write_links(root: Path, links: dict[str, str | None]) -> None:
             link.parent.mkdir(parents=True, exist_ok=True)
             link.unlink(missing_ok=True)
             link.symlink_to(target, target_is_directory=True)
-
-
-def install_planned_hook(root: Path, hook: tuple[str, str]) -> bool:
-    name, content = hook
-    target = root / name
-    if (
-        target.is_file()
-        and not target.is_symlink()
-        and target.read_text() == content
-        and target.stat().st_mode & 0o111
-    ):
-        return False
-    hook_chain.preserve(root, target)
-    if target.is_symlink():
-        target.unlink()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
-    target.chmod(0o755)
-    return True
 
 
 def repair_current_hook(root: Path, previous: str) -> str:
