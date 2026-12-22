@@ -41,6 +41,7 @@ Deliverables: None
 - Ruling after review round 2, rule M, point M4: In scope — an uncommitted edit, an uncommitted deletion and an untracked plan file or folder change no fold verdict
 - Ruling after review round 2, rule M, point M5: In scope — a caller that passes no head loads no reader of another commit
 - Ruling after review round 2, rule M, point M6: In scope — a fold of a branch of no commit prints that there is nothing to fold
+- Ruling after review round 3, rule N: In scope — a Hotfix plan with CRLF line ends reads the same at a named commit as in the checkout
 - Coordinator ruling, 22 Dec 2026, the plan commit and the repoint of commit IDs (#1029, comment of 8 Dec, point 1): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1029, comment of 8 Dec, also seen, a `git branch -f` fold made look read every picture again: In scope — a fold keeps the old head for look
 - Coordinator ruling, 21 Dec 2026, "a mode that moves plan commits before code commits (#1029, comment of 8 Dec, point 2)", with the order fault message that names it: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
@@ -127,6 +128,7 @@ When the plain join cannot reach the limit, a second pass runs at the same limit
 - [ ] Logic: an uncommitted edit, an uncommitted deletion and an untracked plan file or folder change no fold verdict → `tests/test_fold_checkout.py::test_the_checkout_changes_no_fold_verdict`.
 - [ ] Logic: a caller that passes no head loads no reader of another commit → `tests/test_fold_checkout.py::test_a_check_of_the_checkout_loads_no_reader_of_another_commit`.
 - [ ] Logic: a fold of a branch of no commit prints that there is nothing to fold → `tests/test_fold_refusal.py::test_a_branch_with_no_commit_has_nothing_to_fold`.
+- [ ] Logic: a Hotfix plan with CRLF line ends reads the same at a named commit as in the checkout → `tests/test_fold_heads.py::test_a_crlf_hotfix_plan_reads_the_same_at_a_named_commit` and `tests/test_fold_refusal.py::test_a_refused_fold_of_a_crlf_hotfix_branch_names_the_step_that_works`.
 
 ## Baseline + execution
 
