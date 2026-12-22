@@ -1,6 +1,6 @@
 # A dependency update with a plan keeps its debt exemption
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -9,7 +9,7 @@ Journeys: N/A — no screen changes; a developer runs the printed update command
 
 ## Sources + coverage
 
-Sources: Issue #1320 and its comment, read in full; the coordinator's brief for batch 47, read in full; the coordinator's later point on end 2 about plan files, read in full; the coordinator's rulings on the report, read in full
+Sources: Issue #1320 and its comment, read in full; the coordinator's brief for batch 47, read in full; the coordinator's later point on end 2 about plan files, read in full; the coordinator's rulings on the report, read in full; the coordinator's later messages on the `ship` fault and on round 1, and the records of round 1 and of the closed check, read in full
 Reviewer: A second reader read only the issue, the brief and the draft plan. It found that the exemption words of end 4, the both case of end 1, the base answer for other paths, two claims of end 5, the reason to change `dependency_versions.py`, a row for a changed range form and the tests of the builder readings were missing. All are added. It found no rule that no source states. It ran before the coordinator's later messages, which add the rows on plan files and on the printed sentence.
 Deliverables: None
 
@@ -63,20 +63,20 @@ Four builder readings, each with a test row:
 - The form does not ask for a plan file; the plan rule asks for one by itself.
 - The plan check also takes a plan of other work that the change edits, and it cannot tell such a plan from a carried-on plan. So only a plan that the base does not hold counts. This is one condition more than the owner has.
 
-- [ ] Regression: a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`; the fix changes `.hooks/change_size.py`, `.hooks/dependency_versions.py`, `.hooks/debt_change.py`, `.hooks/debt_schedule.py`, `.hooks/project_files.py` and `.hooks/challenge_carry.py`. `dependency_versions.py` only gains the choice of which files `versions_only` judges and which plans are of this change; no content rule changes.
-- [ ] Logic: For every set of changed files, `dependency_bump_needs_no_plan` gives the same answer as on `origin/develop`; A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed; the existing tables stay unchanged, with new rows for a lock that gains an entry, loses one, and both → `tests/test_planned_update.py::test_a_lock_that_gains_or_loses_entries_still_needs_a_plan`
-- [ ] Logic: every caller of a function that this branch changed gets the `develop` answer, except the two debt callers that the issue names → `tests/test_planned_update.py::test_ship_still_needs_a_plan_for_a_changed_lock`, `tests/test_planned_update.py::test_the_plan_check_still_needs_a_plan_for_the_same_change` and `tests/test_planned_update.py::test_every_caller_outside_the_debt_rule_answers_as_develop`
-- [ ] Logic: the sentence is printed only when the whole change, with every changed path before any path is taken out, is a change that the new form takes once a plan is added → `tests/test_planned_update.py::test_the_step_is_printed_only_where_the_debt_rule_takes_the_change` and `tests/test_planned_update.py::test_a_verdict_on_a_commit_prints_no_step`
-- [ ] Logic: no load of `dependency_versions` for a change that holds another path → `tests/test_planned_update.py::test_a_refusal_for_a_change_with_another_path_loads_no_version_rule`
-- [ ] Logic: The debt rule has one new passing form, stated by what MAY be in the change; At least one manifest, pin file or pointer must have changed; Any other path gives the base answer; an MCP file gets the base answer, an added or removed lock has any content, and no plan file is asked for → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
-- [ ] Logic: Plan files means only the plan files of this change: the files that the plan check itself takes as the plans of the change; A changed file that only has a plan file's name, or a plan of other work that the change edits, gives the base answer → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
-- [ ] Logic: The printed refusal is two sentences of at most 20 words each; the first keeps the words of `develop`, and the second says what a plan gives → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update`
-- [ ] Logic: Run the Writing Great Skills Reader on the two sentences, and one Claude and one Codex judge case that reads them from the code → `tests/test_agent_rule_cases.py::test_planned_step_prompt_holds_the_printed_line`
-- [ ] Logic: A lock file is never judged by a model of its content in this batch; a lock with a changed range form keeps the exemption too → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
-- [ ] Logic: The printed refusal names a step that can pass: with a plan the pull request keeps the dependency update exemption from debt fixes → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update` and `tests/test_planned_update.py::test_one_update_passes_the_plan_check_and_owes_no_debt_cut`
-- [ ] Logic: No added process start and no added file read for a change that holds another path, path first, content after → `tests/test_planned_update.py::test_a_change_with_another_path_starts_no_process` and `tests/test_planned_update.py::test_a_refusal_for_a_change_with_another_path_loads_no_version_rule`
-- [ ] Logic: The hook entries (stop, pre-push, session, guard) get no added call on their normal path → N/A — no hook gets a new step; the debt check tests one more path form for each name that is no dependency file, and a refusal of a change that the new form takes asks that form once. The coordinator measures hook work.
-- [ ] Logic: A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule → N/A — a stated limit under Risks.
+- [x] Regression: a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`; the fix changes `.hooks/change_size.py`, `.hooks/dependency_versions.py`, `.hooks/debt_change.py`, `.hooks/debt_schedule.py`, `.hooks/project_files.py` and `.hooks/challenge_carry.py`. `dependency_versions.py` only gains the choice of which files `versions_only` judges and which plans are of this change; no content rule changes.
+- [x] Logic: For every set of changed files, `dependency_bump_needs_no_plan` gives the same answer as on `origin/develop`; A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed; the existing tables stay unchanged, with new rows for a lock that gains an entry, loses one, and both → `tests/test_planned_update.py::test_a_lock_that_gains_or_loses_entries_still_needs_a_plan`
+- [x] Logic: every caller of a function that this branch changed gets the `develop` answer, except the two debt callers that the issue names → `tests/test_planned_update.py::test_ship_still_needs_a_plan_for_a_changed_lock`, `tests/test_planned_update.py::test_the_plan_check_still_needs_a_plan_for_the_same_change` and `tests/test_planned_update.py::test_every_caller_outside_the_debt_rule_answers_as_develop`
+- [x] Logic: the sentence is printed only when the whole change, with every changed path before any path is taken out, is a change that the new form takes once a plan is added → `tests/test_planned_update.py::test_the_step_is_printed_only_where_the_debt_rule_takes_the_change` and `tests/test_planned_update.py::test_a_verdict_on_a_commit_prints_no_step`
+- [x] Logic: no load of `dependency_versions` for a change that holds another path → `tests/test_planned_update.py::test_a_refusal_for_a_change_with_another_path_loads_no_version_rule`
+- [x] Logic: The debt rule has one new passing form, stated by what MAY be in the change; At least one manifest, pin file or pointer must have changed; Any other path gives the base answer; an MCP file gets the base answer, an added or removed lock has any content, and no plan file is asked for → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
+- [x] Logic: Plan files means only the plan files of this change: the files that the plan check itself takes as the plans of the change; A changed file that only has a plan file's name, or a plan of other work that the change edits, gives the base answer → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
+- [x] Logic: The printed refusal is two sentences of at most 20 words each; the first keeps the words of `develop`, and the second says what a plan gives → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update`
+- [x] Logic: Run the Writing Great Skills Reader on the two sentences, and one Claude and one Codex judge case that reads them from the code → `tests/test_agent_rule_cases.py::test_planned_step_prompt_holds_the_printed_line`
+- [x] Logic: A lock file is never judged by a model of its content in this batch; a lock with a changed range form keeps the exemption too → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
+- [x] Logic: The printed refusal names a step that can pass: with a plan the pull request keeps the dependency update exemption from debt fixes → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update` and `tests/test_planned_update.py::test_one_update_passes_the_plan_check_and_owes_no_debt_cut`
+- [x] Logic: No added process start and no added file read for a change that holds another path, path first, content after → `tests/test_planned_update.py::test_a_change_with_another_path_starts_no_process` and `tests/test_planned_update.py::test_a_refusal_for_a_change_with_another_path_loads_no_version_rule`
+- [x] Logic: The hook entries (stop, pre-push, session, guard) get no added call on their normal path → N/A — no hook gets a new step; the debt check tests one more path form for each name that is no dependency file, and a refusal of a change that the new form takes asks that form once. The coordinator measures hook work.
+- [x] Logic: A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule → N/A — a stated limit under Risks.
 
 ## Baseline + execution
 
@@ -89,7 +89,9 @@ Execution: One builder. One slice: the debt form, then the printed sentence. A s
 - A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed.
 - A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule.
 - The added sentence prints only where the new form takes the whole change and a lock file sits beside a manifest that the content rule reads.
-- A verdict on the working tree carries the sentence, at `ship` too. A verdict on a commit carries none, because the form reads the working tree. The big or small answer is that of `develop`.
+- Limit: a verdict on a commit prints no added sentence, because the new form reads the working tree. A verdict on the working tree carries it, at `ship` too.
+- Limit: a new plan of another feature, added beside an update, also keeps the exemption for that commit.
+- Limit: the version check reads no requirements text file and no Deno manifest, so such an update with its plan still owes the debt share.
 - A refused change that holds only paths of the new form now costs one content read, and one plan read where it holds a plan.
 - A manifest edit that changes only white space counts as changed, by the words of end 2. The form allows no source file, so no code can land through it.
 - A plan that an earlier merged pull request started is not a plan of this change, so that update owes the debt cut.
@@ -104,12 +106,18 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: `tests/test_planned_update.py` and every test file that reads `change_size.py` or `debt_change.py` passed; static, quick and rest passed. No existing expected value changed. A Reader and one Claude and one Codex judge case read the printed sentence, and both cases passed. HOOK WORK: coordinator fills
+Result: Passed
+Evidence: On `ed1754e37`, the reviewed head and the last commit before this plan edit: `check --static` passed 5 gates, `check --quick` 7 and `check --shard rest` 22, each with exit 0; the rest shard owes the regression proof to the tests gate. 126 test files that read the changed modules: 5,712 passed and 1 failed. That one, `tests/test_proof_owner.py::test_pytest_subdirectory`, found no `pytest` program on the PATH of the run. It fails the same way on `develop` and passed alone with the project environment on the PATH. The changed tests with `CI=true`: 163 passed, among them every test that an acceptance row names. The commit order check printed `order: None`.
+Red first: the first debt test failed before its fix. The two `ship` rows failed before their fix, and the table of 41 changes, which passes on `develop`, had 17 failures there. The repair of round 1 had 12 failing tests first. The coordinator's red replay on `fc886c645` gave 1 RED and 0 bad.
+Changed expected values: none in a test of `develop`.
+Words: a Reader and one Claude and one Codex judge case read the printed sentence, and both cases passed. The printed text did not change after that.
+Review: round 1 on `fc886c645` was clean with 0 `must fix` and 1 `worth fixing`, which is repaired. The closed check on `ed1754e37` was clean with 0 `must fix`. The reviewer was of another model family than the builder.
+Comparison on installed projects: run by the coordinator on the patch of `fc886c645` over real project history. 36 changes went from False to True, 0 from True to False, with 0 errors, 0 differences without `planned` and three controls right. The source text of the compared functions and of the four moved names is equal on `fc886c645` and `ed1754e37`.
+Hook work, measured on the final head: on `ed1754e37` against its merge-base `946085a6a`, after the closed check (`hook-timing-b42.log`). For stop, pre-push, session, guard and guard-sibling the tool prints "counts head <= base: yes; CPU difference inside the control band: yes". Imports, process starts and Git starts are equal on both sides: stop 341, 42 and 37; pre-push 2,008, 80 and 63; session 146, 5 and 4; guard 25, 0 and 0.
 E2E: N/A — no user journey changes; the tests run the plan check and the debt check on a real git project.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — no model calls.
-Retro: escaped bug on the base → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`. The first route modelled the lock and did not close; this one reads no lock. A second look before the report found that a lock name under the skill folder passed unjudged and that the printed step showed where it could not pass; both now have rows.
+Retro: escaped bug on the base → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`. The first route modelled the lock and did not close; this one reads no lock. A second look before the report found that a lock name under the skill folder passed unjudged and that the printed step showed where it could not pass; both now have rows. A wider function had a third caller, `ship`, that no test asked, and the caller search skipped its file; `tests/test_planned_update.py::test_every_caller_outside_the_debt_rule_answers_as_develop` now asks it. Round 1 found the sentence printed where its step fails; `tests/test_planned_update.py::test_the_step_is_printed_only_where_the_debt_rule_takes_the_change` now walks each case.
 
 Delivery target: Merge
-Delivery: Pending — required remote proof.
+Delivery: Pending — the coordinator pushes the branch, opens the pull request and runs the ship stages.
