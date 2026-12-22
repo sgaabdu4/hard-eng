@@ -56,7 +56,13 @@ Deliverables: None
 - Stage 2 ruling 3, a bulk add: In scope — Print each step text ONE time for each kind of finding (no yes, no `new` entry, folder), and one short line for each part with its file and name.
 - Stage 2 ruling 4, one question for several parts: In scope — one `Decision:` line with several quoted names already gives each name (asked form, one "yes")
 - Stage 2 ruling 5, `ux.md` standard patterns: In scope — The task's authorization still stands for a difference from a table row, EXCEPT a new library part or a new library folder, which need a person's yes
-- Stage 2 ruling 8, a new folder and its parts: In scope — A new folder gives no cover to its parts
+- Round 1 rule Y, one form of a yes: In scope — ONE form records a person's yes, for a new part AND for a new `ui_library` entry
+- Round 1 rule Y, exact names: In scope — A name counts only when it is equal to the part name or the entry text, letter for letter.
+- Round 1 rule F, a folder yes: In scope — A yes for a new `ui_library` entry covers the components that the matched files held at the branch point.
+- Round 1 rule C, a `new` entry: In scope — A `new` entry counts only on a `Controls:` line that the base's own plan checks judge.
+- Round 1 finding 6, a yes that a later commit took out: In scope — The check of the whole branch against its base, as CI runs it, finds it.
+- Round 1 finding 7, the test of the plan reads: In scope — must pass alone, first in a shard, and after any other test
+- Round 1, an older line with no quoted question: In scope — It gives the part finding, and the printed step shows the full form.
 - Ruling 5, `export { Button }` and `export default Button`, which `library_parts` does not read: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "a stated limit and a plan row; I file the issue after the count on real apps."
 - Ruling 6, both lists: In scope — the base and the head lists together
 - Ruling 6, first setting: In scope — A base with no `ui_library` setting: nothing is judged.
@@ -64,7 +70,7 @@ Deliverables: None
 - Ruling 7, a part extracted with no visible change: In scope — A part extracted with no visible change is a new name, so it needs a yes, with the normal section
 - Ruling 15, folder rule: In scope — a new folder, a wider pattern, a renamed folder. A removed entry needs none.
 - Ruling 16, merge base: In scope — the branch point that `edit_refusals` already reads
-- Ruling, the forged yes: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "The forged yes is a stated limit of this slice." In CI an agent can write a `Decision:` line or a `Proposal` row that no person gave.
+- Ruling, the forged yes: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "The forged yes is a stated limit of this slice." In CI an agent can write a `Decision:` line that no person gave.
 - Ruling, the forged yes in the request text: In scope — Plan row and one sentence in the request text
 - Ruling, `ux.md` text: In scope — the task's authorization is no yes for a new part
 - Issue part 2, "removed" part, decided by brief R3 against the issue text: In scope — A removed part alone needs no yes
@@ -85,9 +91,9 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/ui_library.py` (`library_parts`, `LANGUAGES`, `COMPONENT_NAME`), `.hooks/decision_lines.py` (`answered_names`), `.hooks/plan_controls.py` (`new_part`), `.hooks/plan_coverage.py` (`records_yes`), `.hooks/plans.py` (`default_branch_point`), `.hooks/plan_texts.py` (`batch_git_texts`). New owner: `.hooks/design_change.py`, what a branch changes in the design system. `ui_whole.py` (947 lines) has no room for it, and no present module compares two trees of the library.
+Owners: `.hooks/ui_library.py` (`library_parts`, `LANGUAGES`, `COMPONENT_NAME`), `.hooks/decision_lines.py` (`scan_decisions`, `owner_quotes`), `.hooks/plan_controls.py` (`new_part`, `control_entries`), `.hooks/plans.py` (`default_branch_point`), `.hooks/plan_texts.py` (`batch_git_texts`). New owner: `.hooks/design_change.py`, what a branch changes in the design system. `ui_whole.py` (947 lines) has no room for it, and no present module compares two trees of the library.
 Same cause: #943 closed the same gap for `DESIGN.md` edits (helped). Searched the hooks for each reader of `Controls:`, `Decision:` and library parts. No check compares the parts of two trees.
-Single source: parts, answers, the recorded yes and the branch point each keep their one reader above. The new module holds only the comparison and the two rules. The plan loop of `edit_refusals` is shared with the folder rule and not copied.
+Single source: parts, answers, the recorded yes and the branch point each keep their one reader above. The new module holds only the comparison and the two rules. The one form of a yes has one reader, `design_change.asked_names`, and the plans that it reads come from `design_change.changed_plans`. `plan_coverage.py` stays as the base has it.
 
 ## Decisions + authorization
 
@@ -111,7 +117,17 @@ Authority: Autonomous, batch 49 brief. The coordinator accepted stage 1 with one
 - [x] Logic: 7 of 535 added names were not parts; the shared filter stays. A name that draws nothing on the screen belongs in a `.ts` file, and the finding says so. (ruling 5, final; stage 2 ruling 2) → `tests/test_design_change.py::test_names_that_the_count_decides` the filter counts them, so each one gives a finding in a `.tsx` file and none in a `.ts` file.
 - [x] Logic: Print each step text ONE time for each kind of finding (no yes, no `new` entry, folder), and one short line for each part with its file and name. (stage 2 ruling 3) → `tests/test_design_change.py::test_a_bulk_add_prints_each_step_one_time`
 - [x] Logic: one `Decision:` line with several quoted names already gives each name (asked form, one "yes") (stage 2 ruling 4) → `tests/test_design_change.py::test_one_question_can_name_several_parts`
-- [x] Logic: A new folder gives no cover to its parts. (stage 2 ruling 8) → `tests/test_design_change.py::test_a_yes_for_a_folder_is_no_yes_for_its_parts`
+- [x] Logic: ONE form records a person's yes, for a new part AND for a new `ui_library` entry (rule Y) → `tests/test_design_yes.py::test_only_the_closed_form_is_a_yes`
+- [x] Logic: the folder uses the same line, and a `Proposal` row gives no yes (rule Y4) → `tests/test_design_yes.py::test_the_same_form_records_the_yes_for_a_folder`
+- [x] Logic: A name counts only when it is equal to the part name or the entry text, letter for letter. (rule Y2) → `tests/test_design_yes.py::test_a_line_whose_question_leaves_out_a_name_gives_no_yes_at_all` and the letter case rows of the first table.
+- [x] Logic: a plan whose only source is the request can hold the yes for a folder (finding 4) → `tests/test_design_yes.py::test_ship_accepts_the_folder_yes_in_a_plan_with_one_request`
+- [x] Logic: A yes for a new `ui_library` entry covers the components that the matched files held at the branch point. (rule F) → `tests/test_design_yes.py::test_a_folder_yes_covers_what_the_folder_held`
+- [x] Logic: It covers no component that the branch adds: in a new file, or in an old file of that folder. (rule F) → `tests/test_design_yes.py::test_a_folder_yes_covers_no_part_that_the_branch_adds`
+- [x] Logic: A `new` entry counts only on a `Controls:` line that the base's own plan checks judge. (rule C) → `tests/test_design_yes.py::test_only_a_judged_entry_counts`
+- [x] Logic: The check of the whole branch against its base, as CI runs it, finds it. (finding 6) → `tests/test_design_yes.py::test_the_whole_branch_check_finds_a_yes_that_a_later_commit_took_out`
+- [x] Logic: must pass alone, first in a shard, and after any other test (finding 7) → `tests/test_design_change.py::test_plans_are_read_only_for_a_new_part`
+- [x] Logic: It gives the part finding, and the printed step shows the full form. (an older line with no quoted question) → `tests/test_design_yes.py::test_an_older_decision_with_no_quoted_question_gives_the_finding`
+- [x] Logic: one part, two parts in one line, one folder: each printed form passes when it is filled in (round 1, point 4) → `tests/test_design_yes.py::test_each_printed_form_passes_when_it_is_filled_in`
 - [x] Logic: The task's authorization still stands for a difference from a table row, EXCEPT a new library part or a new library folder, which need a person's yes (stage 2 ruling 5) → N/A — rule text in `ux.md`. The Reader step ran two times. It found one contradiction (a plan with no visible change dropped the section that holds the yes), one form given in two ways, and printed forms that an agent could not fill in. All are repaired.- [x] Logic: The parts "at the merge base" and "at the head" come from this one reader on the two trees, at the branch point that `edit_refusals` already reads (brief R1, ruling 16) → `tests/test_design_change.py::test_a_part_that_the_base_removed_later_is_not_new`
 - [x] Logic: the base and the head lists together (ruling 6) → `tests/test_design_change.py::test_a_moved_library_folder_adds_no_part`
 - [x] Logic: A base with no `ui_library` setting: nothing is judged. (ruling 6) → `tests/test_design_change.py::test_a_first_library_setting_is_not_judged` for a part and for an entry.
@@ -140,10 +156,10 @@ Execution: One builder. One second reader on the sources and this plan. First sl
 
 A false finding blocks work in an installed app. The comparison runs before any Complete commit, and one revert of the call line turns the rule off.
 Existing tests: only test_ui_shell (`admin.html`) and test_ui_loading (`src/pages/Orders.tsx`, no router config named in the call) pass a changed UI file to `whole_blocks`, by the call lines. Neither names a base. Callers of the join points are test_ui_shell, test_positional_selectors, test_ui_loading, test_env_config and test_debt_hop (`whole_blocks`), test_design_edit (`edit_refusals`, through the check). No expected value changed: these files and the readers of the changed texts pass, 25 files and 1,325 tests.
-Shared reach: `whole_blocks` has two callers, the full check and `validate_whole_project`. Only tests call the second. Five of those calls name a changed file, and none names a library file or the gates file, so the rule stays silent there. `edit_refusals` has one caller. The open branch for #962 holds `plan-checks.md`, `pyproject.toml`, `plans.py`, `turn_text.py` and `agent_hooks.py`. The rebuild branch changes most owners named above.
+Shared reach: `whole_blocks` has two callers, the full check and `validate_whole_project`. Only tests call the second. Five of those calls name a changed file, and none names a library file or the gates file, so the rule stays silent there. `edit_refusals` stays as the base has it. `controls_problem` keeps its verdicts and takes its entries from `control_entries`, which the new rule reads too. The open branch for #962 holds `plan-checks.md`, `pyproject.toml`, `plans.py`, `turn_text.py` and `agent_hooks.py`. The rebuild branch changes most owners named above.
 Cost: Stop, session, guard and the quick check gain no import, read, process start or regex compile. A pre-push that starts the full check loads one module when the branch changes a library file or the gates file. That case asks Git for the branch point (`merge-base`), the changed names (`diff` and `ls-files`) and the old texts (one `cat-file` process). The check keeps the first two answers, so a check that already asked them starts no second process. A new part adds one `check-attr` for generated files. A changed gates file adds one more `cat-file`.
 Boundary: none. The rule reads the project folder and its Git objects, and it writes nothing.
-Limits: a yes that an agent forges passes in CI, because only the Stop rule of a session guards quoted words. A part exported by `export { Name }` or `export default Name` is not read. A context, a capitalised constant or a capitalised object in a `.tsx` or `.jsx` library file counts as a part. The repair is to move the name to a `.ts` file. The count on real apps found 7 such names of 535, so the shared filter stays.
+Limits: a yes that an agent forges passes in CI, because only the Stop rule of a session guards quoted words. A part exported by `export { Name }` or `export default Name` is not read. A context, a capitalised constant or a capitalised object in a `.tsx` or `.jsx` library file counts as a part. The repair is to move the name to a `.ts` file. The count on real apps found 7 such names of 535, so the shared filter stays. A local run that starts after the branch point can miss a yes that a later commit took out of the plan, because a change of a plan alone starts no work of this rule. The check of the whole branch finds it.
 
 ## ux_reference
 
