@@ -965,6 +965,30 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             .collect(),
         Vec::new(),
     );
+
+    let mut world = whole.clone();
+    world.jobs = None;
+    let (lines, _) = reported(&repo, world, &push, None)?;
+    check(
+        "the jobs of the newest attempt are not read",
+        lines,
+        vec![
+            "stage: base-push".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
+            format!("pushed tree: {}", repo.tree),
+            "requests of the pushed commit: 1".into(),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("candidate: {head}"),
+            "compare of before and the request head: status ahead, merge base is before: yes".into(),
+            "runs of the request head: 1".into(),
+            "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
+            "jobs of run 200 attempt 1: not read".into(),
+            "archives of run 200: 3".into(),
+            "archive check attempt 1: read, 2 files, 1 records".into(),
+            "archive verify attempt 1: expired".into(),
+            "jobs: not read".into(),
+        ],
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
@@ -986,9 +1010,12 @@ fn many_runs_attempts_and_archives_make_two_downloads_and_nine_calls() -> Result
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
     let (head, before, tree, pushed) = (&repo.head, &repo.before, &repo.tree, &repo.pushed);
     let mut world = whole_world(&repo)?;
-    world.runs = Some(json!({"total_count": 3, "workflow_runs": [
+    let mut pushed_run = run_entry(400, ".github/workflows/ci.yml", 2, head, tree);
+    pushed_run["event"] = json!("push");
+    world.runs = Some(json!({"total_count": 4, "workflow_runs": [
         run_entry(150, ".github/workflows/ci.yml", 4, head, "HEAD"),
         run_entry(300, ".github/workflows/other.yml", 1, head, tree),
+        pushed_run,
         run_entry(200, ".github/workflows/ci.yml", 30, head, tree)
     ]}));
     let owned = |id: u64, name: String, owner: u64| {
@@ -1799,6 +1826,70 @@ fn the_signed_request_carries_no_header_of_the_api_side() -> Result<(), Box<dyn 
     );
     assert_eq!(blob.target, "/blob/9");
     assert_eq!(api_headers(blob), [None, None, None]);
+    Ok(())
+}
+
+#[test]
+fn a_stalled_body_a_failure_before_a_status_and_a_signed_203_each_give_their_own_row()
+-> Result<(), Box<dyn Error>> {
+    let mut wrong = Vec::new();
+    let fake = serve(|_, _| Reply {
+        stall: Duration::from_secs(1),
+        ..Reply::bytes(SERVED.to_vec())
+    })?;
+    let dir = scratch::scratch("stage-run-row-stalled-body")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into())
+        .limited(Limits::new(Duration::from_millis(250), 10, 64))
+        .keeping(dir.clone());
+    assert!(host.artifacts(REPO, 5).is_err());
+    let index = std::fs::read_to_string(dir.join("index.tsv"))?;
+    if index != "0001\t/repos/owner/name/actions/runs/5/artifacts?per_page=100\ttime-limit\t-\t-\n"
+        || host.stopped() != Some(Stop::Time)
+    {
+        wrong.push(format!("a body that stalls past the deadline: {index:?}"));
+    }
+
+    let fake = serve(|seen, port| {
+        if seen.target == ZIP {
+            Reply::redirect(format!("http://127.0.0.1:{port}/blob 9"))
+        } else {
+            Reply::bytes(SERVED.to_vec())
+        }
+    })?;
+    let dir = scratch::scratch("stage-run-row-no-status")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into())
+        .limited(Limits::new(Duration::from_secs(60), 10, 64))
+        .keeping(dir.clone());
+    assert!(host.download(REPO, 9).is_err());
+    let index = std::fs::read_to_string(dir.join("index.tsv"))?;
+    if index != format!("0001\t{ZIP}\t302\tnext no\t-\n0002\tsigned:{ZIP}\tother-failure\t-\t-\n") {
+        wrong.push(format!(
+            "a download address that is not a valid address: {index:?}"
+        ));
+    }
+
+    let fake = serve(|seen, port| {
+        if seen.target == ZIP {
+            Reply::redirect(format!("http://127.0.0.1:{port}/blob/9"))
+        } else {
+            Reply {
+                status: 203,
+                ..Reply::bytes(b"PK203".to_vec())
+            }
+        }
+    })?;
+    let dir = scratch::scratch("stage-run-row-signed-203")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into())
+        .limited(Limits::new(Duration::from_secs(60), 10, 64))
+        .keeping(dir.clone());
+    assert!(host.download(REPO, 9).is_err());
+    let index = std::fs::read_to_string(dir.join("index.tsv"))?;
+    if index != format!("0001\t{ZIP}\t302\tnext no\t-\n0002\tsigned:{ZIP}\t203\t-\t0002.body\n")
+        || std::fs::read(dir.join("0002.body")).ok() != Some(b"PK203".to_vec())
+    {
+        wrong.push(format!("a signed 203 keeps its body: {index:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
 
