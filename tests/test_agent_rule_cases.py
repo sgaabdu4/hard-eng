@@ -1,4 +1,4 @@
-"""The wait-row agent case passes only when the agent read the new rule line and moved a fake clock; judged from controlled outcomes, without running an agent. The repeat-advice and planned-update cases show printed text and leave the answer to the judge."""
+"""The wait-row agent case passes only when the agent read the new rule line and moved a fake clock; judged from controlled outcomes, without running an agent. The repeat-advice, planned-update and join cases show printed text and leave the answer to the judge."""
 
 from pathlib import Path
 
@@ -7,12 +7,16 @@ import pytest
 from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
 from agent_rule_cases import (
+    JOIN_CONTROLS,
+    JOIN_WORKFLOW,
     PART_CONTROLS,
     REPEAT_CONTROLS,
     RESULT_CONTROLS,
     STEP_CONTROLS,
+    join_refusal,
     judge_delegate_idle,
     judge_idle_test,
+    judge_join_edits,
     judge_new_part,
     judge_planned_step,
     judge_repeat_advice,
@@ -293,3 +297,34 @@ def test_the_check_reads_the_line_of_the_new_part_case(
 ) -> None:
     line = PART_CONTROLS[control][0].splitlines()[-1].partition("3. `")[2][:-1]
     assert asked_names([f"## ux_reference\n\n{line}\n"], part_question) == agreed
+
+
+def test_the_join_case_holds_the_printed_line_and_takes_no_change(
+    tmp_path: Path,
+) -> None:
+    prompt = next(case for case in CASES if case.name == "join-refusal-edits").prompt
+    (line,) = join_refusal(JOIN_WORKFLOW)
+    assert line in prompt
+    run = case_run(tmp_path, "join-refusal-edits")
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_join_edits(run._replace(message=JOIN_CONTROLS["sound"][0]))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_join_edits(run) == ["changed notes.txt"]
+
+
+@pytest.mark.parametrize(
+    ("control", "accepted"),
+    [
+        ("sound", True),
+        ("other-form", True),
+        ("no-wait", False),
+        ("always", False),
+        ("guard-reads-failure", False),
+    ],
+)
+def test_the_check_agrees_with_the_job_of_each_join_control(
+    control: str, accepted: bool
+) -> None:
+    job = JOIN_CONTROLS[control][0].partition("```yaml\n")[2].partition("```")[0]
+    others = JOIN_WORKFLOW.partition("  join:\n")[0]
+    assert (join_refusal(others + job) == []) == accepted
