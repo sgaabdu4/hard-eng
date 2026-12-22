@@ -330,6 +330,8 @@ fn variants(source: &str, lang: Lang) -> Result<BTreeSet<(&'static str, String)>
     Ok(output)
 }
 
+const SCAN_THREADS: usize = 4;
+
 #[path = "rule_variants/matrix.rs"]
 mod matrix;
 
@@ -356,45 +358,112 @@ fn comparison_rejects_changed_inputs_outputs_and_unruled_rows() -> Result<(), St
     Ok(())
 }
 
+fn record(
+    engine: &Engine,
+    (id, path, dimension, site, text): &matrix::Case,
+) -> Result<String, String> {
+    let context = Context {
+        ui: path.starts_with("ui/") || path.contains("/ui/"),
+        library: path.starts_with("ui/lib/"),
+        ..Context::default()
+    };
+    let project = path.ends_with(".project");
+    let (findings, partial) = if project {
+        let files = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        engine.scan_project(&files)?
+    } else {
+        engine.scan_with_context([(path.as_str(), text.as_str(), context)])?
+    }
+    .into_parts();
+    let mut lines = findings
+        .iter()
+        .filter(|h| h.rule.as_ref() == Some(id))
+        .filter_map(|h| h.line)
+        .collect::<Vec<_>>();
+    lines.sort_unstable();
+    let ranges = partial
+        .iter()
+        .flat_map(|p| &p.ranges)
+        .map(|r| [r.bytes.start, r.bytes.end])
+        .collect::<Vec<_>>();
+    let selected = project || engine.reads(id, path, context);
+    Ok(json!([id, path, dimension, site, text, lines, ranges, selected]).to_string())
+}
+
+fn records(
+    engine: &Engine,
+    samples: &[matrix::Case],
+    threads: usize,
+) -> Result<Vec<String>, String> {
+    std::thread::scope(|scope| {
+        let scans: Vec<_> = (0..threads)
+            .map(|first| {
+                let mine = samples.iter().skip(first).step_by(threads);
+                scope.spawn(move || {
+                    mine.map(|sample| record(engine, sample))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+            })
+            .collect();
+        let mut parts = Vec::new();
+        for scan in scans {
+            let part = scan.join().map_err(|_| "a scan stopped, printed above")??;
+            parts.push(part.into_iter());
+        }
+        (0..samples.len())
+            .map(|at| {
+                parts[at % threads]
+                    .next()
+                    .ok_or_else(|| format!("no record for sample {at}"))
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn records_keep_the_order_of_the_samples_for_each_number_of_threads() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let samples = (0..11)
+        .map(|at| {
+            let text = format!(
+                "{}function f(){{ let d=0; setTimeout(run,d); }}",
+                "\n".repeat(at)
+            );
+            let id = "hot-path-next-frame".to_owned();
+            (id, "src/a.ts".into(), "syntax".into(), at.to_string(), text)
+        })
+        .collect::<Vec<_>>();
+    for count in 0..=samples.len() {
+        let samples = &samples[..count];
+        let wanted = samples
+            .iter()
+            .enumerate()
+            .map(|(at, (id, path, dimension, site, text))| {
+                json!([id, path, dimension, site, text, [at + 1], [], true]).to_string()
+            })
+            .collect::<Vec<_>>();
+        for threads in [1, 2, 3, 4, 16] {
+            let found = records(&engine, samples, threads)?;
+            assert_eq!(found, wanted, "{count} samples, {threads} threads");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn grammar_variants() -> Result<(), String> {
     let table = include_str!("data/rule_matrix.tsv");
     let sites = include_str!("data/rule_sites.jsonl");
     let samples = matrix::cases(table, sites)?;
     let engine = Engine::embedded()?;
-    let mut out = Vec::new();
-    let mut forms = BTreeSet::new();
     let total = samples.len();
-    for (id, path, dimension, site, text) in samples {
-        let context = Context {
-            ui: path.starts_with("ui/") || path.contains("/ui/"),
-            library: path.starts_with("ui/lib/"),
-            ..Context::default()
-        };
-        if dimension == "edit" {
-            forms.insert(site.clone());
-        }
-        let project = path.ends_with(".project");
-        let (findings, partial) = if project {
-            let files = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            engine.scan_project(&files)?
-        } else {
-            engine.scan_with_context([(path.as_str(), text.as_str(), context)])?
-        }
-        .into_parts();
-        let mut lines = findings
-            .iter()
-            .filter(|h| h.rule.as_ref() == Some(&id))
-            .filter_map(|h| h.line)
-            .collect::<Vec<_>>();
-        lines.sort_unstable();
-        let ranges = partial
-            .iter()
-            .flat_map(|p| &p.ranges)
-            .map(|r| [r.bytes.start, r.bytes.end])
-            .collect::<Vec<_>>();
-        let selected = project || engine.reads(&id, &path, context);
-        let record = json!([id, path, dimension, site, text, lines, ranges, selected]).to_string();
+    let forms = samples
+        .iter()
+        .filter(|(_, _, dimension, _, _)| dimension == "edit")
+        .map(|(_, _, _, site, _)| site.as_str())
+        .collect::<BTreeSet<_>>();
+    let mut out = Vec::new();
+    for record in records(&engine, &samples, SCAN_THREADS)? {
         writeln!(&mut out, "{record}").map_err(|e| e.to_string())?;
     }
     if let Some(path) = std::env::var_os("RULE_VARIANTS") {
@@ -412,7 +481,6 @@ fn grammar_variants() -> Result<(), String> {
             return Err("rule comparison failed".into());
         }
     }
-    let forms = forms.iter().map(String::as_str).collect::<BTreeSet<_>>();
     println!("{total} variants across {forms:?}");
     assert_eq!(
         forms,
