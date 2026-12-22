@@ -4,6 +4,7 @@ mod scratch;
 mod sealed;
 
 use fake_host::{Reply, serve};
+use hard_eng::check::Keys;
 use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, identity};
@@ -749,12 +750,27 @@ fn reported(
     reported_in(repo, world, push, listed, &repo.root.join("proj"))
 }
 
+fn no_owner(_: &Path, _: &str) -> Result<Keys, String> {
+    Err("the owner is not given in this test".to_owned())
+}
+
 fn reported_in(
     repo: &Repo,
     world: World,
     push: &Push,
     listed: Option<Vec<&'static str>>,
     project: &Path,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    reported_with(repo, world, push, listed, project, &no_owner)
+}
+
+fn reported_with(
+    repo: &Repo,
+    world: World,
+    push: &Push,
+    listed: Option<Vec<&'static str>>,
+    project: &Path,
+    owner: &dyn Fn(&Path, &str) -> Result<Keys, String>,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
     let limits = world.limits;
     let fake = serve_world(world)?;
@@ -763,7 +779,7 @@ fn reported_in(
         top: &repo.root,
         project,
     };
-    let lines = report(push, &place, &host, listed);
+    let lines = report(push, &place, &host, listed, owner);
     assert!(
         lines.iter().all(|line| !line.contains(TOKEN)),
         "a printed line holds the token"
@@ -1323,7 +1339,7 @@ fn the_kept_line_counts_each_reply_that_could_not_be_kept() -> Result<(), Box<dy
         "--keep",
         keep_text,
     ];
-    let (lines, code) = run(&words, &get, &read, &connect);
+    let (lines, code) = run(&words, &get, &read, &connect, &no_owner);
     assert_eq!(code, 0);
     assert_eq!(
         lines.iter().rev().take(2).collect::<Vec<_>>(),
@@ -1860,6 +1876,277 @@ fn each_check_job_of_the_list_prints_one_key_line_for_its_record_side() -> Resul
     Ok(())
 }
 
+fn lint_world(repo: &Repo, record: &Record) -> Result<World, Box<dyn Error>> {
+    let mut world = covering_world(repo, &repo.head, &RECORDS_PATHS)?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer.start_file(
+        "records/js-lint.json",
+        zip::write::SimpleFileOptions::default(),
+    )?;
+    writer.write_all(record.to_json()?.as_bytes())?;
+    world.blob = Some(writer.finish()?.into_inner());
+    Ok(world)
+}
+
+fn keys_of(tree: &str, jobs: &[(&str, Result<&str, &str>)], refused: Option<&str>) -> Keys {
+    Keys {
+        tree: tree.to_owned(),
+        jobs: jobs
+            .iter()
+            .map(|(name, key)| {
+                (
+                    (*name).to_owned(),
+                    key.map(str::to_owned).map_err(str::to_owned),
+                )
+            })
+            .collect(),
+        refused: refused.map(str::to_owned),
+    }
+}
+
+#[test]
+fn the_key_line_of_a_check_job_with_a_record_compares_it_with_the_owner_key()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-key-owner")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let record = earlier_record(&repo, "js-lint", Class::Tree, &RECORDS_PATHS)?;
+    let key = record.inputs.clone();
+    let other = "2".repeat(64);
+    let tree = repo.tree.clone();
+    let moved = |tree: Option<&str>, base: Option<&str>| Record {
+        subject: Subject {
+            tree: tree.map_or_else(|| record.subject.tree.clone(), str::to_owned),
+            base: base.map_or_else(|| record.subject.base.clone(), str::to_owned),
+            paths: record.subject.paths.clone(),
+        },
+        ..record.clone()
+    };
+    let rows: Vec<(&str, Record, Result<Keys, String>, &str)> = vec![
+        (
+            "the owner key is the key of the record",
+            record.clone(),
+            Ok(keys_of(&tree, &[("js-lint", Ok(&key))], None)),
+            "key js-lint: key equal: yes",
+        ),
+        (
+            "the record names another tree",
+            moved(Some(&"c".repeat(40)), None),
+            Ok(keys_of(&tree, &[("js-lint", Ok(&other))], None)),
+            "key js-lint: key equal: no, other tree",
+        ),
+        (
+            "the record names another base",
+            moved(None, Some(A40)),
+            Ok(keys_of(&tree, &[("js-lint", Ok(&other))], None)),
+            "key js-lint: key equal: no, other base",
+        ),
+        (
+            "the record names the same tree and base and another key",
+            record.clone(),
+            Ok(keys_of(&tree, &[("js-lint", Ok(&other))], None)),
+            "key js-lint: key equal: no, other inputs",
+        ),
+        (
+            "the owner cannot read the project",
+            record.clone(),
+            Err("the project cannot be read".to_owned()),
+            "key js-lint: not computed, the project cannot be read",
+        ),
+        (
+            "the owner refuses the key of the job",
+            record.clone(),
+            Ok(keys_of(
+                &tree,
+                &[("js-lint", Err("the settings cannot be read"))],
+                None,
+            )),
+            "key js-lint: not computed, the settings cannot be read",
+        ),
+        (
+            "the owner makes no key for the job",
+            record.clone(),
+            Ok(keys_of(&tree, &[], None)),
+            "key js-lint: not computed, the owner makes no key for this job on this tree",
+        ),
+        (
+            "the owner refuses every job of the project",
+            record.clone(),
+            Ok(keys_of(&tree, &[], Some("nothing is installed"))),
+            "key js-lint: not computed, nothing is installed",
+        ),
+        (
+            "the owner read a work tree that is not the pushed tree",
+            record.clone(),
+            Ok(keys_of(&"d".repeat(40), &[("js-lint", Ok(&key))], None)),
+            "key js-lint: not computed, the work tree is not the pushed tree",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (case, written, answer, want) in rows {
+        let asked = Cell::new(0);
+        let owner = |project: &Path, before: &str| {
+            asked.set(asked.get() + 1);
+            if project == repo.root && before == repo.before {
+                answer.clone()
+            } else {
+                Err(format!("asked for {before}"))
+            }
+        };
+        let (lines, _) = reported_with(
+            &repo,
+            lint_world(&repo, &written)?,
+            &push,
+            Some(vec!["js-lint", "js-test"]),
+            &repo.root,
+            &owner,
+        )?;
+        if key_lines(&lines) != [want] || !keys_in_place(&lines) || asked.get() != 1 {
+            wrong.push(format!(
+                "{case}: asked {} times, got {lines:#?}, want {want:?}",
+                asked.get()
+            ));
+        }
+    }
+    let asked = Cell::new(0);
+    let owner = |_: &Path, _: &str| {
+        asked.set(asked.get() + 1);
+        Err("asked".to_owned())
+    };
+    let (lines, _) = reported_with(
+        &repo,
+        whole_world(&repo)?,
+        &push,
+        Some(vec!["js-lint", "js-test"]),
+        &repo.root,
+        &owner,
+    )?;
+    if asked.get() != 0 || key_lines(&lines).len() != 1 {
+        wrong.push(format!(
+            "no record: asked {} times, got {lines:#?}",
+            asked.get()
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
+        } else if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn archived(records: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for folder in std::fs::read_dir(records)? {
+        let folder = folder?;
+        let tree = folder
+            .file_name()
+            .into_string()
+            .map_err(|_| "a record folder name")?;
+        for file in std::fs::read_dir(folder.path())? {
+            let file = file?;
+            let name = file
+                .file_name()
+                .into_string()
+                .map_err(|_| "a record name")?;
+            if name.ends_with(".json") {
+                writer.start_file(format!("{tree}/{name}"), options)?;
+                writer.write_all(&std::fs::read(file.path())?)?;
+            }
+        }
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
+#[test]
+fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree()
+-> Result<(), Box<dyn Error>> {
+    let lock = hard_eng::tools::embedded_lock()?;
+    let platform = hard_eng::tools::platform().ok_or("this platform has no pinned tools")?;
+    let data = hard_eng::tools::data_dir_from_env()?;
+    let bun = hard_eng::tools::binary_path(&lock, "bun", platform, &data)?;
+    let top = scratch::scratch("stage-run-key-real")?;
+    let project = top.join("ws");
+    copy_tree(Path::new(FIXTURE), &project)?;
+    git(&top, &["init", "-q", "-b", BRANCH])?;
+    git(&top, &["add", "ws"])?;
+    let before = commit(
+        &top,
+        &[
+            (".github/workflows/ci.yml", "name: ci\n"),
+            ("tools.lock.json", "{}\n"),
+        ],
+        "before",
+    )?;
+    let text = project.join("packages/shared/src/text.ts");
+    let mut source = std::fs::read_to_string(&text)?;
+    source.push_str("\nexport const stageKey = 1;\n");
+    let head = commit(&top, &[("ws/packages/shared/src/text.ts", &source)], "head")?;
+    let tree = git(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
+    let pushed = git(&top, &["commit-tree", &tree, "-p", &before, "-m", "pushed"])?;
+    let records = scratch::scratch("stage-run-key-real-records")?;
+    hard_eng::check::run_as(
+        &hard_eng::check::Options {
+            root: project.clone(),
+            base: before.clone(),
+            records: records.clone(),
+            tools: hard_eng::check::Tools {
+                bun: bun.clone().into(),
+                store: None,
+            },
+        },
+        Writer::CiRun {
+            workflow: ".github/workflows/ci.yml".into(),
+            run_id: "200".into(),
+            attempt: 1,
+        },
+        None,
+    )?;
+    let repo = Repo {
+        root: top.clone(),
+        before: before.clone(),
+        head: head.clone(),
+        pushed: pushed.clone(),
+        forced: String::new(),
+        tree,
+    };
+    let mut world = covering_world(&repo, &head, &[])?;
+    world.blob = Some(archived(&records)?);
+    let owner = |project: &Path, before: &str| {
+        hard_eng::check::keys(project, before, &bun.clone().into()).map_err(|error| error.0)
+    };
+    let jobs = ["js-format", "js-lint", "js-types", "switch-offs-added"];
+    let (lines, _) = reported_with(
+        &repo,
+        world,
+        &push_of(&repo, &pushed, Some(&before))?,
+        Some(jobs.to_vec()),
+        &project,
+        &owner,
+    )?;
+    let want: Vec<String> = jobs
+        .iter()
+        .map(|job| format!("key {job}: key equal: yes"))
+        .collect();
+    assert_eq!(key_lines(&lines), want, "{lines:#?}");
+    Ok(())
+}
+
 #[test]
 fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-limits")?;
@@ -1926,16 +2213,16 @@ fn a_keep_folder_that_is_not_empty_is_refused_before_the_host_connection()
         ],
         0,
     );
-    assert_eq!(run(&words, &get, &read, &connect), refused);
+    assert_eq!(run(&words, &get, &read, &connect, &no_owner), refused);
     let not_a_folder = repo.root.join("proj/a.txt");
     let not_a_folder = not_a_folder.to_str().ok_or("scratch path")?;
     let mut file_words = words;
     file_words[7] = not_a_folder;
-    assert_eq!(run(&file_words, &get, &read, &connect), refused);
+    assert_eq!(run(&file_words, &get, &read, &connect, &no_owner), refused);
     assert_eq!(calls.get(), 0);
     std::fs::remove_file(keep.join("old"))?;
     assert_eq!(
-        run(&words, &get, &read, &connect),
+        run(&words, &get, &read, &connect, &no_owner),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
@@ -1983,7 +2270,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let get = |name: &str| vars.get(name).cloned();
     let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
     assert_eq!(
-        run(&words, &get, &read, &connect),
+        run(&words, &get, &read, &connect, &no_owner),
         (
             vec![
                 "stage: none, pull-request".to_owned(),
@@ -1996,7 +2283,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let push = push_vars(A40);
     let get = |name: &str| push.get(name).cloned();
     assert_eq!(
-        run(&faulty, &get, &read, &connect),
+        run(&faulty, &get, &read, &connect, &no_owner),
         (
             vec![
                 "stage: refused, --base is not valid".to_owned(),
@@ -2009,7 +2296,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let root = repo.root.to_str().ok_or("scratch path")?;
     let in_repo = ["--root", root, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&in_repo, &get, &read, &connect),
+        run(&in_repo, &get, &read, &connect, &no_owner),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
@@ -2023,7 +2310,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let missing = missing.to_str().ok_or("scratch path")?;
     let nowhere = ["--root", missing, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&nowhere, &get, &read, &connect),
+        run(&nowhere, &get, &read, &connect, &no_owner),
         (
             vec![
                 "stage: refused, the project is not in a repository".to_owned(),
@@ -2057,7 +2344,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
         ],
         vec!["--root", ".", "--base", B40, "--base-branch"],
     ] {
-        let (lines, code) = run(&bad, &get, &read, &connect);
+        let (lines, code) = run(&bad, &get, &read, &connect, &no_owner);
         assert_eq!((lines.len(), code), (1, 2), "{bad:?}");
     }
     assert_eq!(calls.get(), 1);
@@ -3577,7 +3864,7 @@ fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn 
     let flags: Vec<&str> = words.into_iter().skip(start + 1).collect();
     let connect = || Err::<Host, String>("no host".into());
     assert_eq!(
-        run(&flags, &|_| None, &|_| None, &connect),
+        run(&flags, &|_| None, &|_| None, &connect, &no_owner),
         (
             vec![
                 "stage: none, not-actions".to_owned(),
