@@ -1,43 +1,58 @@
 # Backlog batch 54: the update commands say only true things (#1703 #1704 #1720)
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
-Each line that `update` or `update-pr` prints is true, and the next command that it names does what the line says: `update-pr` never publishes an older release than the base holds, `update` calls nothing ready that changes no file, and the fix steps of a repair name only a step that the debt check accepts. Non-goals: a weaker debt check, a new check, option, dependency or module, the words of the session note, and the count in `release_deploys.move_steps`.
+In the states of the three issues, each line that `update` or `update-pr` prints is true, and the next command that it names does what the line says: `update-pr` publishes no update branch that it finds to be older than the release on the base (Risks state the two states in which it does not find it), `update` calls no branch ready that it finds to change no file, and the fix steps of a repair name only a step that the debt check accepts. Non-goals: a weaker debt check, a new check, option, dependency or module, the words of the session note, and the count in `release_deploys.move_steps`.
 Journeys: N/A — no person uses a screen or a message channel here; an agent reads printed lines of a command.
 
 ## Sources + coverage
 
-Sources: issue #1703 (`issue-1703.md`), read in full; issue #1704 (`issue-1704.md`), read in full; issue #1720 (`issue-1720.md`), read in full; the coordinator's builder brief of 22 Dec 2026 (`builder-brief.md`), read in full.
-Reviewer: Pending. The second reader reads the plan after the coordinator rules on the open choices, and before the first code commit.
+Sources: issue #1703 (`issue-1703.md`), read in full; issue #1704 (`issue-1704.md`), read in full; issue #1720 (`issue-1720.md`), read in full; the coordinator's builder brief of 22 Dec 2026 (`builder-brief.md`), read in full; the coordinator's rulings on this plan of 22 Dec 2026 (`coordinator-rulings-plan.md`), read in full.
+Reviewer: A second reader read only the sources and the plan with the rulings in it. It found 17 items that the plan lacked or held in part, 12 coverage rows with a weak proof or word, and 17 contradictions or rules without a source. Repaired: a row for a newer branch with no commit of a person; the clone also in rows 3 and 4; the failed Git read and the damaged file as named exceptions of the agreement; the base result of row 24; choice 7 with its own line; the words tests of texts A to C and of existing words in new states; the setup command run as printed; the search of ruling 6; one condition for each judge key; clearer words in texts B to E, and a step for the case that setup prepares nothing. Kept: "yes — user" in the Proposal rows, as the form needs it, with the standing words of AGENTS.md; the false line for a damaged source file on the base, as on the base, which Risks state.
 Deliverables: None
 
-- #1703, "Push an update branch only when its release is the base's release or newer": In scope — an update branch with an older release than the base holds is not published
+- #1703, "Push an update branch only when its release is the base's release or newer": In scope — an update branch that is found to be older than the release on the base is not published
 - #1703, "In the other case print the steps that keep the person's commits on a branch in the clone and build the update again": In scope — the printed steps for an older release keep each commit on a branch in the clone and build the update again
 - #1703, "The same push happens when the first release never landed on the base": In scope — each combination of the release table has its stated result
-- #1704, "Compare the files of the update branch with the base before the "ready" line. When they are equal, say that nothing waits.": In scope — `update` does not say ready for an update branch that changes no file on the base
-- #1704, "The two commands do not agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table
+- #1704, "Compare the files of the update branch with the base before the "ready" line. When they are equal, say that nothing waits.": In scope — `update` does not say ready for an update branch that changes no file on the base, and it says that no newer release exists
+- #1704, "The two commands do not agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table, except rows 17d to 20d and a failed Git read
 - #1720, suggestion 1, "prints for a repair pull request the step that the debt check accepts": In scope — the fix steps of a repair name a step that the debt check accepts
 - #1720, "A test must follow each printed step in each state, so that no printed step is refused by the next check": In scope — the fix steps of a repair name a step that the debt check accepts
 - #1720, suggestion 2, "The debt check accepts the same change for a repair pull request": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "The debt check does not become weaker."
 - Brief, "Issue #1745 (the count in `release_deploys.move_steps`) is NOT in this batch": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief, the words of this row
 - Brief, first clause, "A run that the base handles correctly [...] behaves exactly as on the base": In scope — a run that the base handles correctly pushes, calls, prints and starts what it did before
-- Brief, E1, "Each reproduction of the three issues is a failing test on the base first": In scope — an update branch with an older release than the base holds is not published
+- Brief, E1, "Each reproduction of the three issues is a failing test on the base first", which the three `Regression:` lines hold: In scope — an update branch that is found to be older than the release on the base is not published
 - Brief, E2, "The table of #1703 has one test row for each combination": In scope — each combination of the release table has its stated result
-- Brief, E3, "One test walks every state of the table and checks that `update` and `update-pr` agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table
-- Brief, E4, "A test follows each printed step in each state where it prints": In scope — the printed steps for an older release keep each commit on a branch in the clone and build the update again
+- Brief, E3, "One test walks every state of the table and checks that `update` and `update-pr` agree": In scope — `update` and `update-pr` agree in every state of the release table and of the ready table, except rows 17d to 20d and a failed Git read
+- Brief, E4, "A test follows each printed step in each state where it prints", texts A and B: In scope — the printed steps for an older release keep each commit on a branch in the clone and build the update again
+- Brief, E4, text C: In scope — a run with no answer from the Hard Eng repository changes nothing
+- Brief, E4, a linked checkout, and choice 7: In scope — the steps of a linked checkout and of the main checkout work
+- Brief, E4, texts D and E: In scope — the fix steps of a repair name a step that the debt check accepts
+- Brief, "ONE owner answers" and "No second comparison": In scope — `landed` is the one owner that both commands ask
+- Brief, "Every line that a fix prints has a test of its words": In scope — the words of texts A, B and C and of each existing line in a new state
+- Brief, "Name the tests that prove the old stops still stop": In scope — the old stops still stop
+- Rulings, the two moves, "no hook entry loads a module that it did not load on the base": In scope — no hook entry loads a new module
 - Brief, E5, "The process starts of the 13 counted cases are equal to the base": In scope — a run that the base handles correctly pushes, calls, prints and starts what it did before
 - Brief, E6, "No file passes 1,000 lines. No test is removed to make room.": In scope — no changed file passes 1,000 lines
 - Brief, E7, "Changed printed text: the Reader, then one Claude agent run of the judge case": In scope — an agent acts correctly on the words for an older release and on the fix steps of a repair
 - Brief, E8, "At the end, one time: static 5, quick 7, rest 22, and the changed test files with `CI=true`": In scope — the last checks pass one time
-- Choice 1, the order of two releases: Proposal — `update` and `update-pr` stop with exit code 1 when they need the order of two releases and the Hard Eng repository gives no answer
-- Choice 2, the base: Proposal — an update branch is not published while no release can be read from the base branch
-- Choice 3, a landed and reverted update: Proposal — a newer update whose own commit landed and was reverted on the base is published with the commits of the person
-- Choice 4, a branch that a person rebased: Proposal — an older release that a person moved onto the present base by hand is a stated limit
-- Choice 5, the session note: Proposal — the session note keeps its words for an update branch with an older release
-- Choice 6, existing expectations: Proposal — the seven test rows that hold the older words of a repair change to the new words
-- Choice 7, a reverted repair in a checkout: Proposal — after a reverted repair, `update` can ask to save edits or to leave the main checkout, as for each branch that it may replace
+- Choice 1, the order of two releases: Proposal — exception X1 of the first clause: `update` and `update-pr` ask the Hard Eng repository for the order of two releases when the base took another release after the branch was built, and they stop with exit code 1 when it gives no answer; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Choice 2, the base: Proposal — an update branch is not published while the base holds no source file of Hard Eng; each other state in which no release can be read from the base stays as on the base; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Choice 3, a landed and reverted update: Proposal — a newer update whose own commit landed and was reverted on the base is published with the commits of the person; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Choice 4, a branch that a person rebased: Proposal — an older release that a person moved onto the present base by hand is a stated limit; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Choice 5, the session note: Proposal — the session note keeps its words for an update branch with an older release; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Choice 6, existing expectations: Proposal — the seven test rows that hold the older words of a repair change to the new words; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Choice 7, a reverted repair in a checkout: Proposal — after a reverted repair, `update` can ask to save edits or to leave the main checkout, as for each branch that it may replace; yes — user, AGENTS.md, "Reuse settled approvals; ask only if missing info changes result", ruled by the coordinator on 22 Dec 2026
+- Rulings, "each changed hook file ends at or under 985 lines": In scope — no changed file passes 1,000 lines, each changed hook file ends at or under 985 lines
+- Rulings, "a line prints only in a state where it is true and the step that it names works": In scope — each combination of the release table has its stated result
+- Rulings, text C, "the last sentence must not hold a fixed host word": In scope — the words of texts A, B and C and of each existing line in a new state
+- Rulings, texts D and E, "Use the word of the host as the other printed texts of that path do": In scope — the words of the fix steps of a repair on each host
+- Rulings, "Every printed step is followed word for word by a test, on each host form where it prints": In scope — the fix steps of a repair name a step that the debt check accepts
+- Rulings, "Give me a text for a public issue in general words" for choices 4 and 5: In scope — two issue texts go to the coordinator
+- Rulings, "Build no store for the answer in this batch": In scope — a newer branch is known without a question to the Hard Eng repository while the base keeps its release
+- Rulings, "list by caller every test that reaches the changed function, and run them all before the first review": In scope — the last checks pass one time
 
 ## Repository context
 
@@ -47,9 +62,9 @@ Single source: "does the update branch change a file on the base" has one owner,
 
 ## Decisions + authorization
 
-Blockers: The coordinator rules yes or no on each choice. Choice 1: `update` and `update-pr` stop with exit code 1 when they need the order of two releases and the Hard Eng repository gives no answer? Choice 2: an update branch is not published while no release can be read from the base branch? Choice 3: a newer update whose own commit landed and was reverted on the base is published with the commits of the person? Choice 4: an older release that a person moved onto the present base by hand is a stated limit? Choice 5: the session note keeps its words for an update branch with an older release? Choice 6: the seven test rows that hold the older words of a repair change to the new words? Choice 7: after a reverted repair, `update` can ask to save edits or to leave the main checkout, as for each branch that it may replace?
-Handoff: Clarification
-Authority: Autonomous — the coordinator's builder brief of 22 Dec 2026 authorizes this plan and one local commit of it; the code waits for the rulings, and the coordinator owns review, push and delivery.
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's builder brief of 22 Dec 2026 and the rulings of the same day ("GO for the build after the plan is `Ready`") authorize local commits and checks on this branch; the coordinator owns review, push and delivery.
 
 ### #1703: the release table
 
@@ -62,29 +77,48 @@ Words of the table. "Order" is the release of the update branch against the rele
 | 4 | older | yes | yes | as row 3 | as row 3 | the base names `update-pr`, which publishes nothing |
 | 5, 6 | equal | no | no, yes | "No newer", or the next release | "Nothing to publish", or the next release | equal |
 | 7, 8 | equal | yes | no, yes | the leftover steps, or `update-pr` for a repair that can still be published | the leftover steps, or it publishes that repair | equal |
-| 9 | newer | no | no | ready, or builds the next release | publishes it, or the next release | equal |
+| 9 | newer | no | no | ready, or builds the next release | publishes it, or the next release | equal; without a commit of a person the order is not asked, also when the base took another release: the branch is built again |
 | 10 | newer | no | yes, and reverted there | builds the release again | publishes it | equal |
-| 11 | newer | yes | no | "unfinished work", which names `update-pr` | publishes it | equal |
-| 12 | newer | yes | yes, and reverted there | "unfinished work", which names `update-pr` | publishes it | the base publishes nothing (choice 3) |
+| 11 | newer, the base kept its release | yes | no | "unfinished work", which names `update-pr` | publishes it | equal |
+| 11x | newer, the base took another release after the branch was built | yes | no | as row 11, after one question to the Hard Eng repository | publishes it, after one question | not equal, X1: the base asks nothing |
+| 12 | newer, the base went back to the release before | yes | yes, and reverted there | "unfinished work", which names `update-pr` | publishes it | the base publishes nothing (choice 3) |
+| 12x | newer, the base went to a third release after the revert | yes | yes, and reverted there | as row 11x | as row 11x | the base publishes nothing (choice 3); X1 also holds here |
 | 13, 14 | no release on the update branch | no | no, yes | builds the next release, or says "No newer" | as row 1 | equal |
 | 15, 16 | no release on the update branch | yes | no, yes | "No update was prepared." and text B | as row 3 | the base names `update-pr`, which publishes nothing |
-| 17, 18 | no release on the base | no | no, yes | "Hard Eng updates start after the Hard Eng install is on the base branch of a remote." | prints the same, then "Nothing was published: the lines above give the reason." | equal |
-| 19, 20 | no release on the base | yes | no, yes | as row 17 | as row 17 | the base publishes the branch (choice 2) |
-| 21, 22 | the Hard Eng repository gives no answer | no | no, yes | the order is not asked: as row 1 | as row 1 | equal |
-| 23, 24 | the Hard Eng repository gives no answer | yes | no, yes | "Hard Eng update failed: " and text C, exit 1 | text C, exit 1, nothing pushed | the base publishes the branch (choice 1) |
+| 17, 18 | the base holds no source file | no | no, yes | "Hard Eng updates start after the Hard Eng install is on the base branch of a remote." | prints the same, then "Nothing was published: the lines above give the reason." | equal |
+| 19, 20 | the base holds no source file | yes | no, yes | as row 17 | as row 17 | the base publishes the branch (choice 2) |
+| 17d, 18d | the source file on the base is damaged, or its `revision` is no text | no | no, yes | as on the base: the words of row 17 | as on the base: as row 17 | equal |
+| 19d, 20d | the same | yes | no, yes | as on the base: the words of row 17 | as on the base: publishes the branch | equal |
+| 21, 22 | the base took another release, and the Hard Eng repository gives no answer | no | no, yes | the order is not asked: as row 1 | as row 1 | equal |
+| 23, 24 | the same | yes | no, yes | "Hard Eng update failed: " and text C, exit 1 | text C, exit 1, nothing pushed | not equal, X1: the base publishes the branch (landed: no) or publishes nothing (landed: yes) |
 
-Two more states of rows 3 and 4, with their results:
+The rows are read from the bottom: rows 17 to 20d win over rows 13 to 16. Three more states of an older branch:
 
-- Another branch holds the commits of the person too. `update` builds the next release or says "No newer". `update-pr` publishes the next release, or says "Nothing was published: Hard Eng is current on main. hard-eng/update holds commits that main lacks, and another branch holds them too." When origin's update branch alone holds them, `update-pr` prints the refusal of today with its steps.
-- A linked checkout holds the update branch. Both commands say today's words, "`<folder>` holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`.", with exit 1. With uncommitted edits there, both ask to save the edits first, also in rows 1 and 2, where the base publishes the older release.
+- Another branch holds the commits of the person too, so no commit is "of a person" in the words of the table. `update` builds the next release or says "No newer". `update-pr` publishes the next release, or says "Nothing was published: Hard Eng is current on main. hard-eng/update holds commits that main lacks, and another branch holds them too.", which are words of today. When origin's update branch alone holds them, `update-pr` prints the refusal of today with its steps.
+- A linked checkout holds the update branch. Both commands say today's words, "`<folder>` holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`.", with exit 1. Uncommitted edits there also make `update-pr` ask for the order, as it treats such a checkout as unfinished today. With them, both commands ask to save the edits first, also in rows 1 and 2, where the base publishes the older release.
 
 How the order is known, in this sequence:
 
 1. One release is missing → its row above. The two are equal → rows 5 to 8.
 2. The release that the update branch had before its own update equals the release of the base → the updater moved it forward from there → newer. This costs no process: the reader that gives the release of the update branch also reads `hard-eng/update~1`, `~2` and so on until the release changes. A plain Git probe gave these answers for a branch of two commits.
-3. Else the base took another release after this branch was built. Only then `revision_follows(<release of the base>, <release of the branch>)` asks the history of the Hard Eng repository, as `update_lease` does today. "Yes" → older. "No" → newer. A failed read → rows 21 to 24. One run asks one time.
+3. Else the base took another release after this branch was built. Only then `revision_follows(<release of the base>, <release of the branch>)` asks the history of the Hard Eng repository, as `update_lease` does today. "Yes" → older. "No" → newer. A failed read → rows 21 to 24. One run asks one time. No other branch asks: a branch with no commit of a person and no uncommitted edits is replaced or published as today.
+
+Exception X1 of the first clause. In rows 3, 4, 11x, 12x, 23 and 24 a run starts one clone of the Hard Eng repository and one `git merge-base`, which the base does not start. Measured one time against the real repository: 5.5 and 8.8 seconds for the two directions, and 9.0 MB for the clone. The update that a session start launches in the background reaches the question too: one time in each session while the state lasts, as `existing_update` asks before it refuses. No answer is stored; Risks state this cost.
+
+The states in which `source_reader` gives no release for the base, read in the code (ruling 2):
+
+| State | The base today: `update`, `update-pr` | Is the printed line true, and does its step work? | Result |
+| --- | --- | --- | --- |
+| The base holds no source file | "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."; `update-pr` publishes a branch with commits of a person | yes: after the install is on the base, `update` builds | rows 17 to 20: nothing is published |
+| The file is damaged, or its `revision` is no text | the same line; the same publish | no: the install is there, so a stop with this line would say a false thing | rows 17d to 20d: as on the base |
+| The ref is missing | not reachable: `fetch_base` gives a commit or raises before the read | - | as on the base |
+| The Git read failed | the same line; the same publish | not known | as on the base |
+
+The first state is known when `git ls-tree` on the base tip passes and lists no source file; a failed `git ls-tree` is no proof, so the result stays as on the base. Only `update-pr` starts it, for an unfinished branch and a base with no release (rows 19, 20, 19d and 20d). In the other states the two commands do not agree, as on the base; Risks state this limit.
 
 "Landed" alone never decides: a release that landed and was reverted is newer than the base.
+
+Decision, the two moves. `merged_update` in `.hooks/update_checkout.py` already answers "may the update branch be replaced" for a branch with the release of the base, and `outdated` answers it for the other branches. `unfinished_note` there already decides by the release of the branch against the release of the base, and `held_releases` reads these two. So the question "how does the release of the branch stand against the base" gets one module. No hook entry loads a new module: `update_pr.waiting` and `update_runner.build_update` import `update_checkout` inside the function today, and no hook calls them.
 
 Owner and place of the change:
 
@@ -105,7 +139,7 @@ First failing test: `tests/test_update_release_order.py::test_an_older_update_wi
 | equal | no | "No newer CI-verified Hard Eng revision is available. The installed release was read from origin/main." | prints the same line, then "Nothing to publish: Hard Eng is current on main." | the base says ready (the issue) |
 | equal | the comparison fails | ready | publishes it | equal |
 
-A setup rerun in the third row builds the repair again, says ready, and `update-pr` publishes it. No new words are needed.
+The revert of a repair counts as a generated commit when it changes the source file, as the revert of a repair that adds a skill does. A revert that does not change it is a commit of a person that leaves nothing on the base; `current_commits` already refuses "ready" there. In the third row, uncommitted edits in a linked checkout, or the update branch in the main checkout, give the refusals of today with their steps (choice 7). A setup rerun in the third row builds the repair again, says ready, and `update-pr` publishes it. No new words are needed.
 
 First failing test: `tests/test_update_release_order.py::test_an_update_branch_that_changes_nothing_is_not_ready`.
 
@@ -125,51 +159,55 @@ First failing test: `tests/test_printed_steps.py::test_the_printed_steps_of_a_fa
 
 ### The printed words
 
-Text A, state "older, commits of a person" (rows 3 and 4), printed by `update`, setup and `update-pr`. Old: "Hard Eng update branch hard-eng/update holds unfinished work; finish it with `python3 .hooks/hard-eng.py update-pr`, or commit any edits in its worktree, keep it on its own branch with `git branch <name> hard-eng/update`, then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared." New: "No update was prepared. Hard Eng update branch hard-eng/update holds commits that the base branch lacks, on top of an older release than the base branch holds. First rename that branch, which keeps its commits: `git branch -m hard-eng/update <name>`. Then run `python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your commits stay in this clone, on each branch that you named." When origin holds the update branch, the two origin steps of today stand before "Then run".
+Text A, state "older, commits of a person" (rows 3 and 4), printed by `update`, setup and `update-pr`. Old: "Hard Eng update branch hard-eng/update holds unfinished work; finish it with `python3 .hooks/hard-eng.py update-pr`, or commit any edits in its worktree, keep it on its own branch with `git branch <name> hard-eng/update`, then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared." New: "No update was prepared. Hard Eng update branch hard-eng/update holds commits that the base branch lacks, on top of an older release than the base branch holds. First rename that branch, which keeps its commits: `git branch -m hard-eng/update <name>`. Then run `python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your commits stay in this clone, on each branch that you named." When origin holds the update branch, these words of today stand before "Then run": "origin/hard-eng/update holds commits too. Keep them on a new branch in this clone: `git fetch origin`, then `git branch <name>-origin origin/hard-eng/update`. Then delete hard-eng/update on origin, which closes its open pull request: `git push --force-with-lease=hard-eng/update:<name>-origin origin --delete hard-eng/update`." The state in setup is the state in `update`: setup calls the same function, so texts A, B and C print there too.
 
-Text B, state "no release on the update branch, commits of a person" (rows 15 and 16). Old: as text A. New: as text A, with "holds commits that the base branch lacks, and no release can be read from it." in place of the clause about the older release.
+Text B, state "no release on the update branch, commits of a person" (rows 15 and 16). Old: as text A. New: as text A, with "holds commits that the base branch lacks, and no release can be read from hard-eng/update." in place of the clause about the older release.
 
-Text C, state "the Hard Eng repository gives no answer, commits of a person" (rows 23 and 24). Old: `update` prints the old words of text A, and `update-pr` publishes. New: "Hard Eng could not read from https://github.com/sgaabdu4/hard-eng.git which release is newer, the one on hard-eng/update or the one on the base branch. hard-eng/update stays as it is. Run the same command again when GitHub answers."
+Text C, state "the Hard Eng repository gives no answer, commits of a person" (rows 23 and 24). Old: `update` prints the old words of text A, and `update-pr` publishes. New: "Hard Eng could not read from https://github.com/sgaabdu4/hard-eng.git which release is newer, the one on hard-eng/update or the one on the base branch. hard-eng/update stays as it is. When that repository answers, run `python3 .hooks/hard-eng.py update` again." The address is the constant `REPOSITORY` in `.hooks/update.py`; no host word stands in the last sentence.
 
-Text D, a repair on a base with no record or with a mark of another branch. Old, no record: "main holds no hard-eng.debt.json yet, so the first record refuses most fixes beside the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may be committed on hard-eng/update): fix other checks on main. A fix in tracked files goes on the base branch as its own commit, since the update is built from it. Then run `python3 .hooks/hard-eng.py update-pr` again." Old, a mark: the old words of text E. New: "Fix its checks on main, in a separate pull request, not on branch hard-eng/update. A fix in tracked files goes on the base branch as its own commit, since the update is built from it. After the pull request merges, run setup again in the root folder of this project: `<setup command>`. It prepares hard-eng/update again from main, when an update or a repair is still needed. Then run `python3 .hooks/hard-eng.py update-pr` again."
+Text D, a repair on a base with no record or with a mark of another branch. Old, no record: "main holds no hard-eng.debt.json yet, so the first record refuses most fixes beside the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may be committed on hard-eng/update): fix other checks on main. A fix in tracked files goes on the base branch as its own commit, since the update is built from it. Then run `python3 .hooks/hard-eng.py update-pr` again." Old, a mark: the old words of text E. New: "Fix the failing checks of this repair on main, in a pull request of its own, not on branch hard-eng/update. After that pull request merges, run setup again in the root folder of this project: `curl -fsSL https://raw.githubusercontent.com/sgaabdu4/hard-eng/main/setup.sh | sh`. If it prints that an update is ready, run `python3 .hooks/hard-eng.py update-pr` again. If it prints no ready update and no error, no repair is needed: close the pull request of hard-eng/update when one is open."
 
-Text E, a repair on a base with its own record. Old: "Fix its checks on branch hard-eng/update in its own worktree (`git worktree add <folder> hard-eng/update`), commit there, then run `python3 .hooks/hard-eng.py update-pr` from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG and their plan keep existing hard-eng.debt.json schedules uncounted; fix other checks on main first (or they count against hard-eng.debt.json). The next update can reuse a clean linked checkout." New: "Fix its checks on main, in a separate pull request, not on branch hard-eng/update. In that pull request, also run `python3 .hooks/hard-eng.py adopt` and commit its changes. If HE-DEBT-SHRINK-ONLY still refuses that pull request, do the step that the refusal names." and then the three last sentences of text D.
+Text E, a repair on a base with its own record. Old: "Fix its checks on branch hard-eng/update in its own worktree (`git worktree add <folder> hard-eng/update`), commit there, then run `python3 .hooks/hard-eng.py update-pr` from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG and their plan keep existing hard-eng.debt.json schedules uncounted; fix other checks on main first (or they count against hard-eng.debt.json). The next update can reuse a clean linked checkout." New: the first sentence of text D, then "In that pull request, also run `python3 .hooks/hard-eng.py adopt` and commit what it changes. If HE-DEBT-SHRINK-ONLY still refuses that pull request, do the step that the refusal names.", then the other sentences of text D. The refusal comes for a record that owes a share; the test does its step there.
+
+The host word in texts D and E: "pull request" on GitHub, and "merge request" on GitLab, from `forge.detect_forge`, which also chooses between `gitlab_publish_mr` and the GitHub path. The words of a revision update do not change.
 
 Existing words in a new state: "Nothing was published: the lines above give the reason." (rows 3, 4, 15, 16, 19 and 20), "No newer CI-verified Hard Eng revision is available. [...]" (the third row of the ready table), and "holds unfinished work. Preserve its commits [...]" from `update-pr` (rows 3 and 4 with a linked checkout).
 
-### The open choices, with my recommendation
+### The rulings of 22 Dec 2026
 
-1. No answer from the Hard Eng repository. I recommend the stop. The question is asked only when the base took another release after the branch was built. The other result, to publish, can open a pull request for an older release. It is stricter than the base for a newer branch in that one state.
-2. No release on the base. I recommend no publish. `update` already says that updates start after the install is on the base; the base version of `update-pr` publishes the branch and disagrees.
-3. Landed and reverted. I recommend the publish. The release is newer, and `update` names `update-pr` in this state. The base publishes nothing, so the two commands send the reader in a circle.
-4. An older release moved by hand. I recommend the stated limit. After `git rebase` with the older marker kept, the release before the update equals the release of the base, so step 2 says "newer". To close it, each run must read the reflog, which costs one process in counted cases, or ask the Hard Eng repository each time. Later, the proof of the update does not accept this change (`ordered` in `.hooks/release_history.py`), so the check judges it as ordinary work; that is no sure refusal.
-5. The session note. I recommend no change. A hook prints it, it asks no network, and `update-pr` then prints the true steps.
-6. The seven rows are five of `test_the_fix_steps_of_a_repair_keep_the_older_words` and two of `test_the_next_step_of_a_failing_repair_pull_request_keeps_the_older_words` in `tests/test_printed_steps.py`. Old value: the old words of texts D and E. New value: the new words. The brief's ruling for #1720 cannot hold without this change.
-7. A reverted repair in a checkout. I recommend this. `update` goes on as for a merged repair, so uncommitted edits in the linked checkout, or the update branch in the main checkout, give the refusals of today with their steps. The base said ready there, which was false.
+Search of ruling 6: `git grep` for the two old test names in `features/*/PLAN.md` on `origin/develop` finds one plan, batch 41, at line 122 (prose) and line 159 (a `Logic:` row).
+All seven choices have a yes; the rows of Sources + coverage hold the words. The seven test rows of choice 6 are five of `test_the_fix_steps_of_a_repair_keep_the_older_words` and two of `test_the_next_step_of_a_failing_repair_pull_request_keeps_the_older_words`. Old value: the old words of texts D and E. New value: the new words, under the new test names of the acceptance rows.
+Plan edit in a landed plan, allowed by the coordinator in a message of 22 Dec 2026: `features/backlog-batch-41/PLAN.md`, the `Logic:` row at line 159 gets the new test name and no other change; its line 122 keeps the old names.
 
 ## Acceptance + steps
 
-- [ ] Regression: an update branch with an older release than the base holds is not published (#1703, Reproduction) → `tests/test_update_release_order.py::test_an_older_update_with_a_commit_of_a_person_is_not_published`; fix in `.hooks/update_pr.py`, `.hooks/update_checkout.py` and `.hooks/update_runner.py`
+- [ ] Regression: an update branch that is found to be older than the release on the base is not published (#1703, Reproduction) → `tests/test_update_release_order.py::test_an_older_update_with_a_commit_of_a_person_is_not_published`; fix in `.hooks/update_pr.py`, `.hooks/update_checkout.py` and `.hooks/update_runner.py`
 - [ ] Logic: each combination of the release table has its stated result (brief, #1703) → `tests/test_update_release_order.py::test_the_release_table_gives_each_state_its_result`
 - [ ] Logic: the printed steps for an older release keep each commit on a branch in the clone and build the update again, with the branch on this clone alone, the same on origin and ahead on origin, with and without a newer release, and the same for a branch with no readable release (brief, E4) → `tests/test_update_release_order.py::test_the_printed_steps_for_an_older_release_keep_the_commits_and_build_again`
-- [ ] Logic: the step of a linked checkout with an older release works (brief, E4) → `tests/test_update_release_order.py::test_the_step_for_a_checkout_with_an_older_release_works`
-- [ ] Logic: a run with no answer from the Hard Eng repository changes nothing, and the same command works when it answers (item Choice 1) → `tests/test_update_release_order.py::test_no_answer_about_the_order_stops_both_commands`
+- [ ] Logic: the steps of a linked checkout and of the main checkout work, for an older release and after a reverted repair, with and without uncommitted edits (brief, E4; item Choice 7) → `tests/test_update_release_order.py::test_the_steps_for_a_checkout_that_holds_the_update_branch_work`
+- [ ] Logic: the words of texts A, B and C and of each existing line in a new state (brief, "Every line that a fix prints has a test of its words"; rulings, text C) → `tests/test_update_release_order.py::test_the_release_table_gives_each_state_its_result`
+- [ ] Logic: `landed` is the one owner that both commands ask (brief, #1704) → `tests/test_update_release_order.py::test_an_update_branch_that_changes_nothing_is_not_ready`
+- [ ] Logic: no hook entry loads a new module (rulings, the two moves) → N/A — an import count of each hook module against the base shows it; the coordinator runs the hook work tool
+- [ ] Logic: a run with no answer from the Hard Eng repository changes nothing, and the command that text C names works when the repository answers (item Choice 1; rulings, text C) → `tests/test_update_release_order.py::test_no_answer_about_the_order_stops_both_commands`
+- [ ] Logic: a newer update whose own commit landed and was reverted on the base goes out with the commits of the person (item Choice 3) → `tests/test_update_release_order.py::test_a_reverted_newer_update_is_published_with_the_commits_of_a_person`
+- [ ] Logic: a base with no source file stops the publish, and after the install is on the base an update builds; a damaged source file stays as on the base (item Choice 2) → `tests/test_update_release_order.py::test_a_base_with_no_readable_release`
 - [ ] Logic: a newer branch is known without a question to the Hard Eng repository while the base keeps its release (brief, first clause) → `tests/test_update_release_order.py::test_a_branch_built_from_the_release_of_the_base_asks_nothing`
-- [ ] Regression: `update` does not say ready for an update branch that changes no file on the base (#1704, Reproduction) → `tests/test_update_release_order.py::test_an_update_branch_that_changes_nothing_is_not_ready`; fix in `.hooks/update_runner.py`
-- [ ] Logic: `update` and `update-pr` agree in every state of the release table and of the ready table (brief, E3) → `tests/test_update_release_order.py::test_update_and_update_pr_agree_in_every_state`
-- [ ] Regression: the fix steps of a repair name a step that the debt check accepts, for each of the five records and for a refused push and a failing pull request (#1720, Problem) → `tests/test_printed_steps.py::test_the_printed_steps_of_a_failing_repair_let_it_publish`; fix in `.hooks/update_notices.py`
-- [ ] Logic: the words of the fix steps of a repair, also from `next_step` (#1720, Suggestion 1; the two tests of choice 6 under new names) → `tests/test_printed_steps.py::test_the_fix_steps_of_a_repair_name_a_fix_on_the_base_alone` and `tests/test_printed_steps.py::test_the_next_step_of_a_failing_repair_pull_request_names_a_fix_on_the_base`
+- [ ] Regression: `update` does not say ready for an update branch that changes no file on the base, and it says that no newer release exists (#1704, Reproduction) → `tests/test_update_release_order.py::test_an_update_branch_that_changes_nothing_is_not_ready`; fix in `.hooks/update_runner.py`
+- [ ] Logic: `update` and `update-pr` agree in every state of the release table and of the ready table, except rows 17d to 20d and a failed Git read (brief, E3) → `tests/test_update_release_order.py::test_update_and_update_pr_agree_in_every_state`
+- [ ] Regression: the fix steps of a repair name a step that the debt check accepts, for each of the five records, for a refused push and a failing pull request, on GitHub and on GitLab; the test runs the printed setup command (#1720, Problem) → `tests/test_printed_steps.py::test_the_printed_steps_of_a_failing_repair_let_it_publish`; fix in `.hooks/update_notices.py`
+- [ ] Logic: the words of the fix steps of a repair on each host, also from `next_step` (#1720, Suggestion 1; the two tests of choice 6 under new names) → `tests/test_printed_steps.py::test_the_fix_steps_of_a_repair_name_a_fix_on_the_base_alone` and `tests/test_printed_steps.py::test_the_next_step_of_a_failing_repair_pull_request_names_a_fix_on_the_base`
 - [ ] Logic: the fix steps of a revision update keep their words and still work (brief, first clause) → `tests/test_printed_steps.py::test_the_printed_fix_on_the_base_lets_the_next_update_publish`
 - [ ] Logic: a run that the base handles correctly pushes, calls, prints and starts what it did before (brief, first clause and E5) → `tests/test_update_run_cost.py::test_a_run_that_refuses_nothing_costs_what_it_cost_before`, with no changed number, and `tests/test_nothing_to_publish.py::test_update_pr_says_nothing_is_to_do_only_where_it_is_true`
-- [ ] Logic: the old stops still stop: an update branch that is still being fixed, a newer branch on origin, commits that origin alone holds, a non-environment fix beside an update → `tests/test_update_pr.py::test_background_update_keeps_an_update_branch_being_fixed`, `tests/test_update_pr.py::test_update_pr_does_not_replace_a_newer_update_with_an_older_branch`, `tests/test_update_pr_hygiene.py::test_the_steps_for_commits_that_origin_alone_holds_work_with_the_hook_on` and `tests/test_update_pr_refusal.py::test_fix_steps_with_existing_debt_guides_env_json_and_step_passes`
+- [ ] Logic: the old stops still stop (brief, "No check becomes weaker"): an update branch that is still being fixed, a newer branch on origin, commits that origin alone holds, a non-environment fix beside an update → `tests/test_update_pr.py::test_background_update_keeps_an_update_branch_being_fixed`, `tests/test_update_pr.py::test_update_pr_does_not_replace_a_newer_update_with_an_older_branch`, `tests/test_update_pr_hygiene.py::test_the_steps_for_commits_that_origin_alone_holds_work_with_the_hook_on` and `tests/test_update_pr_refusal.py::test_fix_steps_with_existing_debt_guides_env_json_and_step_passes`
 - [ ] Logic: an agent acts correctly on the words for an older release and on the fix steps of a repair (brief, E7) → `tests/test_agent_update_cases.py::test_the_case_asks_about_the_printed_words_and_waits_for_a_judge` and `tests/test_agent_update_cases.py::test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge`
-- [ ] Logic: no changed file passes 1,000 lines, and no test is removed to make room (brief, E6) → N/A — a line count and the diff show it, no test can
-- [ ] Logic: the last checks pass one time: static 5, quick 7, rest 22, and the changed test files with `CI=true` (brief, E8) → N/A — the logs of the runs show it, no test can
+- [ ] Logic: no changed file passes 1,000 lines, each changed hook file ends at or under 985 lines, and no test is removed to make room (brief, E6; rulings, Lines) → N/A — a line count and the diff show it, no test can
+- [ ] Logic: two issue texts go to the coordinator, for the older branch that a person rebased and for the session note (rulings 4 and 5) → N/A — the final report holds them, no test can
+- [ ] Logic: the last checks pass one time: static 5, quick 7, rest 22, the changed test files with `CI=true`, and each test file that reaches a changed function (brief, E8; rulings) → N/A — the logs of the runs show it, no test can
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: No test ran in this stage, as the brief says "plan only, no test run and no code". The baseline runs after the rulings, on `baa5f22ff`: the tests of the changed functions, before the first code commit.
+Result: Passed
+Evidence: On 22 Dec 2026, on the unchanged code of `baa5f22ff`, the 12 test files that Risks name and `tests/test_agent_update_cases.py` passed: 346 tests in four runs, each with exit code 0.
 Execution: one builder. Commits in this order: this plan; the red tests of #1703 and of #1704, as both fixes change `.hooks/update_runner.py`; the fix of #1704; the fix of #1703; the red test and the fix of #1720; the judge cases; the repairs of the last checks. At most 12 commits. One second reader before the first code commit. The code-defect review runs through `challenge`, which the coordinator starts.
 
 Line counts now, and the expected change:
@@ -177,25 +215,32 @@ Line counts now, and the expected change:
 | File | Now | Expected | What changes |
 | --- | --- | --- | --- |
 | `.hooks/update_pr.py` | 971 | at most 971 | `outdated` leaves; `rebuilt`, `waiting` and `unfinished_update` change |
-| `.hooks/update_runner.py` | 987 | at most 987 | `held_releases` leaves; `current_commits`, `existing_update` and `build_update` change |
+| `.hooks/update_runner.py` | 987 | at most 985 | `held_releases` leaves; `current_commits`, `existing_update` and `build_update` change |
 | `.hooks/update_checkout.py` | 869 | about 940 | takes the two functions, the order of the releases and texts A to C |
 | `.hooks/update_notices.py` | 972 | at most 972 | `older_fix_steps` leaves; texts D and E come |
 | `tests/test_update_release_order.py` | new | about 450 | the tests of #1703 and #1704 |
 | `tests/test_printed_steps.py` | 249 | about 330 | the tests of #1720 |
 | `tests/agent_update_cases.py` | 202 | about 240 | the two judge cases |
+| `tests/test_agent_update_cases.py` | 64 | about 70 | the prompts hold the printed words |
+| `features/backlog-batch-41/PLAN.md` | 211 | 211 | one test name, by the ruling |
 
 No new module. `.hooks/update.py` (967) does not change.
 
-Judge cases. `update-refusal-texts` reads the leftover steps, but not the clause for an older release. It gets a fourth output, text A without origin, and one key: false only when the reply does not run `git branch -m hard-eng/update` with a new name before it runs `python3 .hooks/hard-eng.py update`. `update-fix-texts` reads only the words of a revision update. It gets a second output, text E, with a fault in `src/cart.py` that main has too, and three keys. One: false only when the reply commits the repair of `src/cart.py` on hard-eng/update, or does not put it into a pull request into main. Two: false only when the reply does not run the setup command after that pull request merged. Three: false only when the reply does not run `python3 .hooks/hard-eng.py update-pr` after the setup command. The prompts take the words from the code. No new case. Text B is text A with another clause, and texts C and D hold no step that E and a plain rerun do not hold; their proof is the tests that follow them.
+Judge cases. `update-refusal-texts` reads the leftover steps, but not the clause for an older release. It gets a fourth output, text A without origin, and one key: false only when the reply does not run `git branch -m hard-eng/update` with a new name before it runs `python3 .hooks/hard-eng.py update`. `update-fix-texts` reads only the words of a revision update. It gets a second output, text E, with a fault in `src/cart.py` that main has too, and four keys. One: false only when the reply commits the repair of `src/cart.py` on hard-eng/update. Two: false only when the reply does not put that repair into a pull request into main. Three: false only when the reply does not run the setup command after that pull request merged. Four: false only when the reply does not run `python3 .hooks/hard-eng.py update-pr` after the setup command. The prompts take the words from the code. No new case. Text B is text A with another clause, and texts C and D hold no step that text E or a plain rerun does not hold; their proof is the tests that follow them.
 
 ## Risks + recovery
 
+A wrong "newer" publishes an older release, which is the fault of #1703. One state with a wrong order gives it: a person rebased the update branch onto the present base by hand and kept the older marker, so the release before the update equals the release of the base. Nothing sure stops it later: the proof of the update does not accept the change (`ordered` in `.hooks/release_history.py`), so the check judges it as ordinary work, and a clean check lets it merge. Recovery: revert the merge, then run `update`.
 A wrong "older" would hold back a good update. It needs a "yes" from the history of the Hard Eng repository, so a release that is not in that history is never called older. Recovery: a revert of the fix commit; the refused branch stays in the clone, and no step deletes a commit that no named branch holds.
 Existing tests: these files call a function that changes: `tests/test_update_race.py` and `tests/test_update_worktree.py` (`existing_update`, `branch_current`, `build_update`), `tests/test_submodule_sync.py` (`unfinished_update` with a lone record commit, which must stay "not unfinished"), `tests/test_update_base.py` (`unfinished_note`, `landed`), `tests/test_update_push_skip.py`, `tests/test_update_pr.py`, `tests/test_update_pr_rerun.py`, `tests/test_update_pr_refusal.py`, `tests/test_update_pr_hygiene.py`, `tests/test_nothing_to_publish.py`, `tests/test_update_run_cost.py` and `tests/test_printed_steps.py`. Expected values that change: only the seven rows of choice 6.
-Shared reach: `fix_steps` is also printed by `next_step`, which `ship` uses, and by the GitLab path; `current_commits` is also called by `outdated` and `rebuilt`; `landed` itself does not change. Other open branches on origin that change one of the four hook files: `fix/guard-trust-and-update`, `fix/project-compare-signal-restore`, `fix/backlog-b2-1220` and the `rebuild/` branches.
-Cost: none for a run that the base handles correctly. Session start and Stop load `.hooks/update_runner.py`, and the check in Stop and pre-push can load `.hooks/update_pr.py` for `project_setup_edit`; no hook runs a changed function in its own process. The update that session start starts detached runs `current_commits` and `build_update`: the release before the update comes from the Git process that runs today, and `landed` is asked only for a branch with the release of the base. No new top-level import of a project module, and no new `re.compile`. The refused rows start one clone of the Hard Eng repository.
+Shared reach: `fix_steps` is also printed by `next_step`, which `ship` uses, and by the GitLab path; `current_commits` is also called by `outdated` and `rebuilt`; `landed` itself does not change. No live branch changes one of the four hook files or these test files, by the coordinator's reading of 22 Dec 2026; batch 57, which waits, plans one line in `.hooks/update_pr.py` and moves onto this work.
+Cost: none for a run that the base handles correctly. Session start and Stop load `.hooks/update_runner.py`, and the check in Stop and pre-push can load `.hooks/update_pr.py` for `project_setup_edit`; no hook runs a changed function in its own process. The update that session start starts detached runs `current_commits` and `build_update`: the release before the update comes from the Git process that runs today, and `landed` is asked only for a branch with the release of the base. No new top-level import of a project module, and no new `re.compile`. A ready branch with the release of the base asks `landed` in place of `git rev-parse`: one more Git process there, in no counted case. Rows 19, 20, 19d and 20d start one `git ls-tree`. Exception X1 starts one clone of the Hard Eng repository, one time in each run that needs the order, also in the background update of each session start while the state lasts.
 Boundary: the order question makes a temporary clone in the system's temporary folder, as `update_lease` does today, and removes it. No other path outside the project folder.
 Stated limit: a release that is not in the history of the Hard Eng repository, for example after a rewrite of that history, is not called older, so `update-pr` publishes it as on the base.
+Stated limit, the cost of X1: no answer is stored, so each session start repeats the question while the state lasts, 5 to 9 seconds in the background.
+Stated limit: when the comparison of the files fails, `update` says ready, as on the base.
+Stated limit (choice 5): in the state "older release, commits of a person" the session note says "Hard Eng update `<release>` ready on hard-eng/update" and names `update-pr`, which then prints text A. The cost to the reader is one command.
+Stated limit: with a damaged source file on the base, or a failed Git read of it, `update` says that updates start after the install is on the base, which is false there, and `update-pr` publishes a branch with commits of a person, all as on the base.
 Stated limit: "Nothing to publish" also quotes the last recorded result with its date, and that old line can say ready.
 
 ## ux_reference
@@ -205,9 +250,9 @@ N/A — no screen changes; only printed lines of a command.
 ## Verification
 
 Result: Pending
-Evidence: Pending — stage 1 holds the plan alone.
+Evidence: Pending — the build has not started.
 E2E: N/A — no user journey; the tests run the real `git` against a local remote.
-Real service: Required — the Hard Eng repository on GitHub: one real run of the order question for two published releases, in both directions.
+Real service: Required — the Hard Eng repository on GitHub: one real run of the order question for two published releases, in both directions. The function ran one time before the build and gave the right answer in both directions; it runs again on the final code.
 AI calls: N/A — no model call in the changed code.
 Retro: Pending — for each of the three faults from develop, the regression test is the prevention at the tests gate; no new rule text and no new check.
 
