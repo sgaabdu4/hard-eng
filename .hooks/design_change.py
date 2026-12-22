@@ -24,7 +24,7 @@ DESIGN_HEADER = (
 YES_STEP = (
     "In a web library, move each name that draws nothing on the screen to a `.ts` file. "
     "With no person to answer, remove the new part and use the other parts in UI-LIBRARY.md. "
-    "List the part that you want in the plan. "
+    "Write in the plan which part you want. "
     "When a person can answer, show them a picture of the part and ask. "
     "Then write their answer in the ux_reference section of the plan: "
     '`Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>` '
