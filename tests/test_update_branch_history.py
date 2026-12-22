@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 import update
+import update_checkout
 import update_pr
 import update_runner
 from conftest import commit, git
@@ -36,6 +37,7 @@ from test_update_release_order import (
     in_repair,
     on_origin,
     update_pr_says,
+    updater_commit,
 )
 from test_update_release_order import Row as RepairRow
 
@@ -128,21 +130,14 @@ CELLS = {
         "repair", "second", "rebased old", OLDER_NOTE, 1
     ),
     "9-11, typed by hand": Cell("first", "", "typed", UNFINISHED, 1, True),
-    "9-11, merged by hand": Cell("first", "", "merged", UNFINISHED, 1, True),
+    "9-11, merged by hand": Cell("first", "", "merged", UNFINISHED, 0, True),
     "9-11, another clone": Cell("first", "", "cloned", UNFINISHED, 0, True),
     "9-11, amended by update-pr": Cell("first", "", "amended", UNFINISHED, 0, True),
+    "9-11, an older Hard Eng": Cell("first", "", "unsaid", UNFINISHED, 0, True),
+    "9-11, an older Hard Eng, another clone": Cell(
+        "first", "", "unsaid cloned", UNFINISHED, 1, True
+    ),
 }
-
-
-def updater_commit(work: Path, revision: str) -> str:
-    """The commit of the updater itself, so it says what the updater says."""
-    marker = json.loads((work / MARKER).read_text())
-    changes: dict[str, str | None] = {
-        MARKER: json.dumps({**marker, "revision": revision}),
-        ".hooks/note.md": f"{revision}\n",
-    }
-    update_runner.commit_update(work, changes, {}, revision)
-    return git(work, "rev-parse", "HEAD")
 
 
 def add_a_fix(work: Path) -> None:
@@ -209,6 +204,21 @@ def amend(work: Path) -> None:
     git(work, "cherry-pick", fix)
 
 
+def leave_unsaid(target: Path) -> None:
+    """The update commit as an older Hard Eng wrote it: one line, and the record of the updater in this clone."""
+    fix = git(target, "rev-parse", BRANCH)
+    work = target.parent / "older"
+    git(target, "worktree", "add", "-q", "--detach", str(work), f"{BRANCH}~1")
+    subject = git(work, "log", "-1", "--format=%s")
+    git(work, "commit", "-q", "--amend", "-m", subject)
+    update_checkout.set_update_branch(
+        target, git(work, "rev-parse", "HEAD"), fix, update_checkout.PREPARED_UPDATE
+    )
+    git(work, "switch", "-q", BRANCH)
+    git(work, "cherry-pick", fix)
+    git(target, "worktree", "remove", "--force", str(work))
+
+
 def fetch_again(target: Path) -> None:
     """The branch as another clone holds it: the same commits, and no record of who wrote them."""
     tip = git(target, "rev-parse", BRANCH)
@@ -224,7 +234,9 @@ def rewrite(target: Path, history: str) -> None:
         "typed": type_the_release,
         "amended": amend,
     }
-    if history == "cloned":
+    if "unsaid" in history:
+        leave_unsaid(target)
+    if "cloned" in history:
         fetch_again(target)
     if history in acts:
         work = target.parent / "rewriting"
@@ -347,6 +359,7 @@ NOTES = {
     "the same, typed by hand": Held("other", "neutral", "typed"),
     "no source file on the base": Held("gone", "neutral"),
     "a damaged source file on the base": Held("damaged", "neutral"),
+    "merged by hand, the base kept its release": Held("same", "ready", "merged"),
     "typed by hand, the base kept its release": Held("same", "neutral", "typed"),
 }
 OLD, NEXT, OTHER = "a" * 40, "b" * 40, "c" * 40
