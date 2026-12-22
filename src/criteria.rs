@@ -4,6 +4,7 @@ use std::fmt;
 
 const FILE_FIELDS: [&str; 5] = ["schema_version", "outcome", "scope", "undo", "criteria"];
 const ROW_FIELDS: [&str; 3] = ["id", "text", "proof"];
+const PATH_MARKS: &str = " ._-+@~#%=,()[]{}!$&'";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moment {
@@ -140,9 +141,18 @@ pub enum Verdict {
 }
 
 fn is_plain(path: &str) -> bool {
-    let odd = |c: char| matches!(c, '\\' | ':') || c.is_control();
-    path.split('/')
-        .all(|part| !matches!(part, "" | "." | "..") && !part.contains(odd))
+    let may_pass = |c: char| c.is_ascii_alphanumeric() || PATH_MARKS.contains(c);
+    path.split('/').all(|part| {
+        !matches!(part, "" | "." | "..")
+            && !part.starts_with(' ')
+            && !part.ends_with(' ')
+            && part.chars().all(may_pass)
+    })
+}
+
+fn holds_stray_control(text: &str) -> bool {
+    text.replace("\r\n", "\n")
+        .contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t'))
 }
 
 fn bad_paths(tree: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
@@ -398,11 +408,15 @@ impl<'a> Walk<'a> {
 
     fn text(&mut self, field: &str, json: &Json) -> Option<String> {
         let text = self.filled_text(field, json)?;
-        if !text.contains(|c: char| c.is_ascii_alphanumeric()) {
+        let has_word = text.contains(|c: char| c.is_ascii_alphanumeric());
+        let has_stray = holds_stray_control(&text);
+        if !has_word {
             self.fault(field, Reason::Empty);
-            return None;
         }
-        Some(text)
+        if has_stray {
+            self.fault(field, Reason::StrayControl);
+        }
+        (has_word && !has_stray).then_some(text)
     }
 
     fn list<'j>(&mut self, field: &str, json: &'j Json) -> &'j [Json] {
