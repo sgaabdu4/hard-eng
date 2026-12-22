@@ -95,7 +95,7 @@ from regression_red import (
 from regression_reports import (
     Ended,
     UnnamedTest,
-    py_source_selector,
+    py_source_names,
     report_names_file,
 )
 from regression_swift import XCODE_RESULT_BUNDLE
@@ -320,15 +320,16 @@ def _head_node(
     lang = group.get("language")
     node = cand.node
     if lang == "python":
-        selector = py_source_selector(root / cand.path, node)
-        if selector is None:
-            raise NoResult(run_recap.NO_RUN, started=False)
-        node = selector
+        node, *more = names = py_source_names(root / cand.path, node)
+        if more:
+            end = run_recap.many_classes(cand.path, names)
+            raise NoResult(run_recap.NO_RUN, started=False, end=end)
     built = build_run(
         root, root, group, gate, cand.path, cand.leaf, node, scratch=scratch
     )
     if built is None:
-        raise NoResult(run_recap.NO_RUN, started=False)
+        end = run_recap.no_form(group, gate)
+        raise NoResult(run_recap.NO_RUN, started=False, end=end)
     cmd, env, cwd = built
     report = scratch / (BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE)
     xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
@@ -363,6 +364,19 @@ def _head_end(ended: Ended, *, quick: bool) -> tuple[str, str] | None:
     return run_recap.HEAD_ENDS.get(ended.state)
 
 
+def _no_verdict(
+    error: OSError | NoResult | UnnamedTest, *, quick: bool
+) -> tuple[str, str] | None:
+    """The end of a run at the head that gave no verdict, as the full check refuses it, or nothing for a row that is owed."""
+    if isinstance(error, UnnamedTest):
+        return _head_end(error.ended, quick=quick)
+    if quick:
+        return None
+    if isinstance(error, NoResult):
+        return run_recap.no_stop("at the head") if error.late else error.end
+    return run_recap.no_start(error)
+
+
 def _head_target(
     root: Path,
     owner: Check,
@@ -383,10 +397,10 @@ def _head_target(
                 _head_node, root, group, gate, cand, scratch, timeout, tally.quick
             )
             node = heads.node(owner, cand, run)
-    except OSError as error:
-        raise NoResult(f"(no exit code): {error}", started=False) from error
-    except UnnamedTest as error:
-        refused = _head_end(error.ended, quick=tally.quick)
+    except (OSError, NoResult, UnnamedTest) as error:
+        refused = _no_verdict(error, quick=tally.quick)
+        if refused is None and isinstance(error, OSError):
+            raise NoResult(f"(no exit code): {error}", started=False) from error
         if refused is None:
             raise
         end, node = refused, None
@@ -470,7 +484,7 @@ def _ci_target(
         return None
     if INSTALLS.get(install_key(group)) is False:
         return _refused(tally, cand, run_recap.blocked("install", group, gate))
-    if not supported_runner(root / group["path"], group, gate):
+    if tally.quick and not supported_runner(root / group["path"], group, gate):
         tally.owe(run_recap.blocked("runner", group, gate), cand)
         return None
     key = gate_key(group, gate, None)
