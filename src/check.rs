@@ -1037,8 +1037,11 @@ fn types_job(
                     ));
                     outputs.push(heard.full);
                     cannot_list = true;
+                    files = String::new();
+                } else {
+                    files =
+                        git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
                 }
-                files = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
             }
             for read in files.lines().filter(|read| !read.starts_with(LIBRARIES)) {
                 if key::input(&top, Path::new(read)).is_none() {
