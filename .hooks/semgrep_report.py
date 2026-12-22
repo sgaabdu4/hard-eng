@@ -280,13 +280,22 @@ def semgrep_complete(
     return set(scanned), timeouts
 
 
+def pass_times(path: Path) -> tuple[dict[str, float], dict[str, float]]:
+    """Semgrep lists a file one time for each pass over it, so the seconds of a file and of a rule are sums."""
+    timing = json.loads(path.read_text())["time"]
+    files: dict[str, float] = {}
+    rules: dict[str, float] = {}
+    for target in timing["targets"]:
+        if isinstance(spent := target.get("run_time"), int | float):
+            files[target["path"]] = files.get(target["path"], 0.0) + spent
+        for rule, matched in zip(timing["rules"], target.get("match_times", [])):
+            rules[rule] = rules.get(rule, 0.0) + matched
+    return files, rules
+
+
 def scan_times(path: Path) -> dict[str, float]:
     """The seconds that Semgrep spent on each file, from the timing targets of its report: a retry keeps the first scan's targets."""
-    return {
-        target["path"]: target["run_time"]
-        for target in json.loads(path.read_text())["time"]["targets"]
-        if isinstance(target.get("run_time"), int | float)
-    }
+    return pass_times(path)[0]
 
 
 def validate_semgrep(path: Path, directory: Path | None = None) -> None:
@@ -407,19 +416,12 @@ def slowest(seconds: dict[str, float]) -> str:
 
 
 def scan_costs(path: Path | None) -> tuple[dict[str, float], dict[str, float]]:
-    files: dict[str, float] = {}
-    rules: dict[str, float] = {}
     if path is None:
-        return files, rules
+        return {}, {}
     try:
-        timing = json.loads(path.read_text())["time"]
-        for target in timing["targets"]:
-            files[target["path"]] = float(target["run_time"])
-            for rule, spent in zip(timing["rules"], target.get("match_times", [])):
-                rules[rule] = rules.get(rule, 0.0) + spent
+        return pass_times(path)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}, {}
-    return files, rules
 
 
 def name_the_slow(
