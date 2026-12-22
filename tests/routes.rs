@@ -625,6 +625,25 @@ fn a_route_that_the_head_removes_still_picks_its_users() -> Fine {
 }
 
 #[test]
+fn a_package_that_the_head_removes_still_picks_the_users_of_a_root_field() -> Fine {
+    for value in ["./packages/shared", "file:ROOT/packages/shared"] {
+        let (base, head) = sides(&format!("routes-gone-{}", value.len()))?;
+        put(
+            &base,
+            &json!({"overrides": {"alias": value}}),
+            &uses("1.0.0"),
+        )?;
+        put(&head, &json!({}), &uses("1.0.0"))?;
+        std::fs::remove_dir_all(head.join(SHARED))?;
+        let result = change(&base, &head, SHARED);
+        assert!(!result.is_all(), "{value}: {result:?}");
+        let users = BTreeSet::from([APP, PLAIN, LONE]);
+        assert_eq!(result.packages(), users, "{value}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_path_of_a_root_field_follows_a_link_in_the_repository() -> Fine {
     let (base, head) = sides("routes-link")?;
     for side in [&base, &head] {
