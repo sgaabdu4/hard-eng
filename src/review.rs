@@ -539,11 +539,11 @@ impl<'de> Deserialize<'de> for History {
     }
 }
 
-/// The replay cannot see each loss, for example of the last entry or of a clean round; the digest can.
+/// `add` records no refused entry, so the compare finds one; a lost last entry or clean round shows only in the digest.
 fn replayed(raw: &RawHistory) -> Option<History> {
     let mut history = History::default();
     for entry in &raw.entries {
-        history.add(entry.clone().into()).ok()?;
+        let _ = history.add(entry.clone().into());
     }
     let same = history.entries == raw.entries && history.digest().ok()? == raw.digest;
     same.then_some(history)
