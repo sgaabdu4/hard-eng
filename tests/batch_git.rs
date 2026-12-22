@@ -1414,6 +1414,223 @@ fn a_repository_with_a_path_that_is_not_text_is_read() -> Tested {
     Ok(())
 }
 
+/// `with` is the change that lets the last two members conflict. The two alone have no conflict.
+struct Pair {
+    row: &'static str,
+    base: Files,
+    with: Files,
+    first: Files,
+    last: Files,
+    path: &'static str,
+}
+
+fn clean_pairs() -> [Pair; 4] {
+    let without = |from: &Files, path: &str| {
+        let mut all = from.clone();
+        all.remove(path);
+        all
+    };
+    let line = |place: usize, word: &str| nine(&[(place, word)]);
+    let union = files(&[
+        ("shared.ts", &nine(&[])),
+        (".gitattributes", "shared.ts merge=union\n"),
+    ]);
+    let inside = files(&[
+        ("sub/shared.ts", &nine(&[])),
+        ("sub/.gitattributes", "shared.ts merge=union\n"),
+    ]);
+    let plain = files(&[("shared.ts", &nine(&[]))]);
+    let moved = files(&[("k.ts", "k\n"), ("x.ts", &nine(&[]))]);
+    [
+        Pair {
+            row: "a setting that joins both texts goes away",
+            with: without(&union, ".gitattributes"),
+            first: changed(&union, &[("shared.ts", &line(5, "b"))]),
+            last: changed(&union, &[("shared.ts", &line(5, "c"))]),
+            base: union,
+            path: "shared.ts",
+        },
+        Pair {
+            row: "a new setting takes the file as a whole",
+            with: changed(&plain, &[(".gitattributes", "shared.ts merge=binary\n")]),
+            first: changed(&plain, &[("shared.ts", &line(1, "b"))]),
+            last: changed(&plain, &[("shared.ts", &line(9, "c"))]),
+            base: plain,
+            path: "shared.ts",
+        },
+        Pair {
+            row: "a setting inside a folder goes away",
+            with: without(&inside, "sub/.gitattributes"),
+            first: changed(&inside, &[("sub/shared.ts", &line(5, "b"))]),
+            last: changed(&inside, &[("sub/shared.ts", &line(5, "c"))]),
+            base: inside,
+            path: "sub/shared.ts",
+        },
+        Pair {
+            row: "one member deletes the file and the next one adds a file like it",
+            with: without(&moved, "x.ts"),
+            first: changed(&moved, &[("y.ts", &line(5, "b"))]),
+            last: changed(&moved, &[("x.ts", &line(5, "c"))]),
+            base: moved,
+            path: "y.ts",
+        },
+    ]
+}
+
+#[test]
+fn a_member_that_has_no_conflict_alone_with_the_last_one_is_not_the_proved_cause() -> Tested {
+    let mut wrong = vec![];
+    for (place, pair) in clean_pairs().into_iter().enumerate() {
+        let root = scratch(&format!("batch-git-pair-{place}"))?;
+        let mut commits = Commits::new(&root, "sha1")?;
+        let base = commit(&mut commits, &[], &pair.base);
+        let other = changed(&pair.base, &[("other.ts", "other\n")]);
+        let after = changed(&pair.base, &[("after.ts", "after\n")]);
+        for own in [&pair.with, &other, &pair.first, &pair.last, &after] {
+            commit(&mut commits, &[base], own);
+        }
+        let ids = commits.ids()?;
+        let given = [
+            ready("with", &ids[1]),
+            ready("other", &ids[2]),
+            ready("first", &ids[3]),
+            ready("last", &ids[4]),
+            ready("after", &ids[5]),
+        ];
+        let (answer, _) = end_of(&root, &ids[base], &given)?;
+        let with = one_of(&["with", "other", "first"], false)?;
+        let wanted = vec![aside("last", &ids[4], &[pair.path], with)];
+        note(&mut wrong, pair.row, asides(&answer), wanted);
+        let (alone, _) = end_of(&root, &ids[base], &given[2..])?;
+        note(&mut wrong, pair.row, asides(&alone), vec![]);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+/// `first` conflicts with the base alone. Only the setting of `with` lets it join.
+#[test]
+fn a_member_that_cannot_stand_alone_on_the_base_is_not_the_proved_cause() -> Tested {
+    let root = scratch("batch-git-pair-none")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let old = files(&[("shared", "old\n"), ("z", &nine(&[]))]);
+    let here = changed(&old, &[("shared", "base\n")]);
+    let start = commit(&mut commits, &[], &old);
+    let base = commit(&mut commits, &[start], &here);
+    let with = changed(&here, &[(".gitattributes", "shared merge=union\n")]);
+    let first = changed(&old, &[("shared", "b\n"), ("z", &nine(&[(5, "b")]))]);
+    let last = changed(&here, &[("z", &nine(&[(5, "c")]))]);
+    for (parent, own) in [(base, with), (start, first), (base, last)] {
+        commit(&mut commits, &[parent], &own);
+    }
+    let ids = commits.ids()?;
+    let given = [
+        ready("with", &ids[2]),
+        ready("first", &ids[3]),
+        ready("last", &ids[4]),
+    ];
+    let (answer, _) = end_of(&root, &ids[base], &given)?;
+    let wanted = aside("last", &ids[4], &["z"], one_of(&["with", "first"], false)?);
+    assert_eq!(asides(&answer), [wanted]);
+    Ok(())
+}
+
+/// The base, then `other`, `first` and `last`; `first` can start from the older base.
+fn true_pair(root: &Path, older: bool) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut commits = Commits::new(root, "sha1")?;
+    let old = files(&[("shared", &nine(&[])), ("z", "old\n")]);
+    let here = changed(&old, &[("z", "base\n")]);
+    let start = commit(&mut commits, &[], &old);
+    let base = commit(&mut commits, &[start], &here);
+    let (from, own) = if older { (start, &old) } else { (base, &here) };
+    let line = |word: &str| nine(&[(5, word)]);
+    commit(&mut commits, &[base], &changed(&here, &[("other", "o\n")]));
+    commit(
+        &mut commits,
+        &[from],
+        &changed(own, &[("shared", &line("b"))]),
+    );
+    commit(
+        &mut commits,
+        &[base],
+        &changed(&here, &[("shared", &line("c"))]),
+    );
+    commit(
+        &mut commits,
+        &[base],
+        &changed(&here, &[("shared", &line("b"))]),
+    );
+    Ok(commits.ids()?.split_off(1))
+}
+
+#[test]
+fn a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_older_base() -> Tested
+{
+    let test =
+        "a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_older_base";
+    if let (Some(root), Ok(ids)) = (std::env::var_os("PAIR_ROOT"), std::env::var("PAIR_IDS")) {
+        let ids: Vec<&str> = ids.split(' ').collect();
+        let given = [
+            ready("other", ids[1]),
+            ready("first", ids[2]),
+            ready("last", ids[3]),
+        ];
+        let (answer, mut batch) = end_of(Path::new(&root), ids[0], &given)?;
+        let wanted = aside("last", ids[3], &["shared"], With::Member("first".into()));
+        assert_eq!(asides(&answer), [wanted]);
+        assert_eq!(batch.answer()?, answer, "again");
+        return Ok(());
+    }
+    for (older, more) in [(false, 1), (true, 2)] {
+        let dir = scratch(&format!("batch-git-pair-true-{older}"))?;
+        let root = dir.join("repo");
+        let ids = true_pair(&root, older)?;
+        let set = [
+            ("PAIR_ROOT", &*shown(&root)),
+            ("PAIR_IDS", &ids[..4].join(" ")),
+        ];
+        let starts = git_starts(test, &dir, &set)?;
+        let joins: Vec<_> = starts
+            .iter()
+            .filter(|start| start.contains(" merge-tree "))
+            .collect();
+        // The walk makes three joins, and `last` joins the base and the tree with `other`.
+        assert_eq!(joins.len(), 5 + more, "{joins:#?}");
+        let tree = |place: usize| tree_of(&root, &ids[place]);
+        let pair = format!(" {} {}", tree(4)?, tree(3)?);
+        assert!(joins[4 + more].ends_with(&pair), "{joins:#?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_join_of_a_pair_that_git_cannot_make_is_a_fault_of_the_last_member() -> Tested {
+    let root = scratch("batch-git-pair-lost")?;
+    let ids = true_pair(&root, false)?;
+    let given = [
+        ready("other", &ids[1]),
+        ready("first", &ids[2]),
+        ready("last", &ids[3]),
+    ];
+    let mut batch = read(&root, &ids[0], &given)?;
+    let Answer::Check { tree, .. } = batch.answer()? else {
+        return Err("no check".into());
+    };
+    batch.checked(&tree, Checked::Passed);
+    let first = tree_of(&root, &ids[2])?;
+    let (folder, rest) = first.split_at_checked(2).ok_or("short id")?;
+    let stored = root.join(".git/objects").join(folder).join(rest);
+    fs::rename(&stored, root.join("away"))?;
+    assert_eq!(
+        batch.answer().err(),
+        Some(Fault::NotJoined(Commit::Member(3)))
+    );
+    fs::rename(root.join("away"), &stored)?;
+    let wanted = aside("last", &ids[3], &["shared"], With::Member("first".into()));
+    assert_eq!(asides(&batch.answer()?), [wanted]);
+    Ok(())
+}
+
 /// m1 to m5 go `T1`, `T2`, `T3`, `T1`, `T2`. In `T3` both lines of `shared` stay, so m1 is not proved.
 #[test]
 fn a_walk_that_repeats_a_step_joins_the_tree_between_and_proves_no_cause() -> Tested {
