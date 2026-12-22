@@ -81,6 +81,7 @@
 - `is_key` in `src/store.rs` is a copy of the digest form in `src/forms.rs`. A later slice moves it.
 - No command calls the batch decision in `src/batch.rs` yet. The program that calls it must join, check and store the facts.
 - In the batch decision, a job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
+- The program that will call the batch decision writes each path in the form of `src/forms.rs`, with `%25` for a `%` in a file name.
 - The batch decision checks only the whole joined tree. A member that fails before a later join takes the failure back stays in the batch, because the whole tree passes.
 - A `OneOf` answer is possible and not proved, and it can miss the change that started the conflict. An example: two sources touch the path, and an unrelated change came between an earlier tree with no conflict and an earlier tree with the conflict. The answer then names only the two sources.
 - When the base moved and no passed check of the member alone on this base is known, a `OneOf` answer can name the base and miss an earlier member. With that passed check the answer can name this member, so it is not a part of the answer without the check.
