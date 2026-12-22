@@ -9,6 +9,18 @@ use std::time::Duration;
 pub struct Seen {
     pub target: String,
     pub authorization: Option<String>,
+    head: String,
+}
+
+impl Seen {
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.head
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .find(|(given, _)| given.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim().to_owned())
+    }
 }
 
 pub struct Reply {
@@ -145,20 +157,18 @@ fn answer(
     }
     let text = String::from_utf8(request)
         .unwrap_or_else(|bad| bad.into_bytes().escape_ascii().to_string());
-    let mut lines = text.lines();
-    let target = lines
+    let target = text
+        .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .unwrap_or("")
         .to_owned();
-    let authorization = lines
-        .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        .map(|(_, value)| value.trim().to_owned());
-    let call = Seen {
+    let mut call = Seen {
         target,
-        authorization,
+        authorization: None,
+        head: text,
     };
+    call.authorization = call.header("authorization");
     if let Ok(mut log) = seen.lock() {
         log.push(call.clone());
     }

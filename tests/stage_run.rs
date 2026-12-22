@@ -1766,6 +1766,43 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
 }
 
 #[test]
+fn the_signed_request_carries_no_header_of_the_api_side() -> Result<(), Box<dyn Error>> {
+    let fake = serve(|seen, port| {
+        if seen.target == ZIP {
+            Reply::redirect(format!("http://127.0.0.1:{port}/blob/9"))
+        } else {
+            Reply::bytes(b"PK".to_vec())
+        }
+    })?;
+    let host = Host::new(fake.address(), true, TOKEN.into());
+    assert_eq!(host.download(REPO, 9)?, b"PK".to_vec());
+    let seen = fake.targets();
+    let [api, blob] = seen.as_slice() else {
+        return Err(format!("{} requests", seen.len()).into());
+    };
+    let api_headers = |call: &fake_host::Seen| {
+        [
+            call.header("authorization"),
+            call.header("accept")
+                .filter(|value| value == "application/vnd.github+json"),
+            call.header("x-github-api-version"),
+        ]
+    };
+    assert_eq!(api.target, ZIP);
+    assert_eq!(
+        api_headers(api),
+        [
+            Some(format!("Bearer {TOKEN}")),
+            Some("application/vnd.github+json".to_owned()),
+            Some("2022-11-28".to_owned())
+        ]
+    );
+    assert_eq!(blob.target, "/blob/9");
+    assert_eq!(api_headers(blob), [None, None, None]);
+    Ok(())
+}
+
+#[test]
 fn a_host_that_keeps_nothing_writes_nothing() -> Result<(), Box<dyn Error>> {
     let fake = serve(|_, _| Reply::json(&json!({"total_count": 0, "workflow_runs": []})))?;
     let host = Host::new(fake.address(), true, "token".into());
