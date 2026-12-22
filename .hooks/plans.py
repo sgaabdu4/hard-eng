@@ -135,6 +135,7 @@ def report_stage(
     others: tuple[list[str], list[str], list[str], list[str], bool] | None = None,
 ) -> None:
     from gate_schedule import CI_LEAVES
+    from gate_times import STOP_LOOK
 
     owed = CI_LEAVES.owed if CI_LEAVES.is_set() else ()
     if failed:
@@ -145,6 +146,8 @@ def report_stage(
         return
     if ran == 0:
         print(f"{NO_GATES}; no gate verified this change.")
+    elif STOP_LOOK == ["passed"]:
+        print(f"Hard Eng: gates run in this look: {ran}.")
     elif stage == "Ready":
         print(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."

@@ -550,6 +550,7 @@ def affected_groups(
     *,
     prove_update: bool = False,
     dependents: bool = True,
+    names: set[str] | None = None,
 ) -> list[Group]:
     packages = groups[:-1]
     if guidance := dependency_review_guidance(packages):
@@ -559,7 +560,7 @@ def affected_groups(
     by_path = {group["path"]: group for group in packages}
     if len(by_path) != len(packages):
         return groups
-    names = changed_files(root, base)
+    names = changed_files(root, base) if names is None else names
     if names is None:
         return groups
     selected = changed_packages(root, by_path, base, names, prove_update=prove_update)

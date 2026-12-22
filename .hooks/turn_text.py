@@ -133,6 +133,14 @@ def small_pass(output: str) -> str:
     return QUICK_PASS
 
 
+def held_elsewhere(building: bool) -> JsonObject:
+    step = "check --plan-stage Ready" if building else "check"
+    return {
+        "decision": "block",
+        "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
+    }
+
+
 def completion_notice(agent: str | None, output: str) -> JsonObject:
     """Surface only the runner's explicit plan-stage handoff where supported."""
     if agent not in {"claude", "codex"}:
