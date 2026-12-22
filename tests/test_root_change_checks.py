@@ -61,17 +61,20 @@ def test_a_root_file_runs_the_shared_checks_unless_it_is_documentation(
 
 @pytest.mark.parametrize(
     ("changed", "starts"),
-    [("src/page.txt", 5), (".github/dependabot.yml", 6)],
+    [("src/page.txt", 5), (".github/dependabot.yml", 6), ("hard-eng.gates.json", 6)],
 )
-def test_an_update_branch_of_a_one_package_project_starts_no_added_process(
+def test_an_update_branch_of_a_one_package_project_keeps_its_count_of_process_starts(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
     changed: str,
     starts: int,
 ) -> None:
-    target, base, _ = updated_branch(
-        release, monkeypatch, {changed: "project change\n"}, True
-    )
+    text = "project change\n"
+    if changed == "hard-eng.gates.json":
+        config = json.loads((release[1] / changed).read_text())
+        config["packages"][0]["performance_exception"] = "a changed reason"
+        text = json.dumps(config)
+    target, base, _ = updated_branch(release, monkeypatch, {changed: text}, True)
     groups: list[Group] = [
         {"path": ".", "checks": [], "depends_on": []},
         {"path": ".", "checks": []},
