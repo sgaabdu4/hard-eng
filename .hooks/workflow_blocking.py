@@ -1,9 +1,8 @@
 """The Hard Eng workflow must block: each step that calls the hooks is a generated one, and nothing in its job turns a failure into a pass."""
 
 import re
-from collections.abc import Container, Mapping
+from collections.abc import Container, Iterable, Mapping
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
 
 TOOLS = r'(?:bun x --package="\$MISE_PACKAGE" mise|"\$\{mise_command\[@\]\}")'
 CHECK_COMMAND = (
@@ -314,39 +313,22 @@ def waited(job: dict[object, object]) -> list[object]:
     )
 
 
-class Join(NamedTuple):
-    """What a forge file reads of one job that joins the test shards, for one set of jobs that together run every rest gate."""
-
-    job: object
-    rest: list[object]
-    named: Container[object]
-    needs: str
-    missing: list[str]
-    condition: list[str]
-    guarded: Container[object] | None = None
-
-
-def join_edits(join: Join) -> list[str]:
-    """What a person must write so that the join cannot end green without a successful rest job; a `guarded` of None means that the host stops the merge itself when that job fails."""
-    edits = list(join.missing)
-    if any(job not in join.named for job in join.rest):
-        edits.append(join.needs)
-    edits += join.condition
-    if join.guarded is not None:
-        edits += [
-            f"add this as the first step of job `{join.job}`: `- {{if: needs.{job}.result != 'success', run: exit 1}}`"
-            for job in join.rest
-            if job not in join.guarded
-        ]
-    return edits
+def join_edits(
+    rest: list[object],
+    named: Container[object],
+    needs: str,
+    condition: list[str],
+    guards: Iterable[str] = (),
+) -> list[str]:
+    """What a person must write so that a join cannot end green when a job of `rest`, the jobs that together run every rest gate, did not succeed. The forge file gives the jobs that the join names, and the edits for the `needs`, the condition and the guards that it lacks."""
+    unnamed = any(job not in named for job in rest)
+    return [*([needs] if unnamed else []), *condition, *guards]
 
 
-def join_lines(name: str, joins: dict[object, list[Join]]) -> list[str]:
+def join_lines(name: str, joins: dict[object, list[list[str]]]) -> list[str]:
     """One line for each join that no complete set of rest jobs makes safe."""
     lines = []
-    shortest = {
-        job: min(map(join_edits, choices), key=len) for job, choices in joins.items()
-    }
+    shortest = {job: min(choices, key=len) for job, choices in joins.items()}
     for job, edits in shortest.items():
         if len(edits) > 1:
             edits = [f"({place}) {edit}" for place, edit in enumerate(edits, 1)]
@@ -469,7 +451,8 @@ def _missing_rest(jobs: dict[object, object]) -> tuple[object, str]:
     )
 
 
-def github_joins(jobs: dict[object, object]) -> dict[object, list[Join]]:
+def github_joins(jobs: dict[object, object]) -> dict[object, list[list[str]]]:
+    """For each join, the edits that make it safe with each set of jobs that runs every rest gate."""
     scopes = {name: _scopes(job) for name, job in jobs.items()}
     parts = [name for name, found in scopes.items() if "part" in found]
     joins = [name for name, found in scopes.items() if "merge" in found]
@@ -480,7 +463,7 @@ def github_joins(jobs: dict[object, object]) -> dict[object, list[Join]]:
     if not sets:
         new, edit = _missing_rest(jobs)
         sets, missing = [[new]], [edit]
-    found: dict[object, list[Join]] = {}
+    found: dict[object, list[list[str]]] = {}
     for name in joins:
         job = jobs[name]
         if not isinstance(job, dict):
@@ -488,24 +471,27 @@ def github_joins(jobs: dict[object, object]) -> dict[object, list[Join]]:
         runs = JOB_IF.fullmatch(str(job.get("if", "")).strip())
         steps = job.get("steps")
         found[name] = [
-            Join(
-                job=name,
-                rest=rest,
-                named=waited(job),
-                needs=needs_edit(name, waited(job), parts, rest),
-                missing=missing,
-                condition=[]
-                if runs
-                else [
-                    f"set `{JOIN_CONDITION}` on job `{name}`, because a join that GitHub skips after a failed {either(rest)} counts as passed"
-                ],
-                guarded=[
-                    other
-                    for other in rest
-                    for step in (steps if isinstance(steps, list) else [])
-                    if _guards(step, other)
-                ],
-            )
+            [
+                *missing,
+                *join_edits(
+                    rest,
+                    waited(job),
+                    needs_edit(name, waited(job), parts, rest),
+                    []
+                    if runs
+                    else [
+                        f"set `{JOIN_CONDITION}` on job `{name}`, because a join that GitHub skips after a failed {either(rest)} counts as passed"
+                    ],
+                    [
+                        f"add this as the first step of job `{name}`: `- {{if: needs.{other}.result != 'success', run: exit 1}}`"
+                        for other in rest
+                        if not any(
+                            _guards(step, other)
+                            for step in (steps if isinstance(steps, list) else [])
+                        )
+                    ],
+                ),
+            ]
             for rest in sets
         ]
     return found
@@ -518,7 +504,7 @@ def pipeline_lines(
 ) -> list[str]:
     """The lines for the joins of a GitLab pipeline, from what each job checks, its `needs` and the places that run it after a failed job. A `config` of None means that the caller knows the project is sharded."""
     parts: list[object] = [job for job, fact in facts.items() if "part" in fact[0]]
-    joins: dict[object, list[Join]] = {}
+    joins: dict[object, list[list[str]]] = {}
     for job, (scopes, needs, late) in facts.items():
         if "merge" not in scopes:
             continue
@@ -530,15 +516,13 @@ def pipeline_lines(
         ]
         mapped = any(isinstance(entry, dict) for entry in entries)
         joins[job] = [
-            Join(
-                job=job,
-                rest=[rest],
-                named=named,
-                needs=f"add `- {rest}` to `needs` of job `{job}`"
+            join_edits(
+                [rest],
+                named,
+                f"add `- {rest}` to `needs` of job `{job}`"
                 if mapped
                 else needs_edit(job, named, parts, [rest]),
-                missing=[],
-                condition=[
+                [
                     f"set `when: on_success` in {place}job `{job}`, so that it does not run when job `{rest}` fails"
                     for place in late
                 ],
