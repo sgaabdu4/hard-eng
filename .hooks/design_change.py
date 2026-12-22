@@ -90,16 +90,6 @@ YES_FORM = re.compile(
     r'Decision: add (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
     r'the owner said "[^"]+" (?P<day>\d{4}-\d{2}-\d{2})(?: \(session [^()\s]+\))?'
 )
-CODE_BLOCK = re.compile(
-    r"(?ms)^[ \t]*(?P<run>(?P<mark>[`~])(?P=mark){2,})(?:(?<=~)|(?=[^`\n]*$))[^\n]*"
-    r".*?(?:^[ \t]*(?P=run)(?P=mark)*[ \t]*$|\Z)"
-)
-CODE_WORD_LINE = re.compile(r"(?m)^[ \t]*```[^\n]*$")
-
-
-def without_code(text: str) -> str:
-    """The plan with no code block, which ends only at a line of at least as many marks, and with no line that starts with three marks but opens no block: `scan_decisions` reads such a line as a block."""
-    return CODE_WORD_LINE.sub("", CODE_BLOCK.sub("", text.replace("\r\n", "\n")))
 
 
 def library_parts_of(texts: dict[str, str]) -> dict[tuple[str, str], list[str]]:
@@ -151,7 +141,7 @@ def added_parts(
 
 
 def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
-    """The text, by name, of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship, with no fenced code block. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count."""
+    """The text, by name, of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count."""
     texts = {
         name: path.read_text()
         for path in judged_plans(root, point, names)[2]
@@ -161,7 +151,7 @@ def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
     riding = drafts if len(drafts) < len(texts) else set()
     before = batch_git_texts(root, [f"{point}:{name}" for name in texts])
     return {
-        name: without_code(text)
+        name: text
         for name, text in texts.items()
         if name not in riding
         and not plan_text_unchanged(before.get(f"{point}:{name}"), text)
@@ -177,8 +167,7 @@ def landed_parents(root: Path, point: str, steps: Iterable[str]) -> list[str]:
     }
     found: list[str] = []
     specs = [f"{point}:{name}" for name in sorted(parents)]
-    for spec, raw in batch_git_texts(root, specs).items():
-        text = without_code(raw)
+    for spec, text in batch_git_texts(root, specs).items():
         try:
             status_problem(spec, plan_status(text) or "", "Complete")
         except ValueError:
