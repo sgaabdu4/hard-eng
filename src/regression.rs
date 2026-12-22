@@ -7,6 +7,7 @@ pub struct Facts {
     pub fixes: BTreeSet<String>,
     pub base_row: Option<BaseRowFacts>,
     pub base: BaseFacts,
+    /// Oldest first.
     pub commits: Vec<CommitFacts>,
 }
 
@@ -25,6 +26,7 @@ pub struct BaseRowFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BaseFacts {
     pub id: String,
+    /// Only the files that hold a test of this row's name.
     pub holders: BTreeSet<String>,
 }
 
@@ -33,6 +35,7 @@ pub struct CommitFacts {
     pub id: String,
     pub parents: Vec<String>,
     pub changes: BTreeSet<String>,
+    /// Only the files that hold a test of this row's name.
     pub holders: BTreeSet<String>,
 }
 
