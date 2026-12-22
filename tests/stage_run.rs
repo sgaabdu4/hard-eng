@@ -1663,6 +1663,14 @@ struct Signed {
     dir: PathBuf,
 }
 
+struct Release(Option<Sender<()>>);
+
+impl Release {
+    fn now(&mut self) -> bool {
+        self.0.take().is_none_or(|release| release.send(()).is_ok())
+    }
+}
+
 fn signed_then_api(
     name: &str,
     blob: impl Fn() -> Reply + Send + 'static,
@@ -1678,13 +1686,14 @@ fn signed_then_api(
             api.clone().map_or_else(Reply::missing, Reply::bytes)
         }
     })?;
+    let mut release = Release(release);
     let dir = scratch::scratch(&format!("stage-run-signed-{name}"))?.join("keep");
     let host = Host::new(fake.address(), true, TOKEN.into())
         .limited(Limits::new(Duration::from_secs(60), 10, 64))
         .keeping(dir.clone());
     let _ = host.download(REPO, 9);
-    if let Some(release) = release {
-        let _ = release.send(());
+    if !release.now() {
+        return Err("the stand-in held a body for its whole hold limit, so the download kept waiting for it".into());
     }
     let _ = host.artifacts(REPO, 5);
     Ok(Signed {
