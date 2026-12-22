@@ -1,7 +1,9 @@
 """The Hard Eng workflow must block: each step that calls the hooks is a generated one, and nothing in its job turns a failure into a pass."""
 
 import re
+from collections.abc import Container, Mapping
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 TOOLS = r'(?:bun x --package="\$MISE_PACKAGE" mise|"\$\{mise_command\[@\]\}")'
 CHECK_COMMAND = (
@@ -66,6 +68,13 @@ SAFE_FALSE = {False, "false", "${{ false }}"}
 CACHE_HIT_GUARD = '{ [ "$MISE_CACHE_HIT" = true ] || '
 CACHE_HIT_VALUE = "${{ steps.mise-cache.outputs.cache-hit }}"
 TRIGGERS = {"pull_request", "workflow_call"}
+JOIN_CONDITION = "if: ${{ !cancelled() }}"
+GUARD_BLOCK = [
+    'if [ "$CHECKS" != success ] || [ "$TESTS" != success ]; then',
+    'echo "checks: $CHECKS, tests: $TESTS"',
+    "exit 1",
+    "fi",
+]
 FIX = "the Hard Eng job and its check steps must be blocking and must be the steps that setup generates; restore the generated step or run setup again"
 
 
@@ -305,6 +314,280 @@ def waited(job: dict[object, object]) -> list[object]:
     )
 
 
+class Join(NamedTuple):
+    """What a forge file reads of one job that joins the test shards, for one set of jobs that together run every rest gate."""
+
+    job: object
+    rest: list[object]
+    named: Container[object]
+    needs: str
+    missing: list[str]
+    condition: list[str]
+    guarded: Container[object] | None = None
+
+
+def join_edits(join: Join) -> list[str]:
+    """What a person must write so that the join cannot end green without a successful rest job; a `guarded` of None means that the host stops the merge itself when that job fails."""
+    edits = list(join.missing)
+    if any(job not in join.named for job in join.rest):
+        edits.append(join.needs)
+    edits += join.condition
+    if join.guarded is not None:
+        edits += [
+            f"add this as the first step of job `{join.job}`: `- {{if: needs.{job}.result != 'success', run: exit 1}}`"
+            for job in join.rest
+            if job not in join.guarded
+        ]
+    return edits
+
+
+def join_lines(name: str, joins: dict[object, list[Join]]) -> list[str]:
+    """One line for each join that no complete set of rest jobs makes safe."""
+    lines = []
+    shortest = {
+        job: min(map(join_edits, choices), key=len) for job, choices in joins.items()
+    }
+    for job, edits in shortest.items():
+        if len(edits) > 1:
+            edits = [f"({place}) {edit}" for place, edit in enumerate(edits, 1)]
+        if edits:
+            lines.append(
+                f"{name}:1 job `{job}` can end green without a successful `check --shard rest` of the same run: {', '.join(edits)}"
+            )
+    return lines
+
+
+def needs_edit(join: object, *jobs: list[object]) -> str:
+    names = ", ".join(dict.fromkeys(str(job) for part in jobs for job in part))
+    return f"set `needs: [{names}]` in job `{join}`"
+
+
+def either(jobs: list[object]) -> str:
+    return " or ".join(f"job `{job}`" for job in jobs)
+
+
+def has_shards(config: str | Path | None) -> bool:
+    """A gate of the project's config is sharded; a path is read only here, after an unsafe join is found."""
+    import json
+
+    from ci_jobs import is_sharded
+
+    if isinstance(config, Path):
+        config = config.read_text() if config.is_file() else None
+    try:
+        data = json.loads(config or "{}")
+    except ValueError:
+        return False
+    return isinstance(data, dict) and is_sharded(data)
+
+
+def _guards(step: object, job: object) -> bool:
+    """One of the three closed forms of a step that fails when `job` did not succeed."""
+    if not isinstance(step, dict):
+        return False
+    result, run = f"needs.{job}.result", str(step.get("run")).strip()
+    keys = {key for key in step if key != "name"}
+    if keys == {"if", "run"}:
+        return run == "exit 1" and str(step["if"]) == f"{result} != 'success'"
+    if keys == {"run"}:
+        return run == f'test "${{{{ {result} }}}}" = success'
+    env = step.get("env")
+    return (
+        keys == {"env", "run"}
+        and isinstance(env, dict)
+        and [" ".join(line.split()) for line in run.splitlines()[:4]] == GUARD_BLOCK
+        and f"${{{{ {result} }}}}" in (env.get("CHECKS"), env.get("TESTS"))
+    )
+
+
+def _scopes(job: object) -> set[str]:
+    from ci_jobs import HARD_ENG_CHECK_COMMAND, check_scope
+
+    return {
+        check_scope(command[0])
+        for _, step in (check_steps(job) if isinstance(job, dict) else [])
+        for command in HARD_ENG_CHECK_COMMAND.finditer(str(step["run"]))
+    }
+
+
+def _all_languages(job: dict[str, object]) -> dict[str, object]:
+    """The job with no language flag in its check commands, to ask what its steps cover."""
+    return {
+        **job,
+        "steps": [
+            {**step, "run": LANGUAGE_FLAG.sub("", str(step["run"]))}
+            for _, step in check_steps(job)
+        ],
+    }
+
+
+def _rest_sets(jobs: dict[object, object]) -> list[list[object]]:
+    """Each set of jobs that runs every rest gate in each run: one job, or the jobs that split the check by language."""
+    from ci_jobs import job_covers
+
+    def covers(name: object, job: dict[str, object]) -> bool:
+        return any(job_covers(name, job, jobs, scope) for scope in ("rest", ""))
+
+    alone: list[list[object]] = []
+    split: list[object] = []
+    flags: set[tuple[str, str]] = set()
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        languages = set(
+            LANGUAGE_FLAG.findall("\n".join(str(s["run"]) for _, s in check_steps(job)))
+        )
+        if not languages and covers(name, job):
+            alone.append([name])
+        elif languages and covers(name, _all_languages(job)):
+            split.append(name)
+            flags |= languages
+    skipped = {language for kind, language in flags if kind == "skip"}
+    complete = skipped and skipped <= {lang for kind, lang in flags if kind == "only"}
+    return [*alone, split] if complete else alone
+
+
+def _missing_rest(jobs: dict[object, object]) -> tuple[object, str]:
+    """The job that runs the rest check only under a condition, or a new one, and the edit that completes it."""
+    from ci_jobs import job_always_runs, skips_a_run, step_runs_check
+
+    for name, job in jobs.items():
+        if not job_always_runs(name, jobs) or not isinstance(job, dict):
+            continue
+        for _, step in check_steps(job):
+            if skips_a_run({**step}) and step_runs_check(job, step, "rest"):
+                return (
+                    name,
+                    f"remove the line `if: {step['if']}` from the `check --shard rest` step of job `{name}`",
+                )
+    new = "rest"
+    while new in jobs:
+        new += "-checks"
+    return (
+        new,
+        f'add a job `{new}` with the runner, the tools and the `BASE_SHA` of your other check jobs, and with this step: `- run: python3 .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest`',
+    )
+
+
+def github_joins(jobs: dict[object, object]) -> dict[object, list[Join]]:
+    scopes = {name: _scopes(job) for name, job in jobs.items()}
+    parts = [name for name, found in scopes.items() if "part" in found]
+    joins = [name for name, found in scopes.items() if "merge" in found]
+    if not joins:
+        return {}
+    sets = _rest_sets(jobs)
+    missing: list[str] = []
+    if not sets:
+        new, edit = _missing_rest(jobs)
+        sets, missing = [[new]], [edit]
+    found: dict[object, list[Join]] = {}
+    for name in joins:
+        job = jobs[name]
+        if not isinstance(job, dict):
+            continue
+        runs = JOB_IF.fullmatch(str(job.get("if", "")).strip())
+        steps = job.get("steps")
+        found[name] = [
+            Join(
+                job=name,
+                rest=rest,
+                named=waited(job),
+                needs=needs_edit(name, waited(job), parts, rest),
+                missing=missing,
+                condition=[]
+                if runs
+                else [
+                    f"set `{JOIN_CONDITION}` on job `{name}`, because a join that GitHub skips after a failed {either(rest)} counts as passed"
+                ],
+                guarded=[
+                    other
+                    for other in rest
+                    for step in (steps if isinstance(steps, list) else [])
+                    if _guards(step, other)
+                ],
+            )
+            for rest in sets
+        ]
+    return found
+
+
+def pipeline_lines(
+    name: str,
+    facts: Mapping[str, tuple[set[str], object, list[str]]],
+    config: str | Path | None,
+) -> list[str]:
+    """The lines for the joins of a GitLab pipeline, from what each job checks, its `needs` and the places that run it after a failed job. A `config` of None means that the caller knows the project is sharded."""
+    parts: list[object] = [job for job, fact in facts.items() if "part" in fact[0]]
+    joins: dict[object, list[Join]] = {}
+    for job, (scopes, needs, late) in facts.items():
+        if "merge" not in scopes:
+            continue
+        entries = needs if isinstance(needs, list) else []
+        named = [
+            entry.get("job") if isinstance(entry, dict) else entry
+            for entry in entries
+            if not isinstance(entry, dict) or not {"pipeline", "project"} & set(entry)
+        ]
+        mapped = any(isinstance(entry, dict) for entry in entries)
+        joins[job] = [
+            Join(
+                job=job,
+                rest=[rest],
+                named=named,
+                needs=f"add `- {rest}` to `needs` of job `{job}`"
+                if mapped
+                else needs_edit(job, named, parts, [rest]),
+                missing=[],
+                condition=[
+                    f"set `when: on_success` in {place}job `{job}`, so that it does not run when job `{rest}` fails"
+                    for place in late
+                ],
+            )
+            for rest, (found, _, _) in facts.items()
+            if found & {"", "rest"}
+        ]
+    lines = join_lines(name, joins)
+    return lines if lines and (config is None or has_shards(config)) else []
+
+
+def _only_calls(workflow: object) -> dict[object, object]:
+    """The workflow with no steps: it runs no check, and it still calls other workflows."""
+    from ci_jobs import workflow_jobs
+
+    jobs = {
+        name: {key: value for key, value in job.items() if key != "steps"}
+        for name, job in workflow_jobs(workflow).items()
+        if isinstance(job, dict)
+    }
+    return {**(workflow if isinstance(workflow, dict) else {}), "jobs": jobs}
+
+
+def policy_gap(texts: Mapping[str, str], sharded: bool) -> str | None:
+    """Why no workflow of a GitHub project runs the check on every pull request with a join that is safe, or None when one does."""
+    from ci_jobs import parse_workflows, workflow_gap, workflow_jobs
+
+    loaded = parse_workflows(dict(texts))
+    gap = workflow_gap(loaded, sharded)
+    if gap is not None or not sharded:
+        return gap
+    unsafe = {
+        name: lines[0]
+        for name, workflow in loaded.items()
+        if (lines := join_lines(name, github_joins(workflow_jobs(workflow))))
+    }
+    safe = {
+        name: _only_calls(data) if name in unsafe else data
+        for name, data in loaded.items()
+    }
+    if workflow_gap(safe, sharded) is None:
+        return None
+    return next(
+        line
+        for name, line in unsafe.items()
+        if workflow_gap({**safe, name: loaded[name]}, sharded) is None
+    )
+
+
 def check_steps(job: dict[str, object]) -> list[tuple[int, dict[str, object]]]:
     steps = job.get("steps")
     return [
@@ -337,16 +620,16 @@ def step_findings(
     return found, words
 
 
-def workflow_hits(name: str, text: str) -> list[str]:
-    """Findings for a Hard Eng workflow, read as YAML: only the steps that call the hooks and their job are judged."""
+def workflow_hits(name: str, text: str, config: str | Path | None = None) -> list[str]:
+    """Findings for a Hard Eng workflow, read as YAML: only the steps that call the hooks and their job are judged. `config` is the text or the path of the project's gates file; with a sharded gate the join is judged too."""
     if name == ".gitlab-ci.yml":
         from gitlab_ci import gitlab_workflow_hits
 
-        return gitlab_workflow_hits(name, text)
-    return _github_workflow_hits(name, text)
+        return gitlab_workflow_hits(name, text, config=config)
+    return _github_workflow_hits(name, text, config)
 
 
-def _github_workflow_hits(name: str, text: str) -> list[str]:
+def _github_workflow_hits(name: str, text: str, config: str | Path | None) -> list[str]:
     try:
         import yaml
     except ImportError:
@@ -381,4 +664,7 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
     found += skip_hits(name, text, words, spans)
     if not checks:
         found.append(f"{name}:1 holds no generated check step: {FIX}")
-    return found
+    if found or config is None or "--shard" not in text or not isinstance(jobs, dict):
+        return found
+    lines = join_lines(name, github_joins(jobs))
+    return lines if lines and has_shards(config) else []
