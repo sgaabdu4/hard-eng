@@ -129,6 +129,40 @@ def test_a_findings_record_covers_each_image_that_holds_no_fail(
     assert all(item["read"] is True for item in entries)
 
 
+@pytest.mark.parametrize(
+    ("fail", "failing"),
+    [
+        ("image-2.png: the card is cramped", {1}),
+        ("image-3.png: the card is cramped", {2}),
+        ("image-1.png: the card is cramped; image-3.png: the label is cut off", {0, 2}),
+    ],
+)
+def test_a_run_with_findings_gives_a_pass_to_each_picture_that_no_fail_names(
+    tmp_path: Path, project: Path, fail: str, failing: set[int]
+) -> None:
+    images = make_images(project, 3)
+    next_head(project)
+    install_agent(tmp_path, "claude", 3, answer(3, fail))
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "findings"
+    read = [head(project)]
+    assert [item["passes"] for item in listed(record, "images")] == [
+        [] if place in failing else read for place in range(3)
+    ]
+
+
+def test_a_run_never_writes_an_item_that_names_two_pictures(
+    tmp_path: Path, project: Path
+) -> None:
+    images = make_images(project, 3)
+    next_head(project)
+    fail = "image-3.png: the card clashes with image-2.png"
+    install_agent(tmp_path, "claude", 3, answer(3, fail))
+    outcome = str(run_look(project, "claude", images)["outcome"])
+    assert outcome.startswith("not done:")
+    assert "write one item per image, with its image name first" in outcome
+
+
 def test_an_image_whose_key_changed_is_not_covered_by_a_findings_record(
     tmp_path: Path, project: Path
 ) -> None:
