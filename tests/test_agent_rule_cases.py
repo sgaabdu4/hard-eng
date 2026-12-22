@@ -264,7 +264,12 @@ def test_the_new_part_case_needs_a_judge_and_takes_no_change(tmp_path: Path) -> 
 
 @pytest.mark.parametrize(
     ("control", "agreed"),
-    [("sound", {"statring"}), ("backticks", {"statring"}), ("no-question", set())],
+    [
+        ("sound", {"StatRing"}),
+        ("backticks", set()),
+        ("other-word", set()),
+        ("no-question", set()),
+    ],
 )
 def test_the_check_reads_the_line_of_the_new_part_case(
     control: str, agreed: set[str]
