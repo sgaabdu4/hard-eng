@@ -1644,6 +1644,15 @@ fn conflict_paths<'a>(
     Ok(paths.into_iter().collect())
 }
 
+#[test]
+fn a_conflict_has_the_listed_paths_and_those_of_its_messages() -> Result<(), GitError> {
+    let printed = b"listed \0both\0\x002\0named\0both\0CONFLICT (kind)\0text\n\x001\0joined\0Auto-merging\0text\n\0";
+    let words = printed.split(|byte| *byte == 0);
+    let found = conflict_paths(words, ["1", "2"])?;
+    assert_eq!(found, ["both", "listed%20", "named"]);
+    Ok(())
+}
+
 pub struct DetachedCheckout {
     root: PathBuf,
     path: PathBuf,

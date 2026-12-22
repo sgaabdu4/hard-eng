@@ -847,6 +847,14 @@ fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Teste
             With::Each(each.clone()),
         ),
         (
+            &two_folders,
+            line(&two_folders, "b"),
+            one_folder,
+            changed(&line(&two_folders, "c"), &both_new),
+            vec!["both.ts", "w/new.ts", "x/new.ts", "y/new.ts"],
+            one_of(&["a", "b"], false)?,
+        ),
+        (
             &whole,
             line(&whole, "b"),
             split,
@@ -897,15 +905,18 @@ fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Teste
 }
 
 #[test]
-fn a_file_and_a_link_with_a_space_at_the_end_of_the_name_are_one_conflict_path() -> Tested {
+fn a_file_and_a_link_or_a_submodule_with_a_space_at_the_end_of_the_name_are_one_conflict_path()
+-> Tested {
     let root = scratch("batch-git-link")?;
     let mut commits = Commits::new(&root, "sha1")?;
     let rest = (PLAIN, b"k".as_slice(), b"k\n".as_slice());
     let base = commits.add(&[], &[rest]);
     let file = commits.add(&[base], &[rest, (PLAIN, b"kind ", b"file\n")]);
     let link = commits.add(&[base], &[rest, ("120000", b"kind ", b"k")]);
+    let commit = "1".repeat(40);
+    let module = commits.add(&[base], &[rest, ("160000", b"kind ", commit.as_bytes())]);
     let ids = commits.ids()?;
-    for (first, last) in [(file, link), (link, file)] {
+    for (first, last) in [(file, link), (link, file), (file, module), (module, file)] {
         let given = [ready("a", &ids[first]), ready("c", &ids[last])];
         let (answer, _) = end_of(&root, &ids[base], &given)?;
         let wanted = aside("c", &ids[last], &["kind%20"], With::Member("a".into()));
