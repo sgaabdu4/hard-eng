@@ -623,7 +623,7 @@ struct World {
     blob: Option<Vec<u8>>,
     pause: Duration,
     limits: Limits,
-    next: Vec<&'static str>,
+    next: Vec<(&'static str, &'static str)>,
 }
 
 fn pull(number: u64, head: &str, merged: bool, base_ref: &str, base: &str) -> Value {
@@ -673,10 +673,10 @@ fn serve_world(world: World) -> std::io::Result<fake_host::Fake> {
     serve(move |seen, port| {
         let path = seen.target.split('?').next().unwrap_or("");
         let found = |value: &Option<Value>| value.as_ref().map_or_else(Reply::missing, Reply::json);
-        let listed = |list: &'static str, value: &Option<Value>| {
+        let listed = |list: &str, value: &Option<Value>| {
             let mut reply = found(value);
-            if world.next.contains(&list) {
-                reply.links = vec![format!("<http://127.0.0.1:{port}/?page=2>; rel=\"next\"")];
+            if let Some((_, link)) = world.next.iter().find(|(name, _)| *name == list) {
+                reply.links = vec![link.replace("{port}", &port.to_string())];
             }
             reply
         };
@@ -1195,20 +1195,25 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
         vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
     );
 
-    let mut world = whole_world(&repo)?;
-    world.next = vec!["pulls"];
-    let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
-    let mut want = start.clone();
-    want.extend([
-        "requests of the pushed commit: 1, cut".to_owned(),
-        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
-        "jobs: 0".to_owned(),
-    ]);
-    assert_eq!(lines, want);
-    assert_eq!(
-        targets,
-        vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
-    );
+    for link in [
+        "<http://127.0.0.1:{port}/?page=2>; rel=\"next\"",
+        "<http://127.0.0.1:{port}/?page=2>; rel=\"next",
+    ] {
+        let mut world = whole_world(&repo)?;
+        world.next = vec![("pulls", link)];
+        let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
+        let mut want = start.clone();
+        want.extend([
+            "requests of the pushed commit: 1, cut".to_owned(),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
+            "jobs: 0".to_owned(),
+        ]);
+        assert_eq!(lines, want, "{link}");
+        assert_eq!(
+            targets,
+            vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
+        );
+    }
 
     let side = |number: u64, head_repo: Value, base_repo: Value| {
         json!({
@@ -2741,18 +2746,42 @@ fn the_next_column_reads_the_rel_parameter_of_every_link_header() -> Result<(), 
     let index = std::fs::read_to_string(dir.join("index.tsv"))?;
     let lines: Vec<&str> = index.lines().collect();
     assert_eq!(lines.len(), LINK_ROWS.len(), "{index}");
+    for name in UNREAD_LINKS {
+        assert!(
+            LINK_ROWS.iter().any(|(row, _, next)| *row == name && !next),
+            "{name}"
+        );
+    }
     let wrong: Vec<&str> = LINK_ROWS
         .iter()
         .zip(&lines)
         .zip(&read)
-        .filter(|(((_, _, next), line), read)| {
-            line.contains("\tnext yes\t") != *next || **read == *next
+        .filter(|(((name, _, next), line), read)| {
+            let unread = UNREAD_LINKS.contains(name);
+            let column = match (unread, *next) {
+                (true, _) => "\tnext unread\t",
+                (false, true) => "\tnext yes\t",
+                (false, false) => "\tnext no\t",
+            };
+            !line.contains(column) || **read != (!next && !unread)
         })
         .map(|(((name, _, _), _), _)| *name)
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
     Ok(())
 }
+
+const UNREAD_LINKS: [&str; 9] = [
+    "text after the address that is not a parameter",
+    "text before the address",
+    "a badly formed link before a next link",
+    "a quote in a parameter name",
+    "a byte outside ASCII in another parameter",
+    "an unclosed quoted value on rel",
+    "an unclosed quoted value on a parameter after rel",
+    "an unclosed quoted value on rel that ends in a backslash",
+    "an unclosed quoted value after rel that ends in a backslash",
+];
 
 #[test]
 fn a_host_that_keeps_nothing_writes_nothing() -> Result<(), Box<dyn Error>> {

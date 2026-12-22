@@ -6,8 +6,9 @@ use zip::write::SimpleFileOptions;
 const MAX_RECORD: usize = 8 * 1024 * 1024;
 const MAX_UNPACKED: usize = 64 * 1024 * 1024;
 const DOUBLED: &str = "two entries with one name";
-const LARGE: &str = "a record over 8 MiB";
-const BROKEN: &str = "a record that does not read to its end";
+const LARGE: &str = "an entry over 8 MiB";
+const BROKEN: &str = "an entry that does not read to its end";
+const NOT_TEXT: &str = "an entry that is not text";
 
 pub type Row = (&'static str, Vec<u8>, &'static str);
 type Entry<'a> = (&'a str, &'a [u8], zip::CompressionMethod);
@@ -102,6 +103,7 @@ pub fn broken(good: &[(String, Vec<u8>)], failed: &[u8]) -> Result<Vec<Row>, Box
         written(&entries)
     };
     let max = u32::try_from(MAX_RECORD)?;
+    let length = u32::try_from(record.len())?;
     let twin = twin(name);
     let doubled = |body: &[u8]| -> Result<Vec<u8>, Box<dyn Error>> {
         let mut entries: Vec<Entry> = vec![
@@ -169,6 +171,21 @@ pub fn broken(good: &[(String, Vec<u8>)], failed: &[u8]) -> Result<Vec<Row>, Box
                 |_| max,
             )?,
             BROKEN,
+        ),
+        (
+            "a deflated record that states its own length and unpacks to more",
+            patched(
+                first(&padded(record, record.len() + 4096, b""), Deflated)?,
+                22,
+                24,
+                |_| length,
+            )?,
+            BROKEN,
+        ),
+        (
+            "a record that is not UTF-8",
+            first(&padded(record, record.len(), &[0xff]), Stored)?,
+            NOT_TEXT,
         ),
         (
             "a stored record that states more than 8 MiB and holds fewer bytes",
