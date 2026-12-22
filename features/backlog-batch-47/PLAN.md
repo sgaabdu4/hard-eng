@@ -1,0 +1,94 @@
+# A dependency update with a plan keeps its debt exemption
+
+Status: Ready
+
+## Outcome + scope
+
+A dependency update that needs a plan, because its lock gains or loses entries, owes no old debt fix; non-goals are any change of the plan rule, any new reading of lock content, a lighter plan form, `go.sum` and the rebuild.
+Journeys: N/A — no screen changes; a developer runs the printed update command and ships it as one pull request with a plan.
+
+## Sources + coverage
+
+Sources: Issue #1320 and its comment, read in full; the coordinator's brief for batch 47, read in full
+Reviewer: A second reader read only the issue, the brief and the draft plan. It found that the exemption words of end 4, the both case of end 1, the base answer for other paths, two claims of end 5, the reason to change `dependency_versions.py`, a row for a changed range form and the tests of the builder readings were missing. All are added. It found no rule that no source states.
+Deliverables: None
+
+- #1320, the printed step cannot pass: In scope — a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix
+- #1320, count a lock change as version-only when entries come or go, a route that the brief stops: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1320 comment, a changed range form as version-only in the plan rule, a route that the brief stops: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1320 comment, both cases under a plan: In scope — a lock with a changed range form keeps the exemption too
+- Brief, end 1, proof: In scope — the existing tables stay unchanged, with new rows for a lock that gains an entry, loses one, and both
+- Brief, end 2, other paths: In scope — Any other path gives the base answer
+- Brief, end 4, the words: In scope — with a plan the pull request keeps the dependency update exemption from debt fixes
+- Brief, end 5, order: In scope — path first, content after
+- Brief, end 1: In scope — For every set of changed files, `dependency_bump_needs_no_plan` gives the same answer as on `origin/develop`
+- Brief, end 2, the new form: In scope — The debt rule has one new passing form, stated by what MAY be in the change
+- Brief, end 2, something moved: In scope — At least one manifest, pin file or pointer must have changed
+- Brief, end 3: In scope — A lock file is never judged by a model of its content in this batch
+- Brief, end 4: In scope — The printed refusal names a step that can pass
+- Brief, end 5, reads: In scope — No added process start and no added file read for a change that holds another path
+- Brief, end 5, hooks: In scope — The hook entries (stop, pre-push, session, guard) get no added call on their normal path
+- Brief, limit, the plan stays: In scope — A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed
+- Brief, limit, a wrong lock: In scope — A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule
+- Brief, not in scope: any change of `lock_lines.py` or `dependency_versions.py` content rules, a lighter plan form, `go.sum` and the rebuild: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+
+## Repository context
+
+Owners: `.hooks/change_size.py` `bump_with_notes` judges the files of a dependency bump, path first; the plan rule and the debt rule both ask it. `.hooks/debt_change.py` `dependency_bump` is the debt side; `debt.require_shrink` and `keeps_schedules` use its answer. `.hooks/dependency_versions.py` `versions_only` judges content. `change_size._counted_lines` gives the printed reason.
+Same cause: batch 42 tried to judge lock content and was stopped after three review rounds; nothing of it lands. The fault here is that the debt rule reuses the path list of the plan rule, so any plan file removes the exemption.
+Single source: lock names are `project_files.DEPENDENCY_LOCKS`, plan paths `plans.is_plan_path`, root notes `change_size._bump_note`, candidate paths `change_size._bump_candidate`. `command grep -rn "bump_with_notes\|dependency_bump" .hooks` finds one owner and two callers. No second list is written.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the brief authorizes local test and fix commits on this branch. The coordinator owns review, push and delivery.
+
+## Acceptance + steps
+
+The new form. The plan rule asks as before. The debt rule also takes a change when every file is one of these: a manifest, pin file or skill pointer that `versions_only` passes; a lock file of the owner's list, with any content; a root note; the debt file; a plan file. At least one manifest, pin file or pointer changed. All else gets the base answer.
+
+Three builder readings, each with a test row:
+
+- An MCP file is not a manifest, pin file or pointer, so a change that holds one gets the base answer.
+- A lock file that is added or removed is a lock file with any content.
+- The form does not ask for a plan file; the plan rule asks for one by itself.
+
+- [ ] Regression: a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`; the fix changes `.hooks/change_size.py`, `.hooks/dependency_versions.py` and `.hooks/debt_change.py`. `dependency_versions.py` only gains the choice of which files `versions_only` judges; no content rule changes.
+- [ ] Logic: For every set of changed files, `dependency_bump_needs_no_plan` gives the same answer as on `origin/develop`; A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed; the existing tables stay unchanged, with new rows for a lock that gains an entry, loses one, and both → `tests/test_planned_update.py::test_a_lock_that_gains_or_loses_entries_still_needs_a_plan`
+- [ ] Logic: The debt rule has one new passing form, stated by what MAY be in the change; At least one manifest, pin file or pointer must have changed; Any other path gives the base answer; an MCP file gets the base answer, an added or removed lock has any content, and no plan file is asked for → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
+- [ ] Logic: A lock file is never judged by a model of its content in this batch; a lock with a changed range form keeps the exemption too → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
+- [ ] Logic: The printed refusal names a step that can pass: with a plan the pull request keeps the dependency update exemption from debt fixes → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update`
+- [ ] Logic: No added process start and no added file read for a change that holds another path, path first, content after → `tests/test_planned_update.py::test_a_change_with_another_path_starts_no_process`
+- [ ] Logic: The hook entries (stop, pre-push, session, guard) get no added call on their normal path → N/A — the diff adds no call site; the coordinator measures hook work.
+- [ ] Logic: A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule → N/A — a stated limit under Risks.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --base origin/develop --quick --plan-stage Draft` exited 0 on clean `9ae739eba`; with no change it ran the secret scan only.
+Execution: One builder. One slice: the debt form, then the printed sentence. A second reader checks this plan against the sources first. The coordinator runs the review.
+
+## Risks + recovery
+
+- A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed.
+- A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule.
+- `go.mod`, `deno.json`, `composer.json`, `Gemfile`, `Podfile` and `Package.swift` updates get no new exemption, because the content rule does not read them.
+- `requirements.md` says that a dependency bump is not counted. That stays true, so no rule text changes.
+- Revert the fix commits to restore the base.
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: HOOK WORK: coordinator fills
+E2E: N/A — no user journey changes; the tests run the plan check and the debt check on a real git project.
+Real service: N/A — no outside service is called by the change.
+AI calls: N/A — no model calls.
+Retro: written at task end.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
