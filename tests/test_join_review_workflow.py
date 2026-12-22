@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import challenge
+import challenge_carry
 import challenge_host
 import forge
 import push_text
@@ -329,6 +330,22 @@ def test_a_required_conflict_review_is_reusable(
         record = challenge.checked_review(root, head, point=develop)
         assert isinstance(record, dict) and record.get("carried_from") == old
         assert record.get("once") == "yes"
+
+
+def test_a_same_model_join_review_does_not_say_that_it_carries(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n")
+    (root / "extra.py").write_text("extra = 1\n")
+    old = commit(root, "resolve the conflict")
+    _, cover = challenge.covered_point(root, None, old)
+    clean = ("clean", "VERDICT: clean")
+    challenge.save(root, (old, cover), "claude", clean, "usage limit", closing=[])
+    printed = capsys.readouterr().out
+    assert "Result label: same model" in printed
+    assert "counts for this commit" not in printed
+    (root / "PLAN.md").write_text("# Plan\n")
+    assert challenge_carry.carried(root, commit(root, "Plan: evidence")) == {}
 
 
 def test_explicit_base_follows_a_refreshed_join(

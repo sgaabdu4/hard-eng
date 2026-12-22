@@ -797,8 +797,8 @@ def test_a_host_session_of_the_same_agent_is_marked_as_a_fresh_session(
     shown = capsys.readouterr().out
     assert "Review by a fresh claude session at" in shown
     assert "Result label: same model\n" in shown
-    assert challenge_host.ask(branch, None, None) == 1
-    assert "--task" in capsys.readouterr().out
+    assert challenge_host.ask(branch, None, None) == 0
+    assert capsys.readouterr().out == shown
     note = challenge.shipping_note(branch, revision)
     assert note is not None
     assert note.startswith("Review by a fresh claude session (the harness started")
