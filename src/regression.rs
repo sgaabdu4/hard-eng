@@ -59,6 +59,7 @@ pub enum Fault {
     OtherParent(Vec<String>),
     SourceNotKnown(Vec<String>),
     NoFixPath,
+    EmptyFact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

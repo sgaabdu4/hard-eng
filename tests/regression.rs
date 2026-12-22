@@ -365,6 +365,48 @@ fn another_parent_or_a_second_parent_proves_nothing_more() {
     );
 }
 
+type RowChange = fn(&mut Row);
+
+#[test]
+fn an_empty_name_of_a_fact_is_refused() {
+    let good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    let changes: [(&str, RowChange); 5] = [
+        ("row", |row| row.id.clear()),
+        ("test name", |row| row.test.name.clear()),
+        ("test file", |row| {
+            row.test.file.clear();
+            for commit in &mut row.commits {
+                commit.holders = set(&[""]);
+            }
+        }),
+        ("base", |row| {
+            row.base.id.clear();
+            row.commits[0].parents = texts(&[""]);
+        }),
+        ("commit", |row| {
+            row.commits[0].id.clear();
+            row.commits[1].parents = texts(&[""]);
+        }),
+    ];
+    for (fact, change) in changes {
+        let mut row = good.clone();
+        change(&mut row);
+        assert_eq!(
+            choose(&row),
+            Choice::Faulty(vec![Fault::EmptyFact]),
+            "{fact}"
+        );
+    }
+    let mut settled = row(FIRST, &[FIRST], &[]);
+    settled.base_row = base_row(FIRST);
+    settled.id.clear();
+    let never = Fault::FixNeverChanged(texts(&[FIX]));
+    assert_eq!(
+        choose(&settled),
+        Choice::Faulty(vec![never, Fault::EmptyFact])
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Act {
     Nothing,
@@ -724,6 +766,7 @@ fn words(choice: &Choice) -> Vec<&'static str> {
                 Fault::OtherParent(_) => "other parent",
                 Fault::SourceNotKnown(_) => "source not known",
                 Fault::NoFixPath => "no fix path",
+                Fault::EmptyFact => "empty fact",
             }))
             .collect(),
     }
