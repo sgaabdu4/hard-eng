@@ -330,6 +330,25 @@ def test_names_that_are_no_part(tmp_path: Path, name: str, text: str) -> None:
     assert findings(root) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("PromoContext", "export const PromoContext = createContext(null);\n"),
+        ("MAX", "export const MAX = 3;\n"),
+        ("Sizes", "export const Sizes = { small: 1 };\n"),
+    ],
+    ids=["context", "capitalised-constant", "capitalised-object"],
+)
+def test_names_that_the_count_decides(tmp_path: Path, name: str, text: str) -> None:
+    """The name filter of the library reader counts each one in a `.tsx` file; the repair is a `.ts` file."""
+    root = project(tmp_path)
+    write(root, {f"{FILE}.tsx": text})
+    found = findings(root)
+    assert len(found) == 1 and f"the new part {name} {NO_YES}" in found[0]
+    write(root, {f"{FILE}.tsx": None, f"{FILE}.ts": text})
+    assert findings(root) == []
+
+
 def test_a_part_that_the_base_removed_later_is_not_new(tmp_path: Path) -> None:
     """The branch is compared with the commit where it left the base, not with the tip of the base."""
     root = project(tmp_path)
