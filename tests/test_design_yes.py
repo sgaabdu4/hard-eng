@@ -72,6 +72,13 @@ ASK = "Add PromoSpinner?"
         ("PromoSpinner", said(ADD, ASK, "add PromoSpinner"), False),
         ("PromoSpinner", said(ADD, ASK, end=f"{DAY} for the header"), False),
         ("PromoSpinner", said(f'{ADD}, "Card"', ASK), False),
+        ("PromoSpinner", said(ADD, ASK, end=f'{DAY} (session a"b"c)'), False),
+        ("PromoSpinner", said(f'{ADD}, "a — b"', f"{ASK} a — b?"), False),
+        (
+            "PromoSpinner",
+            said(ADD, f"Add PromoSpinner by {DAY}?", end="2026-99-99"),
+            False,
+        ),
         ("PromoSpinner", said(ADD, ASK), True),
         ("PromoSpinner", said(ADD, "May I add PromoSpinner, a round loader?"), True),
         ("PromoSpinner", said(ADD, "Add `PromoSpinner`?", "Go ahead"), True),
