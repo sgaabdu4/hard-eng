@@ -116,6 +116,60 @@ fn a_push_to_the_base_branch_is_read_only_from_facts_in_their_one_form() {
             Want::Faults(vec![Fault::BaseFlag]),
         ),
         (
+            "a new branch with a base of 64 zeros",
+            |_, file| *file = ends(Z40, A40),
+            BRANCH,
+            "0".repeat(64),
+            Want::Faults(vec![Fault::BaseFlag]),
+        ),
+        (
+            "a new branch of 64 zeros with a base of 40 zeros",
+            |vars, file| {
+                vars.insert("GITHUB_SHA", "c".repeat(64));
+                *file = ends(&"0".repeat(64), &"c".repeat(64));
+            },
+            BRANCH,
+            Z40.into(),
+            Want::Faults(vec![Fault::BaseFlag]),
+        ),
+        (
+            "a pushed commit of zeros",
+            |vars, file| {
+                vars.insert("GITHUB_SHA", Z40.into());
+                *file = ends(B40, Z40);
+            },
+            BRANCH,
+            B40.into(),
+            Want::Faults(vec![Fault::Sha, Fault::After]),
+        ),
+        (
+            "a repository of dot parts",
+            |vars, _| {
+                vars.insert("GITHUB_REPOSITORY", "../..".into());
+            },
+            BRANCH,
+            B40.into(),
+            Want::Faults(vec![Fault::Repository]),
+        ),
+        (
+            "a repository named by one dot",
+            |vars, _| {
+                vars.insert("GITHUB_REPOSITORY", "owner/.".into());
+            },
+            BRANCH,
+            B40.into(),
+            Want::Faults(vec![Fault::Repository]),
+        ),
+        (
+            "a repository named .github",
+            |vars, _| {
+                vars.insert("GITHUB_REPOSITORY", "owner/.github".into());
+            },
+            BRANCH,
+            B40.into(),
+            Want::Push(A40, Some(B40), "300"),
+        ),
+        (
             "another base",
             |_, _| {},
             BRANCH,
