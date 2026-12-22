@@ -273,21 +273,21 @@ fn each_value_of_a_root_field_gives_the_result_of_the_second_table() -> Fine {
         ("./packages", Refused, Every),
         (".", Refused, Every),
         ("file:", Refused, Every),
-        ("file:./vendor/v", Refused, Free),
-        ("../shared", Refused, Free),
-        ("file:../shared", Refused, Free),
-        ("file:../../packages/shared", Refused, Free),
-        ("link:../shared", Refused, Free),
-        ("workspace:../shared", Refused, Free),
-        ("~/x", Refused, Free),
-        ("./packages/shared-two", Refused, Free),
-        ("workspace:*", Refused, Free),
+        ("file:./vendor/v", Refused, Every),
+        ("../shared", Refused, Every),
+        ("file:../shared", Refused, Every),
+        ("file:../../packages/shared", Refused, Every),
+        ("link:../shared", Refused, Every),
+        ("workspace:../shared", Refused, Every),
+        ("~/x", Refused, Every),
+        ("./packages/shared-two", Refused, Every),
+        ("workspace:*", Refused, Every),
         ("workspace:packages/shared", Refused, Every),
-        ("packages/shared", Free, Free),
-        ("@f/shared", Free, Free),
+        ("packages/shared", Free, Every),
+        ("@f/shared", Free, Every),
         ("1.0.0", Free, Free),
-        ("catalog:x", Free, Free),
-        ("", Free, Free),
+        ("catalog:x", Free, Every),
+        ("", Free, Every),
     ] {
         let root = json!({"catalog": {"alias": value}});
         rows.push(row(
@@ -521,15 +521,17 @@ fn override_keys(field: &str) -> Vec<Row> {
             Every,
         );
     }
-    for key in [
-        "@f/shared-two",
-        "@x/@f/shared-two",
-        "@f/shared/left",
-        "x@f/shared",
-        "shared",
-        "@types/shared",
+    for (key, reach) in [
+        ("@f/shared-two", Free),
+        ("@f/shared/left", Free),
+        ("shared", Free),
+        ("@types/shared", Free),
+        ("@x/@f/shared-two", Every),
+        ("x@f/shared", Every),
     ] {
-        add(key, json!({"root": {field: {key: "workspace:*"}}}), Free);
+        add(key, json!({"root": {field: {key: "1.0.0"}}}), reach);
+        let name = format!("{key} with workspace:*");
+        add(&name, json!({"root": {field: {key: "workspace:*"}}}), Every);
     }
     for (name, value) in [
         ("object with a dot", json!({"alias": {".": ALIAS}})),
@@ -544,8 +546,8 @@ fn override_keys(field: &str) -> Vec<Row> {
     ] {
         add(name, json!({"root": {field: value}}), Every);
     }
-    add("a list", json!({"root": {field: [ALIAS]}}), Free);
-    add("a text", json!({"root": {field: ALIAS}}), Free);
+    add("a list", json!({"root": {field: [ALIAS]}}), Every);
+    add("a text", json!({"root": {field: ALIAS}}), Every);
     add(
         "of a package",
         json!({"app": {field: {"alias": ALIAS}}}),
@@ -578,7 +580,7 @@ fn override_keys(field: &str) -> Vec<Row> {
     add(
         "$ with no such name",
         json!({"root": {field: {"alias": "$left"}}}),
-        Free,
+        Every,
     );
     for key in ["alias", "**/alias", "alias@>=1.0.0"] {
         let root = json!({field: {key: "catalog:"}, "catalog": {"alias": ALIAS}});
@@ -589,7 +591,7 @@ fn override_keys(field: &str) -> Vec<Row> {
     let named = json!({field: {"alias": " catalog:x"}, "catalogs": {"x": {"alias": ALIAS}}});
     add("catalog:x", json!({"root": named}), Every);
     let other = json!({field: {"alias": "catalog:"}, "catalog": {"left": ALIAS}});
-    add("catalog: with no entry", json!({"root": other}), Free);
+    add("catalog: with no entry", json!({"root": other}), Every);
     rows
 }
 
@@ -643,63 +645,60 @@ const SCOPED: &str = "packages/@f/scoped";
 const AT: &str = "packages/a@b";
 
 const WORKSPACE_PATHS: [(&str, &str, &str, Reach); 45] = [
-    ("packages/shared", SHARED, LINKS, Every),
-    ("./packages/shared", SHARED, LINKS, Every),
-    ("packages/custom_dir", CUSTOM, LINKS, Every),
-    ("custom_top", TOP, LINKS, Every),
-    ("./custom_top", TOP, LINKS, Every),
-    ("packages/@f/scoped", SCOPED, LINKS, Every),
-    ("./packages/@f/scoped", SCOPED, LINKS, Every),
-    ("packages/a@b", AT, LINKS, Every),
-    ("packages/shared/", SHARED, LINKS, Every),
-    ("custom_top/", TOP, LINKS, Every),
-    ("packages//shared", SHARED, LINKS, Every),
-    ("packages\\shared", SHARED, LINKS, Every),
-    ("custom_top\\", TOP, LINKS, Every),
-    ("packages/../packages/shared", SHARED, LINKS, Every),
+    ("packages/shared", SHARED, LINKS, Free),
+    ("./packages/shared", SHARED, LINKS, Free),
+    ("packages/custom_dir", CUSTOM, LINKS, Free),
+    ("custom_top", TOP, LINKS, Free),
+    ("./custom_top", TOP, LINKS, Free),
+    ("packages/@f/scoped", SCOPED, LINKS, Free),
+    ("./packages/@f/scoped", SCOPED, LINKS, Free),
+    ("packages/a@b", AT, LINKS, Free),
+    ("packages/shared/", SHARED, LINKS, Free),
+    ("custom_top/", TOP, LINKS, Free),
+    ("packages//shared", SHARED, LINKS, Free),
+    ("packages\\shared", SHARED, LINKS, Free),
+    ("custom_top\\", TOP, LINKS, Free),
+    ("packages/../packages/shared", SHARED, LINKS, Free),
     ("x/../packages/shared", SHARED, LINKS, Every),
-    ("ROOT/packages/shared", SHARED, LINKS, Every),
-    ("//ROOT/packages/shared", SHARED, LINKS, Every),
-    ("packages/shared/vendor/v", SHARED, INSIDE, Every),
+    ("ROOT/packages/shared", SHARED, LINKS, Free),
+    ("//ROOT/packages/shared", SHARED, LINKS, Free),
+    ("packages/shared/vendor/v", SHARED, INSIDE, Free),
     ("packages", SHARED, ABOVE, Every),
     ("packages/", SHARED, ABOVE, Every),
     ("", SHARED, ABOVE, Every),
     (".", SHARED, ABOVE, Every),
-    ("packages/shared ", SHARED, FAILS, Every),
-    ("vendor/v", SHARED, OTHER, Free),
-    ("none", SHARED, FAILS, Free),
-    ("packages/none", SHARED, FAILS, Free),
-    ("packages/shared-two", SHARED, FAILS, Free),
-    ("../shared", SHARED, FAILS, Free),
-    ("~/x", SHARED, FAILS, Free),
-    ("shared", SHARED, FAILS, Free),
-    ("top", TOP, FAILS, Free),
-    ("custom", CUSTOM, FAILS, Free),
-    (" packages/shared", SHARED, FAILS, Free),
-    ("/", SHARED, FAILS, Free),
-    ("*", SHARED, FAILS, Free),
-    ("^", SHARED, FAILS, Free),
-    ("~", SHARED, FAILS, Free),
-    ("1.0.0", SHARED, FAILS, Free),
-    ("^1.0.0", SHARED, FAILS, Free),
-    (">=1.0.0", SHARED, FAILS, Free),
-    ("1.x", SHARED, FAILS, Free),
-    ("1.0.0 - 2.0.0", SHARED, FAILS, Free),
-    ("^1 || ^2", SHARED, FAILS, Free),
-    ("latest", SHARED, FAILS, Free),
-    ("packages/shared@*", SHARED, FAILS, Free),
+    ("packages/shared ", SHARED, FAILS, Free),
+    ("vendor/v", SHARED, OTHER, Every),
+    ("none", SHARED, FAILS, Every),
+    ("packages/none", SHARED, FAILS, Every),
+    ("packages/shared-two", SHARED, FAILS, Every),
+    ("../shared", SHARED, FAILS, Every),
+    ("~/x", SHARED, FAILS, Every),
+    ("shared", SHARED, FAILS, Every),
+    ("top", TOP, FAILS, Every),
+    ("custom", CUSTOM, FAILS, Every),
+    (" packages/shared", SHARED, FAILS, Every),
+    ("/", SHARED, FAILS, Every),
+    ("*", SHARED, FAILS, Every),
+    ("^", SHARED, FAILS, Every),
+    ("~", SHARED, FAILS, Every),
+    ("1.0.0", SHARED, FAILS, Every),
+    ("^1.0.0", SHARED, FAILS, Every),
+    (">=1.0.0", SHARED, FAILS, Every),
+    ("1.x", SHARED, FAILS, Every),
+    ("1.0.0 - 2.0.0", SHARED, FAILS, Every),
+    ("^1 || ^2", SHARED, FAILS, Every),
+    ("latest", SHARED, FAILS, Every),
+    ("packages/shared@*", SHARED, FAILS, Every),
 ];
 
-fn workspace_values(field: &str, path: &str) -> Vec<(&'static str, Value)> {
-    let value = format!("workspace:{path}");
+fn wrapped(field: &str, value: &str) -> Vec<(&'static str, Value)> {
     vec![
         ("value", json!({field: {"alias": value}})),
         (
             "space before",
             json!({field: {"alias": format!(" {value}")}}),
         ),
-        ("file:", json!({field: {"alias": format!("file:{path}")}})),
-        ("link:", json!({field: {"alias": format!("link:{path}")}})),
         ("parent /", json!({field: {"app/alias": value}})),
         ("parent >", json!({field: {"app>alias": value}})),
         ("object with a dot", json!({field: {"alias": {".": value}}})),
@@ -720,6 +719,340 @@ fn workspace_values(field: &str, path: &str) -> Vec<(&'static str, Value)> {
             json!({field: {"alias": "catalog:x"}, "catalogs": {"x": {"alias": value}}}),
         ),
     ]
+}
+
+fn workspace_values(field: &str, path: &str) -> Vec<(&'static str, Value)> {
+    let mut found = wrapped(field, &format!("workspace:{path}"));
+    found.push(("file:", json!({field: {"alias": format!("file:{path}")}})));
+    found.push(("link:", json!({field: {"alias": format!("link:{path}")}})));
+    found
+}
+
+fn apart(base: &Path, head: &Path) -> Option<Reach> {
+    let result = change(base, head, LONE);
+    if result.is_all() {
+        None
+    } else if result.packages() == BTreeSet::from([LONE]) {
+        Some(Free)
+    } else if result.packages() == BTreeSet::from([APP, SHARED, PLAIN, LONE]) {
+        Some(Every)
+    } else {
+        None
+    }
+}
+
+fn judge_apart(table: &str, rows: &[(String, Value, Value, Reach)]) -> Fine {
+    let (base, head) = sides(&format!("routes-{table}"))?;
+    let mut wrong = Vec::new();
+    for (name, root, app, reach) in rows {
+        for side in [&base, &head] {
+            put(side, root, app)?;
+            let text = json!({"name": "v", "version": "1.0.0"}).to_string();
+            write(side, "packages/shared/vendor/v/package.json", &text)?;
+        }
+        let found = apart(&base, &head);
+        if found != Some(*reach) {
+            wrong.push(format!("{name}: expected {reach:?}, found {found:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} rows:\n{}",
+        wrong.len(),
+        rows.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+const LEAVING: [&str; 18] = [
+    "workspace:../head",
+    "workspace:../head/",
+    "workspace:..\\head",
+    "workspace:./../head",
+    "workspace:packages/../../head",
+    "workspace:ROOT/../head",
+    "file:../head",
+    "link:../head",
+    "../head",
+    "..\\head",
+    "packages/../../head",
+    "workspace:../head/REL",
+    "workspace:./../head/REL",
+    "workspace:packages/../../head/REL",
+    "workspace:ROOT/../head/REL",
+    "file:../head/REL",
+    "link:../head/REL",
+    "../head/REL",
+];
+
+#[test]
+fn a_path_that_steps_above_the_root_and_comes_back_reaches_every_package() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for value in LEAVING {
+            let places = if value.ends_with("REL") {
+                &[
+                    "packages",
+                    "packages/shared",
+                    "packages/shared/vendor/v",
+                    "packages/gone",
+                ][..]
+            } else {
+                &[""][..]
+            };
+            for place in places {
+                let value = value.replace("REL", place);
+                for (form, root) in wrapped(field, &value) {
+                    let name = format!("{field} {form} {value:?}");
+                    rows.push((name, root, uses("1.0.0"), Every));
+                }
+            }
+        }
+    }
+    judge_apart("leaving", &rows)
+}
+
+#[test]
+fn a_parent_key_that_ends_with_white_space_reaches_every_package() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for key in [
+            "extname>@f/shared",
+            "extname> @f/shared",
+            " extname>@f/shared",
+            "plain-two>plain",
+            "@plain/ext>plain",
+            "app>alias",
+        ] {
+            for space in [" ", "   ", "\t", "\n", "\r", "\r\n"] {
+                for value in [
+                    "workspace:*",
+                    "workspace:^",
+                    "3.0.0",
+                    "1.0.0",
+                    "*",
+                    "catalog:",
+                    "catalog:x",
+                    "$x",
+                ] {
+                    let key = format!("{key}{space}");
+                    let name = format!("{field} {key:?} {value}");
+                    let entry = json!({"@f/shared": "1.0.0", "plain": "1.0.0", "alias": "1.0.0"});
+                    let root = json!({
+                        field: {key: value},
+                        "dependencies": {"x": "1.0.0"},
+                        "catalog": entry,
+                        "catalogs": {"x": entry}
+                    });
+                    rows.push((name, root, uses("1.0.0"), Every));
+                }
+            }
+        }
+    }
+    judge_apart("white-space", &rows)
+}
+
+const KEYS: [(&str, &str, &str); 22] = [
+    ("name", "left", "left "),
+    ("name", "left", " left"),
+    ("name", "left", "left\u{a0}"),
+    ("name", "left", "Left"),
+    ("name", "left", "le%ft"),
+    ("name with a digit, a dot, _ and -", "2le_f.t-1", "_left"),
+    ("name with a scope", "@x/left", "@x/"),
+    ("name with a scope", "@x/left", "@/left"),
+    ("name with a scope", "@x/left", "@x/@y/left"),
+    ("parent with >", "ext>left", "ext>>left"),
+    ("parent with >", "ext>left", "ext> left"),
+    ("parent with >", "ext>left", ">left"),
+    ("parent with /", "ext/left", "ext//left"),
+    ("parent with /", "@x/ext/left", "/left"),
+    ("any parent", "**/left", "*/left"),
+    ("any parent below a parent", "app/**/left", "app/***/left"),
+    ("range", "left@1.0.0", "left@"),
+    ("range", "left@>=1.0.0 <2.0.0", "left@>=1.0.0 <2.0.0 "),
+    ("range", "left@^1", "left@next"),
+    ("range of a parent", "ext@1.0.0>left", "ext@1.0.0>left>"),
+    ("range of a parent", "ext@^1/left", "ext@next/left"),
+    ("range of a parent", "@x/ext@1.x>left", "@x/ext@1.x >left"),
+];
+
+const VALUES: [(&str, &str, &str); 45] = [
+    ("version", "1.0.0", "1.0.0 "),
+    ("version", "1.0.0", " 1.0.0"),
+    ("version", "1.0.0", "1.0.0.0"),
+    ("version", "1.0.0", "1.0.0.tgz"),
+    ("version", "1.0.0", "v1.0.0"),
+    ("version", "1.0.0", "1.0.0+b"),
+    ("part of a version", "1", "1."),
+    ("part of a version", "1.2", "1..2"),
+    ("part of a version", "1.x", "1.y"),
+    ("any version", "*", "**"),
+    ("any version", "x", "x.tgz"),
+    ("label", "1.0.0-beta.1", "1.0.0-beta.tgz"),
+    ("label", "1.0.0-rc-66855b96-20241106", "1.0.0-"),
+    ("sign", "^1.0.0", "^"),
+    ("sign", "~1.2", "~"),
+    ("sign", "~1.2", "~/1.2"),
+    ("sign", "=1.0.0", "==1.0.0"),
+    ("sign", ">1", "> 1"),
+    ("sign", "<=2.0.0", "=<2.0.0"),
+    ("two signs", ">=1.0.0 <2.0.0", ">=1.0.0  <2.0.0"),
+    ("two signs", ">=1.0.0 <2.0.0", "1.0.0 - 2.0.0"),
+    ("two ranges", "^1 || ^2", "^1||^2"),
+    ("tag", "latest", "latest "),
+    ("tag", "latest", "latest.tgz"),
+    ("tag", "next-14_a", "next/14"),
+    ("tag", "next", "-next"),
+    ("tag", "next", "plain"),
+    ("npm: name", "npm:other", "npm:"),
+    ("npm: name", "npm:other", "npm:Other"),
+    ("npm: name", "npm:other", " npm:other"),
+    ("npm: name", "npm:other", "npm: other"),
+    ("npm: name", "npm:other", "NPM:other"),
+    ("npm: name with a scope", "npm:@x/other", "npm:@x"),
+    ("npm: name and range", "npm:other@^1.0.0", "npm:other@"),
+    (
+        "npm: name and range",
+        "npm:other@^1.0.0",
+        "npm:other@^1.0.0 ",
+    ),
+    ("npm: name and tag", "npm:other@next", "npm:other@file:x"),
+    ("$ to a free value", "$free", "$fre"),
+    ("$ to a free value", "$free", "$"),
+    ("$ to a free value", "$free", "$far"),
+    ("catalog:", "catalog:", "catalog"),
+    ("catalog: by name", "catalog:x", "catalog:y"),
+    ("catalog: by name", "catalog:x", "catalog:far"),
+    ("catalog: by name", "catalog:x", "catalog:number"),
+    ("no address", "1.0.0", "https://x.invalid/a.tgz"),
+    ("no address", "1.0.0", "github:a/b"),
+];
+
+#[test]
+fn an_entry_is_free_only_in_a_form_of_the_closed_list() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        let mut add = |name: String, entries: Value, reach| {
+            let entry = |value: Value| json!({"left": value, "alias": "1.0.0"});
+            let root = json!({
+                field: entries,
+                "dependencies": {"free": "1.0.0", "far": "file:../far"},
+                "catalog": entry(json!("1.0.0")),
+                "catalogs": {
+                    "x": entry(json!("^1.0.0")),
+                    "far": entry(json!("file:../far")),
+                    "number": entry(json!(1))
+                }
+            });
+            rows.push((format!("{field} {name}"), root, uses("1.0.0"), reach));
+        };
+        for (form, key, near) in KEYS {
+            add(format!("key {form} {key:?}"), json!({key: "1.0.0"}), Free);
+            add(
+                format!("key not {form} {near:?}"),
+                json!({near: "1.0.0"}),
+                Every,
+            );
+        }
+        for (form, value, near) in VALUES {
+            let reach = if near == "catalog" { Free } else { Every };
+            add(
+                format!("value {form} {value:?}"),
+                json!({"left": value}),
+                Free,
+            );
+            add(
+                format!("value not {form} {near:?}"),
+                json!({"left": near}),
+                reach,
+            );
+            add(
+                format!("value with a dot {value:?}"),
+                json!({"left": {".": value}}),
+                Free,
+            );
+            add(
+                format!("value below a parent {near:?}"),
+                json!({"@x/ext": {"left": near}}),
+                reach,
+            );
+        }
+        for (name, entries, reach) in [
+            ("no entry", json!({}), Free),
+            ("null", json!(null), Every),
+            (
+                "object below a name",
+                json!({"ext": {"left": "1.0.0"}}),
+                Free,
+            ),
+            ("empty object below a name", json!({"ext": {}}), Every),
+            (
+                "space in a parent",
+                json!({"ext ": {"left": "1.0.0"}}),
+                Every,
+            ),
+            ("dot with no parent", json!({".": "1.0.0"}), Every),
+            ("number", json!({"left": 1}), Every),
+            ("null value", json!({"left": null}), Every),
+            ("list value", json!({"left": ["1.0.0"]}), Every),
+            (
+                "one free and one unread",
+                json!({"left": "1.0.0", "right": "./x"}),
+                Every,
+            ),
+            ("link", json!({"left": "npm:plain@1.0.0"}), Free),
+            (
+                "link with an unread end",
+                json!({"left": "npm:plain@file:x"}),
+                Every,
+            ),
+            ("link by name", json!({"plain": "workspace:*"}), Free),
+            ("link by name, ^", json!({"plain": "workspace:^"}), Free),
+            (
+                "link by name to a far place",
+                json!({"plain": "../far"}),
+                Every,
+            ),
+            (
+                "link by value and name",
+                json!({"left": "workspace:plain@^1.0.0"}),
+                Free,
+            ),
+        ] {
+            add(name.to_owned(), entries, reach);
+        }
+    }
+    judge_apart("closed", &rows)
+}
+
+#[test]
+fn a_key_that_is_an_alias_of_a_workspace_package_is_not_free() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for (name, spec, reach) in [
+            ("a version", "1.0.0", Free),
+            ("another package", "npm:other@1.0.0", Free),
+            ("an alias", ALIAS, Every),
+            ("a name after workspace:", "workspace:@f/shared@*", Every),
+            ("a path", "file:../shared", Every),
+            ("a catalog value", "catalog:", Every),
+        ] {
+            let root = json!({field: {"alias": "2.0.0"}, "catalog": {"alias": ALIAS}});
+            rows.push((format!("{field} {name}"), root, uses(spec), reach));
+        }
+        for (value, reach) in [
+            ("1.0.0", Free),
+            (ALIAS, Every),
+            ("file:packages/shared", Every),
+        ] {
+            let root = json!({field: {"left": "2.0.0"}, "dependencies": {"left": value}});
+            let name = format!("{field} the root {value}");
+            rows.push((name, root, uses("1.0.0"), reach));
+        }
+    }
+    judge_apart("known-alias", &rows)
 }
 
 #[test]
@@ -752,17 +1085,19 @@ fn a_workspace_path_of_an_override_gives_the_result_of_the_same_file_path() -> F
                         write(side, &format!("{dir}/package.json"), &text)?;
                     }
                 }
-                let result = change(&base, &head, target);
-                let expected = if reach == Every {
+                let far = if reach == Every {
                     every.clone()
                 } else {
-                    BTreeSet::from([target])
+                    BTreeSet::from([LONE])
                 };
-                if result.is_all() || result.packages() != expected {
-                    wrong.push(format!(
-                        "{field} {form} {path:?}: expected {reach:?} (Bun: {bun}), found {:?}",
-                        result.packages()
-                    ));
+                for (changed, expected) in [(target, &every), (LONE, &far)] {
+                    let result = change(&base, &head, changed);
+                    if result.is_all() || result.packages() != *expected {
+                        wrong.push(format!(
+                            "{field} {form} {path:?}, {changed}: expected {expected:?} (Bun: {bun}), found {:?}",
+                            result.packages()
+                        ));
+                    }
                 }
             }
         }
@@ -855,8 +1190,6 @@ fn root_fields_and_aliases_that_name_no_workspace_package_change_no_pick() -> Fi
             "react": "npm:preact@10.0.0",
             "@types/plain": "1.0.0",
             "plain-two": "2.0.0",
-            "far": "file:../fork",
-            "near": "file:./vendor/v",
             "same": "$left-pad",
             "ext": {"left-pad": "1.3.2"}
         },
