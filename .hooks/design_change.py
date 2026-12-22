@@ -1,0 +1,134 @@
+"""HE-UI-SOURCE: what a branch adds to the design system needs a person's yes."""
+
+import json
+from pathlib import Path, PurePosixPath
+
+from decision_lines import answered_names, normal, owner_quotes, scan_decisions
+from gate_config import changed_files
+from generated_marks import generated_sources
+from plan_controls import new_part
+from plan_coverage import changed_plans
+from plan_texts import batch_git_texts
+from plans import _is_test as is_test_path
+from plans import _parse_sections, default_branch_point
+from project_files import UNOWNED
+from ui_library import component_files, library_entry, parts_by_language
+
+SETTINGS = "hard-eng.gates.json"
+DESIGN_HEADER = (
+    "HE-UI-SOURCE: A person says yes to each new library part. "
+    "Autonomous work can use each part that UI-LIBRARY.md lists. "
+    "It cannot approve a new part."
+)
+YES_STEP = (
+    "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
+    "When a person can answer, show them a picture and ask. "
+    "Then write their answer in ux_reference: "
+    '`Decision: add "{part}" — asked "Add the new part {part}?", the owner said "yes" <YYYY-MM-DD>`'
+)
+
+
+def library_parts_of(texts: dict[str, str]) -> dict[tuple[str, str], list[str]]:
+    return component_files(parts_by_language(texts))
+
+
+def base_library(root: Path, point: str) -> list[str]:
+    """The `ui_library` entries of the commit where the branch started; none when its settings hold none."""
+    text = batch_git_texts(root, [spec := f"{point}:{SETTINGS}"]).get(spec, "")
+    try:
+        found = json.loads(text)["shipping"]["ui_library"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    return (
+        [entry for entry in found if isinstance(entry, str)]
+        if isinstance(found, list)
+        else []
+    )
+
+
+def added_parts(
+    root: Path, point: str, names: set[str], library: list[str], before: list[str]
+) -> list[tuple[str, str]]:
+    """The file and the name of each part that the library files of the branch hold and those files did not hold at `point`, by language and name."""
+    held = sorted(
+        name
+        for name in names
+        if library_entry(name, [*library, *before]) is not None
+        and not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+    )
+    now = [n for n in held if library_entry(n, library) and (root / n).is_file()]
+    skipped = generated_sources(root, now)
+    texts = {
+        name: (root / name).read_text(errors="replace")
+        for name in now
+        if name not in skipped
+    }
+    if not (found := library_parts_of(texts)):
+        return []
+    old = batch_git_texts(root, [f"{point}:{name}" for name in held])
+    known = library_parts_of({spec.partition(":")[2]: t for spec, t in old.items()})
+    return [
+        (name, key[1])
+        for key, files in found.items()
+        if key not in known
+        for name in files
+    ]
+
+
+def asked_names(texts: list[str]) -> set[str]:
+    """The names that a person agreed to in answer to a quoted question; other quoted words can refuse the name that they hold."""
+    return {
+        name
+        for text in texts
+        for _, _, decision in scan_decisions(text)
+        if decision and owner_quotes(decision.approval)[1]
+        for name in answered_names(decision)
+    }
+
+
+def new_entry_files(texts: list[str]) -> set[str]:
+    """The file of each `new` entry in the `Controls:` lines."""
+    return {
+        entry.partition(" — new `")[2].partition("`")[0]
+        for text in texts
+        for line in _parse_sections(text, allow_placeholders=True)[0]
+        .get("ux_reference", "")
+        .splitlines()
+        if line.startswith("Controls:")
+        for entry in line[9:].strip().split("; ")
+        if new_part(entry)[0]
+    }
+
+
+def part_problems(
+    root: Path, names: set[str], added: list[tuple[str, str]]
+) -> list[str]:
+    plans = changed_plans(root, names)
+    agreed, entered = asked_names(plans), new_entry_files(plans)
+    found: list[str] = []
+    for name, part in added:
+        if normal(part) not in agreed:
+            found.append(
+                f"{name}: the new part {part} has no yes from a person. {YES_STEP.format(part=part)}"
+            )
+        elif name not in entered:
+            found.append(
+                f"{name}: the new part {part} has no `new` entry. Add one for this file to the `Controls:` line of the plan."
+            )
+    return found
+
+
+def design_problems(
+    root: Path, changed: set[str], base: str | None, library: list[str]
+) -> list[str]:
+    """The problems of the whole branch, from the commit where it left its base; a base with no library is a first setup and is not judged."""
+    point = default_branch_point(root) or base
+    if point is None:
+        return []
+    names = changed_files(root, point) or changed
+    before = base_library(root, point) if SETTINGS in names else library
+    if not before:
+        return []
+    added = added_parts(root, point, names, library, before)
+    return part_problems(root, names, added) if added else []
