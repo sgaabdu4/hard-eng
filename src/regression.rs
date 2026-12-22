@@ -1,3 +1,4 @@
+use crate::forms;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +45,7 @@ pub struct RowId(String);
 
 impl RowId {
     pub fn new(text: &str) -> Option<Self> {
-        is_row_id(text).then(|| Self(text.into()))
+        forms::is_name(text).then(|| Self(text.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -57,7 +58,7 @@ pub struct TestName(String);
 
 impl TestName {
     pub fn new(text: &str) -> Option<Self> {
-        is_test_name(text).then(|| Self(text.into()))
+        forms::is_test_name(text).then(|| Self(text.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -70,7 +71,7 @@ pub struct CommitId(String);
 
 impl CommitId {
     pub fn new(text: &str) -> Option<Self> {
-        is_commit_id(text).then(|| Self(text.into()))
+        forms::is_object_id(text).then(|| Self(text.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -83,43 +84,12 @@ pub struct PlainPath(String);
 
 impl PlainPath {
     pub fn new(text: &str) -> Option<Self> {
-        text.split('/')
-            .all(is_plain_segment)
-            .then(|| Self(text.into()))
+        forms::is_path(text).then(|| Self(text.into()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-fn is_row_id(text: &str) -> bool {
-    text.len() <= 128
-        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-/+@#=".contains(c))
-}
-
-fn is_test_name(text: &str) -> bool {
-    text.len() <= 512
-        && text.contains(|c: char| c.is_ascii_alphanumeric())
-        && !text.starts_with(' ')
-        && !text.ends_with(' ')
-        && text.chars().all(|c| matches!(c, ' '..='~'))
-}
-
-fn is_commit_id(text: &str) -> bool {
-    matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn is_plain_segment(segment: &str) -> bool {
-    !matches!(segment, "" | "." | "..")
-        && !segment.starts_with(' ')
-        && !segment.ends_with(' ')
-        && segment
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || " ._-+@~#%=,()[]{}!$&'".contains(c))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
