@@ -2,7 +2,6 @@ import os
 import shlex
 import subprocess
 from collections.abc import Callable, Iterator
-from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -152,40 +151,35 @@ def held_releases(root: Path, tip: str) -> Releases:
         return branch_releases(read, read(tip))
 
 
-@cache
-def follows(root: Path, revision: str, reference: str) -> bool:
-    """One question to the Hard Eng repository in each run; an error is not kept."""
+def older_release(root: Path, releases: Releases) -> bool:
+    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that started at the release of the base is newer; the Hard Eng repository is asked for each other one."""
     from update import REPOSITORY
     from update_pr import revision_follows
 
+    base, branch, before = releases
+    if base is None or branch is None or base in (branch, before):
+        return False
     try:
-        return revision_follows(revision, reference)
+        return revision_follows(base, branch)
     except (OSError, subprocess.SubprocessError) as error:
         raise UpdateWorktreeBlocked(NO_ORDER.format(repository=REPOSITORY)) from error
 
 
-def older_release(root: Path, releases: Releases) -> bool:
-    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that started at the release of the base is newer."""
-    base, branch, before = releases
-    if base is None or branch is None or base in (branch, before):
-        return False
-    return follows(root, base, branch)
-
-
 def outdated(
     root: Path, tip: str, releases: Releases
-) -> tuple[bool, list[tuple[str, str, list[str]]] | None]:
-    """Whether the update branch has nothing that may be published, so the newest release may replace it, and its commits when they are read."""
+) -> tuple[bool, list[tuple[str, str, list[str]]] | None, bool]:
+    """Whether the update branch has nothing that may be published, so the newest release may replace it, its commits when they are read, and whether it is held back with unfinished work."""
     from update_pr import unfinished_update
 
     if releases.branch is None:
-        return True, None
+        return True, None, False
     if releases.branch == releases.base:
-        return merged_update(root, tip), None
+        return merged_update(root, tip), None, False
     if unfinished_update(root, tip, single=releases.base is not None):
-        return held_back(root, tip, releases), None
+        held = held_back(root, tip, releases)
+        return held, None, held
     listed = current_commits(root, tip)
-    return listed is None, listed
+    return listed is None, listed, False
 
 
 def held_back(root: Path, tip: str, releases: Releases) -> bool:
@@ -195,6 +189,18 @@ def held_back(root: Path, tip: str, releases: Releases) -> bool:
     if releases.base is None:
         return git_lines(root, "ls-tree", "--name-only", tip, "--", SOURCE_FILE) == []
     return older_release(root, releases)
+
+
+def older_alone(root: Path, tip: str, releases: Releases) -> str | None:
+    """What `update` says of a held back branch that alone holds commits on an older release, with no second question about the order; None when the base, a checkout or another branch decides, which only a run of `update` tells."""
+    from update_pr import branch_commits, publishing_checkout
+
+    if releases.base is None or publishing_checkout(root) != (None, None):
+        return None
+    listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
+    if not held_alone(root, tip, kept_subjects(root, tip, listed)):
+        return None
+    return f"No update was prepared. {left_over_note(root, OLDER_RELEASE)}"
 
 
 def left_over_note(root: Path, state: str = SAME_RELEASE) -> str:

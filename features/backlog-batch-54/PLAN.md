@@ -123,7 +123,7 @@ Decision, the two moves. `merged_update` in `.hooks/update_checkout.py` already 
 
 Owner and place of the change:
 
-- `outdated` moves from `.hooks/update_pr.py` to `.hooks/update_checkout.py`, beside `merged_update`. For an unfinished branch with an older release it answers "may be replaced", so `existing_update`, the one owner of "may this branch be replaced", decides and prints. `rebuilt` treats a branch that is still older as a branch with nothing to publish.
+- `outdated` moves from `.hooks/update_pr.py` to `.hooks/update_checkout.py`, beside `merged_update`. For an unfinished branch with an older release it answers "may be replaced", so `existing_update`, the one owner of "may this branch be replaced", decides and prints. `rebuilt` treats a branch that is still older as a branch with nothing to publish. For an older branch that alone holds the commits and that no checkout holds, `update-pr` prints the words of `update` itself (`older_alone`), as it does for a leftover branch today. So one run asks for the order one time, with no cache, which a rule of this project forbids. For a checkout or another branch, `update` runs and does not ask.
 - `held_releases` moves from `.hooks/update_runner.py` to `.hooks/update_checkout.py` and also gives the release before the update. `existing_update` and `unfinished_note` get it as one more optional argument, so each existing call stays.
 - `unfinished_update` reads the commits with one `git log` in place of one `git rev-list --count`, so that a single commit of a person counts (row 12). It does not count on a base with no readable release, so row 20d stays as on the base. A single record commit of Hard Eng does not count, as today.
 
@@ -154,7 +154,7 @@ Read in the code. A repair alone passes the whole check as a scaffold-only chang
 | a mark of another branch | as on the base | text D |
 | its own record, with or without a share, or waiting | as on the base | text E |
 
-The three places that print the steps are a refused push, a failing pull request or merge request, and `next_step`. The owner is `fix_steps`; `older_fix_steps` goes away.
+The three places that print the steps are a refused push, a failing pull request or merge request, and `next_step`. The owner is `fix_steps`; `older_fix_steps` goes away, and the text of `first_record_steps`, which then has one caller, moves into `fix_steps` with no changed word.
 
 First failing test: `tests/test_printed_steps.py::test_the_printed_steps_of_a_failing_repair_let_it_publish`.
 
@@ -196,6 +196,7 @@ Plan edit in a landed plan, allowed by the coordinator in a message of 22 Dec 20
 - [ ] Regression: `update` does not say ready for an update branch that changes no file on the base, and it says that no newer release exists (#1704, Reproduction) → `tests/test_update_release_order.py::test_an_update_branch_that_changes_nothing_is_not_ready`; fix in `.hooks/update_runner.py`
 - [ ] Logic: `update` and `update-pr` agree in every state of the release table and of the ready table, except row 19d and a failed Git read (brief, E3) → `tests/test_update_release_order.py::test_update_and_update_pr_agree_in_every_state`
 - [ ] Regression: the fix steps of a repair name a step that the debt check accepts, for each of the five records, with a refused push and a failing request, and with texts D and E each on GitHub and on GitLab; the test runs the printed setup command, and the check then takes the repair as a scaffold-only change (#1720, Problem) → `tests/test_printed_steps.py::test_the_printed_steps_of_a_failing_repair_let_it_publish`; fix in `.hooks/update_notices.py`
+- [ ] Logic: the fix steps of a repair also end where the base no longer needs the repair (brief, E4) → `tests/test_printed_steps.py::test_the_printed_steps_end_for_a_repair_that_the_base_no_longer_needs`
 - [ ] Logic: the words of the fix steps of a repair on each host, also from `next_step` (#1720, Suggestion 1; the two tests of choice 6 under new names) → `tests/test_printed_steps.py::test_the_fix_steps_of_a_repair_name_a_fix_on_the_base_alone` and `tests/test_printed_steps.py::test_the_next_step_of_a_failing_repair_pull_request_names_a_fix_on_the_base`
 - [ ] Logic: the fix steps of a revision update keep their words and still work (brief, first clause) → `tests/test_printed_steps.py::test_the_printed_fix_on_the_base_lets_the_next_update_publish`
 - [ ] Logic: a run that the base handles correctly pushes, calls, prints and starts what it did before (brief, first clause and E5) → `tests/test_update_run_cost.py::test_a_run_that_refuses_nothing_costs_what_it_cost_before`, with no changed number, and `tests/test_nothing_to_publish.py::test_update_pr_says_nothing_is_to_do_only_where_it_is_true`
@@ -215,13 +216,13 @@ Line counts now, and the expected change:
 
 | File | Now | Expected | What changes |
 | --- | --- | --- | --- |
-| `.hooks/update_pr.py` | 971 | at most 971 | `outdated` leaves; `rebuilt`, `waiting` and `unfinished_update` change |
+| `.hooks/update_pr.py` | 971 | at most 985 | `outdated` leaves; `rebuilt`, `waiting` and `unfinished_update` change |
 | `.hooks/update_runner.py` | 987 | at most 985 | `held_releases` leaves; `current_commits`, `existing_update` and `build_update` change |
-| `.hooks/update_checkout.py` | 869 | about 940 | takes the two functions, the order of the releases and texts A to C |
-| `.hooks/update_notices.py` | 972 | at most 972 | `older_fix_steps` leaves; texts D and E come |
-| `tests/test_update_release_order.py` | new | about 450 | the tests of #1703 and #1704 |
-| `tests/test_printed_steps.py` | 249 | about 330 | the tests of #1720 |
-| `tests/agent_update_cases.py` | 202 | about 240 | the two judge cases |
+| `.hooks/update_checkout.py` | 869 | at most 985 | takes the two functions, the order of the releases and texts A to C |
+| `.hooks/update_notices.py` | 972 | at most 985 | `older_fix_steps` leaves; texts D and E come |
+| `tests/test_update_release_order.py` | new | about 540 | the tests of #1703 and #1704 |
+| `tests/test_printed_steps.py` | 249 | about 430 | the tests of #1720 |
+| `tests/agent_update_cases.py` | 202 | about 260 | the two judge cases |
 | `tests/test_agent_update_cases.py` | 64 | about 70 | the prompts hold the printed words |
 | `features/backlog-batch-41/PLAN.md` | 211 | 211 | one test name, by the ruling |
 
