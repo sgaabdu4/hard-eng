@@ -263,6 +263,25 @@ def test_another_pin_in_the_proof_step_alone_still_joins(tmp_path: Path) -> None
     assert joined(other) == joined(split)
 
 
+@pytest.mark.parametrize(
+    "added",
+    [
+        "          include-hidden-files: true\n",
+        "        if: always()\n",
+        "        continue-on-error: true\n",
+        "          compression-level: 0\n",
+    ],
+)
+def test_a_line_added_to_the_proof_step_stops_the_join(
+    tmp_path: Path, added: str
+) -> None:
+    split = split_form(tmp_path)
+    changed = split.replace(PROOF_STEP, PROOF_STEP + added)
+    assert changed != split
+    assert joined(changed) == changed
+    assert PROOF_STEP not in joined(split)
+
+
 def test_a_changed_proof_step_stops_the_join(tmp_path: Path) -> None:
     split = split_form(tmp_path)
     changed = split.replace(
