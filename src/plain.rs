@@ -23,6 +23,9 @@ pub(crate) fn one_line(text: &str) -> String {
 
 pub(crate) fn object(text: &str) -> Result<Object, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.contains(['\u{2028}', '\u{2029}']) {
+        return Err("it holds the character U+2028 or U+2029".into());
+    }
     let collect = CollectOptions {
         comments: CommentCollectionStrategy::AsTokens,
         tokens: true,
