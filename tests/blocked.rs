@@ -772,9 +772,12 @@ fn holds_as_names(text: &str) -> bool {
 
 #[test]
 fn every_char_value_is_held_to_the_form_of_a_name_at_each_place() {
-    let holds = |name: String| {
-        let found = answer(&Uses::Model { approved: &[name] }, &[]);
-        found != Err(Fault::ProviderName)
+    let holds = |name: String| match answer(&Uses::Model { approved: &[name] }, &[]) {
+        Ok(_) => true,
+        Err(faults) => {
+            assert_eq!(faults, [Fault::ProviderName("approved")].into());
+            false
+        }
     };
     for mark in '\0'..=char::MAX {
         let is_plain = matches!(mark, 'a'..='z' | '0'..='9');
@@ -1243,6 +1246,10 @@ fn attempt(seen: Seen) -> Attempt {
     }
 }
 
+fn words(found: Result<Answer, BTreeSet<Fault>>) -> Result<Answer, Vec<&'static str>> {
+    found.map_err(|faults| faults.into_iter().map(Fault::word).collect())
+}
+
 fn approved(count: usize) -> Vec<String> {
     PROVIDERS[..count]
         .iter()
@@ -1437,7 +1444,8 @@ fn an_empty_approved_list_is_a_fault_with_its_name() {
         vec![Attempt::Stopped(model("provider-a", Kind::Quota))],
     ] {
         let found = answer(&Uses::Model { approved: &[] }, &attempts);
-        assert_eq!(found, Err(Fault::NoApprovedProvider), "{attempts:?}");
+        let wanted = Err([Fault::NoApprovedProvider].into());
+        assert_eq!(found, wanted, "{attempts:?}");
     }
     assert_eq!(Fault::NoApprovedProvider.word(), "no-approved-provider");
 }
@@ -1455,14 +1463,14 @@ fn stops_of_two_jobs_in_one_list_are_a_fault() {
     ] {
         let found = answer(&uses, &attempts);
         assert_eq!(
-            found.map_err(Fault::word),
-            Err("attempts-of-two-jobs"),
+            words(found),
+            Err(vec!["attempts-of-two-jobs"]),
             "{attempts:?}"
         );
     }
     let lint = Attempt::Stopped(runner("lint"));
     let found = answer(&Uses::Runner, &[test, lint]);
-    assert_eq!(found.map_err(Fault::word), Err("attempts-of-two-jobs"));
+    assert_eq!(words(found), Err(vec!["attempts-of-two-jobs"]));
 }
 
 #[test]
@@ -1479,8 +1487,8 @@ fn a_bad_name_on_the_approved_list_is_a_fault() {
             ] {
                 let found = answer(&Uses::Model { approved: &list }, &attempts);
                 assert_eq!(
-                    found.map_err(Fault::word),
-                    Err("bad-provider-name"),
+                    words(found),
+                    Err(vec!["bad-provider-name"]),
                     "{list:?} {attempts:?}"
                 );
             }
@@ -1512,6 +1520,7 @@ fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
             Err(Fault::ModelStopWithNoModel),
         ),
     ] {
+        let wanted = wanted.map_err(|fault: Fault| BTreeSet::from([fault]));
         assert_eq!(answer(&Uses::Runner, &attempts), wanted, "{attempts:?}");
     }
     assert_eq!(Fault::NoAttempt.word(), "no-attempt");
@@ -2056,10 +2065,94 @@ fn a_bad_job_name_in_an_attempt_is_a_fault() {
             ),
         ] {
             let found = answer(&uses, &attempts);
-            assert_eq!(found, Err(Fault::JobName), "{attempts:?}");
+            assert_eq!(found, Err([Fault::JobName].into()), "{attempts:?}");
         }
     }
     assert_eq!(Fault::JobName.word(), "bad-job-name");
+}
+
+#[test]
+fn every_fault_of_the_attempts_is_in_the_one_answer() {
+    let stop = |job: &str, provider: &str| {
+        Attempt::Stopped(match provider {
+            "" => runner(job),
+            provider => Cause::Model {
+                job: job.into(),
+                provider: provider.into(),
+                kind: Kind::Quota,
+            },
+        })
+    };
+    let words = [
+        ("", ""),
+        ("review", ""),
+        ("test", ""),
+        (BAD, ""),
+        ("review", "provider-a"),
+        ("test", "provider-z"),
+        (BAD, "provider-a"),
+        ("review", BAD),
+        (BAD, BAD),
+    ];
+    let lists = [
+        vec![],
+        vec!["provider-a".to_owned()],
+        vec!["provider-a".to_owned(), BAD.to_owned()],
+    ];
+    let mut count = 0;
+    for seen in lists_up_to(3, &words) {
+        let attempts: Vec<Attempt> = seen
+            .iter()
+            .map(|(job, provider)| match *job {
+                "" => Attempt::Running,
+                job => stop(job, provider),
+            })
+            .collect();
+        let jobs: Vec<&str> = seen.iter().map(|(job, _)| *job).collect();
+        let jobs: Vec<&str> = jobs.into_iter().filter(|job| !job.is_empty()).collect();
+        let are_two = |names: &[&str]| names.iter().any(|name| *name != names[0]);
+        let mut shared = BTreeSet::new();
+        if jobs.contains(&BAD) {
+            shared.insert(Fault::JobName);
+        }
+        if stays_with_each_repair(&jobs, &["review", "test", "docs"], &are_two) {
+            shared.insert(Fault::OtherJob);
+        }
+        if seen.iter().any(|(_, provider)| *provider == BAD) {
+            shared.insert(Fault::ProviderName("attempts"));
+        }
+        let hold = |uses: &Uses<'_>, more: &[(bool, Fault)]| {
+            let mut wanted = shared.clone();
+            wanted.extend(
+                more.iter()
+                    .filter(|(is_there, _)| *is_there)
+                    .map(|(_, fault)| *fault),
+            );
+            let found = answer(uses, &attempts);
+            assert_eq!(found.err().unwrap_or_default(), wanted, "{attempts:?}");
+        };
+        let has_model = seen.iter().any(|(_, provider)| !provider.is_empty());
+        hold(
+            &Uses::Runner,
+            &[
+                (seen.is_empty(), Fault::NoAttempt),
+                (has_model, Fault::ModelStopWithNoModel),
+            ],
+        );
+        for list in &lists {
+            let has_bad = list.iter().any(|name| name == BAD);
+            hold(
+                &Uses::Model { approved: list },
+                &[
+                    (list.is_empty(), Fault::NoApprovedProvider),
+                    (has_bad, Fault::ProviderName("approved")),
+                ],
+            );
+            count += 1;
+        }
+        count += 1;
+    }
+    assert_eq!(count, 3280);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
