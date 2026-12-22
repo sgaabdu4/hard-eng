@@ -329,7 +329,12 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
         &[&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
         None,
     )?;
-    let words = split_nul(&out)?;
+    let entries = parse_entries(split_nul(&out)?)?;
+    Ok(entries.into_iter().map(|(entry, _)| entry).collect())
+}
+
+/// Each entry with the object that the second side holds. `Entry` cannot hold it, because its debug text is part of the change identity.
+fn parse_entries(words: Vec<String>) -> Result<Vec<(Entry, String)>, GitError> {
     let mut entries = Vec::new();
     for pair in words.chunks(2) {
         let bad = || {
@@ -341,7 +346,7 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
             return Err(bad());
         };
         let fields: Vec<&str> = meta.strip_prefix(':').ok_or_else(bad)?.split(' ').collect();
-        let [src_mode, dst_mode, src_sha, _, status] = fields[..] else {
+        let [src_mode, dst_mode, src_sha, dst_sha, status] = fields[..] else {
             return Err(bad());
         };
         let mode = |text: &str| text.len() == 6 && text.chars().all(|c| c.is_ascii_digit());
@@ -353,15 +358,16 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
         if !mode(src_mode) || !mode(dst_mode) || !sha(src_sha) || !letter.is_ascii_uppercase() {
             return Err(bad());
         }
-        entries.push(Entry {
+        let entry = Entry {
             status: letter,
             src_mode: src_mode.to_owned(),
             dst_mode: dst_mode.to_owned(),
             src_sha: src_sha.to_owned(),
             path: path.clone(),
-        });
+        };
+        entries.push((entry, dst_sha.to_owned()));
     }
-    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    entries.sort_by(|(left, _), (right, _)| left.path.cmp(&right.path));
     Ok(entries)
 }
 
@@ -687,6 +693,23 @@ fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
+fn source_lines(source: Source) -> Option<Vec<(u32, String)>> {
+    match source {
+        Source::Changed(before, head) => Some(inserted(
+            &before.replace("\r\n", "\n"),
+            &head.replace("\r\n", "\n"),
+        )),
+        Source::All(text) => Some(
+            text_lines(&text)
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| (u32::try_from(index + 1).unwrap_or(u32::MAX), line))
+                .collect(),
+        ),
+        Source::Unknown => None,
+    }
+}
+
 pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
     added_lines_matching(root, base, changes, |_| true)
 }
@@ -700,19 +723,9 @@ pub(crate) fn added_lines_matching(
     let mut found = Vec::new();
     let mut unknown = Vec::new();
     changed_sources(root, base, Some(changes), include, |path, source| {
-        let lines = match source {
-            Source::Changed(before, head) => {
-                inserted(&before.replace("\r\n", "\n"), &head.replace("\r\n", "\n"))
-            }
-            Source::All(text) => text_lines(&text)
-                .into_iter()
-                .enumerate()
-                .map(|(index, line)| (u32::try_from(index + 1).unwrap_or(u32::MAX), line))
-                .collect(),
-            Source::Unknown => {
-                unknown.push(path);
-                return Ok(());
-            }
+        let Some(lines) = source_lines(source) else {
+            unknown.push(path);
+            return Ok(());
         };
         found.extend(lines.into_iter().map(|(line, text)| AddedLine {
             path: path.clone(),
@@ -727,6 +740,15 @@ pub(crate) fn added_lines_matching(
     })
 }
 
+fn has_no_lines(entry: &Entry) -> bool {
+    let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
+    match entry.status {
+        'A' | 'T' => opaque(&entry.dst_mode),
+        'M' => opaque(&entry.src_mode) || opaque(&entry.dst_mode),
+        _ => true,
+    }
+}
+
 fn changed_sources(
     root: &Path,
     base: &str,
@@ -738,15 +760,10 @@ fn changed_sources(
         if !include(&entry.path) {
             continue;
         }
-        let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
-        let kind_unknown = match entry.status {
-            'D' => continue,
-            'A' => opaque(&entry.dst_mode),
-            'M' => opaque(&entry.src_mode) || opaque(&entry.dst_mode),
-            'T' => opaque(&entry.dst_mode),
-            _ => true,
-        };
-        if kind_unknown {
+        if entry.status == 'D' {
+            continue;
+        }
+        if has_no_lines(&entry) {
             visit(entry.path, Source::Unknown)?;
             continue;
         }
@@ -1314,6 +1331,114 @@ pub fn merge_base(root: &Path, a: &str, b: &str) -> Result<String, MergeBaseErro
             "git merge-base printed no commit".into(),
         ))),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Between {
+    Added(Vec<(u32, String)>),
+    Deleted,
+    Unknown,
+}
+
+/// The names start at the top of the repository, in the plain path form.
+pub fn added_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+) -> Result<BTreeMap<String, Between>, GitError> {
+    added_between_matching(root, from, to, |_| true)
+}
+
+pub(crate) fn added_between_matching(
+    root: &Path,
+    from: &str,
+    to: &str,
+    include: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, Between>, GitError> {
+    let text = |object: &str| -> Result<Option<String>, GitError> {
+        let blob = git(root, &["cat-file", "blob", object], None)?;
+        Ok(String::from_utf8(blob)
+            .ok()
+            .filter(|text| !text.contains('\0')))
+    };
+    let mut found = BTreeMap::new();
+    for (entry, object) in entries_between(root, from, to)? {
+        if !include(&entry.path) {
+            continue;
+        }
+        let change = if entry.status == 'D' {
+            Between::Deleted
+        } else if has_no_lines(&entry) {
+            Between::Unknown
+        } else {
+            let before = if entry.status == 'M' {
+                text(&entry.src_sha)?
+            } else {
+                Some(String::new())
+            };
+            let source = match (before, text(&object)?) {
+                (Some(before), Some(head)) => Source::Changed(before, head),
+                _ => Source::Unknown,
+            };
+            source_lines(source).map_or(Between::Unknown, Between::Added)
+        };
+        found.insert(entry.path, change);
+    }
+    Ok(found)
+}
+
+fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, String)>, GitError> {
+    if !is_object_id(from) || !is_object_id(to) {
+        return Err(GitError(
+            "a commit is named by 40 or 64 lower-case hex digits".into(),
+        ));
+    }
+    let out = git(
+        root,
+        &[
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-relative",
+            "--ignore-submodules=none",
+            "--no-abbrev",
+            from,
+            to,
+            "--",
+        ],
+        None,
+    )?;
+    let words = out.split(|byte| *byte == 0).filter(|word| !word.is_empty());
+    let words = words.enumerate().map(|(place, word)| {
+        if place % 2 == 0 {
+            utf8(word).map(str::to_owned)
+        } else {
+            Ok(plain_path(word))
+        }
+    });
+    parse_entries(words.collect::<Result<_, _>>()?)
+}
+
+/// A byte outside the plain path set, a percent sign and a space at the edge of a part become `%XX`.
+fn plain_path(name: &[u8]) -> String {
+    let part = |part: &[u8]| -> String {
+        let last = part.len().saturating_sub(1);
+        part.iter()
+            .enumerate()
+            .map(|(place, byte)| {
+                let inner_space = *byte == b' ' && place != 0 && place != last;
+                let marks = b"._-+@~#=,()[]{}!$&'";
+                if byte.is_ascii_alphanumeric() || marks.contains(byte) || inner_space {
+                    char::from(*byte).to_string()
+                } else {
+                    format!("%{byte:02X}")
+                }
+            })
+            .collect()
+    };
+    let parts: Vec<String> = name.split(|byte| *byte == b'/').map(part).collect();
+    parts.join("/")
 }
 
 pub struct DetachedCheckout {
