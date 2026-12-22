@@ -149,7 +149,9 @@ def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] 
         if name not in names:
             continue
         if reason := _file_reason(name, added, removed):
-            if reason.endswith("versions change"):
+            if reason.endswith("versions change") and all(
+                _is_dependency_file(PurePosixPath(other)) for other in names
+            ):
                 from dependency_versions import planned_update_note
 
                 reason += planned_update_note(names)
