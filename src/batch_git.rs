@@ -106,21 +106,20 @@ impl Batch {
         let base_tree = good_base.and_then(|base| git.tree_of(base).ok());
         let mut facts = Facts::default();
         let (mut members, mut of_members) = (vec![], vec![]);
+        let mut own_bases = BTreeSet::new();
         for (place, one) in ready.iter().enumerate() {
-            match read_member(&git, good_base, member(place), one) {
+            match read_member(&git, good_base, member(place), one, &mut own_bases) {
                 Ok(found) => members.extend(found),
                 Err(found) => of_members.extend(found),
             }
         }
         if let Some(tree) = &base_tree {
-            for one in &members {
+            own_bases.remove(tree);
+            for from in own_bases {
                 let moved = Move {
-                    from: one.own_base.clone(),
+                    from,
                     to: tree.clone(),
                 };
-                if moved.from == moved.to || facts.moves.contains_key(&moved) {
-                    continue;
-                }
                 match git.paths_between(&moved.from, &moved.to) {
                     Ok(paths) => {
                         facts.moves.insert(moved, paths);
@@ -245,14 +244,16 @@ fn read_member(
     base: Option<&str>,
     commit: Commit,
     one: &Ready,
+    own_bases: &mut BTreeSet<String>,
 ) -> Result<Option<Member>, Vec<Fault>> {
     if let Some(fault) = not_given(git, commit, one.head) {
         return Err(vec![fault]);
     }
     let own_base = base.map(|base| git.merge_bases(base, one.head));
-    let change = |own_base: &str| -> Result<_, GitError> {
-        let paths = git.paths_between(own_base, one.head)?;
-        Ok((git.tree_of(own_base)?, paths))
+    let mut change = |own_base: &str| -> Result<_, GitError> {
+        let tree = git.tree_of(own_base)?;
+        own_bases.insert(tree.clone());
+        Ok((tree, git.paths_between(own_base, one.head)?))
     };
     let (mut faults, mut changed) = (vec![], None);
     let mut unread = false;
