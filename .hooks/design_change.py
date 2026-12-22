@@ -57,23 +57,23 @@ def added_parts(
         and not name.startswith(UNOWNED)
         and not is_test_path(PurePosixPath(name))
     )
-    now = [n for n in held if library_entry(n, library) and (root / n).is_file()]
-    skipped = generated_sources(root, now)
     texts = {
         name: (root / name).read_text(errors="replace")
-        for name in now
-        if name not in skipped
+        for name in held
+        if library_entry(name, library) and (root / name).is_file()
     }
     if not (found := library_parts_of(texts)):
         return []
     old = batch_git_texts(root, [f"{point}:{name}" for name in held])
     known = library_parts_of({spec.partition(":")[2]: t for spec, t in old.items()})
-    return [
+    added = [
         (name, key[1])
         for key, files in found.items()
         if key not in known
         for name in files
     ]
+    skipped = generated_sources(root, [name for name, _ in added]) if added else ()
+    return [(name, part) for name, part in added if name not in skipped]
 
 
 def asked_names(texts: list[str]) -> set[str]:
