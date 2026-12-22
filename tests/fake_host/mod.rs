@@ -28,7 +28,7 @@ pub struct Reply {
     pub status: u16,
     pub location: Option<String>,
     pub body: Vec<u8>,
-    pub link: Option<String>,
+    pub links: Vec<String>,
     pub pause: Duration,
     pub stall: Duration,
     pub short: bool,
@@ -41,7 +41,7 @@ impl Reply {
             status: 200,
             location: None,
             body: value.to_string().into_bytes(),
-            link: None,
+            links: Vec::new(),
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
@@ -54,7 +54,7 @@ impl Reply {
             status: 200,
             location: None,
             body,
-            link: None,
+            links: Vec::new(),
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
@@ -67,7 +67,7 @@ impl Reply {
             status: 302,
             location: Some(to),
             body: Vec::new(),
-            link: None,
+            links: Vec::new(),
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
@@ -80,7 +80,7 @@ impl Reply {
             status: 404,
             location: None,
             body: b"{}".to_vec(),
-            link: None,
+            links: Vec::new(),
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
@@ -188,7 +188,7 @@ fn answer(
     if let Some(location) = &reply.location {
         head.push_str(&format!("Location: {location}\r\n"));
     }
-    if let Some(link) = &reply.link {
+    for link in &reply.links {
         head.push_str(&format!("Link: {link}\r\n"));
     }
     head.push_str("\r\n");
