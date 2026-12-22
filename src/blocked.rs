@@ -633,7 +633,7 @@ impl Saved {
     }
 
     fn active_causes(&self, now: &Known<'_>) -> impl Iterator<Item = &Cause> {
-        let has_waiting = now.jobs.iter().any(|job| self.waits(job));
+        let has_waiting = self.has_waiting(now);
         self.facts.causes.iter().filter(move |cause| match cause {
             Cause::RunnerStopped { .. } => has_waiting,
             Cause::Model { provider, .. } => has_waiting && now.approved.contains(provider),
@@ -653,11 +653,13 @@ impl Saved {
         left.any(|left| left.job == name && left.needs_blocked)
     }
 
+    fn has_waiting(&self, now: &Known<'_>) -> bool {
+        now.jobs.iter().any(|job| self.waits(job))
+    }
+
     fn asks(&self, now: &Known<'_>) -> bool {
-        self.facts.causes.iter().any(|cause| match cause {
-            Cause::RunnerStopped { .. } => false,
-            Cause::Model { job, .. } => now.jobs.contains(job),
-        })
+        let is_model = |cause: &Cause| matches!(cause, Cause::Model { .. });
+        self.has_waiting(now) && self.facts.causes.iter().any(is_model)
     }
 
     fn work(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> Work {
