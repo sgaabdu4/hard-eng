@@ -873,7 +873,7 @@ fn a_join_conflict_names_each_kept_member_before_it_and_the_base_that_change_a_c
             "two kept members change it",
             [shared, shared, own],
             own,
-            each(&["a", "b"], false),
+            one_of(&["a", "b"], false),
         ),
         (
             "only a later member changes it",
@@ -891,13 +891,13 @@ fn a_join_conflict_names_each_kept_member_before_it_and_the_base_that_change_a_c
             "the base and one kept member change it",
             [own, shared, own],
             shared,
-            each(&["b"], true),
+            one_of(&["b"], true),
         ),
         (
             "the base and two kept members change it",
             [shared, shared, own],
             shared,
-            each(&["a", "b"], true),
+            one_of(&["a", "b"], true),
         ),
     ];
     for (row, [a, b, later], base_paths, with) in rows {
@@ -1511,6 +1511,218 @@ fn no_kept_member_is_named_when_the_joins_come_back_to_the_tree_of_this_base() {
     }
 }
 
+type Story<'a> = (
+    &'a str,
+    Vec<Member>,
+    Vec<(&'a str, &'a str, Joined)>,
+    &'a [&'a str],
+    With,
+);
+
+fn names_in_each_story(stories: Vec<Story>) {
+    let wrong: Vec<String> = stories
+        .into_iter()
+        .filter_map(|(story, members, joins, moved_paths, with)| {
+            let mut made = facts(&joins, &[("base", Checked::Passed)]);
+            for (_, _, joined) in &joins {
+                if let Joined::Tree(tree) = joined {
+                    made.checks.insert(tree.clone(), Checked::Passed);
+                }
+            }
+            made.checks.insert(id("bad"), failed(&["types"]));
+            made.moves = moves(moved_paths);
+            let (last, before) = members.split_last()?;
+            let kept: Vec<_> = before.iter().map(|one| (one.clone(), true)).collect();
+            let got = named(&kept, last, &made);
+            (got != Some(with.clone())).then(|| format!("{story}: {got:?}, not {with:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_conflict_path_that_no_source_touches_keeps_every_possible_cause() {
+    names_in_each_story(vec![
+        (
+            "a member touches one of two paths",
+            vec![here("a", &["p1"]), here("b", &["other.ts"]), here("c", &[])],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
+            "a member touches one of two paths and the base moved",
+            vec![member("a", &["p1"]), member("b", &[])],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a"], true),
+        ),
+        (
+            "the base touches one of two paths",
+            vec![member("a", &["other.ts"]), member("b", &[])],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", conflict(&["p1", "p2"])),
+            ],
+            &["p1"],
+            one_of(&["a"], true),
+        ),
+        (
+            "two members touch two of three paths",
+            vec![
+                here("a", &["p1"]),
+                here("b", &["p2"]),
+                here("c", &["other.ts"]),
+                here("d", &[]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a+b+c")),
+                ("+a+b+c", "d", conflict(&["p1", "p2", "p3"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "c"], false),
+        ),
+    ]);
+}
+
+#[test]
+fn members_whose_joins_come_back_to_an_earlier_tree_are_no_source() {
+    let shared = conflict(&["shared.ts"]);
+    let back_to_base = |last: Joined| {
+        vec![
+            ("base", "a", tree("+a")),
+            ("+a", "b", tree("base")),
+            ("base", "c", tree("+c")),
+            ("+c", "d", last),
+        ]
+    };
+    let back_to_a = |last: Joined| {
+        vec![
+            ("base", "a", tree("+a")),
+            ("+a", "b", tree("+a+b")),
+            ("+a+b", "c", tree("+a")),
+            ("+a", "d", last),
+        ]
+    };
+    let four = |a, b, c| {
+        vec![
+            here("a", &[a]),
+            here("b", &[b]),
+            here("c", &[c]),
+            here("d", &[]),
+        ]
+    };
+    names_in_each_story(vec![
+        (
+            "back to this base, then a failed check",
+            four("a.ts", "a.ts", "c.ts"),
+            back_to_base(tree("bad")),
+            &["moved.ts"],
+            With::Member("c".into()),
+        ),
+        (
+            "back to this base, then a conflict in a path of the member that is gone",
+            four("shared.ts", "shared.ts", "c.ts"),
+            back_to_base(shared.clone()),
+            &["moved.ts"],
+            one_of(&["c"], false),
+        ),
+        (
+            "back to this base, then a conflict in a path of the only source",
+            four("shared.ts", "shared.ts", "shared.ts"),
+            back_to_base(shared.clone()),
+            &["moved.ts"],
+            With::Member("c".into()),
+        ),
+        (
+            "back to an earlier tree, then a failed check",
+            four("a.ts", "b.ts", "b.ts"),
+            back_to_a(tree("bad")),
+            &["moved.ts"],
+            With::Member("a".into()),
+        ),
+        (
+            "back to an earlier tree, then a conflict",
+            four("a.ts", "shared.ts", "shared.ts"),
+            back_to_a(shared),
+            &["moved.ts"],
+            one_of(&["a"], false),
+        ),
+    ]);
+}
+
+#[test]
+fn two_sources_that_touch_one_conflict_path_are_possible_and_not_proved() {
+    let shared = conflict(&["shared.ts"]);
+    names_in_each_story(vec![
+        (
+            "two members",
+            vec![
+                here("a", &["shared.ts"]),
+                here("b", &["shared.ts"]),
+                here("c", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", shared.clone()),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
+            "a member and the base",
+            vec![member("a", &["shared.ts"]), member("b", &["shared.ts"])],
+            vec![("base", "a", tree("+a")), ("+a", "b", shared)],
+            &["shared.ts"],
+            one_of(&["a"], true),
+        ),
+        (
+            "one path with one source and one path with two, beside a member with none",
+            vec![
+                here("a", &["p1", "p2"]),
+                here("b", &["p2"]),
+                here("c", &["other.ts"]),
+                here("d", &[]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a+b+c")),
+                ("+a+b+c", "d", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
+            "two paths with one source each, beside a member with none",
+            vec![
+                here("a", &["p1"]),
+                here("b", &["other.ts"]),
+                here("c", &["p2"]),
+                here("d", &[]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a+b+c")),
+                ("+a+b+c", "d", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            each(&["a", "c"], false),
+        ),
+    ]);
+}
+
 #[test]
 fn a_kept_member_whose_join_changed_nothing_is_not_named() {
     let same = (member("a", &["shared.ts"]), false);
@@ -1525,7 +1737,7 @@ fn a_kept_member_whose_join_changed_nothing_is_not_named() {
             &Last::Fails,
             one_of(&["b"], true),
         ),
-        (vec![other, same], &conflicts, each(&["b"], true)),
+        (vec![other, same], &conflicts, one_of(&["b"], true)),
     ];
     for (kept, ends, with) in rows {
         let made = after(&kept, &last, &["shared.ts"], ends);
@@ -1544,7 +1756,7 @@ fn a_member_that_is_known_to_pass_on_this_base_alone_clears_the_base() {
         (&Last::Fails, None, one_of(&["a"], true)),
         (&Last::Fails, Some(failed(&["types"])), one_of(&["a"], true)),
         (&conflicts, Some(Checked::Passed), pair),
-        (&conflicts, None, each(&["a"], true)),
+        (&conflicts, None, one_of(&["a"], true)),
     ];
     for (ends, alone_here, with) in rows {
         let mut made = after(&kept, &last, &["shared.ts"], ends);
