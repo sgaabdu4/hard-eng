@@ -83,10 +83,29 @@ for (const el of document.querySelectorAll("body *")) {
   const s = getComputedStyle(el);
   if (readable(el, s) || drawnBox(el, s) || isMedia(el)) climb(el);
 }
+const moving = new Set(document.getAnimations().filter((a) => a.playState === "running" && a.effect).map((a) => a.effect.target));
+const hasSize = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+const hasText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+const setContent = (s) => !/^(none|normal)$/.test(s.content);
+const ringed = (s) => s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0 && !CLEAR.test(s.outlineColor);
+const draws = (s) => s.visibility !== "hidden" && (inked(s) || edged(s) || ringed(s) || s.borderImageSource !== "none" || s.backdropFilter !== "none");
+const UNKNOWN = [
+  (el) => el === document.body,
+  (el) => el.shadowRoot !== null,
+  (el, s) => s.display === "contents",
+  (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return setContent(s) && s.display !== "none" && s.visibility !== "hidden" && (s.content !== '""' || draws(s)); }),
+  (el, s) => draws(s) && el.checkVisibility(VISIBLE) && (hasSize(el) || s.display === "inline" || s.boxShadow !== "none"),
+  (el, s) => hasText(el) && el.checkVisibility(VISIBLE) && (seen(el) ? s.textShadow !== "none" || !CLEAR.test(s.webkitTextFillColor) || parseFloat(s.webkitTextStrokeWidth) > 0 : s.overflow === "visible" && s.clip === "auto" && !CLEAR.test(s.color)),
+  (el, s) => s.display === "list-item" && (s.listStyleType !== "none" || s.listStyleImage !== "none"),
+  (el, s) => setContent(s) || el.localName === "audio",
+  (el) => moving.has(el),
+];
+const rendered = (el) => { let n = el; while (n && getComputedStyle(n).display === "contents") n = n.parentElement; return !n || n.checkVisibility(); };
+const unknown = (region) => [region, ...region.querySelectorAll("*")].some((el) => { const s = getComputedStyle(el); return rendered(el) && UNKNOWN.some((paints) => paints(el, s)); });
 const busy = {}, busyCounts = {};
 for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
-  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el);
+  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || unknown(el);
 }
 const first = window.__heFirst || { marks: null, words: new WeakMap() };
 const headings = {}, headingCounts = {};
@@ -240,7 +259,7 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
 
 
 def empty_busy(held: Frame) -> list[Finding]:
-    """Each busy region of the held page's first screen that paints nothing."""
+    """Each busy region of the held page's first screen that paints nothing; a thing that the script cannot judge (`UNKNOWN`) counts as painted."""
     if not held.get("holds"):
         return []
     busy = cast(dict[str, bool], held["busy"])
