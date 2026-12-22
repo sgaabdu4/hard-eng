@@ -1934,7 +1934,7 @@ fn a_download_follows_each_redirect_status_and_only_to_a_safe_address() -> Resul
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 9] = [
+const LINK_ROWS: [(&str, &[&str], bool); 12] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -1982,6 +1982,21 @@ const LINK_ROWS: [(&str, &[&str], bool); 9] = [
         "a longer relation type",
         &["<https://example.invalid/2>; rel=\"nextpage\""],
         false,
+    ),
+    (
+        "an escaped quote in another parameter",
+        &["<https://example.invalid/2>; title=\"a\\\"b\"; rel=\"next\""],
+        true,
+    ),
+    (
+        "text after the address that is not a parameter",
+        &["<https://example.invalid/2> x; rel=\"next\""],
+        false,
+    ),
+    (
+        "a bare next before a second link",
+        &["<https://example.invalid/2>; rel=next, <https://example.invalid/9>; rel=\"last\""],
+        true,
     ),
 ];
 

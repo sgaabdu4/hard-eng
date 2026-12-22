@@ -460,9 +460,11 @@ impl Host {
         let next = match side {
             Side::Signed => "-",
             Side::Api
-                if header("link").is_some_and(|link| {
-                    link.split(',').any(|part| part.contains("rel=\"next\""))
-                }) =>
+                if response
+                    .headers()
+                    .get_all("link")
+                    .iter()
+                    .any(|value| value.to_str().is_ok_and(link_names_next)) =>
             {
                 "next yes"
             }
@@ -605,6 +607,83 @@ impl Host {
             ))),
         }
     }
+}
+
+type Reader<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+fn link_names_next(value: &str) -> bool {
+    let mut text = value.chars().peekable();
+    loop {
+        skip(&mut text, |c| c.is_ascii_whitespace() || c == ',');
+        if text.next() != Some('<') || !text.by_ref().any(|c| c == '>') {
+            return false;
+        }
+        match link_rel(&mut text) {
+            None => return false,
+            Some(rel)
+                if rel
+                    .split_ascii_whitespace()
+                    .any(|kind| kind.eq_ignore_ascii_case("next")) =>
+            {
+                return true;
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+fn link_rel(text: &mut Reader) -> Option<String> {
+    let mut rel = None;
+    loop {
+        skip(text, |c| c.is_ascii_whitespace());
+        match text.next() {
+            Some(';') => {}
+            Some(',') | None => return Some(rel.unwrap_or_default()),
+            Some(_) => return None,
+        }
+        skip(text, |c| c.is_ascii_whitespace());
+        let name = take(text, token_char);
+        skip(text, |c| c.is_ascii_whitespace());
+        let value = if text.next_if_eq(&'=').is_some() {
+            skip(text, |c| c.is_ascii_whitespace());
+            parameter(text)?
+        } else {
+            String::new()
+        };
+        if rel.is_none() && name.eq_ignore_ascii_case("rel") {
+            rel = Some(value);
+        }
+    }
+}
+
+fn parameter(text: &mut Reader) -> Option<String> {
+    if text.next_if_eq(&'"').is_none() {
+        return Some(take(text, token_char));
+    }
+    let mut value = String::new();
+    loop {
+        match text.next()? {
+            '"' => return Some(value),
+            '\\' => value.push(text.next()?),
+            other => value.push(other),
+        }
+    }
+}
+
+fn token_char(c: char) -> bool {
+    !(c.is_ascii_whitespace() || matches!(c, '=' | ';' | ',' | '"'))
+}
+
+fn skip(text: &mut Reader, wanted: fn(char) -> bool) {
+    while text.next_if(|c| wanted(*c)).is_some() {}
+}
+
+fn take(text: &mut Reader, wanted: fn(char) -> bool) -> String {
+    let mut found = String::new();
+    while let Some(c) = text.next_if(|c| wanted(*c)) {
+        found.push(c);
+    }
+    found
 }
 
 fn safe_redirect(location: &str, loopback: bool) -> bool {
