@@ -1668,7 +1668,7 @@ fn a_conflict_that_no_known_change_touches_leaves_out_what_is_proved_not_to_be_t
 #[test]
 fn a_list_of_causes_refuses_each_form_that_no_answer_has() {
     let long = "a".repeat(129);
-    let rows: [(&[&str], bool, bool, bool); 14] = [
+    let rows: [(&[&str], bool, bool, bool); 18] = [
         (&[], false, false, false),
         (&[], true, false, true),
         (&["a"], false, false, true),
@@ -1681,6 +1681,10 @@ fn a_list_of_causes_refuses_each_form_that_no_answer_has() {
         (&["", "a"], true, false, false),
         (&["a", "b c"], false, false, false),
         (&["a", "b\u{200b}"], false, false, false),
+        (&["a", "-b"], false, false, false),
+        (&["a", "b:c"], false, false, false),
+        (&["a", "b\n"], false, false, false),
+        (&["a", "é"], false, false, false),
         (&["a", &long], false, false, false),
         (&["a", "b", "c"], false, true, true),
     ];
@@ -2014,6 +2018,36 @@ fn a_member_that_is_known_to_pass_on_this_base_alone_clears_the_base() {
 }
 
 #[test]
+fn a_member_that_joins_this_base_as_its_own_tree_passes_here_without_a_check() {
+    let kept = [(member("a", &["a.ts"]), true)];
+    let last = member("b", &["b.ts"]);
+    let mut made = after(&kept, &last, &["moved.ts"], &Last::Fails);
+    assert_eq!(named(&kept, &last, &made), Some(one_of(&["a"], true)));
+    made.joins.insert(onto("base", "b"), tree("alone-b"));
+    assert_eq!(named(&kept, &last, &made), Some(With::Member("a".into())));
+}
+
+#[test]
+fn an_object_name_holds_only_lower_case_hex_digits_at_every_place() {
+    let (_, members, made) = ready_pair();
+    for length in [40, 64] {
+        for place in [0, 1, length / 2, length - 1] {
+            for byte in 0..=127_u8 {
+                let mut text = vec![b'a'; length];
+                text[place] = byte;
+                let base = Base {
+                    commit: text.into_iter().map(char::from).collect(),
+                    ..base()
+                };
+                let refused = matches!(next(&base, &members, &made), Answer::Refused(_));
+                let hex = byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+                assert_eq!(refused, !hex, "{length} {place} {byte}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_passed_check_of_a_members_own_tree_is_no_fault() {
     let (base, members, mut made) = ready_pair();
     made.checks.insert(id("alone-b"), Checked::Passed);
@@ -2059,6 +2093,23 @@ fn one_bad_text_before_a_good_one_is_refused() {
             subject: Subject::Check { place: 2 },
             fault: Fault::BadName,
         }])
+    );
+    let (base, members, mut made) = ready_pair();
+    let bad_first = vec![String::new(), "x.ts".into()];
+    made.moves
+        .insert(moved("old-base", "base-2"), bad_first.clone());
+    made.joins
+        .insert(onto("base", "b"), Joined::Conflict { paths: bad_first });
+    let bad_path = |subject| Refusal {
+        subject,
+        fault: Fault::BadPath,
+    };
+    assert_eq!(
+        next(&base, &members, &made),
+        Answer::Refused(vec![
+            bad_path(Subject::Move { place: 2 }),
+            bad_path(Subject::Join { place: 3 }),
+        ])
     );
 }
 
