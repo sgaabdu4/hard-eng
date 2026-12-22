@@ -48,25 +48,26 @@ impl fmt::Display for Fault {
     fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Fault::NoGit => out.write_str(
-                "the program cannot start git here; put a git from outside this folder first on PATH and run again",
+                "the program cannot start git; put a git that starts, from outside this folder, first on PATH and run again",
             ),
             Fault::NoFolder => out.write_str(
-                "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again",
+                "the program cannot make its temporary folder; set TMPDIR to a folder with space that the program can write to, and run again",
             ),
             Fault::NotPrepared => out.write_str(
                 "git cannot make an empty repository in the folder for temporary files; `git init --bare --object-format=sha1` in a new folder there shows the reason",
             ),
-            Fault::NoRepository => out.write_str("git cannot read a repository in this folder"),
+            Fault::NoRepository => out.write_str("there is no git repository here that the program can open; give the folder of a repository, with the rights to read it, and run again"),
             Fault::Refused => out.write_str(
-                "git refuses the repository in this folder; `git status` there shows the reason",
+                "git refuses the repository in this folder; `git status` there shows the reason, or no fault when git trusts the folder only through an environment variable: then put safe.directory into a settings file of git and run again",
             ),
             Fault::BadCommit(commit) => write!(
                 out,
                 "{commit} is not named by 40 or 64 lower-case hex digits"
             ),
-            Fault::NotLocal(commit) => {
-                write!(out, "the local store gives no commit for {commit}")
-            }
+            Fault::NotLocal(commit) => write!(
+                out,
+                "git reads no commit by the id of {commit}; if the id is not the whole id of a commit, give that id; if the clone does not have the commit, fetch it; if the object is damaged, make a new whole clone; then run again"
+            ),
             Fault::NoMergeBase(commit) => {
                 write!(out, "{commit} and the base commit share no commit")
             }
@@ -76,11 +77,11 @@ impl fmt::Display for Fault {
             ),
             Fault::Unread(commit) => write!(
                 out,
-                "git cannot read every commit and tree for {commit}; the clone may not hold the whole history or may have lost an object, so fetch the whole history and run again"
+                "git cannot read every commit and tree for {commit}; if the clone does not hold the whole history, fetch it; if an object is missing or damaged, make a new whole clone; then run again"
             ),
             Fault::NotJoined(commit) => write!(
                 out,
-                "git cannot join {commit}; this needs Git 2.45 or later and every object of the commit"
+                "git cannot join {commit}; if git is older than 2.45, update it; if an object is missing or damaged, make a new whole clone; if git cannot write to the objects of the clone, give it the rights and the space; then run again"
             ),
         }
     }
@@ -104,6 +105,7 @@ impl Batch {
                 NotOpened::NoRepository => Fault::NoRepository,
                 NotOpened::Refused => Fault::Refused,
                 NotOpened::NoFolder => Fault::NoFolder,
+                NotOpened::NotPrepared => Fault::NotPrepared,
                 NotOpened::NoGit => Fault::NoGit,
             };
             let heads = ready.iter().enumerate();

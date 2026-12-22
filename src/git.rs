@@ -1,7 +1,9 @@
 use crate::booking::Hashing;
 use crate::forms;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, OnceLock};
@@ -1502,6 +1504,7 @@ pub(crate) enum NotOpened {
     NoRepository,
     Refused,
     NoFolder,
+    NotPrepared,
 }
 
 /// Git in a bare folder of its own that shares only the objects of a repository. No setting and no
@@ -1515,7 +1518,8 @@ pub(crate) struct ObjectGit {
 impl ObjectGit {
     /// Only this step starts Git in the clone, to find the objects and the length of their ids.
     pub(crate) fn open(root: &Path) -> Result<ObjectGit, NotOpened> {
-        if !root.is_dir() {
+        let can_enter = !root.as_os_str().is_empty() && root.join(".").is_dir();
+        if !can_enter {
             return Err(NotOpened::NoRepository);
         }
         let program = trusted_git(root).map_err(|_| NotOpened::NoGit)?;
@@ -1533,11 +1537,11 @@ impl ObjectGit {
                 NotOpened::Refused
             });
         }
-        let text = utf8(&output.stdout).map_err(|_| NotOpened::Refused)?;
-        let (format, common) = text
-            .strip_suffix('\n')
-            .and_then(|text| text.split_once('\n'))
-            .ok_or(NotOpened::Refused)?;
+        // The path of a repository can hold any byte. Git refuses a format that is not its own word.
+        let mut words = output.stdout.splitn(2, |byte| *byte == b'\n');
+        let format = words.next().and_then(|word| std::str::from_utf8(word).ok());
+        let common = words.next().unwrap_or_default();
+        let common = OsStr::from_bytes(common.strip_suffix(b"\n").unwrap_or(common));
         let folder =
             crate::work::TempFolder::create("hard-eng-objects").map_err(|_| NotOpened::NoFolder)?;
         let args = [
@@ -1546,9 +1550,9 @@ impl ObjectGit {
             "--bare",
             "--template=",
             "--object-format",
-            format,
+            format.unwrap_or_default(),
         ];
-        finished(closed_git(&program, folder.path()), &args).map_err(|_| NotOpened::NoFolder)?;
+        finished(closed_git(&program, folder.path()), &args).map_err(|_| NotOpened::NotPrepared)?;
         Ok(ObjectGit {
             program,
             objects: Path::new(common).join("objects"),
