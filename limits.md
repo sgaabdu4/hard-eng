@@ -17,7 +17,6 @@
 - `bun test` also reads settings files that the type job does not read: a `jsconfig.json`, a root `tsconfig.json`, a `tsconfig.json` in a folder with no `package.json`, and the `paths` and `baseUrl` of an installed package. A fault in one of them, also in a test fixture, makes the test and coverage jobs run again in each `verify`. The pass line names the file and the step. An installed file cannot be repaired for long, so its package must change.
 
 - A settings file must be plain JSON with comments and trailing commas: double quotes, standard escapes and numbers, and no name two times in one object. Bun accepts more forms. The program refuses those, because the tools can read them in different ways.
-- The program also judges a settings file whose name has other letter case, such as `Tsconfig.json`. The pinned Bun on Linux does not read such a file, so a fault in it makes the tests run again for nothing. A disk that ignores letter case can open it.
 
 - Each text in a settings file must be a path inside the repository and outside `.git`, except for the names in the table of `src/tsc.rs`. So a text that is no path but looks like one, such as a value that starts with `/`, is refused too.
 

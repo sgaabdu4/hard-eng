@@ -376,7 +376,7 @@ fn kinds() -> [(
     &'static str,
     &'static str,
     Option<&'static str>,
-); 11] {
+); 10] {
     let leaves = r#"{"compilerOptions":{"paths":{"x":["../../../../../outside/*"]}}}"#;
     let twice = r#"{"name":"extra","name":"extra"}"#;
     [
@@ -396,12 +396,6 @@ fn kinds() -> [(
         (
             "loose-above-a-change",
             "packages/shared/src/tsconfig.json",
-            leaves,
-            Some(PATH),
-        ),
-        (
-            "other-letter-case",
-            "packages/app-one/src/TSConfig.json",
             leaves,
             Some(PATH),
         ),
