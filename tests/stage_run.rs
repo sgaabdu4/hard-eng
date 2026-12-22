@@ -607,14 +607,8 @@ fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
     })
 }
 
-fn reported(
-    repo: &Repo,
-    world: World,
-    push: &Push,
-    listed: Option<Vec<&'static str>>,
-) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
-    let limits = world.limits;
-    let fake = serve(move |seen, port| {
+fn serve_world(world: World) -> std::io::Result<fake_host::Fake> {
+    serve(move |seen, port| {
         let path = seen.target.split('?').next().unwrap_or("");
         let found = |value: &Option<Value>| value.as_ref().map_or_else(Reply::missing, Reply::json);
         let zip = path
@@ -643,7 +637,17 @@ fn reported(
             pause: world.pause,
             ..reply
         }
-    })?;
+    })
+}
+
+fn reported(
+    repo: &Repo,
+    world: World,
+    push: &Push,
+    listed: Option<Vec<&'static str>>,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    let limits = world.limits;
+    let fake = serve_world(world)?;
     let host = Host::new(fake.address(), true, TOKEN.into()).limited(limits);
     let place = Place {
         top: &repo.root,
@@ -2015,5 +2019,122 @@ fn a_wrong_flag_gives_the_usage_on_stderr_alone_and_exit_2() -> Result<(), Box<d
         "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]\n"
     );
     assert!(!output.exists());
+    Ok(())
+}
+
+fn stage_binary(
+    repo: &Repo,
+    world: World,
+    dir: &Path,
+    keep: &str,
+) -> Result<(Option<i32>, String, String), Box<dyn Error>> {
+    let fake = serve_world(world)?;
+    let event = dir.join("event.json");
+    std::fs::write(
+        &event,
+        json!({"before": repo.before, "after": repo.pushed}).to_string(),
+    )?;
+    let project = repo.root.join("proj");
+    let mut command = hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), dir);
+    command
+        .args(["stage", "--root"])
+        .arg(&project)
+        .args([
+            "--base",
+            &repo.before,
+            "--base-branch",
+            BRANCH,
+            "--keep",
+            keep,
+        ])
+        .env("GITHUB_EVENT_PATH", &event);
+    for (name, value) in [
+        ("GITHUB_ACTIONS", "true".to_owned()),
+        ("GITHUB_EVENT_NAME", "push".to_owned()),
+        ("GITHUB_REF", format!("refs/heads/{BRANCH}")),
+        ("GITHUB_REPOSITORY", REPO.to_owned()),
+        ("GITHUB_RUN_ID", "300".to_owned()),
+        ("GITHUB_SHA", repo.pushed.clone()),
+        ("GITHUB_API_URL", fake.address()),
+        ("GITHUB_TOKEN", TOKEN.to_owned()),
+    ] {
+        command.env(name, value);
+    }
+    let out = command.output()?;
+    Ok((
+        out.status.code(),
+        String::from_utf8(out.stdout)?,
+        String::from_utf8(out.stderr)?,
+    ))
+}
+
+#[test]
+fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_cap()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-binary-push")?;
+    let (head, before, tree, pushed) = (&repo.head, &repo.before, &repo.tree, &repo.pushed);
+    let dir = scratch::scratch("stage-run-binary-push-files")?;
+    let (code, out, err) = stage_binary(&repo, whole_world(&repo)?, &dir, "keep")?;
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let want = [
+        "stage: base-push".to_owned(),
+        "pushed commits: 1, the first parent below them is before: yes".to_owned(),
+        format!("pushed tree: {tree}"),
+        "requests of the pushed commit: 1".to_owned(),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+        format!("candidate: {head}"),
+        "compare of before and the request head: status ahead, merge base is before: yes".to_owned(),
+        "runs of the request head: 1".to_owned(),
+        "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".to_owned(),
+        "jobs of run 200 attempt 1: 0".to_owned(),
+        "archives of run 200: 3".to_owned(),
+        "archive check attempt 1: read, 2 files, 1 records".to_owned(),
+        "archive verify attempt 1: expired".to_owned(),
+        "jobs: not read".to_owned(),
+        "kept: 7 replies, 0 not kept".to_owned(),
+        "parts: check run, verify run".to_owned(),
+    ];
+    assert_eq!(out, format!("{}\n", want.join("\n")));
+    let zip = "/repos/owner/name/actions/artifacts/11/zip";
+    assert_eq!(
+        std::fs::read_to_string(dir.join("keep/index.tsv"))?,
+        [
+            format!("0001\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\t200\tnext no\t0001.body"),
+            format!("0002\t/repos/owner/name/compare/{before}...{head}?per_page=1\t200\tnext no\t0002.body"),
+            format!("0003\t/repos/owner/name/actions/runs?head_sha={head}&event=pull_request&per_page=100\t200\tnext no\t0003.body"),
+            "0004\t/repos/owner/name/actions/runs/200/attempts/1/jobs?per_page=100\t200\tnext no\t0004.body".to_owned(),
+            "0005\t/repos/owner/name/actions/runs/200/artifacts?per_page=100\t200\tnext no\t0005.body".to_owned(),
+            format!("0006\t{zip}\t302\tnext no\t-"),
+            format!("0007\tsigned:{zip}\t200\t-\t0007.body"),
+            String::new(),
+        ]
+        .join("\n")
+    );
+    assert_eq!(std::fs::read(dir.join("keep/0007.body"))?, archive(&repo)?);
+    for entry in std::fs::read_dir(dir.join("keep"))? {
+        let bytes = std::fs::read(entry?.path())?;
+        let holds = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
+        assert!(!holds(TOKEN.as_bytes()) && !holds(b"/blob/"));
+    }
+
+    let mut large = whole_world(&repo)?;
+    large.pulls = Some(Value::String("a".repeat(64 * 1024 * 1024)));
+    let (code, out, err) = stage_binary(&repo, large, &dir, "keep-large")?;
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let want = [
+        "stage: base-push".to_owned(),
+        "pushed commits: 1, the first parent below them is before: yes".to_owned(),
+        format!("pushed tree: {tree}"),
+        "requests of the pushed commit: not read".to_owned(),
+        "jobs: not read".to_owned(),
+        "stage: refused, byte-limit".to_owned(),
+        "kept: 1 replies, 0 not kept".to_owned(),
+        "parts: check run, verify run".to_owned(),
+    ];
+    assert_eq!(out, format!("{}\n", want.join("\n")));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("keep-large/index.tsv"))?,
+        format!("0001\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\tover-cap\t-\t-\n")
+    );
     Ok(())
 }
