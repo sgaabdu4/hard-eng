@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import cast
 
 from gate_config import JsonObject
-from run_recap import ERROR, FAILED, NOT_RUN, PASSED, SKIPPED
 
 WHITESPACE_RUN = re.compile(r"\s+")
 FLUTTER_FAILURE = "Test failed. See exception logs above"
@@ -182,6 +181,8 @@ def dart_json_verdict(output: str) -> str | None:
 
 def dart_test_state(output: str, exact: str, in_file: Callable[[str], bool]) -> str:
     """The result of one named test in the events of a finished run."""
+    from run_recap import ERROR, FAILED, NOT_RUN, PASSED, SKIPPED
+
     suites: dict[object, str] = {}
     tests: dict[object, tuple[str, str]] = {}
     seen: set[str] = set()
