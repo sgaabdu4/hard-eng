@@ -209,24 +209,33 @@ impl Batch {
     }
 
     /// The paths of a conflict do not prove its cause when another member changes how Git joins
-    /// them. One member is the proved cause only when it alone conflicts with the member set aside.
+    /// them. Each member in a proved cause must alone have a conflict with the member set aside.
+    /// The decision proves the base only by its own join with that member.
     fn proved(&mut self, kept: &[Branch], mut one: Aside) -> Result<Aside, Fault> {
-        let (Cause::Paths(_), With::Member(name)) = (&one.cause, &one.with) else {
+        let causes = match (&one.cause, &one.with) {
+            (Cause::Paths(_), With::Member(name)) => vec![name.clone()],
+            (Cause::Paths(_), With::Each(causes)) => causes.members().to_vec(),
+            _ => return Ok(one),
+        };
+        let place = |branch: &Branch| self.members.iter().position(|one| one.branch == *branch);
+        let Some(last) = place(&one.member).map(|place| self.members[place].clone()) else {
             return Ok(one);
         };
-        if self.conflict_alone(name, &one.member)? {
-            return Ok(one);
-        }
-        let place = |branch: &Branch| self.members.iter().position(|one| one.branch == *branch);
         let earlier = kept.iter().filter(|kept| place(kept) < place(&one.member));
-        let names = earlier.map(|kept| kept.name.clone()).collect();
-        if let Some(possible) = Possible::new(names, false) {
-            one.with = With::OneOf(possible);
+        let earlier = earlier.map(|kept| kept.name.clone()).collect();
+        for cause in causes {
+            if !self.conflict_alone(&cause, &last)? {
+                if let Some(possible) = Possible::new(earlier, self.base_is_possible(&last)) {
+                    one.with = With::OneOf(possible);
+                }
+                break;
+            }
         }
         Ok(one)
     }
 
-    fn conflict_alone(&mut self, cause: &str, last: &Branch) -> Result<bool, Fault> {
+    /// The conflict of the pair must have a path that is not already in conflict with the base.
+    fn conflict_alone(&mut self, cause: &str, last: &Member) -> Result<bool, Fault> {
         let causes = self.members.iter().find(|one| one.branch.name == cause);
         let Some(cause) = causes.cloned() else {
             return Ok(false);
@@ -234,18 +243,44 @@ impl Batch {
         let onto = if cause.own_base == self.base.tree {
             cause.tree
         } else {
-            let alone = Join {
-                onto: self.base.tree.clone(),
-                member: cause.branch,
-            };
-            match self.pair(alone)? {
+            match self.pair(self.on_base(&cause))? {
                 Joined::Tree(tree) => tree,
                 Joined::Conflict { .. } => return Ok(false),
             }
         };
-        let member = last.clone();
-        let joined = self.pair(Join { onto, member })?;
-        Ok(matches!(joined, Joined::Conflict { .. }))
+        let member = last.branch.clone();
+        let Joined::Conflict { paths } = self.pair(Join { onto, member })? else {
+            return Ok(false);
+        };
+        Ok(match self.facts.joins.get(&self.on_base(last)) {
+            Some(Joined::Conflict { paths: of_base }) => {
+                paths.iter().any(|path| !of_base.contains(path))
+            }
+            _ => true,
+        })
+    }
+
+    fn on_base(&self, member: &Member) -> Join {
+        Join {
+            onto: self.base.tree.clone(),
+            member: member.branch.clone(),
+        }
+    }
+
+    /// As in the decision: the base moved under the member, and no check of the two alone passed.
+    fn base_is_possible(&self, last: &Member) -> bool {
+        let moved = Move {
+            from: last.own_base.clone(),
+            to: self.base.tree.clone(),
+        };
+        let passed = match self.facts.joins.get(&self.on_base(last)) {
+            Some(Joined::Tree(tree)) => {
+                self.members.iter().any(|one| one.tree == *tree)
+                    || self.facts.checks.get(tree) == Some(&Checked::Passed)
+            }
+            _ => false,
+        };
+        self.facts.moves.contains_key(&moved) && !passed
     }
 
     fn pair(&mut self, join: Join) -> Result<Joined, Fault> {
