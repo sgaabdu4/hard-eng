@@ -1592,6 +1592,7 @@ fn check_each_text_field(text: &str, reasons: &[Reason]) -> usize {
     let found = faults_of_each_text_field(text);
     for (field, faults) in &found {
         let named = match *field {
+            "id" => Some((Reason::NotName, ["a", "Z", "0"].as_slice())),
             "proof.test" => Some((Reason::NotTestName, ["a", "Z", "0", "-9-"].as_slice())),
             _ => None,
         };
@@ -2003,8 +2004,11 @@ fn a_text_with_a_stray_control_character_gives_no_value() {
     for bad in &mut shape.rows {
         change(&mut bad.outer, "id", &quoted("dup\0"));
     }
-    let stray = faulty(vec![fault("id", Reason::StrayControl)]);
-    assert_eq!(read(&shape, Moment::Verify).rows, [stray.clone(), stray]);
+    let refused = faulty(vec![fault("id", Reason::NotName)]);
+    assert_eq!(
+        read(&shape, Moment::Verify).rows,
+        [refused.clone(), refused]
+    );
 }
 
 #[test]
@@ -2213,7 +2217,7 @@ fn a_shared_id_names_the_first_row_that_holds_it() {
 fn a_text_that_equals_the_id_of_another_row_is_not_shared() {
     let mut told = row("test", "told");
     change(&mut told.outer, "text", &quoted("first"));
-    let shape = file(vec![row("test", "first"), told, row("rule", "first claim")]);
+    let shape = file(vec![row("test", "first"), told, row("rule", "first-claim")]);
     assert_eq!(read(&shape, Moment::Verify).verdict, Verdict::Ready);
 }
 
@@ -2304,4 +2308,36 @@ fn every_character_passes_or_is_refused_in_a_test_name_by_printable_ascii() {
     assert_eq!(first, ('!'..='~').collect());
     assert_eq!(last, first);
     assert_eq!(middle, (' '..='~').collect());
+}
+
+#[test]
+fn a_row_id_outside_the_name_form_is_refused() {
+    let longest = "a".repeat(128);
+    let too_long = "a".repeat(129);
+    let bad = [
+        "\tb",
+        "my row",
+        "a:b",
+        "\u{e9}1",
+        "a\u{200b}",
+        "-a",
+        " a",
+        "a ",
+        "...",
+        too_long.as_str(),
+    ];
+    let good = ["a", "0", "a/b@c#d=e+f_g.h-", longest.as_str()];
+    check_name_field("id", &bad, &good, &Reason::NotName);
+}
+
+#[test]
+fn every_character_passes_or_is_refused_in_a_row_id_by_the_closed_set() {
+    let row_of = |text: &str| format!(r#"{{"id":{text}}}"#);
+    let passed = passed_in_a_field("id", &Reason::NotName, row_of);
+    let sorted = |text: &str| text.chars().collect::<BTreeSet<_>>();
+    let words = sorted(NAME_CHARACTERS.trim_end_matches("._-/+@#="));
+    let [alone, first, last, middle] = passed.map(|text| sorted(&text));
+    assert_eq!((alone, first), (words.clone(), words));
+    assert_eq!(last, sorted(NAME_CHARACTERS));
+    assert_eq!(middle, last);
 }
