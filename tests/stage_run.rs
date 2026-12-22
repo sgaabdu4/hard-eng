@@ -1357,3 +1357,33 @@ fn a_base_branch_name_is_refused_for_each_character_outside_the_closed_set_at_ea
         wrong.iter().take(20).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn the_stage_command_outside_actions_says_none_and_writes_run_for_both_parts()
+-> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch("stage-run-command")?;
+    let output = dir.join("output");
+    let out =
+        hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), Path::new("."))
+            .args([
+                "stage",
+                "--root",
+                ".",
+                "--base",
+                B40,
+                "--base-branch",
+                BRANCH,
+            ])
+            .env("GITHUB_OUTPUT", &output)
+            .output()?;
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout)?,
+        "stage: none, not-actions\nparts: check run, verify run\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&output)?,
+        hard_eng::stage_run::OUTPUTS
+    );
+    Ok(())
+}

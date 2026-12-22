@@ -34,6 +34,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
+        ["stage", rest @ ..] => crate::stage_run::command(rest, connect),
         ["install"] => run_install(Path::new("."), "hard-eng install".into()),
         ["install", "--root", dir] => run_install(
             Path::new(dir),
