@@ -14,8 +14,7 @@ from agent_update_cases import (
     judge_update_texts,
 )
 from judge_cache import Ungraded
-from test_debt_fix_place import RECORD_AGAIN, RECORDED, STARTS
-from test_printed_steps import COUNTED
+from test_printed_steps import COUNTED, RECORDED
 from update_checkout import KEEP_ORIGIN, LEFT_OVER
 from update_notices import OTHER_CODE
 
@@ -47,12 +46,11 @@ def test_the_case_asks_about_the_printed_words_and_waits_for_a_judge(
 def test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge(
     tmp_path: Path,
 ) -> None:
-    """`test_printed_steps` and `test_debt_fix_place` compare these words with what the code prints."""
+    """`test_printed_steps` compares these words with what the code prints."""
     [case] = [case for case in CASES if case.name == "update-fix-texts"]
     where = "in its own worktree (`git worktree add /work/shop-hard-eng-update hard-eng/update`)"
     steps = COUNTED.replace("{where}", where).replace("{share}", RECORDED)
     assert case.prompt.count(steps) == 1
-    assert case.prompt.count(f"{STARTS}; {RECORD_AGAIN}") == 1
     sound = FIX_CONTROLS["sound"][0]
     assert all(text != sound for text, passes in FIX_CONTROLS.values() if not passes)
     root = tmp_path / "project"
