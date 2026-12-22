@@ -252,9 +252,9 @@ N/A — no screen changes; only printed lines of a command.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the build has not started.
+Evidence: Pending — the build is done, and the review through `challenge`, the hook work tool and the judge run wait for the coordinator. Done on 22 Dec 2026: on the unchanged code 47 of the 96 tests of `tests/test_update_release_order.py` failed, and all 18 tests of a repair in `tests/test_printed_steps.py`. Before the rebase, on the final code: static 5, quick 7 and rest 22 passed; the four changed test files passed with `CI=true` (159 tests); the 27 other test files that reach a changed function passed (1,103 tests), with no changed number in the 13 counted cases. The count of compiled patterns and of loaded project modules is equal to the base for `update_checkout`, `update_runner`, `update_pr`, `update_notices`, `agent_hooks` and `gate_runner`.
 E2E: N/A — no user journey; the tests run the real `git` against a local remote.
-Real service: Required — the Hard Eng repository on GitHub: one real run of the order question for two published releases, in both directions. The function ran one time before the build and gave the right answer in both directions; it runs again on the final code.
+Real service: Required — the Hard Eng repository on GitHub: one real run of the order question for two published releases, in both directions. The function gave the right answer in both directions, one time before the build and one time on the built code (2.1 and 1.5 seconds). The cache was removed after that, and `revision_follows` itself did not change.
 AI calls: N/A — no model call in the changed code.
 Retro: Pending — for each of the three faults from develop, the regression test is the prevention at the tests gate; no new rule text and no new check.
 
