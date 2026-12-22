@@ -249,12 +249,19 @@ def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
 
 
 def fix_steps(root: Path) -> str:
+    from debt_change import base_record, own_record
+    from debt_update import base_fix
+
     base = update_base(root)
-    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
+    tip = f"origin/{base}"
+    again = f"After it merges, run `{UPDATE_COMMAND}` again."
+    if own_record(root, tip) is None:
+        if base_record(root, tip) is not None:
+            return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
         return (
             f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
             f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
-            f"be committed on {UPDATE_BRANCH}): fix other checks on {base}. {BASE_FIRST} Then run `{UPDATE_COMMAND}` again."
+            f"be committed on {UPDATE_BRANCH}): fix other checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
         )
     existing, unavailable = publishing_checkout(root)
     if unavailable is not None:
@@ -265,10 +272,10 @@ def fix_steps(root: Path) -> str:
         else f"in its own worktree (`git worktree add {root.parent / f'{root.name}-hard-eng-update'} {UPDATE_BRANCH}`)"
     )
     return (
-        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
-        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
-        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
-        f"(or they count against {DEBT_FILE}). The next update can reuse a clean linked checkout."
+        f"Fix its checks on branch {UPDATE_BRANCH} only with clean non-schema `environments/*.json` fixes for "
+        f"HE-ENV-CONFIG and their plan, which leave the {DEBT_FILE} schedules uncounted: commit them {where}, "
+        f"then run `{UPDATE_COMMAND}` from that worktree to push them. Fix other checks on {base} first, "
+        f"{base_fix(root, tip)}. {again}"
     )
 
 
@@ -934,7 +941,7 @@ def _publish_pull_request(root: Path, base: str, title: str, merge: bool) -> int
             title,
             BODY,
             merge,
-            fix_steps(root),
+            lambda: fix_steps(root),
             UPDATE_COMMAND,
         )
     pull = open_pull(root)
