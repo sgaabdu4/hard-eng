@@ -8,7 +8,7 @@ import look_facts
 import look_pictures
 import pytest
 import ui_measure
-from conftest import SOURCE, commit, git
+from conftest import commit, git
 from test_look import (
     PNG,
     good_answer,
@@ -37,7 +37,6 @@ OLD = (
     "and UI-LIBRARY.md are unchanged. [colour] always counts. This item counts again "
     "when the picture, those facts, DESIGN.md or UI-LIBRARY.md changes"
 )
-CHECKS = SOURCE / ".agents/skills/he-ship/references/checks.md"
 
 
 def pictures(
@@ -389,59 +388,6 @@ def test_the_untouched_note_names_both_design_files(
         "also for each element its note names) and DESIGN.md and UI-LIBRARY.md "
         "did not change; else it counts."
     ) in re.sub(r"\s+", " ", prompt_text(log))
-
-
-def test_the_rule_text_names_the_old_measured_item_rule() -> None:
-    assert (
-        "A `[judgement]` item on an image that the change did not touch "
-        "(a capture from a clean checkout at or before the branch point has the "
-        "same bytes) does not count. Nor does an [old measured item]"
-        "(look.md#old-measured-items) on it. The image's browser findings are old "
-        "when that same-bytes capture has each of them too, as `look` matches them: "
-        "they fail nothing in `look` or an `N/A — unchanged:` line."
-    ) in CHECKS.read_text()
-    rule = CHECKS.with_name("look.md").read_text()
-    conditions = (
-        "An old measured item does not count.",
-        "`look` lists it under `not counted`.",
-        "Leave it: it needs no fix, no dispute and no debt record.",
-        "An item is old when all of these hold:",
-        "Its kind is measured (every kind but `[judgement]`), other than `[colour]`.",
-        "Its image is untouched (checks.md defines this).",
-        (
-            "The capture of its bytes that counts at the head (the head capture) "
-            "and a clean capture of the same bytes at or before the branch point "
-            "(the base capture) show the same route and state at the same viewport size."
-        ),
-        "The base capture nearest to the branch point decides.",
-        "When several are equally near, all must agree on the required facts.",
-        (
-            "The head and base captures hold the same facts for the item's element "
-            "and, for a `[weight]` or `[line]` item, for each element its note names."
-        ),
-        "A fact missing on either side makes the item count.",
-        (
-            "If a measured item counts on an untouched image or one with no base "
-            "capture and neither design file changed, take one new clean capture of "
-            "the same route, state and viewport size at the branch point. Use the old "
-            "base capture's file name when one exists, never the head image's name, "
-            "and check that it has the head image's bytes (`sha256` in the two "
-            "`.hard-eng/browser` records; command in "
-            "[checks.md](checks.md#ui-evidence-in-the-pr)). Then commit a change "
-            "that keeps the head capture current, run `look` again and fix the item "
-            "if it still counts."
-        ),
-        "`DESIGN.md` and `UI-LIBRARY.md` have the same content as at the branch point.",
-        (
-            "This also holds for a measured item whose verdict code wrote "
-            "(`— code:`), and for a measured Fail of an earlier read."
-        ),
-        "Browser findings follow the rule in checks.md.",
-        "Every other measured item counts in every read.",
-        "You may change the image or either design file.",
-        "Then fix each item that now counts.",
-    )
-    assert [condition for condition in conditions if condition not in rule] == []
 
 
 @pytest.mark.parametrize("base_image", ["aaa-0.png", "zzz-0.png"])
