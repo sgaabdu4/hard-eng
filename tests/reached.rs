@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::graph::{pick, with_dependencies};
+use hard_eng::graph::{Cause, Side, pick, with_dependencies};
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -222,9 +222,17 @@ fn a_dependency_of_the_root_links_each_package() -> Fine {
 
 const REGISTRY: &str = "http://example.invalid/ext.tgz";
 
-fn lock_of(packages: &Value) -> String {
-    json!({"lockfileVersion": 2, "configVersion": 1, "workspaces": {}, "packages": packages})
+fn lock_with(dirs: &[(&str, &str)], packages: &Value) -> String {
+    let mut held = json!({"": {"name": "r"}});
+    for (dir, name) in dirs {
+        held[*dir] = json!({"name": name, "version": "1.0.0"});
+    }
+    json!({"lockfileVersion": 2, "configVersion": 1, "workspaces": held, "packages": packages})
         .to_string()
+}
+
+fn lock_of(packages: &Value) -> String {
+    lock_with(&PACKAGES, packages)
 }
 
 fn entry(info: &Value) -> Value {
@@ -249,9 +257,16 @@ const WRITTEN: &str = r#"{
     },
     "packages/app": {
       "name": "app",
-      "dependencies": {
-        "ext": "1.0.0",
-      },
+      "version": "1.0.0",
+    },
+    "packages/lone": {
+      "name": "lone",
+    },
+    "packages/plain": {
+      "name": "plain",
+    },
+    "packages/shared": {
+      "name": "@f/shared",
     },
   },
   "packages": {
@@ -412,18 +427,21 @@ fn a_lock_that_is_no_plain_file_links_every_package() -> Fine {
 #[test]
 fn a_package_that_one_side_alone_has_keeps_its_links() -> Fine {
     let ext = entry(&json!({"dependencies": {NAME: "^1.0.0"}}));
-    let lock = lock_of(&json!({"ext": ext}));
-    for (route, text) in [("installed", lock), ("root", lock_of(&json!({})))] {
+    for route in ["installed", "root"] {
         for gone in ["base", "head"] {
             let (base, head) = sides(&format!("reached-side-{route}-{gone}"))?;
             let mut root = json!({"name": "r", "workspaces": ["packages/*"]});
             if route == "root" {
                 root["dependencies"] = json!({NAME: "workspace:*"});
+            } else {
+                let is_there = |one: &&(&str, &str)| gone == "base" || one.0 != SHARED;
+                let dirs: Vec<_> = PACKAGES.iter().filter(is_there).copied().collect();
+                let text = lock_with(&dirs, &json!({"ext": ext}));
+                write(&head, "bun.lock", &text)?;
             }
             for side in [&base, &head] {
                 write(side, "package.json", &root.to_string())?;
             }
-            write(&head, "bun.lock", &text)?;
             let side = if gone == "base" { &base } else { &head };
             std::fs::remove_file(side.join(SHARED).join("package.json"))?;
             let result = pick(&base, &head, &[], &[format!("{SHARED}/index.js")]);
@@ -465,4 +483,166 @@ fn installed_packages_with_no_lock_link_every_package() -> Fine {
         assert_eq!(reach(&base, &head), Ok(expected), "{name}");
     }
     Ok(())
+}
+
+fn manifest(name: &str, more: &Value) -> Value {
+    let mut found = json!({"name": name, "version": "1.0.0"});
+    for (key, value) in more.as_object().into_iter().flatten() {
+        found[key] = value.clone();
+    }
+    found
+}
+
+#[test]
+fn a_lock_that_does_not_match_a_manifest_is_refused_with_the_file_named() -> Fine {
+    let (base, head) = sides("reached-old-lock")?;
+    let every = SECTIONS.map(|section| (section, json!({"left": "^1.0.0", "ext": "1.0.0"})));
+    let held: Value = every.into_iter().collect();
+    let with = |section: &str, value: Value| {
+        let mut found = held.clone();
+        found[section] = value;
+        found
+    };
+    let plain = json!({});
+    let mut rows = vec![
+        ("the same", held.clone(), held.clone(), None),
+        (
+            "another order",
+            held.clone(),
+            with("dependencies", json!({"ext": "1.0.0", "left": "^1.0.0"})),
+            None,
+        ),
+        (
+            "an empty section in the lock",
+            json!({"dependencies": {}}),
+            plain.clone(),
+            None,
+        ),
+        (
+            "an empty section",
+            plain.clone(),
+            json!({"devDependencies": {}}),
+            None,
+        ),
+        ("another version", held.clone(), manifest("", &held), None),
+        (
+            "a script",
+            held.clone(),
+            with("scripts", json!({"test": "bun test"})),
+            None,
+        ),
+    ];
+    for section in SECTIONS {
+        for value in [
+            json!({"left": "^1.0.0"}),
+            json!({"left": "^1.0.0", "ext": "2.0.0"}),
+            json!({"left": "^1.0.0", "ext": "1.0.0", "new": "1.0.0"}),
+            json!({}),
+        ] {
+            rows.push((
+                section,
+                held.clone(),
+                with(section, value.clone()),
+                Some(()),
+            ));
+            rows.push((section, with(section, value), held.clone(), Some(())));
+        }
+    }
+    let mut wrong = Vec::new();
+    for dir in ["", APP] {
+        for (name, in_lock, on_disk, refused) in &rows {
+            let own = if dir.is_empty() { "r" } else { "app" };
+            let mut on_disk = on_disk.clone();
+            on_disk["name"] = json!(own);
+            if dir.is_empty() {
+                on_disk["workspaces"] = json!(["packages/*"]);
+            }
+            let file = if dir.is_empty() {
+                "package.json".to_owned()
+            } else {
+                format!("{dir}/package.json")
+            };
+            for side in [&base, &head] {
+                let root = json!({"name": "r", "workspaces": ["packages/*"]});
+                write(side, "package.json", &root.to_string())?;
+                write(side, "packages/app/package.json", r#"{"name":"app"}"#)?;
+                write(side, &file, &on_disk.to_string())?;
+            }
+            let mut lock: Value = serde_json::from_str(&lock_of(&json!({})))?;
+            lock["workspaces"][dir] = manifest(own, in_lock);
+            write(&head, "bun.lock", &lock.to_string())?;
+            let result = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+            let expected: Vec<_> = refused.iter().map(|()| old(&file)).collect();
+            let closure = with_dependencies(&head, &BTreeSet::from([LONE.to_owned()])).err();
+            if result.causes() != expected || closure != expected.first().cloned().map(Some) {
+                wrong.push(format!(
+                    "{file} {name} {on_disk}: {:?} {closure:?}",
+                    result.causes()
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+fn old(path: &str) -> Cause {
+    Cause::OldLock {
+        side: Side::Head,
+        path: path.to_owned(),
+    }
+}
+
+#[test]
+fn a_lock_with_other_packages_or_names_is_refused_and_one_of_another_form_is_not_read() -> Fine {
+    let own = [(APP, "app"), (SHARED, NAME), ("packages/plain", "plain")];
+    let lone = "packages/lone/package.json";
+    let more = |dir, name| [&PACKAGES[..], &[(dir, name)]].concat();
+    for (name, dirs, expected) in [
+        ("a package is new", own.to_vec(), vec![lone]),
+        (
+            "a package is gone",
+            more("packages/gone", "gone"),
+            vec!["packages/gone/package.json"],
+        ),
+        (
+            "another name",
+            [&own[..], &[(LONE, "other")]].concat(),
+            vec![lone],
+        ),
+        ("another name of the root", more("", "other"), vec![]),
+    ] {
+        let (base, head) = sides(&format!("reached-old-{}", name.replace(' ', "-")))?;
+        for side in [&base, &head] {
+            write(
+                side,
+                "package.json",
+                r#"{"name":"r","workspaces":["packages/*"]}"#,
+            )?;
+        }
+        write(&head, "bun.lock", &lock_with(&dirs, &json!({})))?;
+        let result = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+        let expected: Vec<_> = expected.into_iter().map(old).collect();
+        assert_eq!(result.causes(), expected, "{name}");
+    }
+    let sound = lock_of(&json!({}));
+    let rows: Vec<_> = [
+        (
+            "no workspaces",
+            sound.replace("\"workspaces\"", "\"other\""),
+        ),
+        (
+            "a list",
+            sound.replace("\"workspaces\":{", "\"workspaces\":[],\"other\":{"),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, text)| lock_row(name, text, Every))
+    .collect();
+    judge("no-workspaces", &rows)
 }

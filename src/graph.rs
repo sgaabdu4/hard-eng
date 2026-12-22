@@ -57,6 +57,10 @@ pub enum Cause {
     UnknownLink {
         name: String,
     },
+    OldLock {
+        side: Side,
+        path: String,
+    },
     UnsupportedPreload {
         file: String,
         place: String,
