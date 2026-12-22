@@ -47,7 +47,7 @@ def fix_steps(root: Path, repair: bool | None = None) -> str:
     base = update_base(root)
     tip = f"origin/{base}"
     if repair is None:
-        release = revision_at(root, UPDATE_REF)
+        release = revision_at(root, f"origin/{UPDATE_BRANCH}")
         repair = release is not None and release == revision_at(root, tip)
     held = "" if repair else base_owes(root, tip)[0]
     if held not in FIX_STATES:
