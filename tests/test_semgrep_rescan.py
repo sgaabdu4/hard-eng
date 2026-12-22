@@ -623,6 +623,9 @@ def test_a_stopped_rescan_ranks_each_file_by_the_sum_of_its_passes(
     assert f"{STOPPED}; slowest rules of that scan: rule (0.9 s)\n" in printed
 
 
+TOO_LARGE = 10**400
+
+
 def broken_times_report(broken: str) -> JsonObject:
     """A finished scan with one pass for each file, a time-out on a.py and one broken field of the times."""
     targets: list[JsonObject] = [
@@ -636,11 +639,14 @@ def broken_times_report(broken: str) -> JsonObject:
         "null-match-time": [None],
         "text-match-time": ["0.6"],
         "match-times-no-list": 0.6,
+        "huge-match-time": [TOO_LARGE],
     }
     if broken == "no-rules-key":
         del time["rules"]
     elif broken == "null-rules":
         time["rules"] = None
+    elif broken == "huge-run-time":
+        targets[1]["run_time"] = TOO_LARGE
     else:
         targets[0]["match_times"] = values[broken]
     return document
@@ -684,6 +690,35 @@ def test_a_stopped_scan_with_a_broken_report_says_it_gave_no_times(
         assert log.read() == (
             f"{STATUS}{STOPPED} and gave no times; it was scanning 1500 files\n"
         )
+
+
+def test_a_run_time_too_large_to_add_on_another_file_keeps_the_time_out_message(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    script = [Scan(broken_times_report("huge-run-time")), LEFT_A, LEFT_A]
+    failed, _ = gate_run(runner, monkeypatch, script)
+    assert failed
+    assert f"FAIL security: {OUT_OF_TIME}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("broken", ["huge-match-time", "huge-run-time"])
+def test_a_stopped_rescan_after_a_number_too_large_to_add_says_it_gave_no_times(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    broken: str,
+) -> None:
+    first = Scan(broken_times_report(broken), log=STATUS + "Scan Summary\n")
+    failed, _ = gate_run(
+        runner, monkeypatch, [first, Scan(None, log=STATUS, at_limit=True)]
+    )
+    printed = capsys.readouterr().out
+    assert failed
+    assert "FAIL security: Command " in printed
+    assert " timed out after 60 seconds" in printed
+    assert f"{STOPPED} and gave no times; it was scanning 1500 files\n" in printed
 
 
 def untimed_report() -> JsonObject:
