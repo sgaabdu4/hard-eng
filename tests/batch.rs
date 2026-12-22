@@ -1,6 +1,6 @@
 use hard_eng::batch::{
-    Answer, Aside, Base, Branch, Cause, Checked, Facts, Fault, Join, Joined, Member, Move, Refusal,
-    Subject, With, next,
+    Answer, Aside, Base, Branch, Cause, Checked, Facts, Fault, Join, Joined, Member, Move,
+    Possible, Refusal, Subject, With, next,
 };
 use std::collections::BTreeMap;
 
@@ -77,10 +77,8 @@ fn each(members: &[&str], base: bool) -> With {
 }
 
 fn one_of(members: &[&str], base: bool) -> With {
-    With::OneOf {
-        members: members.iter().map(|name| (*name).into()).collect(),
-        base,
-    }
+    let members = members.iter().map(|name| (*name).into()).collect();
+    Possible::new(members, base).map_or(With::Member("no cause".into()), With::OneOf)
 }
 
 fn facts(joins: &[(&str, &str, Joined)], checks: &[(&str, Checked)]) -> Facts {
@@ -609,7 +607,8 @@ fn a_name_and_a_path_hold_only_characters_of_their_closed_set_at_every_place() {
                     member[0].paths = vec![text];
                     let found = match next(&base, &member, &facts) {
                         Answer::Refused(found) => found.iter().map(|one| one.fault).collect(),
-                        _ => Vec::new(),
+                        Answer::Join(join) if join.member == member[0].branch => Vec::new(),
+                        _ => vec![Fault::NoMember],
                     };
                     let wanted: &[Fault] = match (name, path) {
                         (true, true) => &[],
@@ -1422,6 +1421,22 @@ fn a_conflict_that_no_known_change_touches_leaves_out_what_is_proved_not_to_be_t
 }
 
 #[test]
+fn a_list_of_possible_causes_holds_a_member_or_the_base() {
+    for (members, base, made) in [
+        (vec![], false, false),
+        (vec![], true, true),
+        (vec!["a".to_owned()], false, true),
+        (vec!["a".to_owned(), "b".to_owned()], true, true),
+    ] {
+        let list = Possible::new(members.clone(), base);
+        assert_eq!(
+            list.as_ref().map(|one| (one.members(), one.base())),
+            made.then_some((members.as_slice(), base))
+        );
+    }
+}
+
+#[test]
 fn a_conflict_with_no_possible_cause_left_is_refused_by_name() {
     let last = here("c", &["shared.ts"]);
     let refused = Answer::Refused(vec![at(3, "c", Fault::AgainstOwnBase)]);
@@ -1913,7 +1928,8 @@ impl World {
             With::Member(name) => {
                 return listed && causes == [Culprit::Member(self.place(name))];
             }
-            With::Each { members, base } | With::OneOf { members, base } => (members, *base),
+            With::Each { members, base } => (members.as_slice(), *base),
+            With::OneOf(possible) => (possible.members(), possible.base()),
         };
         let named: Vec<Culprit> = members
             .iter()
@@ -1931,7 +1947,7 @@ impl World {
         };
         let word_fits = match &aside.with {
             With::Each { .. } => kind == Pair::Conflict && listed && named.len() > 1,
-            With::OneOf { .. } => {
+            With::OneOf(_) => {
                 (kind == Pair::Fails && named.len() > 1)
                     || (!listed && members.len() == before.len())
             }
