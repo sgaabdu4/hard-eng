@@ -108,13 +108,14 @@ impl Reader<'_> {
         if values.is_empty() {
             return None;
         }
+        let is_keyed = !found.is_empty();
         for value in values {
-            found.extend(self.value(value)?);
+            found.extend(self.value(value, is_keyed)?);
         }
         Some(found)
     }
 
-    fn value(&self, value: &str) -> Option<Vec<String>> {
+    fn value(&self, value: &str, is_keyed: bool) -> Option<Vec<String>> {
         let is_named = |name: &str| self.by_name.contains_key(name);
         let is_other = self.npm_name(value).is_some_and(|name| !is_named(name));
         if is_range(value) || self.is_tag(value) || is_other {
@@ -122,6 +123,10 @@ impl Reader<'_> {
         }
         let text = value.trim();
         let mut found = self.places(text);
+        let range = text.strip_prefix("workspace:");
+        if is_keyed && range.is_some_and(|text| matches!(text, "^" | "~") || is_range(text)) {
+            return Some(found);
+        }
         if found.is_empty() && !self.npm_name(text).is_some_and(is_named) {
             return None;
         }
