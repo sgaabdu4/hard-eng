@@ -86,12 +86,6 @@ UPLOAD_STEP = f"""      - name: Keep the shard reports
           overwrite: true
           if-no-files-found: ignore
 """
-PROOF_STEP = UPLOAD_STEP.replace("${{ matrix.shard }}", "rest")
-PROOF_FORM = re.compile(
-    r"actions/upload-artifact@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+".join(
-        re.escape(text) for text in PROOF_STEP.split(UPLOAD)
-    )
-)
 GATE_JOB = (
     HEADER
     + "    needs: [checks, tests]\n    if: ${{ !cancelled() }}\n"
@@ -816,6 +810,12 @@ def step_end(text: str, start: int) -> int:
     return found.start() if found else len(text)
 
 
+def proof_step(upload: str = UPLOAD) -> str:
+    """The step of the checks job that sends the proof of the judged rules."""
+    step = UPLOAD_STEP.replace("${{ matrix.shard }}", "rest")
+    return step.replace(UPLOAD, upload)
+
+
 def split_job(
     content: str,
     numbers: str,
@@ -840,7 +840,7 @@ def split_job(
     checks = IMPACT_LINE.sub(lambda match: match[1] + " --shard rest", checks)
     if proof:
         ran, report, after = checks.partition(FALLOW_STEP)
-        checks = ran + PROOF_STEP.replace(UPLOAD, upload) + report + after
+        checks = ran + proof_step(upload) + report + after
     from ci_mise_cache import strip_shard_seed
 
     tests = strip_shard_seed(
@@ -878,7 +878,7 @@ def add_fallow_report(template: str, content: str) -> str:
     if names != ["checks", "tests", "hard-eng"]:
         return content
     checks, _, rest = content.partition("\n  tests:\n")
-    ran = (checks.rstrip("\n") + "\n").removesuffix(PROOF_STEP)
+    ran = (checks.rstrip("\n") + "\n").removesuffix(proof_step())
     if not ran.rstrip("\n").endswith("--shard rest"):
         return content
     upload = "      - name: Keep the shard reports\n"
@@ -906,7 +906,9 @@ def _migrate_split_impact(content: str) -> str:
 
 def one_job(content: str) -> str:
     """The one-job workflow back from the generated split form; any other workflow is unchanged."""
-    normalized = PROOF_FORM.sub("", _migrate_split_impact(content), count=1)
+    from action_pins import other_artifact_pins, without_step
+
+    normalized = without_step(_migrate_split_impact(content), proof_step(), UPLOAD)
     shards = SHARD_LIST.search(normalized)
     head, found, rest = normalized.partition(CHECKS_HEADER)
     if shards is None or not found:
@@ -916,8 +918,6 @@ def one_job(content: str) -> str:
     numbers = normalized[shards.end(1) : shards.end() - 1]
     split = split_job(restored, numbers, proof=False)
     if split and split != normalized:
-        from action_pins import other_artifact_pins
-
         pins = other_artifact_pins(split, normalized)
         split = split_job(restored, numbers, **pins, proof=False)
     return restored if split == normalized else content
