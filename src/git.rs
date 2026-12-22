@@ -129,9 +129,7 @@ fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
             command.env(name, value);
         }
     }
-    let output = command
-        .output()
-        .map_err(|error| GitError(format!("git cannot start: {error}. Install git.")))?;
+    let output = command.output().map_err(cannot_start)?;
     if !output.status.success() {
         let reason = escaped(&output.stderr);
         let advice = if reason.contains("dubious ownership") {
@@ -202,7 +200,8 @@ fn git_failed(args: &[&str], output: &Output) -> GitError {
     ))
 }
 
-fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, GitError> {
+/// Git in the repository of `root`, with no setting from outside it.
+fn git_command(root: &Path) -> Result<Command, GitError> {
     let program = trusted_git(root)?;
     let top = accepted(&program, root)?.top;
     let mut command = Command::new(&program);
@@ -228,19 +227,28 @@ fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output
     let mut setting = std::ffi::OsString::from("safe.directory=");
     setting.push(&top);
     command.arg("-c").arg(setting);
-    command.args(args);
     for name in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
     }
+    Ok(command)
+}
+
+fn cannot_start(error: std::io::Error) -> GitError {
+    GitError(format!("git cannot start: {error}. Install git."))
+}
+
+fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, GitError> {
+    let mut command = git_command(root)?;
+    command.args(args);
     if let Some(file) = index {
         command.env("GIT_INDEX_FILE", file);
         Hashing::output(command)
     } else {
         command.output()
     }
-    .map_err(|error| GitError(format!("git cannot start: {error}. Install git.")))
+    .map_err(cannot_start)
 }
 
 fn escaped(bytes: &[u8]) -> String {
@@ -1443,6 +1451,95 @@ fn plain_path(name: &[u8]) -> String {
     };
     let parts: Vec<String> = name.split(|byte| *byte == b'/').map(part).collect();
     parts.join("/")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TreeJoin {
+    Tree(String),
+    Conflict(Vec<String>),
+}
+
+/// Joins trees in a bare folder of its own that shares only the objects, so no setting, no merge
+/// driver and no attribute file of the clone takes part.
+pub(crate) struct TreeJoiner {
+    root: PathBuf,
+    objects: PathBuf,
+    folder: crate::work::TempFolder,
+}
+
+impl TreeJoiner {
+    /// The trees that it joins have ids of the same length as `id`.
+    pub(crate) fn new(root: &Path, id: &str) -> Result<TreeJoiner, GitError> {
+        let objects = common_dir(root)?.join("objects");
+        let folder =
+            crate::work::TempFolder::create("hard-eng-join").map_err(|error| GitError(error.0))?;
+        let format = if id.len() == 64 { "sha256" } else { "sha1" };
+        let args = [
+            "init",
+            "-q",
+            "--bare",
+            "--template=",
+            "--object-format",
+            format,
+        ];
+        let made = git_command(root)?
+            .args(args)
+            .arg(folder.path())
+            .output()
+            .map_err(cannot_start)?;
+        if !made.status.success() {
+            return Err(git_failed(&args, &made));
+        }
+        Ok(TreeJoiner {
+            root: root.to_owned(),
+            objects,
+            folder,
+        })
+    }
+
+    /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
+    pub(crate) fn join(&self, from: &str, onto: &str, head: &str) -> Result<TreeJoin, GitError> {
+        let merge_base = format!("--merge-base={from}");
+        let args = [
+            "merge-tree",
+            "--write-tree",
+            "-z",
+            "--name-only",
+            "--no-messages",
+            &merge_base,
+            onto,
+            head,
+        ];
+        let output = git_command(&self.root)?
+            .env("GIT_DIR", self.folder.path())
+            .env("GIT_OBJECT_DIRECTORY", &self.objects)
+            .args(["-c", "core.attributesFile=/dev/null"])
+            .arg(format!("--attr-source={onto}"))
+            .args(args)
+            .output()
+            .map_err(cannot_start)?;
+        let conflict = output.status.code() == Some(1);
+        let mut words = output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|word| !word.is_empty());
+        let tree = words.next().map(utf8).transpose()?;
+        let (true, Some(tree)) = (conflict || output.status.success(), tree) else {
+            return Err(git_failed(&args, &output));
+        };
+        if !conflict {
+            return Ok(TreeJoin::Tree(tree.to_owned()));
+        }
+        // Git names a file in the place of a folder `<path>~<tree>`.
+        let labels = [onto, head].map(|tree| format!("~{tree}"));
+        let own_name = |word: &[u8]| {
+            let path = plain_path(word);
+            let own = labels.iter().find_map(|label| path.strip_suffix(label));
+            own.map(str::to_owned).unwrap_or(path)
+        };
+        let paths: BTreeSet<String> = words.map(own_name).collect();
+        Ok(TreeJoin::Conflict(paths.into_iter().collect()))
+    }
 }
 
 pub struct DetachedCheckout {
