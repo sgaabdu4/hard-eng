@@ -139,6 +139,14 @@ jobs:
           retention-days: 3
           overwrite: true
           if-no-files-found: ignore
+      - name: Keep the shard reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hard-eng-shard-rest
+          path: coverage/shards
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
       - name: Keep the Fallow report of a failed check
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -613,11 +613,21 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
-def mark_part(shard: str | None, proven: bool) -> None:
+def mark_part(
+    shard: str | None, proven: bool, base: str | None = None, judged: bool = False
+) -> None:
     if shard:
-        from shards import mark_shard
+        from shards import mark_rules, mark_shard
 
         mark_shard(ROOT, shard, proven)
+        if judged and shard == "rest":
+            mark_rules(ROOT, base)
+
+
+def judged_by_rest(base: str | None) -> bool:
+    from shards import rules_judged
+
+    return rules_judged(ROOT, base)
 
 
 def _finish_proven(base: str | None, shard: str | None, timeout: float | None) -> int:
@@ -719,7 +729,7 @@ def check(
             )
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
-            if not (part or joining):
+            if not (part or (joining and judged_by_rest(base))):
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
@@ -747,7 +757,7 @@ def check(
             )
             if not failed and ("limit lines",) in KEPT["references"]:
                 print(*keep("references", ("limit lines",), list), sep="\n")
-            mark_part(shard, False)
+            mark_part(shard, False, base, not (failed or quick) and verify_plan)
             return int(failed)
     except Exception as error:
         process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
