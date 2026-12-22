@@ -14,13 +14,14 @@ import gate_cache
 import plan_tests
 import process_group
 import project_files
+import proof_packages
 import pytest
 from conftest import add_origin, commit, default_policy, git, secrets_gates
 from gate_config import JsonObject
 from test_plan_order import PLAN, write
 from test_plans import install_native_hooks
 from test_proof_kept import KEPT, PY_FIXED, PY_RED, _bun_fix
-from test_regression_owed import FAILED, PROVED, _configure
+from test_regression_owed import FAILED, PROVED, _configure, _one
 from test_regression_red import _fix_plan, _python_group, _stub_finish_check
 
 import proof_owner
@@ -151,6 +152,7 @@ def quick(
     ) -> tuple[bool, list[str]]:
         _stub_finish_check(monkeypatch)
         monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+        monkeypatch.delenv("CI", raising=False)
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", *(words or [])])
         capsys.readouterr()
         with project_files.keeping("references", "listings", "records"):
@@ -180,6 +182,25 @@ def test_a_quick_run_fails_a_test_that_passes_before_the_fix(
     )
     assert quick("Ready") == (True, [line, FAILED])
     assert quick() == (True, [line, FAILED])
+
+
+def test_a_bun_test_that_cannot_start_before_its_fix_fails(
+    repository: Path, quick: Quick
+) -> None:
+    write(repository, ".hooks/hard-eng.py", "")
+    base, _ = _bun_fix(repository, BUN_RED.replace("total", "net"))
+    git(repository, "branch", "-f", "main", base)
+    git(repository, "checkout", "-qb", "task")
+    write(repository, "src/calc.ts", "export const net = (x: number) => x * 2;\n")
+    git(repository, "commit", "-qam", "fix", "--amend")
+    failed, lines = quick("Ready")
+    before = git(repository, "rev-parse", "HEAD~1")[:12]
+    row = "`tests/calc.test.ts::tax`"
+    assert failed
+    assert lines[0].startswith(
+        f"FAIL {row} did not run and fail on the pre-fix tree at `{before}`"
+    )
+    assert lines[1:] == [FAILED]
 
 
 def test_a_quick_run_proves_a_right_row(repository: Path, quick: Quick) -> None:
@@ -269,6 +290,7 @@ def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     on: list[bool] = []
     real_popen: Callable[..., object] = subprocess.Popen
     real_proofs, real_order = proof_owner._quick_proofs, proof_owner.order_problem
+    real_hold = proof_packages.rows_hold
 
     def popen(args: object, *rest: object, **keywords: object) -> object:
         words = [str(word) for word in cast(list[object], args)]
@@ -285,12 +307,20 @@ def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         finally:
             on.clear()
 
+    def hold(root: Path) -> bool:
+        on.append(True)
+        try:
+            return real_hold(root)
+        finally:
+            on.clear()
+
     def order(root: Path, point: str | None) -> None:
         seen.append("search")
         real_order(root, point)
 
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(proof_owner, "_quick_proofs", proofs)
+    monkeypatch.setattr(proof_packages, "rows_hold", hold)
     monkeypatch.setattr(proof_owner, "order_problem", order)
     return seen
 
@@ -321,6 +351,92 @@ def test_a_repeat_quick_run_starts_no_process(
     for _ in range(2):
         assert quick("Ready") == (False, [KEPT])
         assert starts == []
+
+
+QUICK_CHECK_MODULES = """
+import sys
+from pathlib import Path
+root = sys.argv[1]
+sys.argv[1:] = ["check", "--quick"]
+sys.path.insert(0, root + "/.hooks")
+import gate_runner
+gate_runner.ROOT = Path(root)
+gate_runner.provision_tools = lambda *_: None
+gate_runner.run_gates = lambda *_: False
+assert gate_runner.check(base="main", quick=True, plan_stage="Ready") == 0
+print(*sys.modules)
+"""
+PROOF_MODULES = {
+    *("proof_owner", "regression_red", "regression_commands", "regression_js_dart"),
+    *("regression_reports", "regression_shell", "regression_swift", "plan_order"),
+    *("plan_order_full", "test_boundaries", "retry_forms", "shards", "py_test_splice"),
+}
+FILES = {
+    "python": ("src/calc.py", TAX, "def total(x: int) -> int:\n    return x\n"),
+    "javascript": (
+        "src/calc.ts",
+        "tests/calc.test.ts::tax",
+        "export const total = (x: number): number => x;\n",
+    ),
+}
+
+
+def _installed_fix(repo: Path, language: str) -> None:
+    """A project with the real hooks and one fixed row, all of it committed."""
+    _installed(repo, ci=False)
+    source, test, code = FILES[language]
+    if language == "javascript":
+        config = json.loads((repo / "hard-eng.gates.json").read_text())
+        config["packages"] = _one(language, ["bun", "test"])
+        report = {"type": "lcov-tests", "tests": "suite.xml"}
+        config["packages"][0]["checks"][0]["report"] = report
+        write(repo, "hard-eng.gates.json", json.dumps(config))
+        spaces = '"lockfileVersion": 1, "workspaces": {"": {"name": "app"}}'
+        write(repo, "bun.lock", f'{{{spaces}, "packages": {{}}}}')
+        write(repo, "package.json", '{"name": "app"}\n')
+        write(repo, source, code)
+        commit(repo, "bun project")
+        git(repo, "push", "-q", "origin", "task:main")
+        git(repo, "branch", "-f", "main")
+    write(
+        repo,
+        PLAN,
+        _open_plan(ROW.replace(TAX, test).replace(FILES["python"][0], source)),
+    )
+    commit(repo, "plan")
+    write(repo, test.split("::")[0], PY_RED if language == "python" else BUN_RED)
+    commit(repo, "test")
+    write(
+        repo,
+        source,
+        code.replace("return x", "return x * 2").replace("=> x", "=> x * 2"),
+    )
+    commit(repo, "fix")
+
+
+def _quick_modules(repo: Path) -> tuple[list[str], set[str]]:
+    """The lines on the proofs of a real quick check in its own process, and the proof modules that it loaded."""
+    done = subprocess.run(
+        [sys.executable, "-c", QUICK_CHECK_MODULES, str(repo)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = done.stdout.splitlines()
+    proofs = [line for line in lines if "regression proof" in line]
+    return proofs, PROOF_MODULES.intersection(lines[-1].split())
+
+
+@pytest.mark.parametrize("language", sorted(FILES))
+def test_a_repeat_quick_run_loads_no_proof_module(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    _installed_fix(repository, language)
+    lines, loaded = _quick_modules(repository)
+    assert (lines, "proof_owner" in loaded) == ([PROVED], True)
+    assert _quick_modules(repository) == ([KEPT], set())
 
 
 def test_an_edit_on_the_same_commit_starts_no_search(
@@ -448,9 +564,66 @@ def test_an_open_fix_is_proved_one_time(
         assert quick("Ready") == (False, [KEPT if number else PROVED])
         ran += _ran(starts)
     assert ran == ["search", *PROOF]
+    write(repository, "src/calc.py", f"{PY_FIXED}\n\nEDIT = 0\n")
     commit(repository, "fix")
     assert quick("Ready") == (False, [KEPT])
     assert _ran(starts) == ["search"]
+
+
+def test_a_committed_edit_that_breaks_the_test_fails_the_quick_run(
+    repository: Path, quick: Quick, starts: list[str]
+) -> None:
+    _fixed(repository)
+    assert quick("Ready") == (False, [PROVED])
+    _ran(starts)
+    write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x * 300\n")
+    commit(repository, "more")
+    failed, lines = quick()
+    assert failed
+    assert lines[0].startswith(f"FAIL `{TAX}` fails at the head")
+    assert _ran(starts) == ["search", "test"]
+    failed, lines = quick("Ready")
+    assert not failed
+    assert "the test fails at the head" in lines[0]
+    write(repository, "src/calc.py", PY_FIXED)
+    commit(repository, "back")
+    _ran(starts)
+    assert quick() == (False, [KEPT])
+    assert _ran(starts) == ["search"]
+
+
+@pytest.mark.parametrize("name", ["src/calc.py", "src/more.py"])
+def test_a_later_edit_of_the_fix_is_judged_at_its_commit(
+    repository: Path, quick: Quick, starts: list[str], name: str
+) -> None:
+    """The second file has no commit of the branch before the proof."""
+    _fixed(repository)
+    row = ROW.replace("`src/calc.py`", "`src/calc.py` and `src/more.py`")
+    write(repository, PLAN, _fix_plan(row))
+    commit(repository, "plan 2")
+    assert quick("Ready") == (False, [PROVED])
+    _ran(starts)
+    write(repository, name, MORE)
+    for _ in range(2):
+        assert quick("Ready") == (False, [KEPT])
+        assert _ran(starts) == []
+    commit(repository, "more")
+    assert quick("Ready") == (False, [KEPT])
+    assert _ran(starts) == ["search", "test"]
+    assert quick("Ready") == (False, [KEPT])
+    assert _ran(starts) == []
+
+
+def test_a_proved_open_edit_that_is_discarded_is_judged_again(
+    repository: Path, quick: Quick, starts: list[str]
+) -> None:
+    _fixed(repository)
+    write(repository, "src/calc.py", MORE)
+    assert quick("Ready") == (False, [PROVED])
+    _ran(starts)
+    write(repository, "src/calc.py", PY_FIXED)
+    assert quick("Ready") == (False, [KEPT])
+    assert _ran(starts) == ["test"]
 
 
 def test_an_open_fix_waits_for_its_test_at_the_head(
