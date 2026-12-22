@@ -528,6 +528,13 @@ def _not_found(sdk: Sdk) -> None:
     sdk.case.patch.setenv("PATH", f"{sdk.case.tools}{os.pathsep}/usr/bin")
 
 
+def _earlier(folder: bool, sdk: Sdk) -> None:
+    """A folder of `PATH` before the SDK holds this name, but nothing that can start."""
+    early = sdk.root.parent / "early"
+    write(early, f"{sdk.name}/x" if folder else sdk.name, "#!/bin/sh\n")
+    sdk.case.patch.setenv("PATH", f"{early}{os.pathsep}{os.environ['PATH']}")
+
+
 FIRST = ("#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env sh", "#!/usr/bin/env bash")
 SAME: dict[str, SdkChange] = {
     "the SDK's own file": _first("{sdk}/bin"),
@@ -541,6 +548,11 @@ SAME: dict[str, SdkChange] = {
     "a script with a quoted path": partial(_exec, form='"{}" "$@"'),
     "a script with empty lines": partial(_exec, first="#!/bin/sh\n\n"),
     "a script that names a link": _through_link,
+    "a PATH of the check that holds the checkout": lambda sdk: sdk.case.patch.setenv(
+        "PATH", f"{sdk.case.repo}/bin{os.pathsep}{os.environ['PATH']}"
+    ),
+    "a folder of that name before it": partial(_earlier, True),
+    "a file that cannot start before it": partial(_earlier, False),
 }
 OTHER: dict[str, SdkChange] = {
     "a file of another SDK": lambda sdk: sdk.starts(sdk.name, _other_sdk(sdk)),
@@ -558,12 +570,12 @@ OTHER: dict[str, SdkChange] = {
     "a script with a comment": partial(_exec, first="#!/bin/sh\n# mine\n"),
     "a script with another first line": partial(_exec, first="#!/bin/zsh\n"),
     "a script with no exec": lambda sdk: sdk.script(f'#!/bin/sh\n{sdk.program} "$@"\n'),
-    "a script with a variable": lambda sdk: sdk.script(
-        f'#!/bin/sh\nexec "$SDK/bin/{sdk.name}" "$@"\n'
-    ),
-    "a script with a command in the path": lambda sdk: sdk.script(
-        f'#!/bin/sh\nexec "`x`{sdk.program}" "$@"\n'
-    ),
+    **{
+        f"a script with {name} in the path": lambda sdk, part=part: sdk.script(
+            f'#!/bin/sh\nexec "{sdk.root.parent}/{part}/../flutter/bin/{sdk.name}" "$@"\n'
+        )
+        for name, part in (("a variable", "$X"), ("a command", "`x`"))
+    },
     "a script with another root": lambda sdk: sdk.script(
         f'#!/bin/sh\nexec {_other_sdk(sdk)} "$@"\n'
     ),
@@ -577,6 +589,16 @@ OTHER: dict[str, SdkChange] = {
     "no program": _not_found,
     "a folder of PATH that is not absolute": lambda sdk: sdk.case.patch.setenv(
         "PATH", f"tools{os.pathsep}{os.environ['PATH']}"
+    ),
+    "a way out of the checkout that the gate puts first": _first(
+        "$PWD/../../flutter/bin"
+    ),
+    "a folder of the checkout that is on PATH too": _two(
+        _tool_folder("app/tool"),
+        lambda sdk: sdk.case.patch.setenv(
+            "PATH", f"{sdk.case.repo}/app/tool{os.pathsep}{os.environ['PATH']}"
+        ),
+        _first("$PWD/tool"),
     ),
     "a folder of the checkout that the gate puts first": _two(
         _tool_folder("app/tool"), _first("$PWD/tool")
@@ -626,6 +648,24 @@ def test_the_run_starts_the_path_that_the_key_read(
     monkeypatch.setattr(proof_owner, "_program", program)
     assert sdk.case.check()
     assert {built[0][0], *read} == {str(sdk.program)}
+
+
+PLAIN: dict[str, tuple[str, bool]] = {
+    "any script": ("dart test", True),
+    "PATH with no such program": ("PATH=/nowhere dart test", False),
+    "PATH with a folder that is not absolute": ("PATH=x:$PATH dart test", False),
+    "PATH with a folder of the checkout": ("PATH=$PWD:$PATH dart test", False),
+}
+
+
+@pytest.mark.parametrize("name", PLAIN)
+def test_a_project_with_no_sdk_package_names_the_program_that_it_starts(
+    case: Callable[[str], Case], name: str
+) -> None:
+    project = case("dart")
+    command, kept = PLAIN[name]
+    project.command = ["sh", "-c", command]
+    assert [project.check(), project.check()] == [True, not kept]
 
 
 @pytest.mark.parametrize("tool", ["flutter", "dart"])
