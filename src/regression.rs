@@ -116,14 +116,15 @@ pub fn choose(row: &Row) -> Choice {
         let walk = walk(row, &row.test.file, row.commits.len());
         match walk.stop {
             Stop::AtBase(file) if is_unchanged(row, file) => answer = Some(Choice::Settled),
-            Stop::AtBase(_) => faults.push(Fault::TestNotNew),
-            Stop::Start(_) if walk.replay.is_none() => faults.push(Fault::NoFixAfterStart),
-            Stop::Start(_) => answer = walk.replay,
-            Stop::Sources(at, files) => {
-                faults.extend(proved_by_every_source(row, at, &files));
-                faults.push(Fault::SourceNotKnown(files.into_iter().cloned().collect()));
+            Stop::Start(_) if walk.replay.is_some() => answer = walk.replay,
+            stop => {
+                if let Stop::Sources(_, files) = &stop {
+                    faults.push(Fault::SourceNotKnown(
+                        files.iter().copied().cloned().collect(),
+                    ));
+                }
+                faults.extend(proved_by_every_reading(row, stop));
             }
-            Stop::NotKnown => {}
         }
     } else {
         faults.push(Fault::TestNotInHead);
@@ -224,33 +225,39 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
     }
 }
 
-fn proved_by_every_source(row: &Row, joined: usize, files: &[&String]) -> Option<Fault> {
-    let mut pending: Vec<(usize, &String)> = files.iter().map(|file| (joined, *file)).collect();
+fn proved_by_every_reading<'a>(row: &'a Row, stop: Stop<'a>) -> Option<Fault> {
+    let mut pending = vec![stop];
     let mut read = BTreeSet::new();
-    let mut at_base = false;
-    let mut starts = BTreeSet::new();
-    while let Some((commits, file)) = pending.pop() {
-        if !read.insert((commits, file)) {
-            continue;
-        }
-        match walk(row, file, commits).stop {
-            Stop::AtBase(_) => at_base = true,
-            Stop::Start(at) => {
-                starts.insert(at);
+    let mut proved = None;
+    while let Some(stop) = pending.pop() {
+        let fault = match stop {
+            Stop::Sources(at, files) => {
+                for file in files {
+                    if read.insert((at, file)) {
+                        pending.push(walk(row, file, at).stop);
+                    }
+                }
+                continue;
             }
-            Stop::Sources(at, files) => pending.extend(files.into_iter().map(|file| (at, file))),
-            Stop::NotKnown => return None,
+            Stop::AtBase(file) if is_unchanged(row, file) => None,
+            Stop::AtBase(_) => Some(Fault::TestNotNew),
+            Stop::Start(at) if is_fixed_after(row, at) => None,
+            Stop::Start(_) => Some(Fault::NoFixAfterStart),
+            Stop::NotKnown => None,
+        };
+        let fault = fault?;
+        if *proved.get_or_insert_with(|| fault.clone()) != fault {
+            return None;
         }
     }
-    let Some(earliest) = starts.first() else {
-        return at_base.then_some(Fault::TestNotNew);
-    };
-    let fixed = row
-        .commits
+    proved
+}
+
+fn is_fixed_after(row: &Row, start: usize) -> bool {
+    row.commits
         .iter()
-        .skip(earliest + 1)
-        .any(|commit| !commit.changes.is_disjoint(&row.fixes));
-    (!at_base && !fixed).then_some(Fault::NoFixAfterStart)
+        .skip(start + 1)
+        .any(|commit| !commit.changes.is_disjoint(&row.fixes))
 }
 
 struct Step<'a> {
