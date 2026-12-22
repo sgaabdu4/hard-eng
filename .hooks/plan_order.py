@@ -941,7 +941,7 @@ def unplanned_features(
     branch: Branch, plans: list[str], features: set[str], patterns: list[str]
 ) -> list[str]:
     """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names."""
-    from plan_features import routed_screens, unplanned
+    from plan_features import routed_screens, rows_text, unplanned
 
     root = branch.root
 
@@ -954,7 +954,7 @@ def unplanned_features(
     if not added:
         return []
     routed = routed_screens(root, set(added), patterns)
-    text = "\n".join(_rows_text((root / plan).read_text()) for plan in plans)
+    text = "\n".join(rows_text((root / plan).read_text()) for plan in plans)
     if not unplanned(sorted(added), text, root, routed):
         return []
     moved = _moved(root, branch.point)
@@ -977,20 +977,3 @@ def _moved(root: Path, point: str) -> set[str]:
         check=False,
     )
     return {line.split("\t")[-1] for line in done.stdout.splitlines() if "\t" in line}
-
-
-def _rows_text(text: str) -> str:
-    """The parts of a plan that hold its rows: scope and journeys, source rows, acceptance rows and the design record with its decisions."""
-    try:
-        sections = plan_sections(text, allow_placeholders=True)
-    except (ValueError, KeyError):
-        return text
-    return "\n".join(
-        sections.get(name, "")
-        for name in (
-            "Outcome + scope",
-            "Sources + coverage",
-            "Acceptance + steps",
-            "ux_reference",
-        )
-    )

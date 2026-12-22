@@ -5,7 +5,7 @@ import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from plans import _is_test
+from plans import _is_test, plan_sections
 
 PAGE_FILES = frozenset(
     ("page.tsx", "page.jsx", "page.ts", "page.js", "page.mdx", "+page.svelte")
@@ -182,3 +182,20 @@ def unplanned(
                 "that traces to the parent plan or a recorded user decision, or remove it"
             )
     return problems
+
+
+def rows_text(text: str) -> str:
+    """The parts of a plan that hold its rows: scope and journeys, source rows, acceptance rows and the design record with its decisions."""
+    try:
+        sections = plan_sections(text, allow_placeholders=True)
+    except (ValueError, KeyError):
+        return text
+    return "\n".join(
+        sections.get(name, "")
+        for name in (
+            "Outcome + scope",
+            "Sources + coverage",
+            "Acceptance + steps",
+            "ux_reference",
+        )
+    )
