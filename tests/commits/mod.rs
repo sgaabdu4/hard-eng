@@ -79,25 +79,36 @@ impl Commits {
     }
 }
 
+/// Only a child has the file open for writing. Else a start in a parallel test can hold it open, and
+/// then the system does not start the program: "Text file busy".
+pub fn program_file(file: &Path, script: &str) -> Result<(), Box<dyn Error>> {
+    let write = "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"";
+    let made = Command::new("sh")
+        .args(["-c", write, "sh"])
+        .arg(file)
+        .arg(script)
+        .status()?;
+    assert!(made.success(), "{made}");
+    Ok(())
+}
+
 /// Runs one test of this file again in a child process and gives the Git commands that it started.
 pub fn git_starts(
     test: &str,
     dir: &Path,
     set: &[(&str, &str)],
 ) -> Result<Vec<String>, Box<dyn Error>> {
-    use std::os::unix::fs::PermissionsExt;
     let log = dir.join("starts");
     let wrapper = dir.join("git");
     let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
-    fs::write(
+    program_file(
         &wrapper,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
             hard_eng::git::shown(&log),
             String::from_utf8(git.stdout)?.trim()
         ),
     )?;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{}", hard_eng::git::shown(dir), std::env::var("PATH")?);
     let child = Command::new(std::env::current_exe()?)
         .args(["--exact", test])
