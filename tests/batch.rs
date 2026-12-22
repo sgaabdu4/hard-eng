@@ -516,6 +516,10 @@ fn only_a_plain_path_is_a_path() {
         "a\u{200b}.ts",
         "a\"b.ts",
         "a*.ts",
+        "%",
+        "%c3.ts",
+        "a%20b.ts",
+        "a%2Fb.ts",
     ];
     let good = [
         "a.ts",
@@ -524,6 +528,7 @@ fn only_a_plain_path_is_a_path() {
         "a..b",
         "...",
         "%C3%A9/x.ts",
+        "%20a%25/b%20",
         "app/(shop)/[id]/{x}/@y/_z-1+2~3#4=5,6!7$8&9'.ts",
     ];
     for (place, put) in places {
@@ -557,7 +562,7 @@ fn a_name_and_a_path_hold_only_characters_of_their_closed_set_at_every_place() {
                     let path = match letter {
                         ' ' | '/' => (before, after) == ("a", "a"),
                         '.' => (before, after) != ("", ""),
-                        _ => plain || "_-+@~#%=,()[]{}!$&'".contains(letter),
+                        _ => plain || "_-+@~#=,()[]{}!$&'".contains(letter),
                     };
                     let text = format!("{before}{letter}{after}");
                     member[0].branch.name.clone_from(&text);
