@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 const REPO: &str = "owner/name";
@@ -1658,14 +1660,14 @@ fn the_step_limits_are_120_seconds_10_calls_and_64_mib() {
 struct Signed {
     index: String,
     stop: Option<Stop>,
-    took: Duration,
     dir: PathBuf,
 }
 
 fn signed_then_api(
     name: &str,
-    blob: fn() -> Reply,
+    blob: impl Fn() -> Reply + Send + 'static,
     api: Option<Vec<u8>>,
+    release: Option<Sender<()>>,
 ) -> Result<Signed, Box<dyn Error>> {
     let fake = serve(move |seen, port| {
         if seen.target == ZIP {
@@ -1680,14 +1682,14 @@ fn signed_then_api(
     let host = Host::new(fake.address(), true, TOKEN.into())
         .limited(Limits::new(Duration::from_secs(60), 10, 64))
         .keeping(dir.clone());
-    let start = std::time::Instant::now();
     let _ = host.download(REPO, 9);
-    let took = start.elapsed();
+    if let Some(release) = release {
+        let _ = release.send(());
+    }
     let _ = host.artifacts(REPO, 5);
     Ok(Signed {
         index: std::fs::read_to_string(dir.join("index.tsv"))?,
         stop: host.stopped(),
-        took,
         dir,
     })
 }
@@ -1700,8 +1702,8 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
     let mut row = |case: &str, holds: bool, seen: &Signed| {
         if !holds {
             wrong.push(format!(
-                "{case}: index {:?}, stop {:?}, took {:?}",
-                seen.index, seen.stop, seen.took
+                "{case}: index {:?}, stop {:?}",
+                seen.index, seen.stop
             ));
         }
     };
@@ -1713,6 +1715,7 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
             ..Reply::bytes(vec![b'e'; 100])
         },
         Some(vec![b'a'; 64]),
+        None,
     )?;
     row(
         "1. a signed 403 of 100 bytes under a 64-byte limit",
@@ -1733,6 +1736,7 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
             ..Reply::bytes(vec![b'e'; 10])
         },
         None,
+        None,
     )?;
     row(
         "2. a signed 403 with a cut body",
@@ -1741,21 +1745,24 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
         &cut,
     );
 
+    let (release, held) = channel();
+    let held = Mutex::new(Some(held));
     let stalled = signed_then_api(
         "500-stall",
-        || Reply {
+        move || Reply {
             status: 500,
-            stall: Duration::from_secs(2),
+            release: held.lock().ok().and_then(|mut held| held.take()),
             ..Reply::bytes(vec![b'e'; 10])
         },
         None,
+        Some(release),
     )?;
     row(
-        "3. a signed 500 whose body stalls",
+        "3. a signed 500 whose body is held until the download returns",
         stalled
             .index
             .starts_with(&format!("{redirect}0002\tsigned:{ZIP}\t500\t-\t-\n"))
-            && stalled.took < Duration::from_secs(1),
+            && stalled.stop.is_none(),
         &stalled,
     );
 
@@ -1766,6 +1773,7 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
             ..Reply::bytes(vec![b'e'; 50])
         },
         Some(vec![b'a'; 20]),
+        None,
     )?;
     row(
         "4. a signed 403 of 50 bytes, then an API reply of 20 bytes",
@@ -1781,6 +1789,7 @@ fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box
         "200-large",
         || Reply::bytes(vec![b'z'; 100]),
         Some(vec![b'a'; 20]),
+        None,
     )?;
     row(
         "5. a signed 200 over the byte limit",
