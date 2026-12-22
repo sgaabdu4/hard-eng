@@ -92,7 +92,7 @@
 - The joins of a batch need Git 2.45 or later. With an older Git the reader refuses the first join.
 - The reads and joins of a batch use no setting or attribute file of the clone, the person or the machine. A merge driver that only the clone has does not run, so a file that needs it can be a conflict in the batch and none in the clone.
 - A `.gitattributes` file inside the tree that a member joins takes part in the join, with the built-in merge drivers of Git only, as on the host.
-- To find the objects of the clone, the batch reader lets Git read the settings of the clone and the person. When Git refuses the repository there, the reader refuses the batch with one fault, and it does not give the reason of Git.
+- To find the objects of the clone, the batch reader lets Git read the settings of the clone, the person and the machine. When Git refuses the repository there, the reader refuses the batch with one fault, and it does not give the reason of Git.
 - When one branch moved a file and both branches changed its text, Git names the conflict only by the new name. If the other branch lists only the old name, the batch answer is `OneOf` for every possible cause. The same is true for each path that Git names and no other member or base move lists, so the answer can also name a member that has no part in the conflict.
 - The reader of a batch tells every fault of the given commits at once, but a join that Git cannot make stops it at that join.
 - A member with more than one merge base with the base commit is refused. In a clone without the whole history, a member is refused with "cannot show the change" when Git must read a commit that the clone does not have. This is also so when the history of the clone ends at the merge base.
